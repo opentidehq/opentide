@@ -52,6 +52,12 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// A call of a function or an aggregate.
@@ -496,6 +502,11 @@ impl Lower<'_> {
             if every_ipv4(&own) {
                 given.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
             }
+            // An address that a log writes as IPv6 is the IPv4 one to the engine,
+            // which holds it so.
+            if let Some(mapped) = mapped_block(&own) {
+                given.push(constant(Constant::Text(mapped), Ty::Text));
+            }
             given.push(constant(Constant::Text(own), Ty::Text));
         }
         Some(self.filled("function", "cidr_match", "cidr_match", given))
@@ -845,6 +856,17 @@ fn takes_all(template: &Template, given: usize) -> bool {
 /// The box of a call of these arguments.
 fn boxed_call(called: &str, args: Vec<Val>) -> Term {
     Term::boxed(pure(&uppercase(called), terms(args)))
+}
+
+/// The block of IPv6 addresses that an IPv4 block maps to: `10.0.0.0/8` is
+/// `::ffff:10.0.0.0/104`.
+fn mapped_block(own: &str) -> Option<String> {
+    let (at, bits) = match own.split_once('/') {
+        Some((at, bits)) => (at, bits.parse::<u8>().ok()?),
+        None => (own, 32),
+    };
+    let address: std::net::Ipv4Addr = at.parse().ok()?;
+    (bits <= 32).then(|| format!("{}/{}", address.to_ipv6_mapped(), 96 + u16::from(bits)))
 }
 
 /// A network that is a text, as a module writes it.

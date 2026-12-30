@@ -120,7 +120,7 @@ pub proof fn lemma_keep_one_tells(
             assert(within(top.part(0), at));
             let less = dropping(per);
             let whole = |i: int| ones(values(rows[i].row));
-            lemma_rows_keys(w, less, top.part(0), rows, values);
+            lemma_rows_keys(w, less, top.part(0), rows, values, |row: Record| true);
             lemma_wide_keys(w.env, less, values);
             lemma_key_or_none(w.env, less, values);
             lemma_dropping(w, per);

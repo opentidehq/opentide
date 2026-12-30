@@ -403,7 +403,7 @@ proof fn fact_not_in_holds_without_the_field(
     assert(is_parameter("in"@, "values"@));
     assert(binds("in"@, args));
     assert(argument(args, "ignoreCase"@) is None);
-    assert(unticked("x"@) == "x"@);
+    assert(plain_name("x"@) == Some("x"@));
     assert(literals(q, listed_@));
     assert("in"@ != "test"@);
     assert(in_said(q, args) == Some(false));
@@ -439,7 +439,7 @@ proof fn fact_free_text_of_an_empty_event(q: Asked, at: ByteSpan, star: Operand,
 /// "array:contains looks at each element up to the first gap".
 proof fn fact_an_array_ends_at_its_first_gap(q: Asked)
     requires
-        !q.cols.lists.contains(column_of("x"@)),
+        !q.cols.lists.contains(list_column("x"@)),
         field(q, element_field("x"@, 1)) == Value::Missing,
     ensures
         element(q, "x"@, 2) is None,

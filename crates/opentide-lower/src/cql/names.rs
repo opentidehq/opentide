@@ -8,11 +8,13 @@
 use vstd::hash_set::StringHashSet;
 use vstd::prelude::*;
 
+use crate::esql::value::stored;
+
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::digits_value;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, last_open};
+use super::meaning::{self, column_of, last_open, list_column, unticked};
 
 /// Some names, each once.
 #[verus_verify]
@@ -398,6 +400,78 @@ pub(super) fn text_of(of: &[char], from: usize, to: usize) -> String {
     out
 }
 
+/// Whether a text has this character.
+#[verus_spec(r =>
+    ensures
+        r == of@.contains(c),
+)]
+pub(super) fn has_char(of: &str, c: char) -> bool {
+    let all = chars_of(of);
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= all@.len(),
+            all@ == of@,
+            forall|i: int| 0 <= i < at ==> #[trigger] of@[i] != c,
+        decreases all@.len() - at,
+    ))]
+    while at < all.len() {
+        if all[at] == c {
+            proof! { assert(of@[at as int] == c); }
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// A name without the backticks around it, with which a query quotes a field.
+#[verus_spec(r =>
+    ensures
+        r@ == unticked(name@),
+)]
+pub(super) fn bare(name: &str) -> String {
+    let all = chars_of(name);
+    let n = all.len();
+    if n >= 2 && all[0] == '`' && all[n - 1] == '`' {
+        text_of(&all, 1, n - 1)
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The name that an element of an array has without its number, which has the column of
+/// the array.
+#[verus_spec(r =>
+    ensures
+        column_of(r@) == list_column(name@),
+)]
+pub(super) fn of_no_number(name: &str) -> String {
+    let mut out = name.to_owned();
+    out.push('[');
+    out.push(']');
+    proof! {
+        assert(out@ =~= name@ + seq!['[', ']']);
+        assert(name@.len() > 0 ==> out@[0] == name@[0]);
+        assert(column_of(out@) =~= list_column(name@));
+    }
+    out
+}
+
+/// The column a module has for the elements of an array that is one column.
+#[verus_spec(r =>
+    ensures
+        r@ == list_column(name@),
+)]
+pub(super) fn listed(name: &str) -> String {
+    let mut out = stored(name);
+    proof_decl! { let ghost was = out@; }
+    out.push('[');
+    out.push(']');
+    proof! { assert(out@ =~= list_column(name@)); }
+    out
+}
+
 /// The list that a name such as `a[2]` is of: what stands before its last `[`, where
 /// it ends with `]`.
 #[verus_spec(r =>
@@ -545,6 +619,16 @@ pub(super) fn index_of(name: &str) -> Option<i64> {
     }
     proof! { assert(digits.take(next - at) =~= digits); }
     Some(value)
+}
+
+/// Whether a text ends with this character.
+#[verus_spec(r =>
+    ensures
+        r == (of@.len() > 0 && of@.last() == c),
+)]
+pub(super) fn ends_in(of: &str, c: char) -> bool {
+    let all = chars_of(of);
+    !all.is_empty() && all[all.len() - 1] == c
 }
 
 #[verus_verify]

@@ -104,6 +104,27 @@ fn an_outer_join_is_a_box_in_every_section() {
     }
 }
 
+/// No page has a duration in an expression, so one there is a box, never a
+/// duration beside a number. A window's is read.
+#[test]
+fn a_duration_in_an_expression_is_a_box() {
+    for events in [
+        "$e.principal.port < 5m",
+        "$e.principal.port = $f.principal.port\n$e.metadata.event_timestamp.seconds - $f.metadata.event_timestamp.seconds < 5m",
+    ] {
+        let query = format!("rule r {{ events:\n{events}\n condition: $e }}");
+        let module = lower(&query).unwrap().module.write();
+        assert!(
+            !module.contains(r#""type":"duration""#),
+            "{query}\n{module}"
+        );
+        assert!(module.contains(r#""box":"yaral""#), "{query}\n{module}");
+    }
+    let query = "rule r { events: $h = $e.principal.hostname match: $h over 5m condition: $e }";
+    let module = lower(query).unwrap().module.write();
+    assert!(module.contains(r#""5m""#), "{query}\n{module}");
+}
+
 #[test]
 fn corpus() {
     let mut queries = Vec::new();
@@ -980,7 +1001,8 @@ fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
     let column = box_in(&query, inner);
     assert_eq!(asked_of(&column), ["%t.c", "e.a", inner], "{query}");
     assert_eq!(declared(&column), DECLARED, "{query}");
-    // So is a count of events.
+    // So is a count of events, which declares nothing: the meaning tells the
+    // box of `#e` also whether its event is there, which the box is not asked.
     let query = format!(
         "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
          condition: $e and {}#e > 3 }}",
@@ -988,7 +1010,7 @@ fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
     );
     let count = box_in(&query, "not #e > 3");
     assert_eq!(asked_of(&count), ["$count.e", "not #e > 3"], "{query}");
-    assert_eq!(declared(&count), DECLARED, "{query}");
+    assert_eq!(declared(&count), [None, None, None], "{query}");
 }
 
 /// Where something in a part reads the event another way than its arguments
@@ -1411,7 +1433,7 @@ fn a_list_of_an_event_is_a_box_above_the_groups() {
         ("condition:\n namespace = \"1\"", "yaral"),
         (
             "condition:\n group(principal.ip, target.ip) = \"1\"",
-            "group",
+            "yaral",
         ),
         (
             "outcome:\n $n = arrays.length(principal.ip)",
@@ -1481,6 +1503,37 @@ fn select_reads_an_entity_and_a_detection() {
     // A detection's `detection` is repeated, and an event has none.
     let module = module_of("detection.id = \"d\"\nselect:\n detection.detection.rule_name\n");
     assert_eq!(reads_of(&module, "$whole.detection.rule_name"), 1);
+}
+
+/// What reads a field of the entity below a repeated one reads the column of
+/// the fields down to that repeated one, and the entity graph is asked for that
+/// column and no other.
+#[test]
+fn a_list_below_a_repeated_field_of_the_graph_asks_for_the_column_it_reads() {
+    for (query, read) in [
+        (
+            "arrays.length($g.graph.entity.labels.key) = 1",
+            "entity.labels",
+        ),
+        ("any $g.graph.entity.labels.key = \"x\"", "entity.labels"),
+        ("arrays.length($g.graph.entity.ip) = 1", "entity.ip"),
+        // An index ends the fields that are read as a column.
+        (
+            "arrays.length($g.graph.entity.labels[0].key) = 1",
+            "entity.labels",
+        ),
+    ] {
+        let module = module_of(query);
+        let columns = having(&module, "columns");
+        let graph: Vec<&str> = columns[0]["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| !name.starts_with("metadata."))
+            .collect();
+        assert_eq!(graph, [read], "{query}: {module}");
+    }
 }
 
 /// A sort that is left out reads nothing: a repeated field read for it would
@@ -1566,4 +1619,77 @@ fn unselect_of_many_keys_names_each_column_once() {
     ));
     let dropped = module["plans"]["main"]["drop"].as_array().unwrap();
     assert_eq!(dropped.len(), 51, "{dropped:?}");
+}
+
+/// The calls of `coalesce` in a module whose first argument has the column
+/// `field`, or a cast of it, with the second argument.
+fn coalesced<'m>(of: &'m Value, field: &str) -> Vec<&'m Value> {
+    having(of, "call")
+        .into_iter()
+        .filter(|o| o["call"] == "coalesce")
+        .filter(|o| {
+            let first = &o["args"][0];
+            first["field"] == field || first["args"][0]["field"] == field
+        })
+        .map(|o| &o["args"][1])
+        .collect()
+}
+
+/// An event that a detection may have none of reads its id and its time in whole
+/// seconds as their zero values where its rows are above the join, and as they
+/// are where the join tests them: there the row of the other side is there.
+#[test]
+fn the_id_and_time_of_an_absent_event_have_zero_values_only_above_the_join() {
+    let above = module_of(
+        "rule r { events: $x = $a.principal.hostname $x = $c.principal.hostname \
+         match: $x by 5m outcome: $o = max($c.metadata.event_timestamp.seconds) \
+         condition: $a and !$c }",
+    );
+    let zeros = coalesced(&above, "c.$time");
+    assert_eq!(zeros.len(), 1, "{above}");
+    assert_eq!(zeros[0]["const"], 0, "{above}");
+    for join in [
+        "$a.metadata.id != $c.metadata.id",
+        "$a.metadata.event_timestamp.seconds > $c.metadata.event_timestamp.seconds",
+    ] {
+        let module = module_of(&format!(
+            "rule r {{ events: $x = $a.principal.hostname $x = $c.principal.hostname {join} \
+             match: $x by 5m condition: $a and !$c }}"
+        ));
+        for column in ["a.$id", "c.$id", "a.$time", "c.$time"] {
+            assert_eq!(coalesced(&module, column).len(), 0, "{join}: {module}");
+        }
+    }
+}
+
+/// A list that a function of arrays takes counts as a level of the ten that are
+/// lowered, as any other argument does.
+#[test]
+fn the_lists_of_a_function_of_arrays_count_as_levels() {
+    let nested = |levels: usize| {
+        format!(
+            "arrays.length({}[1]{}) = 1",
+            "arrays.concat(".repeat(levels),
+            ", [2])".repeat(levels)
+        )
+    };
+    assert_eq!(boxes(&module_of(&nested(3))), [""; 0]);
+    let module = module_of(&nested(12));
+    // The three calls past the tenth level are boxes, each of its own text.
+    assert_eq!(boxes(&module), ["yaral"; 3], "{module}");
+}
+
+/// A placeholder alone in a condition says that a group has a value for it: the
+/// count of its values is more than none.
+#[test]
+fn a_placeholder_alone_in_a_condition_has_a_value_in_the_group() {
+    let module =
+        module_of("rule r { events: $p = $e.principal.hostname match: $p over 5m condition: $p }");
+    let counts: Vec<&Map<String, Value>> = having(&module, "op")
+        .into_iter()
+        .filter(|test| test["test"]["field"] == "$count.p")
+        .collect();
+    assert_eq!(counts.len(), 1, "{module}");
+    assert_eq!(counts[0]["op"], "gt", "{module}");
+    assert_eq!(counts[0]["values"][0]["const"], 0, "{module}");
 }

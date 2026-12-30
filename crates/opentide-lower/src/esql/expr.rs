@@ -4,12 +4,16 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
-use opentide_esql::reading::{Expr, Says, Sign};
+use opentide_esql::reading::{Expr, Says};
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -22,12 +26,19 @@ use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
+use super::array_proof::{
+    agrees_array, array_item, item_read, item_type, item_value, lemma_array, lemma_array_alone,
+    lemma_array_item, lemma_array_refused, list_items,
+};
+#[cfg(verus_keep_ghost)]
 use super::call_proof::is_call;
+#[cfg(verus_keep_ghost)]
+use super::compared_said::gives_opaque_not;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
     lemma_bare_plain, lemma_beside_aggregates, lemma_condition_value, lemma_constant_truth,
-    lemma_opaque, lemma_opaque_box, lemma_placed, lemma_same_state, lemma_span, lemma_unread,
-    lemma_untyped,
+    lemma_opaque, lemma_opaque_box, lemma_opaque_not_box, lemma_placed, lemma_same_state,
+    lemma_span, lemma_unread, lemma_untyped,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
@@ -37,6 +48,12 @@ use super::fits::{
     lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
     spans, typed,
 };
+#[cfg(verus_keep_ghost)]
+use super::known_proof::{
+    forgotten, lemma_known_forget, lemma_known_push, lemma_known_remove, lemma_known_replace,
+    unique_names,
+};
+use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::lemma_above_none;
 #[cfg(verus_keep_ghost)]
@@ -63,6 +80,12 @@ use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, tells, value_in, worth};
 use crate::words::{Depends, OnFailure, Repeats, Truth};
+
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
 
 /// A column of the query: the module's name for it, and what is known of it.
 #[verus_verify]
@@ -178,22 +201,55 @@ impl Columns {
         self.find(name).is_some()
     }
 
-    /// Sets the column of a name.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn insert(&mut self, name: String, column: Column) {
+    /// Sets the column of a name: the first of that name is replaced, or one is added.
+    #[verus_spec(
+        ensures
+            known_of(final(self).0@) == known_of(old(self).0@).insert(name@, column_of(column)),
+    )]
+    pub(super) fn insert(&mut self, name: String, column: Column) {
+        proof_decl! {
+            let ghost before = self.0@;
+            let ghost label = name@;
+            let ghost made = column;
+        }
         match self.find(&name) {
-            Some(i) => self.0[i].1 = column,
-            None => self.0.push((name, column)),
+            Some(i) => {
+                self.0[i] = (name, column);
+                proof! { lemma_known_replace(before, i as int, label, made, self.0@); }
+            }
+            None => {
+                self.0.push((name, column));
+                proof! { lemma_known_push(before, label, made, self.0@); }
+            }
         }
     }
 
-    /// Takes a name away.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn remove(&mut self, name: &str) {
-        if let Some(i) = self.find(name) {
+    /// Takes a name away. Where each name stands once, as the lowering keeps them, the
+    /// others are left as they were.
+    #[verus_spec(
+        ensures
+            unique_names(old(self).0@) ==> known_of(final(self).0@) == known_of(old(self).0@).remove(
+                name@,
+            ) && unique_names(final(self).0@),
+    )]
+    pub(super) fn remove(&mut self, name: &str) {
+        proof_decl! { let ghost before = self.0@; }
+        let found = self.find(name);
+        if let Some(i) = found {
             self.0.remove(i);
+        }
+        proof! {
+            match found {
+                Some(i) => {
+                    if unique_names(before) {
+                        lemma_known_remove(before, i as int, name@);
+                    }
+                },
+                None => {
+                    lemma_absent(before, name@);
+                    assert(known_of(before).remove(name@) =~= known_of(before));
+                },
+            }
         }
     }
 
@@ -204,15 +260,44 @@ impl Columns {
     }
 
     /// Leaves every name and nothing else that is known of its column.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn forget(&mut self) {
+    #[verus_spec(
+        ensures
+            known_of(final(self).0@) == known_of(old(self).0@).map_values(
+                |c: meaning::Column| forgotten(c),
+            ),
+    )]
+    pub(super) fn forget(&mut self) {
+        let mut out: Vec<(String, Column)> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.0@.len(),
+                self.0@ == old(self).0@,
+                out@.len() == i,
+                forall|j: int|
+                    0 <= j < i ==> {
+                        &&& (#[trigger] out@[j]).0@ == self.0@[j].0@
+                        &&& out@[j].1.stored@ == self.0@[j].1.stored@
+                        &&& out@[j].1.ty == Ty::Unknown
+                        &&& !out@[j].1.one
+                    },
+            decreases self.0@.len() - i,
+        ))]
         while i < self.0.len() {
-            self.0[i].1.ty = Ty::Unknown;
-            self.0[i].1.one = false;
+            let name = self.0[i].0.clone();
+            let stored = self.0[i].1.stored.clone();
+            out.push((
+                name,
+                Column {
+                    stored,
+                    ty: Ty::Unknown,
+                    one: false,
+                },
+            ));
             i += 1;
         }
+        proof! { lemma_known_forget(self.0@, out@); }
+        self.0 = out;
     }
 }
 
@@ -769,35 +854,6 @@ impl Lower<'_> {
         }
     }
 
-    /// A chain of one level's operators, from the left.
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "the contract is of the whole chain")
-    )]
-    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    fn chained(&mut self, expr: &Expr, first: &Expr, rest: &[(Sign, Expr)], stands: Stands) -> Val {
-        let mut left = self.value(first, stands);
-        let mut i = 0;
-        #[cfg_attr(
-            verus_keep_ghost,
-            verus_spec(
-                invariant
-                    i <= rest@.len(),
-                    keeps(*old(self), *self),
-                decreases rest@.len() - i,
-            )
-        )]
-        while i < rest.len() {
-            left = self.computed(left, first, rest[i].0, &rest[i].1, stands);
-            i += 1;
-        }
-        left
-    }
-
     /// `::` and the conversions it stands for.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
@@ -837,49 +893,152 @@ impl Lower<'_> {
         }
     }
 
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// The box of the text of a part under a `NOT`, which the engine reads before
+    /// it reads the part: `NOT TO_LOWER(s) == CONCAT("", "K")` is not the `not` of
+    /// the comparison.
     #[verus_spec(r =>
         ensures
-            keeps(*old(self), *final(self)),
+            gives_opaque_not(*self, r, *expr),
     )]
-    fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
-        let (mut items, mut ty) = (Vec::new(), Ty::Unknown);
+    pub(super) fn opaque_not(&self, expr: &Expr) -> Val {
+        let mut args = Vec::new();
+        if expr.has_name || matches!(expr.says, Says::Name(_) | Says::Deep) {
+            args.push(Argument::Row);
+        }
+        let mut of = pure_of(&joined("NOT", ' ', &self.of(expr.at)), args);
+        if expr.has_parameter {
+            of.why = Why::Unresolved;
+        }
+        proof_decl! { let ghost boxed = of; }
+        let term = Term::boxed(of);
+        proof! {
+            reveal_strlit("NOT");
+            lemma_opaque_not_box(*self, *expr, boxed, term);
+        }
+        Val {
+            term,
+            ty: Ty::Unknown,
+            one: false,
+        }
+    }
+
+    /// A list the query writes out, `[1, -2]`: a constant of its items. The
+    /// grammar takes numbers, truth values or texts in one, and no other part
+    /// ([`agrees_array`]); a list that has another is asked of the engine.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract is of the value in a state")
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            expr.says is List,
+            list_items(*expr) == parts@,
+        ensures
+            gives_expr(*self, r, *expr, stands),
+            bare(*self, r, *expr, stands),
+    )]
+    fn array(&self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
+        // A list of one is that value where it is read as a condition
+        // (`WHERE [true]`), so a list of one truth value is that truth value.
+        let truth = if parts.len() == 1 && !parts[0].0 {
+            match &parts[0].1.says {
+                Says::Bool(of) => Some(*of),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(of) = truth {
+            let r = constant(Constant::Bool(of), Ty::Bool);
+            proof! { lemma_array_alone(*self, r, *expr, stands); }
+            return r;
+        }
+        let mut items: Vec<Json> = Vec::with_capacity(parts.len());
+        let mut ty = Ty::Unknown;
         let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= parts@.len(),
+                    items@.len() == i,
+                    list_items(*expr) == parts@,
+                    expr.says is List,
+                    forall|k: int|
+                        0 <= k < i ==> array_item(#[trigger] parts@[k])
+                            && formal::value_of(json(items@[k])) == item_value(parts@[k]),
+                    agrees_array(cols_of(self.env), *expr) ==> ty == if i == 0 {
+                        Ty::Unknown
+                    } else {
+                        item_type(parts@[0])
+                    },
+                decreases parts@.len() - i,
+            )
+        )]
         while i < parts.len() {
-            let (minus, part) = &parts[i];
-            let of = match &part.says {
-                Says::Number(written) if *minus => number(&negated_number(written)),
-                Says::Number(written) => number(written),
-                _ => {
-                    let of = self.value(part, stands);
-                    match of.term.as_constant() {
-                        Some((json, None)) => Some((Constant::Json(copy(json)), of.ty)),
-                        _ => None,
+            let minus = parts[i].0;
+            let part = &parts[i].1;
+            let read = match &part.says {
+                Says::Number(written) => {
+                    if minus {
+                        let negative = negated_number(written);
+                        number(negative.as_str())
+                    } else {
+                        number(written)
                     }
                 }
+                Says::Bool(of) if !minus => Some((Constant::Bool(*of), Ty::Bool)),
+                Says::Text(Some(of)) if !minus => Some((Constant::Text(of.clone()), Ty::Text)),
+                _ => None,
             };
-            let Some((of, of_ty)) = of else {
+            proof_decl! { let ghost taken = read; }
+            proof! { assert(item_read(parts@[i as int], taken)); }
+            let Some((of, of_ty)) = read else {
+                let r = self.opaque(expr);
+                proof! {
+                    lemma_array_refused(cols_of(self.env), *expr, parts@, i as int);
+                    lemma_opaque(*self, r, *expr, stands);
+                    lemma_bare_plain(*self, r, *expr, stands);
+                }
+                return r;
+            };
+            let term = Term::constant(of);
+            let Some((inner, _)) = term.as_constant() else {
+                proof! { assert(false); }
                 return self.opaque(expr);
             };
-            let of = Term::constant(of);
-            let Some((json, _)) = of.as_constant() else {
-                return self.opaque(expr);
-            };
-            items.push(copy(json));
-            ty = if matches!(ty, Ty::Unknown) {
+            let one = copy(inner);
+            proof! { lemma_array_item(parts@[i as int], taken, json(one)); }
+            items.push(one);
+            ty = if i == 0 {
                 of_ty
+            } else if same_type(ty, of_ty) {
+                ty
             } else {
                 ty.with(of_ty)
             };
+            proof! {
+                reveal(agrees_array);
+                if agrees_array(cols_of(self.env), *expr) {
+                    let all = list_items(*expr);
+                    assert(all == parts@);
+                    assert(all[i as int] == parts@[i as int]);
+                    assert(item_type(all[i as int]) == item_type(all[0]));
+                }
+            }
             i += 1;
         }
-        let ty = type_of_items(&items, ty);
-        Val {
-            term: Term::constant(Constant::Json(list(items))),
+        proof_decl! { let ghost kept = items@; }
+        let all = list(items);
+        proof_decl! { let ghost made = Constant::Json(all); }
+        let r = Val {
+            term: Term::constant(Constant::Json(all)),
             ty,
             one: false,
-        }
+        };
+        proof! { lemma_array(*self, r, *expr, parts@, kept, made, stands); }
+        r
     }
 
     /// The nanoseconds of a span a query writes, where it always has as many.
@@ -906,7 +1065,7 @@ impl Lower<'_> {
     )]
     pub(super) fn span(&self, expr: &Expr) -> Option<Length> {
         match &expr.says {
-            Says::Interval(count, unit) => length(count, unit),
+            Says::Interval(count, unit) => length(count, unit, false),
             Says::Text(_) => length_of(&self.string(expr)?),
             _ => None,
         }
@@ -1186,24 +1345,52 @@ fn named(env: &Env, name: &str) -> Val {
     r
 }
 
-/// The type of a list's elements: that of a text or a truth value where the
-/// first is one.
-// unproved(pending #5242)
-fn type_of_items(items: &[Json], ty: Ty) -> Ty {
-    if items.is_empty() {
-        return ty;
-    }
-    match &items[0].kind {
-        Is::Str(_) => Ty::Text,
-        Is::Bool(_) => Ty::Bool,
-        _ => ty,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::cast_function;
+    use super::{Column, Columns, cast_function};
+    use crate::esql::value::Ty;
     use opentide_esql::Catalog;
+
+    fn column(stored: &str, ty: Ty, one: bool) -> Column {
+        Column {
+            stored: stored.to_owned(),
+            ty,
+            one,
+        }
+    }
+
+    fn names(of: &Columns) -> Vec<&str> {
+        of.list().iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// What the proved contracts of `insert`, `remove` and `forget` say, held to the code.
+    #[test]
+    fn a_column_is_set_taken_away_and_forgotten_as_the_proof_says() {
+        let mut of = Columns::default();
+        of.insert("a".to_owned(), column("a1", Ty::Int, true));
+        of.insert("b".to_owned(), column("b1", Ty::Text, false));
+        // The first of a name is replaced, and no other name is touched.
+        of.insert("a".to_owned(), column("a2", Ty::Long, false));
+        assert_eq!(names(&of), ["a", "b"]);
+        assert_eq!(
+            of.get("a"),
+            Some(&column("a2", Ty::Long, false)),
+            "the column set is the one read"
+        );
+        assert_eq!(of.get("b"), Some(&column("b1", Ty::Text, false)));
+        // A name taken away leaves the others, and one that is not there leaves all.
+        of.remove("zzz");
+        assert_eq!(names(&of), ["a", "b"]);
+        of.remove("a");
+        assert_eq!(names(&of), ["b"]);
+        assert_eq!(of.get("a"), None);
+        // Forgotten, a column keeps its name and where it is stored, and nothing else.
+        of.insert("c".to_owned(), column("c1", Ty::Double, true));
+        of.forget();
+        assert_eq!(names(&of), ["b", "c"]);
+        assert_eq!(of.get("b"), Some(&column("b1", Ty::Unknown, false)));
+        assert_eq!(of.get("c"), Some(&column("c1", Ty::Unknown, false)));
+    }
 
     #[test]
     fn every_type_of_the_catalog_casts_by_its_function() {

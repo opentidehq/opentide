@@ -206,12 +206,55 @@ pub fn copy(of: &Json) -> Json {
     r
 }
 
+verus! {
+
+/// The last of some members that has a key.
+pub open spec fn last_in(of: Seq<(String, Json)>, key: Seq<char>) -> Option<Json>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        None
+    } else if of.last().0@ == key {
+        Some(of.last().1)
+    } else {
+        last_in(of.drop_last(), key)
+    }
+}
+
+/// The member under a key of an object.
+pub open spec fn last_under(of: Json, key: Seq<char>) -> Option<Json> {
+    match of.kind {
+        Is::Object(members) => last_in(members@, key),
+        _ => None,
+    }
+}
+
+/// Members without the key after one leave the last with it where it is.
+proof fn lemma_last_in(of: Seq<(String, Json)>, key: Seq<char>, n: int)
+    requires
+        0 <= n <= of.len(),
+        forall|k: int| n <= k < of.len() ==> (#[trigger] of[k]).0@ != key,
+    ensures
+        last_in(of, key) == last_in(of.take(n), key),
+    decreases of.len(),
+{
+    if n == of.len() {
+        assert(of.take(n) =~= of);
+    } else {
+        lemma_last_in(of.drop_last(), key, n);
+        assert(of.drop_last().take(n) =~= of.take(n));
+    }
+}
+
+} // verus!
+
 /// What is under a key of an object: the last there, as the definition has it.
 #[must_use]
 #[verus_spec(r =>
     ensures
-        r matches Some(v) ==> get(json(*of), key@) == Some(json(*v)),
-        r is None ==> get(json(*of), key@) is None,
+        r matches Some(v) ==> get(json(*of), key@) == Some(json(*v)) && last_under(*of, key@)
+            == Some(*v),
+        r is None ==> get(json(*of), key@) is None && last_under(*of, key@) is None,
 )]
 pub fn under<'j>(of: &'j Json, key: &str) -> Option<&'j Json> {
     let Is::Object(members) = &of.kind else {
@@ -228,11 +271,18 @@ pub fn under<'j>(of: &'j Json, key: &str) -> Option<&'j Json> {
     while i > 0 {
         i -= 1;
         if members[i].0.as_str() == key {
-            proof! { lemma_under(json(*of)->Object_0, key@, i as int); }
+            proof! {
+                lemma_under(json(*of)->Object_0, key@, i as int);
+                lemma_last_in(members@, key@, i as int + 1);
+                assert(members@.take(i as int + 1).last() == members@[i as int]);
+            }
             return Some(&members[i].1);
         }
     }
-    proof! { lemma_under(json(*of)->Object_0, key@, -1); }
+    proof! {
+        lemma_under(json(*of)->Object_0, key@, -1);
+        lemma_last_in(members@, key@, 0);
+    }
     None
 }
 
@@ -1266,6 +1316,7 @@ impl Term {
             plainly(r.formal()),
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
+            get(r.formal(), "bool"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Choose(ps, other) && cases_say(cases@, ps) && match (otherwise, other) {
                     (Some(of), Some(x)) => says_term(of.formal(), *x),
@@ -1294,7 +1345,7 @@ impl Term {
         let r = object(of);
         proof! {
             lemma_plainly(json(r));
-            letters!["choose" "else" "const" "field"];
+            letters!["choose" "else" "const" "field" "bool"];
             if otherwise is Some {
                 let all = seq![
                     ("choose"@, each_case(cases@)),
@@ -1303,11 +1354,13 @@ impl Term {
                 assert(json(r)->Object_0 =~= all);
                 lemma_under(all, "const"@, -1);
                 lemma_under(all, "field"@, -1);
+                lemma_under(all, "bool"@, -1);
             } else {
                 let all = seq![("choose"@, each_case(cases@))];
                 assert(json(r)->Object_0 =~= all);
                 lemma_under(all, "const"@, -1);
                 lemma_under(all, "field"@, -1);
+                lemma_under(all, "bool"@, -1);
             }
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Choose(ps, other) && cases_say(cases@, ps) && match (otherwise, other) {
@@ -1513,6 +1566,7 @@ impl Term {
             plainly(r.formal()),
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
+            get(r.formal(), "bool"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Open(of) && term_opens(of, *why, one.formal(), other.formal())),
     )]
@@ -1526,8 +1580,10 @@ impl Term {
             reveal_strlit("reason");
             reveal_strlit("const");
             reveal_strlit("field");
+            reveal_strlit("bool");
             lemma_under(json(r)->Object_0, "const"@, -1);
             lemma_under(json(r)->Object_0, "field"@, -1);
+            lemma_under(json(r)->Object_0, "bool"@, -1);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Open(of) && term_opens(of, *why, one.formal(), other.formal())) by {
@@ -1567,6 +1623,17 @@ impl Term {
     }
 }
 
+verus! {
+
+impl Term {
+    /// What is written under `const`.
+    pub closed spec fn const_member(self) -> Option<Json> {
+        last_under(self.0, "const"@)
+    }
+}
+
+} // verus!
+
 #[verus_verify]
 impl Term {
     /// The constant it is, where it is one.
@@ -1575,6 +1642,8 @@ impl Term {
         ensures
             r matches Some((v, _)) ==> get(self.formal(), "const"@) == Some(json(*v)),
             r is None ==> get(self.formal(), "const"@) is None,
+            r matches Some((v, _)) ==> self.const_member() == Some(*v),
+            r is None ==> self.const_member() is None,
             r matches Some((_, kind)) ==> match get(self.formal(), "type"@) {
                 Some(formal::Json::Str(name)) => kind matches Some(k) && k@ == name,
                 _ => kind is None,

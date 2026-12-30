@@ -10,11 +10,13 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline, Stage};
 
+use crate::esql::value::stored;
 use crate::form::{Choice, Constant, From, Limit, Op, Predicate, Term};
 use crate::words::{As, DropKeep, Maps, Truth};
 
 use super::expr::Ty;
 use super::filter::regexp;
+use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer};
 
@@ -37,10 +39,6 @@ impl Lowerer<'_> {
         flat(&call.literal(parameter)?)
     }
 
-    pub(super) fn whole(&self, of: i64, at: ByteSpan) -> Term {
-        self.at(Term::constant(Constant::Int(of)), at)
-    }
-
     /// The elements of an array from one place on, up to the first gap, and to
     /// another place where one is given. An event without them has none.
     pub(super) fn elements(
@@ -51,7 +49,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> Term {
         if cols.lists.contains(name) {
-            let list = self.at(Term::field(name, None), at);
+            let list = self.at(Term::field(&listed(name), None), at);
             let none = self.at(Term::call("list", Vec::new()), at);
             let list = self.at(Term::call("coalesce", vec![list, none]), at);
             if from == 0 && to.is_none() {
@@ -274,9 +272,8 @@ impl Lowerer<'_> {
         if call.name == "array:eval" && self.array(call, "array").as_ref() != Some(&name) {
             return self.write_over(flow, &name, list, Some("eval_target"), at);
         }
-        flow.cols.set(&name, false);
-        flow.cols.lists.insert(name.clone());
-        self.node(flow, at, |plan| plan.map(vec![(name, list)]));
+        flow.cols.set_list(&name);
+        self.node(flow, at, |plan| plan.map(vec![(listed(&name), list)]));
     }
 
     /// `array:length()`, which is 0 for what is no array.
@@ -368,6 +365,12 @@ impl Lowerer<'_> {
         );
         let before = flow.cols.clone();
         self.expanded(flow, at, &field, list, empty);
+        if before.lists.contains(&field) {
+            // Its elements are the rows now.
+            let gone = vec![listed(&field)];
+            self.node(flow, at, |plan| plan.without(gone));
+            flow.cols.no_list(&field);
+        }
         if !before.changed && !before.made.contains("@id") && self.mentions("@id") {
             // Each has the event's identity with its place.
             let id = self.at(Term::field("$id", None), at);
@@ -388,9 +391,9 @@ impl Lowerer<'_> {
         list: Term,
         empty: Choice<DropKeep>,
     ) {
-        let name = column.to_owned();
+        let name = stored(column);
+        let pair = vec![(name.clone(), name.clone())];
         self.node(flow, at, |plan| plan.map(vec![(name, list)]));
-        let pair = vec![(column.to_owned(), column.to_owned())];
         self.node(flow, at, |plan| {
             plan.expand(pair, DropKeep::Drop, empty, Maps::One)
                 .with("index", "_index")

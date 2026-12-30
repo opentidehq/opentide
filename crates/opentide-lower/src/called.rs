@@ -48,6 +48,10 @@ use crate::made::{
     says_function, says_term, terms_say,
 };
 #[cfg(verus_keep_ghost)]
+use crate::told::outcomes::drafts::lemma_call_worth_any;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, called as called_by, of_each, worth_any};
+#[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, gives, lemma_constant_worth, lemma_each, lemma_text_worth, tells, true_when, worth,
 };
@@ -227,7 +231,7 @@ pub proof fn lemma_one_again(v: Value)
 }
 
 /// Only `missing` and a list of several have no text.
-proof fn lemma_has_text(v: Value)
+pub proof fn lemma_has_text(v: Value)
     ensures
         as_text(one(v)) == as_text(v),
         as_text(v) is None <==> one(v) is Missing || one(v) is List,
@@ -419,6 +423,77 @@ proof fn lemma_read_full(j: formal::Json, args: formal::Json, deep: nat, f: mean
     names!();
     letters!["case" "full"];
     Case::Full.lemma_reads();
+    reveal(form::function_form);
+    reveal(form::lower_form);
+}
+
+/// `lower` of every letter by Unicode's simple mapping.
+pub open spec fn simple_lower() -> means::Function {
+    means::Function::Lower { case: means::Choice::Set(Cased::Simple) }
+}
+
+/// What `lower` by Unicode's simple mapping makes of the outcomes of a text.
+pub open spec fn lowered_comes(e: Env, may: Comes) -> Comes {
+    of_each(seq![may], called_by(e, simple_lower(), false))
+}
+
+/// What it gives.
+pub proof fn lemma_simple(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, simple_lower(), seq![v], false, inner) == Ok::<Value, Stop>(
+            per_text(v, |s: Text| Value::Str(unicode_lower(s, false))),
+        ),
+{
+    reveal(call);
+    reveal(function);
+    lemma_has_text(v);
+    let own = seq![v].map_values(|v: Value| one(v));
+    assert(own =~= seq![one(v)]);
+    assert(own[0] == one(v));
+}
+
+/// `lower` with that case.
+proof fn lemma_simple_made(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("lower"@, each(args)),
+        put_in(first.formal(), "case"@, Case::Simple.formal(), r.formal()),
+    ensures
+        made_call(r, simple_lower(), args),
+        plainly(r.formal()),
+{
+    names!();
+    letters!["case" "simple" "field" "const" "row"];
+    lemma_calls("lower"@, each(args));
+    lemma_option(first.formal(), "lower"@, each(args), "case"@, Case::Simple.formal(), r.formal());
+    lemma_plain_option(
+        first.formal(),
+        "lower"@,
+        each(args),
+        "case"@,
+        Case::Simple.formal(),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == simple_lower() && terms_say(
+        each(args),
+        xs,
+    )) by {
+        let deep = lemma_called(r.formal(), "lower"@, each(args), x);
+        lemma_read_simple(r.formal(), each(args), deep, x->Call_0);
+    }
+}
+
+/// A `lower` that says `simple` is read as that.
+proof fn lemma_read_simple(j: formal::Json, args: formal::Json, deep: nat, f: means::Function)
+    requires
+        calls(j, "lower"@, args),
+        form::function_form(form::readers(deep), j) == Some(f),
+    ensures
+        get(j, "case"@) == Some(formal::Json::Str("simple"@)) ==> f == simple_lower(),
+{
+    names!();
+    letters!["case" "simple"];
+    Case::Simple.lemma_reads();
     reveal(form::function_form);
     reveal(form::lower_form);
 }
@@ -1063,6 +1138,38 @@ pub fn in_full_lower_case(of: Term) -> Term {
                 lemma_full(w.env, v, inner);
             }
             lemma_call_worth(w, r, full_lower(), given, at, seq![v], u);
+        }
+    }
+    r
+}
+
+/// A text in Unicode's lower case, each character by its simple mapping.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, per_text(v, |s: Text| Value::Str(unicode_lower(s, false)))),
+        forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, of, at, may) ==> worth_any(w, r, at, lowered_comes(w.env, may)),
+)]
+pub fn in_simple_lower_case(of: Term) -> Term {
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let first = Term::call("lower", args);
+    proof_decl! { let ghost before = first; }
+    let r = first.with("case", Case::Simple);
+    proof! {
+        lemma_simple_made(before, r, given);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, per_text(v, |s: Text| Value::Str(unicode_lower(s, false)))) by {
+            let u = per_text(v, |s: Text| Value::Str(unicode_lower(s, false)));
+            let values = seq![v];
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, simple_lower(), values, false, inner) == Ok::<Value, Stop>(u) by {
+                lemma_simple(w.env, v, inner);
+            }
+            lemma_call_worth(w, r, simple_lower(), given, at, seq![v], u);
+        }
+        assert forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, of, at, may) implies worth_any(w, r, at, lowered_comes(w.env, may)) by {
+            assert(given =~= seq![of]);
+            lemma_call_worth_any(w, r, simple_lower(), false, given, at, seq![may]);
         }
     }
     r

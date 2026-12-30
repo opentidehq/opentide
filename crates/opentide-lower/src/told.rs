@@ -75,14 +75,24 @@ use crate::made::{
 };
 
 #[cfg(verus_keep_ghost)]
+pub mod algebra;
+#[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
+pub mod either;
+#[cfg(verus_keep_ghost)]
 pub mod exact;
+#[cfg(verus_keep_ghost)]
+pub mod expanded;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 pub mod filled;
 #[cfg(verus_keep_ghost)]
+pub mod folded;
+#[cfg(verus_keep_ghost)]
 pub mod groups;
+#[cfg(verus_keep_ghost)]
+pub mod joined;
 #[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
@@ -90,13 +100,21 @@ pub mod many;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
 #[cfg(verus_keep_ghost)]
+pub mod parts;
+#[cfg(verus_keep_ghost)]
 pub mod pending;
+#[cfg(verus_keep_ghost)]
+pub mod plans;
 #[cfg(verus_keep_ghost)]
 pub mod rows;
 #[cfg(verus_keep_ghost)]
 pub mod sequences;
 #[cfg(verus_keep_ghost)]
+pub mod unordered;
+#[cfg(verus_keep_ghost)]
 pub mod windowed;
+#[cfg(verus_keep_ghost)]
+pub mod windows;
 
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -1768,6 +1786,46 @@ pub proof fn lemma_keep_first_tells(w: World, p: means::Plan, at: Scope)
     }
 }
 
+/// A `keep` of no rows, with no `per` and no order, that fails past its number: it gives no row
+/// where its input has none, and stops the run where it has one.
+pub proof fn lemma_keep_none_tells(w: World, p: means::Plan, at: Scope)
+    requires
+        p matches means::Plan::Keep { n, per, order, past, .. } && n == means::Choice::Set(0nat)
+            && per.terms.len() == 0 && order == means::Choice::Set(Seq::<means::OrderKey>::empty())
+            && past == means::Choice::Set(PastKeep::Fail),
+    ensures
+        p matches means::Plan::Keep { input, .. } && match table(w, *input, at.part(0)) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => if rows.len() == 0 {
+                table(w, p, at) matches Ok(out) && out.len() == 0
+            } else {
+                table(w, p, at) == Err::<Table, Stop>(Stop::Run)
+            },
+        },
+{
+    keep_is(w, p, at);
+    if let means::Plan::Keep { input, n, per, order, ties, past } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let (by, keys) = (ordering(w, order), keyed(w, per));
+            reveal(keyed);
+            reveal(ordering);
+            reveal(opentide_semantics::meaning::by);
+            reveal(reads);
+            assert(keys.terms =~= Seq::empty());
+            assert(by =~= Seq::empty());
+            reveal(nodes::keep);
+            reveal_with_fuel(each_row, 2);
+            let here = at.part(9);
+            let len = rows.len();
+            lemma_one_group(keys, rows, here.part(0), len);
+            if len > 0 {
+                let all = Seq::new(len, |i: int| i);
+                lemma_ordered_by_nothing(w.env, rows, all, here.part(1));
+            }
+        }
+    }
+}
+
 /// The same of the node's table.
 proof fn lemma_first_rows(e: Env, rows: Table, n: nat, per: KeyedBy, at: Scope)
     requires
@@ -1908,6 +1966,26 @@ proof fn lemma_ordered_by_nothing(e: Env, rows: Table, all: Seq<int>, at: Scope)
     assert(in_picked_order(e, rows, all, at) == order);
     assert(each_row(len, place) == Ok::<Seq<Placed>, Stop>(found));
     assert(sorted(found, tied) == found);
+}
+
+/// Where each passes, a filter leaves all.
+pub proof fn lemma_all_stay<T>(of: Seq<T>, passes: spec_fn(T) -> bool)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> passes(#[trigger] of[i]),
+    ensures
+        of.filter(passes) == of,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies passes(#[trigger] rest[i]) by {
+            assert(rest[i] == of[i]);
+        }
+        lemma_all_stay(rest, passes);
+        assert(passes(of[of.len() - 1]));
+        assert(rest.push(of.last()) =~= of);
+    }
 }
 
 /// Where each number below `n` gives one row, the rows are those, in order.

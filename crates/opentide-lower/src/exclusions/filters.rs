@@ -590,6 +590,7 @@ pub fn filtered(
         mended: lowered.mended,
         as_drafted: false,
         unread: lowered.unread,
+        large: lowered.large,
     })
 }
 
@@ -788,6 +789,7 @@ pub fn excepted(
         mended: lowered.mended,
         as_drafted: false,
         unread: lowered.unread,
+        large: lowered.large,
     })
 }
 
@@ -954,7 +956,20 @@ proof fn lemma_replaced_main(
     lemma_inside(q, "input"@);
     lemma_inside(q, "where"@);
     lemma_one_form_plan(p, p, *filter->Filter_input, m.plans["main"@]);
-    assert(n.plans =~= m.plans.insert("main"@, n.plans["main"@]));
+    // Key by key, which the solver does not always find by itself.
+    let put = m.plans.insert("main"@, n.plans["main"@]);
+    assert forall|name: Seq<char>|
+        #![trigger put.dom().contains(name)]
+        put.dom().contains(name) == n.plans.dom().contains(name) by {
+        assert(m.plans.dom().contains(name) == n.plans.dom().contains(name));
+    }
+    assert forall|name: Seq<char>| #![trigger put[name]] put.dom().contains(name) implies put[name]
+        == n.plans[name] by {
+        if name != "main"@ {
+            assert(m.plans.dom().contains(name));
+        }
+    }
+    assert(n.plans =~= put);
 }
 
 /// What `all` of some values is read as is all of what they say, each plain.
