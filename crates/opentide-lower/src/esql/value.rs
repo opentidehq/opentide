@@ -12,11 +12,11 @@ use opentide_mir::{Kind as Is, Value as Read, read_number};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::expr_proof::{lemma_read_digits, lemma_span_text};
+use super::expr_proof::{lemma_read_digits, lemma_span_text, lemma_span_text_ends};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     calendar, column_in, const_of, digits_only, fits_64, int_of, number_says, refused,
-    representable, signed_digits, text_of, with_type,
+    representable, signed_digits, signed_text, text_of, with_type,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -528,12 +528,14 @@ fn is_space(c: char) -> bool {
 #[verus_spec(r =>
     ensures
         ({
-            let of = meaning::span_text(trimmed_end(text@, |c: char| unicode_space(c)));
+            let of = meaning::span_text(text@);
             &&& r matches Some(Length::Months(_)) ==> calendar(of)
             &&& r matches Some(Length::Fixed(n)) ==> of == Some(meaning::Span::Clock(n as int))
             &&& r matches Some(Length::Days(n)) ==> of == Some(meaning::Span::Days(n as int))
-            &&& representable(of) && r is None ==> of is None
-            &&& representable(of) && calendar(of) ==> r matches Some(Length::Months(_))
+            &&& !signed_text(text@) && representable(of) && r is None ==> of is None
+            &&& !signed_text(text@) && representable(of) && calendar(of) ==> r matches Some(
+                Length::Months(_),
+            )
         }),
 )]
 #[expect(clippy::manual_is_ascii_check, reason = "the form the proof reads")]
@@ -589,7 +591,9 @@ pub(super) fn length_of(text: &str) -> Option<Length> {
     let unit_text = part(&of, unit, end);
     proof! {
         lemma_span_text(of@.take(end as int), start as int, cut as int, unit as int);
+        lemma_span_text_ends(text@);
         assert(trimmed_end(of@.take(end as int), |c: char| unicode_space(c)) == of@.take(end as int));
+        assert(of@.take(end as int).len() > 0 ==> of@.take(end as int).last() == of@[end - 1]);
         assert(of@.take(end as int).subrange(start as int, cut as int) =~= count@);
         assert(of@.take(end as int).skip(unit as int) =~= unit_text@);
     }

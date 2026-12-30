@@ -453,7 +453,7 @@ impl Lower<'_> {
     /// The texts that some expressions are, where each is one.
     // unproved(pending #5242)
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn strings(&self, parts: &[Expr]) -> Option<Vec<String>> {
+    pub(super) fn strings(&self, parts: &[Expr]) -> Option<Vec<String>> {
         let mut texts = Vec::new();
         let mut i = 0;
         while i < parts.len() {
