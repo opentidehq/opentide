@@ -4,11 +4,32 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{plainly, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, worth};
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 use opentide_yaral::reading::{Call, Kind, Part};
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::expr::lemma_placed_worth;
 use super::fields::Source;
+#[cfg(verus_keep_ghost)]
+use super::fits::{count_column, fits, grows};
 use super::funcs::arguments;
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::counted;
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, From, Json, Limit, Order, Predicate, Term,
@@ -38,56 +59,97 @@ pub(super) const AGGREGATES: &[&str] = &[
     "window.variance",
 ];
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// The number of different events or values a `#` variable stands for.
+    #[verus_spec(r =>
+        ensures
+            grows(*old(self), *final(self)),
+            plainly(r.formal()),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s)]
+                ctx is Grouped && fits(*final(self), ctx, q, w, s) ==> worth(
+                    w,
+                    r,
+                    s,
+                    counted(q, name@),
+                ),
+    )]
     pub(super) fn count_of(&mut self, name: &str, at: ByteSpan, ctx: Ctx) -> Term {
         let place = self.session.place(at);
         if !matches!(ctx, Ctx::Grouped) {
-            let of = Boxed::new(
-                "yaral.count",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(name).at(place, self.session.via()))],
-            );
-            return Term::boxed(of).at(place, self.session.via());
+            let named = Term::text(name).at(place, self.session.via());
+            let of = Boxed::new("yaral.count", Why::Unsupported, vec![Argument::Of(named)]);
+            let made = Term::boxed(of);
+            proof_decl! { let ghost first = made; }
+            return made.at(place, self.session.via());
         }
-        let column = format!("$count.{name}");
-        if !self.counts.iter().any(|(n, _)| n == name) {
-            let input = self.input_counted(name);
-            let of = if let Some(input) = input {
-                self.there(input, Ctx::Above).at(place, self.session.via())
-            } else if let Some(found) = self.placeholders.get(name) {
-                let input = found.inputs.first().copied().unwrap_or(0);
-                let value = format!("$ph.{name}");
-                self.named(input, &value, Ctx::Above)
-                    .at(place, self.session.via())
-            } else {
-                Term::constant(Constant::Missing).at(place, self.session.via())
-            };
-            // A row that is there has a marker and no id: such rows are only
-            // ever counted as none or some.
-            let of = if input.is_some_and(|i| self.has_no_id(i)) {
-                Agg::Count(of)
-            } else {
-                Agg::Distinct(of)
-            };
-            let mut made = Aggregate::new(&column, of).at(place, self.session.via());
-            let sharing = match (input, self.placeholders.get(name)) {
-                (None, Some(found)) => found.inputs.iter().copied().collect(),
-                _ => BTreeSet::new(),
-            };
-            let sharing: Vec<_> = sharing.into_iter().map(|i| BTreeSet::from([i])).collect();
-            if let Some(there) = self.all_there(&sharing, place) {
-                made = made.only(Predicate::open(
-                    &self.profile.unknown("absent_shared"),
-                    there,
-                    Predicate::literal(Truth::True).at(place, &[]),
-                ));
+        let mut column = "$count.".to_owned();
+        column.push_str(name);
+        if let Some(made) = self.new_count(name, column.as_str(), place) {
+            self.counts.push(made);
+        }
+        let made = Term::field(column.as_str(), None);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(place, self.session.via());
+        proof! {
+            reveal_strlit("$count.");
+            assert(column@ == count_column(name@));
+            assert forall|q: Asked, w: World, s: Scope| #![trigger fits(*self, ctx, q, w, s)]
+                fits(*self, ctx, q, w, s) implies worth(w, r, s, counted(q, name@)) by {
+                let v = counted(q, name@);
+                assert(gives(w, means::Term::Field(count_column(name@), None), s, v));
+                assert(worth(w, first, s, v));
+                lemma_placed_worth(w, r, first, s, v);
             }
-            self.counts.push((name.to_owned(), made));
         }
-        Term::field(&column, None).at(place, self.session.via())
+        r
     }
 
+    /// How a variable that `condition` counts is counted, where it is not yet.
+    // unproved(library): it claims nothing; the column's value is what the
+    // groups have under it (`fits_counts`)
+    #[verus_verify(external_body)]
+    fn new_count(&self, name: &str, column: &str, place: ByteSpan) -> Option<(String, Aggregate)> {
+        if self.counts.iter().any(|(n, _)| n == name) {
+            return None;
+        }
+        let input = self.input_counted(name);
+        let of = if let Some(input) = input {
+            self.there(input, Ctx::Above).at(place, self.session.via())
+        } else if let Some(found) = self.placeholders.get(name) {
+            let input = found.inputs.first().copied().unwrap_or(0);
+            let value = format!("$ph.{name}");
+            self.named(input, &value, Ctx::Above)
+                .at(place, self.session.via())
+        } else {
+            Term::constant(Constant::Missing).at(place, self.session.via())
+        };
+        // A row that is there has a marker and no id: such rows are only
+        // ever counted as none or some.
+        let of = if input.is_some_and(|i| self.has_no_id(i)) {
+            Agg::Count(of)
+        } else {
+            Agg::Distinct(of)
+        };
+        let mut made = Aggregate::new(column, of).at(place, self.session.via());
+        let sharing = match (input, self.placeholders.get(name)) {
+            (None, Some(found)) => found.inputs.iter().copied().collect(),
+            _ => BTreeSet::new(),
+        };
+        let sharing: Vec<_> = sharing.into_iter().map(|i| BTreeSet::from([i])).collect();
+        if let Some(there) = self.all_there(&sharing, place) {
+            made = made.only(Predicate::open(
+                &self.profile.unknown("absent_shared"),
+                there,
+                Predicate::literal(Truth::True).at(place, &[]),
+            ));
+        }
+        Some((name.to_owned(), made))
+    }
+}
+
+impl Lowering<'_, '_> {
     /// A function of many rows, which only `outcome` has.
     // unproved(pending #5246)
     pub(super) fn aggregate(&mut self, expr: &Part, name: &str, call: &Call, depth: u32) -> Term {
