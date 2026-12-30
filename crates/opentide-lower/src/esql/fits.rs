@@ -23,7 +23,7 @@
 //! - `-x` of `-2147483648`, of a span in a text, or of a number too large once
 //!   negated (`minus_types`, `minus`);
 //! - a span of months, years, no unit or a number that is not digits, or in a
-//!   text that ends in a blank (`interval`, `span_text`);
+//!   text that starts with a sign (`interval`, `span_text`);
 //! - an `integer` column that holds a fraction (`range`);
 //! - a `CASE` of one argument, of `*` or a map as an argument, or of values of two
 //!   types that it does not cast, which Elasticsearch refuses (`case_types`); a first
@@ -56,7 +56,7 @@ use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
-use opentide_semantics::function::{date_diff, different, present, trimmed_end};
+use opentide_semantics::function::{date_diff, different, present, trimmed_end, trimmed_start};
 use opentide_semantics::json::{self as formal, as_text};
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
@@ -480,13 +480,21 @@ pub(super) open spec fn digits_only(of: Text) -> bool {
     forall|i: int| 0 <= i < of.len() ==> '0' <= #[trigger] of[i] <= '9'
 }
 
-/// A span in a text that ends in a blank. The lowering reads it as Elasticsearch
-/// does, without the blank, and `meaning` takes the blank for part of the unit
-/// (`EVAL a = d + "1 month "`).
+/// Whether a text, once the blanks around it are off, starts with a sign.
+pub(super) open spec fn signed_text(s: Text) -> bool {
+    let text = trimmed_end(
+        trimmed_start(s, |c: char| unicode_space(c)),
+        |c: char| unicode_space(c),
+    );
+    text.len() > 0 && (text[0] == '-' || text[0] == '+')
+}
+
+/// A span in a text that starts with a sign. `meaning` reads the number with
+/// its sign, as `Integer.parseInt` does (`TO_DATEPERIOD("-3 days")` is a span of
+/// minus three days, a case of #5751), and the lowering reads digits alone: it
+/// asks the engine.
 pub(super) open spec fn agrees_span_text(of: Expr) -> bool {
-    of.says matches Says::Text(Some(s)) ==> meaning::span_text(s@) == meaning::span_text(
-        trimmed_end(s@, |c: char| unicode_space(c)),
-    )
+    of.says matches Says::Text(Some(s)) ==> !signed_text(s@)
 }
 
 /// A span of months or years is a text here and a box to the lowering, one that
@@ -598,12 +606,13 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
 }
 
 /// An `OR`: the lowering reads two comparisons of one operand as one `IN` where
-/// they are written `==`, whatever their texts, and no `IN` and no pattern. It
-/// computes an `IN` that says one text twice, where the engine makes `==` of it
-/// that ignores case: `WHERE TO_LOWER(s) IN ("k", "k") OR c == 1`.
+/// they are written `==`, whatever their texts, and no `IN` and no pattern. An
+/// `IN` of a casing that says one text twice is a box that asks the engine
+/// (`open_in` of `meaning`), which the theorem leaves out: `WHERE TO_LOWER(s) IN
+/// ("k", "k") OR c == 1`.
 pub(super) open spec fn agrees_any(of: Expr) -> bool {
     &&& of.says matches Says::Any(parts) ==> forall|i: int|
-        0 <= i < parts@.len() ==> !#[trigger] meaning::repeated(parts@, i)
+        0 <= i < parts@.len() ==> !meaning::lone_in(#[trigger] parts@[i])
     &&& of.says matches Says::Any(parts) ==> forall|i: int, j: int|
         0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && (#[trigger] meaning::cased_test(
             parts@[i],
@@ -1594,9 +1603,9 @@ pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
 /// lowering gives as the `not` of the test. The two differ for a text in the
 /// case that the casing does not put it in: `WHERE NOT (TO_LOWER(s) == "A" OR
 /// false)` keeps the rows without `s` too. They differ for an `IN` of one text
-/// said twice, which the lowering computes: `NOT (TO_LOWER(s) IN ("k", "k") OR
-/// false)`. The rest holds of every query: what is settled is what it is settled
-/// to.
+/// said twice, which the lowering asks the engine for (`open_in` of `meaning`):
+/// `NOT (TO_LOWER(s) IN ("k", "k") OR false)`. The rest holds of every query:
+/// what is settled is what it is settled to.
 pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
     forall|column: (Seq<Text>, Text), text: Text| #[trigger]
         meaning::where_left_as(q, of, column, text) ==> {
@@ -1794,21 +1803,20 @@ pub(super) open spec fn deduplicated(v: Value) -> bool {
     v matches Value::List(items) && present(items) == items && different(items) == items
 }
 
-/// The lowering gives the different values of both, as a list, where one of
-/// them has values. `meaning` gives the other list as it stands where one is
-/// `null`: `EVAL a = MV_UNION(x, y)`, over an event with `"x": [1, 1]` or
-/// `"x": "one"` and no `y`, is `[1]` or `["one"]` in the module and `[1, 1]` or
-/// `"one"` in `meaning`. Elasticsearch drops the second `1`.
+/// An `MV_UNION` that leaves one value is a list of one in the module, and the
+/// value itself in `meaning` (`held`): `EVAL a = MV_UNION(x, y)` over an event
+/// with `"x": [1, 1]` and no `y` is `[1]` in the module and `1` in `meaning`, as
+/// in `MV_SLICE` ([`agrees_slice`]); the cases "MV_UNION(x, y) where y is
+/// missing keeps no value twice" and "MV_UNION(null, [2, 2, 1])" hold what
+/// Elasticsearch gives.
 ///
 /// Further, the two differ for a list that has a `null` in it, which no column
-/// has, for two that are both nothing, the second an empty list, and for more
-/// values than a list can be counted to.
+/// has, and for more values than a list can be counted to.
 pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
     &&& fits_64((listed(a).len() + listed(b).len()) as int)
-    &&& there(a) && there(b) ==> present(listed(a)) == listed(a) && present(listed(b)) == listed(b)
-    &&& !there(a) && !there(b) ==> b is Missing
-    &&& there(a) && !there(b) ==> deduplicated(a)
-    &&& !there(a) && there(b) ==> deduplicated(b)
+    &&& there(a) ==> present(listed(a)) == listed(a)
+    &&& there(b) ==> present(listed(b)) == listed(b)
+    &&& different(meaning::values_there(a) + meaning::values_there(b)).len() != 1
 }
 
 // Where the two differ: the functions of dates ---------------------------------------
