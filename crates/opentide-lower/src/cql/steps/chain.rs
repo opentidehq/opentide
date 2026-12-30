@@ -297,6 +297,7 @@ impl Lowerer<'_> {
             },
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn step(&mut self, step: &Step, flow: &mut Flow) {
         proof_decl! {
@@ -428,6 +429,7 @@ impl Lowerer<'_> {
                 &&& final(flow).may() == one_after_another(old(flow).may(), said)
             },
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
         proof_decl! {
             let ghost query = self.query@;
