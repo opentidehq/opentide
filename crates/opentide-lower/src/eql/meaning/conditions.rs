@@ -665,13 +665,15 @@ pub open spec fn minus_zero() -> Value {
 }
 
 /// Whether a value of a field is beside minus zero as a sign says, by Java's
-/// order, in which it is below 0. A field "is taken to hold no minus zero".
+/// order, in which it is below 0. A field "is taken to hold no minus zero": one that
+/// an event has is read as 0, so nothing is equal to minus zero, what is below 0 is
+/// below it, and the rest is above it.
 pub open spec fn beside_minus_zero(sign: Sign) -> spec_fn(Value) -> bool {
     |one: Value|
-        is_numeric(one) && if is_order(sign) {
-            places(order_of(sign), as_double(one), as_double(minus_zero()))
-        } else {
-            as_double(one) == as_double(minus_zero())
+        is_numeric(one) && match sign {
+            Sign::Eq | Sign::Ne => false,
+            Sign::Lt | Sign::Le => is_below(one) && one != minus_zero(),
+            _ => !is_below(one) || one == minus_zero(),
         }
 }
 

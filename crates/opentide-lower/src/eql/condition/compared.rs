@@ -295,6 +295,12 @@ fn fold_number(node: &Expr) -> Option<Folded> {
     }
 }
 
+/// Whether only the index says what a field is beside such a reading, also of an
+/// event that has no value of it.
+const fn is_only_asked(of: &Reading) -> bool {
+    matches!(of, Reading::Moment(_) | Reading::Unread)
+}
+
 /// The order of `<`, `<=`, `>` or `>=`.
 #[verus_spec(r =>
     ensures
@@ -764,9 +770,7 @@ impl Lower<'_> {
 
     /// The same of any other side, and of a computed constant: the index is
     /// asked of a field, else a script computes each value.
-    // unproved(pending #5241): the contract is known to be false of an optional field that
-    // no index has beside a literal that only the index reads, and of a number just below 0
-    // beside a `float`. What is proved over it is not proved of those.
+    // unproved(pending #5241): what is proved over it rests on this contract
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
@@ -845,6 +849,13 @@ impl Lower<'_> {
         } else {
             literal
         };
+        self.beside_indexed(left, right, sign, literal)
+    }
+
+    /// The same beside a literal as the index has it, whatever stood before it settled.
+    // unproved(pending #5241): it is the end of `beside_value`, whose contract stands for it
+    #[verus_verify(external_body)]
+    fn beside_indexed(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
         // Beside a whole number of the index -0.0 is 0, and beside a `float` a number just
         // below 0 is -0.0.
         let minus = is_minus_zero(&literal);
@@ -867,7 +878,20 @@ impl Lower<'_> {
         }
         let readings = self.readings(&of, &literal);
         if matches!(sign, Sign::Eq | Sign::Ne) {
+            // What only the index can say is not asked where no index has the field:
+            // it is equal to nothing there.
+            let unmapped = match &left.says {
+                Says::Field {
+                    name,
+                    optional: true,
+                } if readings.iter().any(is_only_asked) => Some(name.clone()),
+                _ => None,
+            };
             let is = equal(&of, &literal, readings);
+            let is = match unmapped {
+                Some(name) => Predicate::all(vec![self.mapped(&[name]), is]),
+                None => is,
+            };
             let holds = match zeros {
                 Some(zeros) => Predicate::all(vec![is, signed(zeros, minus)]),
                 None if minus => self.never(left),
