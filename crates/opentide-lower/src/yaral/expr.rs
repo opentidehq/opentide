@@ -19,20 +19,22 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::{
-    box_value, lemma_box_value, own_told, plain_one, readable, readable_one, simple,
+    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, own_told, plain_one, readable,
+    readable_one, simple,
 };
 #[cfg(verus_keep_ghost)]
 use super::columns::reads;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    fits, grows, input_grows, placeholder_column, placeholder_input, read_term, result_column,
+    fits, grows, input_grows, lemma_fits_fewer, placeholder_column, placeholder_input, read_term,
+    result_column,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{boxed_as, depth_limit, held, holds, is_boolean, leaf, value_in as meant};
 #[cfg(verus_keep_ghost)]
-use super::parts::preorder;
+use super::parts::{children, lemma_child_below, preorder};
 use super::{Ctx, Lowering, NEST};
 #[cfg(verus_keep_ghost)]
 use super::{compare, exists, funcs, lists, math};
@@ -42,14 +44,15 @@ use crate::form::{Constant, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::lemma_dressed;
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, lemma_dressed_term, plainly, says, says_term, term_opens};
+use crate::made::{dressed, each_says, lemma_dressed_term, plainly, says, says_term, term_opens};
 use crate::seal::Connective;
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, lemma_truth_tells, second,
-    tells, true_when, value_in, worth,
+    gives, lemma_all_tells, lemma_any_tells, lemma_constant_worth, lemma_literal_tells,
+    lemma_not_tells, lemma_plain_gives, lemma_settled_gives, lemma_text_worth, lemma_truth_tells,
+    second, tells, true_when, value_in, worth,
 };
 use crate::words::Truth;
 
@@ -96,6 +99,18 @@ pub(super) fn regex_literal(part: &Part) -> Option<&String> {
         Kind::Regex(pattern) => Some(pattern),
         _ => None,
     }
+}
+
+/// Whether a part is a test by its kind.
+#[verus_spec(r =>
+    ensures
+        r == is_boolean(part.is),
+)]
+const fn is_test(part: &Part) -> bool {
+    matches!(
+        part.is,
+        Kind::And(_) | Kind::Or(_) | Kind::Not(_) | Kind::Compare(..) | Kind::In(..) | Kind::Of(..)
+    )
 }
 
 /// Whether the text of `part` is a constant.
@@ -332,7 +347,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
-        decreases *expr, 7nat,
+        decreases *expr, value_measure(*expr),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -340,6 +355,10 @@ impl Lowering<'_, '_> {
     )]
     pub(super) fn value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
         let at = expr.at;
+        // `true` or `false`, also past the limit, where the test is a box.
+        if is_test(expr) {
+            return self.test_value(expr, ctx, depth);
+        }
         if depth >= NEST {
             let r = self.boxed_deep(expr, ctx);
             proof! {
@@ -406,14 +425,9 @@ impl Lowering<'_, '_> {
             Kind::Call(call) => self.call_value(expr, call, ctx, depth),
             Kind::Math(first, rest) => self.arithmetic(expr, first, rest.as_slice(), ctx, depth),
             Kind::If(parts) => self.conditional(expr, parts.as_slice(), ctx, depth),
-            Kind::Minus(_)
-            | Kind::Not(_)
-            | Kind::And(_)
-            | Kind::Or(_)
-            | Kind::Compare(..)
-            | Kind::In(..)
-            | Kind::Bound(_)
-            | Kind::Array(_) => self.composed_value(expr, ctx, depth),
+            Kind::Minus(_) | Kind::Bound(_) | Kind::Array(_) => {
+                self.composed_value(expr, ctx, depth)
+            }
             _ => {
                 let r = self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
                 proof! {
@@ -437,40 +451,267 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// `and`, `or`, `not` and `true`/`false` as a test.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    /// `and`, `or`, `not` and `true`/`false` as a test. Every value has a zero,
+    /// so `not` is two-valued: what it negates is settled.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            connective(*expr),
+        ensures
+            covered_truth(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 7nat,
+    )]
     fn connective_truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
+        proof_decl! { let ghost of = children(*expr); }
+        proof_decl! { let ghost each: Seq<Predicate>; }
         let made = match &expr.is {
-            Kind::And(parts) => {
-                let parts = parts
-                    .iter()
-                    .map(|p| self.truth(p, ctx, depth + 1))
-                    .collect();
+            Kind::And(_) => {
+                let parts = self.truths(expr, ctx, depth);
+                proof! { each = parts@; }
                 Predicate::all(parts)
             }
-            Kind::Or(parts) => {
-                let parts = parts
-                    .iter()
-                    .map(|p| self.truth(p, ctx, depth + 1))
-                    .collect();
+            Kind::Or(_) => {
+                let parts = self.truths(expr, ctx, depth);
+                proof! { each = parts@; }
                 Predicate::some_of(parts)
             }
-            Kind::Not(of) => {
-                // Every value has a zero, so `not` is two-valued.
-                let of = self.truth(of, ctx, depth + 1);
-                let settled = Predicate::settle(of).at(self.session.place(at), self.session.via());
+            Kind::Not(inner) => {
+                proof! { lemma_child_below(*expr, 0); }
+                let inner = self.truth(inner, ctx, depth + 1);
+                proof! { each = seq![inner]; }
+                let settled = Predicate::settle(inner);
+                proof_decl! { let ghost bare = settled; }
+                let settled = settled.at(self.session.place(at), self.session.via());
+                proof! {
+                    assert forall|p: means::Predicate| #[trigger] says(settled.formal(), p) implies (
+                        p matches means::Predicate::Settle(x) && says(inner.formal(), *x)) by {
+                        lemma_dressed(settled.formal(), bare.formal(), p);
+                    }
+                }
                 Predicate::not(settled)
             }
-            Kind::Bool(true) => Predicate::literal(Truth::True),
-            _ => Predicate::literal(Truth::False),
+            Kind::Bool(true) => {
+                proof! { each = Seq::empty(); }
+                Predicate::literal(Truth::True)
+            }
+            _ => {
+                proof! { each = Seq::empty(); }
+                Predicate::literal(Truth::False)
+            }
         };
-        made.at(self.session.place(at), self.session.via())
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if covered_truth(*expr, depth as nat) && old(self).quantified is None {
+                assert forall|i: int| 0 <= i < of.len() implies covered_truth(
+                    #[trigger] of[i],
+                    depth as nat + 1,
+                ) by {
+                    lemma_child_below(*expr, i);
+                }
+                if expr.is is Bool {
+                    lemma_still(*self);
+                }
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                    fits(*self, ctx, q, w, s) && ready(
+                        *old(self),
+                        ctx,
+                        q,
+                        *expr,
+                        depth as nat,
+                    ) implies true_when(w, r, s, holds(q, *expr, depth as nat)) by {
+                    assert forall|i: int| 0 <= i < of.len() implies ready(
+                        *old(self),
+                        ctx,
+                        q,
+                        #[trigger] of[i],
+                        depth as nat + 1,
+                    ) by {
+                        lemma_child_below(*expr, i);
+                    }
+                    let hold = Seq::new(of.len(), |i: int| holds(q, of[i], depth as nat + 1));
+                    assert forall|i: int| 0 <= i < of.len() implies true_when(
+                        w,
+                        #[trigger] each[i],
+                        s,
+                        hold[i],
+                    ) by {
+                        assert(ready(*old(self), ctx, q, of[i], depth as nat + 1));
+                        assert(holds(q, of[i], depth as nat + 1) == hold[i]);
+                    }
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                        w,
+                        p,
+                        s,
+                        holds(q, *expr, depth as nat),
+                    ) by {
+                        lemma_dressed(r.formal(), first.formal(), p);
+                        lemma_connected(w, q, *expr, depth as nat, each, p, s, hold);
+                    }
+                }
+            }
+        }
+        r
     }
 
-    /// The value of a part that is a test, a negation, a window's bound or an
-    /// array.
+    /// Each part right under a connective as a test, in their order.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is is And || expr.is is Or,
+        ensures
+            r@.len() == children(*expr).len(),
+            old(self).quantified is None && (forall|i: int|
+                0 <= i < children(*expr).len() ==> covered_truth(#[trigger] children(*expr)[i], depth as nat + 1)) ==> {
+                &&& grows(*old(self), *final(self))
+                &&& forall|q: Asked, w: World, s: Scope, i: int|
+                    #![trigger fits(*final(self), ctx, q, w, s), holds(q, children(*expr)[i], depth as nat + 1)]
+                    0 <= i < children(*expr).len() && fits(*final(self), ctx, q, w, s) && ready(
+                        *old(self),
+                        ctx,
+                        q,
+                        children(*expr)[i],
+                        depth as nat + 1,
+                    ) ==> true_when(w, r@[i], s, holds(q, children(*expr)[i], depth as nat + 1))
+            },
+        decreases *expr, 6nat,
+    )]
+    fn truths(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Vec<Predicate> {
+        let (Kind::And(parts) | Kind::Or(parts)) = &expr.is else {
+            return Vec::new();
+        };
+        let mut made: Vec<Predicate> = Vec::with_capacity(parts.len());
+        let mut i = 0;
+        proof_decl! {
+            let ghost was = *self;
+            let ghost below = depth as nat + 1;
+            let ghost all = was.quantified is None && forall|i: int|
+                0 <= i < parts@.len() ==> covered_truth(#[trigger] parts@[i], below);
+        }
+        proof! { lemma_still(was); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                depth < NEST,
+                below == depth as nat + 1,
+                parts@ == children(*expr),
+                i <= parts@.len(),
+                made@.len() == i,
+                all ==> was.quantified is None && forall|i: int|
+                    0 <= i < parts@.len() ==> covered_truth(#[trigger] parts@[i], below),
+                all ==> grows(was, *self),
+                all ==> forall|q: Asked, w: World, s: Scope, k: int|
+                    #![trigger fits(*self, ctx, q, w, s), holds(q, parts@[k], below)]
+                    0 <= k < i && fits(*self, ctx, q, w, s) && ready(was, ctx, q, parts@[k], below)
+                        ==> true_when(w, made@[k], s, holds(q, parts@[k], below)),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            proof_decl! { let ghost (before, carried) = (*self, made@); }
+            proof! { lemma_child_below(*expr, i as int); }
+            let one = self.truth(&parts[i], ctx, depth + 1);
+            made.push(one);
+            proof! {
+                if all {
+                    lemma_grows_on(was, before, *self);
+                    assert forall|q: Asked, w: World, s: Scope, k: int|
+                        #![trigger fits(*self, ctx, q, w, s), holds(q, parts@[k], below)]
+                        0 <= k < i + 1 && fits(*self, ctx, q, w, s) && ready(
+                            was,
+                            ctx,
+                            q,
+                            parts@[k],
+                            below,
+                        ) implies true_when(w, made@[k], s, holds(q, parts@[k], below)) by {
+                        if k < i {
+                            lemma_fits_fewer(before, *self, ctx, q, w, s);
+                            assert(true_when(w, carried[k], s, holds(q, parts@[k], below)));
+                        } else {
+                            lemma_same_ready(was, before, ctx, q, parts@[k], below);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        made
+    }
+
+    /// A test as a value: `true` where it holds, `false` where it does not, also
+    /// where the vendor's answer for a part of it is no value. `!a` is no
+    /// value, though `not a` is one: it is a box.
+    #[verus_spec(r =>
+        requires
+            is_boolean(expr.is),
+        ensures
+            covered(*expr, depth as nat) ==> gives_value(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 9nat,
+    )]
+    fn test_value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
+        let at = expr.at;
+        if matches!(expr.is, Kind::Not(_)) && self.is_bang(at) {
+            return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+        }
+        let of = self.truth(expr, ctx, depth);
+        proof_decl! { let ghost asked = of; }
+        let settled = Predicate::settle(of);
+        proof_decl! { let ghost bare = settled; }
+        let settled = settled.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost placed = settled; }
+        let made = Term::bool(settled);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if covered(*expr, depth as nat) && old(self).quantified is None {
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
+                    fits(*self, ctx, q, w, s) && ready(*old(self), ctx, q, *expr, depth as nat)
+                        implies worth(w, r, s, meant(q, *expr, depth as nat, None)) by {
+                    let so = holds(q, *expr, depth as nat);
+                    assert(meant(q, *expr, depth as nat, None) == Value::Bool(so));
+                    assert(true_when(w, asked, s, so));
+                    assert forall|x: means::Term| #[trigger] says_term(first.formal(), x) implies gives(
+                        w,
+                        x,
+                        s,
+                        Value::Bool(so),
+                    ) by {
+                        let p = *x->Bool_0;
+                        lemma_dressed(placed.formal(), bare.formal(), p);
+                        let inner = *p->Settle_0;
+                        assert(says(asked.formal(), inner));
+                        lemma_settled_gives(w, inner, s, so);
+                    }
+                    lemma_placed_worth(w, r, first, s, Value::Bool(so));
+                }
+            }
+        }
+        r
+    }
+
+    /// Whether what the query writes here begins with `!`.
+    // unproved(pending #5246): the tree does not say which of `!` and `not` is written.
+    #[verus_verify(external_body)]
+    fn is_bang(&self, at: ByteSpan) -> bool {
+        self.session.written(at).starts_with('!')
+    }
+
+    /// The value of a part that is a negation, a window's bound or an array.
     // unproved(pending #5246)
     #[verus_verify(external_body)]
     fn composed_value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
@@ -486,14 +727,6 @@ impl Lowering<'_, '_> {
                         of,
                     ],
                 )
-            }
-            // `!a` is no value, as `not a` is.
-            Kind::Not(_) if self.session.written(at).starts_with('!') => {
-                return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
-            }
-            Kind::And(_) | Kind::Or(_) | Kind::Not(_) | Kind::Compare(..) | Kind::In(..) => {
-                let of = self.truth(expr, ctx, depth);
-                Term::bool(of)
             }
             Kind::Bound(start) => {
                 let name = if *start { "window_start" } else { "window_end" };
@@ -887,39 +1120,63 @@ pub(super) open spec fn boxy(part: Part) -> bool {
     part.is is Word || part.is is List || part.is is Deep || part.is is Broken || part.is is Write
 }
 
-/// Whether [`Lowering::value`] is proved of a part, `depth` levels down: the
-/// part is simple (no `any`, `all`, `group`, list that a function reads whole)
-/// and it is no test (a test as a value is `Term::bool` of what it holds), and
-/// past the limit it is a box, else a literal, a read, a box by its kind, or
-/// one that a proof of its kind says: arithmetic and `if` ([`math::covered`]),
-/// a call ([`funcs::covered`]). Each of those is `false` until it is proved.
+/// The parts that are `and`, `or`, `not`, `true` or `false`.
+pub(super) open spec fn connective(part: Part) -> bool {
+    part.is is And || part.is is Or || part.is is Not || part.is is Bool
+}
+
+/// The measure of [`Lowering::value`] on its own part: a test as a value makes
+/// the test (8), and a test of a value makes the value.
+pub(super) open spec fn value_measure(part: Part) -> nat {
+    if is_boolean(part.is) {
+        10
+    } else {
+        7
+    }
+}
+
+/// Whether [`Lowering::value`] is proved of a part, `depth` levels down. A test
+/// as a value is where the test is, but for `not`, which is a box where the
+/// query writes `!`. Of the others the part is simple (no `any`, `all`,
+/// `group`, list that a function reads whole), and past the limit it is a box,
+/// else a literal, a read, a box by its kind, or one that a proof of its kind
+/// says: arithmetic and `if` ([`math::covered`]), a call ([`funcs::covered`]).
+/// Each of those is `false` until it is proved.
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    if is_boolean(part.is) {
+        !(part.is is Not) && covered_truth(part, depth)
+    } else {
+        covered_plain(part, depth)
+    }
+}
+
+/// The same of a part that is no test.
+pub(super) open spec fn covered_plain(part: Part, depth: nat) -> bool {
     &&& simple(part)
-    &&& !is_boolean(part.is)
     &&& depth >= depth_limit() || plain_literal(part) || part.is is Field || part.is is Column
         || part.is is Variable || part.is is Count || boxy(part) || math::covered(part, depth)
         || funcs::covered(part, depth)
 }
 
 /// The same of [`Lowering::truth`]: past the limit any simple part is a box;
-/// else a literal that is no `true` or `false`, a field, a column, a box by its
-/// kind, or one that a proof of its kind says: a comparison
+/// else a literal, a field, a column, a box by its kind, `and`, `or` or `not`
+/// of parts that are covered, or one that a proof of its kind says: a comparison
 /// ([`compare::covered`]), `in` ([`lists::covered`]), a call
 /// ([`funcs::covered_truth`]), `any of` ([`exists::covered`]). `$e` and `#e` as
-/// tests of how many there are, `and`, `or` and `not` are for later.
-pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool {
+/// tests of how many there are are for later.
+pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool
+    decreases part,
+{
     &&& simple(part)
-    &&& depth >= depth_limit() || (plain_literal(part) && !(part.is is Bool)) || part.is is Field
-        || part.is is Column || boxy(part) || compare::covered(part, depth) || lists::covered(
+    &&& depth >= depth_limit() || plain_literal(part) || (connective(part) && forall|i: int|
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> covered_truth(
+            #[trigger] children(part)[i],
+            depth + 1,
+        )) || part.is is Field || part.is is Column || boxy(part) || compare::covered(part, depth)
+        || lists::covered(part, depth) || funcs::covered_truth(part, depth) || exists::covered(
         part,
         depth,
-    ) || funcs::covered_truth(part, depth) || exists::covered(part, depth)
-}
-
-/// Whether the reads of a part and all in it are readable.
-pub(super) open spec fn below_readable(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
-    forall|k: int|
-        0 <= k < preorder(part).len() ==> readable_one(l, ctx, q, #[trigger] preorder(part)[k])
+    )
 }
 
 /// What the lowering `l` has to be, and what `q` has to say, for a part to have
@@ -927,8 +1184,10 @@ pub(super) open spec fn below_readable(l: Lowering, ctx: Ctx, q: Asked, part: Pa
 /// value of an aggregate; past the limit a box of the part is asked of what the
 /// meaning tells it; a field or a column is one that a box is told plainly and
 /// the lowering reads; a variable or a count is one it reads; a box by its
-/// kind is asked of its reads; the others have all their reads readable.
-pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth: nat) -> bool {
+/// kind is asked of its reads; of the others each part in it is ready.
+pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth: nat) -> bool
+    decreases part,
+{
     &&& !q.totals.dom().contains(part.at)
     &&& if depth >= depth_limit() {
         readable(l, ctx, q, part, true)
@@ -944,9 +1203,146 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
             _ => if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
-                below_readable(l, ctx, q, part)
+                forall|i: int|
+                    0 <= i < children(part).len() && is_smaller_than(children(part)[i], part)
+                        ==> ready(l, ctx, q, #[trigger] children(part)[i], depth + 1)
             },
         }
+    }
+}
+
+/// A part is as ready in a lowering that has grown.
+pub(super) proof fn lemma_same_ready(
+    was: Lowering,
+    is: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    depth: nat,
+)
+    requires
+        grows(was, is),
+    ensures
+        ready(is, ctx, q, part, depth) == ready(was, ctx, q, part, depth),
+    decreases part,
+{
+    lemma_same_readable(was, is, ctx, q, part);
+    assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
+        is,
+        ctx,
+        q,
+        #[trigger] preorder(part)[k],
+    ) == readable_one(was, ctx, q, preorder(part)[k]) by {
+        lemma_same_readable(was, is, ctx, q, preorder(part)[k]);
+    }
+    assert forall|i: int|
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) implies ready(
+        is,
+        ctx,
+        q,
+        #[trigger] children(part)[i],
+        depth + 1,
+    ) == ready(was, ctx, q, children(part)[i], depth + 1) by {
+        lemma_same_ready(was, is, ctx, q, children(part)[i], depth + 1);
+    }
+}
+
+/// What `and`, `or`, `not`, `true` or `false` of some tests tells is what the
+/// part holds, where each test tells what the part it is of holds.
+proof fn lemma_connected(
+    w: World,
+    q: Asked,
+    part: Part,
+    depth: nat,
+    each: Seq<Predicate>,
+    p: means::Predicate,
+    s: Scope,
+    hold: Seq<bool>,
+)
+    requires
+        connective(part),
+        depth < depth_limit(),
+        each.len() == children(part).len(),
+        hold =~= Seq::new(each.len(), |i: int| holds(q, children(part)[i], depth + 1)),
+        forall|i: int| 0 <= i < each.len() ==> true_when(w, #[trigger] each[i], s, hold[i]),
+        match part.is {
+            Kind::And(_) => p matches means::Predicate::All(ps) && each_says(each, ps),
+            Kind::Or(_) => p matches means::Predicate::Any(ps) && each_says(each, ps),
+            Kind::Not(_) => p matches means::Predicate::Not(x) && (
+            *x matches means::Predicate::Settle(y) && says(each[0].formal(), *y)),
+            Kind::Bool(b) => p == means::Predicate::Lit(
+                if b {
+                    Truth::True
+                } else {
+                    Truth::False
+                },
+            ),
+            _ => false,
+        },
+    ensures
+        tells(w, p, s, holds(q, part, depth)),
+{
+    match part.is {
+        Kind::And(of) => {
+            let ps = p->All_0;
+            assert forall|i: int| 0 <= i < ps.len() implies tells(
+                w,
+                #[trigger] ps[i],
+                s,
+                hold[i],
+            ) by {
+                assert(true_when(w, each[i], s, hold[i]));
+            }
+            lemma_all_tells(w, ps, s, hold);
+            assert forall|i: int| 0 <= i < of@.len() implies holds(q, #[trigger] of@[i], depth + 1)
+                == hold[i] by {}
+            if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+                assert(holds(q, part, depth));
+            } else {
+                let i = choose|i: int| 0 <= i < hold.len() && !#[trigger] hold[i];
+                assert(!holds(q, of@[i], depth + 1));
+            }
+        },
+        Kind::Or(of) => {
+            let ps = p->Any_0;
+            assert forall|i: int| 0 <= i < ps.len() implies tells(
+                w,
+                #[trigger] ps[i],
+                s,
+                hold[i],
+            ) by {
+                assert(true_when(w, each[i], s, hold[i]));
+            }
+            lemma_any_tells(w, ps, s, hold);
+            if exists|i: int| 0 <= i < hold.len() && hold[i] {
+                let i = choose|i: int| 0 <= i < hold.len() && hold[i];
+                assert(holds(q, of@[i], depth + 1));
+            } else {
+                assert forall|i: int| 0 <= i < of@.len() implies !holds(
+                    q,
+                    #[trigger] of@[i],
+                    depth + 1,
+                ) by {
+                    assert(!hold[i]);
+                }
+                assert(!holds(q, part, depth));
+            }
+        },
+        Kind::Not(of) => {
+            assert(true_when(w, each[0], s, hold[0]));
+            assert(children(part)[0] == *of);
+            let settled = *p->Not_0;
+            lemma_not_tells(w, *settled->Settle_0, s, hold[0]);
+            assert(hold[0] == holds(q, *of, depth + 1));
+            assert(holds(q, part, depth) == !hold[0]);
+        },
+        Kind::Bool(b) => {
+            lemma_literal_tells(w, p->Lit_0, s);
+            assert(leaf(q, part, depth, None) == Value::Bool(b));
+            assert(one(Value::Bool(b)) == Value::Bool(b));
+            assert(holds(q, part, depth) == b);
+        },
+        _ => {},
     }
 }
 
@@ -1164,6 +1560,25 @@ mod tests {
             .filter(|n| module(&rule(*n)).contains("\"box\""))
             .collect();
         assert_eq!(boxed, [8, 9]);
+    }
+
+    #[test]
+    fn a_test_as_a_value_is_settled_and_so_true_or_false() {
+        // The vendor may answer a box with no value: the test does not hold then, and as a value
+        // it is `false`, not missing. `any of` is a test as the others are.
+        for test in [
+            "not unknown.f($e.principal.port)",
+            "(1 = 2 or unknown.f(3))",
+        ] {
+            let made = module(&format!(
+                "rule r {{ events: $e.metadata.event_type = \"A\" $e.principal.ip = $ip \
+                 match: $ip over 1h outcome: $x = max(if({test}, 1, 0)) $y = max({test}) \
+                 condition: $e }}"
+            ));
+            assert!(made.contains("{\"bool\":{\"settle\":"), "{made}");
+            assert!(!made.contains("{\"bool\":{\"any\":"), "{made}");
+            assert!(!made.contains("{\"bool\":{\"not\":"), "{made}");
+        }
     }
 
     #[test]

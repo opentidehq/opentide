@@ -238,7 +238,7 @@ pub(super) proof fn lemma_box_value(q: Asked, name: Text, expr: Part, own: bool)
 }
 
 /// A read is as readable in a lowering that has grown.
-proof fn lemma_same_readable(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part: Part)
+pub(super) proof fn lemma_same_readable(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part: Part)
     requires
         grows(was, is),
     ensures
@@ -267,7 +267,7 @@ proof fn lemma_same_readable(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, pa
 }
 
 /// A lowering that has grown twice has grown.
-proof fn lemma_grows_on(a: Lowering, b: Lowering, c: Lowering)
+pub(super) proof fn lemma_grows_on(a: Lowering, b: Lowering, c: Lowering)
     requires
         grows(a, b),
         grows(b, c),
