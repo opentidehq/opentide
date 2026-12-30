@@ -54,6 +54,15 @@ impl Fake {
             std::fs::copy(real.join(file), root.join(file)).unwrap();
         }
         let pin = xtask_verus::Pin::read(&root).unwrap();
+        // The crates the pin splits in parts: the run reads their modules.
+        std::fs::create_dir_all(root.join("crates")).unwrap();
+        for name in pin.parts.keys() {
+            std::os::unix::fs::symlink(
+                real.join("crates").join(name),
+                root.join("crates").join(name),
+            )
+            .unwrap();
+        }
         let packages: Vec<_> = pin
             .crates
             .verified
@@ -446,4 +455,182 @@ fn a_run_with_no_timing_report_exits_2() {
     std::fs::write(fake.dir.join("report.html"), "<html></html>").unwrap();
     let output = fake.run(&["-p", "opentide-spec"]);
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+}
+
+/// A crate that xtask/verus.toml splits, and what `--part 1` of it proves (this workspace's own).
+const SPLIT: &str = "opentide-lower";
+
+#[test]
+fn a_part_proves_its_modules_alone_and_is_held_to_its_own_budget() {
+    let fake = Fake::new("part");
+    let budget = fake.dir.join("budgets.toml");
+    std::fs::write(
+        &budget,
+        "[policy]\nfactor = 2.0\nslack = 1.0\n\n[budget]\n\"opentide-lower:1\" = 10.0\n\
+         \"opentide-lower:2\" = 20.0\n",
+    )
+    .unwrap();
+    let budget = budget.to_str().unwrap();
+    fake.report(&[(SPLIT, 321.0)]);
+    fake.counts(&[(SPLIT, 21_000_000)]);
+    let output = fake.run(&["-p", SPLIT, "--part", "1", "--budget", budget]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let printed = text(&output);
+    assert!(
+        printed.contains("verify: opentide-lower:1 proved in "),
+        "{printed}"
+    );
+    assert!(
+        printed
+            .contains("  opentide-lower:1    321.0 s      21.0 M      7 proved  budget 10.0 M\n"),
+        "{printed}"
+    );
+    // The part's modules, one by one, after the arguments that make the report.
+    let log = fake.log("verus.log");
+    assert!(
+        log.contains(" --timings -- --output-json --time-expanded --verify-only-module "),
+        "{log}"
+    );
+    assert!(log.contains("--verify-only-module esql::dates"), "{log}");
+    assert!(log.contains("--verify-only-module eql::machine"), "{log}");
+    assert!(
+        !log.contains("--verify-only-module exabeam"),
+        "the other part's: {log}"
+    );
+    assert!(
+        !log.contains("--verify-only-module sigma"),
+        "the other part's: {log}"
+    );
+    assert!(
+        !log.contains("--verify-root"),
+        "the last part proves the root: {log}"
+    );
+    // limit = 10 * 2 + 1 = 21
+    fake.counts(&[(SPLIT, 21_100_000)]);
+    let output = fake.run(&["-p", SPLIT, "--part", "1", "--budget", budget]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("OVER: budget 10.0 M, limit 21.0 M"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn the_last_part_proves_the_modules_no_other_part_names() {
+    let fake = Fake::new("last-part");
+    fake.report(&[(SPLIT, 1.0)]);
+    fake.counts(&[(SPLIT, 1_000_000)]);
+    let output = fake.run(&["-p", SPLIT, "--part", "2"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let log = fake.log("verus.log");
+    assert!(log.contains("--verify-only-module sigma::value"), "{log}");
+    assert!(
+        log.contains("--verify-only-module exabeam::grouped"),
+        "{log}"
+    );
+    assert!(log.contains("--verify-only-module told::many"), "{log}");
+    assert!(
+        !log.contains("--verify-only-module esql"),
+        "the first part's: {log}"
+    );
+    assert!(
+        !log.contains("--verify-only-module eql"),
+        "the first part's: {log}"
+    );
+}
+
+#[test]
+fn a_whole_split_crate_is_held_to_the_sum_of_its_parts_budgets() {
+    let fake = Fake::new("whole-split");
+    let budget = fake.dir.join("budgets.toml");
+    std::fs::write(
+        &budget,
+        "[policy]\nfactor = 2.0\nslack = 1.0\n\n[budget]\n\"opentide-lower:1\" = 10.0\n\
+         \"opentide-lower:2\" = 20.0\n",
+    )
+    .unwrap();
+    let budget = budget.to_str().unwrap();
+    fake.report(&[(SPLIT, 1.0)]);
+    // limit = (10 + 20) * 2 + 1 = 61
+    fake.counts(&[(SPLIT, 61_000_000)]);
+    let output = fake.run(&["-p", SPLIT, "--budget", budget]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(text(&output).contains("budget 30.0 M"), "{}", text(&output));
+    assert!(
+        !fake.log("verus.log").contains("--verify-only-module"),
+        "the whole crate: {}",
+        fake.log("verus.log")
+    );
+    fake.counts(&[(SPLIT, 61_100_000)]);
+    let output = fake.run(&["-p", SPLIT, "--budget", budget]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+}
+
+#[test]
+fn a_part_is_recorded_under_its_own_name_and_a_whole_split_crate_is_not_recorded() {
+    let fake = Fake::new("record-part");
+    let budget = fake.dir.join("budgets.toml");
+    std::fs::write(&budget, BUDGETS).unwrap();
+    let budget = budget.to_str().unwrap();
+    fake.report(&[(SPLIT, 9.0)]);
+    fake.counts(&[(SPLIT, 12_340_000)]);
+    let output = fake.run(&["-p", SPLIT, "--part", "2", "--record", budget]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let written = std::fs::read_to_string(budget).unwrap();
+    assert!(
+        written.contains("\"opentide-lower:2\" = 12.3\n"),
+        "{written}"
+    );
+    assert!(written.contains("opentide-spec = 10.0\n"), "{written}");
+    let output = fake.run(&["-p", SPLIT, "--record", budget]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("records each part"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_part_is_refused_where_there_is_no_one_split_crate_or_no_such_part() {
+    let fake = Fake::new("part-refused");
+    for (args, says) in [
+        (&["--part", "1"][..], "required arguments"),
+        (&["-p", "opentide-spec", "--part", "1"], "is proved whole"),
+        (
+            &["-p", SPLIT, "-p", "opentide-spec", "--part", "1"],
+            "give one -p",
+        ),
+        (&["-p", SPLIT, "--part", "0"], "none of them"),
+        (&["-p", SPLIT, "--part", "3"], "has 2 parts"),
+        (&["-p", SPLIT, "--part", "1", "--check"], "cannot be used"),
+    ] {
+        let output = fake.run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {}", text(&output));
+        assert!(text(&output).contains(says), "{args:?}: {}", text(&output));
+    }
+    assert!(fake.log("verus.log").is_empty(), "no proof ran");
+}
+
+#[test]
+fn the_parts_of_the_pin_are_checked_with_the_pin() {
+    let fake = Fake::new("parts-pin");
+    let pin = fake.dir.join("root/xtask/verus.toml");
+    let text_of = std::fs::read_to_string(&pin).unwrap();
+    assert!(text_of.contains("[\"esql\", \"eql\"]"));
+    std::fs::write(
+        &pin,
+        text_of.replace("[\"esql\", \"eql\"]", "[\"esql\", \"nowhere\"]"),
+    )
+    .unwrap();
+    let output = fake.run(&["--check"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains(
+            "opentide-lower: part 1 lists `nowhere`, which src/lib.rs declares no module of"
+        ),
+        "{}",
+        text(&output)
+    );
 }

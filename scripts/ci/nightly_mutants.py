@@ -997,12 +997,20 @@ def spec_seeds(root: Path = ROOT) -> dict[str, float]:
         proofs = tomllib.loads(path.read_text(encoding="utf-8")).get("seconds", {})
     return {
         name: round(
-            float(proofs.get(name, SPEC_DEFAULT_PROOF_SECONDS))
-            + SEED_SECONDS.get(name, DEFAULT_SECONDS),
+            _proof_seconds(proofs, name) + SEED_SECONDS.get(name, DEFAULT_SECONDS),
             1,
         )
         for name in verified_crates(root)
     }
+
+
+def _proof_seconds(proofs: Mapping[str, Any], name: str) -> float:
+    """What `cargo xtask verify -p <name>` takes: its own entry, or the sum of its parts'
+    (`opentide-lower:1`, ...: a crate that xtask/verus.toml splits), else the default."""
+    if name in proofs:
+        return float(proofs[name])
+    parts = [float(s) for key, s in proofs.items() if key.partition(":")[0] == name and ":" in key]
+    return sum(parts) if parts else SPEC_DEFAULT_PROOF_SECONDS
 
 
 # --- Shards by cost ----------------------------------------------------------------
