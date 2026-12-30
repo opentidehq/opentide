@@ -412,6 +412,7 @@ fn a_window_that_a_subsearch_may_replace_is_a_box() {
         "| makeresults | eval earliest=\"-3h\" | return 1 earliest",
         "| makeresults | eval earliest=\"-3h\" | table earliest | format",
         "| makeresults | eval search=\"earliest=-3h\" | table search",
+        "| makeresults | eval query=\"earliest=-3h\" | table query",
         "| makeresults | eval x=\"earliest=-3h\" | return $x",
         "| makeresults | eval x=\"-3h\" | return earliest=x",
     ] {
