@@ -10,6 +10,8 @@ mod among;
 #[cfg(verus_keep_ghost)]
 mod among_proof;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod array_proof;
 mod call;
 #[cfg(verus_keep_ghost)]
 mod case_proof;
