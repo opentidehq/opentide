@@ -240,6 +240,17 @@ FILES = {
 }
 
 
+# ---- the third round: up to where a percentile is exact
+Q[:] = []
+Z[:] = []
+for n in (12, 20, 30, 50, 75, 99, 100, 101, 120, 150, 200, 201, 250, 300, 400, 500, 501, 700, 1000, 1001):
+    q(f"exact: {n}", f"{MK} count={n} | streamstats count as i | eval k=i*i | stats perc50(k) as a perc90(k) as b perc99(k) as c exactperc90(k) as d median(k) as e perc10(k) as f")
+    q(f"exact, other order: {n}", f"{MK} count={n} | streamstats count as i | eval k=((i*7919)%{n}+1)*((i*7919)%{n}+1) | stats perc50(k) as a perc90(k) as b perc99(k) as c exactperc90(k) as d median(k) as e perc10(k) as f dc(k) as g")
+for m in (5, 20, 50, 90):
+    q(f"exact, ties: {m}", f"{MK} count=2000 | streamstats count as i | eval k=(i%{m})*(i%{m}) | stats perc50(k) as a perc90(k) as b perc99(k) as c exactperc90(k) as d median(k) as e perc10(k) as f")
+q("exact, events", f"{MK} count=400 | streamstats count as i | eval k=i*i | eventstats perc90(k) as a | streamstats perc90(k) as b | tail 1 | table a b")
+
+
 def files():
     import subprocess
     for name, text in FILES.items():
