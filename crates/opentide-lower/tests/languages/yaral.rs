@@ -1001,7 +1001,8 @@ fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
     let column = box_in(&query, inner);
     assert_eq!(asked_of(&column), ["%t.c", "e.a", inner], "{query}");
     assert_eq!(declared(&column), DECLARED, "{query}");
-    // So is a count of events.
+    // So is a count of events, which declares nothing: the meaning tells the
+    // box of `#e` also whether its event is there, which the box is not asked.
     let query = format!(
         "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
          condition: $e and {}#e > 3 }}",
@@ -1009,7 +1010,7 @@ fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
     );
     let count = box_in(&query, "not #e > 3");
     assert_eq!(asked_of(&count), ["$count.e", "not #e > 3"], "{query}");
-    assert_eq!(declared(&count), DECLARED, "{query}");
+    assert_eq!(declared(&count), [None, None, None], "{query}");
 }
 
 /// Where something in a part reads the event another way than its arguments
@@ -1432,7 +1433,7 @@ fn a_list_of_an_event_is_a_box_above_the_groups() {
         ("condition:\n namespace = \"1\"", "yaral"),
         (
             "condition:\n group(principal.ip, target.ip) = \"1\"",
-            "group",
+            "yaral",
         ),
         (
             "outcome:\n $n = arrays.length(principal.ip)",
