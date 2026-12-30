@@ -393,9 +393,8 @@ pub(super) open spec fn fits_counts(ctx: Ctx, q: Asked, w: World, at: Scope) -> 
 /// left out: the vendor's answer need not meet it, and then no host would fit.
 pub(super) open spec fn answers_boxes(q: Asked, w: World) -> bool {
     forall|ask: Ask|
-        ask.inputs.len() == 0 && ask.call.holds is None ==> #[trigger] (w.env.boxes)(ask) == Reply::Gives(
-            (q.said)(ask.call.name, ask.args),
-        )
+        ask.inputs.len() == 0 && ask.call.holds is None ==> #[trigger] (w.env.boxes)(ask)
+            == Reply::Gives((q.said)(ask.call.name, ask.args))
 }
 
 /// Whether a part is asked of what a place of the module sees: the same
