@@ -765,7 +765,7 @@ proof fn lemma_proved_kind(of: Expr)
         proved(of),
     ensures
         !(of.says is Compare || of.says is In || of.says is InQuery),
-        !(of.says is Match || of.says is Call || of.says is List),
+        !(of.says is Match || of.says is Call),
         !(of.says is Cast || of.says is Chain),
         of.says matches Says::Minus(x) ==> x.says is Number,
         of.says matches Says::Like(l) ==> {
@@ -1225,6 +1225,16 @@ proof fn lemma_constant(q: Asked, of: Expr)
         Says::Null => {},
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
+        },
+        Says::List(items) => {
+            reveal_with_fuel(super::fits::everywhere, 1);
+            reveal(super::array_proof::plain_list);
+            if items@.len() > 0 {
+                let first = items@[0].1;
+                assert(first.says is Number || first.says is Bool || first.says is Text);
+                assert(!(meaning::type_of(q.cols, first) is Null));
+            }
+            assert(!(meaning::type_of(q.cols, of) is Null));
         },
         Says::Like(like) => {
             assert(!meaning::row_free(*like.of));
@@ -3092,6 +3102,7 @@ proof fn lemma_or_parts_constant(q: Asked, of: Expr, parts: Seq<Expr>)
 
 /// The same of an `OR`.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_or_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(list) && list@ == parts,
