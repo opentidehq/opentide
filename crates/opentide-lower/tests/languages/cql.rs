@@ -559,10 +559,7 @@ fn a_stage_that_would_be_wrong_is_a_box() {
     );
     boxes(
         "in",
-        &[
-            ("in(x, values=abc)", true),
-            ("in(x, values=[abc])", false),
-        ],
+        &[("in(x, values=abc)", true), ("in(x, values=[abc])", false)],
     );
     boxes(
         "regex",
