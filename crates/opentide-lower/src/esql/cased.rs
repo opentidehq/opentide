@@ -244,6 +244,7 @@ impl Lower<'_> {
     /// Whether what `read` gives, in the case the call puts it in, is a text.
     /// What `under_not` gives stands under a `not`.
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         ensures
