@@ -79,6 +79,8 @@ pub mod applied;
 #[cfg(verus_keep_ghost)]
 pub mod exact;
 #[cfg(verus_keep_ghost)]
+pub mod expanded;
+#[cfg(verus_keep_ghost)]
 pub mod fields;
 pub mod filled;
 #[cfg(verus_keep_ghost)]
