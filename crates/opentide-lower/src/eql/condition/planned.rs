@@ -121,7 +121,7 @@ pub fn settled(node: &Expr) -> Settled {
             && forall|q: Asked| #[trigger] constants(q, itself(literal_in(*left)->0), sign, itself(literal_in(*right)->0)) == Some(b),
 )]
 #[expect(clippy::collapsible_if, reason = "Verus reads no `let` in a condition")]
-fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -> Settled {
+pub(in crate::eql) fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -> Settled {
     let (Some(a), Some(b)) = (literal_of(left), literal_of(right)) else {
         return Settled::Unsure;
     };
@@ -1094,7 +1094,7 @@ proof fn lemma_sure_settles(node: Expr)
 }
 
 /// A literal reads no field, and is no condition.
-proof fn lemma_literal_shape(q: Asked, of: Expr)
+pub(in crate::eql) proof fn lemma_literal_shape(q: Asked, of: Expr)
     requires
         literal_in(of) is Some,
     ensures
