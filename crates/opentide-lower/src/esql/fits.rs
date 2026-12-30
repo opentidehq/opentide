@@ -9,7 +9,8 @@
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
 //! [`covered`]. Waiting are calls, the orders (`<`, `<=`, `>`, `>=`), `LIKE` and
 //! `RLIKE` as `like_proof::like_waits` says, `IN` of values and of a query, a list
-//! that holds more than plain values, casts, chains of operators, `-x` but before a
+//! that holds more than plain values, casts, chains of operators with an
+//! `unsigned_long` operand, a chain or `-x` of constants alone but `-` before a
 //! number that the lowering reads, and an `AND`, an `OR` or a `NOT` with a
 //! comparison in it (what `contradict` and `shares` find of the comparisons is not
 //! proved yet). `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR` are proved but beside
@@ -527,11 +528,19 @@ pub(super) open spec fn unnarrowed(
     }
 }
 
+/// Whether a value is a whole number, none, or a list.
+pub(super) open spec fn whole_or_none(v: Value) -> bool {
+    one(v) is Int || one(v) is Missing || one(v) is List
+}
+
 /// An `integer` part holds a whole number of `integer` or nothing, as a column of
 /// an index does. The module checks the range of a sum, a difference, a product
 /// and a negation, but takes its operands to be whole: of `a + 1` over an `a`
 /// that holds 1.5 it cuts the half. A quotient and a remainder of two such
-/// numbers have 32 bits, but for the one quotient that the module tells apart.
+/// numbers have 32 bits, but for the one quotient that the module tells apart. Where
+/// a quotient cuts toward zero, both sides are whole numbers or none (a column of no
+/// known type that the mapping says holds whole numbers holds them), and an
+/// `integer` holds no number of 64 bits.
 pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
@@ -552,6 +561,9 @@ pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
             &&& sign is Modulo ==> meaning::narrow(t, raw) == raw
             &&& sign is Over && !(meaning::quotient(q.env, ta, tb, name_a, name_b) is Truncate
                 && meaning::wraps(t, one(a), one(b))) ==> meaning::narrow(t, raw) == raw
+            &&& sign is Over && meaning::quotient(q.env, ta, tb, name_a, name_b) is Truncate
+                ==> whole_or_none(a) && whole_or_none(b)
+            &&& sign is Over && t is Int ==> one(a) != Value::Int(-0x8000_0000_0000_0000)
         }
     &&& of.says matches Says::Minus(x) ==> meaning::type_of(q.cols, *x) is Int && !(one(
         meaning::value(q, *x),
@@ -1344,9 +1356,11 @@ pub(super) open spec fn agrees_compared_casing(
 ///   prove one.
 /// - A cast: it is lowered by `function`. One to a name that is no type is left
 ///   out already ([`agrees_cast`]).
-/// - A chain of operators: `computed` is not proved.
-/// - `-x`: it is lowered by `filled`, but before a number that the query writes
-///   and the lowering reads.
+/// - A chain of operators with an `unsigned_long` operand
+///   ([`super::arithmetic_proof::waits_chain`]), and a chain or `-x` of constants
+///   alone (`row_free`) that is not `-` before a number: as a condition of a
+///   `WHERE` it would have to be shown no truth value ([`super::condition_proof`]'s
+///   `lemma_constant`).
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(_) => true,
@@ -1358,8 +1372,10 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::In(..) | Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
         Says::Cast(..) => true,
-        Says::Chain(..) => true,
-        Says::Minus(x) => !(x.says matches Says::Number(s) && !refused(seq!['-'] + s@)),
+        Says::Chain(..) => super::arithmetic_proof::waits_chain(of) || meaning::row_free(of),
+        Says::Minus(x) => meaning::row_free(of) && !(x.says matches Says::Number(s) && !refused(
+            seq!['-'] + s@,
+        )),
         _ => false,
     }
 }
@@ -1392,7 +1408,7 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
-    name == "log"@ || name == "round"@ || name == "field_extract"@
+    name == "round"@ || name == "field_extract"@
 }
 
 /// What the term of a constant says as a condition.
@@ -2010,7 +2026,7 @@ pub(super) open spec fn has_code(name: Text) -> bool {
         == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
         || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@ || name
         == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@ || name == "date_format"@
-        || name == "date_parse"@
+        || name == "date_parse"@ || name == "log"@
 }
 
 /// The functions of texts are proved for texts, whole numbers and truth values,
