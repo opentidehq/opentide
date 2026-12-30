@@ -4,4 +4,6 @@
   - `_index_earliest` or `_index_latest` alone keeps the run's window of `_time`; the events were read by the time they arrived and no window of `_time` held.
   - A subsearch that may give the window replaces the run's, also where no word of the window is written beside it. Its window is asked of Splunk.
   - In `tstats`, `earliest` alone has no end, `earliest=0` is as if it were not written and `latest=0` alone is all time.
-  - A whole number with white space behind it, `earliest="1 "`, is refused by Splunk, so it is asked of Splunk and no longer read as a time.
+  - A search that Splunk refuses for its window stops the run instead of giving events: a time it does not hold (`earliest=2147483648`), white space behind a whole number (`earliest="1 "`), or a start after the end (`earliest=-1h latest=-2h`).
+  - Seconds without a unit are read in 32 bits, as Splunk does: `earliest=-4294967297` is one second ago.
+  - `_index_earliest` and `_index_latest` with another sign, such as `_index_earliest!=-1h`, keep the events that they keep with `=`.
