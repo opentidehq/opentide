@@ -276,6 +276,38 @@ pub fn count(of: Term, unit: Duration, how: Fraction) -> Term {
     r
 }
 
+/// A number that has no fraction, as a whole number; `missing` for a fraction, for what is no
+/// number and for a time or a duration, which no unit says how to count.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, number::cast(v, Kind::Int, None, Fraction::Missing)),
+)]
+pub fn whole_number(of: Term) -> Term {
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let bare = Term::call("cast", args);
+    proof_decl! { let ghost first = bare; }
+    let typed = bare.with("to", Kind::Int);
+    proof_decl! { let ghost second = typed; }
+    let r = typed.with("fraction", Fraction::Missing);
+    proof! {
+        lemma_made(first, second, second, r, given, Kind::Int, None, Some(Fraction::Missing));
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, number::cast(v, Kind::Int, None, Fraction::Missing)) by {
+            let f = casting(Kind::Int, None, Fraction::Missing);
+            let u = number::cast(v, Kind::Int, None, Fraction::Missing);
+            let values = seq![v];
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, f, values, false, inner) == Ok::<Value, Stop>(u) by {
+                lemma_cast(w.env, Kind::Int, None, Fraction::Missing, v, inner);
+            }
+            assert(comes_out(w.env, f, values, u));
+            lemma_call_worth(w, r, f, given, at, values, u);
+        }
+    }
+    r
+}
+
 /// The time so many seconds since the epoch are.
 #[must_use]
 #[verus_spec(r =>
