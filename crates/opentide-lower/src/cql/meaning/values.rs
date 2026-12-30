@@ -15,13 +15,9 @@ use opentide_cql::reading::{Arg, Call, Expr, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{
-    Asks as Matches, Match, decimal, joined, read_number, regex_matches,
-};
+use opentide_semantics::text::{Match, decimal, joined, read_number, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -34,7 +30,7 @@ use super::numbers::{
 #[cfg(verus_keep_ghost)]
 use super::texts::{
     base64_given, hash_given, hex_given, length_given, lower_given, replace_given, substring_given,
-    text_length_given, trim_given, url_given,
+    text_length_given, trim_given, url_given, written_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::times::{format_time_given, parse_timestamp_given, time_given, time_part_of};
@@ -768,37 +764,85 @@ pub open spec fn split_of(parts: Seq<Text>, index: Option<int>) -> Option<Value>
     }
 }
 
-/// `splitString()` (functions-splitstring): `by` is a regular expression, the
-/// field `@rawstring` when left out. No page says what a match of nothing
-/// splits, so one is the vendor's.
-pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    let index = if argument(args, "index"@) is Some {
-        match written_int(literal_of(q, args, "index"@)) {
-            Some(index) => Some(Some(index)),
+/// Whether a character is one of the ASCII punctuation, which a `\` before it makes
+/// itself in a regular expression.
+pub open spec fn ascii_punctuation(c: char) -> bool {
+    ('!' <= c <= '/') || (':' <= c <= '@') || ('[' <= c <= '`') || ('{' <= c <= '~')
+}
+
+/// Whether a character is one that a regular expression reads as more than itself.
+pub open spec fn regex_meta(c: char) -> bool {
+    c == '.' || c == '*' || c == '+' || c == '?' || c == '(' || c == ')' || c == '[' || c == ']'
+        || c == '{' || c == '}' || c == '|' || c == '^' || c == '$'
+}
+
+/// The text that a regular expression matches, from a place on, where it matches
+/// one text only: each character stands for itself, and `\t`, `\n` and a `\`
+/// before punctuation for a tab, a line feed and that punctuation.
+pub open spec fn plain_from(by: Text, at: nat) -> Option<Text>
+    decreases by.len() - at,
+{
+    if at >= by.len() {
+        Some(Seq::empty())
+    } else if by[at as int] == '\\' {
+        if at + 1 >= by.len() {
+            None
+        } else {
+            let d = by[at as int + 1];
+            let c = if d == 't' {
+                Some('\t')
+            } else if d == 'n' {
+                Some('\n')
+            } else if ascii_punctuation(d) {
+                Some(d)
+            } else {
+                None
+            };
+            match (c, plain_from(by, at + 2)) {
+                (Some(c), Some(rest)) => Some(seq![c] + rest),
+                _ => None,
+            }
+        }
+    } else if regex_meta(by[at as int]) {
+        None
+    } else {
+        match plain_from(by, at + 1) {
+            Some(rest) => Some(seq![by[at as int]] + rest),
             None => None,
         }
-    } else {
-        Some(None)
-    };
-    match (index, literal_of(q, args, "by"@), field_value(q, args, "field"@, "@rawstring"@)) {
-        (Some(index), Some(by), Some(v)) => match as_text(v) {
-            None => Some(Value::Missing),
-            Some(s) => match regex_matches(
-                dialect(),
-                by,
-                Seq::empty(),
-                Case::Exact,
-                Matches::Every,
-                s,
-            ) {
-                Some(found) => if forall|i: int|
-                    0 <= i < found.len() ==> (#[trigger] found[i]).start < found[i].end {
-                    split_of(segments(s, found, 0), index)
-                } else {
-                    None
-                },
-                None => None,
+    }
+}
+
+/// The text that a pattern matches where it matches one, not empty.
+pub open spec fn plain_text(by: Text) -> Option<Text> {
+    match plain_from(by, 0) {
+        Some(t) => if t.len() > 0 {
+            Some(t)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// `splitString()` with an `index` (functions-splitstring): `by` is a regular
+/// expression, the field `@rawstring` when left out. Where it matches one text
+/// only, as `/` or `\|`, every part is a stretch between two occurrences of that
+/// text, from the left, none overlapping the other, as the module's `split` cuts. A
+/// pattern of more is the vendor's, with a match of nothing that no page speaks of,
+/// and so is a call without an `index`, whose array is a stage's (`split()`).
+pub open spec fn split_string_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
+    match (
+        written_int(written_of(args, "index"@)),
+        written_of(args, "by"@),
+        field_value(q, args, "field"@, "@rawstring"@),
+    ) {
+        (Some(index), Some(by), Some(v)) => match plain_text(by) {
+            Some(plain) => match as_text(v) {
+                None => Some(Value::Missing),
+                Some(s) => split_of(split(s, plain), Some(index)),
             },
+            None => None,
         },
         _ => None,
     }
