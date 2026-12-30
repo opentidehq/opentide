@@ -93,7 +93,14 @@ pub(super) fn itself(part: &Part) -> &Part {
     }
 }
 
-// unproved(pending #5246)
+/// The pattern of a part that is a regular expression.
+#[verus_spec(r =>
+    ensures
+        match part.is {
+            Kind::Regex(pattern) => r == Some(&pattern),
+            _ => r is None,
+        },
+)]
 pub(super) fn regex_literal(part: &Part) -> Option<&String> {
     match &part.is {
         Kind::Regex(pattern) => Some(pattern),
@@ -259,9 +266,17 @@ impl Lowering<'_, '_> {
                 }
                 r
             }
-            Kind::In(..) => self
-                .within_list(expr, ctx, depth)
-                .at(self.session.place(at), self.session.via()),
+            Kind::In(..) => {
+                let made = self.within_list(expr, ctx, depth);
+                let r = made.at(self.session.place(at), self.session.via());
+                proof! {
+                    assert forall|w: World, s: Scope, so: bool| #[trigger]
+                        true_when(w, made, s, so) implies true_when(w, r, s, so) by {
+                        lemma_placed_true(w, r, made, s, so);
+                    }
+                }
+                r
+            }
             Kind::Call(call) => self
                 .call_truth(expr, call, ctx, depth)
                 .at(self.session.place(at), self.session.via()),
@@ -1216,7 +1231,9 @@ pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool
 /// meaning tells it; a field or a column is one that a box is told plainly and
 /// the lowering reads; a variable or a count is one it reads; a box by its
 /// kind is asked of its reads; of the others each part in it is ready, and a
-/// comparison has sides that both know alike ([`compare::sides_ready`]).
+/// comparison has sides that both know alike ([`compare::sides_ready`]); and
+/// `in` has a ready left side and a list with one value in each row
+/// ([`lists::list_ready`]).
 pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth: nat) -> bool
     decreases part,
 {
@@ -1232,6 +1249,13 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
                 part,
             ),
             Kind::Variable(_) | Kind::Count(_) => readable_one(l, ctx, q, part),
+            Kind::In(left, _, _, _) => lists::list_ready(l, q, part, depth) && ready(
+                l,
+                ctx,
+                q,
+                *left,
+                depth + 1,
+            ),
             _ => if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
@@ -1260,6 +1284,9 @@ pub(super) proof fn lemma_same_ready(
 {
     lemma_same_readable(was, is, ctx, q, part);
     compare::lemma_same_sides(was, is, ctx, q, part, depth);
+    if let Kind::In(left, _, _, _) = part.is {
+        lemma_same_ready(was, is, ctx, q, *left, depth + 1);
+    }
     assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
         is,
         ctx,
