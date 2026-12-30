@@ -46,12 +46,12 @@ use super::fits::{
     lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
     spans, typed,
 };
-use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
 use super::known_proof::{
     forgotten, lemma_known_forget, lemma_known_push, lemma_known_remove, lemma_known_replace,
     unique_names,
 };
+use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::lemma_above_none;
 #[cfg(verus_keep_ghost)]

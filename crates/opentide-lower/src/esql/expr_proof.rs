@@ -86,6 +86,7 @@ pub(super) proof fn lemma_same_chain(
 )
     requires
         after.env == before.env,
+        after.aggs is None <==> before.aggs is None,
         after.text@ == before.text@,
         gives_chain(after, r, of, n, stands),
     ensures
