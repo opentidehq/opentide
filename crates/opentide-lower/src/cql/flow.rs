@@ -85,6 +85,8 @@ pub mod folds;
 #[cfg(verus_keep_ghost)]
 pub mod folds_count;
 #[cfg(verus_keep_ghost)]
+pub mod folds_extreme;
+#[cfg(verus_keep_ghost)]
 pub mod folds_row;
 #[cfg(verus_keep_ghost)]
 pub mod joins;

@@ -664,6 +664,7 @@ impl Lowerer<'_> {
 
     /// One key of an order, whose column `read` reads.
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    // Its own query: beside the rest of the module it is near the limit of the Linux solver.
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(
         with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
@@ -955,7 +956,7 @@ impl Lowerer<'_> {
             sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
                 |e: Env, v: Value| ways::number_key(v)),
     )]
-    fn number_of_key(&self, read: &Term, at: ByteSpan) -> Term {
+    pub(in crate::cql) fn number_of_key(&self, read: &Term, at: ByteSpan) -> Term {
         proof_decl! {
             let ghost (plans, query) = (self.plans(), self.query@);
             let ghost given = *read;

@@ -34,6 +34,9 @@ use super::columns::{
 };
 #[cfg(verus_keep_ghost)]
 use super::filters::{Captures, Test, passing, takes};
+// The aggregate functions and `[f(), g()]` (`aggregates`), named here as every family is.
+#[cfg(verus_keep_ghost)]
+pub use super::aggregates::{aggregate_means, stats_means};
 #[cfg(verus_keep_ghost)]
 pub use super::joins::{correlate_means, join_means, join_not_means, sequence_means};
 
@@ -85,18 +88,6 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
 }
 
 // ---- The families without a reading of their own yet
-/// `count()`, `sum()` and the other aggregate functions, `stats()`, `groupBy()`,
-/// `top()`, `sankey()`, `bucket()`, `timeChart()`, `array:intersection()` and
-/// `appendAggregation()`.
-pub uninterp spec fn aggregate_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
 /// `sort()`, `table()`, `head()` and `tail()`.
 pub uninterp spec fn sort_means(
     query: Text,
@@ -133,16 +124,6 @@ pub uninterp spec fn field_means(
     query: Text,
     before: Layout,
     call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `[f(), g()]` as a stage.
-pub uninterp spec fn stats_means(
-    query: Text,
-    before: Layout,
-    functions: Seq<Arg>,
     depth: nat,
     stage: Stage,
     after: Layout,
