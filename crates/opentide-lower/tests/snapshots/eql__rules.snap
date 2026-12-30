@@ -4,6 +4,6 @@ source: crates/opentide-lower/tests/common/mod.rs
 1121 queries: 863 with neither, 8 with a box, 253 with an open value
    231  open eql:ties
     26  open eql:unmapped
+     7  box substring (unsupported)
      5  box string (unsupported)
-     3  box substring (unsupported)
      1  box indexOf (unsupported)
