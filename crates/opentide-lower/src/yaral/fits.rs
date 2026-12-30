@@ -22,7 +22,7 @@ use opentide_yaral::reading::Path;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::fields::{Input, Raw, Source};
+use super::fields::{Input, Raw, Source, typed_by_steps};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From, Root, Seen, Step, Typing};
 #[cfg(verus_keep_ghost)]
@@ -84,6 +84,21 @@ pub(super) open spec fn located(l: Lowering, path: Path) -> Option<(int, Seq<Sai
             },
             None => None,
         }
+    }
+}
+
+/// The type that the schema gives what the lowering reads of a path.
+pub(super) open spec fn read_typing(l: Lowering, path: Path) -> Typing {
+    match input_of(l, path.of@) {
+        Some(i) => typed_by_steps(
+            source_root(l.inputs@[i].source, path.steps@),
+            if path.of@.len() == 0 {
+                below_root(path.steps@)
+            } else {
+                without_graph(l.inputs@[i].source is Graph, below_root(path.steps@))
+            },
+        ),
+        None => Typing::Unknown,
     }
 }
 

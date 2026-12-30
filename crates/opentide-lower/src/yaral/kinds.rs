@@ -12,6 +12,10 @@ use super::Lowering;
 use super::aggs::AGGREGATES;
 use super::expr::itself;
 use super::fields::{self, Source, Zero};
+#[cfg(verus_keep_ghost)]
+use super::fields::{enum_as, keyed};
+#[cfg(verus_keep_ghost)]
+use super::fits::{input_of, located, read_typing};
 use super::funcs::{arguments, string_of};
 use crate::form::{Choice, Json, Term, copy, under};
 use crate::words::Case;
@@ -28,6 +32,43 @@ pub(super) enum Typed {
     /// An enum, which compares by its value.
     Enum(&'static [String]),
 }
+
+verus! {
+
+/// Whether what a variable holds is an enum to the lowering: the type of the
+/// placeholder, else that of the outcome or key of its name.
+pub(super) open spec fn holds_enum(l: Lowering, name: Seq<char>) -> bool {
+    match l.placeholders.at(name) {
+        Some(found) if found.typed is Some => found.typed->0 is Enum,
+        _ => l.defined.at(name) matches Some(typed) && typed is Enum,
+    }
+}
+
+/// Whether a path is read from the rows of a stage.
+pub(super) open spec fn of_stage(l: Lowering, path: reading::Path) -> bool {
+    located(l, path) matches Some((i, _)) && l.inputs@[i].source is Stage
+}
+
+/// Whether `found` says that a part is an enum where it is one: a field where
+/// the schema says so ([`enum_as`]), and a variable where what it holds is one.
+/// A column of a stage or of a data table, `if`, `any` of a path, a call and
+/// what is too deep are left out, and no other part is an enum.
+pub(super) open spec fn typed_as(l: Lowering, part: Part, found: bool) -> bool {
+    match part.is {
+        reading::Kind::Field(path) => located(l, path) is None && !found || of_stage(l, path)
+            || enum_as(found, read_typing(l, path), keyed(path.steps@)),
+        reading::Kind::Column(table, _) => input_of(l, "%"@ + table@) matches Some(i)
+            && l.inputs@[i].source is Stage || !found,
+        reading::Kind::Variable(name) => found == holds_enum(l, name@),
+        reading::Kind::If(_)
+        | reading::Kind::Call(_)
+        | reading::Kind::Deep(_, _)
+        | reading::Kind::Each(_, _) => true,
+        _ => !found,
+    }
+}
+
+} // verus!
 
 /// One argument of a call.
 // unproved(pending #5246)
@@ -126,10 +167,23 @@ impl Lowering<'_, '_> {
         Some(self.typed(expr))
     }
 
-    /// The type of a value.
-    // unproved(pending #5246)
+    /// The type of a value: an enum where the schema or the query says that it
+    /// is one ([`typed_as`]). Of `if`, a call and what is past the reader's
+    /// depth nothing is proved.
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            typed_as(*old(self), *expr, r is Enum),
+    )]
     pub(super) fn typed(&mut self, expr: &Part) -> Typed {
-        let expr = typed_by(expr);
+        let expr = if matches!(
+            expr.is,
+            reading::Kind::If(_) | reading::Kind::Call(_) | reading::Kind::Deep(..)
+        ) {
+            typed_by(expr)
+        } else {
+            expr
+        };
         match &expr.is {
             reading::Kind::Text(_) => Typed::Text,
             reading::Kind::Regex(_)
@@ -148,7 +202,7 @@ impl Lowering<'_, '_> {
                 }
             }
             reading::Kind::Variable(name) => self.typed_placeholder(name),
-            reading::Kind::Call(call) => typed_call(&call.name),
+            reading::Kind::Call(call) => typed_call(call.name.as_str()),
             reading::Kind::Count(_)
             | reading::Kind::Math(..)
             | reading::Kind::Minus(_)
@@ -163,22 +217,35 @@ impl Lowering<'_, '_> {
         }
     }
 
+    /// The type of a stage's column.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn typed_column(&self, stage: &str, path: &fields::Path) -> Typed {
+        let name = fields::written(&path.steps);
+        if matches!(name.as_str(), "window_start" | "window_end") {
+            return Typed::Plain;
+        }
+        self.stages
+            .get(stage)
+            .and_then(|s| s.columns.get(&name))
+            .copied()
+            .unwrap_or(Typed::Text)
+    }
+
+    /// The type of a field, or of a column of a data table.
+    #[verus_spec(r =>
+        requires
+            expr.is is Field || expr.is is Column,
+        ensures
+            *final(self) == *old(self),
+            typed_as(*old(self), *expr, r is Enum),
+    )]
     fn typed_field(&mut self, expr: &Part) -> Typed {
         let Some((input, path)) = self.locate(expr) else {
             return Typed::Text;
         };
-        if let Some(Source::Stage(stage)) = self.inputs.get(input).map(|i| &i.source) {
-            let name = fields::written(&path.steps);
-            if matches!(name.as_str(), "window_start" | "window_end") {
-                return Typed::Plain;
-            }
-            return self
-                .stages
-                .get(stage)
-                .and_then(|s| s.columns.get(&name))
-                .copied()
-                .unwrap_or(Typed::Text);
+        if let Source::Stage(stage) = &self.inputs[input].source {
+            return self.typed_column(stage.as_str(), &path);
         }
         match path.zero {
             Zero::Int | Zero::Real | Zero::Bool | Zero::Message => Typed::Plain,
@@ -188,15 +255,36 @@ impl Lowering<'_, '_> {
     }
 
     /// The case an equality of two values ignores, where it may ignore one.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            !nocase && !old(self).search ==> r is None,
+    )]
     pub(super) fn case_between(
         &mut self,
         nocase: bool,
         left: &Part,
         right: &Part,
     ) -> Option<Choice<Case>> {
+        // Letter case is kept.
+        if !nocase && !self.search {
+            return None;
+        }
+        let types = (self.typed(left), self.typed(right));
+        self.case_ignored(nocase, types, right)
+    }
+
+    /// The same where the query or a search's setting ignores case.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn case_ignored(
+        &self,
+        nocase: bool,
+        types: (Typed, Typed),
+        right: &Part,
+    ) -> Option<Choice<Case>> {
         let literal = string_of(right);
-        match (self.typed(left), self.typed(right)) {
+        match types {
             (Typed::Plain, _) | (_, Typed::Plain) => return None,
             // An enum is its value, whatever the letters of its name.
             (Typed::Enum(_), Typed::Enum(_)) => return None,
@@ -250,18 +338,31 @@ impl Lowering<'_, '_> {
     }
 
     /// The type of what a placeholder or an outcome variable holds.
+    #[verus_spec(r =>
+        ensures
+            r is Enum == holds_enum(*self, name@),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+    )]
     pub(super) fn typed_placeholder(&self, name: &str) -> Typed {
-        self.placeholders
-            .get(name)
-            .and_then(|p| p.typed)
-            .or_else(|| self.defined.get(name).copied())
-            .unwrap_or(Typed::Text)
+        if let Some(found) = self.placeholders.get(name) {
+            if let Some(typed) = found.typed {
+                return typed;
+            }
+        }
+        match self.defined.get(name) {
+            Some(typed) => *typed,
+            None => Typed::Text,
+        }
     }
 }
 
 /// The part of a value that has its type: what `if`, `min` and the like give has
 /// the type of what they read.
 // unproved(pending #5246)
+#[verus_verify(external_body)]
 fn typed_by(expr: &Part) -> &Part {
     let mut expr = expr;
     loop {
@@ -287,6 +388,8 @@ fn typed_by(expr: &Part) -> &Part {
 }
 
 /// The type of what a function gives.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
 fn typed_call(name: &str) -> Typed {
     let plain = name.starts_with("math.")
         || AGGREGATES.contains(&name)
