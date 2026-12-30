@@ -8,6 +8,12 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+use super::expr::gives_truth;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{final_, nat, old};
+use vstd::prelude::{verus, verus_spec, verus_verify};
+
 use std::collections::BTreeSet;
 
 use opentide_yaral::reading::{Kind, Least, Part, Query, Says};
@@ -188,6 +194,7 @@ impl Lowering<'_, '_> {
     /// `$e` or `#e` as a test of how many there are, or nothing where a part
     /// says something else.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
     pub(super) fn existence(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
         let at = part.at;
         let place = self.session.place(at);
@@ -246,6 +253,18 @@ impl Lowering<'_, '_> {
 
     /// `any of [..]`, `all of [..]` and `2 of [..]`.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            covered(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn of_truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let Some((least, parts)) = some_of(expr) else {
             return self.boxed_truth(expr, ctx);
@@ -366,3 +385,12 @@ fn holds_of_none(expr: &Part, zero: &BTreeSet<String>, depth: u32) -> Option<boo
         _ => part_of(expr).map(|(_, of_none)| of_none),
     }
 }
+
+verus! {
+
+/// Whether [`Lowering::of_truth`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!

@@ -386,3 +386,11 @@ fn the_box_of_a_sample_names_its_input_rows_and_reason() {
         assert!(module.contains(part), "{part}: {module}");
     }
 }
+
+/// A constant whose product is the least `i64` is no number the query folds: its size was
+/// once taken with `abs`, which overflows there.
+#[test]
+fn the_least_long_is_not_folded() {
+    let query = "any where n == -2097152 * 2097152 * 2097152";
+    assert!(lower(query, Context::default()).is_ok());
+}

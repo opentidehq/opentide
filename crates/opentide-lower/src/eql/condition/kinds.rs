@@ -8,9 +8,10 @@ use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
     Step, another_in_a_list, anywhere, as_double_of, as_float, bits_of, constant, double_typed,
-    float_in, half_up, indexed_as, is_zero_written, kind_of_parts, number_kind, one_step,
-    past_whole, rounded_to, rounds_in_list, run_stays, solved, step_of, turned_by, whole_in,
-    written_of,
+    float_in, half_up, indexed_as, is_risky_division, is_risky_operator, is_risky_text,
+    is_text_of_minus_zero, is_zero_written, kind_of_parts, may_be_whole, number_kind, one_step,
+    past_whole, risky_division, rounded_to, rounds_in_list, run_stays, solved, step_of, turned_by,
+    whole_in, written_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -27,6 +28,7 @@ use crate::texts::number::{Number, double, finite, no_fraction, number};
 use opentide_eql::reading::{Calc, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
+use opentide_mir::spelled::characters;
 use opentide_mir::{Operation, Value as Read, arithmetic, divide, round};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -49,7 +51,9 @@ use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 use super::planned::{numbers_in_order, real};
-use super::shape::{calculation, is_minus_zero, literal_of, reads_a_field, written};
+use super::shape::{
+    calculation, divides_by_a_literal, is_minus_zero, literal_of, reads_a_field, written,
+};
 use super::{Lower, mirrored};
 
 /// What kind of number an expression gives.
@@ -735,6 +739,45 @@ fn is_past_whole(x: f64) -> bool {
     bits & !MINUS >= 0x4340_0000_0000_0000
 }
 
+/// Whether a text begins with a `-`.
+#[verus_spec(r => ensures r == (text@.len() > 0 && text@[0] == '-'))]
+fn is_negative_text(text: &str) -> bool {
+    let all = characters(text);
+    !all.is_empty() && all[0] == '-'
+}
+
+/// Whether a literal is a text that Java reads as minus zero: `-0.0`, `-0`, `-1e-400`.
+#[verus_spec(r =>
+    ensures
+        r == (literal.means() matches Written::Text(text) && is_text_of_minus_zero(text)),
+)]
+pub(super) fn reads_minus_zero(literal: &Literal) -> bool {
+    match literal {
+        Literal::Text(text) => match number(text) {
+            Some(Number::Whole(n)) => n == 0 && is_negative_text(text),
+            Some(Number::Real(bits)) => bits == MINUS,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// The literal -0.0.
+#[verus_spec(r =>
+    ensures
+        r.means() == real_literal(0x8000_0000_0000_0000u64),
+        is_sound(r),
+)]
+fn minus_zero() -> Literal {
+    let x = double(MINUS);
+    proof! {
+        assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
+        assert(is_finite(MINUS));
+        lemma_finite(x);
+    }
+    real_of(x)
+}
+
 /// A double as a literal.
 #[verus_spec(r =>
     requires
@@ -972,10 +1015,14 @@ pub(super) fn as_indexed(kind: Kind, literal: Literal) -> Literal {
                         lemma_finite(x);
                     }
                     real_of(x)
+                } else if n == 0 && is_negative_text(text) {
+                    minus_zero()
                 } else {
                     literal
                 }
             }
+            // A text that Java reads as -0.0 beside a double is that: `-0.0`, `-1e-400`.
+            Some(Number::Real(bits)) if bits == MINUS => minus_zero(),
             _ => literal,
         },
         (Kind::Double, None) => in_double(literal),
@@ -1259,6 +1306,20 @@ proof fn lemma_solved(divides: bool, n: int, k: int, bits: u64)
 
 } // verus!
 
+/// Whether it is a function that fails the search for some texts.
+#[verus_spec(r => ensures r == is_risky_text(*node))]
+fn is_risky_function(node: &Expr) -> bool {
+    let Says::Call { name, args, .. } = &node.says else {
+        return false;
+    };
+    if name.as_str() == "number" {
+        return true;
+    }
+    name.as_str() == "between"
+        && args.len() == 4
+        && !matches!(literal_of(&args[3]), Some(Literal::Bool(false)))
+}
+
 #[verus_verify]
 impl Lower<'_> {
     /// The kind of number an expression gives.
@@ -1415,6 +1476,140 @@ impl Lower<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Whether it divides, or takes a remainder, by what may be 0 and a whole number, or is
+    /// a function that fails for some texts.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> r == anywhere(*node, risky_division(q)),
+        decreases node,
+    )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    pub(super) fn has_risky_division(&self, node: &Expr) -> bool {
+        if is_risky_function(node) {
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope|
+                    #![trigger self.fits(q, w, at)]
+                    self.fits(q, w, at) implies anywhere(*node, risky_division(q)) by {
+                    assert(risky_division(q)(*node));
+                }
+            }
+            return true;
+        }
+        match &node.says {
+            Says::Math(_, rest) => {
+                let mut n = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        n <= rest@.len(),
+                        node.says matches Says::Math(_, of) && of@ == rest@,
+                        forall|q: Asked, w: World, at: Scope, i: int|
+                            #![trigger self.fits(q, w, at), rest@[i]]
+                            self.fits(q, w, at) && 0 <= i < n ==> !is_risky_operator(q, rest@[i]),
+                    decreases rest@.len() - n,
+                ))]
+                while n < rest.len() {
+                    let divisor = self.kind(&rest[n].1);
+                    let risky = (matches!(rest[n].0, Calc::Divide)
+                        || matches!(rest[n].0, Calc::Modulo))
+                        && !divides_by_a_literal(&rest[n].1)
+                        && matches!(divisor, Kind::Whole | Kind::Unknown);
+                    proof! {
+                        assert forall|q: Asked, w: World, at: Scope|
+                            #![trigger self.fits(q, w, at)]
+                            self.fits(q, w, at) implies risky == is_risky_operator(q, rest@[n as int]) by {
+                            assert(divisor.means() == number_kind(q, rest@[n as int].1));
+                            assert(matches!(divisor, Kind::Whole | Kind::Unknown) == may_be_whole(divisor.means()));
+                        }
+                    }
+                    if risky {
+                        proof! {
+                            assert forall|q: Asked, w: World, at: Scope|
+                                #![trigger self.fits(q, w, at)]
+                                self.fits(q, w, at) implies is_risky_division(q, *node) by {
+                                assert(is_risky_operator(q, rest@[n as int]));
+                            }
+                        }
+                        return true;
+                    }
+                    n += 1;
+                }
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger self.fits(q, w, at)]
+                        self.fits(q, w, at) implies !is_risky_division(q, *node) by {
+                        assert forall|i: int| 0 <= i < rest@.len() implies !is_risky_operator(q, #[trigger] rest@[i]) by {}
+                    }
+                }
+            }
+            Says::Call { name, args, .. } => {
+                if args.len() == 2 {
+                    let divisor = self.kind(&args[1]);
+                    let risky = (name.as_str() == "divide" || name.as_str() == "modulo")
+                        && !divides_by_a_literal(&args[1])
+                        && matches!(divisor, Kind::Whole | Kind::Unknown);
+                    proof! {
+                        assert forall|q: Asked, w: World, at: Scope|
+                            #![trigger self.fits(q, w, at)]
+                            self.fits(q, w, at) implies risky == is_risky_division(q, *node) by {
+                            assert(divisor.means() == number_kind(q, args@[1]));
+                            assert(matches!(divisor, Kind::Whole | Kind::Unknown) == may_be_whole(divisor.means()));
+                        }
+                    }
+                    if risky {
+                        return true;
+                    }
+                    proof! {
+                        assert forall|q: Asked, w: World, at: Scope|
+                            #![trigger self.fits(q, w, at)]
+                            self.fits(q, w, at) implies !is_risky_division(q, *node) by {}
+                    }
+                } else {
+                    proof! {
+                        assert forall|q: Asked, w: World, at: Scope|
+                            #![trigger self.fits(q, w, at)]
+                            self.fits(q, w, at) implies !is_risky_division(q, *node) by {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        let parts = node.parts();
+        proof! { lemma_parts_smaller(*node); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                parts@.len() == parts_of(*node).len(),
+                forall|q: Asked, w: World, at: Scope|
+                    #![trigger self.fits(q, w, at)]
+                    self.fits(q, w, at) ==> !is_risky_division(q, *node),
+                !is_risky_text(*node),
+                forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
+                forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
+                forall|q: Asked, w: World, at: Scope, i: int|
+                    #![trigger self.fits(q, w, at), parts_of(*node)[i]]
+                    self.fits(q, w, at) && 0 <= i < n ==> !anywhere(parts_of(*node)[i], risky_division(q)),
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            proof! { assert(is_smaller_than(parts_of(*node)[n as int], *node)); }
+            if self.has_risky_division(parts[n]) {
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger self.fits(q, w, at)]
+                        self.fits(q, w, at) implies anywhere(*node, risky_division(q)) by {
+                        assert(anywhere(parts_of(*node)[n as int], risky_division(q)));
+                    }
+                }
+                return true;
+            }
+            n += 1;
+        }
+        false
     }
 
     /// Whether a list with a literal finds another number of what a script
