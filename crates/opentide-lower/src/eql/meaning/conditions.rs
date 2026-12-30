@@ -214,8 +214,22 @@ pub open spec fn negated_side(of: Expr) -> bool
 /// `double` (measured).
 pub open spec fn minus_zero_unknown(q: Asked, left: Expr, right: Expr) -> bool {
     signed_field(left) matches Some((field, turned)) && number_kind(q, field) is Unknown && (
-    gone_over(turned, written_in(q, right)) matches Written::Real(bits, _) && bits
-        == 0x8000_0000_0000_0000u64)
+    match gone_over(turned, written_in(q, right)) {
+        Written::Real(bits, _) => bits == 0x8000_0000_0000_0000u64,
+        Written::Text(text) => is_text_of_minus_zero(text),
+        _ => false,
+    })
+}
+
+/// Whether Java reads a text as minus zero (`"-0.0"`, `"-0"`, `"-1e-400"`). Beside a field
+/// that is a `double` it is that, beside a `long` it is 0, and beside a `keyword` it is the
+/// text: `x == "-0"` finds 0 only where `x` is a `long` (measured).
+pub open spec fn is_text_of_minus_zero(text: Text) -> bool {
+    match number_in(text) {
+        Some(Value::Int(n)) => n == 0 && text.len() > 0 && text[0] == '-',
+        Some(Value::Real(bits)) => bits == 0x8000_0000_0000_0000u64,
+        _ => false,
+    }
 }
 
 /// The literal a side is, or that its constant is.
@@ -1178,7 +1192,8 @@ pub open spec fn constants(q: Asked, a: Value, sign: Sign, b: Value) -> Option<b
 /// order with `null` of arithmetic over an optional field beside another is one
 /// too, wherever the field is, and so is any comparison of such arithmetic: the
 /// planner solves it for the other field, and what comes of that is not followed.
-/// A division that may fail, beside `null`, is one too, `== null` and `!= null` included.
+/// A division or a function that may fail, beside `null`, is one too, `== null` and `!=
+/// null` included.
 pub open spec fn boxed_run(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
     let plainly_null = !is_order(sign) && planned_null(right) && !names_a_field(right);
     ||| !plainly_null && !unordered(left, sign) && {
@@ -1218,9 +1233,22 @@ pub open spec fn is_risky_division(q: Asked, of: Expr) -> bool {
     }
 }
 
-/// Where such a division is.
+/// Whether it is a function that fails the search for some texts: `number` of what is no
+/// number, and `between` where the last right side stands before the end of the first left
+/// one, which only a `greedy` one asks (`between(s, "a", "a", true) < null`, `number(s) <
+/// null`, measured).
+pub open spec fn is_risky_text(of: Expr) -> bool {
+    of.says matches Says::Call { name, args, .. } && {
+        ||| name@ == "number"@
+        ||| name@ == "between"@ && args@.len() == 4 && literal_in(args@[3]) != Some(
+            Written::Bool(false),
+        )
+    }
+}
+
+/// Where such a division or such a function is.
 pub open spec fn risky_division(q: Asked) -> spec_fn(Expr) -> bool {
-    |x: Expr| is_risky_division(q, x)
+    |x: Expr| is_risky_division(q, x) || is_risky_text(x)
 }
 
 /// Whether it has a run of arithmetic that a script names on its way: one of more

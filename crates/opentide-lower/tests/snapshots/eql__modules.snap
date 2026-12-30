@@ -2187,11 +2187,11 @@ any where n == 3 + 4
 
 ## n > length("abc")
 any where n > length("abc")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,27],"missing":false,"op":"gt","test":{"at":[10,11],"field":"n"},"values":[{"args":[{"at":[21,26],"const":"abc"}],"at":[14,27],"call":"length","unit":"utf16"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"gt","test":{"at":[10,11],"field":"n"},"values":[{"const":"3"}]},{"missing":false,"op":"gt","test":{"at":[10,11],"field":"n"},"values":[{"const":3}]}],"at":[10,27]}}},"profile":"eql/1"}
 
 ## string(7) == k
 any where string(7) == k
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,24],"missing":false,"op":"eq","test":{"at":[23,24],"field":"k"},"values":[{"args":[{"at":[17,18],"const":7}],"at":[10,19],"call":"cast","to":"string"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,24],"missing":false,"op":"eq","test":{"at":[23,24],"field":"k"},"values":[{"const":"7"},{"const":7}]}}},"profile":"eql/1"}
 
 ## "7" == k
 any where "7" == k

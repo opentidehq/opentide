@@ -1134,21 +1134,20 @@ proof fn lemma_literal_no_run(q: Asked, of: Expr)
     }
 }
 
-/// A literal divides nothing.
+/// A literal divides nothing, and calls nothing.
 proof fn lemma_literal_no_risky(q: Asked, of: Expr)
     requires
         literal_in(of) is Some,
     ensures
         !anywhere(of, meaning::conditions::risky_division(q)),
+    decreases of,
 {
-    lemma_literal_runs_none(of);
-    if anywhere(of, meaning::conditions::risky_division(q)) {
-        assert forall|x: Expr| #[trigger] meaning::conditions::risky_division(q)(x) implies runs()(
-            x,
-        ) by {
-            assert(meaning::conditions::is_risky_division(q, x));
-        }
-        lemma_more(of, meaning::conditions::risky_division(q), runs());
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) =~= seq![*x]);
+        lemma_literal_no_risky(q, *x);
+    } else {
+        assert(parts_of(of) =~= Seq::<Expr>::empty());
     }
 }
 
@@ -1458,6 +1457,7 @@ pub(super) proof fn lemma_scaled_none(q: Asked, of: Expr)
 }
 
 /// Two sides that nothing boxes and no index is asked for.
+#[verifier::spinoff_prover]
 #[verifier::rlimit(20)]
 proof fn lemma_plain_values(
     q: Asked,

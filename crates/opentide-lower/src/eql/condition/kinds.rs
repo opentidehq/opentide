@@ -8,9 +8,10 @@ use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
     Step, another_in_a_list, anywhere, as_double_of, as_float, bits_of, constant, double_typed,
-    float_in, half_up, indexed_as, is_risky_division, is_risky_operator, is_zero_written,
-    kind_of_parts, may_be_whole, number_kind, one_step, past_whole, risky_division, rounded_to,
-    rounds_in_list, run_stays, solved, step_of, turned_by, whole_in, written_of,
+    float_in, half_up, indexed_as, is_risky_division, is_risky_operator, is_risky_text,
+    is_text_of_minus_zero, is_zero_written, kind_of_parts, may_be_whole, number_kind, one_step,
+    past_whole, risky_division, rounded_to, rounds_in_list, run_stays, solved, step_of, turned_by,
+    whole_in, written_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -745,6 +746,22 @@ fn is_negative_text(text: &str) -> bool {
     !all.is_empty() && all[0] == '-'
 }
 
+/// Whether a literal is a text that Java reads as minus zero: `-0.0`, `-0`, `-1e-400`.
+#[verus_spec(r =>
+    ensures
+        r == (literal.means() matches Written::Text(text) && is_text_of_minus_zero(text)),
+)]
+pub(super) fn reads_minus_zero(literal: &Literal) -> bool {
+    match literal {
+        Literal::Text(text) => match number(text) {
+            Some(Number::Whole(n)) => n == 0 && is_negative_text(text),
+            Some(Number::Real(bits)) => bits == MINUS,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 /// The literal -0.0.
 #[verus_spec(r =>
     ensures
@@ -1290,6 +1307,20 @@ proof fn lemma_solved(divides: bool, n: int, k: int, bits: u64)
 } // verus!
 
 #[verus_verify]
+/// Whether it is a function that fails the search for some texts.
+#[verus_spec(r => ensures r == is_risky_text(*node))]
+fn is_risky_function(node: &Expr) -> bool {
+    let Says::Call { name, args, .. } = &node.says else {
+        return false;
+    };
+    if name.as_str() == "number" {
+        return true;
+    }
+    name.as_str() == "between"
+        && args.len() == 4
+        && !matches!(literal_of(&args[3]), Some(Literal::Bool(false)))
+}
+
 impl Lower<'_> {
     /// The kind of number an expression gives.
     #[verus_spec(r =>
@@ -1447,7 +1478,8 @@ impl Lower<'_> {
         }
     }
 
-    /// Whether it divides, or takes a remainder, by what may be 0 and a whole number.
+    /// Whether it divides, or takes a remainder, by what may be 0 and a whole number, or is
+    /// a function that fails for some texts.
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, at: Scope|
@@ -1457,6 +1489,16 @@ impl Lower<'_> {
     )]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     pub(super) fn has_risky_division(&self, node: &Expr) -> bool {
+        if is_risky_function(node) {
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope|
+                    #![trigger self.fits(q, w, at)]
+                    self.fits(q, w, at) implies anywhere(*node, risky_division(q)) by {
+                    assert(risky_division(q)(*node));
+                }
+            }
+            return true;
+        }
         match &node.says {
             Says::Math(_, rest) => {
                 let mut n = 0;
@@ -1545,6 +1587,7 @@ impl Lower<'_> {
                 forall|q: Asked, w: World, at: Scope|
                     #![trigger self.fits(q, w, at)]
                     self.fits(q, w, at) ==> !is_risky_division(q, *node),
+                !is_risky_text(*node),
                 forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
                 forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
                 forall|q: Asked, w: World, at: Scope, i: int|

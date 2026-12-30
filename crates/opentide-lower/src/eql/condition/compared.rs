@@ -8,7 +8,7 @@ use super::chain;
 use super::connected::{answers, lemma_is};
 #[cfg(verus_keep_ghost)]
 use super::kinds::is_sound;
-use super::kinds::{Kind, Over, as_indexed, is_above_zero, unsigned};
+use super::kinds::{Kind, Over, as_indexed, is_above_zero, reads_minus_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::nulls::{field_name, one_names, sign_of};
 #[cfg(verus_keep_ghost)]
@@ -41,9 +41,10 @@ use super::{asked_of, renamed, truth_of};
 use crate::eql::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order, is_twice, mapped_in,
-    named_beside_null, number_kind, of_condition, of_index, of_values, order_of, past_whole,
-    planned_null, scaled_field, text_of_sign, twice_box, unordered, unplussed, unsure_constant,
+    another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order,
+    is_text_of_minus_zero, is_twice, mapped_in, named_beside_null, number_kind, of_condition,
+    of_index, of_values, order_of, past_whole, planned_null, scaled_field, text_of_sign, twice_box,
+    unordered, unplussed, unsure_constant,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
@@ -158,6 +159,29 @@ fn is_unsure(node: &Expr) -> bool {
     false
 }
 
+/// The text that a side is, where the query writes all that it is made of: a text, or
+/// `concat` and `string` of texts and whole numbers.
+fn folded_text(node: &Expr) -> Option<String> {
+    if let Some(Literal::Text(text)) = literal_of(node) {
+        return Some(text);
+    }
+    let Says::Call { name, args, .. } = &node.says else {
+        return None;
+    };
+    if name != "concat" && !(name == "string" && args.len() == 1) {
+        return None;
+    }
+    let mut all = String::new();
+    for arg in args {
+        match fold_number(arg) {
+            Some(Folded::Whole(n)) => all.push_str(&n.to_string()),
+            Some(Folded::Real(_)) => return None,
+            None => all.push_str(&folded_text(arg)?),
+        }
+    }
+    Some(all)
+}
+
 /// Whether a literal is a text with a character of U+E000 or above, where Java's order of
 /// texts and the order of code points may differ.
 fn is_high_text(literal: &Literal) -> bool {
@@ -186,8 +210,8 @@ fn has_high_text(node: &Expr) -> bool {
 }
 
 /// What a number the query computes of numbers it writes is, where that is known: `+`, `-`
-/// and `*` of numbers, `/` of a number that is not whole by one that is not 0, and the
-/// signs before them, as Java computes them.
+/// and `*` of numbers, `/` of a number that is not whole by one that is not 0, the signs
+/// before them, and `length` of a text that is known, as Java computes them.
 fn folded(node: &Expr) -> Option<Literal> {
     let number = fold_number(node)?;
     Some(match number {
@@ -253,6 +277,10 @@ fn fold_number(node: &Expr) -> Option<Folded> {
                 };
             }
             all
+        }
+        Says::Call { name, args, .. } if name == "length" && args.len() == 1 => {
+            let text = folded_text(&args[0])?;
+            Folded::Whole(i64::try_from(text.encode_utf16().count()).ok()?)
         }
         _ => match literal_of(node)? {
             Literal::Int(n) => Folded::Whole(n),
@@ -574,6 +602,10 @@ impl Lower<'_> {
         if matches!(literal, Literal::Null) || is_minus_zero(literal) {
             return false;
         }
+        // Whether such a text is -0.0, 0 or itself is what the mapping of the field says.
+        if matches!(self.kind(left), Kind::Unknown) && reads_minus_zero(literal) {
+            return false;
+        }
         proof! {
             assert forall|q: Asked, w: World, at: Scope| #![trigger self.fits(q, w, at)]
                 self.fits(q, w, at) implies number_kind(q, *left) == field_kind(
@@ -733,9 +765,8 @@ impl Lower<'_> {
     /// The same of any other side, and of a computed constant: the index is
     /// asked of a field, else a script computes each value.
     // unproved(pending #5241): the contract is known to be false of an optional field that
-    // no index has beside a literal that only the index reads, of the text "-0.0" beside a
-    // `double`, and of a number just below 0 beside a `float`. What is proved over it is
-    // not proved of those.
+    // no index has beside a literal that only the index reads, and of a number just below 0
+    // beside a `float`. What is proved over it is not proved of those.
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
@@ -785,9 +816,12 @@ impl Lower<'_> {
         let Some(literal) = literal else {
             // Beside a field the index is asked, and the number the query computes is the
             // one it writes: which zero it is goes over with the sign. A script's side is
-            // not followed in that.
+            // not followed in that. A text goes over only beside a field whose type nobody
+            // gave: its mapping says what `n == concat("1")` finds, as of a literal.
             let folded = if !is_field(unsigned(left)) || self.is_product_beside(left, sign, right) {
                 None
+            } else if self.kind(unsigned(left)) == Kind::Unknown {
+                folded(right).or_else(|| folded_text(right).map(Literal::Text))
             } else {
                 folded(right)
             };
@@ -1026,9 +1060,15 @@ impl Lower<'_> {
         {
             return self.not_followed(left, right, sign);
         }
-        // What the query computes from numbers it writes is known: it is that literal.
+        // What the query computes from what it writes is known: it is that literal.
         if let Some(literal) = fold {
             return self.beside_folded(left, right, sign, literal);
+        }
+        // The mapping of a field whose type nobody gave says how the index reads a constant,
+        // which the module is not told of one that is not known here: `s > 5 / 2` finds the
+        // texts after "2".
+        if is_field(unsigned(left)) && matches!(self.kind(unsigned(left)), Kind::Unknown) {
+            return self.not_followed(left, right, sign);
         }
         // Which zero it is beside is not followed.
         if to.sign.is_some() || (of.sign.is_some() && !is_above_zero(right, false)) {
@@ -1055,8 +1095,11 @@ impl Lower<'_> {
         }
         let number = match literal {
             Some(literal) => Some(literal.clone()),
-            None => folded(right),
+            None => folded(right).or_else(|| folded_text(right).map(Literal::Text)),
         };
+        if number.as_ref().is_some_and(reads_minus_zero) {
+            return true;
+        }
         let number = if turns(left) {
             number.and_then(|number| number.negative())
         } else {
@@ -1065,7 +1108,7 @@ impl Lower<'_> {
         number.as_ref().is_some_and(is_minus_zero)
     }
 
-    /// What the query computes from numbers it writes, beside the field, as that number.
+    /// What the query computes from what it writes, beside the field, as that literal.
     // unproved(no-promise): it calls `beside_value` with a literal in the place of `right`
     #[verus_verify(external_body)]
     fn beside_folded(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
@@ -1810,15 +1853,20 @@ spec fn found(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
 }
 
 /// Whether it is the number -0.0.
+spec fn is_minus_zero_text(of: Written) -> bool {
+    of matches Written::Text(text) && is_text_of_minus_zero(text)
+}
+
 spec fn is_minus_zero_written(of: Written) -> bool {
     of matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
 }
 
 /// What may be asked of the index beside a field: anything of one that every
 /// event's index has, and of an optional one only what finds nothing where no
-/// index has it.
+/// index has it. Not of a text that Java reads as minus zero, where nobody gave the type.
 spec fn askable(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
-    of.says matches Says::Field { optional, .. } && (optional ==> {
+    &&& !(number_kind(q, of) is Unknown && is_minus_zero_text(literal))
+    &&& of.says matches Says::Field { optional, .. } && (optional ==> {
         let ty = type_in(q, of);
         &&& sign is Eq || sign is Ne
         &&& ty is Unknown || ty is Text || (ty is Int || ty is Long || ty is Double) && !(
@@ -2158,6 +2206,7 @@ proof fn lemma_field_unboxed(
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
+        !(number_kind(q, left) is Unknown && is_minus_zero_text(of)),
         !anywhere(left, scaled_field(q)),
     ensures
         !unordered(left, sign),
