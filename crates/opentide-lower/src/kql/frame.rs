@@ -1010,9 +1010,6 @@ proof fn lemma_test_of_sides(q: Asked, of: Expr, op: Text, l: Expr, h: Expr)
             constant(q, h),
         ),
 {
-    hide(compared_sides);
-    hide(text_operator);
-    hide(equality);
     assert(meaning::test(q, of) == meaning::shaped(q, of));
 }
 
@@ -1043,12 +1040,6 @@ proof fn lemma_said_of_sides(
         said_of2(q, op, a, ta, b, tb, left, right),
         !(ta == Type::Str && tb == Type::Real),
 {
-    hide(brought_of);
-    hide(left_read);
-    hide(right_read);
-    hide(fits);
-    hide(constant_in);
-    hide(counts_ticks);
 }
 
 /// One comparison: of two sides that are what the query means, what is made is too.
@@ -1085,11 +1076,6 @@ proof fn lemma_sides_compared(
     ensures
         means(r, q, w, at, of),
 {
-    hide(compared_sides);
-    hide(compares_as);
-    hide(said_of2);
-    hide(worth_any);
-    hide(may_be);
     let (op, l, h) = match of.says {
         Says::Compare(op, l, h) => (op, l, h),
         _ => arbitrary(),
@@ -1162,10 +1148,6 @@ pub(in crate::kql) proof fn lemma_two_compared(
     ensures
         walks(k, row0, k2, row2, of, r),
 {
-    hide(compares);
-    hide(means);
-    hide(tells_compared);
-    hide(meaning::test);
     let (op, l, h) = match of.says {
         Says::Compare(op, l, h) => (op, l, h),
         _ => arbitrary(),
