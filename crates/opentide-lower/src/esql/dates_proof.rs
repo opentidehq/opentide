@@ -202,10 +202,34 @@ pub proof fn lemma_run_is(s: Text, c: char, n: nat)
     }
 }
 
+/// A text whose blanks end at a place is the rest once they are stripped, by any
+/// test that finds the blanks.
+proof fn lemma_blanks_any(s: Text, n: int)
+    requires
+        0 <= n <= s.len(),
+        forall|i: int| 0 <= i < n ==> unicode_space(#[trigger] s[i]),
+        n < s.len() ==> !unicode_space(s[n]),
+    ensures
+        forall|blank: spec_fn(char) -> bool|
+            (forall|c: char| #[trigger] blank(c) == unicode_space(c)) ==> #[trigger] trimmed_start(
+                s,
+                blank,
+            ) == s.skip(n),
+{
+    assert forall|blank: spec_fn(char) -> bool|
+        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
+        s,
+        blank,
+    ) == s.skip(n) by {
+        lemma_blanks(s, n, blank);
+    }
+}
+
 /// What a span in a text is, by where its sign, its number and its unit start:
 /// a text with no blank at its end. `meaning::span_text` strips the blanks,
 /// takes a `-` or a `+` before the number, reads the digits that follow and
 /// then the unit.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_span_text_signed(s: Text, start: int, from: int, cut: int, unit: int)
     requires
         0 <= start <= from <= cut <= unit <= s.len(),
@@ -226,13 +250,7 @@ pub(super) proof fn lemma_span_text_signed(s: Text, start: int, from: int, cut: 
         cut == from ==> meaning::span_text(s) is None,
 {
     let rest = s.skip(start);
-    assert forall|blank: spec_fn(char) -> bool|
-        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
-        s,
-        blank,
-    ) == rest by {
-        lemma_blanks(s, start, blank);
-    }
+    lemma_blanks_any(s, start);
     assert(trimmed_end(rest, |c: char| unicode_space(c)) == rest) by {
         if rest.len() > 0 {
             assert(rest.last() == s.last());
@@ -268,14 +286,8 @@ pub(super) proof fn lemma_span_text_signed(s: Text, start: int, from: int, cut: 
     if unit < s.len() {
         assert(after[unit - cut] == s[unit]);
     }
-    assert forall|blank: spec_fn(char) -> bool|
-        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
-        after,
-        blank,
-    ) == s.skip(unit) by {
-        lemma_blanks(after, unit - cut, blank);
-        assert(after.skip(unit - cut) =~= s.skip(unit));
-    }
+    lemma_blanks_any(after, unit - cut);
+    assert(after.skip(unit - cut) =~= s.skip(unit));
     assert(number.take(many) =~= s.subrange(from, cut));
 }
 
