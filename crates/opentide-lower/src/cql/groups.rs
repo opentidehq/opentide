@@ -9,6 +9,8 @@ use opentide_core::ByteSpan;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 use crate::words::{Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth};
 
+use crate::esql::value::stored;
+
 use super::stats::Folds;
 use super::{Columns, DEPTH, Flow, Lowerer};
 use opentide_cql::reading::{Arg, Call, Kind};
@@ -122,7 +124,7 @@ impl Lowerer<'_> {
         let on = keys
             .iter()
             .map(|name| {
-                let of = self.at(Term::field(name, None), at);
+                let of = self.at(Term::field(&stored(name), None), at);
                 (of.again(), of)
             })
             .collect();
@@ -179,6 +181,8 @@ impl Lowerer<'_> {
         (column, most): (&str, u32),
         label: &str,
     ) {
+        let column = stored(column);
+        let column = column.as_str();
         let greatest = self.at(Term::field(column, None), at);
         let order = Order(vec![(greatest, Dir::Desc.into(), Place::Last.into())]);
         let number = self.at(Aggregate::new(PLACE, Agg::RowNumber), at);
@@ -214,7 +218,7 @@ impl Lowerer<'_> {
                 } else {
                     Term::any(&self.profile.unknown("top_rest_key"))
                 };
-                (name.clone(), self.at(value, at))
+                (stored(name), self.at(value, at))
             })
             .collect();
         self.node(&mut rest, at, |plan| plan.map(labels));
@@ -266,7 +270,7 @@ impl Lowerer<'_> {
             ("target", target.as_str()),
             ("weight", column.as_str()),
         ]
-        .map(|(new, old)| (new.to_owned(), self.at(Term::field(old, None), at)))
+        .map(|(new, old)| (new.to_owned(), self.at(Term::field(&stored(old), None), at)))
         .into_iter()
         .collect();
         self.node(flow, at, |plan| plan.project(set, Vec::new()));

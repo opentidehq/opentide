@@ -1150,7 +1150,7 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage| is_box(s) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    fn boxed_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    pub(in crate::cql) fn boxed_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         proof_decl! { let ghost was = flow.may(); }
         self.box_call(call, flow, at);
         proof! {

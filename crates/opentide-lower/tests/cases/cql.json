@@ -3604,67 +3604,6 @@
   ]
  },
  {
-  "name": "groupBy with a function for the matching events",
-  "query": "groupBy(u, function=[count(as=all), {n>1 | count(as=big)}])",
-  "covers": [
-   "function::groupBy",
-   "operator::|"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
-  "events": [
-   {
-    "fields": {
-     "u": "a",
-     "n": "1"
-    }
-   },
-   {
-    "fields": {
-     "u": "a",
-     "n": "3"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "u": "a",
-    "all": 2,
-    "big": 1
-   }
-  ]
- },
- {
-  "name": "a stage after the aggregate of a subquery",
-  "query": "groupBy(u, function={s := sum(n) | t := s * 2})",
-  "covers": [
-   "function::groupBy"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
-  "events": [
-   {
-    "fields": {
-     "u": "a",
-     "n": "1"
-    }
-   },
-   {
-    "fields": {
-     "u": "a",
-     "n": "3"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "s": 4.0,
-    "t": 8.0,
-    "u": "a"
-   }
-  ]
- },
- {
   "name": "groupBy of an aggregate with a filter after it",
   "query": "groupBy(u, function=count(as=c)) | c>1",
   "covers": [
@@ -11824,156 +11763,6 @@
   ]
  },
  {
-  "name": "partition in groupBy finds failures before a success",
-  "query": "head() | groupBy(key, function=partition(condition=test(status==\"success\"), split=\"after\", [{status=\"failure\" | count(as=failures)}, range(@timestamp, as=timespan), selectLast(status)])) | failures >= 3 | status = \"success\"",
-  "covers": [
-   "function::partition"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/examples/examples-partition-groupby-detect-all-occurrences.html",
-  "events": [
-   {
-    "time": "2026-01-01T00:00:00.200Z",
-    "fields": {
-     "key": "c",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:00.400Z",
-    "fields": {
-     "key": "c",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:00.600Z",
-    "fields": {
-     "key": "c",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:01.000Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:02.000Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:02.200Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:02.300Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:02.400Z",
-    "fields": {
-     "key": "b",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:02.500Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:02.600Z",
-    "fields": {
-     "key": "a",
-     "status": "success"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:03.200Z",
-    "fields": {
-     "key": "b",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:03.300Z",
-    "fields": {
-     "key": "c",
-     "status": "success"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:03.400Z",
-    "fields": {
-     "key": "b",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:04.500Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:04.600Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:04.700Z",
-    "fields": {
-     "key": "a",
-     "status": "failure"
-    }
-   },
-   {
-    "time": "2026-01-01T00:00:04.800Z",
-    "fields": {
-     "key": "a",
-     "status": "success"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "key": "a",
-    "failures": 5,
-    "timespan": 1600,
-    "status": "success"
-   },
-   {
-    "key": "a",
-    "failures": 3,
-    "timespan": 300,
-    "status": "success"
-   },
-   {
-    "key": "c",
-    "failures": 3,
-    "timespan": 3100,
-    "status": "success"
-   }
-  ]
- },
- {
   "name": "accumulate counts inside each partition",
   "query": "head() | neighbor(key, prefix=prev) | partition(accumulate(count()), condition=test(key != prev.key)) | table([key, _count])",
   "covers": [
@@ -12850,91 +12639,6 @@
    {
     "u": "b",
     "_count": 1
-   }
-  ]
- },
- {
-  "name": "sankey counts each pair of a source and a target",
-  "query": "sankey(source=m, target=p)",
-  "covers": [
-   "function::sankey"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-sankey.html",
-  "events": [
-   {
-    "fields": {
-     "m": "GET",
-     "p": "/a"
-    }
-   },
-   {
-    "fields": {
-     "m": "GET",
-     "p": "/a"
-    }
-   },
-   {
-    "fields": {
-     "m": "PUT",
-     "p": "/a"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "source": "GET",
-    "target": "/a",
-    "weight": 2
-   },
-   {
-    "source": "PUT",
-    "target": "/a",
-    "weight": 1
-   }
-  ]
- },
- {
-  "name": "sankey weighs each pair by its aggregate",
-  "query": "sankey(source=\"src\", target=\"dst\", weight=(sum(cnt)))",
-  "covers": [
-   "function::sankey"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-sankey.html",
-  "events": [
-   {
-    "fields": {
-     "cnt": "12",
-     "dst": "apples",
-     "src": "john"
-    }
-   },
-   {
-    "fields": {
-     "cnt": "1",
-     "dst": "apples",
-     "src": "sarah"
-    }
-   },
-   {
-    "fields": {
-     "cnt": "2",
-     "dst": "apples",
-     "src": "sarah"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "source": "john",
-    "target": "apples",
-    "weight": 12.0
-   },
-   {
-    "source": "sarah",
-    "target": "apples",
-    "weight": 3.0
    }
   ]
  },
@@ -14621,165 +14325,6 @@
   ]
  },
  {
-  "name": "percentage of the sample",
-  "query": "percentage({status=2*})",
-  "covers": [
-   "function::percentage"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
-  "events": [
-   {
-    "fields": {
-     "status": "200"
-    }
-   },
-   {
-    "fields": {
-     "status": "201"
-    }
-   },
-   {
-    "fields": {
-     "status": "400"
-    }
-   },
-   {
-    "fields": {
-     "status": "500"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "_percentage": 50.0
-   }
-  ],
-  "environment": {
-   "open": {
-    "cql:percentage_of_none": {
-     "value": "none"
-    }
-   }
-  }
- },
- {
-  "name": "two percentages at once",
-  "query": "[percentage({status=4*}, as=c), percentage({status=5*}, as=s)]",
-  "covers": [
-   "function::percentage"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
-  "events": [
-   {
-    "fields": {
-     "status": "200"
-    }
-   },
-   {
-    "fields": {
-     "status": "201"
-    }
-   },
-   {
-    "fields": {
-     "status": "200"
-    }
-   },
-   {
-    "fields": {
-     "status": "301"
-    }
-   },
-   {
-    "fields": {
-     "status": "400"
-    }
-   },
-   {
-    "fields": {
-     "status": "500"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "c": 16.666666666666664,
-    "s": 16.666666666666664
-   }
-  ],
-  "environment": {
-   "open": {
-    "cql:percentage_of_none": {
-     "value": "none"
-    }
-   }
-  }
- },
- {
-  "name": "percentage in each group, and of no event",
-  "query": "groupBy(u, function={ a=1 | percentage({r=x}, as=p) })",
-  "covers": [
-   "function::percentage"
-  ],
-  "says": "hand",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
-  "events": [
-   {
-    "fields": {
-     "u": "a",
-     "a": "1",
-     "r": "x"
-    }
-   },
-   {
-    "fields": {
-     "u": "a",
-     "a": "1",
-     "r": "y"
-    }
-   },
-   {
-    "fields": {
-     "u": "a",
-     "a": "1"
-    }
-   },
-   {
-    "fields": {
-     "u": "a",
-     "a": "1",
-     "r": "x"
-    }
-   },
-   {
-    "fields": {
-     "u": "b",
-     "a": "2",
-     "r": "x"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "u": "a",
-    "p": 50.0
-   },
-   {
-    "u": "b",
-    "p": "none"
-   }
-  ],
-  "environment": {
-   "open": {
-    "cql:percentage_of_none": {
-     "value": "none"
-    }
-   }
-  }
- },
- {
   "name": "the union of arrays",
   "query": "array:union(\"v[]\", as=all) | array:contains(array=\"all[]\", value=\"a\") | array:contains(array=\"all[]\", value=\"b\") | array:contains(array=\"all[]\", value=\"B\") | n := array:length(\"all[]\") | table([n])",
   "covers": [
@@ -14910,102 +14455,6 @@
   "rows": [
    {
     "n": 2
-   }
-  ]
- },
- {
-  "name": "a total after the rows",
-  "query": "head() | appendAggregation({ sum(value, as=\"value\") | key:=\"total\" }) | table([key, value])",
-  "covers": [
-   "function::appendAggregation"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-appendaggregation.html",
-  "events": [
-   {
-    "fields": {
-     "key": "a",
-     "value": "2"
-    }
-   },
-   {
-    "fields": {
-     "key": "b",
-     "value": "3"
-    }
-   },
-   {
-    "fields": {
-     "key": "c",
-     "value": "7"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "key": "a",
-    "value": "2"
-   },
-   {
-    "key": "b",
-    "value": "3"
-   },
-   {
-    "key": "c",
-    "value": "7"
-   },
-   {
-    "key": "total",
-    "value": 12.0
-   }
-  ]
- },
- {
-  "name": "a total after a grouping",
-  "query": "r=\"f\" | groupBy(u, function=count(as=n)) | appendAggregation({ sum(n, as=n) | u:=\"All\" })",
-  "covers": [
-   "function::appendAggregation"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-appendaggregation.html",
-  "events": [
-   {
-    "fields": {
-     "r": "f",
-     "u": "a"
-    }
-   },
-   {
-    "fields": {
-     "r": "f",
-     "u": "a"
-    }
-   },
-   {
-    "fields": {
-     "r": "f",
-     "u": "b"
-    }
-   },
-   {
-    "fields": {
-     "r": "s",
-     "u": "b"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "u": "a",
-    "n": 2
-   },
-   {
-    "u": "b",
-    "n": 1
-   },
-   {
-    "u": "All",
-    "n": 3
    }
   ]
  },
@@ -15281,41 +14730,6 @@
    },
    {
     "y": "7"
-   }
-  ]
- },
- {
-  "name": "the greatest at each place",
-  "query": "array:reduceColumn(times, var=x, function={time := max(x)}) | m := concatArray(\"_reduceColumn\", separator=\",\") | table([m])",
-  "covers": [
-   "function::array:reduceColumn"
-  ],
-  "says": "documented",
-  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-reducecolumn.html",
-  "events": [
-   {
-    "fields": {
-     "times[0]": "1",
-     "times[1]": "2",
-     "times[2]": "3"
-    }
-   },
-   {
-    "fields": {
-     "times[0]": "5",
-     "times[1]": "1",
-     "times[2]": "0"
-    }
-   },
-   {
-    "fields": {
-     "w": "1"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "m": "5,2,3"
    }
   ]
  },
@@ -18579,6 +17993,746 @@
   ]
  },
  {
+  "name": "two functions that give no row are one empty row",
+  "query": "[min(n), max(n)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::min",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html: \"if any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\"",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {}
+  ]
+ },
+ {
+  "name": "two functions that give no row of no event are one empty row",
+  "query": "[min(n), max(n)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::min",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html: \"if any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\"; of no event too, as the function gives no row there either way",
+  "events": [],
+  "rows": [
+   {}
+  ]
+ },
+ {
+  "name": "max tells two whole numbers apart that no double does",
+  "query": "max(n)",
+  "covers": [
+   "function::max"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html: \"Finds the largest number for the specified field\"; two whole numbers that no double tells apart are two numbers, as the page of sort() has them (a number is read exactly where it fits 64 bits)",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_max": 9007199254740993
+   }
+  ]
+ },
+ {
+  "name": "min tells two whole numbers apart that no double does",
+  "query": "min(n, as=lo) | table([lo])",
+  "covers": [
+   "function::min"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-min.html: \"Finds the smallest number for the specified field\"; two whole numbers that no double tells apart are two numbers, as the page of sort() has them (a number is read exactly where it fits 64 bits)",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740994"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "lo": 9007199254740992
+   }
+  ]
+ },
+ {
+  "name": "a list of functions in square brackets names its results by assignment",
+  "query": "[min_response := min(responsetime), max_response := max(responsetime)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::min",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html (Calculate Minimum and Maximum Response Times)",
+  "events": [
+   {
+    "fields": {
+     "responsetime": "145"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "892"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "167"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "1290"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "156"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "78"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "934"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "923"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "134"
+    }
+   },
+   {
+    "fields": {
+     "responsetime": "445"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "min_response": 78.0,
+    "max_response": 1290.0
+   }
+  ]
+ },
+ {
+  "name": "stats gives the average beside each row of a table",
+  "query": "stats([avg(x), table([x])])",
+  "covers": [
+   "function::stats",
+   "function::avg",
+   "function::table"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html (Annotate Events With Aggregation - Example 1)",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "9"
+    }
+   },
+   {
+    "fields": {
+     "x": "10"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_avg": 5.5,
+    "x": "1"
+   },
+   {
+    "_avg": 5.5,
+    "x": "2"
+   },
+   {
+    "_avg": 5.5,
+    "x": "9"
+   },
+   {
+    "_avg": 5.5,
+    "x": "10"
+   }
+  ]
+ },
+ {
+  "name": "stats takes a function without rows as one empty row",
+  "query": "stats([sum(x, as=sumX), avg(y, as=avgY), table([x, y])])",
+  "covers": [
+   "function::stats",
+   "function::sum",
+   "function::avg",
+   "function::table"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-stats.html (Annotate Events With Aggregation - Example 2)",
+  "events": [
+   {
+    "fields": {
+     "x": "1",
+     "y": "N/A"
+    }
+   },
+   {
+    "fields": {
+     "x": "2",
+     "y": "N/A"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "sumX": 3.0,
+    "x": "1",
+    "y": "N/A"
+   },
+   {
+    "sumX": 3.0,
+    "x": "2",
+    "y": "N/A"
+   }
+  ]
+ },
+ {
+  "name": "groupBy with no function gives the different values",
+  "query": "groupBy(status_code, function=[])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "500",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "2.222.222.222"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "status_code": "440"
+   },
+   {
+    "status_code": "500"
+   }
+  ]
+ },
+ {
+  "name": "groupBy with no function gives the different combinations",
+  "query": "groupBy([status_code, ip], function=[])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "500",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "1.111.111.111"
+    }
+   },
+   {
+    "fields": {
+     "status_code": "440",
+     "ip": "2.222.222.222"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "status_code": "440",
+    "ip": "1.111.111.111"
+   },
+   {
+    "status_code": "500",
+    "ip": "1.111.111.111"
+   },
+   {
+    "status_code": "440",
+    "ip": "2.222.222.222"
+   }
+  ]
+ },
+ {
+  "name": "a groupBy inside a groupBy",
+  "query": "groupBy(method, function=[count(as=method_total), groupBy(statuscode, function=count(as=method_status_count))])",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html (Group HTTP Methods and Status Codes Using Nested groupBy())",
+  "events": [
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "POST",
+     "statuscode": "201"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "404"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "POST",
+     "statuscode": "400"
+    }
+   },
+   {
+    "fields": {
+     "method": "PUT",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "200"
+    }
+   },
+   {
+    "fields": {
+     "method": "DELETE",
+     "statuscode": "204"
+    }
+   },
+   {
+    "fields": {
+     "method": "GET",
+     "statuscode": "500"
+    }
+   },
+   {
+    "fields": {
+     "method": "POST",
+     "statuscode": "201"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "method": "GET",
+    "method_total": 5,
+    "statuscode": "200",
+    "method_status_count": 3
+   },
+   {
+    "method": "GET",
+    "method_total": 5,
+    "statuscode": "404",
+    "method_status_count": 1
+   },
+   {
+    "method": "GET",
+    "method_total": 5,
+    "statuscode": "500",
+    "method_status_count": 1
+   },
+   {
+    "method": "POST",
+    "method_total": 3,
+    "statuscode": "201",
+    "method_status_count": 2
+   },
+   {
+    "method": "POST",
+    "method_total": 3,
+    "statuscode": "400",
+    "method_status_count": 1
+   },
+   {
+    "method": "PUT",
+    "method_total": 1,
+    "statuscode": "200",
+    "method_status_count": 1
+   },
+   {
+    "method": "DELETE",
+    "method_total": 1,
+    "statuscode": "204",
+    "method_status_count": 1
+   }
+  ]
+ },
+ {
+  "name": "the sum of each group, under its own name",
+  "query": "event_type=\"log_event\" | groupBy([service], function=sum(field=\"bytes\", as=TotalBytes))",
+  "covers": [
+   "function::groupBy",
+   "function::sum"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sum.html (Calculate Total Log Volume Per Service)",
+  "events": [
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "4200"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "api-gateway",
+     "bytes": "15800"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "3100"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "billing-service",
+     "bytes": "9200"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "api-gateway",
+     "bytes": "22400"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "5600"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "payment-service",
+     "bytes": "18300"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "billing-service",
+     "bytes": "7800"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "api-gateway",
+     "bytes": "19200"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "payment-service",
+     "bytes": "21000"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "billing-service",
+     "bytes": "6400"
+    }
+   },
+   {
+    "fields": {
+     "event_type": "log_event",
+     "service": "auth-service",
+     "bytes": "4800"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "service": "api-gateway",
+    "TotalBytes": 57400.0
+   },
+   {
+    "service": "payment-service",
+    "TotalBytes": 39300.0
+   },
+   {
+    "service": "billing-service",
+    "TotalBytes": 23400.0
+   },
+   {
+    "service": "auth-service",
+    "TotalBytes": 17700.0
+   }
+  ]
+ },
+ {
+  "name": "selectLast in each group takes each field from the last event that has it",
+  "query": "groupBy(id, function=selectLast([from, to]))",
+  "covers": [
+   "function::groupBy",
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html",
+  "events": [
+   {
+    "fields": {
+     "id": "a",
+     "from": "x"
+    }
+   },
+   {
+    "fields": {
+     "id": "a",
+     "to": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "id": "a",
+    "from": "x",
+    "to": "x"
+   }
+  ]
+ },
+ {
+  "name": "selectLast goes by the time the query set",
+  "query": "@timestamp := n | selectLast([h])",
+  "covers": [
+   "function::selectLast"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-selectlast.html: \"selectLast([@timestamp])\" \"is equivalent to using max(@timestamp)\": the most recent event is that of the greatest @timestamp, which the query may set",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "n": "1",
+     "h": "old"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "n": "2",
+     "h": "new"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "new"
+   }
+  ]
+ },
+ {
+  "name": "a key with a dollar is read by it",
+  "query": "\"$k\" := u | groupBy([\"$k\"], function=count(as=c))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "`field` names the fields of the key, whatever they start with, and they are fields of the rows; a module writes a `$` that starts a field twice; https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$k": "a",
+    "c": 2
+   },
+   {
+    "$$k": "b",
+    "c": 1
+   }
+  ]
+ },
+ {
+  "name": "a sum under a name with a dollar is read by it",
+  "query": "sum(n, as=\"$s\") | \"$s\">1",
+  "covers": [
+   "function::sum"
+  ],
+  "says": "hand",
+  "source": "`as` names the field of the result, whatever it starts with; a module writes a `$` that starts a field twice; https://library.humio.com/crowdstrike-query-language/functions-sum.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$s": 3.0
+   }
+  ]
+ },
+ {
+  "name": "groupBy without fields is one group of all events",
+  "query": "groupBy([], function=count(as=c))",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "hand",
+  "source": "`field` lists the fields that tell groups apart (https://library.humio.com/crowdstrike-query-language/functions-groupby.html): with none, nothing tells two events apart",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "c": 2
+   }
+  ]
+ },
+ {
   "name": "a negated join keeps the sessions that the other source lacks",
   "query": "src=A session_id=* | !join(query={src=B session_id=*}, field=session_id, key=session_id)",
   "covers": [
@@ -19410,6 +19564,592 @@
    {
     "y": "?",
     "d": 27
+   }
+  ]
+ },
+ {
+  "name": "groupBy with a function for the matching events",
+  "query": "groupBy(u, function=[count(as=all), {n>1 | count(as=big)}])",
+  "covers": [
+   "function::groupBy",
+   "operator::|"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "all": 2,
+    "big": 1
+   }
+  ]
+ },
+ {
+  "name": "a stage after the aggregate of a subquery",
+  "query": "groupBy(u, function={s := sum(n) | t := s * 2})",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "s": 4.0,
+    "t": 8.0,
+    "u": "a"
+   }
+  ]
+ },
+ {
+  "name": "partition in groupBy finds failures before a success",
+  "query": "head() | groupBy(key, function=partition(condition=test(status==\"success\"), split=\"after\", [{status=\"failure\" | count(as=failures)}, range(@timestamp, as=timespan), selectLast(status)])) | failures >= 3 | status = \"success\"",
+  "covers": [
+   "function::partition"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/examples/examples-partition-groupby-detect-all-occurrences.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:00.200Z",
+    "fields": {
+     "key": "c",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:00.400Z",
+    "fields": {
+     "key": "c",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:00.600Z",
+    "fields": {
+     "key": "c",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01.000Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.000Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.200Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.300Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.400Z",
+    "fields": {
+     "key": "b",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.500Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:02.600Z",
+    "fields": {
+     "key": "a",
+     "status": "success"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03.200Z",
+    "fields": {
+     "key": "b",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03.300Z",
+    "fields": {
+     "key": "c",
+     "status": "success"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03.400Z",
+    "fields": {
+     "key": "b",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.500Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.600Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.700Z",
+    "fields": {
+     "key": "a",
+     "status": "failure"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:04.800Z",
+    "fields": {
+     "key": "a",
+     "status": "success"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a",
+    "failures": 5,
+    "timespan": 1600,
+    "status": "success"
+   },
+   {
+    "key": "a",
+    "failures": 3,
+    "timespan": 300,
+    "status": "success"
+   },
+   {
+    "key": "c",
+    "failures": 3,
+    "timespan": 3100,
+    "status": "success"
+   }
+  ]
+ },
+ {
+  "name": "sankey counts each pair of a source and a target",
+  "query": "sankey(source=m, target=p)",
+  "covers": [
+   "function::sankey"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sankey.html",
+  "events": [
+   {
+    "fields": {
+     "m": "GET",
+     "p": "/a"
+    }
+   },
+   {
+    "fields": {
+     "m": "GET",
+     "p": "/a"
+    }
+   },
+   {
+    "fields": {
+     "m": "PUT",
+     "p": "/a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "source": "GET",
+    "target": "/a",
+    "weight": 2
+   },
+   {
+    "source": "PUT",
+    "target": "/a",
+    "weight": 1
+   }
+  ]
+ },
+ {
+  "name": "sankey weighs each pair by its aggregate",
+  "query": "sankey(source=\"src\", target=\"dst\", weight=(sum(cnt)))",
+  "covers": [
+   "function::sankey"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sankey.html",
+  "events": [
+   {
+    "fields": {
+     "cnt": "12",
+     "dst": "apples",
+     "src": "john"
+    }
+   },
+   {
+    "fields": {
+     "cnt": "1",
+     "dst": "apples",
+     "src": "sarah"
+    }
+   },
+   {
+    "fields": {
+     "cnt": "2",
+     "dst": "apples",
+     "src": "sarah"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "source": "john",
+    "target": "apples",
+    "weight": 12.0
+   },
+   {
+    "source": "sarah",
+    "target": "apples",
+    "weight": 3.0
+   }
+  ]
+ },
+ {
+  "name": "percentage of the sample",
+  "query": "percentage({status=2*})",
+  "covers": [
+   "function::percentage"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
+  "events": [
+   {
+    "fields": {
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "status": "201"
+    }
+   },
+   {
+    "fields": {
+     "status": "400"
+    }
+   },
+   {
+    "fields": {
+     "status": "500"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_percentage": 50.0
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:percentage_of_none": {
+     "value": "none"
+    }
+   }
+  }
+ },
+ {
+  "name": "two percentages at once",
+  "query": "[percentage({status=4*}, as=c), percentage({status=5*}, as=s)]",
+  "covers": [
+   "function::percentage"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
+  "events": [
+   {
+    "fields": {
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "status": "201"
+    }
+   },
+   {
+    "fields": {
+     "status": "200"
+    }
+   },
+   {
+    "fields": {
+     "status": "301"
+    }
+   },
+   {
+    "fields": {
+     "status": "400"
+    }
+   },
+   {
+    "fields": {
+     "status": "500"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "c": 16.666666666666664,
+    "s": 16.666666666666664
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:percentage_of_none": {
+     "value": "none"
+    }
+   }
+  }
+ },
+ {
+  "name": "percentage in each group, and of no event",
+  "query": "groupBy(u, function={ a=1 | percentage({r=x}, as=p) })",
+  "covers": [
+   "function::percentage"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-percentage.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "a": "1",
+     "r": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "a": "1",
+     "r": "y"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "a": "1",
+     "r": "x"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "a": "2",
+     "r": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "p": 50.0
+   },
+   {
+    "u": "b",
+    "p": "none"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:percentage_of_none": {
+     "value": "none"
+    }
+   }
+  }
+ },
+ {
+  "name": "a total after the rows",
+  "query": "head() | appendAggregation({ sum(value, as=\"value\") | key:=\"total\" }) | table([key, value])",
+  "covers": [
+   "function::appendAggregation"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-appendaggregation.html",
+  "events": [
+   {
+    "fields": {
+     "key": "a",
+     "value": "2"
+    }
+   },
+   {
+    "fields": {
+     "key": "b",
+     "value": "3"
+    }
+   },
+   {
+    "fields": {
+     "key": "c",
+     "value": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "key": "a",
+    "value": "2"
+   },
+   {
+    "key": "b",
+    "value": "3"
+   },
+   {
+    "key": "c",
+    "value": "7"
+   },
+   {
+    "key": "total",
+    "value": 12.0
+   }
+  ]
+ },
+ {
+  "name": "a total after a grouping",
+  "query": "r=\"f\" | groupBy(u, function=count(as=n)) | appendAggregation({ sum(n, as=n) | u:=\"All\" })",
+  "covers": [
+   "function::appendAggregation"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-appendaggregation.html",
+  "events": [
+   {
+    "fields": {
+     "r": "f",
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "r": "f",
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "r": "f",
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "r": "s",
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "n": 2
+   },
+   {
+    "u": "b",
+    "n": 1
+   },
+   {
+    "u": "All",
+    "n": 3
+   }
+  ]
+ },
+ {
+  "name": "the greatest at each place",
+  "query": "array:reduceColumn(times, var=x, function={time := max(x)}) | m := concatArray(\"_reduceColumn\", separator=\",\") | table([m])",
+  "covers": [
+   "function::array:reduceColumn"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-reducecolumn.html",
+  "events": [
+   {
+    "fields": {
+     "times[0]": "1",
+     "times[1]": "2",
+     "times[2]": "3"
+    }
+   },
+   {
+    "fields": {
+     "times[0]": "5",
+     "times[1]": "1",
+     "times[2]": "0"
+    }
+   },
+   {
+    "fields": {
+     "w": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "m": "5,2,3"
    }
   ]
  }

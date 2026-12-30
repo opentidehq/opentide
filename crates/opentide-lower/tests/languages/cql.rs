@@ -487,7 +487,7 @@ fn a_name_that_holds_no_number_any_more_is_a_key_as_text() {
         ("n := 1 | select([a]) | groupBy(n)", "n"),
         (
             r#""$run0" := 1 | session(count()) | groupBy("$run0")"#,
-            "$run0",
+            "$$run0",
         ),
         // One branch of two makes a number of it, the other a text.
         (

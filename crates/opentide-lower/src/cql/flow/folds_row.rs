@@ -189,7 +189,11 @@ pub(in crate::cql) proof fn lemma_value_flows(
                 &&& number ==> v is Int || v is Real || v is Missing
                 &&& always ==> !(v is Missing)
                 &&& forall|e: Event| #[trigger]
-                    shows(e, name, v) ==> (reading.gives)(rows_asked(g), read, seq![e])
+                    shows(e, name, v) && e(name) == v ==> (reading.gives)(
+                        rows_asked(g),
+                        read,
+                        seq![e],
+                    )
             },
         forall|g: Ground|
             !of_none(g.env) ==> #[trigger] (reading.gives)(
