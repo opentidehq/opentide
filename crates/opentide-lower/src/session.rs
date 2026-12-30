@@ -269,6 +269,8 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn too_large(&mut self, at: ByteSpan) {
         self.large.push(at);
