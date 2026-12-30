@@ -593,6 +593,11 @@ impl Session<'_> {
     #[rustfmt::skip]
     verus! {
 
+/// The text of the query.
+pub closed spec fn source(self) -> Seq<char> {
+    self.text@
+}
+
 /// The profile it follows, which a proof of another module cannot read off the field.
 pub closed spec fn follows(self) -> &'static Profile {
     self.profile
