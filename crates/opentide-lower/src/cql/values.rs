@@ -94,7 +94,14 @@ impl Lowerer<'_> {
         self.profile.row("function", &call.name)?;
         // The pages have no function that takes a parameter twice or a field in backticks:
         // the call is the vendor's (review (a) of #5727, R5 and R6).
+        // A filter gives no value: its box keeps rows and writes no column.
         if names_in_backticks(call) || gives_a_parameter_twice(call) {
+            if call
+                .function()
+                .is_some_and(|f| f.kind.iter().any(|kind| kind == "filter"))
+            {
+                return None;
+            }
             return Some((self.boxed_value(call, cols), kind_of(&call.name)));
         }
         if let Claim::Mine(made) = self.edited(call, cols) {

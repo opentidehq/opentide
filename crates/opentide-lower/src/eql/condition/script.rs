@@ -2449,7 +2449,7 @@ pub(super) proof fn lemma_operator_out(e: Env, f: means::Function, a: Value, b: 
 }
 
 /// Such a call is worth what its function gives.
-proof fn lemma_operator_worth(
+pub(super) proof fn lemma_operator_worth(
     w: World,
     r: Term,
     f: means::Function,

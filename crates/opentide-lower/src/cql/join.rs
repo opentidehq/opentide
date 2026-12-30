@@ -135,10 +135,15 @@ impl Lowerer<'_> {
         } else {
             keys
         };
-        if fields.is_empty()
-            || fields.len() != keys.len()
-            || (negated.is_some() && !include.is_empty())
-        {
+        // A negated join keeps the events that find nothing, so the columns of
+        // `include` have no row to come from: the page's own example writes it,
+        // and what it asks is disregarded.
+        let include = if negated.is_some() {
+            Vec::new()
+        } else {
+            include
+        };
+        if fields.is_empty() || fields.len() != keys.len() {
             return false;
         }
         let left = match call.literal("mode").as_deref() {
@@ -699,7 +704,8 @@ impl Lowerer<'_> {
         // Without `include` every column but those of the key is added.
         let mut open = false;
         let mut include = include;
-        if include.is_empty() && !negated {
+        // An `include` that is written and empty asks for no column.
+        if include.is_empty() && !negated && call.get("include").is_none() {
             let Some((all, known)) = self.all_columns(&file, at) else {
                 return false;
             };

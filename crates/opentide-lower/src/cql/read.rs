@@ -42,7 +42,7 @@ use super::meaning::{
 };
 use super::names::{before_open, index_of as element_index};
 #[cfg(verus_keep_ghost)]
-use super::seen::{flat, lemma_element, lemma_seen, no_dollar_written};
+use super::seen::{flat, lemma_element, lemma_seen};
 use super::{Columns, Lowerer};
 
 verus! {
@@ -128,7 +128,6 @@ proof fn lemma_names_of_the_event()
 proof fn lemma_list_item(q: Asked, name: Text, base: Text, n: int)
     requires
         forall|c: Text| !own(c) ==> flat(#[trigger] value_at(q.row, c)),
-        no_dollar_written(q.cols),
         !q.cols.elements.contains_key(name),
         last_open(name) >= 0,
         name.last() == ']',
@@ -137,16 +136,15 @@ proof fn lemma_list_item(q: Asked, name: Text, base: Text, n: int)
         index_of(name) == Some(n as nat),
         0 <= n,
     ensures
-        field(q, name) == get(read(q, base), Value::Int(n)),
-        read(q, base) is Missing ==> field(q, name) is Missing,
+        field(q, name) == get(read(q, column_of(base)), Value::Int(n)),
+        read(q, column_of(base)) is Missing ==> field(q, name) is Missing,
 {
     lemma_columns_apart(base, base);
-    // The query writes no name that begins with `$`.
-    assert(column_of(base) == base);
+    lemma_own_columns();
     lemma_lists(q, base);
-    lemma_reads(q, base);
-    let held = column(Value::Map(q.row), base);
-    assert(flat(value_at(q.row, base)));
+    lemma_reads(q, column_of(base));
+    let held = column(Value::Map(q.row), column_of(base));
+    assert(flat(value_at(q.row, column_of(base))));
     lemma_get_of_one(held, n);
 }
 
@@ -238,14 +236,14 @@ impl Lowerer<'_> {
         }
         let numbered = cols.numbers.contains(name);
         if cols.made.contains(name) {
-            let r = self.column_of_row(name, at);
+            // A name that begins with `$` is stored with the `$` doubled.
+            let stored = stored(name);
+            let r = self.column_of_row(&stored, at);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                     implies worth(w, r, s, field(q, name@)) by {
                     lemma_seen(self.place(*cols), q, w, s);
-                    // The query writes no name that begins with `$`.
-                    assert(column_of(name@) == name@);
-                    assert(worth(w, r, s, read(q, name@)));
+                    assert(worth(w, r, s, read(q, column_of(name@))));
                 }
             }
             return (r, numbered);
@@ -440,7 +438,8 @@ impl Lowerer<'_> {
         let Some(index) = element_index(name) else {
             return self.no_value(name, cols, at);
         };
-        let list = self.column_of_row(base, at);
+        let stored = stored(base);
+        let list = self.column_of_row(&stored, at);
         let number = self.number_value(index, at);
         let made = get_of(list, number);
         proof_decl! { let ghost called = made; }
@@ -451,9 +450,9 @@ impl Lowerer<'_> {
                 implies worth(w, r, s, field(q, name@)) by {
                 lemma_seen(self.place(*cols), q, w, s);
                 lemma_list_item(q, name@, base@, n);
-                assert(worth(w, list, s, read(q, base@)));
+                assert(worth(w, list, s, read(q, column_of(base@))));
                 assert(worth(w, number, s, Value::Int(n)));
-                lemma_get_worth(w, called, seq![list, number], s, read(q, base@), n, field(q, name@));
+                lemma_get_worth(w, called, seq![list, number], s, read(q, column_of(base@)), n, field(q, name@));
             }
         }
         r
