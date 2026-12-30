@@ -172,24 +172,78 @@ impl Reach {
         }));
     }
 
-    /// What a name stands for here.
-    // unproved(pending #5243)
+    /// What a name stands for here: what the nearest name of that text stands for.
+    #[verus_spec(r =>
+        ensures
+            found(*self, name@, *r),
+    )]
     pub(super) fn find(&self, name: &str) -> &Stands {
-        self.find_but(name, |_| false)
+        proof! { lemma_found_by_no_one(self, name@); }
+        self.find_but(name, no_one)
     }
 
-    /// The same, passing over some of what it could be.
-    // unproved(pending #5243)
+    /// The same, passing over some of what it could be: a name that `over` is
+    /// true of is not the one.
+    #[verus_spec(r =>
+        requires
+            forall|stands: &Stands| #[trigger] over.requires((stands,)),
+        ensures
+            found_but(*self, name@, over, *r),
+    )]
     pub(super) fn find_but(&self, name: &str, over: impl Fn(&Stands) -> bool) -> &Stands {
         let mut at = self;
-        while let Some(one) = &at.0 {
-            if one.name == name && !over(&one.stands) {
-                return &one.stands;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                forall|stands: &Stands| #[trigger] over.requires((stands,)),
+                forall|r: Stands| found_but(*at, name@, over, r) ==> found_but(*self, name@, over, r),
+            ensures
+                at.0 is None,
+            decreases *at,
+        ))]
+        loop {
+            match &at.0 {
+                None => {
+                    break;
+                }
+                Some(one) => {
+                    let same = one.name.as_str() == name;
+                    if same {
+                        let passed = over(&one.stands);
+                        if !passed {
+                            proof! {
+                                reveal_with_fuel(found_but, 2);
+                                assert(found_but(*at, name@, over, one.stands));
+                            }
+                            return &one.stands;
+                        }
+                    }
+                    proof! {
+                        reveal_with_fuel(found_but, 2);
+                        assert(!same || over.ensures((&one.stands,), true));
+                        assert forall|r: Stands| found_but(one.before, name@, over, r)
+                            implies found_but(*self, name@, over, r) by {
+                            assert(found_but(*at, name@, over, r));
+                        }
+                    }
+                    at = &one.before;
+                }
             }
-            at = &one.before;
+        }
+        proof! {
+            reveal_with_fuel(found_but, 2);
+            assert(found_but(*at, name@, over, Stands::Nothing));
         }
         &Stands::Nothing
     }
+}
+
+/// A name passed over for none.
+#[verus_spec(r =>
+    ensures
+        r == false,
+)]
+fn no_one(_: &Stands) -> bool {
+    false
 }
 
 impl Drop for Reach {
@@ -668,3 +722,72 @@ pub(super) enum Piece {
     /// None of these.
     Unread,
 }
+
+verus! {
+
+/// What the nearest name of a text stands for, in the names in reach: nothing
+/// where there is none.
+pub(super) open spec fn found(at: Reach, name: Seq<char>, r: Stands) -> bool
+    decreases at,
+{
+    match at.0 {
+        Some(one) => if one.name@ == name {
+            r == one.stands
+        } else {
+            found(one.before, name, r)
+        },
+        None => r == Stands::Nothing,
+    }
+}
+
+/// The same where `over` is true of a name that is passed over: the nearest
+/// that has the text and that `over` is false of.
+#[verifier::prophetic]
+pub(super) open spec fn found_but<F: Fn(&Stands) -> bool>(
+    at: Reach,
+    name: Seq<char>,
+    over: F,
+    r: Stands,
+) -> bool
+    decreases at,
+{
+    match at.0 {
+        Some(one) => (one.name@ == name && over.ensures((&one.stands,), false) && r == one.stands)
+            || ((one.name@ != name || over.ensures((&one.stands,), true)) && found_but(
+            one.before,
+            name,
+            over,
+            r,
+        )),
+        None => r == Stands::Nothing,
+    }
+}
+
+/// Passing over none is not passing over.
+proof fn lemma_found_by_no_one(at: &Reach, name: Seq<char>)
+    ensures
+        forall|r: Stands| found_but(*at, name, no_one, r) ==> found(*at, name, r),
+    decreases *at,
+{
+    match &at.0 {
+        Some(one) => {
+            lemma_found_by_no_one(&one.before, name);
+            assert(forall|b: bool| no_one.ensures((&one.stands,), b) ==> b == false);
+            assert forall|r: Stands| found_but(*at, name, no_one, r) implies found(
+                *at,
+                name,
+                r,
+            ) by {
+                if one.name@ == name {
+                    assert(r == one.stands);
+                } else {
+                    assert(found_but(one.before, name, no_one, r));
+                    assert(found(one.before, name, r));
+                }
+            }
+        },
+        None => {},
+    }
+}
+
+} // verus!

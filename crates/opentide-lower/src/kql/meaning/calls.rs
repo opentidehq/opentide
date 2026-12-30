@@ -1294,6 +1294,8 @@ pub(in crate::kql) open spec fn builtin(
         // `datetime_add('second', 10000000000, datetime(1700-01-01))` is
         // 2016-11-20T17:46:40Z, not null. A length that 64 bits of
         // nanoseconds do not hold may be left to KQL, by the box of the call.
+        // The period is read in any letter case, as Microsoft's page writes
+        // it: `Year`, `Day`.
         // Of two stops, the one `both` reports.
         match consts[0] {
             Some(Value::Str(period)) => bind_both(
@@ -1302,8 +1304,9 @@ pub(in crate::kql) open spec fn builtin(
                 |k: Value, t: Value|
                     match whole(k) {
                         Some(k) => {
-                            let at = of_time(just(t), |at: int| moved(period, k, at));
-                            if length_fits(period, k) {
+                            let unit = fold(Case::Ascii, period);
+                            let at = of_time(just(t), |at: int| moved(unit, k, at));
+                            if length_fits(unit, k) {
                                 at
                             } else {
                                 either(at, by_box(q, name, args))
@@ -1352,11 +1355,13 @@ pub(in crate::kql) open spec fn builtin(
             _ => anything(),
         }
     } else if (name == "datetime_part"@ || name == "datepart"@) && n == 2 {
+        // The part is read in any letter case, as Microsoft's page writes it:
+        // `Year`, `DayOfYear`.
         match consts[0] {
             Some(Value::Str(part)) => of_time(
                 time(1),
                 |at: int|
-                    match part_of(part, at) {
+                    match part_of(fold(Case::Ascii, part), at) {
                         Some(k) => Some(Value::Int(k)),
                         None => None,
                     },

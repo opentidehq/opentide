@@ -1308,12 +1308,12 @@ pub open spec fn box_node_says(of: Boxed, j: formal::Json, p: means::Plan) -> bo
 }
 
 /// Whether a name of a box's node is one that the box writes, not the node.
-spec fn box_key(k: Seq<char>) -> bool {
+pub open spec fn box_key(k: Seq<char>) -> bool {
     k != "node"@ && k != "inputs"@ && k != "rows"@ && k != "sets"@
 }
 
 /// A box by itself writes no name that its node adds.
-proof fn lemma_box_keys(of: Boxed)
+pub proof fn lemma_box_keys(of: Boxed)
     ensures
         forall|i: int| 0 <= i < of.says().len() ==> box_key((#[trigger] of.says()[i]).0),
 {
@@ -1326,7 +1326,7 @@ proof fn lemma_box_keys(of: Boxed)
 
 /// What the node of a box over tables has under each name, whatever the box
 /// writes by itself.
-proof fn lemma_box_node(
+pub proof fn lemma_box_node(
     own: Seq<(Seq<char>, formal::Json)>,
     inputs: formal::Json,
     rows: formal::Json,

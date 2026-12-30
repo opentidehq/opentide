@@ -103,8 +103,9 @@ pub open spec fn has_values(log: Log, by: Seq<Key>, row: Record, values: Seq<Val
 }
 
 /// The join keys an event has under the keys `by`: every tuple of one value of each
-/// key, as the MIR compares keys. A sample joins by these (a `long` 1 and a `double`
-/// 1.0 are one key there); a sequence does not (see `sequences`).
+/// key, as the MIR compares keys. A sample joins by these where its fields allow (a
+/// `long` 1 and a `double` 1.0 are one key there; see `samples::holds` for the rest); a
+/// sequence does not (see `sequences`).
 pub open spec fn has_key(log: Log, by: Seq<Key>, row: Record, key: Seq<Joined>) -> bool {
     exists|values: Seq<Value>| #[trigger] has_values(log, by, row, values) && as_keys(values) == key
 }
