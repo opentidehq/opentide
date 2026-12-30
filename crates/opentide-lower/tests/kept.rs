@@ -264,6 +264,32 @@ fn a_yaral_function_of_the_vendor_is_told_each_argument_as_a_list() {
     assert!(module.contains(r#""call":"list""#), "{module}");
 }
 
+/// A metrics function is told its filter as it is written, not whether it holds
+/// of the event, and the wildcard `*` is no text `"*"` (#5246).
+#[test]
+fn a_yaral_metric_is_told_its_filter_as_it_is_written() {
+    let module = |filter: &str, user: &str| {
+        let query = format!(
+            "rule r {{ events: $e.metadata.event_type = \"NETWORK_CONNECTION\" \
+             $e.principal.asset.ip = $ip match: $ip over 1d \
+             outcome: $m = max(metrics.network_bytes_outbound(period:1d, window:30d, \
+             metric:value_sum, agg:max, principal.asset.ip:{user}, filter:{filter})) \
+             condition: $e and $m > 1 }}"
+        );
+        let lowered = lower("yaral", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        lowered.module.write()
+    };
+    let ten = module("value_sum > 10", "$ip");
+    assert!(ten.contains(r#""const":"value_sum > 10""#), "{ten}");
+    assert!(module("value_sum > 20", "$ip").contains(r#""const":"value_sum > 20""#));
+    let any = module("value_sum > 10", "*");
+    assert!(!any.contains(r#""const":"*""#), "{any}");
+    let text = module("value_sum > 10", "\"*\"");
+    assert!(text.contains(r#""const":"*""#), "{text}");
+}
+
 /// A YARA-L part that a module would say wrongly is a box with its text.
 #[test]
 fn what_yaral_would_say_wrongly_is_in_its_box() {

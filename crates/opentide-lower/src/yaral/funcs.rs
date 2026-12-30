@@ -29,7 +29,7 @@ use super::parts::values_of;
 use super::patterns::{groups, patterns_of, replacement};
 use super::times::zone_of;
 use super::{Ctx, Lowering};
-use crate::form::{Argument, Choice, Constant, Duration, Predicate, Term, Value, Why};
+use crate::form::{Argument, Choice, Constant, Duration, Predicate, Term, Value, Why, copy, under};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
 
@@ -374,7 +374,7 @@ impl Lowering<'_, '_> {
 
     /// The arguments of a function that only the vendor answers, each told as
     /// the meaning says (`vendor_told`): the list of its name, where it has
-    /// one, and its value; a word is its own text, and `*` is the text `*`.
+    /// one, and its value. A word is its own text, and `*` a list of nothing.
     // unproved(pending #5246)
     fn box_arguments(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Argument> {
         call.args
@@ -382,13 +382,16 @@ impl Lowering<'_, '_> {
             .map(|argument| {
                 let place = self.session.place(argument.at);
                 let value = match &argument.value {
-                    None => Term::text("*").at(place, self.session.via()),
+                    None => Term::call("list", Vec::new()).at(place, self.session.via()),
+                    Some(of) if is_filter(argument.name.as_deref(), of) => {
+                        self.filter_told(of, ctx)
+                    }
                     Some(Part {
                         is: Kind::Word(word),
                         at,
                         ..
                     }) => Term::text(word).at(self.session.place(*at), self.session.via()),
-                    Some(e) => self.value(e, ctx, depth + 1),
+                    Some(of) => self.value(of, ctx, depth + 1),
                 };
                 let mut told = Vec::new();
                 if let Some(name) = &argument.name {
@@ -398,6 +401,21 @@ impl Lowering<'_, '_> {
                 Argument::Of(Term::call("list", told).at(place, self.session.via()))
             })
             .collect()
+    }
+
+    /// What a metrics function is told of a filter: what the filter reads, and
+    /// its text, which are what a box of it is asked of. It tests each value of
+    /// the metric, so whether it holds of this event is not told.
+    // unproved(pending #5246)
+    fn filter_told(&mut self, of: &Part, ctx: Ctx) -> Term {
+        let boxed = self.boxed_deep(of, ctx);
+        let told = match under(boxed.draft(), "args").map(|args| &args.kind) {
+            Some(opentide_mir::Kind::List(args)) => {
+                args.iter().map(|arg| Term::from_json(copy(arg))).collect()
+            }
+            _ => Vec::new(),
+        };
+        Term::call("list", told).at(self.session.place(of.at), self.session.via())
     }
 
     /// A call that the meaning has no value for: the box of the part, named
@@ -717,6 +735,22 @@ impl Lowering<'_, '_> {
             _ => return None,
         })
     }
+}
+
+/// Whether an argument of a metrics function is a filter of the metric: its
+/// name is `filter`, or it is a test.
+// unproved(pending #5246)
+fn is_filter(name: Option<&str>, of: &Part) -> bool {
+    name == Some("filter")
+        || matches!(
+            of.is,
+            Kind::And(_)
+                | Kind::Or(_)
+                | Kind::Not(_)
+                | Kind::Compare(..)
+                | Kind::In(..)
+                | Kind::Of(..)
+        )
 }
 
 /// A window's duration.

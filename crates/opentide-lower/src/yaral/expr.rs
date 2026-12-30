@@ -492,7 +492,7 @@ impl Lowering<'_, '_> {
                 return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
             }
             Kind::And(_) | Kind::Or(_) | Kind::Not(_) | Kind::Compare(..) | Kind::In(..) => {
-                let of = self.truth(expr, ctx, depth + 1);
+                let of = self.truth(expr, ctx, depth);
                 Term::bool(of)
             }
             Kind::Bound(start) => {
@@ -1147,6 +1147,23 @@ mod tests {
         let made = module(&nested(8));
         assert!(!made.contains("\"box\""), "{made}");
         assert!(made.contains("\"field\":\"principal.port\""), "{made}");
+    }
+
+    #[test]
+    fn a_test_as_a_value_is_no_deeper_than_it_is_written() {
+        // A test that is the side of a comparison is at its own level, not one below: with
+        // seven `not` around the comparison it is within the limit.
+        let rule = |nots: usize| {
+            format!(
+                "rule r {{ events: $e.principal.port > 1 and {} \
+                 (($e.principal.port = 1) = true) condition: $e }}",
+                "not ".repeat(nots)
+            )
+        };
+        let boxed: Vec<usize> = (0..10)
+            .filter(|n| module(&rule(*n)).contains("\"box\""))
+            .collect();
+        assert_eq!(boxed, [8, 9]);
     }
 
     #[test]
