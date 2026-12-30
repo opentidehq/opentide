@@ -114,7 +114,7 @@ of = "query"
 names = ["sample"]
 code = "A `sequence` in any order, one for each key."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-samples and Elasticsearch 9.5.6: two terms never share an event"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-samples and Elasticsearch 9.5.6: two terms never share an event where they read the same key fields; where they read others (`[..] by k [..] by k2`) one event may be both"
 
 [[row]]
 of = "query"

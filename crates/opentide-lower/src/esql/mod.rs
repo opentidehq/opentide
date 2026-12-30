@@ -10,6 +10,10 @@ mod among;
 #[cfg(verus_keep_ghost)]
 mod among_proof;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod arithmetic_proof;
+#[cfg(verus_keep_ghost)]
+mod array_proof;
 mod call;
 #[cfg(verus_keep_ghost)]
 mod case_proof;
@@ -21,6 +25,8 @@ mod columns;
 mod compared;
 #[cfg(verus_keep_ghost)]
 mod compared_proof;
+#[cfg(verus_keep_ghost)]
+mod compared_said;
 mod condition;
 #[cfg(verus_keep_ghost)]
 mod condition_proof;
@@ -38,6 +44,8 @@ mod filtered;
 mod fits;
 #[cfg(verus_keep_ghost)]
 mod known_proof;
+#[cfg(verus_keep_ghost)]
+mod like_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;

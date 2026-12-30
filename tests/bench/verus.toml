@@ -24,9 +24,8 @@ slack = 100.0
 # the others: the median of the ten push runs of `development` of 28 December 2026 (aa2a68ba7d back
 # to 17e75dbba9, the "opentide-<crate>  <s> s" rows of each Proofs job). `opentide-lower` is proved
 # in two parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
-# `opentide-lower:1`, from the jobs of #5748 at 439bdb7b39: 791 s and 484 s at 2764.1 M and
-# 2302.6 M of solver work (#5785 at 1159d708eb had 535 s and 650 s at 2100.7 M and 2290.1 M, before
-# the ES|QL stages' proofs of #5748).
+# `opentide-lower:1`, from the jobs of #5785 at 1159d708eb: 535 s and 650 s at 2100.7 M and
+# 2290.1 M of solver work (the whole crate took 1230 s at 3707 M in #5776, and 828 s at 3184 M).
 # The table plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
 # (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
 # time has clearly changed: a stale table puts a crate that grew into a shard that then hits the
@@ -49,8 +48,8 @@ opentide-falco = 44.2
 opentide-highlight = 4.0
 opentide-kql = 211.9
 opentide-kuery = 64.7
-"opentide-lower:1" = 791.2
-"opentide-lower:2" = 483.5
+"opentide-lower:1" = 535.0
+"opentide-lower:2" = 649.8
 opentide-lsp = 6.5
 opentide-lucene = 28.2
 opentide-mir = 615.0
@@ -86,8 +85,8 @@ opentide-falco = 96.3
 opentide-highlight = 1.9
 opentide-kql = 458.3
 opentide-kuery = 188.8
-"opentide-lower:1" = 2764.1
-"opentide-lower:2" = 2302.6
+"opentide-lower:1" = 3517.0
+"opentide-lower:2" = 2599.8
 opentide-lsp = 23.1
 opentide-lucene = 82.0
 opentide-mir = 1826.4

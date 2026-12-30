@@ -7,7 +7,7 @@
 use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_semantics::canonical::{get, member};
 use opentide_semantics::env::Scope;
-use opentide_semantics::function::trimmed_start;
+use opentide_semantics::function::{trimmed_end, trimmed_start};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, pred, term, visible};
 use opentide_semantics::module as means;
@@ -85,7 +85,8 @@ pub(super) proof fn lemma_same_chain(
     stands: Stands,
 )
     requires
-        keeps(before, after),
+        after.env == before.env,
+        after.text@ == before.text@,
         gives_chain(after, r, of, n, stands),
     ensures
         gives_chain(before, r, of, n, stands),
@@ -345,6 +346,10 @@ pub(super) proof fn lemma_steady_under(q: Asked, stands: Stands, of: Expr)
         },
         Says::Not(x) => {
             lemma_steady_under(q, stands, *x);
+        },
+        Says::Compare(op, left, right) => {
+            reveal(super::compared_said::reads_alike);
+            reveal_with_fuel(super::fits::everywhere, 2);
         },
         _ => {},
     }
@@ -619,7 +624,7 @@ proof fn lemma_all_digits(s: Text)
 }
 
 /// Digits and then something else lead a text as far as they go.
-proof fn lemma_digits_lead(s: Text, k: int)
+pub(super) proof fn lemma_digits_lead(s: Text, k: int)
     requires
         0 <= k <= s.len(),
         forall|i: int| 0 <= i < k ==> '0' <= #[trigger] s[i] <= '9',
@@ -640,7 +645,7 @@ proof fn lemma_digits_lead(s: Text, k: int)
 }
 
 /// A text without the blanks at its start is what follows them.
-proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
+pub(super) proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
     requires
         0 <= k <= s.len(),
         forall|c: char| #[trigger] blank(c) == unicode_space(c),
@@ -668,56 +673,66 @@ proof fn lemma_blanks(s: Text, k: int, blank: spec_fn(char) -> bool)
     }
 }
 
-/// What a span in a text is, by where its number and its unit start.
-pub(super) proof fn lemma_span_text(s: Text, start: int, cut: int, unit: int)
-    requires
-        0 <= start <= cut <= unit <= s.len(),
-        forall|i: int| 0 <= i < start ==> unicode_space(#[trigger] s[i]),
-        start < s.len() ==> !unicode_space(s[start]),
-        forall|i: int| start <= i < cut ==> '0' <= #[trigger] s[i] <= '9',
-        cut < s.len() ==> !('0' <= s[cut] <= '9'),
-        forall|i: int| cut <= i < unit ==> unicode_space(#[trigger] s[i]),
-        unit < s.len() ==> !unicode_space(s[unit]),
+/// A text with its blanks off at its start and then its end is the same with
+/// its end off first.
+proof fn lemma_strip_ends(s: Text, blank: spec_fn(char) -> bool)
     ensures
-        meaning::span_text(s) == if cut == start {
-            None
-        } else {
-            meaning::span_parts(digits_value(s.subrange(start, cut)) as int, s.skip(unit))
-        },
+        trimmed_end(trimmed_start(trimmed_end(s, blank), blank), blank) == trimmed_end(
+            trimmed_start(s, blank),
+            blank,
+        ),
+    decreases s.len(),
 {
-    let rest = s.skip(start);
-    assert forall|blank: spec_fn(char) -> bool|
-        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
-        s,
-        blank,
-    ) == rest by {
-        lemma_blanks(s, start, blank);
+    if s.len() > 0 && blank(s.last()) {
+        lemma_strip_ends(s.drop_last(), blank);
+        lemma_start_then_end(s, blank);
     }
-    let many = cut - start;
-    assert forall|i: int| 0 <= i < many implies '0' <= #[trigger] rest[i] <= '9' by {
-        assert(rest[i] == s[start + i]);
+}
+
+/// A last blank goes whether the start goes first or the end.
+proof fn lemma_start_then_end(s: Text, blank: spec_fn(char) -> bool)
+    requires
+        s.len() > 0,
+        blank(s.last()),
+    ensures
+        trimmed_end(trimmed_start(s, blank), blank) == trimmed_end(
+            trimmed_start(s.drop_last(), blank),
+            blank,
+        ),
+    decreases s.len(),
+{
+    reveal_with_fuel(trimmed_start, 2);
+    reveal_with_fuel(trimmed_end, 2);
+    if blank(s[0]) {
+        assert(trimmed_start(s, blank) == trimmed_start(s.skip(1), blank));
+        if s.len() > 1 {
+            lemma_start_then_end(s.skip(1), blank);
+            assert(s.skip(1).drop_last() =~= s.drop_last().skip(1));
+            assert(s.skip(1).last() == s.last());
+            assert(s.drop_last()[0] == s[0]);
+            assert(trimmed_start(s.drop_last(), blank) == trimmed_start(
+                s.drop_last().skip(1),
+                blank,
+            ));
+        } else {
+            assert(s.skip(1) =~= Seq::<char>::empty());
+            assert(s.drop_last() =~= Seq::<char>::empty());
+        }
+    } else {
+        assert(s.len() > 1);
+        assert(s.drop_last()[0] == s[0]);
+        assert(trimmed_start(s, blank) == s);
+        assert(trimmed_start(s.drop_last(), blank) == s.drop_last());
+        assert(trimmed_end(s, blank) == trimmed_end(s.drop_last(), blank));
     }
-    if cut < s.len() {
-        assert(rest[many] == s[cut]);
-    }
-    lemma_digits_lead(rest, many);
-    let after = rest.skip(many);
-    assert(after =~= s.skip(cut));
-    assert forall|i: int| 0 <= i < unit - cut implies unicode_space(#[trigger] after[i]) by {
-        assert(after[i] == s[cut + i]);
-    }
-    if unit < s.len() {
-        assert(after[unit - cut] == s[unit]);
-    }
-    assert forall|blank: spec_fn(char) -> bool|
-        (forall|c: char| #[trigger] blank(c) == unicode_space(c)) implies #[trigger] trimmed_start(
-        after,
-        blank,
-    ) == s.skip(unit) by {
-        lemma_blanks(after, unit - cut, blank);
-        assert(after.skip(unit - cut) =~= s.skip(unit));
-    }
-    assert(rest.take(many) =~= s.subrange(start, cut));
+}
+
+/// The span of a text is that of the text without the blanks at its end.
+pub(super) proof fn lemma_span_text_ends(s: Text)
+    ensures
+        meaning::span_text(s) == meaning::span_text(trimmed_end(s, |c: char| unicode_space(c))),
+{
+    lemma_strip_ends(s, |c: char| unicode_space(c));
 }
 
 /// The box of a part's text is what `meaning` asks, where it takes the row.
@@ -782,6 +797,79 @@ pub(super) proof fn lemma_opaque_box(l: Lower<'_>, of: Expr, b: Boxed, made: Ter
                 x,
                 here,
                 meaning::opaque(q, of),
+            ) by {
+                let call = x->Opaque_0;
+                let args = seq![Value::Map(visible(q.row))];
+                assert(argument_says(b.args@[0], call.args[0]));
+                assert(argument_gives(w, call.args[0], here, args[0]));
+                lemma_box_gives(w, call, here, args);
+            }
+        }
+    }
+}
+
+/// The box of `NOT` and a part's text is what the engine is asked of the part
+/// under a `NOT`, where it takes the row.
+pub(super) proof fn lemma_opaque_not_box(l: Lower<'_>, of: Expr, b: Boxed, made: Term)
+    requires
+        b.name@ == "NOT"@.push(' ') + meaning::source_at(l.text@, of.at),
+        b.args@ == if takes_row(of) {
+            seq![Argument::Row]
+        } else {
+            seq![]
+        },
+        b.reads == Some(Depends::Args),
+        b.same_answer == Some(Repeats::Always),
+        b.on_failure == Some(OnFailure::Missing),
+        made.formal() == formal::Json::Object(b.says()),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
+                b,
+                call,
+            )),
+    ensures
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, made, at, super::compared_said::negated_asked(q, of))]
+            fits(l, q, w, at) && takes_row(of) ==> stays_worth(
+                w,
+                made,
+                at,
+                super::compared_said::negated_asked(q, of),
+            ),
+{
+    reveal_strlit("box");
+    reveal_strlit("args");
+    reveal_strlit("why");
+    reveal_strlit("reads");
+    reveal_strlit("same_answer");
+    reveal_strlit("on_failure");
+    reveal_strlit("const");
+    reveal_strlit("field");
+    reveal_strlit("bool");
+    let says = b.says();
+    assert(says.len() == 6);
+    assert(says[0].0 == "box"@ && says[1].0 == "args"@ && says[2].0 == "why"@);
+    assert(says[3].0 == "reads"@ && says[4].0 == "same_answer"@ && says[5].0 == "on_failure"@);
+    reveal_with_fuel(member, 8);
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, made, at, super::compared_said::negated_asked(q, of))]
+        fits(l, q, w, at) && takes_row(of) implies stays_worth(
+        w,
+        made,
+        at,
+        super::compared_said::negated_asked(q, of),
+    ) by {
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            made,
+            here,
+            super::compared_said::negated_asked(q, of),
+        ) by {
+            assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+                w,
+                x,
+                here,
+                super::compared_said::negated_asked(q, of),
             ) by {
                 let call = x->Opaque_0;
                 let args = seq![Value::Map(visible(q.row))];

@@ -591,7 +591,7 @@ fn type_of_all(of: &[Val]) -> Ty {
     ensures
         r == (a == b),
 )]
-fn same_type(a: Ty, b: Ty) -> bool {
+pub(super) fn same_type(a: Ty, b: Ty) -> bool {
     match a {
         Ty::Unknown => matches!(b, Ty::Unknown),
         Ty::Null => matches!(b, Ty::Null),

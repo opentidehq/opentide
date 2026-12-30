@@ -10,12 +10,12 @@ use super::compared::converted;
 #[cfg(verus_keep_ghost)]
 use super::dates_proof::{
     apart, countable_way, counted_right, counting, counts, cut_to, date_unit, elapsed,
-    lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut, lemma_cut_is_bin,
-    lemma_date_diff, lemma_date_extract, lemma_diff_call, lemma_diff_value, lemma_divide_call,
-    lemma_format_call, lemma_from_1970, lemma_from_monday, lemma_named, lemma_part_call,
-    lemma_quarters, lemma_quotient_value, lemma_span_constant, lemma_span_made,
-    lemma_subtract_call, lemma_tbucket, lemma_truncation, lemma_units, may_overflow, quotient,
-    truncating,
+    formats_date, lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut,
+    lemma_cut_is_bin, lemma_date_diff, lemma_date_extract, lemma_date_format, lemma_date_parse,
+    lemma_diff_call, lemma_diff_value, lemma_divide_call, lemma_format_call, lemma_from_1970,
+    lemma_from_monday, lemma_named, lemma_parse_call, lemma_part_call, lemma_quarters,
+    lemma_quotient_value, lemma_span_constant, lemma_span_made, lemma_subtract_call, lemma_tbucket,
+    lemma_truncation, lemma_units, lemma_yyyy, may_overflow, quotient, truncating,
 };
 use super::expr::{Lower, Stands, constant, whole};
 #[cfg(verus_keep_ghost)]
@@ -24,18 +24,19 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
-use super::once::{bound, held, held_one};
-use super::value::{DAY, Length, Ty, Val, digits_of, java_format};
+use super::once::{bound, held};
+use super::value::{DAY, Length, Ty, Val, java_format};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_calls;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
+use crate::form::{Constant, Duration, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, each, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_plain_gives, worth};
-use crate::words::{Case, DatePart, Dialect, Span, Truth};
+use crate::words::{DatePart, Truth};
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -169,20 +170,31 @@ impl Lower<'_> {
     }
 
     /// `DATE_FORMAT`, with a format the query writes, or none.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_format"@, args@, stands),
     )]
     pub(super) fn date_format(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() == 1 {
+            proof! {
+                reveal_strlit("%Y-%m-%dT%H:%M:%S.%3fZ");
+                assert(args@ =~= seq![args@[0]]);
+            }
+            proof! { assert(formats_date(args@, args@[0], "%Y-%m-%dT%H:%M:%S.%3fZ"@)); }
             return self.formatted("%Y-%m-%dT%H:%M:%S.%3fZ", &args[0], stands);
         }
         if args.len() != 2 {
             return None;
         }
-        let format = java_format(&self.string(&args[0])?)?;
+        let written = self.string(&args[0])?;
+        let format = java_format(&written)?;
+        proof! {
+            assert(args@ =~= seq![args@[0], args@[1]]);
+            assert(formats_date(args@, args@[1], format@));
+        }
         self.formatted(&format, &args[1], stands)
     }
 
@@ -216,6 +228,15 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             r matches Some(v) ==> (format@ == "%A"@ ==> gives_call(*old(self), v, "day_name"@, seq![*of], stands)),
             r matches Some(v) ==> (format@ == "%B"@ ==> gives_call(*old(self), v, "month_name"@, seq![*of], stands)),
+            r matches Some(v) ==> forall|args: Seq<Expr>|
+                    #[trigger] formats_date(args, *of, format@) && (args.len() == 1 || args.len() == 2)
+                        && args[args.len() - 1] == *of ==> gives_call(
+                    *old(self),
+                    v,
+                    "date_format"@,
+                    args,
+                    stands,
+                ),
     )]
     fn formatted(&mut self, format: &str, of: &Expr, stands: Stands) -> Option<Val> {
         if format.unicode_len() == 0 {
@@ -243,35 +264,57 @@ impl Lower<'_> {
             if format@ == "%B"@ {
                 lemma_named(before, "month_name"@, format@, args, stands, value, date, r);
             }
+            assert forall|args: Seq<Expr>|
+                #[trigger] formats_date(args, *of, format@) && (args.len() == 1
+                    || args.len() == 2) && args[args.len() - 1] == *of implies gives_call(
+                before,
+                r,
+                "date_format"@,
+                args,
+                stands,
+            ) by {
+                lemma_date_format(before, args, format@, stands, value, date, r);
+            }
         }
         Some(r)
     }
 
-    /// `DATE_PARSE` by a format the query writes, with the year.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// `DATE_PARSE` by a format the query writes, with the year. The module's
+    /// `parse_time` takes the digits that each letter has and no others, as Java
+    /// does (`DATE_PARSE("yyyy-MM-dd", "2024-3-6")` is null), so the text is read
+    /// once, by it alone.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_parse"@, args@, stands),
     )]
     pub(super) fn date_parse(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
         }
-        let format = java_format(&self.string(&args[0])?)?;
+        let written = self.string(&args[0])?;
+        let format = java_format(&written)?;
         // Without a year it is 1970, and a module has no word for that.
-        if !has_year(&format) {
+        if !says_year(&written) {
             return None;
         }
-        let (of, held) = held_one(&self.value(&args[1], stands));
-        let of = of.term;
-        // Java reads as many digits as the format has letters.
-        let digits = Op::Regex(Choice::of(Case::Exact), Dialect::Re2, "", Span::Whole);
-        let pattern = vec![Term::text(&digits_of(&format))];
-        let digits = Predicate::test(of.again(), digits, pattern, Truth::False);
-        let term = Term::call("parse_time", vec![of]).with("format", format.as_str());
-        let term = bound(Term::choose(vec![(digits, term)], None), held);
-        Some(Val::one(term, Ty::Time))
+        proof_decl! { let ghost before = *self; }
+        let value = self.value(&args[1], stands);
+        let parts = vec![value.term];
+        proof_decl! { let ghost taken = parts@; }
+        let first = Term::call("parse_time", parts);
+        proof_decl! { let ghost bare = first; }
+        let term = first.with("format", format.as_str());
+        proof! {
+            lemma_parse_call(bare, term, format@, taken);
+            assert(taken =~= seq![value.term]);
+            assert(args@ =~= seq![args@[0], args@[1]]);
+        }
+        let r = Val::one(term, Ty::Time);
+        proof! { lemma_date_parse(before, args@, format@, stands, value, r); }
+        Some(r)
     }
 
     /// `DATE_TRUNC(span, date)`.
@@ -468,28 +511,33 @@ impl Lower<'_> {
     }
 }
 
-/// The bins of a number, of a width the query writes. What they are is not
-/// stated: [`super::fits::agrees_truncation`] leaves them out.
+/// The bins of a number, of a width the query writes: `Bucket.java` of 9.5.6
+/// builds `Mul(Floor(Div(field, width)), width)` of doubles, so the quotient is
+/// rounded to a double before its floor is taken (`BUCKET(f, 0.1)` of 12.0 is
+/// 12.0, where the exact quotient would give 11.9), the answer is a `double`
+/// for whole numbers too, a negative width has a bin of its own, and a width of
+/// 0 gives null. What they are is not stated: [`super::fits::agrees_truncation`]
+/// leaves them out.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
         r matches Some(v) ==> (plainly(of.term.formal()) ==> plainly(v.term.formal())),
 )]
 fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
-    if !is_above_zero(width.number()?) {
-        return None;
-    }
-    let width = copy(width.term.as_constant()?.0);
-    let term = Term::call("bin", vec![of.term]).with("width", width);
-    let term = Term::call("cast", vec![term]).with("to", "real");
-    Some(Val::one(term, Ty::Double))
-}
-
-/// Whether a number is more than zero.
-// unproved(library): a comparison of floating point numbers.
-#[verus_verify(external_body)]
-fn is_above_zero(n: f64) -> bool {
-    n > 0.0
+    width.number()?;
+    width.term.as_constant()?;
+    let by = Term::call("cast", vec![width.term.again()]).with("to", "real");
+    let by_again = by.again();
+    let quotient = Term::call(
+        "divide",
+        vec![Term::call("cast", vec![of.term]).with("to", "real"), by],
+    )
+    .with("result", "real");
+    let whole = Term::call("floor", vec![quotient]);
+    Some(Val::one(
+        Term::call("multiply", vec![whole, by_again]),
+        Ty::Double,
+    ))
 }
 
 /// The first instant of the month or the year a time is in; none for a span of
@@ -511,9 +559,54 @@ fn first_instant(months: i64, of: Val) -> Option<Term> {
     Some(Term::call("cast", vec![first]).with("to", "time"))
 }
 
-/// Whether a format has the year.
-fn has_year(format: &str) -> bool {
-    format.contains("%Y")
+/// Whether a format of the query says the year: four `y` in a row.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == meaning::says_year(of@),
+)]
+fn says_year(of: &str) -> bool {
+    let f = characters(of);
+    let mut i = 0;
+    proof! { lemma_yyyy(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            f@ == of@,
+            i <= f.len(),
+            forall|j: int|
+                0 <= j < i && j + 4 <= f@.len() ==> #[trigger] f@.subrange(j, j + 4) != "yyyy"@,
+        decreases f.len() - i,
+    ))]
+    while f.len() - i >= 4 {
+        proof! { lemma_yyyy(); }
+        if f[i] == 'y' && f[i + 1] == 'y' && f[i + 2] == 'y' && f[i + 3] == 'y' {
+            proof! {
+                assert(f@.subrange(i as int, i + 4) =~= seq!['y', 'y', 'y', 'y']);
+                assert(f@.subrange(i as int, i + 4) == "yyyy"@);
+                assert(meaning::says_year(of@));
+            }
+            return true;
+        }
+        proof! {
+            let s = f@.subrange(i as int, i + 4);
+            assert(s.len() == 4);
+            assert(s[0] == f@[i as int] && s[1] == f@[i + 1] && s[2] == f@[i + 2] && s[3] == f@[i + 3]);
+            assert(s != seq!['y', 'y', 'y', 'y']);
+            assert(s != "yyyy"@);
+            assert(f@.subrange(i as int, i + 4) != "yyyy"@);
+        }
+        i += 1;
+    }
+    proof! {
+        lemma_yyyy();
+        assert forall|j: int|
+            0 <= j && j + 4 <= f@.len() implies #[trigger] f@.subrange(j, j + 4) != "yyyy"@ by {
+            if j >= i {
+                assert(false);
+            }
+        }
+    }
+    false
 }
 
 /// How `DATE_DIFF` counts a unit, by each of its spellings in lower case.
@@ -852,11 +945,18 @@ fn spans_between(of: i64, from: Term, to: Term) -> Term {
 
 #[cfg(test)]
 mod tests {
-    use super::is_above_zero;
+    use super::says_year;
 
     #[test]
-    fn only_a_number_past_zero_is_above_it() {
-        assert!(is_above_zero(0.5));
-        assert!(!is_above_zero(0.0) && !is_above_zero(-1.0) && !is_above_zero(f64::NAN));
+    fn a_format_says_the_year_by_four_y_in_a_row() {
+        assert!(says_year("yyyy"));
+        assert!(says_year("dd/MM/yyyy"));
+        assert!(says_year("yyyy-MM"));
+        assert!(says_year("yyyyy"));
+        assert!(!says_year(""));
+        assert!(!says_year("yyy"));
+        assert!(!says_year("yyy-y"));
+        assert!(!says_year("YYYY"));
+        assert!(!says_year("yy yy"));
     }
 }

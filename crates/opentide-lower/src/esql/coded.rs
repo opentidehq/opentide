@@ -32,9 +32,11 @@ use super::fits::with_type;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_call, agrees_case_types, agrees_match, all_proved, calls, cols_of, covered, fits,
-    gives_box, gives_call, gives_expr, keeps, proved, shaped, steady, truth_match, typed,
-    unproved_code, whole_literal, written_only,
+    gives_box, gives_call, gives_expr, keeps, proved, shaped, steady, typed, unproved_code,
+    whole_literal, written_only,
 };
+#[cfg(verus_keep_ghost)]
+use super::matched_proof::{agrees_matched, truth_matched};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -87,7 +89,7 @@ proof fn lemma_matched(
 )
     requires
         args.len() == 2,
-        truth_match(l, p, args[0], args[1], phrase, stands),
+        truth_matched(l, p, args[0], args[1], phrase, stands),
         r.ty == Ty::Bool,
         r.one,
         plainly(r.term.formal()),
@@ -147,10 +149,10 @@ proof fn lemma_matched(
 
 /// What is known of such a call beside its term.
 #[verifier::spinoff_prover]
-proof fn lemma_match_shape(cols: meaning::Columns, r: Val, of: Expr, c: Call)
+pub(super) proof fn lemma_match_shape(cols: meaning::Columns, r: Val, of: Expr, c: Call)
     requires
         of.says == Says::Call(c),
-        c.name@ == "match"@ || c.name@ == "match_phrase"@,
+        meaning::is_full_text(c.name@),
         r.ty == Ty::Bool,
         get(r.term.formal(), "const"@) is None,
     ensures
@@ -187,11 +189,16 @@ proof fn lemma_match_value(q: Asked, stands: Stands, of: Expr, c: Call, phrase: 
         covered(q, stands.choosing, c.args@[1]),
         steady(q, stands, c.args@[0]),
         steady(q, stands, c.args@[1]),
+        agrees_matched(q, c.args@[0], c.args@[1], phrase),
         meaning::value(q, of) == meaning::as_value(
             meaning::said(meaning::matched(q, c.args@[0], meaning::value(q, c.args@[1]), phrase)),
         ),
 {
     lemma_match_parts(q, stands, of, c);
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    assert("match"@.len() != "match_phrase"@.len());
+    assert((c.name@ == "match_phrase"@) == phrase);
     lemma_full_text(q, of, c);
     let values = meaning::values_to(q, of, c.args@.len());
     assert(values[1] == meaning::value(q, c.args@[1]));
@@ -246,20 +253,23 @@ proof fn lemma_match_parts(q: Asked, stands: Stands, of: Expr, c: Call)
         steady(q, stands, c.args@[1]),
         !written_only(c.args@[0]),
         !written_only(c.args@[1]),
+        agrees_matched(q, c.args@[0], c.args@[1], c.name@ == "match_phrase"@),
 {
     hide(meaning::value);
     reveal_with_fuel(super::fits::everywhere, 1);
     assert(agrees_call(q, of));
     reveal(agrees_match);
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
 }
 
 /// A call that reads text for words has what [`meaning::full_text`] gives for
 /// the values of its arguments.
 #[verifier::spinoff_prover]
-proof fn lemma_full_text(q: Asked, of: Expr, c: Call)
+pub(super) proof fn lemma_full_text(q: Asked, of: Expr, c: Call)
     requires
         of.says == Says::Call(c),
-        c.name@ == "match"@ || c.name@ == "match_phrase"@,
+        meaning::is_full_text(c.name@),
     ensures
         meaning::values_to(q, of, c.args@.len()).len() == c.args@.len(),
         forall|i: int|
@@ -424,7 +434,7 @@ impl Lower<'_> {
         } else if function == "match" || function == "match_phrase" {
             self.match_called(args, function == "match_phrase", stands)
         } else if function == "kql" || function == "qstr" {
-            self.held(function, args, at)
+            self.held(function, args, at, stands)
         } else if function == "greatest" || function == "least" {
             self.extreme(function, args, stands)
         } else if function == "log" {
@@ -474,15 +484,28 @@ impl Lower<'_> {
 
     /// `MATCH` and `MATCH_PHRASE`.
     #[verus_spec(r =>
+        requires
+            all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, if phrase {
+                "match_phrase"@
+            } else {
+                "match"@
+            }, args@, stands),
     )]
     fn match_called(&mut self, args: &[Expr], phrase: bool, stands: Stands) -> Option<Val> {
         if args.len() != 2 {
             return None;
         }
         let of = self.matches(&args[0], &args[1], phrase, stands);
-        Some(Val::one(Term::bool(of), Ty::Bool))
+        proof_decl! { let ghost p = of; }
+        let r = Val::one(Term::bool(of), Ty::Bool);
+        proof! {
+            assert(proved(args@[0]) && proved(args@[1]));
+            lemma_matched(*old(self), p, r, args@, phrase, stands);
+        }
+        Some(r)
     }
 
     /// `CASE`: a condition and its value in turn, and the value where none

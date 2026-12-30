@@ -2,7 +2,13 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+use super::expr::gives_truth;
+#[cfg(verus_keep_ghost)]
+use super::spelled::{all_said, written_as};
 use std::slice;
+use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 use opentide_yaral::reading::{Call, Kind, Part, Sign};
 
@@ -53,6 +59,18 @@ impl Compare {
 
 impl Lowering<'_, '_> {
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            covered(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -64,6 +82,18 @@ impl Lowering<'_, '_> {
     }
 
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            super::funcs::covered_truth(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn call_truth(&mut self, expr: &Part, of: &Call, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -143,13 +173,40 @@ impl Lowering<'_, '_> {
 }
 
 /// The column of a reference a path reads.
+#[verus_spec(r =>
+    ensures
+        exists|n: int|
+            0 <= n <= path.steps@.len() && (forall|k: int|
+                0 <= k < n ==> (#[trigger] path.steps@[k]) is Field) && (n < path.steps@.len()
+                ==> !(path.steps@[n] is Field)) && r@ == written_as(
+                #[trigger] all_said(path.steps@).take(n),
+            ),
+)]
 pub(super) fn one_of_reference(path: &fields::Path) -> String {
-    fields::written(
-        path.steps
-            .iter()
-            .take_while(|s| matches!(s, fields::Step::Field { .. }))
-            .cloned()
-            .collect::<Vec<_>>()
-            .as_slice(),
-    )
+    let mut plain = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            plain <= path.steps@.len(),
+            forall|k: int| 0 <= k < plain ==> (#[trigger] path.steps@[k]) is Field,
+        decreases path.steps@.len() - plain,
+    ))]
+    while plain < path.steps.len() && matches!(path.steps[plain], fields::Step::Field { .. }) {
+        plain += 1;
+    }
+    let r = fields::written(slice_subrange(path.steps.as_slice(), 0, plain));
+    proof! {
+        assert(all_said(path.steps@.subrange(0, plain as int)) =~= all_said(path.steps@).take(
+            plain as int,
+        ));
+    }
+    r
 }
+
+verus! {
+
+/// Whether [`Lowering::comparison`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!

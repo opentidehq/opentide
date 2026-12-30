@@ -3773,7 +3773,8 @@ proof fn case_top_order_written(t: Told, of: Expr, c: Call)
 
 /// An aggregate of a call of constants that the engine keeps in an `EVAL` is
 /// over the rows: over none, `COUNT_DISTINCT` of it may be 0 and `SUM` of it
-/// null; of a written number it is the folded 1 and 0.
+/// null. Of a written number it is only the folded value
+/// ([`case_folded_number`]).
 proof fn case_moved_to_eval(t: Told, cols: Columns, c: Call, rows: Seq<Record>)
     requires
         c.args@.len() == 1,
@@ -3789,6 +3790,68 @@ proof fn case_moved_to_eval(t: Told, cols: Columns, c: Call, rows: Seq<Record>)
         assert(read_values(column_of_rows(t, cols, c, 0, rows)) =~= Seq::<Value>::empty()) by {
             assert(column_of_rows(t, cols, c, 0, rows) =~= Seq::<Value>::empty());
         }
+    }
+}
+
+/// What one row reads of a written number: itself.
+proof fn lemma_read_one(v: Value)
+    requires
+        v is Int,
+    ensures
+        read_values(seq![v]) =~= seq![v],
+{
+    reveal_with_fuel(read_values, 2);
+    assert(seq![v].drop_last() =~= Seq::<Value>::empty());
+}
+
+/// The sum of a 5 alone is 5.
+proof fn lemma_total_five()
+    ensures
+        total(seq![Value::Int(5)]) == Value::Int(5),
+{
+    let own = seq![Value::Int(5)];
+    let none = own.drop_last();
+    assert(none.len() == 0);
+    assert(own.last() == Value::Int(5));
+    assert(opentide_semantics::aggregate::sum(none) == (0int, 1int));
+    assert(opentide_semantics::number::fraction(own.last()) == (5int, 1int));
+    assert(opentide_semantics::aggregate::sum(own) == (5int, 1int)) by {
+        assert(0int * 1int + 5int * 1int == 5) by (nonlinear_arith);
+    }
+    assert(opentide_semantics::aggregate::sort_of(own) is Ints);
+}
+
+/// An aggregate of a written number is folded, whatever the rows: over no rows
+/// `COUNT_DISTINCT(5)` is only 1 and `SUM(5)` only 0, and over 4 rows `SUM(5)` is
+/// only 20 (measured: `FROM t | WHERE id > 100 | STATS c = COUNT_DISTINCT(5), s =
+/// SUM(5)` gives 1 and 0, `FROM t | STATS s = SUM(5)` 20 over 4 rows).
+proof fn case_folded_number(t: Told, cols: Columns, c: Call, rows: Seq<Record>, v: Value)
+    requires
+        c.args@.len() == 1,
+        c.args@[0].says is Number,
+        constant(t, c.args@[0]) == Value::Int(5),
+    ensures
+        !moved_to_eval(c.args@[0]),
+        c.name@ == "count_distinct"@ && rows.len() == 0 ==> (aggregate_is(t, cols, c, rows, v)
+            <==> v == Value::Int(1)),
+        c.name@ == "sum"@ && rows.len() == 0 ==> (aggregate_is(t, cols, c, rows, v) <==> v
+            == Value::Int(0)),
+        c.name@ == "sum"@ && rows.len() == 4 ==> (aggregate_is(t, cols, c, rows, v) <==> v
+            == Value::Int(20)),
+{
+    let x = c.args@[0];
+    assert(typed_constant(x));
+    lemma_read_one(Value::Int(5));
+    let own = read_values(seq![constant(t, x)]);
+    assert(own =~= seq![Value::Int(5)]);
+    if c.name@ == "count_distinct"@ {
+        reveal_with_fuel(different, 2);
+        assert(own.drop_last() =~= Seq::<Value>::empty());
+        assert(different(own) =~= own);
+    }
+    if c.name@ == "sum"@ {
+        assert(!folds(t, c.name@, c));
+        lemma_total_five();
     }
 }
 
