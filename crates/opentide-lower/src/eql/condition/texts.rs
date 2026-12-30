@@ -1480,6 +1480,7 @@ fn found_from_start(of: Term, what: &str) -> Term {
                 },
             ),
 )]
+#[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
 fn found_past(of: Term, what: &str, from: i64) -> Term {
     proof_decl! { let ghost said = of; }
     let rest = cut(&of, from, None);
