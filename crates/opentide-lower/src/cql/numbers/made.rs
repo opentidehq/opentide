@@ -35,14 +35,19 @@ use crate::form::Unknown;
 use crate::form::{Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, call_json, each, open_json, put_in, says_function, says_term, terms_say,
+    call_json, each, lemma_absent, lemma_there, open_json, put_in, says_function, says_term,
+    terms_say,
 };
-#[cfg(verus_keep_ghost)]
-use crate::told::fields::lemma_open_option;
 #[cfg(verus_keep_ghost)]
 use crate::told::many::lemma_call_gives;
 #[cfg(verus_keep_ghost)]
+use crate::told::second;
+#[cfg(verus_keep_ghost)]
 use crate::told::{gives, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::alike::lemma_word;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::has_key;
 
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::Asked;
@@ -343,6 +348,40 @@ proof fn lemma_round_called(
     }
 }
 
+/// The two halves a number may be rounded by, as they are written: up, or away from zero.
+pub open spec fn up_or_away() -> formal::Json {
+    formal::Json::List(seq![formal::Json::Str("up"@), formal::Json::Str("away"@)])
+}
+
+/// The option of the two halves is read as the one that the environment picks.
+#[verifier::spinoff_prover]
+proof fn lemma_half_open(why: Unknown, c: means::Choice<Half>)
+    requires
+        form::option::<Half>(open_json(why, up_or_away())) == Some(c),
+    ensures
+        forall|e: Env| #[trigger]
+            taken(e, c) == if second(e, why.name()) {
+                Half::Away
+            } else {
+                Half::Up
+            },
+{
+    letters!["open" "id" "reason" "up" "away" "even"];
+    let (up, away) = (formal::Json::Str("up"@), formal::Json::Str("away"@));
+    lemma_word(Half::Up, up);
+    lemma_word(Half::Away, away);
+    let j = open_json(why, up_or_away());
+    let all = j->Object_0;
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    assert(has_key(j, "open"@));
+    assert(!has_key(up, "open"@));
+    assert(!has_key(away, "open"@));
+    assert(form::word_of::<Half>(up) == Some(Half::Up));
+    assert(form::word_of::<Half>(away) == Some(Half::Away));
+}
+
 /// A call of `round` with the half open is worth the rounded value.
 pub proof fn lemma_round_worth(
     first: formal::Json,
@@ -357,12 +396,7 @@ pub proof fn lemma_round_worth(
     requires
         first == call_json("round"@, each(args)),
         why.name() == open_name("round_half"@),
-        put_in(
-            first,
-            "half"@,
-            open_json(why, formal::Json::List(seq![Half::Up.formal(), Half::Away.formal()])),
-            r.formal(),
-        ),
+        put_in(first, "half"@, open_json(why, up_or_away()), r.formal()),
         args.len() == 1,
         worth(w, args[0], at, v),
         q.env == w.env,
@@ -371,11 +405,9 @@ pub proof fn lemma_round_worth(
 {
     names!();
     letters!["half" "digits" "up" "away" "call" "args" "lists" "field" "const"];
-    let open = open_json(why, formal::Json::List(seq![Half::Up.formal(), Half::Away.formal()]));
+    let open = open_json(why, up_or_away());
     lemma_calls("round"@, each(args));
     lemma_option(first, "round"@, each(args), "half"@, open, r.formal());
-    Half::Up.lemma_reads();
-    Half::Away.lemma_reads();
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
         w,
         x,
@@ -387,7 +419,7 @@ pub proof fn lemma_round_worth(
         reveal(form::round_form);
         let f = x->Call_0;
         let c = f->Round_half;
-        lemma_open_option(why, Half::Up, Half::Away, c);
+        lemma_half_open(why, c);
         let values = seq![v];
         lemma_arguments_give(w, args, x->Call_1, at, values);
         assert(f == rounding(c));

@@ -34,7 +34,7 @@ use crate::form::{
     Choice, Constant, Json, Op, Predicate, Term, Value as _, Why, list, object, text,
 };
 use crate::profile::Given;
-use crate::words::{Case, Depends, Dialect, Half, Repeats, Span, Truth};
+use crate::words::{Case, Depends, Dialect, Repeats, Span, Truth};
 
 use super::expr::Ty;
 use super::filter::text_test;
@@ -359,7 +359,7 @@ impl Lowerer<'_> {
             proof_decl! { let ghost asked = args@; }
             let first = Term::call("round", args);
             proof_decl! { let ghost before = first.formal(); }
-            let half = Choice::open(&why, Half::Up, Half::Away);
+            let half = Choice::open(&why, "up", "away");
             let made = first.with("half", half);
             proof_decl! { let ghost written = made; }
             let r = term(&self.s, made, at);
