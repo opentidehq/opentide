@@ -614,6 +614,23 @@ fn a_zone_that_only_the_vendor_reads_makes_a_time_function_a_box() {
     assert!(!day.contains("@timezone"), "{day}");
 }
 
+/// `parseTimestamp()` also writes `@timezone` ("The result is stored in a new field named
+/// @timezone", functions-parsetimestamp), which a module does not. The `time:` functions take
+/// their zone from that field where the call names none, so beside one the call is a box (#5245).
+#[test]
+fn a_parsed_time_whose_zone_a_time_function_reads_is_a_box() {
+    let parsed = r#"parseTimestamp("yyyy-MM-dd HH:mm:ss", field=t, timezone="Europe/Paris")"#;
+    let boxed = r#""box":"parseTimestamp""#;
+    for after in ["x := time:hour()", "x := TIME:Hour(field=t)", "time:year()"] {
+        let module = lower("cql", &format!("{parsed} | {after}")).module.write();
+        assert!(module.contains(boxed), "{after}: {module}");
+    }
+    for after in ["x := time:dayOfMonth()", "t=*"] {
+        let module = lower("cql", &format!("{parsed} | {after}")).module.write();
+        assert!(!module.contains(boxed), "{after}: {module}");
+    }
+}
+
 /// `now()`, `start()` and `end()` are the whole milliseconds below the time, as
 /// the meaning says: a time before 1970 counts down (#5245).
 #[test]

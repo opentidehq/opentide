@@ -74,7 +74,8 @@ pub proof fn lemma_set_zone(w: World, zone: Text)
     ensures
         reads_as(w, formal::Json::Str(zone), zone),
 {
-    assert forall|c: means::Choice<Text>| form::name_option(formal::Json::Str(zone)) == Some(c) implies taken(w.env, c) == zone by {
+    assert forall|c: means::Choice<Text>|
+        form::name_option(formal::Json::Str(zone)) == Some(c) implies taken(w.env, c) == zone by {
         reveal_strlit("open");
         assert(!opentide_semantics::canonical::has_key(formal::Json::Str(zone), "open"@));
         assert(c == means::Choice::Set(zone));
@@ -90,10 +91,7 @@ pub proof fn lemma_open_zone(w: World, why: Unknown)
         reads_as(
             w,
             open_json(why, formal::Json::Str("any"@)),
-            taken(
-                w.env,
-                means::Choice::Open(Open::<Text> { id: why.name(), candidates: None }),
-            ),
+            taken(w.env, means::Choice::Open(Open::<Text> { id: why.name(), candidates: None })),
         ),
 {
     letters!["open" "id" "reason" "cql:"];
@@ -227,11 +225,12 @@ pub proof fn lemma_now_worth(w: World, now: Term, s: Scope)
 /// The start or the end of the window of the run, a time where the run has one.
 pub proof fn lemma_edge_worth(w: World, edge: Term, start: bool, s: Scope)
     requires
-        forall|x: means::Term| #[trigger] says_term(edge.formal(), x) ==> x == (if start {
-            means::Term::Start
-        } else {
-            means::Term::End
-        }),
+        forall|x: means::Term| #[trigger]
+            says_term(edge.formal(), x) ==> x == (if start {
+                means::Term::Start
+            } else {
+                means::Term::End
+            }),
     ensures
         worth(
             w,

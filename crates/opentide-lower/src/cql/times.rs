@@ -250,6 +250,16 @@ fn month_pattern(java: &str) -> Option<(String, String, bool)> {
     (month && year).then_some((shape, format, doubled))
 }
 
+/// Whether a query may have a function whose zone is what the field `@timezone` holds where it
+/// names none (`timezoneField`): each `time:` function but `time:dayOfMonth()`. It looks at the
+/// text alone, so another `time:` counts as one too.
+fn reads_zone_field(query: &str) -> bool {
+    let query = query.to_ascii_lowercase();
+    query
+        .match_indices("time:")
+        .any(|(at, _)| !query[at..].starts_with("time:dayofmonth"))
+}
+
 /// The short English names of the months, as `MMM` writes them.
 const SHORT_MONTHS: &str = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)";
 
@@ -667,9 +677,12 @@ impl Lowerer<'_> {
     /// `parseTimestamp()`, which gives milliseconds since the epoch.
     fn parse_timestamp(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
         // It also writes `@timezone`, and `@error` where it fails, which this
-        // leaves out: a query that names one of them gets the box.
+        // leaves out: a query that names one of them, or has a function of a part of a
+        // time, whose zone is that field's, gets the box.
         if !call.only(&["field", "format", "timezone", "as", "caseSensitive"])
             || ["@timezone", "@error"].iter().any(|n| self.mentions(n))
+            || reads_zone_field(self.whole)
+            || self.saved.any(reads_zone_field)
             || !call.flag("caseSensitive", true)?
         {
             return None;
