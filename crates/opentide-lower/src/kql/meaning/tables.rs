@@ -460,9 +460,7 @@ pub(in crate::kql) open spec fn external_rows(q: Asked, s: Source, n: nat) -> Op
     match s.is {
         Primary::External(_, files) => if 0 < n <= files@.len() {
             match (external_rows(q, s, (n - 1) as nat), constant(outside(q), files@[n - 1])) {
-                (Some(done), Some(Value::Str(address))) => Some(
-                    done + (q.env.references)(address),
-                ),
+                (Some(done), Some(Value::Str(address))) => Some(done + (q.env.references)(address)),
                 _ => None,
             }
         } else {
@@ -619,8 +617,7 @@ pub(in crate::kql) open spec fn ranged_of(
         (Ok(a), Ok(b), Ok(c)) => f == Ok::<Seq<Record>, Stop>(
             Seq::new(
                 range_count(a, b, c),
-                |k: int|
-                    set_value(Map::empty(), Seq::empty(), name, point_as(ty, point(a, c, k))),
+                |k: int| set_value(Map::empty(), Seq::empty(), name, point_as(ty, point(a, c, k))),
             ),
         ),
     }
@@ -1338,12 +1335,7 @@ pub(in crate::kql) open spec fn sorted(q: Asked, before: Tabled, s: Stage) -> Ta
 // ------------------------------------------------------------------ distinct
 /// Whether two rows have the same values in some columns: "keys keep a null
 /// as a value of its own", and a `string` that a row lacks is `""`.
-pub(in crate::kql) open spec fn same_in(
-    t: Tabled,
-    a: Record,
-    b: Record,
-    names: Seq<Text>,
-) -> bool {
+pub(in crate::kql) open spec fn same_in(t: Tabled, a: Record, b: Record, names: Seq<Text>) -> bool {
     forall|i: int|
         0 <= i < names.len() ==> key(cell(t, a, #[trigger] names[i])) == key(cell(t, b, names[i]))
 }
@@ -1390,8 +1382,7 @@ pub(in crate::kql) open spec fn deduplicated(t: Tabled) -> Tabled {
             then(
                 t.may,
                 |rows: Seq<Record>|
-                    |f: Fate<Seq<Record>>|
-                        f matches Ok(out) && distinct_of(t, rows, names, out),
+                    |f: Fate<Seq<Record>>| f matches Ok(out) && distinct_of(t, rows, names, out),
             ),
         ),
     )

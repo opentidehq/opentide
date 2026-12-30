@@ -266,12 +266,7 @@ pub(in crate::kql) open spec fn smart_row(
 ) -> Record {
     let kept = only_columns(t.stored, row, names_of(shared));
     let packed = if has_other(t, shared) {
-        set_value(
-            Map::empty(),
-            kept,
-            "pack_"@,
-            Value::Map(packed(t, shared, row, t.columns.len())),
-        )
+        set_value(Map::empty(), kept, "pack_"@, Value::Map(packed(t, shared, row, t.columns.len())))
     } else {
         kept
     };
@@ -328,8 +323,11 @@ pub(in crate::kql) open spec fn loosely_of(
     may(g) && match (g, f) {
         (Err(stop), _) => f == Err::<Seq<Record>, Stop>(stop),
         (Ok(a), Ok(b)) => a.len() == b.len() && forall|i: int, k: int|
-            0 <= i < a.len() && 0 <= k < columns.len() ==> cell_of(stored, #[trigger] a[i], (
-            #[trigger] columns[k]).0) == cell_of(stored, b[i], columns[k].0),
+            0 <= i < a.len() && 0 <= k < columns.len() ==> cell_of(
+                stored,
+                #[trigger] a[i],
+                (#[trigger] columns[k]).0,
+            ) == cell_of(stored, b[i], columns[k].0),
         (Ok(_), Err(_)) => false,
     }
 }
@@ -494,11 +492,7 @@ pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
                         open: true,
                         stored: shown.stored,
                         may: in_any_order(
-                            loosely(
-                                shown.may,
-                                shown.stored,
-                                tag_first(common(legs), tag),
-                            ),
+                            loosely(shown.may, shown.stored, tag_first(common(legs), tag)),
                         ),
                         given: q.given,
                     }

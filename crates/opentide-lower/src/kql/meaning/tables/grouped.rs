@@ -84,11 +84,11 @@ pub(in crate::kql) open spec fn several_valued(name: Text) -> bool {
 pub(in crate::kql) open spec fn boxed_aggregate(name: Text) -> bool {
     name == "hll_merge"@ || name == "binary_all_and"@ || name == "binary_all_or"@ || name
         == "binary_all_xor"@ || name == "buildschema"@ || name == "make_bag"@ || name
-        == "make_bag_if"@ || name == "make_dictionary"@ || name == "make_list_with_nulls"@ || name == "hll"@ || name == "hll_if"@
-        || name == "percentilesw"@ || name == "percentilesw_array"@ || name == "tdigest"@ || name
-        == "tdigest_merge"@ || name == "covariance"@ || name == "covarianceif"@ || name
-        == "covariancep"@ || name == "covariancepif"@ || name == "percentilew"@ || name
-        == "percentiles_array"@
+        == "make_bag_if"@ || name == "make_dictionary"@ || name == "make_list_with_nulls"@ || name
+        == "hll"@ || name == "hll_if"@ || name == "percentilesw"@ || name == "percentilesw_array"@
+        || name == "tdigest"@ || name == "tdigest_merge"@ || name == "covariance"@ || name
+        == "covarianceif"@ || name == "covariancep"@ || name == "covariancepif"@ || name
+        == "percentilew"@ || name == "percentiles_array"@
 }
 
 // ------------------------------------------------------------------ what an aggregate reads
@@ -1098,7 +1098,14 @@ pub(in crate::kql) open spec fn aggregate_at(
                         Err(stop) => Err::<Seq<Value>, Stop>(stop),
                     }
             },
-            Gives::Several(_, Some(e)) => several_of(of_group(q, t, rows), t, keys_of(s), e, xs, vs),
+            Gives::Several(_, Some(e)) => several_of(
+                of_group(q, t, rows),
+                t,
+                keys_of(s),
+                e,
+                xs,
+                vs,
+            ),
             _ => false,
         },
         _ => false,

@@ -87,9 +87,11 @@ pub(in crate::kql) open spec fn before_first_name(name: Text) -> Option<Text> {
 }
 
 /// The name of an argument that is an expression.
-pub(in crate::kql) open spec fn argument_name(columns: Seq<(Text, Type)>, c: Call, i: int) -> Option<
-    Text,
->
+pub(in crate::kql) open spec fn argument_name(
+    columns: Seq<(Text, Type)>,
+    c: Call,
+    i: int,
+) -> Option<Text>
     decreases c, 0nat,
 {
     if 0 <= i < c.args@.len() {
@@ -325,10 +327,12 @@ pub(in crate::kql) open spec fn says_name(it: Item) -> Option<Text> {
 pub(in crate::kql) open spec fn refuses_items(columns: Seq<(Text, Type)>, s: Stage) -> bool {
     let items = items_of(s);
     let names = made_names(columns, s);
-    ||| exists|k: int| 0 <= k < items.len() && (#[trigger] items[k]).gives matches Gives::Named(_, None)
-    ||| exists|j: int, k: int|
-        0 <= j < k < items.len() && says_name(#[trigger] items[j]) is Some && says_name(items[j])
-            == says_name(#[trigger] items[k])
+    ||| exists|k: int|
+        0 <= k < items.len() && (#[trigger] items[k]).gives matches Gives::Named(_, None)
+        |  || exists|j: int, k: int|
+            0 <= j < k < items.len() && says_name(#[trigger] items[j]) is Some && says_name(
+                items[j],
+            ) == says_name(#[trigger] items[k])
     ||| s.is is Extend && exists|j: int, k: int|
         0 <= j < k < names.len() && #[trigger] names[j] == #[trigger] names[k]
 }

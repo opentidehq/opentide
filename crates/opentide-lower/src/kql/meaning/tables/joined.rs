@@ -510,8 +510,7 @@ pub(in crate::kql) open spec fn right_columns(
 ) -> Seq<(Text, Type)> {
     right.columns.filter(
         |c: (Text, Type)|
-            !(looks_up && exists|k: int|
-                0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
+            !(looks_up && exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
     ).map_values(|c: (Text, Type)| (right_name(left.columns, c.0), c.1))
 }
 
@@ -527,8 +526,7 @@ pub(in crate::kql) open spec fn paired(
 ) -> Record {
     let kept = right.columns.filter(
         |c: (Text, Type)|
-            !(looks_up && exists|k: int|
-                0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
+            !(looks_up && exists|k: int| 0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
     );
     let base = match l {
         Some(l) => l,
