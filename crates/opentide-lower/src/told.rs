@@ -1780,6 +1780,46 @@ pub proof fn lemma_keep_first_tells(w: World, p: means::Plan, at: Scope)
     }
 }
 
+/// A `keep` of no rows, with no `per` and no order, that fails past its number: it gives no row
+/// where its input has none, and stops the run where it has one.
+pub proof fn lemma_keep_none_tells(w: World, p: means::Plan, at: Scope)
+    requires
+        p matches means::Plan::Keep { n, per, order, past, .. } && n == means::Choice::Set(0nat)
+            && per.terms.len() == 0 && order == means::Choice::Set(Seq::<means::OrderKey>::empty())
+            && past == means::Choice::Set(PastKeep::Fail),
+    ensures
+        p matches means::Plan::Keep { input, .. } && match table(w, *input, at.part(0)) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => if rows.len() == 0 {
+                table(w, p, at) matches Ok(out) && out.len() == 0
+            } else {
+                table(w, p, at) == Err::<Table, Stop>(Stop::Run)
+            },
+        },
+{
+    keep_is(w, p, at);
+    if let means::Plan::Keep { input, n, per, order, ties, past } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let (by, keys) = (ordering(w, order), keyed(w, per));
+            reveal(keyed);
+            reveal(ordering);
+            reveal(opentide_semantics::meaning::by);
+            reveal(reads);
+            assert(keys.terms =~= Seq::empty());
+            assert(by =~= Seq::empty());
+            reveal(nodes::keep);
+            reveal_with_fuel(each_row, 2);
+            let here = at.part(9);
+            let len = rows.len();
+            lemma_one_group(keys, rows, here.part(0), len);
+            if len > 0 {
+                let all = Seq::new(len, |i: int| i);
+                lemma_ordered_by_nothing(w.env, rows, all, here.part(1));
+            }
+        }
+    }
+}
+
 /// The same of the node's table.
 proof fn lemma_first_rows(e: Env, rows: Table, n: nat, per: KeyedBy, at: Scope)
     requires
