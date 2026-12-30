@@ -59,6 +59,7 @@ fn same(of: &str, word: &str) -> bool {
 
 /// The name of the charset that a call writes, `UTF-8` when it writes none, where it is one of
 /// those the pages have.
+#[expect(clippy::question_mark, reason = "Verus has no `?`")]
 #[verus_spec(r =>
     ensures
         r matches Some(name) ==> written_or(args_of(*call), "charset"@, "UTF-8"@) == Some(name@) && charset_of(name@) is Some,
