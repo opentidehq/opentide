@@ -9,15 +9,33 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
 use super::convert::{self, custom, member, on_row, unset};
+#[cfg(verus_keep_ghost)]
+use super::frame::{
+    goes_on, is_bool_of, is_column, is_converted, is_part, known, lemma_as_term, lemma_as_test,
+    lemma_every, lemma_level, lemma_literal, lemma_named, lemma_negated, lemma_one_more,
+    lemma_placed, lemma_some, lemma_two_compared, tells_compared, walks, walks_each, walks_term,
+    walks_test,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::found;
 use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Sign, Stands, Tabular};
 use super::types::{Table, Type};
 use super::{Held, Kql, arithmetic, calls, compared};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::under;
 use crate::form::{
     Aggregate, Argument as BoxArgument, Boxed, Constant, Keys, Predicate, Term, Via, Why,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, plainly};
+use crate::session::Session;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_read, value_in};
 use crate::words::{OnEmpty, Quantor, Truth};
+use opentide_mir::Kind as Is;
 
 /// What an expression is.
 #[verus_verify]
@@ -27,6 +45,7 @@ pub(super) enum Expressed {
 }
 
 /// The rows an expression reads, and what it may use of them.
+#[verus_verify]
 pub(super) struct Row<'t> {
     pub(super) columns: &'t [(String, Type)],
     pub(super) open: bool,
@@ -43,6 +62,7 @@ pub(super) struct Row<'t> {
     pub(super) search: Option<bool>,
 }
 
+#[verus_verify]
 impl<'t> Row<'t> {
     pub(super) fn of(table: &'t Table) -> Self {
         Self {
@@ -66,20 +86,41 @@ impl<'t> Row<'t> {
         }
     }
 
+    /// The type of the column of a name, the first of several.
+    #[verus_spec(r =>
+        ensures
+            r == found(known(self.columns@), name@),
+    )]
     pub(super) fn find(&self, name: &str) -> Option<Type> {
         let mut i = 0;
+        proof! { assert(known(self.columns@).skip(0) =~= known(self.columns@)); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.columns@.len(),
+                found(known(self.columns@), name@) == found(known(self.columns@).skip(i as int), name@),
+            decreases self.columns@.len() - i,
+        ))]
         while i < self.columns.len() {
             if self.columns[i].0.as_str() == name {
                 return Some(self.columns[i].1);
             }
+            proof! { assert(known(self.columns@).skip(i as int).drop_first() =~= known(self.columns@).skip(i + 1)); }
             i += 1;
         }
         None
     }
 }
 
+#[verus_verify]
 impl Expressed {
     /// It, made of a part of the text.
+    #[verus_spec(r =>
+        ensures
+            r is Test == self is Test,
+            self matches Expressed::Value(t, ty) ==> (r matches Expressed::Value(u, uy) && uy == ty
+                && dressed(u.formal(), t.formal()) && (plainly(t.formal()) ==> plainly(u.formal()))),
+            self matches Expressed::Test(p) ==> (r matches Expressed::Test(o) && dressed(o.formal(), p.formal())),
+    )]
     pub(super) fn at(self, at: ByteSpan, via: &[Via]) -> Self {
         match self {
             Self::Value(term, ty) => Self::Value(term.at(at, via), ty),
@@ -88,6 +129,12 @@ impl Expressed {
     }
 
     /// It as a term.
+    #[verus_spec(r =>
+        ensures
+            is_part(self) ==> plainly(r.0.formal()),
+            self matches Expressed::Value(t, ty) ==> r == (t, ty),
+            self matches Expressed::Test(p) ==> is_bool_of(r.0, p) && r.1 == Type::Bool,
+    )]
     fn into_term(self) -> (Term, Type) {
         match self {
             Self::Value(term, ty) => (term, ty),
@@ -96,6 +143,8 @@ impl Expressed {
     }
 
     /// Whether a module has room for it.
+    // unproved(no-promise): a limit; the walk is proved for either answer
+    #[verus_verify(external_body)]
     fn fits(&self) -> bool {
         match self {
             Self::Value(term, _) => super::fits(term.draft()),
@@ -140,6 +189,10 @@ pub(super) fn unlabelled(name: &str) -> &str {
 
 /// The text that an expression of a `search` looks for by itself, and whether by
 /// exact case.
+#[verus_spec(r =>
+    ensures
+        search is None ==> r is None,
+)]
 fn alone_in_search(of: &Expr, search: Option<bool>) -> Option<(&str, bool)> {
     let exact = search?;
     let Says::Literal(literal) = &of.says else {
@@ -151,7 +204,72 @@ fn alone_in_search(of: &Expr, search: Option<bool>) -> Option<(&str, bool)> {
     }
 }
 
+/// A text looked for in the whole row.
+// unproved(pending #5243)
+#[verus_verify(external_body)]
+fn found_anywhere(s: &Session<'_>, text: &str, exact: bool, at: ByteSpan) -> Predicate {
+    searched::anywhere(s.profile, text, exact).at(at, s.via())
+}
+
+/// Whether a query may have a `decimal`.
+// unproved(no-promise): a guess from the query's text; the proof holds for either answer
+#[verus_verify(external_body)]
+fn has_decimals(source: &str) -> bool {
+    source.contains("decimal")
+}
+
+/// The test of a text that a written operator is, where it is one.
+// unproved(pending #5243)
+#[verus_verify(external_body)]
+fn tested_on_text(
+    s: &Session<'_>,
+    written: &str,
+    left: (Term, Type),
+    right: (Term, Type),
+) -> Option<Predicate> {
+    let op = searched::text_op(unnegated(written))?;
+    let values = vec![right];
+    Some(searched::on_text(
+        s.profile,
+        op,
+        written,
+        left,
+        values,
+        Quantor::Any,
+    ))
+}
+
+/// What a step that the proof does not cover made, once it is seen to be written as
+/// a term is: an object, and not the mark of a whole row. Every term is.
+#[verus_spec(r =>
+    ensures
+        is_part(r),
+)]
+fn as_part(made: Expressed) -> Expressed {
+    if let Expressed::Value(term, _) = &made {
+        let of = term.draft();
+        let is_object = matches!(of.kind, Is::Object(_));
+        let is_mark = match under(of, "row") {
+            Some(row) => matches!(row.kind, Is::Bool(_)),
+            None => false,
+        };
+        if !is_object || is_mark {
+            return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
+        }
+    }
+    made
+}
+
 /// The value that `not(…)` negates.
+#[verus_spec(r =>
+    ensures
+        r == (if call.args@.len() == 0 { None } else {
+            match call.args@[0] {
+                Argument::Of(one) => Some(&one),
+                _ => None,
+            }
+        }),
+)]
 fn negated_argument(call: &Call) -> Option<&Expr> {
     if call.args.is_empty() {
         return None;
@@ -189,35 +307,58 @@ fn membership_of(plain: &str) -> Membership {
     }
 }
 
+#[verus_verify]
 impl Kql<'_> {
     /// An expression as a term.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.0.formal()),
+            walks_term(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 2nat,
+    )]
     pub(super) fn term(&mut self, of: &Expr, row: &mut Row<'_>) -> (Term, Type) {
-        self.expr(of, row).into_term()
+        let made = self.expr(of, row);
+        proof_decl! { let ghost was = made; }
+        let r = made.into_term();
+        proof! { lemma_as_term(*old(self), *old(row), *self, *row, *of, was, r); }
+        r
     }
 
     /// An expression as a predicate.
+    #[verus_spec(r =>
+        ensures
+            walks_test(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 2nat,
+    )]
     pub(super) fn test(&mut self, of: &Expr, row: &mut Row<'_>) -> Predicate {
         let at = self.s.place(of.at);
         if let Some((text, exact)) = alone_in_search(of, row.search) {
-            return searched::anywhere(self.s.profile, text, exact).at(at, self.s.via());
+            return found_anywhere(&self.s, text, exact, at);
         }
-        let test = match self.expr(of, row) {
+        let made = self.expr(of, row);
+        proof_decl! { let ghost was = made; }
+        proof_decl! { let ghost mut whole = None::<Term>; }
+        let test = match made {
             Expressed::Test(test) => test,
             Expressed::Value(term, ty) => {
                 let term = self.converted(term, ty, Type::Bool);
+                proof! { whole = Some(term); }
                 Predicate::truth(term)
             }
         };
-        test.at(at, self.s.via())
-    }
-
-    /// An expression as a term of a type.
-    pub(super) fn typed(&mut self, of: &Expr, to: Type, row: &mut Row<'_>) -> Term {
-        let (term, ty) = self.term(of, row);
-        self.converted(term, ty, to)
+        proof_decl! { let ghost bare = test; }
+        let r = test.at(at, self.s.via());
+        proof! { lemma_as_test(*old(self), *old(row), *self, *row, *of, was, whole, bare, r); }
+        r
     }
 
     /// An expression, as far as a module has room for it.
+    #[verus_spec(r =>
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 1nat,
+    )]
     pub(super) fn expr(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
         if self.is_too_much() {
             return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
@@ -229,24 +370,229 @@ impl Kql<'_> {
                 .lost(of.at, "an expression this deep")
                 .at(at, self.s.via());
         }
-        self.level += 1;
+        let level = self.level;
+        self.level = level + 1;
+        proof_decl! { let ghost deeper = *self; }
         let read = self.read(of, row);
-        self.level -= 1;
+        proof_decl! { let ghost (done, read_as) = (*self, read); }
+        self.level = level;
         let read = if read.fits() {
             read
         } else {
             self.s.too_large(of.at);
             self.lost(of.at, "an expression this large")
         };
-        read.at(at, self.s.via())
+        proof_decl! { let ghost bare = read; }
+        let r = read.at(at, self.s.via());
+        proof! { lemma_level(*old(self), deeper, *old(row), done, *self, *row, *of, read_as, bare); }
+        proof! { lemma_placed(*old(self), *old(row), *self, *row, *of, bare, r); }
+        r
     }
 
+    /// The expression itself.
+    #[verus_spec(r =>
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
     fn read(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
         match &of.says {
-            Says::All(parts) => Expressed::Test(Predicate::all(self.tests(parts, row))),
-            Says::Any(parts) => Expressed::Test(Predicate::some_of(self.tests(parts, row))),
-            Says::Not(call) => self.negation(call, row),
-            Says::Compare(written, lhs, rhs) => self.comparison(of.at, written, lhs, rhs, row),
+            Says::All(parts) => {
+                let tests = self.tests(parts, row);
+                proof_decl! { let ghost made = tests@; }
+                let r = Predicate::all(tests);
+                proof! { lemma_every(k, row0, *self, *row, *of, made, r); }
+                Expressed::Test(r)
+            }
+            Says::Any(parts) => {
+                let tests = self.tests(parts, row);
+                proof_decl! { let ghost made = tests@; }
+                let r = Predicate::some_of(tests);
+                proof! { lemma_some(k, row0, *self, *row, *of, made, r); }
+                Expressed::Test(r)
+            }
+            Says::Not(call) => match negated_argument(call) {
+                Some(one) => {
+                    let test = self.test(one, row);
+                    proof_decl! { let ghost made = test; }
+                    let r = Predicate::not(test);
+                    proof! { lemma_negated(k, row0, *self, *row, *of, *one, made, r); }
+                    Expressed::Test(r)
+                }
+                None => Expressed::Test(Predicate::literal(Truth::Unknown)),
+            },
+            Says::Compare(written, lhs, rhs) => {
+                let left = self.term(lhs, row);
+                proof_decl! { let ghost (k1, row1) = (*self, *row); }
+                let right = self.term(rhs, row);
+                proof_decl! { let ghost (k3, row3, was_left, was_right) = (*self, *row, left, right); }
+                let made = self.comparison(of.at, written, left, right);
+                proof! {
+                    lemma_two_compared(k, row0, k1, row1, k3, row3, *self, *of, was_left, was_right, made);
+                }
+                made
+            }
+            Says::Name(name) => {
+                let r = self.name(name, row);
+                proof! { lemma_named(k, row0, *self, *of, r); }
+                r
+            }
+            Says::Literal(literal) if literal.value.is_some() => {
+                let Some((value, ty)) = &literal.value else {
+                    return self.lost(of.at, "a literal");
+                };
+                let term = Term::constant(value.again());
+                proof! {
+                    if value_in(*value) is Some {
+                        lemma_constant_read(*value, term.formal());
+                    }
+                    lemma_literal(k, row0, *of, term, *ty);
+                }
+                Expressed::Value(term, *ty)
+            }
+            _ => as_part(self.elsewhere(of, row)),
+        }
+    }
+
+    /// The tests of several expressions, in their order.
+    #[verus_spec(r =>
+        ensures
+            walks_each(*old(self), *old(row), *final(self), *final(row), of@, r@),
+        decreases of@, 0nat,
+    )]
+    fn tests(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<Predicate> {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let mut tests = Vec::with_capacity(of.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                walks_each(k, row0, *self, *row, of@.take(i as int), tests@),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            proof_decl! { let ghost (k1, row1, made) = (*self, *row, tests@); }
+            let one = self.test(&of[i], row);
+            tests.push(one);
+            proof! {
+                lemma_one_more(k, row0, k1, row1, *self, *row, of@, i as int, made, one);
+                assert(made.push(one) =~= tests@);
+            }
+            i += 1;
+        }
+        proof! { assert(of@.take(i as int) =~= of@); }
+        tests
+    }
+
+    /// `a == b`, `a has b`, of two sides that are read.
+    #[verus_spec(r =>
+        requires
+            plainly(left.0.formal()),
+            plainly(right.0.formal()),
+        ensures
+            is_part(r),
+            tells_compared(*old(self), *final(self), written@, left, right, r),
+    )]
+    fn comparison(
+        &mut self,
+        at: ByteSpan,
+        written: &str,
+        left: (Term, Type),
+        right: (Term, Type),
+    ) -> Expressed {
+        let profile = self.s.followed();
+        if let Some(how) = compared::relation(written, on_row(&left.0)) {
+            // A `decimal` is typed as a real, and Kusto writes `5` where a real is
+            // `5.0`: in a query with one, a text beside a real is a box.
+            let real_at_text = matches!((left.1, right.1), (Type::Str, Type::Real));
+            let right = if real_at_text && has_decimals(self.source) {
+                (calls::untold_text(right.0), Type::Str)
+            } else {
+                right
+            };
+            let test = compared::related(profile, how, left, right, written);
+            return Expressed::Test(test);
+        }
+        as_part(self.text_comparison(at, written, left, right))
+    }
+
+    /// `a has b`, `a =~ b`.
+    #[verus_spec(r =>
+        ensures
+            goes_on(*old(self), *final(self)),
+    )]
+    fn text_comparison(
+        &mut self,
+        at: ByteSpan,
+        written: &str,
+        left: (Term, Type),
+        right: (Term, Type),
+    ) -> Expressed {
+        match tested_on_text(&self.s, written, left, right) {
+            Some(test) => Expressed::Test(test),
+            None => self.lost(at, written),
+        }
+    }
+
+    /// An expression nobody lowers: a box over the whole row. Its type is not
+    /// known, so `parse_json` of it has to read a text.
+    #[verus_spec(r =>
+        ensures
+            is_part(r),
+            goes_on(*old(self), *final(self)),
+            final(self).s.large() == old(self).s.large(),
+    )]
+    pub(super) fn lost(&mut self, at: ByteSpan, name: &str) -> Expressed {
+        let mut of = self.whole_text(at);
+        of.push(BoxArgument::Row);
+        Expressed::Value(
+            Term::boxed(Boxed::new(name, Why::Unsupported, of)),
+            Type::Unknown,
+        )
+    }
+
+    /// What a name stands for: a column first, as Kusto reads it, then a `let`.
+    #[verus_spec(r =>
+        ensures
+            is_part(r),
+            found(known(row.columns@), of.text@) matches Some(ty) ==> *final(self) == *old(self)
+                && (r matches Expressed::Value(t, got) && got == ty && is_column(t, of.text@, row.side)),
+    )]
+    fn name(&mut self, of: &Name, row: &Row<'_>) -> Expressed {
+        let name = of.text.as_str();
+        if let Some(ty) = row.find(name) {
+            return Expressed::Value(Term::field(name, row.side), ty);
+        }
+        as_part(self.unlisted(of, row))
+    }
+
+    /// A value as another type, as the profile's row of the pair says.
+    #[verus_spec(r =>
+        requires
+            plainly(term.formal()),
+        ensures
+            *final(self) == *old(self),
+            is_converted(old(self).s.follows().says().rows, term, from, to, r),
+    )]
+    pub(super) fn converted(&mut self, term: Term, from: Type, to: Type) -> Term {
+        convert::converted(self.s.followed(), term, from, to)
+    }
+}
+
+impl Kql<'_> {
+    /// An expression as a term of a type.
+    pub(super) fn typed(&mut self, of: &Expr, to: Type, row: &mut Row<'_>) -> Term {
+        let (term, ty) = self.term(of, row);
+        self.converted(term, ty, to)
+    }
+
+    /// An expression that the proof does not cover yet.
+    // unproved(pending #5243)
+    #[verus_verify(external_body)]
+    fn elsewhere(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        match &of.says {
             Says::Among(written, lhs, set) => self.membership(of.at, written, lhs, set, row),
             Says::Between(written, lhs, from, to) => self.between(written, lhs, from, to, row),
             Says::Chain(first, rest) => self.chain(first, rest, row),
@@ -262,34 +608,50 @@ impl Kql<'_> {
             Says::Index(object, index) => self.element(object, index, row),
             Says::Call(call) => self.call(call, row),
             Says::Scalar(body) => self.toscalar(of.at, body, row),
-            Says::Name(name) => self.name(name, row),
-            Says::Literal(literal) => match &literal.value {
-                Some((value, ty)) => Expressed::Value(Term::constant(value.again()), *ty),
-                None => self.lost(of.at, "a literal"),
-            },
             Says::Dynamic(value) => Expressed::Value(Term::constant(value.again()), Type::Dyn),
             Says::Star => Expressed::Value(Term::row(), Type::Dyn),
             Says::Unread(name) => self.lost(of.at, name),
+            Says::Literal(_) => self.lost(of.at, "a literal"),
+            // `read` reads these.
+            Says::All(_) | Says::Any(_) | Says::Not(_) | Says::Compare(..) | Says::Name(_) => {
+                self.lost(of.at, "an expression")
+            }
         }
     }
 
-    fn tests(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<Predicate> {
-        let mut tests = Vec::with_capacity(of.len());
-        let mut i = 0;
-        while i < of.len() {
-            tests.push(self.test(&of[i], row));
-            i += 1;
+    /// What a name that no column has stands for.
+    // unproved(pending #5243)
+    #[verus_verify(external_body)]
+    fn unlisted(&mut self, of: &Name, row: &Row<'_>) -> Expressed {
+        let name = of.text.as_str();
+        match &of.stands {
+            Stands::Given(number) => match self.held(*number) {
+                Some(Held::Value(term, ty)) => {
+                    let (term, ty) = (term.again(), *ty);
+                    self.takes_all_of(term.draft());
+                    Expressed::Value(term, ty)
+                }
+                _ => self.table_value(of),
+            },
+            Stands::Let(one) => match &one.of {
+                Of::Value(value) => {
+                    self.uses(one.at);
+                    // `let T = SigninLogs;` is a table: the parser cannot know.
+                    self.let_value(name, value, of.at)
+                }
+                Of::Table(_) => self.table_value(of),
+                Of::Function(_) => self.function(name, of.at, &[], &of.stands, row),
+                Of::Unset(ty) => Expressed::Value(unset(&one.name), *ty),
+            },
+            Stands::Nothing => {
+                let ty = if row.open {
+                    custom(name)
+                } else {
+                    Type::Unknown
+                };
+                Expressed::Value(Term::field(name, row.side), ty)
+            }
         }
-        tests
-    }
-
-    /// `not(…)`.
-    fn negation(&mut self, call: &Call, row: &mut Row<'_>) -> Expressed {
-        let test = match negated_argument(call) {
-            Some(one) => Predicate::not(self.test(one, row)),
-            None => Predicate::literal(Truth::Unknown),
-        };
-        Expressed::Test(test)
     }
 
     /// `-a`.
@@ -347,39 +709,6 @@ impl Kql<'_> {
         }
         let (term, ty) = arithmetic::chained(self.s.profile, all, &signs);
         Expressed::Value(term, ty)
-    }
-
-    /// `a == b`, `a has b`.
-    // unproved(pending #5243)
-    fn comparison(
-        &mut self,
-        at: ByteSpan,
-        written: &str,
-        left: &Expr,
-        right: &Expr,
-        row: &mut Row<'_>,
-    ) -> Expressed {
-        let left = self.term(left, row);
-        let right = self.term(right, row);
-        let profile = self.s.profile;
-        if let Some(how) = compared::relation(written, on_row(&left.0)) {
-            // A `decimal` is typed as a real, and Kusto writes `5` where a real is
-            // `5.0`: in a query with one, a text beside a real is a box.
-            let real_at_text = matches!((left.1, right.1), (Type::Str, Type::Real));
-            let right = if real_at_text && self.source.contains("decimal") {
-                (calls::untold_text(right.0), Type::Str)
-            } else {
-                right
-            };
-            let test = compared::related(profile, how, left, right, written);
-            return Expressed::Test(test);
-        }
-        let Some(op) = searched::text_op(unnegated(written)) else {
-            return self.lost(at, written);
-        };
-        let values = vec![right];
-        let test = searched::on_text(profile, op, written, left, values, Quantor::Any);
-        Expressed::Test(test)
     }
 
     /// `a in (…)`, `a has_any (…)`.
@@ -502,53 +831,6 @@ impl Kql<'_> {
         }
     }
 
-    /// An expression nobody lowers: a box over the whole row. Its type is not
-    /// known, so `parse_json` of it has to read a text.
-    pub(super) fn lost(&mut self, at: ByteSpan, name: &str) -> Expressed {
-        let mut of = self.whole_text(at);
-        of.push(BoxArgument::Row);
-        Expressed::Value(
-            Term::boxed(Boxed::new(name, Why::Unsupported, of)),
-            Type::Unknown,
-        )
-    }
-
-    /// What a name stands for: a column first, as Kusto reads it, then a `let`.
-    fn name(&mut self, of: &Name, row: &Row<'_>) -> Expressed {
-        let name = of.text.as_str();
-        if let Some(ty) = row.find(name) {
-            return Expressed::Value(Term::field(name, row.side), ty);
-        }
-        match &of.stands {
-            Stands::Given(number) => match self.held(*number) {
-                Some(Held::Value(term, ty)) => {
-                    let (term, ty) = (term.again(), *ty);
-                    self.takes_all_of(term.draft());
-                    Expressed::Value(term, ty)
-                }
-                _ => self.table_value(of),
-            },
-            Stands::Let(one) => match &one.of {
-                Of::Value(value) => {
-                    self.uses(one.at);
-                    // `let T = SigninLogs;` is a table: the parser cannot know.
-                    self.let_value(name, value, of.at)
-                }
-                Of::Table(_) => self.table_value(of),
-                Of::Function(_) => self.function(name, of.at, &[], &of.stands, row),
-                Of::Unset(ty) => Expressed::Value(unset(&one.name), *ty),
-            },
-            Stands::Nothing => {
-                let ty = if row.open {
-                    custom(name)
-                } else {
-                    Type::Unknown
-                };
-                Expressed::Value(Term::field(name, row.side), ty)
-            }
-        }
-    }
-
     /// The value of a `let`, as an expansion, or a box where there are too many.
     fn let_value(&mut self, name: &str, value: &Expr, at: ByteSpan) -> Expressed {
         if !self.may_expand() {
@@ -612,11 +894,6 @@ impl Kql<'_> {
         let of = Boxed::new(name, Why::Unsupported, of);
         let of = Term::boxed(of).at(self.s.place(at), self.s.via());
         Expressed::Value(of, Type::Unknown)
-    }
-
-    /// A value as another type, as the profile's row of the pair says.
-    pub(super) fn converted(&mut self, term: Term, from: Type, to: Type) -> Term {
-        convert::converted(self.s.profile, term, from, to)
     }
 
     /// Every value of a table's first column, as one list.
