@@ -359,7 +359,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-duratio
 [[row]]
 of = "function"
 names = ["end"]
-term = '{"call": "cast", "args": [{"run": "end"}], "to": "int", "unit": "1ms"}'
+term = '{"call": "cast", "args": [{"run": "end"}], "to": "int", "unit": "1ms", "fraction": "floor"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-end.html"
 
@@ -824,7 +824,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-neighbo
 [[row]]
 of = "function"
 names = ["now"]
-term = '{"call": "cast", "args": [{"run": "now"}], "to": "int", "unit": "1ms"}'
+term = '{"call": "cast", "args": [{"run": "now"}], "to": "int", "unit": "1ms", "fraction": "floor"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-now.html"
 
@@ -1155,7 +1155,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-splitst
 [[row]]
 of = "function"
 names = ["start"]
-term = '{"call": "cast", "args": [{"run": "start"}], "to": "int", "unit": "1ms"}'
+term = '{"call": "cast", "args": [{"run": "start"}], "to": "int", "unit": "1ms", "fraction": "floor"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-start.html"
 
