@@ -3,7 +3,10 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+use super::spelled::written_of_path;
 use opentide_yaral::reading::{Kind, Part, Path, Query, Says, Sign, WindowKind as Windows};
+use vstd::prelude::*;
 
 use super::expr::conjuncts_of;
 use super::fields;
@@ -217,8 +220,11 @@ impl Lowering<'_, '_> {
 }
 
 /// The text of a field expression, as a column's name.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r@ == written_of_path(*path),
+)]
 pub(super) fn written_of(path: &Path) -> String {
-    let (root, raw) = fields::root_of(&path.steps);
-    fields::written(&fields::walk(root, raw).steps)
+    let (root, raw) = fields::root_of(path.steps.as_slice());
+    fields::written(fields::walk(root, raw).steps.as_slice())
 }
