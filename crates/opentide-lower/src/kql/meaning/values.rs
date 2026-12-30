@@ -115,6 +115,22 @@ pub(in crate::kql) open spec fn both_of(
             }
 }
 
+/// What `next` makes of the values of two, where both are there. Of two stops
+/// the module reports one as `both` does: a stop of the run wins over a
+/// dropped row, whichever argument it is of.
+pub(in crate::kql) open spec fn bind_both(
+    a: Comes,
+    b: Comes,
+    next: spec_fn(Value, Value) -> Comes,
+) -> Comes {
+    |r: Fate<Value>|
+        exists|x: Fate<Value>, y: Fate<Value>| #[trigger]
+            pair(a, b, x, y) && match both(x, y) {
+                Err(stop) => r == Err::<Value, Stop>(stop),
+                Ok((x, y)) => next(x, y)(r),
+            }
+}
+
 /// A test of one value.
 pub(in crate::kql) open spec fn test_of(a: Comes, make: spec_fn(Value) -> May) -> May {
     |t: Fate<Truth>|
@@ -939,7 +955,10 @@ pub(in crate::kql) open spec fn compared_to(
     }
 }
 
-/// [`compared_to`] but for the nearest `int` of a `real`.
+/// [`compared_to`] but for the nearest `int` of a `real`: for `==` and `!=` the
+/// right side's constant may be read while translating as the left's type.
+/// Beside a `bool` that reads a number as a `bool`, which Kusto does not
+/// ([`compared_sides`]).
 pub(in crate::kql) open spec fn typed_constant(
     q: Asked,
     op: Text,
@@ -956,6 +975,142 @@ pub(in crate::kql) open spec fn typed_constant(
             None => compared(q, op, a, ta, b, tb),
         },
         _ => compared(q, op, a, ta, b, tb),
+    }
+}
+
+/// A constant of one type read as another while translating, as
+/// [`read_constant`] reads it, and a `bool` as a whole number 1 or 0, as the
+/// rows `bool::long` and `bool::int` say ("true is 1, false 0").
+pub(in crate::kql) open spec fn read_side(from: Type, to: Type, c: Value) -> Option<Value> {
+    match c {
+        Value::Bool(b) if from == Type::Bool && whole_type(to) => Some(
+            Value::Int(
+                if b {
+                    1
+                } else {
+                    0
+                },
+            ),
+        ),
+        _ => read_constant(from, to, c),
+    }
+}
+
+/// [`typed_constant`] for `<` and its like: the right side's constant may be
+/// read while translating where [`brought`] converts that side, a loose one
+/// as the left's type and a `bool` beside a number as a `long`.
+pub(in crate::kql) open spec fn ordered_constant(
+    q: Asked,
+    op: Text,
+    a: Comes,
+    ta: Type,
+    b: Comes,
+    tb: Type,
+    c: Option<Value>,
+) -> May {
+    let to = if loose(tb) {
+        met(ta)
+    } else {
+        Type::Long
+    };
+    match c {
+        Some(v) if (!loose(ta) && loose(tb)) || (number_type(ta) && tb
+            == Type::Bool) => match read_side(tb, to, v) {
+            Some(w) => |t: Fate<Truth>|
+                compared(q, op, a, ta, b, tb)(t) || compared(q, op, a, ta, just(w), to)(t),
+            None => compared(q, op, a, ta, b, tb),
+        },
+        _ => compared(q, op, a, ta, b, tb),
+    }
+}
+
+/// The type [`brought`] converts the right side to, where it converts that
+/// side by a conversion; `equal` for `==` and `!=`. [`compared_sides`] reads
+/// the right constant as this type (`checks::lemma_right_reading`).
+pub(in crate::kql) open spec fn right_as(equal: bool, ta: Type, tb: Type) -> Option<Type> {
+    if loose(ta) {
+        None
+    } else if loose(tb) {
+        Some(met(ta))
+    } else if ta == tb {
+        None
+    } else if number_type(ta) && number_type(tb) {
+        if equal && whole_type(ta) && tb == Type::Real {
+            Some(met(ta))
+        } else {
+            None
+        }
+    } else if equal && ta == Type::Bool && tb == Type::Real {
+        Some(ta)
+    } else if ta == Type::Bool && number_type(tb) {
+        None
+    } else if number_type(ta) && tb == Type::Bool {
+        Some(Type::Long)
+    } else if equal && (ta == Type::Str || tb == Type::Str) {
+        Some(met(ta))
+    } else if equal && (ta == Type::Time || ta == Type::Span) && whole_type(tb) {
+        Some(ta)
+    } else {
+        None
+    }
+}
+
+/// The type [`brought`] converts the left side to, where it converts that
+/// side by a conversion; `equal` for `==` and `!=`.
+pub(in crate::kql) open spec fn left_as(equal: bool, ta: Type, tb: Type) -> Option<Type> {
+    if loose(ta) && !loose(tb) {
+        Some(met(tb))
+    } else if loose(ta) || loose(tb) || ta == tb || (number_type(ta) && number_type(tb)) || (equal
+        && ta == Type::Bool && tb == Type::Real) {
+        None
+    } else if ta == Type::Bool && number_type(tb) {
+        Some(Type::Long)
+    } else if number_type(ta) && tb == Type::Bool {
+        None
+    } else if equal && (ta == Type::Str || tb == Type::Str) {
+        None
+    } else if equal && (ta == Type::Time || ta == Type::Span) && whole_type(tb) {
+        None
+    } else if equal && whole_type(ta) && (tb == Type::Time || tb == Type::Span) {
+        Some(tb)
+    } else {
+        None
+    }
+}
+
+/// `a == b`, `a < b` and their like, where `ca` is the left side's constant
+/// and `cb` the right's. Each constant may be read while translating as the
+/// type [`brought`] converts its side to: the right one as [`compared_to`]
+/// reads it for `==` and as [`ordered_constant`] for `<` and its like, the left
+/// one where `brought` converts the left side ([`left_as`]), as
+/// `dynamic("5") == 5` and `true < 5` are. As measured, a `bool` beside a
+/// number is the number it is (`true == 2` and, of a column, `b == 2` are
+/// false), so there the number is not read as a `bool`, which
+/// [`compared_to`] does.
+pub(in crate::kql) open spec fn compared_sides(
+    q: Asked,
+    op: Text,
+    a: Comes,
+    ta: Type,
+    ca: Option<Value>,
+    b: Comes,
+    tb: Type,
+    cb: Option<Value>,
+) -> May {
+    let right = if !equality(op) {
+        ordered_constant(q, op, a, ta, b, tb, cb)
+    } else if ta == Type::Bool && whole_type(tb) {
+        // As measured, the number is not read as a `bool`.
+        compared(q, op, a, ta, b, tb)
+    } else {
+        compared_to(q, op, a, ta, b, tb, cb)
+    };
+    match (ca, left_as(equality(op), ta, tb)) {
+        (Some(v), Some(to)) => match read_side(ta, to, v) {
+            Some(w) => |t: Fate<Truth>| right(t) || compared(q, op, just(w), to, b, tb)(t),
+            None => right,
+        },
+        _ => right,
     }
 }
 

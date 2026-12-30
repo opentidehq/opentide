@@ -102,7 +102,7 @@ pub(super) proof fn lemma_plain_first(s: Text, t: Text, case: Case, rest: Seq<Pi
 }
 
 /// Any run before some pieces: they match from some place on.
-pub(super) proof fn lemma_run_first(s: Text, rest: Seq<Piece>)
+pub(crate) proof fn lemma_run_first(s: Text, rest: Seq<Piece>)
     ensures
         glob(s, seq![Piece::Run] + rest) == exists|at: int|
             0 <= at <= s.len() && glob(#[trigger] s.skip(at), rest),

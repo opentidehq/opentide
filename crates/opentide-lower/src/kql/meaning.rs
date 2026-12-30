@@ -769,11 +769,12 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
             // accepts `d == d`, so the refusal is the engine's.
             anything_said()
         } else {
-            let typed = values::compared_to(
+            let typed = values::compared_sides(
                 q,
                 op@,
                 value(q, *left),
                 type_of(q, *left),
+                constant(q, *left),
                 value(q, *right),
                 type_of(q, *right),
                 constant(q, *right),
