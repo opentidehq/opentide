@@ -1,12 +1,13 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-465 queries: 166 with neither, 292 with a box, 45 with an open value
+465 queries: 166 with neither, 299 with a box, 45 with an open value
    199  box _version (closed)
     38  box TO_STRING (unsupported)
     30  box DISSECT (unsupported)
     28  open kuery:mapping
     26  open esql:mapping
+    24  box match_phrase (unsupported)
     20  box REPLACE (unsupported)
     15  box TO_DOUBLE (unsupported)
     11  box MAX (unsupported)
@@ -29,6 +30,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      3  box IP_LOCATION (closed)
      3  box TO_DATETIME (unsupported)
      3  box TO_IP (unsupported)
+     3  box match (unsupported)
      2  box DATE_FORMAT (unsupported)
      2  box ENRICH (unresolved)
      2  box MIN (unsupported)

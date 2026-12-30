@@ -1502,11 +1502,16 @@ fn editor_sample(
     let keystroke = keystroke_for(kind);
     let latency = lsp::editor_latency(program, args, run_dir, &ws.rule, keystroke)?;
     let note = format!(
-        "{}: the longest a textDocument/completion waited, of {} each sent 2 ms \
+        "{}: the longest a textDocument/completion waited, of {} each sent {} \
          after {}a workspace/diagnostic pull of the workspace's {} rules (the \
          first pull took {:.3} s, the median of the others {:.3} s)",
         display(program, args),
         lsp::EDITOR_CYCLES,
+        if keystroke == lsp::Keystroke::None {
+            "2 ms"
+        } else {
+            "2 to 20 ms"
+        },
         keystroke_phrase(keystroke),
         ws.rules,
         latency.first_pull.as_secs_f64(),
