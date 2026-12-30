@@ -14750,5 +14750,809 @@
   },
   "rows": [],
   "quiet": true
+ },
+ {
+  "name": "a count alone says that the event is there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $a.principal.hostname = $h\n    $b.metadata.event_type = \"B\"\n    $b.principal.hostname = $h\n  match:\n    $h by 1h\n  condition:\n    #a and #b\n}",
+  "covers": [
+   "operator::event count"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "y",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a denied count says that the event is not there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $a.principal.hostname = $h\n    $b.metadata.event_type = \"B\"\n    $b.principal.hostname = $h\n  match:\n    $h by 1h\n  condition:\n    #a and not #b\n}",
+  "covers": [
+   "operator::event count",
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a count alone as one side of an or",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $a.principal.hostname = $h\n    $b.metadata.event_type = \"B\"\n    $b.principal.hostname = $h\n  match:\n    $h by 1h\n  condition:\n    (#a and not $b) or (#b and not #a)\n}",
+  "covers": [
+   "operator::event count"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "h": "z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "the count of a placeholder alone",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = $h\n    $ip = $e.principal.ip\n  match:\n    $h by 1h\n  condition:\n    #ip\n}",
+  "covers": [
+   "operator::event count",
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x",
+     "principal.ip": [
+      "1.1.1.1"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "the length of a field below a repeated one is of the whole list",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.hostname) = 2\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      },
+      {
+       "ip": [
+        "1"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an element without the field has its zero value in the list",
+  "query": "rule r {\n  events:\n    arrays.contains($e.about.hostname, \"\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      },
+      {
+       "ip": [
+        "1"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a field below two repeated ones is one list",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.labels.key) = 3\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "a"
+        },
+        {
+         "value": "v"
+        }
+       ]
+      },
+      {
+       "labels": [
+        {
+         "key": "b"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "a"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a list below a repeated field is not one copy's",
+  "query": "rule r {\n  events:\n    not arrays.contains($e.security_result.about.ip, \"2\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "security_result": [
+      {
+       "about": {
+        "ip": [
+         "1"
+        ]
+       }
+      },
+      {
+       "about": {
+        "ip": [
+         "2"
+        ]
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "security_result": [
+      {
+       "about": {
+        "ip": [
+         "1"
+        ]
+       }
+      },
+      {}
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the values of the labels are one list",
+  "query": "rule r {\n  events:\n    not arrays.contains($e.principal.labels.value, \"2\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.labels": [
+      {
+       "key": "a",
+       "value": "1"
+      },
+      {
+       "key": "b",
+       "value": "2"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.labels": [
+      {
+       "key": "a",
+       "value": "1"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "pow past the whole numbers is a float",
+  "query": "rule r {\n  events:\n    math.pow(10, $e.network.sent_bytes) > 1000\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 19
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 2
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an entity's absent text is empty without `graph.`",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = $h\n    $g.graph.metadata.entity_type = \"ASSET\"\n    $g.graph.entity.asset.hostname = $h\n    $g.entity.hostname = \"\"\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::event exists"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "b"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "a"
+     },
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "b",
+      "entity.hostname": "x"
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an entity's repeated field is one of its values without `graph.`",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = $h\n    $g.graph.metadata.entity_type = \"ASSET\"\n    $g.graph.entity.asset.hostname = $h\n    $g.entity.ip = \"192.0.2.2\"\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::event exists"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "b"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "a",
+      "entity.ip": [
+       "192.0.2.1",
+       "192.0.2.2"
+      ]
+     },
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.asset.hostname": "b",
+      "entity.ip": [
+       "192.0.2.1"
+      ]
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a detection's own metadata is not the module's id",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = \"RULE_A\"\n    $d.detection.metadata.id = \"k\"\n  condition:\n    $d\n}",
+  "covers": [
+   "operator::="
+  ],
+  "says": "hand",
+  "source": "By hand: only the `metadata.id` of an event is the event's identity, so under `detection.` the path is a field of the detection.",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "metadata.id": "k",
+     "detection": [
+      {
+       "rule_name": "RULE_A"
+      }
+     ]
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "metadata.id": "z",
+     "detection": [
+      {
+       "rule_name": "RULE_A"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:uncatalogued_type": {
+     "value": ""
+    }
+   }
+  }
+ },
+ {
+  "name": "an index below a repeated field is of each element",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.ip[0]) = 2\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1",
+        "2"
+       ]
+      },
+      {
+       "ip": [
+        "3"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1",
+        "2"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "x"
+      },
+      {
+       "ip": [
+        "1"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1"
+       ]
+      },
+      {
+       "ip": [
+        "2"
+       ]
+      },
+      {
+       "ip": [
+        "3"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a key below a repeated field is of each element",
+  "query": "rule r {\n  events:\n    arrays.length($e.about.labels[\"k\"]) = 2\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "hand",
+  "source": "By hand: the whole list of a field below a repeated one has a value for each element of the event's own list, here the value of the key `k` or the zero value of a text (repeated-fields).",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "v"
+        }
+       ]
+      },
+      {
+       "labels": [
+        {
+         "key": "j",
+         "value": "w"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "v"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "v"
+        }
+       ]
+      },
+      {
+       "labels": [
+        {
+         "key": "k",
+         "value": "w"
+        }
+       ]
+      },
+      {}
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow takes the base first and the exponent second",
+  "query": "rule r {\n  events:\n    math.pow($e.network.sent_bytes, 3) = 8\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 2
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 3
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow of a base whose square is past the whole numbers is a float",
+  "query": "rule r {\n  events:\n    math.pow($e.network.sent_bytes, 2) > 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 3037000500
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 1
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "pow of a negative base by a fraction is 0",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.pow(0-8, 0.5) = 0\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.pow"
+  ],
+  "says": "hand",
+  "source": "By hand: no page says what a power that is not a number is; the row gives 0, as for a function with no value.",
+  "events": [
+   {
+    "fields": {
+     "metadata.id": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an arrays function over an absent field that is not repeated has its zero value in a list of one",
+  "query": "rule r {\n  events:\n    arrays.length($e.principal.port) = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.length"
+  ],
+  "says": "hand",
+  "source": "By hand: the whole list of a field that is no repeated one is its value, and an absent field has its type's zero value (repeated-fields, profile \"missing\"), so a list of one: 0 for a number.",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 5
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an arrays function over an absent text has the empty text in its list",
+  "query": "rule r {\n  events:\n    arrays.contains($e.principal.hostname, \"\")\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "hand",
+  "source": "By hand: the whole list of a field that is no repeated one is its value, and an absent text is \"\" (profile \"missing\"), so a list of one with \"\".",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  }
 ]

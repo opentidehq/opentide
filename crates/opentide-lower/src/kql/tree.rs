@@ -318,6 +318,7 @@ pub(super) enum Sign {
     Modulo,
 }
 
+#[verus_verify]
 impl Sign {
     /// As the query writes it.
     pub(super) const fn text(self) -> &'static str {
