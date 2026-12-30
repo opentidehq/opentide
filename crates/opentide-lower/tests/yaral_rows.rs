@@ -298,7 +298,8 @@ fn a_parenthesis_in_a_class_is_no_group() {
     }
 }
 
-/// A format of a time is one that `strftime` reads as GoogleSQL does, or the call is a box.
+/// A format of a time is one that `strftime` reads as GoogleSQL does, or the call, and only the
+/// call, is a box.
 #[test]
 fn a_format_with_an_element_that_strftime_does_not_have_is_a_box() {
     let made = |format: &str| {
@@ -311,6 +312,8 @@ fn a_format_with_an_element_that_strftime_does_not_have_is_a_box() {
     let unknown = made("%Y-%q");
     assert!(!unknown.contains("\"format_time\""), "{unknown}");
     assert!(unknown.contains("\"box\":\"yaral\""), "{unknown}");
+    // The box is that of the call: the rest of the rule is read.
+    assert!(!unknown.contains("\"node\":\"box\""), "{unknown}");
 }
 
 /// An aggregate reads the rows of a group, where no element of a list stands, so an `any` under it
