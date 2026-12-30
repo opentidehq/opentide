@@ -97,6 +97,12 @@ Expressions go through one proved lowering (`s1ql/filter.rs` and its neighbours,
 `INSTA_UPDATE=always cargo test -p opentide-lower --test languages <language>` records the snapshots;
 read the modules in them.
 
+`<language>__rules.snap` counts the same for Elastic's public rules. Only the nightly compares it, so
+a pull request that changes what Kibana KQL, Lucene, EQL or ES|QL lower to stays green and the night
+fails. Record it in that pull request, with a checkout of `elastic/detection-rules` at the commit
+`.github/workflows/nightly.yml` pins:
+`OPENTIDE_DETECTION_RULES=<checkout> INSTA_UPDATE=always cargo test -p opentide-lower --test languages -- --ignored`.
+
 ## Rules
 
 - Total: no query makes a lowering panic, and every query that parses has a module.
