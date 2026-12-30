@@ -235,15 +235,15 @@ any where b != true
 
 ## a == "10.0.0.1"
 any where a == "10.0.0.1"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.1"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.1"}]}]}}}],"at":[10,25]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.1"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.1"},{"const":"::ffff:a00:1"}]}]}}}],"at":[10,25]}}},"profile":"eql/1"}
 
 ## a != "10.0.0.1"
 any where a != "10.0.0.1"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"not":{"settle":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.1"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.1"}]}]}}}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"not":{"settle":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.1"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.1"},{"const":"::ffff:a00:1"}]}]}}}]}}}}},"profile":"eql/1"}
 
 ## a == "10.0.0.0/8"
 any where a == "10.0.0.0/8"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.0/8"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.0/8"}]}]}}}],"at":[10,27]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.0/8"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}]}}}],"at":[10,27]}}},"profile":"eql/1"}
 
 ## ts == "2024-03-06T10:17:36.123Z"
 any where ts == "2024-03-06T10:17:36.123Z"
@@ -707,15 +707,15 @@ any where n + 1 != 8
 
 ## cidrMatch(a, "10.0.0.0/8")
 any where cidrMatch(a, "10.0.0.0/8")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}},"profile":"eql/1"}
 
 ## not cidrMatch(a, "10.0.0.0/8")
 any where not cidrMatch(a, "10.0.0.0/8")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,40],"not":{"settle":{"at":[14,40],"missing":false,"op":"cidr","test":{"at":[24,25],"field":"a"},"values":[{"const":"10.0.0.0/8"}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,40],"not":{"settle":{"at":[14,40],"missing":false,"op":"cidr","test":{"at":[24,25],"field":"a"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "192.168.0.0/16", "::1/128")
 any where cidrMatch(a, "192.168.0.0/16", "::1/128")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,51],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"192.168.0.0/16"},{"const":"::1/128"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,51],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"192.168.0.0/16"},{"const":"::ffff:c0a8:0/112"},{"const":"::1/128"}]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "::/0")
 any where cidrMatch(a, "::/0")
@@ -723,19 +723,19 @@ any where cidrMatch(a, "::/0")
 
 ## cidrMatch(a, "0.0.0.0/0")
 any where cidrMatch(a, "0.0.0.0/0")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,35],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"0.0.0.0/0"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,35],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"0.0.0.0/0"},{"const":"::ffff:0:0/96"},{"const":"0.0.0.0/0"}]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "10.0.0.1")
 any where cidrMatch(a, "10.0.0.1")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,34],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.1"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,34],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.1"},{"const":"::ffff:a00:1"}]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "10.0.0.1/8")
 any where cidrMatch(a, "10.0.0.1/8")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.1/8"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.1/8"},{"const":"::ffff:a00:1/104"}]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "10.0.0.0/8") == false
 any where cidrMatch(a, "10.0.0.0/8") == false
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,45],"not":{"settle":{"settle":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"}]}}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,45],"not":{"settle":{"settle":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}}}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "10.0.0.0/8") == null
 any where cidrMatch(a, "10.0.0.0/8") == null
@@ -743,11 +743,11 @@ any where cidrMatch(a, "10.0.0.0/8") == null
 
 ## cidrMatch(?nope, "10.0.0.0/8")
 any where cidrMatch(?nope, "10.0.0.0/8")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,40],"missing":false,"op":"cidr","test":{"at":[20,25],"field":"nope"},"values":[{"const":"10.0.0.0/8"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,40],"missing":false,"op":"cidr","test":{"at":[20,25],"field":"nope"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}},"profile":"eql/1"}
 
 ## not cidrMatch(?nope, "10.0.0.0/8")
 any where not cidrMatch(?nope, "10.0.0.0/8")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,44],"not":{"settle":{"at":[14,44],"missing":false,"op":"cidr","test":{"at":[24,29],"field":"nope"},"values":[{"const":"10.0.0.0/8"}]}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,44],"not":{"settle":{"at":[14,44],"missing":false,"op":"cidr","test":{"at":[24,29],"field":"nope"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}},{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
 
 ## "Foo Bar" == concat(s, "")
 any where "Foo Bar" == concat(s, "")
@@ -1191,11 +1191,11 @@ any where ts < "2024-04-01T00:00:00+01:00"
 
 ## a == "10.0.0.0/8" or n == 3
 any where a == "10.0.0.0/8" or n == 3
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.0/8"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.0/8"}]}]}}}],"at":[10,27]},{"at":[31,37],"missing":false,"op":"eq","test":{"at":[31,32],"field":"n"},"values":[{"const":"3"},{"const":3}]}],"at":[10,37]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.0/8"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}]}}}],"at":[10,27]},{"at":[31,37],"missing":false,"op":"eq","test":{"at":[31,32],"field":"n"},"values":[{"const":"3"},{"const":3}]}],"at":[10,37]}}},"profile":"eql/1"}
 
 ## a != "10.0.0.0/8"
 any where a != "10.0.0.0/8"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,27],"not":{"settle":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.0/8"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.0/8"}]}]}}}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,27],"not":{"settle":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"10.0.0.0/8"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}]}}}]}}}}},"profile":"eql/1"}
 
 ## n == "7.0"
 any where n == "7.0"
@@ -1575,15 +1575,15 @@ any where b and b == false
 
 ## cidrMatch(a, "10.0.0.0/8") and cidrMatch(a, "192.168.0.0/16")
 any where cidrMatch(a, "10.0.0.0/8") and cidrMatch(a, "192.168.0.0/16")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,71],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"}]},{"at":[41,71],"missing":false,"op":"cidr","test":{"at":[51,52],"field":"a"},"values":[{"const":"192.168.0.0/16"}]}],"at":[10,71]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,71],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]},{"at":[41,71],"missing":false,"op":"cidr","test":{"at":[51,52],"field":"a"},"values":[{"const":"192.168.0.0/16"},{"const":"::ffff:c0a8:0/112"}]}],"at":[10,71]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "10.0.0.0/8") == true
 any where cidrMatch(a, "10.0.0.0/8") == true
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,44],"settle":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"}]}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,44],"settle":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "10.0.0.0/8") != false
 any where cidrMatch(a, "10.0.0.0/8") != false
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,45],"not":{"settle":{"not":{"settle":{"settle":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"}]}}}}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,45],"not":{"settle":{"not":{"settle":{"settle":{"at":[10,36],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}}}}}}},"profile":"eql/1"}
 
 ## ts > "2024-02-01" and ts < "2024-03-01"
 any where ts > "2024-02-01" and ts < "2024-03-01"
@@ -1723,19 +1723,19 @@ any where not stringContains~(?nope, "a") and n == 5
 
 ## not (cidrMatch(?nope, "10.0.0.0/8") or n == 5)
 any where not (cidrMatch(?nope, "10.0.0.0/8") or n == 5)
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,56],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,56],"not":{"settle":{"any":[{"at":[15,45],"missing":false,"op":"cidr","test":{"at":[25,30],"field":"nope"},"values":[{"const":"10.0.0.0/8"}]},{"at":[49,55],"missing":false,"op":"eq","test":{"at":[49,50],"field":"n"},"values":[{"const":"5"},{"const":5}]}],"at":[15,55]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,56],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,56],"not":{"settle":{"any":[{"at":[15,45],"missing":false,"op":"cidr","test":{"at":[25,30],"field":"nope"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]},{"at":[49,55],"missing":false,"op":"eq","test":{"at":[49,50],"field":"n"},"values":[{"const":"5"},{"const":5}]}],"at":[15,55]}}}}},"profile":"eql/1"}
 
 ## not (cidrMatch(?nope, "10.0.0.0/8") and n == 5)
 any where not (cidrMatch(?nope, "10.0.0.0/8") and n == 5)
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,57],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,57],"not":{"settle":{"all":[{"at":[15,45],"missing":false,"op":"cidr","test":{"at":[25,30],"field":"nope"},"values":[{"const":"10.0.0.0/8"}]},{"at":[50,56],"missing":false,"op":"eq","test":{"at":[50,51],"field":"n"},"values":[{"const":"5"},{"const":5}]}],"at":[15,56]}}},{"all":[{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,57],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[10,57],"not":{"settle":{"all":[{"at":[15,45],"missing":false,"op":"cidr","test":{"at":[25,30],"field":"nope"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]},{"at":[50,56],"missing":false,"op":"eq","test":{"at":[50,51],"field":"n"},"values":[{"const":"5"},{"const":5}]}],"at":[15,56]}}},{"all":[{"any":[{"present":{"field":"nope"}},{"id":"eql:unmapped:nope","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}]}}},"profile":"eql/1"}
 
 ## cidrMatch(?nope, "10.0.0.0/8") or n == 5
 any where cidrMatch(?nope, "10.0.0.0/8") or n == 5
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,50],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[10,40],"missing":false,"op":"cidr","test":{"at":[20,25],"field":"nope"},"values":[{"const":"10.0.0.0/8"}]},{"at":[44,50],"missing":false,"op":"eq","test":{"at":[44,45],"field":"n"},"values":[{"const":"5"},{"const":5}]}],"at":[10,50]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,50],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[10,40],"missing":false,"op":"cidr","test":{"at":[20,25],"field":"nope"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]},{"at":[44,50],"missing":false,"op":"eq","test":{"at":[44,45],"field":"n"},"values":[{"const":"5"},{"const":5}]}],"at":[10,50]}}},"profile":"eql/1"}
 
 ## not (cidrMatch(?nope, "10.0.0.0/8") or cidrMatch(a, "10.0.0.0/8"))
 any where not (cidrMatch(?nope, "10.0.0.0/8") or cidrMatch(a, "10.0.0.0/8"))
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,76],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,76],"not":{"settle":{"any":[{"at":[15,45],"missing":false,"op":"cidr","test":{"at":[25,30],"field":"nope"},"values":[{"const":"10.0.0.0/8"}]},{"at":[49,75],"missing":false,"op":"cidr","test":{"at":[59,60],"field":"a"},"values":[{"const":"10.0.0.0/8"}]}],"at":[15,75]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,76],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,76],"not":{"settle":{"any":[{"at":[15,45],"missing":false,"op":"cidr","test":{"at":[25,30],"field":"nope"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]},{"at":[49,75],"missing":false,"op":"cidr","test":{"at":[59,60],"field":"a"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}],"at":[15,75]}}}}},"profile":"eql/1"}
 
 ## ?nope == null and n == 5
 any where ?nope == null and n == 5
@@ -3327,15 +3327,15 @@ any where "abc" : "ABC"
 
 ## a == "::ffff:10.0.0.1"
 any where a == "::ffff:10.0.0.1"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"::ffff:10.0.0.1"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.1"}]}]}}}],"at":[10,32]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"a"},"values":[{"const":"::ffff:10.0.0.1"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"a"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"missing":false,"op":"cidr","test":{"element":"t"},"values":[{"const":"10.0.0.1"},{"const":"::ffff:a00:1"}]}]}}}],"at":[10,32]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "::ffff:10.0.0.1")
 any where cidrMatch(a, "::ffff:10.0.0.1")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,41],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.1"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,41],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"10.0.0.1"},{"const":"::ffff:a00:1"}]}}},"profile":"eql/1"}
 
 ## cidrMatch(a, "::ffff:192.168.1.1", "::1")
 any where cidrMatch(a, "::ffff:192.168.1.1", "::1")
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,51],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"192.168.1.1"},{"const":"::1"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,51],"missing":false,"op":"cidr","test":{"at":[20,21],"field":"a"},"values":[{"const":"192.168.1.1"},{"const":"::ffff:c0a8:101"},{"const":"::1"}]}}},"profile":"eql/1"}
 
 ## ts == "2024-03-06T10:17:36.12Z"
 any where ts == "2024-03-06T10:17:36.12Z"
@@ -3960,3 +3960,19 @@ any where ?process.pid + process.parent.pid == 5
 ## an optional field summed with another that an index has, not equal
 any where ?process.pid + process.parent.pid != 5
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"all":[{"present":{"field":"process.pid"}},{"not":{"settle":{"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"as":"v2","some":{"field":"process.parent.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,22],"element":"v1"},{"at":[25,43],"element":"v2"}],"at":[10,43],"call":"add"},"values":[{"const":5}]}}}}}}]},{"id":"eql:unmapped:process.pid","open":[{"not":{"settle":{"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"as":"v2","some":{"field":"process.parent.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,22],"element":"v1"},{"at":[25,43],"element":"v2"}],"at":[10,43],"call":"add"},"values":[{"const":5}]}}}}}},{"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"?process.pid + process.parent.pid != 5"}],"at":[10,48],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}],"at":[10,48]}}},"profile":"eql/1"}
+
+## source.ip == "10.9.9.9" of ECS (opentide#5712)
+any where source.ip == "10.9.9.9"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,33],"missing":false,"op":"cidr","test":{"at":[10,19],"field":"source.ip"},"values":[{"const":"10.9.9.9"},{"const":"::ffff:a09:909"}]}}},"profile":"eql/1"}
+
+## source.ip == "::ffff:10.9.9.9" of ECS (opentide#5712)
+any where source.ip == "::ffff:10.9.9.9"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"missing":false,"op":"cidr","test":{"at":[10,19],"field":"source.ip"},"values":[{"const":"10.9.9.9"},{"const":"::ffff:a09:909"}]}}},"profile":"eql/1"}
+
+## source.ip == "10.0.0.0/8" of ECS (opentide#5712)
+any where source.ip == "10.0.0.0/8"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"missing":false,"op":"cidr","test":{"at":[10,19],"field":"source.ip"},"values":[{"const":"10.0.0.0/8"},{"const":"::ffff:a00:0/104"}]}}},"profile":"eql/1"}
+
+## source.ip != "10.9.9.9" of ECS (opentide#5712)
+any where source.ip != "10.9.9.9"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,33],"not":{"settle":{"missing":false,"op":"cidr","test":{"at":[10,19],"field":"source.ip"},"values":[{"const":"10.9.9.9"},{"const":"::ffff:a09:909"}]}}}}},"profile":"eql/1"}

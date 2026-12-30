@@ -65,7 +65,7 @@ source = "https://schema.graylog.org and Graylog 7.0 with OpenSearch 2.19.1"
 
 [[answer]]
 to = "words"
-says = "As the standard analyzer cuts them: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. A text finds any of its words, a phrase all of them in a row. A text without a word is no clause: `message:\"-\" AND n:1` is `n:1`. A pattern is of one word, and finds none where it has a character that no word has. A word past 255 characters, a symbol, and a script without spaces are not followed."
+says = "As the standard analyzer cuts them: letters, digits and `_`, joined by `.`, `'` and `:` between letters and by `.`, `'`, `,` and `;` between digits; `_` alone is none. A text finds any of its words, a phrase all of them in a row. A text without a word is no clause: `message:\"-\" AND n:1` is `n:1`. A pattern is of one word, and finds none where it has a character that no word has. A value with a word past 255 characters, or with a character that a text of the query may not have (a letter that the index lowers otherwise than it folds, one of Unicode 13 or later, a symbol such as `©` or an emoji), is a box, as is a text of the query with a word past 255 characters, and a value beyond ASCII where a pattern asks for any word or is a regular expression of a word."
 status = "measured"
 source = "Graylog 7.0 with OpenSearch 2.19.1: `message:brown-f*` does not find `Brown-fox`"
 

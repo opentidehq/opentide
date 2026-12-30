@@ -7,9 +7,9 @@ language = "kql"
 
 [[answer]]
 to = "letter case"
-says = "`==`, `!=`, `in` and the `_cs` operators compare as written, and so do keys. `=~`, `in~`, `has`, `contains`, `startswith`, `endswith` and their like fold A to Z when the text looked for is ASCII, else each letter to its small one; where the two differ, the case is open."
+says = "`==`, `!=`, `in` and the `_cs` operators compare as written, and so do keys. `=~`, `in~`, `has`, `contains`, `startswith`, `endswith` and their like fold A to Z when the text looked for is ASCII, else make each letter of both texts small, by its lowercase mapping and not by Unicode's folding. Where the text looked for is not one the query writes, the case is open: Kusto folds A to Z for some operators and makes letters small for others."
 status = "measured"
-source = "Asked: `contains \"kelvin\"` is false of a Kelvin sign; https://learn.microsoft.com/kusto/query/datatypes-string-operators"
+source = "Asked: `contains \"kelvin\"` is false of a Kelvin sign; `\"Σ\" contains \"σ\"` and `\"ẞ\" =~ \"ß\"` are true, `\"ς\" =~ \"σ\"` is false; of a column \"k\" the Kelvin sign `contains` it and is not `=~` it (#5669); https://learn.microsoft.com/kusto/query/datatypes-string-operators"
 
 [[answer]]
 to = "missing"
@@ -67,7 +67,7 @@ source = "https://learn.microsoft.com/azure/azure-monitor/logs/log-standard-colu
 
 [[open]]
 name = "letter-case"
-reason = "whether Kusto folds only A to Z here depends on whether the text looked for is ASCII, and Unicode's folding differs from its small letters for a few letters"
+reason = "of a text looked for that the query does not write, Kusto folds only A to Z for some operators and makes letters small for others"
 
 [[open]]
 name = "column-exists"

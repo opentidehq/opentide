@@ -12,7 +12,7 @@ use opentide_semantics::address::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::hex_value;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{digits_value, leading};
+use opentide_semantics::text::{digits_value, int_text, leading};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
@@ -230,6 +230,34 @@ pub(crate) fn is_odd_address(text: &str) -> bool {
     is_one_address(of.as_str())
 }
 
+/// The network of IPv6 that one of IPv4 maps to, as `mapped_to` says.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(of) => mapped_to(text@) == Some(of@),
+            None => mapped_to(text@) is None,
+        },
+)]
+pub(crate) fn as_mapped(text: &str) -> Option<String> {
+    let Some(Network {
+        six: false,
+        number,
+        prefix,
+    }) = network(text)
+    else {
+        return None;
+    };
+    if number >= 0x1_0000_0000 {
+        return None;
+    }
+    let mut out = as_text(&Value::Ip(true, 0xffff_0000_0000 + number))?;
+    if let Some(long) = prefix {
+        out.push('/');
+        out.push_str(&as_text(&Value::Int(i64::from(long) + 96))?);
+    }
+    Some(out)
+}
+
 /// Whether a network of IPv6 has every address of IPv4.
 #[verus_spec(r =>
     ensures
@@ -378,6 +406,21 @@ pub closed spec fn has_every_ipv4_in(text: Text) -> bool {
         Some((true, n, Some(long))) => long <= 96 && n / pow2((128 - long) as nat)
             == 0xffff_0000_0000nat / pow2((128 - long) as nat),
         _ => false,
+    }
+}
+
+/// The network of IPv6 that an address or a network of IPv4 maps to, which is the same one
+/// to Elasticsearch: `::ffff:a00:0/104` for `10.0.0.0/8`, and `::ffff:a09:909` for
+/// `10.9.9.9`, which a document may write as `::ffff:10.9.9.9`.
+pub open spec fn mapped_to(text: Text) -> Option<Text> {
+    match read_network(text) {
+        Some((false, n, length)) if n < 0x1_0000_0000 => Some(
+            ip_text(true, 0xffff_0000_0000 + n) + match length {
+                Some(long) => seq!['/'] + int_text((long + 96) as int),
+                None => Seq::empty(),
+            },
+        ),
+        _ => None,
     }
 }
 
