@@ -1746,10 +1746,16 @@ pub(super) fn of_keys<'e>(all: &[&'e Written], keys: &[By]) -> Vec<KeyAsked<'e>>
     found
 }
 
-/// The field a key is.
-// unproved(pending #5241)
+/// The field a key is, or its text where it is none.
+#[verus_spec(r =>
+    ensures
+        r@ == name_is(*key),
+)]
 pub(super) fn name_of(key: &Key) -> &str {
-    key.field.as_ref().map_or(&key.text, |field| &field.name)
+    match &key.field {
+        Some(field) => &field.name,
+        None => &key.text,
+    }
 }
 
 /// `?field`: a key that an event may be without.
@@ -1791,6 +1797,7 @@ pub(super) fn any_optional(keys: &[Key]) -> bool {
     requires
         reads(all@, terms),
     ensures
+        r == has_optional_key(shared@, terms),
         !r ==> none_optional(shared@, terms),
 )]
 pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
@@ -1804,6 +1811,10 @@ pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
             reads(all@, terms),
             forall|i: int| 0 <= i < shared@.len() ==> !is_optional(#[trigger] shared@[i]),
             forall|j: int, i: int|
+                0 <= j < n && 0 <= i < terms[j].by@.len() ==> !is_optional(
+                    #[trigger] terms[j].by@[i],
+                ),
+            forall|j: int, i: int|
                 0 <= j < n && 0 <= i < keys_at(shared@, terms[j]).len() ==> !is_optional(
                     #[trigger] keys_at(shared@, terms[j])[i],
                 ),
@@ -1811,6 +1822,7 @@ pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
     ))]
     while n < all.len() {
         if any_optional(&all[n].by) {
+            proof! { assert(all@[n as int].by@ == terms[n as int].by@); }
             return true;
         }
         proof! {
@@ -1825,6 +1837,7 @@ pub(super) fn may_be_missing(shared: &[Key], all: &[&Written]) -> bool {
                     assert(keys_at(shared@, terms[n as int])[i] == own[i - shared@.len()]);
                 }
             }
+            assert(all@[n as int].by@ == terms[n as int].by@);
         }
         n += 1;
     }
@@ -1862,6 +1875,14 @@ fn column_named(name: &str) -> String {
 }
 
 verus! {
+
+/// The field a key is, or its text where it is none.
+pub(super) open(super) spec fn name_is(key: Key) -> Seq<char> {
+    match key.field {
+        Some(field) => field.name@,
+        None => key.text@,
+    }
+}
 
 // The log of a run.
 impl Work<'_, '_> {
@@ -3286,6 +3307,15 @@ pub(super) open(super) spec fn none_optional(shared: Seq<Key>, terms: Seq<Writte
         )[i]).field matches Some(field) ==> !field.optional)
 }
 
+/// Whether a key of the query or of one of some steps may be missing.
+pub(super) open(super) spec fn has_optional_key(shared: Seq<Key>, terms: Seq<Written>) -> bool {
+    ||| exists|i: int| 0 <= i < shared.len() && is_optional(#[trigger] shared[i])
+    ||| exists|j: int, i: int|
+        0 <= j < terms.len() && 0 <= i < terms[j].by@.len() && is_optional(
+            #[trigger] terms[j].by@[i],
+        )
+}
+
 /// Whether a value has no list and no null in it, as the rows of an index are: lists in
 /// lists and nulls in lists are taken apart.
 pub(super) open(super) spec fn is_flat(v: Value) -> bool {
@@ -3590,7 +3620,7 @@ pub(super) proof fn lemma_is_step(
 }
 
 /// An event that has each needed key has a value of each key that a step makes it have.
-proof fn lemma_required_of(
+pub(super) proof fn lemma_required_of(
     work: Work,
     w: World,
     row: Record,
@@ -3631,7 +3661,13 @@ proof fn lemma_required_of(
 }
 
 /// Where no key may be missing, a value of every key is one of each that is required.
-proof fn lemma_required_all(log: Log, row: Record, shared: Seq<Key>, terms: Seq<Written>, n: int)
+pub(super) proof fn lemma_required_all(
+    log: Log,
+    row: Record,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    n: int,
+)
     requires
         0 <= n < terms.len(),
         are_fields(shared, terms),
@@ -3658,7 +3694,7 @@ proof fn lemma_required_all(log: Log, row: Record, shared: Seq<Key>, terms: Seq<
 }
 
 /// An event with a value of each required key has each needed one.
-proof fn lemma_every_of(
+pub(super) proof fn lemma_every_of(
     work: Work,
     w: World,
     row: Record,
