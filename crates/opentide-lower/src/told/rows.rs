@@ -716,7 +716,7 @@ proof fn lemma_keep_takes(
 }
 
 /// The numbers of rows as they are placed.
-spec fn numbers(out: Seq<Placed>) -> Seq<int> {
+pub open spec fn numbers(out: Seq<Placed>) -> Seq<int> {
     out.map_values(|p: Placed| p.row)
 }
 
@@ -879,6 +879,47 @@ proof fn lemma_places_sorted(
         assert(!(places(order, out[i].place, out[j].place, order.len()) is After));
         lemma_places_stand(order, ways, out[i].place, out[j].place, ways.len());
     }
+}
+
+/// The rows of a table in an order, as a node reads them: each once, none after one that it
+/// stands before, and the engine picks between those that tie.
+pub proof fn lemma_ordered_rows(
+    w: World,
+    of: Seq<means::OrderKey>,
+    rows: Table,
+    at: Scope,
+    here: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        within(here, at),
+        forall|one: Scope, k: int|
+            within(one, at) && 0 <= k < of.len() ==> #[trigger] gives(
+                w,
+                of[k].by,
+                one,
+                values(one.row)[k],
+            ),
+        forall|row: Record| #[trigger] values(row).len() == of.len(),
+    ensures
+        ordered(
+            w.env,
+            opentide_semantics::meaning::by(w, of),
+            rows,
+            Seq::new(rows.len(), |i: int| i),
+            here,
+        ) matches Ok(out) && out.len() == rows.len() && is_order(numbers(out), rows.len())
+            && is_sorted(rows, numbers(out), directions(w.env, of), values),
+{
+    hide(places);
+    hide(stands);
+    hide(opentide_semantics::function::sorted);
+    let order = opentide_semantics::meaning::by(w, of);
+    lemma_ordered_places(w, of, rows, at, here, values);
+    lemma_sorted_reads(w.env, rows, here, values, order);
+    lemma_by_directions(w, of);
+    let out = sorted(read_places(w.env, rows, here, values), by_places(order));
+    lemma_places_sorted(rows, out, order, directions(w.env, of), values);
 }
 
 /// The same of the node's table: the numbers of the rows in their order are the

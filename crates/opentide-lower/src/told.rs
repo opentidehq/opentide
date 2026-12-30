@@ -79,6 +79,8 @@ pub mod algebra;
 #[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
+pub mod asked;
+#[cfg(verus_keep_ghost)]
 pub mod exact;
 #[cfg(verus_keep_ghost)]
 pub mod expanded;
@@ -91,6 +93,8 @@ pub mod groups;
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
+#[cfg(verus_keep_ghost)]
+pub mod numbered;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
 #[cfg(verus_keep_ghost)]
