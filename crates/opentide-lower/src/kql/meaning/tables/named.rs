@@ -327,14 +327,20 @@ pub(in crate::kql) open spec fn says_name(it: Item) -> Option<Text> {
 pub(in crate::kql) open spec fn refuses_items(columns: Seq<(Text, Type)>, s: Stage) -> bool {
     let items = items_of(s);
     let names = made_names(columns, s);
-    ||| exists|k: int|
-        0 <= k < items.len() && (#[trigger] items[k]).gives matches Gives::Named(_, None)
-        |  || exists|j: int, k: int|
-            0 <= j < k < items.len() && says_name(#[trigger] items[j]) is Some && says_name(
-                items[j],
-            ) == says_name(#[trigger] items[k])
+    ||| exists|k: int| 0 <= k < items.len() && lacks_value(#[trigger] items[k])
+    ||| exists|j: int, k: int|
+        0 <= j < k < items.len() && says_name(#[trigger] items[j]) is Some && says_name(items[j])
+            == says_name(#[trigger] items[k])
     ||| s.is is Extend && exists|j: int, k: int|
         0 <= j < k < names.len() && #[trigger] names[j] == #[trigger] names[k]
+}
+
+/// Whether an item names a column and gives it no expression.
+pub(in crate::kql) open spec fn lacks_value(it: Item) -> bool {
+    match it.gives {
+        Gives::Named(_, e) => e is None,
+        _ => false,
+    }
 }
 
 /// Whether an item is `(a, b) = f(…)`, of a function that gives several
