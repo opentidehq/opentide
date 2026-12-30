@@ -34,7 +34,7 @@ use vstd::utf8::is_ascii_chars;
 
 #[cfg(verus_keep_ghost)]
 use super::compared::one_text;
-use super::compared::{folds, settled};
+use super::compared::{folds, has_run_time_list, settled};
 use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without_flag};
 use super::literal;
 #[cfg(verus_keep_ghost)]
@@ -230,6 +230,7 @@ pub(super) fn on_text(
     let whole_row = on_row(&tested.0);
     // A dynamic value is a list of them, or else its text.
     let listed = matches!(op, TextOp::Listed) || ends(written, "in~");
+    let run_time = has_run_time_list(&values);
     let values = as_texts(profile, values, listed);
     proof_decl! { let ghost texts = values@; }
     let Some((operator, searched)) = operator(profile, op, &values) else {
@@ -343,6 +344,13 @@ pub(super) fn on_text(
     let first = Predicate::test(term, operator, values, missing);
     proof_decl! { let ghost a1 = first.formal(); }
     let second = first.matching(matching);
+    // A list made at run time has the elements of any type: each is read as a
+    // text, as the tested value is.
+    let second = if run_time {
+        second.converted(As::Str)
+    } else {
+        second
+    };
     proof_decl! { let ghost a2 = second.formal(); }
     let test = second.written(written);
     proof_decl! { let ghost a3 = test.formal(); }
@@ -356,6 +364,8 @@ pub(super) fn on_text(
                     && said_of_text(q, op, written@, a, (x, tl), input[0], s)
                 implies may_be(w, r, at, on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s)))) by {
                 let (looked, cs, neg) = text_operator(written@)->0;
+                assert(!loose(input[0].1));
+                assert(!run_time);
                 assert(texts[0] == input[0].0);
                 assert(texts =~= seq![input[0].0]);
                 assert(one_text(texts, s));
@@ -385,6 +395,42 @@ pub(super) fn on_text(
         }
     }
     r
+}
+
+/// `has_all` of values of which some are lists made at run time: each value is
+/// found on its own, and a list that has nothing in it is found by every text.
+// unproved(pending #5243): a list of nothing is true of any text.
+pub(super) fn all_found(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    tested: &(Term, Type),
+    values: Vec<(Term, Type)>,
+) -> Predicate {
+    let mut parts = Vec::with_capacity(values.len());
+    for (value, ty) in values {
+        let run_time = ty.is_loose() && value.as_constant().is_none();
+        let nothing = Predicate::test(
+            Term::call("to_json", vec![value.again()]),
+            Op::Eq(None),
+            vec![Term::text("[]")],
+            Truth::False,
+        );
+        let found = on_text(
+            profile,
+            op,
+            written,
+            (tested.0.again(), tested.1),
+            vec![(value, ty)],
+            Quantor::All,
+        );
+        parts.push(if run_time {
+            Predicate::some_of(vec![found, nothing])
+        } else {
+            found
+        });
+    }
+    Predicate::all(parts)
 }
 
 /// The values as texts; a list stays a list, and one of no known type stays.
@@ -569,8 +615,10 @@ fn has_empty(of: &Term) -> Option<bool> {
 }
 
 /// Whether a value's texts are known, and each is empty.
-// unproved(pending #5243): needed for what `has_all` of several values gives.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        constant_in(*of) matches Some(Value::Str(s)) ==> r == (s.len() == 0),
+)]
 fn only_empty(of: &Term) -> bool {
     let Some(texts) = texts_of(of) else {
         return false;
@@ -579,6 +627,8 @@ fn only_empty(of: &Term) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= texts@.len(),
+            constant_in(*of) matches Some(Value::Str(s)) ==> texts@.len() == 1 && texts@[0]@ == s,
+            forall|k: int| 0 <= k < i ==> (#[trigger] texts@[k])@.len() == 0,
         decreases texts@.len() - i,
     ))]
     while i < texts.len() {
@@ -870,14 +920,18 @@ fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
 }
 
 /// The numbers that the texts read as; `None` where a value is no constant text.
-// unproved(pending #5243): part of a search of the row.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r is None ==> exists|i: int| 0 <= i < values@.len() && constant_text((#[trigger] values@[i])) is None,
+        (forall|i: int| 0 <= i < values@.len() ==> constant_text((#[trigger] values@[i])) is Some) ==> r is Some,
+)]
 fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
     let mut numbers = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> constant_text((#[trigger] values@[k])) is Some,
         decreases values@.len() - i,
     ))]
     while i < values.len() {
