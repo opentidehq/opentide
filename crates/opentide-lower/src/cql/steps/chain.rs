@@ -282,6 +282,7 @@ impl Lowerer<'_> {
     /// One stage: what it may make of the events is what its kind means.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -414,6 +415,7 @@ impl Lowerer<'_> {
     /// behind each in turn.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -443,6 +445,7 @@ impl Lowerer<'_> {
         proof! { assert(steps@.take(0) =~= Seq::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                crate::cql::steps::pending_holds(),
                 i <= steps@.len(),
                 self.query@ == query,
                 self.query == old(self).query,
@@ -514,6 +517,7 @@ impl Lowerer<'_> {
     /// The stages of a pipeline that is read by itself.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

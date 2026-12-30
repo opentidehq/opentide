@@ -409,18 +409,15 @@ pub(in crate::cql) proof fn lemma_count_flows(
         &&& v is Int || v is Real || v is Missing
         &&& !(v is Missing)
         &&& forall|e: Event| #[trigger]
-            shows(e, name, v) ==> (reading.gives)(rows_asked(g), read, seq![e])
+            shows(e, name, v) && e(name) == v ==> (reading.gives)(rows_asked(g), read, seq![e])
     } by {
         let q = rows_asked(g);
         assert(counted(q, read, of, false, v));
         assert(settled(v)) by {
             reveal_with_fuel(one, 2);
         }
-        assert forall|e: Event| #[trigger] shows(e, name, v) implies (reading.gives)(
-            q,
-            read,
-            seq![e],
-        ) by {
+        assert forall|e: Event| #[trigger] shows(e, name, v) && e(name) == v implies (
+        reading.gives)(q, read, seq![e]) by {
             assert(seq![e][0] == e);
             assert(gives_one(q, read, name, v, seq![e]));
             assert(count(q, read, of, false, name, seq![e]));

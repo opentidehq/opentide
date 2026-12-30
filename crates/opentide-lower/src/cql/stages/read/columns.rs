@@ -44,7 +44,9 @@ pub open spec fn spelled(arg: Arg) -> Option<Text> {
     }
 }
 
-/// The field that an argument names, without the backticks that may quote it.
+/// The field that an argument names, without backticks around it. No page says what a name in
+/// backticks inside a text is, so the lowering leaves such a call or assignment to the vendor
+/// (review of #5727, R6) and nothing rests on this reading of it.
 pub open spec fn name_in(arg: Arg) -> Option<Text> {
     match spelled(arg) {
         Some(s) => Some(unticked(s)),
@@ -224,7 +226,7 @@ pub open spec fn selects(names: Seq<Text>) -> Stage {
 
 // ---- default()
 /// Whether an argument writes a value that `default()` may give: a literal or a
-/// parameter. "value: string" (functions-default), so an expression is none.
+/// parameter. Its type is string (functions-default), so an expression is none.
 pub open spec fn writes_value(arg: Arg) -> bool {
     arg.is matches Given::Expr(x) && (x.is is Text || x.is is Name || x.is is Number
         || x.is is Signed || x.is is Bool || x.is is Parameter)
@@ -266,7 +268,7 @@ pub open spec fn switch(args: Seq<(Text, Arg)>, parameter: Text, left_out: bool)
     }
 }
 
-/// `default()`: "If the field already exists on an event the field keeps its value",
+/// `default()`: "If the field already exists on an event the field keeps its existing value",
 /// and `replaceEmpty`: "If the field's value is the empty string, override the value
 /// with the default" (functions-default). `field` and `value` are required.
 pub open spec fn default_stage(call: Call) -> Option<Stage> {

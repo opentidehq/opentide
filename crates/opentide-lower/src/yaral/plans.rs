@@ -4,6 +4,7 @@
 //! Verus: pending #5246
 
 use std::collections::HashSet;
+use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Line, Query, Says, Sign};
@@ -627,15 +628,25 @@ impl Lowering<'_, '_> {
                 || self.stage_window(i).and_then(Blocks::seconds).is_some()
         })
     }
+}
 
+#[verus_verify]
+impl Lowering<'_, '_> {
     /// The window of the stage an input reads, as [`super::query::Stage`] has it.
+    #[verus_spec(r =>
+        ensures
+            r is Some <==> (input.source matches Source::Stage(name) && self.stages.at(name@) matches Some(stage)
+                && stage.window is Some),
+    )]
     pub(super) fn stage_window(&self, input: &fields::Input) -> Option<Blocks> {
         match &input.source {
-            Source::Stage(name) => self.stages.get(name)?.window,
+            Source::Stage(name) => self.stages.get(name.as_str())?.window,
             _ => None,
         }
     }
+}
 
+impl Lowering<'_, '_> {
     /// The window of a joined row of which either side may have no event.
     fn either_window(
         &self,

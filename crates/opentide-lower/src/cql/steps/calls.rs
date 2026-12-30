@@ -1,11 +1,11 @@
 //! Calls as stages: which family a function is of, the filter functions and the
 //! values as stages, `eval()`, `dropEvent()` and the assignments.
 //!
-//! A family that is not proved yet is behind a contract marked TEMPORARY, which its
-//! proof is to take over.
-#[path = "pending/mod.rs"]
+//! A family that is not proved yet is behind a contract that is stated under
+//! `pending_holds`, which its proof is to take over.
 mod pending;
 
+use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Assignment, Call, Called, Given, Kind, Matched, Pipeline};
 #[cfg(verus_keep_ghost)]
@@ -119,6 +119,106 @@ spec fn kind_of_family(of: Family) -> Kinds {
         Family::Join => Kinds::Join,
         Family::Other => Kinds::Other,
     }
+}
+
+/// A call that is read with some `fuel` is read.
+proof fn lemma_run_means(
+    fuel: nat,
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+)
+    requires
+        run_says(fuel, query, before, call, depth, stage, after),
+    ensures
+        run_means(query, before, call, depth, stage, after),
+{
+    assert(fuel_tried(fuel, query, depth));
+}
+
+/// An assignment that is read with some `fuel` is read.
+proof fn lemma_assign_means(
+    fuel: nat,
+    query: Text,
+    before: Layout,
+    a: Assignment,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+)
+    requires
+        assign_says(fuel, query, before, a, depth, stage, after),
+    ensures
+        assign_means(query, before, a, depth, stage, after),
+{
+    assert(fuel_tried(fuel, query, depth));
+}
+
+/// An assignment of a function that is a stage reads as the stage of the call with the output.
+proof fn lemma_assign_says_run(
+    fuel: nat,
+    query: Text,
+    before: Layout,
+    a: Assignment,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+    c: Call,
+    bound: Call,
+)
+    requires
+        a.value.is == Kind::Call(c),
+        with_output(c, *a.field, bound),
+        run_says(fuel, query, before, bound, depth, stage, after),
+    ensures
+        assign_says((fuel + 1) as nat, query, before, a, depth, stage, after),
+{
+    reveal_with_fuel(assign_says, 2);
+    assert(with_output(c, *a.field, bound));
+    assert((((fuel + 1) as nat) - 1) as nat == fuel);
+    assert(run_says((((fuel + 1) as nat) - 1) as nat, query, before, bound, depth, stage, after));
+    assert(a.value.is matches Kind::Call(cc) && (fuel + 1) as nat > 0 && cc == c);
+}
+
+/// A call that is read is read with some `fuel`.
+proof fn lemma_run_fuel(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> (fuel: nat)
+    requires
+        run_means(query, before, call, depth, stage, after),
+    ensures
+        run_says(fuel, query, before, call, depth, stage, after),
+{
+    let fuel = choose|fuel: nat| #[trigger]
+        fuel_tried(fuel, query, depth) && run_says(fuel, query, before, call, depth, stage, after);
+    fuel
+}
+
+/// An assignment that is read is read with some `fuel`.
+proof fn lemma_assign_fuel(
+    query: Text,
+    before: Layout,
+    a: Assignment,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> (fuel: nat)
+    requires
+        assign_means(query, before, a, depth, stage, after),
+    ensures
+        assign_says(fuel, query, before, a, depth, stage, after),
+{
+    let fuel = choose|fuel: nat| #[trigger]
+        fuel_tried(fuel, query, depth) && assign_says(fuel, query, before, a, depth, stage, after);
+    fuel
 }
 
 /// One stage and then another are one stage after the other.
@@ -377,6 +477,35 @@ pub(in crate::cql) fn bind_field(call: &mut Call, field: Arg, query: &str) {
     }
 }
 
+/// Whether a call of a function that is no filter and gives no value is written in a way that
+/// no page has: a field in backticks inside a text, or a parameter of fields given twice. A
+/// filter and a value see to it where they are read. Nothing is claimed of it: where it says
+/// yes, the call is a box.
+#[verus_verify(external_body)]
+fn beyond_the_pages(call: &Call) -> bool {
+    let Some(function) = call.function() else {
+        return false;
+    };
+    let kind = |of: &str| function.kind.iter().any(|kind| kind == of);
+    // `replace()` writes to the field it reads, which is then not known either.
+    if kind("filter") || kind("field-computation") && call.name != "replace" {
+        return false;
+    }
+    let is_field = |name: &str| {
+        let typed = |ty: &str| ty == "field" || ty == "array<field>";
+        matches!(name, "field" | "fields" | "as")
+            || function
+                .parameters
+                .iter()
+                .any(|p| p.name == name && typed(&p.ty))
+    };
+    call.args.iter().enumerate().any(|(i, (name, value))| {
+        is_field(name)
+            && (value.elements().iter().any(in_backticks)
+                || call.args.iter().skip(i + 1).any(|(other, _)| other == name))
+    })
+}
+
 /// Whether a call writes or takes away an array that is one column, or one element of
 /// it, which leaves a gap in it or puts something past its end. Nothing is claimed of
 /// it: where it says yes, the call is a box.
@@ -508,6 +637,7 @@ impl Lowerer<'_> {
     /// A function as a stage, also as `field =~ f()`.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -555,6 +685,7 @@ impl Lowerer<'_> {
     /// is, `written`, also after `field =~`.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -590,7 +721,7 @@ impl Lowerer<'_> {
             bind_field(&mut bound, cloned_arg(field), self.query);
         }
         proof! { assert(bound_as(query, *call, given_field, bound)); }
-        if self.negated_entry(&bound, flow, at, written) {
+        if !beyond_the_pages(&bound) && self.negated_entry(&bound, flow, at, written) {
             proof! {
                 let s = choose|s: Stage|
                     (join_not_means(query, before, bound, depth, s, flow.cols.layout()) || is_box(s))
@@ -681,6 +812,7 @@ impl Lowerer<'_> {
     /// `field =~ f(...)`.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -763,6 +895,7 @@ impl Lowerer<'_> {
     /// A call, its arguments bound.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -782,7 +915,7 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
         }
-        if !call.known || writes_list(call, &flow.cols) {
+        if !call.known || writes_list(call, &flow.cols) || beyond_the_pages(call) {
             let why = if call.known {
                 Why::Unsupported
             } else {
@@ -794,7 +927,7 @@ impl Lowerer<'_> {
                 assert(left_open(BoxRows::Any, None) == any_events());
                 lemma_behind_closed(was, any_events());
                 assert(run_says(0, query, before, *call, depth, any_events(), flow.cols.layout()));
-                assert(run_means(query, before, *call, depth, any_events(), flow.cols.layout()));
+                lemma_run_means(0, query, before, *call, depth, any_events(), flow.cols.layout());
             }
             return;
         }
@@ -805,7 +938,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (aggregate_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::Parse => {
@@ -814,7 +947,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (parse_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::Sequence => {
@@ -823,7 +956,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (sequence_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::Sort => {
@@ -832,7 +965,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (sort_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::Array => {
@@ -841,7 +974,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (array_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::Correlate => {
@@ -850,7 +983,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (correlate_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::Join => {
@@ -859,7 +992,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (join_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::CreateEvents => {
@@ -868,7 +1001,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (create_events_means(*call, s) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::DropEvent => {
@@ -877,7 +1010,7 @@ impl Lowerer<'_> {
                     let s = choose|s: Stage|
                         (args_of(*call).len() == 0 && !call.stray && s == drop_event_stage() || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                     assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                    lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                 }
             }
             Family::Eval => {
@@ -889,10 +1022,11 @@ impl Lowerer<'_> {
                     if !is_box(s) {
                         let f = choose|f: nat| #[trigger] eval_says(f, query, before, *call, depth, s, flow.cols.layout());
                         assert(run_says(f, query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(f, query, before, *call, depth, s, flow.cols.layout());
                     } else {
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
-                    assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
                 }
             }
             Family::Rename => {
@@ -901,14 +1035,14 @@ impl Lowerer<'_> {
                         let s = rename_stage(*call)->0;
                         lemma_behind_closed(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 } else {
                     self.boxed_call(call, flow, at);
                     proof! {
                         let s = choose|s: Stage| is_box(s) && flow.may() == #[trigger] behind(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 }
             }
@@ -918,14 +1052,14 @@ impl Lowerer<'_> {
                         let s = drop_stage(*call)->0;
                         lemma_behind_closed(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 } else {
                     self.boxed_call(call, flow, at);
                     proof! {
                         let s = choose|s: Stage| is_box(s) && flow.may() == #[trigger] behind(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 }
             }
@@ -935,14 +1069,14 @@ impl Lowerer<'_> {
                         let s = select_stage(*call)->0;
                         lemma_behind_closed(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 } else {
                     self.boxed_call(call, flow, at);
                     proof! {
                         let s = choose|s: Stage| is_box(s) && flow.may() == #[trigger] behind(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 }
             }
@@ -952,14 +1086,14 @@ impl Lowerer<'_> {
                         let s = default_stage(*call)->0;
                         lemma_behind_closed(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 } else {
                     self.boxed_call(call, flow, at);
                     proof! {
                         let s = choose|s: Stage| is_box(s) && flow.may() == #[trigger] behind(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                 }
             }
@@ -968,7 +1102,7 @@ impl Lowerer<'_> {
                     proof! {
                         let s = choose|s: Stage| (field_means(query, before, *call, depth, s, flow.cols.layout()) || is_box(s)) && flow.may() == #[trigger] behind(was, s);
                         assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                        assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                        lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                     }
                     return;
                 }
@@ -978,7 +1112,7 @@ impl Lowerer<'_> {
                         proof! {
                             let s = choose|s: Stage| test_means(query, before, *call, false, depth, s, flow.cols.layout()) && flow.may() == #[trigger] behind(was, s);
                             assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                            assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                            lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                         }
                     }
                     None => {
@@ -986,14 +1120,14 @@ impl Lowerer<'_> {
                             proof! {
                                 let s = choose|s: Stage| value_means(query, before, *call, depth, s, flow.cols.layout()) && flow.may() == #[trigger] behind(was, s);
                                 assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                                assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                                lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                             }
                         } else {
                             self.boxed_call(call, flow, at);
                             proof! {
                                 let s = choose|s: Stage| is_box(s) && flow.may() == #[trigger] behind(was, s);
                                 assert(run_says(0, query, before, *call, depth, s, flow.cols.layout()));
-                                assert(run_means(query, before, *call, depth, s, flow.cols.layout()));
+                                lemma_run_means(0, query, before, *call, depth, s, flow.cols.layout());
                             }
                         }
                     }
@@ -1005,6 +1139,7 @@ impl Lowerer<'_> {
     /// A call as its box, after the stages there are.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1015,7 +1150,7 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             exists|s: Stage| is_box(s) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    fn boxed_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    pub(in crate::cql) fn boxed_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         proof_decl! { let ghost was = flow.may(); }
         self.box_call(call, flow, at);
         proof! {
@@ -1094,6 +1229,7 @@ impl Lowerer<'_> {
     /// Whether it is one that is lowered.
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1136,6 +1272,7 @@ impl Lowerer<'_> {
     /// `dropEvent()`: "simply an alias for false".
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1181,6 +1318,7 @@ impl Lowerer<'_> {
     /// wrote.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1211,6 +1349,7 @@ impl Lowerer<'_> {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                crate::cql::steps::pending_holds(),
                 i <= call.args@.len(),
                 call.args@.len() > 0,
                 self.query@ == query,
@@ -1242,7 +1381,7 @@ impl Lowerer<'_> {
                         one = choose|s: Stage|
                             assign_means(query, cols, *assignment, depth, s, flow.cols.layout())
                                 && flow.may() == #[trigger] behind(may, s);
-                        less = choose|f: nat| #[trigger] assign_says(f, query, cols, *assignment, depth, one, flow.cols.layout());
+                        less = lemma_assign_fuel(query, cols, *assignment, depth, one, flow.cols.layout());
                         assert(evaluated(less, query, cols, name@, *arg, depth, one, flow.cols.layout()));
                     }
                 }
@@ -1304,6 +1443,7 @@ impl Lowerer<'_> {
     /// `field := value`. A function that is a stage writes the column itself.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1353,12 +1493,13 @@ impl Lowerer<'_> {
                     }
                     self.run(&bound, flow, at);
                     proof! {
+                        assert(assignment.value.is == Kind::Call(*call));
                         let s = choose|s: Stage|
                             run_means(query, before, bound, depth, s, flow.cols.layout())
                                 && flow.may() == #[trigger] behind(was, s);
-                        let f = choose|f: nat| #[trigger] run_says(f, query, before, bound, depth, s, flow.cols.layout());
-                        assert(assign_says(f + 1, query, before, *assignment, depth, s, flow.cols.layout()));
-                        assert(assign_means(query, before, *assignment, depth, s, flow.cols.layout()));
+                        let f = lemma_run_fuel(query, before, bound, depth, s, flow.cols.layout());
+                        lemma_assign_says_run(f, query, before, *assignment, depth, s, flow.cols.layout(), *call, bound);
+                        lemma_assign_means(f + 1, query, before, *assignment, depth, s, flow.cols.layout());
                     }
                     return;
                 }
@@ -1368,7 +1509,7 @@ impl Lowerer<'_> {
                     let s = assign_stage(*assignment, depth)->0;
                     lemma_behind_closed(was, s);
                     assert(assign_says(0, query, before, *assignment, depth, s, flow.cols.layout()));
-                    assert(assign_means(query, before, *assignment, depth, s, flow.cols.layout()));
+                    lemma_assign_means(0, query, before, *assignment, depth, s, flow.cols.layout());
                 }
                 return;
             }
@@ -1379,7 +1520,7 @@ impl Lowerer<'_> {
             assert(left_open(BoxRows::Any, None) == any_events());
             assert(is_box(any_events()));
             assert(assign_says(0, query, before, *assignment, depth, any_events(), flow.cols.layout()));
-            assert(assign_means(query, before, *assignment, depth, any_events(), flow.cols.layout()));
+            lemma_assign_means(0, query, before, *assignment, depth, any_events(), flow.cols.layout());
         }
     }
 

@@ -52,7 +52,7 @@ pub open spec fn saved_means(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases room(depth), 2nat,
+    decreases room(depth), 2nat, 0nat, 0nat,
 {
     depth < DEPTH && match saved_search(query, at) {
         Some((text, body)) => pipeline_reads(text, depth, before, body, stage),

@@ -78,7 +78,7 @@ pub open spec fn pipeline_reads(
     pipeline: Pipeline,
     stage: Stage,
 ) -> bool
-    decreases room(depth), 1nat,
+    decreases room(depth), 1nat, 0nat, 0nat,
 {
     depth < DEPTH && exists|stages: Seq<Stage>, end: Layout| #[trigger]
         chain_tried(stages, end) && reads_chain(
@@ -241,7 +241,7 @@ pub open spec fn case_means(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases room(depth), 2nat,
+    decreases room(depth), 2nat, 0nat, 0nat,
 {
     depth < DEPTH && (forall|k: int|
         0 <= k < branches.len() ==> all_per_event(#[trigger] branches[k])) && exists|
@@ -387,7 +387,7 @@ pub open spec fn match_means(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases room(depth), 2nat,
+    decreases room(depth), 2nat, 0nat, 0nat,
 {
     &&& depth < DEPTH
     &&& name_in(field) is Some

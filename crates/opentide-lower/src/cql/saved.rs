@@ -117,7 +117,12 @@ impl Saved {
 
     /// Whether the query or a text written out for it has this in it.
     pub(super) fn mentions(&self, what: &str) -> bool {
-        self.all.iter().any(|one| one.text.contains(what))
+        self.any(|text| text.contains(what))
+    }
+
+    /// Whether the text of one of them is such a text.
+    pub(super) fn any(&self, is: impl Fn(&str) -> bool) -> bool {
+        self.all.iter().any(|one| is(&one.text))
     }
 }
 
@@ -322,6 +327,7 @@ impl<'q> Lowerer<'q> {
     /// The saved search that the call at `at` stands for, written out: or why there is none.
     /// What it claims is the one thing the meaning names ([`saved_search`]): the text and
     /// the stages of the context's search, with the arguments of the call in it.
+    // unproved(library): it looks the call up in what the context gave
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
@@ -343,6 +349,7 @@ impl<'q> Lowerer<'q> {
     }
 
     /// What the context is told a saved search was read.
+    // unproved(library): `format!`; it claims nothing
     #[verus_verify(external_body)]
     fn saved_name(name: &str) -> String {
         format!("saved_search::{name}")
@@ -353,6 +360,7 @@ impl<'q> Lowerer<'q> {
     /// is too deep, or all its stages define tables.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

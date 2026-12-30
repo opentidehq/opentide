@@ -144,7 +144,7 @@ impl Lowerer<'_> {
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
         proof_decl! { let ghost all = dropped@; }
         let node = input.without(dropped);
-        flow.plan = self.placed(node, at);
+        flow.plan = self.plan_placed(node, at);
         proof! {
             let made = flow::behind(was.said@, each_by(does));
             flow.said@ = made;

@@ -100,7 +100,7 @@ pub open spec fn means_at(
 /// What the stages of the queries of a text mean, read `depth` filters, expressions and
 /// branches deep.
 pub open spec fn step_means(query: Text, depth: nat) -> Means
-    decreases room(depth), 4nat,
+    decreases room(depth), 9nat, 0nat, 0nat,
 {
     |before: Layout, step: Step, stage: Stage, after: Layout|
         step_says(query, depth, before, step, stage, after)
@@ -116,7 +116,7 @@ pub open spec fn step_says(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases room(depth), 3nat,
+    decreases room(depth), 8nat, 0nat, 0nat,
 {
     match step.is {
         opentide_cql::reading::Stage::Filter(f) => filter_means(query, before, f, depth, stage),

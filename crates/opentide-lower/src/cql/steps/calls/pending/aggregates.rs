@@ -1,15 +1,18 @@
-//! The aggregate functions and `[f(), g()]` (S-A): the stages and calls that are not proved yet, each behind a contract
-//! marked TEMPORARY. Its family's proof takes the entries over and deletes this file.
+//! The aggregate functions and `[f(), g()]`: the stages and calls that are not proved yet, each behind a contract
+//! that is stated under `pending_holds` and not proved. Its family's proof takes the entries over and
+//! deletes this file.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// TEMPORARY contract: the aggregate functions.
+    /// Stated and not proved yet: the aggregate functions that `aggregate_entry` does not prove.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -22,7 +25,7 @@ impl Lowerer<'_> {
                 (aggregate_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    pub(in crate::cql) fn aggregate_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    pub(in crate::cql) fn aggregate_rest(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         match call.name.as_str() {
             "groupBy" => self.group_by(call, flow, at),
             "top" => self.top(call, flow, at),
@@ -34,10 +37,12 @@ impl Lowerer<'_> {
         }
     }
 
-    /// TEMPORARY contract: `[f(), g()]`.
+    /// Stated and not proved yet: `[f(), g()]`.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

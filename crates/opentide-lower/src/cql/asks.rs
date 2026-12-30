@@ -68,8 +68,11 @@ impl Lowerer<'_> {
     }
 
     /// The value of an expression, and whether it is a number.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
@@ -83,8 +86,11 @@ impl Lowerer<'_> {
     }
 
     /// The value of an argument, and whether it is a number.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,

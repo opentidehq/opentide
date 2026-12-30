@@ -75,11 +75,15 @@ use crate::made::{
 };
 
 #[cfg(verus_keep_ghost)]
+pub mod algebra;
+#[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
 pub mod either;
 #[cfg(verus_keep_ghost)]
 pub mod exact;
+#[cfg(verus_keep_ghost)]
+pub mod expanded;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 pub mod filled;
@@ -87,10 +91,7 @@ pub mod filled;
 pub mod folded;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
-// Pending #5245 (sequences, joins, `correlate()`): the proofs of this module were written
-// against the earlier meaning of `each`, `aggregate` and `sequence`, and are not yet
-// repaired for the one on `development`. Nothing else reads it.
-#[cfg(any())]
+#[cfg(verus_keep_ghost)]
 pub mod joined;
 #[cfg(verus_keep_ghost)]
 pub mod lookup;
@@ -98,10 +99,7 @@ pub mod lookup;
 pub mod many;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
-// Pending #5245 (sequences, joins, `correlate()`): the proofs of this module were written
-// against the earlier meaning of `each`, `aggregate` and `sequence`, and are not yet
-// repaired for the one on `development`. Nothing else reads it.
-#[cfg(any())]
+#[cfg(verus_keep_ghost)]
 pub mod parts;
 #[cfg(verus_keep_ghost)]
 pub mod pending;
@@ -112,11 +110,10 @@ pub mod rows;
 #[cfg(verus_keep_ghost)]
 pub mod sequences;
 #[cfg(verus_keep_ghost)]
+pub mod unordered;
+#[cfg(verus_keep_ghost)]
 pub mod windowed;
-// Pending #5245 (sequences, joins, `correlate()`): the proofs of this module were written
-// against the earlier meaning of `each`, `aggregate` and `sequence`, and are not yet
-// repaired for the one on `development`. Nothing else reads it.
-#[cfg(any())]
+#[cfg(verus_keep_ghost)]
 pub mod windows;
 
 /// The names of functions, letter by letter.
