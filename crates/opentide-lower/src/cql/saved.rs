@@ -93,7 +93,12 @@ impl Saved {
 
     /// Whether the query or a text written out for it has this in it.
     pub(super) fn mentions(&self, what: &str) -> bool {
-        self.all.iter().any(|one| one.text.contains(what))
+        self.any(|text| text.contains(what))
+    }
+
+    /// Whether the text of one of them is such a text.
+    pub(super) fn any(&self, is: impl Fn(&str) -> bool) -> bool {
+        self.all.iter().any(|one| is(&one.text))
     }
 }
 

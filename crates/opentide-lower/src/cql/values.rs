@@ -36,7 +36,7 @@ fn gives_a_parameter_twice(call: &Call) -> bool {
 /// What is known of a call's value before there is a row: a number where the function's
 /// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
 /// of that type too.
-fn kind_of(name: &str) -> Ty {
+pub(super) fn kind_of(name: &str) -> Ty {
     let number = (name.len() > 5 && name.starts_with("math:"))
         || matches!(
             name,
