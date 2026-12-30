@@ -24,9 +24,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; http
 
 [[answer]]
 to = "lists"
-says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. The copies are not in the result: an event that matches, or a pair of events, is there once, in a rule and in a search. A search that shows a variable of a repeated field has a row for each of its values; an outcome of a repeated field without `match` must be aggregated. What `any` or `all` give on an empty list is open."
+says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. The copies are not in the result: an event that matches, or a pair of events, is there once, in a rule and in a search. A search that shows a variable of a repeated field has a row for each of its values; an outcome of a repeated field without `match` must be aggregated. That a search holds its tests on one copy too is read from the pages of rules: the page that compares the two says that a search takes `any` for a repeated field, which is not settled (#5246). What `any` or `all` give on an empty list is open."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues; https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/investigation/udm-search-vs-rules-results"
 
 [[answer]]
 to = "conversion"
@@ -153,12 +153,16 @@ name = "detection_edges"
 reason = "A composite rule matches a detection whose time window overlaps the hop window, and no page says whether the ends of the detection's window are in it."
 
 [[open]]
+name = "detection_windows"
+reason = "The composite rules page says that a detection matches a hop window that its time window overlaps, and no page says whether it also does so in a tumbling or a sliding window, or is there at its own time."
+
+[[open]]
 name = "search_zero_values"
 reason = "The match page says that zero values of match variables are filtered out, and that `allow_zero_values` is only for rules; no page says whether Search filters them."
 
 [[open]]
 name = "empty_aggregate"
-reason = "No page says what `sum`, `avg`, `min`, `max`, `stddev`, `earliest`, `latest` and the `window` functions give over no values; only `count` is 0."
+reason = "No page says what `sum`, `avg`, `min`, `max`, `stddev`, `earliest`, `latest` and the `window` functions give over no values, their zero (a whole 0 for a number) or none; only `count` is 0."
 
 [[open]]
 name = "exclude_copies"

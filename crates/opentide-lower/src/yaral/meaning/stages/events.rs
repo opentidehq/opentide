@@ -356,57 +356,76 @@ pub open spec fn table_read(part: Part) -> Option<Text> {
     }
 }
 
-/// Whether a `graph_exclude` with this condition removes a copy of a row of the graph, as the row
-/// meets the condition on some copy that reads the condition's fields from `copy` on, and on some
-/// row of the table: "rows in the entity graph that match the join condition are removed" (data
-/// tables).
+/// Whether a copy of a row of the graph meets the condition of a `graph_exclude` on some row of a
+/// data table.
+pub open spec fn meets_a_row(
+    ctx: Ctx,
+    var: Text,
+    row: Record,
+    copy: Copy,
+    table: Text,
+    part: Part,
+) -> bool {
+    let rows = (ctx.data.tables)(table);
+    exists|t: int|
+        0 <= t < rows.len() && holds(
+            Asked {
+                of:
+                    map![
+                    var => Seen { from: From::Graph, event: row, there: true, copy },
+                    table_var(table) => Seen {
+                        from: From::Table(table),
+                        event: (#[trigger] rows[t]).record,
+                        there: true,
+                        copy: Map::empty(),
+                    },
+                ],
+                ..asked_at(ctx, Map::empty(), Map::empty(), none_held())
+            },
+            part,
+            0,
+        )
+}
+
+/// Whether a `graph_exclude` with this condition removes a copy of a row of the graph: "rows in
+/// the entity graph that match the join condition are removed" (data tables).
+///
+/// The page's examples have one IP to each entity. Whether an entity with several loses all of
+/// itself where one of them meets the condition, or only the copies that do, no page says (open
+/// `exclude_copies`: the whole entity, or the copies). A copy that has no element of a field of
+/// the condition, as the query does not read that field, stands for each of its elements: it is
+/// removed only where they all meet the condition.
 pub open spec fn excluded_by(ctx: Ctx, var: Text, row: Record, copy: Copy, part: Part) -> bool {
     match table_read(part) {
         Some(table) => {
-            let copies = copies_from(From::Graph, row, unnested_of(uses(part, false), var), copy);
-            let rows = (ctx.data.tables)(table);
-            exists|c: int, t: int|
-                0 <= c < copies.len() && 0 <= t < rows.len() && holds(
-                    Asked {
-                        of:
-                            map![
-                            var => Seen {
-                                from: From::Graph,
-                                event: row,
-                                there: true,
-                                copy: #[trigger] copies[c],
-                            },
-                            table_var(table) => Seen {
-                                from: From::Table(table),
-                                event: (#[trigger] rows[t]).record,
-                                there: true,
-                                copy: Map::empty(),
-                            },
-                        ],
-                        ..asked_at(ctx, Map::empty(), Map::empty(), none_held())
-                    },
-                    part,
-                    0,
-                )
+            let read = unnested_of(uses(part, false), var);
+            if second(ctx.base.env, "yaral:exclude_copies"@) {
+                let within = copies_from(From::Graph, row, read, copy);
+                forall|c: int|
+                    0 <= c < within.len() ==> meets_a_row(
+                        ctx,
+                        var,
+                        row,
+                        #[trigger] within[c],
+                        table,
+                        part,
+                    )
+            } else {
+                let all = copies_of(From::Graph, row, read);
+                exists|c: int|
+                    0 <= c < all.len() && meets_a_row(ctx, var, row, #[trigger] all[c], table, part)
+            }
         },
         None => false,
     }
 }
 
-/// Whether `setup` removes a copy of a row of the source of a variable. The page's examples have
-/// one IP to each entity, and whether an entity with several loses all of itself where one of
-/// them meets the condition, or only the copies that do, no page says (open `exclude_copies`:
-/// the whole entity, or the copies).
+/// Whether `setup` removes a copy of a row of the source of a variable.
 pub open spec fn excluded(ctx: Ctx, var: Text, row: Record, copy: Copy) -> bool {
-    let from = if second(ctx.base.env, "yaral:exclude_copies"@) {
-        copy
-    } else {
-        Map::empty()
-    };
     exists|i: int|
         0 <= i < ctx.query.setup@.len() && match (#[trigger] ctx.query.setup@[i]).does {
             Does::Exclude(Some(part)) => ctx.query.setup@[i].variable matches Some(v) && v@ == var
-                && excluded_by(ctx, var, row, from, part),
+                && excluded_by(ctx, var, row, copy, part),
             _ => false,
         }
 }

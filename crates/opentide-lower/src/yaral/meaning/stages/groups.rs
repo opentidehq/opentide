@@ -241,6 +241,11 @@ pub open spec fn window_of(query: Query) -> Option<Window> {
     }
 }
 
+/// Whether a window of `match` is a hop window.
+pub open spec fn is_hop(window: Option<Window>) -> bool {
+    window matches Some(w) && w.kind is Hop
+}
+
 /// The instant that a value of a time field says: a time, the text of one, or a message of
 /// `seconds` and `nanos`.
 pub open spec fn instant_of(v: Value) -> Option<int> {
@@ -265,6 +270,9 @@ pub open spec fn instant_of(v: Value) -> Option<int> {
 ///   Whether the ends of the detection's window are in it no page says (open
 ///   `detection_edges`: they are, or they are not). A detection without a time window is at its
 ///   time.
+/// - The page says that of hop windows, and says of a tumbling one that "Each event's timestamp
+///   falls into exactly one window" (windowing). Whether a detection is over its time window in
+///   the other windows too, or is at its time there, no page says (open `detection_windows`).
 /// - The entity graph, a data table and a stage have no time here. The graph's rows are held to
 ///   the times of the events they join ([`super::events::times_fit`]); a search that windows them
 ///   is the vendor's ([`super::after::is_vendors`]).
@@ -275,7 +283,12 @@ pub open spec fn during(ctx: Ctx, var: Text, row: Source) -> Option<(int, int)> 
     };
     match source_of(ctx, var) {
         From::Events => point,
-        From::Detections => {
+        From::Detections => if !is_hop(window_of(ctx.query)) && second(
+            ctx.base.env,
+            "yaral:detection_windows"@,
+        ) {
+            point
+        } else {
             let record = Value::Map(row.record);
             match (
                 instant_of(looked(record, "time_window.start_time"@)),

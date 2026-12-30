@@ -296,7 +296,7 @@ pub open spec fn is_end(v: Value, rows: Seq<(Value, Value)>, greatest: bool) -> 
 /// What an aggregate of no values gives where it is not a count or a list: "`count()` ...
 /// returns a non-distinct count" is 0 of no values (the missing-heartbeat example,
 /// `$event_count = 0`), and no page says what the others give (open `empty_aggregate`: the zero
-/// of their kind, or no value).
+/// of their kind, a whole 0 for a number, or no value).
 pub open spec fn of_nothing(env: Env, zero: Value) -> Value {
     if second(env, "yaral:empty_aggregate"@) {
         Value::Missing
