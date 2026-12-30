@@ -1,4 +1,8 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
+<<<<<<< HEAD
 985 cases: 985 ran on both evaluators, 0 on the reference only
+=======
+974 cases: 974 ran on both evaluators, 0 on the reference only
+>>>>>>> wt-texts
