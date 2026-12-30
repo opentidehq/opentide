@@ -5,18 +5,43 @@
 
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Assignment, Call, Given, Kind, Pipeline, Stage, Step};
-use opentide_mir::Kind as Is;
 
 use crate::form::{
-    Agg, Aggregate, Choice, Constant, From, Json, Keys, Limit, Op, Order, Plan, Predicate, Term,
-    int,
+    Agg, Aggregate, Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, int,
 };
 use crate::words::{
     Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
 };
 
+use crate::esql::value::stored;
+
 use super::names::Names;
+use super::transform::By;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
+
+/// A whole number as a page writes it: decimal digits and nothing else, in a `u32`.
+pub(super) fn whole(written: &str) -> Option<u32> {
+    if written.is_empty() || !written.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    written.parse().ok()
+}
+
+/// Whether the arguments of a `top()` are those the page has: `sum` and `max` are two ways
+/// to weigh a group, not both, and the page names the column of `max` nowhere, so it is
+/// asked for with `as`; `error` is from 0 to 100.
+fn top_asked(call: &Call) -> bool {
+    let error = |error: &Arg| {
+        error
+            .literal()
+            .and_then(|n| whole(&n))
+            .is_some_and(|n| n <= 100)
+    };
+    call.only(&["field", "limit", "sum", "max", "error", "as", "rest"])
+        && (call.get("sum").is_none() || call.get("max").is_none())
+        && (call.get("max").is_none() || call.get("as").is_some())
+        && call.get("error").is_none_or(error)
+}
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps.
 pub(super) const GROUPS: (u32, u32) = (20_000, 1_000_000);
@@ -70,6 +95,8 @@ pub(super) struct Folds {
     named_by_default: Vec<String>,
     /// Whether no rows still give one.
     a_row: bool,
+    /// How many functions are in it, as the page counts them.
+    functions: usize,
 }
 
 impl Folds {
@@ -199,9 +226,8 @@ impl Lowerer<'_> {
             let keys = Keys::by(Vec::new(), MissingKey::Same);
             Plan::join(JoinKind::Left, plan, several, keys).clash(Clash::Right)
         });
-        let own = |name: &&String| one.cols.numbers.contains(name);
         for name in one.cols.made.list() {
-            flow.cols.set(name, own(&name));
+            flow.cols.set(name, one.cols.numbers.contains(name));
         }
         flow.cols.lists.extend(one.cols.lists.list());
         true
@@ -231,7 +257,8 @@ impl Lowerer<'_> {
             None => Limit::by(From::Default, GROUPS.0),
             Some(limit) => match limit.literal()?.as_str() {
                 "max" => Limit::stated(GROUPS.1),
-                n => Limit::stated(n.parse().ok()?),
+                // "at least 1, at most 1,000,000" (functions-groupby).
+                n => Limit::stated(whole(n).filter(|n| (1..=GROUPS.1).contains(n))?),
             },
         })
     }
@@ -245,7 +272,11 @@ impl Lowerer<'_> {
         keys: &mut Vec<String>,
         folds: &mut Folds,
     ) -> Option<Limit<u32>> {
-        if !call.only(&["field", "function", "limit"]) || self.depth >= DEPTH {
+        // "field" is required (functions-groupby); `[]` is given, and is no field.
+        if !call.only(&["field", "function", "limit"])
+            || call.get("field").is_none()
+            || self.depth >= DEPTH
+        {
             return None;
         }
         for field in call.all("field") {
@@ -440,6 +471,10 @@ impl Lowerer<'_> {
         if call.stray {
             return None;
         }
+        // `stats()` is the functions it is given.
+        if call.name != "stats" {
+            folds.functions += 1;
+        }
         match call.name.as_str() {
             "stats" => {
                 let function = call.get("function").filter(|_| call.only(&["function"]))?;
@@ -464,17 +499,18 @@ impl Lowerer<'_> {
         let name = call.output()?;
         let distinct = call.flag("distinct", false)?;
         let aggregate = match call.get("field") {
-            None if !distinct => Aggregate::new(&name, Agg::Rows),
+            None if !distinct => Aggregate::new(&stored(&name), Agg::Rows),
             None => return None,
             Some(field) => {
                 let field = field.literal()?;
                 if distinct {
                     let of = self.key(&field, from.cols, call.at);
                     // An estimate, within a small relative error.
-                    Aggregate::new(&name, Agg::Distinct(of)).estimate(Some(("typical", int(2))))
+                    Aggregate::new(&stored(&name), Agg::Distinct(of))
+                        .estimate(Some(("typical", int(2))))
                 } else {
                     let of = self.read(&field, from.cols, call.at).0;
-                    Aggregate::new(&name, Agg::Count(of))
+                    Aggregate::new(&stored(&name), Agg::Count(of))
                 }
             }
         };
@@ -487,7 +523,7 @@ impl Lowerer<'_> {
 
     /// The column named by `field`, as a number.
     fn number_of(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
-        let field = call.literal("field")?;
+        let field = call.literal("field").filter(|field| !field.is_empty())?;
         let (read, numeric) = self.read(&field, cols, call.at);
         Some(if numeric {
             read
@@ -526,7 +562,7 @@ impl Lowerer<'_> {
                 let low_of = self.at(Term::field(&low, None), call.at);
                 let high_of = self.at(Term::field(&high, None), call.at);
                 let width = self.at(Term::call("subtract", vec![high_of, low_of]), call.at);
-                folds.after.push((name.clone(), width));
+                folds.after.push((stored(&name), width));
                 folds.scratch.extend([low, high]);
             }
             kind => {
@@ -534,7 +570,7 @@ impl Lowerer<'_> {
                     // In an aggregation of `correlate()` a sum of nothing
                     // is 0.
                     "sum" if folds.a_row => {
-                        Aggregate::new(&name, Agg::Sum(of)).with("empty", int(0))
+                        Aggregate::new(&stored(&name), Agg::Sum(of)).with("empty", int(0))
                     }
                     // What a sum of nothing is, is open. The `empty` of an
                     // aggregate holds a plain value only, so the sum says that
@@ -543,15 +579,15 @@ impl Lowerer<'_> {
                     "sum" => {
                         let sum = self.name("sum");
                         let of_nothing = self.of_nothing(&sum, call.at);
-                        folds.after.push((name.clone(), of_nothing));
+                        folds.after.push((stored(&name), of_nothing));
                         folds.scratch.push(sum.clone());
                         folds.nothings.push(sum.clone());
                         Aggregate::new(&sum, Agg::Sum(of)).with("empty", NOTHING)
                     }
-                    "avg" => Aggregate::new(&name, Agg::Avg(of)),
-                    "min" => Aggregate::new(&name, Agg::Min(of)),
-                    "max" => Aggregate::new(&name, Agg::Max(of)),
-                    _ => Aggregate::new(&name, Agg::Stdev(of, Over::Sample, OfOne::Zero))
+                    "avg" => Aggregate::new(&stored(&name), Agg::Avg(of)),
+                    "min" => Aggregate::new(&stored(&name), Agg::Min(of)),
+                    "max" => Aggregate::new(&stored(&name), Agg::Max(of)),
+                    _ => Aggregate::new(&stored(&name), Agg::Stdev(of, Over::Sample, OfOne::Zero))
                         .with(
                             "over",
                             Choice::open(
@@ -578,7 +614,8 @@ impl Lowerer<'_> {
     }
 
     fn percentile(&mut self, call: &Call, from: &Source<'_>, folds: &mut Folds) -> Option<()> {
-        if !call.only(&["field", "percentiles", "accuracy", "as"]) {
+        // An accuracy that is given is not read: no page says what the engine does with it.
+        if !call.only(&["field", "percentiles", "as"]) {
             return None;
         }
         // The fields are `_50`, or `name_50` with `as=name`.
@@ -595,15 +632,8 @@ impl Lowerer<'_> {
             wanted = ["50", "75", "99"].map(str::to_owned).to_vec();
         }
         for percent in wanted.iter().take(64) {
-            // Also `99.9`, whose column is `_99.9`.
-            let number: f64 = percent.parse().ok().filter(|p| (0.0..=100.0).contains(p))?;
-            let number = match percent.parse::<i64>() {
-                Ok(whole) => int(whole),
-                Err(_) => Json {
-                    at: 0,
-                    kind: Is::Real(number.to_bits()),
-                },
-            };
+            // A whole number up to a hundred: one with a fraction has no reading.
+            let number = int(whole(percent).filter(|p| *p <= 100)?.into());
             let column = format!("{name}_{percent}");
             let of = self.number_of(call, from.cols)?;
             let method = Choice::open(
@@ -611,8 +641,8 @@ impl Lowerer<'_> {
                 Method::Nearest,
                 Method::Linear,
             );
-            let aggregate =
-                Aggregate::new(&column, Agg::Percentile(of, number, method)).estimate(None);
+            let aggregate = Aggregate::new(&stored(&column), Agg::Percentile(of, number, method))
+                .estimate(None);
             self.push(folds, aggregate, from.only, call.at);
             folds.column(&column, true);
         }
@@ -636,10 +666,11 @@ impl Lowerer<'_> {
             return None;
         }
         for field in fields {
-            let field = field.literal()?;
+            let field = field.literal().filter(|field| !field.is_empty())?;
             let limit = match call.get("limit") {
                 None => Limit::by(From::Default, COLLECTED),
-                Some(limit) => Limit::stated(limit.literal()?.parse().ok()?),
+                // "at least 1" (functions-collect).
+                Some(limit) => Limit::stated(whole(&limit.literal()?).filter(|n| *n >= 1)?),
             };
             let of = self.key(&field, from.cols, call.at);
             let values = self.name("values");
@@ -650,7 +681,7 @@ impl Lowerer<'_> {
             let list = self.at(Term::field(&values, None), call.at);
             let by = self.at(Term::text(&separator), call.at);
             let joined = self.at(Term::call("join", vec![list, by]), call.at);
-            folds.after.push((field.clone(), joined));
+            folds.after.push((stored(&field), joined));
             folds.scratch.push(values);
             folds.column(&field, false);
         }
@@ -658,9 +689,19 @@ impl Lowerer<'_> {
         Some(())
     }
 
-    /// The events' own order, oldest first.
-    fn by_time(&self, at: ByteSpan) -> Order {
-        let time = self.at(Term::field("$time", None), at);
+    /// The events' own order, oldest first, or by the `@timestamp` that an
+    /// earlier stage of the query set.
+    fn by_time(&self, cols: &Columns, at: ByteSpan) -> Order {
+        let time = if cols.made.contains("@timestamp") {
+            let (read, numeric) = self.read("@timestamp", cols, at);
+            if numeric {
+                read
+            } else {
+                self.at(Term::call("cast", vec![read]).with("to", "real"), at)
+            }
+        } else {
+            self.at(Term::field("$time", None), at)
+        };
         Order(vec![(time, Dir::Asc.into(), Place::Last.into())])
     }
 
@@ -673,10 +714,10 @@ impl Lowerer<'_> {
             return None;
         }
         for field in fields {
-            let field = field.literal()?;
+            let field = field.literal().filter(|field| !field.is_empty())?;
             let (of, numeric) = self.read(&field, from.cols, call.at);
-            let order = self.by_time(call.at);
-            let aggregate = Aggregate::new(&field, Agg::Last(of, order.into()));
+            let order = self.by_time(from.cols, call.at);
+            let aggregate = Aggregate::new(&stored(&field), Agg::Last(of, order.into()));
             self.push(folds, aggregate, from.only, call.at);
             folds.column(&field, numeric);
         }
@@ -690,14 +731,14 @@ impl Lowerer<'_> {
         if !call.only(&["field", "include"]) {
             return None;
         }
-        let by = call.literal("field")?;
+        let by = call.literal("field").filter(|by| !by.is_empty())?;
         let timestamp = by == "@timestamp" && !from.cols.made.contains(&by) && !from.cols.no_time;
         let include = call.all("include");
         if include.is_empty() {
             return None;
         }
         for field in include {
-            let field = field.literal()?;
+            let field = field.literal().filter(|field| !field.is_empty())?;
             let key = |of: &Self| {
                 if timestamp {
                     of.at(Term::field("$time", None), call.at)
@@ -722,8 +763,8 @@ impl Lowerer<'_> {
                 None => there,
             };
             let (of, numeric) = self.read(&field, from.cols, call.at);
-            let aggregate =
-                Aggregate::new(&field, Agg::Last(of, order.into())).with("skip_missing", false);
+            let aggregate = Aggregate::new(&stored(&field), Agg::Last(of, order.into()))
+                .with("skip_missing", false);
             self.push(folds, aggregate, Some(&only), call.at);
             folds.column(&field, numeric);
         }
@@ -765,14 +806,17 @@ impl Lowerer<'_> {
                     let unknown = self.profile.unknown("parameter_default");
                     value = self.at(Term::open(&unknown, value, other), at);
                 }
-                (name.clone(), value)
+                (stored(name), value)
             })
             .collect();
         let numbers: Vec<bool> = keys
             .iter()
             .map(|name| self.read(name, &flow.cols, at).1)
             .collect();
-        let empty = if folds.a_row {
+        // "If any of the subaggregators outputs zero rows, it is taken as it is outputting a
+        // single empty row" (functions-stats): of two functions at least, one row of no
+        // event too, whatever each of them gives alone.
+        let empty = if folds.a_row || folds.functions >= 2 {
             OnEmpty::Row.into()
         } else if folds.counts {
             Choice::open(
@@ -818,29 +862,37 @@ impl Lowerer<'_> {
             flow.cols.set(name, *number);
         }
         flow.cols.lists.extend(&folds.lists);
+        flow.cols.present = Names::of_all(&folds.always);
+        let ahead = self.ahead;
+        let written = self.as_written();
+        self.ahead |= folds
+            .then
+            .iter()
+            .any(|s| written.reads_order(self.query, s));
         if spans {
             // The spans come in the order of time.
-            flow.cols.sorted = vec![super::transform::SortKey {
-                column: "_bucket".to_owned(),
+            let by = By {
+                field: "_bucket".to_owned(),
                 descending: false,
                 number: true,
-            }];
+            };
+            self.order_by(flow, at, vec![by], false);
         }
-        flow.cols.present = Names::of_all(&folds.always);
         flow.aggregated = true;
-        for step in folds.then {
-            self.step(&step, flow);
-        }
+        self.stages(&folds.then, flow);
+        self.ahead = ahead;
     }
 
     /// `top()`: the values that occur most.
     pub(super) fn top(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let keys: Option<Vec<String>> = call.all("field").iter().map(|a| a.literal()).collect();
+        // "at least 1" (functions-top).
         let limit = match call.get("limit") {
             None => Some(Limit::by(From::Default, TOP)),
             Some(limit) => limit
                 .literal()
-                .and_then(|n| n.parse().ok())
+                .and_then(|n| whole(&n))
+                .filter(|n| *n >= 1)
                 .map(Limit::stated),
         };
         let folded = call
@@ -849,11 +901,11 @@ impl Lowerer<'_> {
             .or_else(|| call.get("max").map(|a| ("_max", a)));
         let rest = self.top_label(call, folded.is_some(), TOP);
         let (Some(keys), Some(limit), Some(rest), true) = (
-            keys.filter(|k| !k.is_empty()),
+            keys.filter(|k| !k.is_empty() && k.iter().all(|name| !name.is_empty())),
             limit,
             rest,
             // `error` only says when a warning is given.
-            call.only(&["field", "limit", "sum", "max", "error", "as", "rest"]),
+            top_asked(call),
         ) else {
             return self.box_call(call, flow, at);
         };
@@ -872,7 +924,7 @@ impl Lowerer<'_> {
                 (column, count)
             }
             Some((column, field)) => {
-                let Some(field) = field.literal() else {
+                let Some(field) = field.literal().filter(|field| !field.is_empty()) else {
                     return self.box_call(call, flow, at);
                 };
                 let (read, _) = self.read(&field, &flow.cols, at);
@@ -917,21 +969,24 @@ impl Lowerer<'_> {
             changed: true,
             no_time: true,
             event: Event::Lost,
-            sorted: vec![super::transform::SortKey {
-                column: column.clone(),
-                descending: true,
-                number: true,
-            }],
             ..Columns::default()
         };
-        // No page says where the row of the rest stands.
-        if rest.is_some() {
-            flow.cols.sorted.clear();
-        }
         for name in &keys {
             flow.cols.set(name, false);
         }
         flow.cols.set(&column, true);
+        if folded.is_none() {
+            flow.cols.present.insert(column.clone());
+        }
+        // No page says where the row of the rest stands.
+        if rest.is_none() {
+            let by = By {
+                field: column,
+                descending: true,
+                number: true,
+            };
+            self.order_by(flow, at, vec![by], false);
+        }
         flow.aggregated = true;
     }
 }
