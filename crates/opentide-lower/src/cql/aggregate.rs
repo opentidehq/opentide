@@ -212,7 +212,7 @@ impl Lowerer<'_> {
         flow.cols.made.extend(inner.cols.made.list());
         flow.cols.numbers.keep(&inner.cols.numbers);
         flow.cols.present.keep(&inner.cols.present);
-        flow.cols.sorted.clear();
+        flow.cols.unsorted();
         flow.cols.changed = true;
         flow.cols.event = Event::Lost;
         flow.aggregated = true;

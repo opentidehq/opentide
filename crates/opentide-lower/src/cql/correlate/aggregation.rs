@@ -263,6 +263,15 @@ impl Lowerer<'_> {
         })
     }
 
+    /// Whether every function of the aggregation queries is lowered.
+    pub(super) fn aggregates(&mut self, of: &Pattern) -> bool {
+        let functions = of.more.aggregations.iter().flat_map(|a| &a.functions);
+        let mut folds = Folds::default();
+        functions
+            .map(|function| self.folded(function, &of.more.before, &mut folds))
+            .all(|folded| folded.is_some())
+    }
+
     /// Each match with the one row of each aggregation query, and the names of
     /// the columns those add.
     pub(super) fn aggregated(

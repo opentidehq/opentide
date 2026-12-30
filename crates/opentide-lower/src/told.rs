@@ -79,12 +79,16 @@ pub mod algebra;
 #[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
+pub mod either;
+#[cfg(verus_keep_ghost)]
 pub mod exact;
 #[cfg(verus_keep_ghost)]
 pub mod expanded;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 pub mod filled;
+#[cfg(verus_keep_ghost)]
+pub mod folded;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
@@ -95,6 +99,8 @@ pub mod many;
 pub mod outcomes;
 #[cfg(verus_keep_ghost)]
 pub mod pending;
+#[cfg(verus_keep_ghost)]
+pub mod plans;
 #[cfg(verus_keep_ghost)]
 pub mod rows;
 #[cfg(verus_keep_ghost)]
@@ -1954,6 +1960,26 @@ proof fn lemma_ordered_by_nothing(e: Env, rows: Table, all: Seq<int>, at: Scope)
     assert(in_picked_order(e, rows, all, at) == order);
     assert(each_row(len, place) == Ok::<Seq<Placed>, Stop>(found));
     assert(sorted(found, tied) == found);
+}
+
+/// Where each passes, a filter leaves all.
+pub proof fn lemma_all_stay<T>(of: Seq<T>, passes: spec_fn(T) -> bool)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> passes(#[trigger] of[i]),
+    ensures
+        of.filter(passes) == of,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies passes(#[trigger] rest[i]) by {
+            assert(rest[i] == of[i]);
+        }
+        lemma_all_stay(rest, passes);
+        assert(passes(of[of.len() - 1]));
+        assert(rest.push(of.last()) =~= of);
+    }
 }
 
 /// Where each number below `n` gives one row, the rows are those, in order.

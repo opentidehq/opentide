@@ -109,6 +109,9 @@ impl Lowerer<'_> {
                     (cond, filter)
                 }
                 Stage::Not(call) => {
+                    if keeps_all(call) {
+                        return None;
+                    }
                     let cond = self.call_test(call, cols)?;
                     let inner = self.at(cond.test, call.at);
                     let settled = self.at(Predicate::settle(inner), call.at);
@@ -148,7 +151,7 @@ impl Lowerer<'_> {
             Stage::Call(call) => Some(call.clone()),
             Stage::Into(field, Called::Plain(call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
                 Some(call)
             }
             _ => None,
@@ -247,12 +250,15 @@ impl Lowerer<'_> {
             }
             Guard::Call(Called::Plain(call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
                 self.call_test(&call, cols)?
             }
             Guard::Call(Called::Not(_, call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
+                if keeps_all(&call) {
+                    return None;
+                }
                 let cond = self.call_test(&call, cols)?;
                 let inner = self.at(cond.test, call.at);
                 let settled = self.at(Predicate::settle(inner), call.at);
@@ -338,7 +344,15 @@ impl Lowerer<'_> {
         }
         self.depth -= 1;
         flow.plan = self.at(Plan::union(arms), at);
-        merge(&mut flow.cols, &columns);
+        self.merged(flow, &columns, at);
+    }
+
+    /// The columns after the branches. Where a name is an array in one and not in
+    /// another, what is behind them is not lowered.
+    fn merged(&mut self, flow: &mut Flow, columns: &[Columns], at: ByteSpan) {
+        if !merge(&mut flow.cols, columns) {
+            self.opaque(flow, at, "case", Why::Unsupported);
+        }
     }
 
     /// The plan of branches with a stage that leaves rows out: each reads the
@@ -374,8 +388,17 @@ impl Lowerer<'_> {
         }
         self.depth -= 1;
         flow.plan = self.at(Plan::union(arms), at);
-        merge(&mut flow.cols, &columns);
+        self.merged(flow, &columns, at);
     }
+}
+
+/// Whether a call is a `regex()` that may keep every event: "No page says what `!`
+/// makes of" one, so no branch turns it.
+fn keeps_all(call: &Call) -> bool {
+    call.name == "regex"
+        && call
+            .get("strict")
+            .is_some_and(|strict| strict.literal().as_deref() != Some("true"))
 }
 
 /// The number of a branch.
@@ -383,27 +406,67 @@ fn number_of(branch: usize) -> Constant {
     Constant::Int(i64::try_from(branch).unwrap_or(i64::MAX))
 }
 
-/// The columns after the branches: a name is a number only if every branch
-/// that writes it makes one.
-fn merge(into: &mut Columns, arms: &[Columns]) {
-    let mut made = Names::new();
-    let mut lists = Names::new();
+/// The columns after the branches: a name is a number, and every row has it, only
+/// where that is so of every branch. Whether each name that is an array in one
+/// branch is one in all of them: a column cannot be both.
+fn merge(into: &mut Columns, arms: &[Columns]) -> bool {
+    into.made = Names::new();
+    into.lists = Names::new();
     for arm in arms {
-        made.extend(arm.made.list());
-        lists.extend(arm.lists.list());
+        into.made.extend(arm.made.list());
+        into.lists.extend(arm.lists.list());
+        into.changed |= arm.changed;
+        into.no_time |= arm.no_time;
     }
-    into.numbers = Names::new();
-    for name in made.list() {
-        if arms
-            .iter()
-            .all(|a| !a.made.contains(name) || a.numbers.contains(name))
-        {
-            into.numbers.insert(name.clone());
+    if let Some((first, rest)) = arms.split_first() {
+        into.numbers = first.numbers.clone();
+        into.present = first.present.clone();
+        for arm in rest {
+            into.numbers.keep(&arm.numbers);
+            into.present.keep(&arm.present);
         }
     }
-    into.made = made;
-    into.lists = lists;
-    into.changed |= arms.iter().any(|a| a.changed);
-    into.no_time |= arms.iter().any(|a| a.no_time);
-    into.sorted.clear();
+    into.unsorted();
+    arms.iter().all(|arm| into.lists.all_in(&arm.lists))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Columns, merge};
+
+    fn arm(number: bool, list: bool) -> Columns {
+        let mut cols = Columns::default();
+        cols.set("n", number);
+        if list {
+            cols.lists.insert("n".to_owned());
+            cols.numbers.remove("n");
+        }
+        cols
+    }
+
+    /// `laid_out` forbids a name that is both a number and an array, so a merge of branches
+    /// that disagree about it makes neither.
+    #[test]
+    fn branches_that_disagree_never_leave_a_name_a_number_and_an_array() {
+        for (first, second) in [
+            (arm(true, false), arm(false, true)),
+            (arm(false, true), arm(true, false)),
+            (arm(true, false), arm(true, true)),
+            (arm(true, true), arm(true, false)),
+            (arm(true, false), arm(true, false)),
+        ] {
+            let mut into = Columns::default();
+            merge(&mut into, &[first, second]);
+            assert!(
+                !(into.numbers.contains("n") && into.lists.contains("n")),
+                "number and array"
+            );
+        }
+        let mut into = Columns::default();
+        assert!(merge(&mut into, &[arm(false, true), arm(false, true)]));
+        assert!(into.lists.contains("n") && !into.numbers.contains("n"));
+        let mut into = Columns::default();
+        assert!(!merge(&mut into, &[arm(true, false), arm(false, true)]));
+        assert!(!into.numbers.contains("n"));
+    }
 }
