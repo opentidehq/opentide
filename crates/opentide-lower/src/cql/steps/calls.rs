@@ -1,11 +1,12 @@
 //! Calls as stages: which family a function is of, the filter functions and the
 //! values as stages, `eval()`, `dropEvent()` and the assignments.
 //!
-//! A family that is not proved yet is behind a contract marked TEMPORARY, which its
-//! proof is to take over.
+//! A family that is not proved yet is behind a contract that is stated under
+//! `pending_holds`, which its proof is to take over.
 #[path = "pending/mod.rs"]
 mod pending;
 
+use super::super::given::in_backticks;
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Assignment, Call, Called, Given, Kind, Matched, Pipeline};
 #[cfg(verus_keep_ghost)]
@@ -477,6 +478,35 @@ pub(in crate::cql) fn bind_field(call: &mut Call, field: Arg, query: &str) {
     }
 }
 
+/// Whether a call of a function that is no filter and gives no value is written in a way that
+/// no page has: a field in backticks inside a text, or a parameter of fields given twice. A
+/// filter and a value see to it where they are read. Nothing is claimed of it: where it says
+/// yes, the call is a box.
+#[verus_verify(external_body)]
+fn beyond_the_pages(call: &Call) -> bool {
+    let Some(function) = call.function() else {
+        return false;
+    };
+    let kind = |of: &str| function.kind.iter().any(|kind| kind == of);
+    // `replace()` writes to the field it reads, which is then not known either.
+    if kind("filter") || kind("field-computation") && call.name != "replace" {
+        return false;
+    }
+    let is_field = |name: &str| {
+        let typed = |ty: &str| ty == "field" || ty == "array<field>";
+        matches!(name, "field" | "fields" | "as")
+            || function
+                .parameters
+                .iter()
+                .any(|p| p.name == name && typed(&p.ty))
+    };
+    call.args.iter().enumerate().any(|(i, (name, value))| {
+        is_field(name)
+            && (value.elements().iter().any(in_backticks)
+                || call.args.iter().skip(i + 1).any(|(other, _)| other == name))
+    })
+}
+
 /// Whether a call writes or takes away an array that is one column, or one element of
 /// it, which leaves a gap in it or puts something past its end. Nothing is claimed of
 /// it: where it says yes, the call is a box.
@@ -608,6 +638,7 @@ impl Lowerer<'_> {
     /// A function as a stage, also as `field =~ f()`.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -655,6 +686,7 @@ impl Lowerer<'_> {
     /// is, `written`, also after `field =~`.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -690,7 +722,7 @@ impl Lowerer<'_> {
             bind_field(&mut bound, cloned_arg(field), self.query);
         }
         proof! { assert(bound_as(query, *call, given_field, bound)); }
-        if self.negated_entry(&bound, flow, at, written) {
+        if !beyond_the_pages(&bound) && self.negated_entry(&bound, flow, at, written) {
             proof! {
                 let s = choose|s: Stage|
                     (join_not_means(query, before, bound, depth, s, flow.cols.layout()) || is_box(s))
@@ -781,6 +813,7 @@ impl Lowerer<'_> {
     /// `field =~ f(...)`.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -863,6 +896,7 @@ impl Lowerer<'_> {
     /// A call, its arguments bound.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -882,7 +916,7 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
         }
-        if !call.known || writes_list(call, &flow.cols) {
+        if !call.known || writes_list(call, &flow.cols) || beyond_the_pages(call) {
             let why = if call.known {
                 Why::Unsupported
             } else {
@@ -1106,6 +1140,7 @@ impl Lowerer<'_> {
     /// A call as its box, after the stages there are.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1195,6 +1230,7 @@ impl Lowerer<'_> {
     /// Whether it is one that is lowered.
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1237,6 +1273,7 @@ impl Lowerer<'_> {
     /// `dropEvent()`: "simply an alias for false".
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1282,6 +1319,7 @@ impl Lowerer<'_> {
     /// wrote.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -1312,6 +1350,7 @@ impl Lowerer<'_> {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                crate::cql::steps::pending_holds(),
                 i <= call.args@.len(),
                 call.args@.len() > 0,
                 self.query@ == query,
@@ -1405,6 +1444,7 @@ impl Lowerer<'_> {
     /// `field := value`. A function that is a stage writes the column itself.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

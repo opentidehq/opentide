@@ -208,6 +208,32 @@ fn boxes(query: &str) -> usize {
 /// A text that is no guid in any way of writing one is read as the null guid
 /// here, so that the module asks no box of it (#5243).
 #[test]
+fn a_divisor_that_is_a_zero_constant_is_asked_about() {
+    for query in [
+        "print x=1.0/0.0",
+        "print x=1.0/-0.0",
+        "print x=1.0/toreal(0)",
+        "print x=1s/time(0s)",
+    ] {
+        assert!(boxes(query) > 0, "{query}");
+    }
+    for query in ["print x=1.0/2.0", "print x=1s/2s", "print x=1.0/toreal(2)"] {
+        assert_eq!(boxes(query), 0, "{query}");
+    }
+}
+
+/// Kusto gives a `long` for arithmetic of two `int`s, and for `-i` of a column:
+/// `toint` of one asks whether it fits.
+#[test]
+fn arithmetic_of_ints_gives_a_long() {
+    let of = |x: &str| boxes(&format!("datatable(i:int)[1] | project a=toint({x})"));
+    for x in ["i+i", "i-i", "i*int(2)", "i/i", "i%i", "-i"] {
+        assert!(of(x) > of("i"), "{x}");
+    }
+    assert_eq!(of("-int(5)"), of("i"));
+}
+
+#[test]
 fn a_text_that_is_no_guid_is_no_box_beside_one() {
     for of in [
         r#"g == """#,
@@ -221,6 +247,15 @@ fn a_text_that_is_no_guid_is_no_box_beside_one() {
             format!("datatable(g:guid)[guid(74be27de-1e4e-49d9-b579-fe0b331d3642)] | where {of}");
         assert_eq!(boxes(&query), 0, "{of}");
     }
+}
+
+#[test]
+fn round_is_a_box_only_where_its_digits_are_no_written_number() {
+    for (digits, count) in [("2", 0), ("-2", 0), ("n", 1), ("n + 1", 1)] {
+        let query = format!("datatable(x:real, n:long)[1.5, 2] | extend y = round(x, {digits})");
+        assert_eq!(boxes(&query), count, "{digits}");
+    }
+    assert_eq!(boxes("datatable(x:real)[1.5] | extend y = round(x)"), 0);
 }
 
 #[test]

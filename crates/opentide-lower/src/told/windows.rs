@@ -2823,19 +2823,51 @@ proof fn lemma_sorted_places(
         }
     }
     lemma_same_numbers(turn, chosen);
+    assert forall|i: int| 0 <= i < out.len() implies (#[trigger] out[i]).place == as_keys(
+        values(rows[out[i].row].row),
+    ) by {
+        assert(chosen.contains(turn[i]));
+    }
+    lemma_turn_sorted(w, of, rows, out, values);
+}
+
+/// Rows with their places, none after a later one, are sorted as the keys say.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_sorted(
+    w: World,
+    of: Seq<means::OrderKey>,
+    rows: Table,
+    out: Seq<Placed>,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        forall|i: int|
+            0 <= i < out.len() ==> (#[trigger] out[i]).place == as_keys(
+                values(rows[out[i].row].row),
+            ),
+        forall|i: int, j: int|
+            0 <= i < j < out.len() ==> !(by_places(opentide_semantics::meaning::by(w, of))(
+                #[trigger] out[i],
+                #[trigger] out[j],
+            ) is After),
+    ensures
+        is_sorted(rows, out.map_values(|x: Placed| x.row), directions(w.env, of), values),
+{
+    let order = opentide_semantics::meaning::by(w, of);
+    let cmp = by_places(order);
+    let turn = out.map_values(|x: Placed| x.row);
     let ways = directions(w.env, of);
-    assert(is_sorted(rows, turn, ways, values)) by {
-        reveal(opentide_semantics::meaning::by);
-        assert forall|i: int, j: int| 0 <= i < j < turn.len() implies !(stands(
-            ways,
-            as_keys(values(rows[#[trigger] turn[i]].row)),
-            as_keys(values(rows[#[trigger] turn[j]].row)),
-            ways.len(),
-        ) is After) by {
-            assert(chosen.contains(turn[i]) && chosen.contains(turn[j]));
-            assert(!(cmp(out[i], out[j]) is After));
-            lemma_places_stand(order, ways, out[i].place, out[j].place, ways.len());
-        }
+    reveal(opentide_semantics::meaning::by);
+    assert forall|i: int, j: int| 0 <= i < j < turn.len() implies !(stands(
+        ways,
+        as_keys(values(rows[#[trigger] turn[i]].row)),
+        as_keys(values(rows[#[trigger] turn[j]].row)),
+        ways.len(),
+    ) is After) by {
+        assert(!(cmp(out[i], out[j]) is After));
+        assert(out[i].place == as_keys(values(rows[out[i].row].row)));
+        assert(out[j].place == as_keys(values(rows[out[j].row].row)));
+        lemma_places_stand(order, ways, out[i].place, out[j].place, ways.len());
     }
 }
 

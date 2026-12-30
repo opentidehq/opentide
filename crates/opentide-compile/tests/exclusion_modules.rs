@@ -882,11 +882,14 @@ fn a_filter_reads_a_field_as_its_type() {
             "case": "ascii", "wildcards": "*?", "missing": false,
         })
     );
+    // An IPv4 network is also the IPv6 one it maps to, which Elasticsearch takes for the
+    // same (#5712).
     assert_eq!(
         test_of(ECS, one("source.ip", "cidr", json!("10.0.0.0/8"))),
         json!({
             "test": { "field": "source.ip" }, "op": "cidr",
-            "values": [{ "const": "10.0.0.0/8" }], "missing": false,
+            "values": [{ "const": "10.0.0.0/8" }, { "const": "::ffff:a00:0/104" }],
+            "missing": false,
         })
     );
     assert_eq!(
