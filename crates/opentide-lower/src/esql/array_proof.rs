@@ -93,8 +93,11 @@ pub(super) open spec fn item_value(of: (bool, Expr)) -> Value {
 ///   `double` of `1.0` and `2.5`, and `[1, 3000000000]` a `long`; `meaning`
 ///   gives the type of the first. The same list types `[-2147483648]` as an
 ///   `integer` where `meaning` has a `long`, for the digits alone.
-/// - A list of one truth value is that value as a condition for `meaning`
-///   (`WHERE [true]`), and nothing for the module's constant.
+/// - Not a list of one truth value. Alone it is that value to all three (`WHERE
+///   [true]`, a case), but Elasticsearch 9.5.6 fails where it folds one with
+///   another constant (`WHERE NOT [false]`: "A boolean is required; received
+///   [false]"; `[true] AND true`), and gives null for `[true] OR b` where `b` has
+///   two values.
 #[verifier::opaque]
 pub(super) open spec fn agrees_array(cols: meaning::Columns, of: Expr) -> bool {
     of.says matches Says::List(items) ==> {

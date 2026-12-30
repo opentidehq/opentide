@@ -1815,6 +1815,104 @@ pub(super) open spec fn written_around(term: Term, held: Seq<(String, Term)>, r:
         premises(w, term, held, at, kept, v) ==> stays_worth(w, r, at, v)
 }
 
+/// `DATE_DIFF` gives what `meaning` does of one call.
+#[verifier::spinoff_prover]
+proof fn lemma_date_diff_expr(
+    l: Lower<'_>,
+    second_state: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    first: Val,
+    second: Val,
+    read_from: Val,
+    read_to: Val,
+    counted: Counted,
+    values: Seq<Val>,
+    held: Seq<(String, Term)>,
+    from: Term,
+    to: Term,
+    term: Term,
+    r: Val,
+    e: Expr,
+)
+    requires
+        calls(e, "date_diff"@, args),
+        args.len() == 3,
+        gives_expr(l, first, args[1], stands),
+        keeps(l, second_state),
+        gives_expr(second_state, second, args[2], stands),
+        gives_converted(first, Ty::Time, read_from),
+        gives_converted(second, Ty::Time, read_to),
+        meaning::text_literal(args[0]) matches Some(s) && counts(counted, fold(Case::Ascii, s)),
+        passed_on(counted, read_from, read_to, values, held, from, to),
+        plainly(read_from.term.formal()) && plainly(read_to.term.formal()) ==> plainly(
+            term.formal(),
+        ),
+        get(term.formal(), "const"@) is None,
+        get(term.formal(), "field"@) is None,
+        counted_right(counted, from, to, term),
+        written_around(term, held, r.term),
+        r.ty == Ty::Int,
+        r.one,
+    ensures
+        gives_expr(l, r, e, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(counted_right);
+    hide(written_around);
+    let cols = cols_of(l.env);
+    assert(plainly(r.term.formal()) && column_in(r.term) is None && const_of(r.term) is None) by {
+        assert(plainly(first.term.formal()));
+        assert(plainly(second.term.formal()));
+        reveal(written_around);
+    }
+    let c = match e.says {
+        Says::Call(c) => c,
+        _ => arbitrary(),
+    };
+    lemma_diff_shape(cols, e, c);
+    assert(r.ty == meaning::type_of(cols, e));
+    assert(r.one ==> meaning::single(cols, e));
+    assert(super::fits::text_of(r) == meaning::text_literal(e));
+    assert(super::fits::int_of(r) == whole_literal(e));
+    assert(shaped(cols, r, e));
+    assert(plainly(r.term.formal()));
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+        fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+            &&& stays_worth(w, r.term, at, meaning::value(q, e))
+            &&& r.one ==> !(meaning::value(q, e) is List)
+        } by {
+        if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+            lemma_date_diff_at(
+                l,
+                second_state,
+                args,
+                stands,
+                first,
+                second,
+                read_from,
+                read_to,
+                counted,
+                values,
+                held,
+                from,
+                to,
+                term,
+                r,
+                e,
+                c,
+                q,
+                w,
+                at,
+            );
+        }
+    }
+    assert(super::fits::worth_of(l, r, e, stands));
+    assert(l.aggs is None && !written_only(e) && typed(cols, e) ==> shaped(cols, r, e));
+}
+
 /// `DATE_DIFF` gives what `meaning` does.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_date_diff(
@@ -1871,48 +1969,24 @@ pub(super) proof fn lemma_date_diff(
         e,
         stands,
     ) by {
-        let c = match e.says {
-            Says::Call(c) => c,
-            _ => arbitrary(),
-        };
-        lemma_diff_shape(cols, e, c);
-        assert(r.ty == meaning::type_of(cols, e));
-        assert(r.one ==> meaning::single(cols, e));
-        assert(super::fits::text_of(r) == meaning::text_literal(e));
-        assert(super::fits::int_of(r) == whole_literal(e));
-        assert(shaped(cols, r, e));
-        assert(plainly(r.term.formal()));
-        assert forall|q: Asked, w: World, at: Scope|
-            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
-            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
-                &&& stays_worth(w, r.term, at, meaning::value(q, e))
-                &&& r.one ==> !(meaning::value(q, e) is List)
-            } by {
-            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
-                lemma_date_diff_at(
-                    l,
-                    second_state,
-                    args,
-                    stands,
-                    first,
-                    second,
-                    read_from,
-                    read_to,
-                    counted,
-                    values,
-                    held,
-                    from,
-                    to,
-                    term,
-                    r,
-                    e,
-                    c,
-                    q,
-                    w,
-                    at,
-                );
-            }
-        }
+        lemma_date_diff_expr(
+            l,
+            second_state,
+            args,
+            stands,
+            first,
+            second,
+            read_from,
+            read_to,
+            counted,
+            values,
+            held,
+            from,
+            to,
+            term,
+            r,
+            e,
+        );
     }
 }
 
@@ -2626,6 +2700,8 @@ proof fn lemma_truncation_expr(
             lemma_truncation_at(l, name, args, span, date, of, read, r, stands, e, c, q, w, at);
         }
     }
+    assert(super::fits::worth_of(l, r, e, stands));
+    assert(l.aggs is None && !written_only(e) && typed(cols, e) ==> shaped(cols, r, e));
 }
 
 #[verifier::spinoff_prover]

@@ -606,12 +606,13 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
 }
 
 /// An `OR`: the lowering reads two comparisons of one operand as one `IN` where
-/// they are written `==`, whatever their texts, and no `IN` and no pattern. It
-/// computes an `IN` that says one text twice, where the engine makes `==` of it
-/// that ignores case: `WHERE TO_LOWER(s) IN ("k", "k") OR c == 1`.
+/// they are written `==`, whatever their texts, and no `IN` and no pattern. An
+/// `IN` of a casing that says one text twice is a box that asks the engine
+/// (`open_in` of `meaning`), which the theorem leaves out: `WHERE TO_LOWER(s) IN
+/// ("k", "k") OR c == 1`.
 pub(super) open spec fn agrees_any(of: Expr) -> bool {
     &&& of.says matches Says::Any(parts) ==> forall|i: int|
-        0 <= i < parts@.len() ==> !#[trigger] meaning::repeated(parts@, i)
+        0 <= i < parts@.len() ==> !meaning::lone_in(#[trigger] parts@[i])
     &&& of.says matches Says::Any(parts) ==> forall|i: int, j: int|
         0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && (#[trigger] meaning::cased_test(
             parts@[i],
@@ -1595,9 +1596,9 @@ pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
 /// lowering gives as the `not` of the test. The two differ for a text in the
 /// case that the casing does not put it in: `WHERE NOT (TO_LOWER(s) == "A" OR
 /// false)` keeps the rows without `s` too. They differ for an `IN` of one text
-/// said twice, which the lowering computes: `NOT (TO_LOWER(s) IN ("k", "k") OR
-/// false)`. The rest holds of every query: what is settled is what it is settled
-/// to.
+/// said twice, which the lowering asks the engine for (`open_in` of `meaning`):
+/// `NOT (TO_LOWER(s) IN ("k", "k") OR false)`. The rest holds of every query:
+/// what is settled is what it is settled to.
 pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
     forall|column: (Seq<Text>, Text), text: Text| #[trigger]
         meaning::where_left_as(q, of, column, text) ==> {
@@ -1649,8 +1650,8 @@ pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool 
 ///   Of a list of one value the lowering says that it is one value and gives a
 ///   list: `EVAL a = MV_SORT(@timestamp)`.
 /// - `GREATEST` and `LEAST` take arguments of one type, which Elasticsearch
-///   refuses to do without: `EVAL a = GREATEST(1, x)` ("second argument of
-///   [GREATEST(1, x)] must be [integer]", measured on 9.5.6). Of numbers it
+///   refuses to do without: `EVAL a = GREATEST(1, l)` of a `long` ("second
+///   argument of [GREATEST(1, l)] must be [integer]", measured on 9.5.6). Of numbers it
 ///   casts the later ones up to the type of the first and refuses a wider one:
 ///   `GREATEST(l, x)` of a `long` and an `integer` is a `long`, `GREATEST(y, l)`
 ///   of a `double` and a `long` is `3.0`, and `GREATEST(1, 1.0)` is refused.
@@ -1738,8 +1739,8 @@ pub(super) open spec fn meaning_boxes(q: Asked, c: Call) -> bool {
 /// - Of values that are tied and not one, the sort gives the last as the
 ///   greatest and `meaning` the first. Elasticsearch refuses `GREATEST(x, y)`
 ///   of an `integer` and a `double`, so two values of one type that tie and
-///   differ are `0.0` and `-0.0`, of which it gives `0.0` for the greatest in
-///   either order (measured).
+///   differ are `0.0` and `-0.0`, of which it gives `0.0` for the greatest and
+///   `-0.0` for the least, in either order (measured).
 /// - A `null` or a list within a list, which no column has.
 pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
     let values = Seq::new(c.args@.len(), |i: int| meaning::value(q, c.args@[i]));
@@ -1752,11 +1753,22 @@ pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
     &&& !meaning_boxes(q, c) && present_all ==> {
         &&& forall|k: int|
             0 <= k < items.len() ==> !((#[trigger] items[k]) is Missing) && !(items[k] is List)
-        &&& c.name@ == "greatest"@ ==> forall|a: int, b: int|
+        &&& forall|a: int, b: int|
             0 <= a < items.len() && 0 <= b < items.len() && key(#[trigger] items[a]) == key(
                 #[trigger] items[b],
             ) ==> items[a] == items[b]
     }
+}
+
+/// Whether no two of these values tie and differ: `0.0` and `-0.0` do, which are
+/// one to `meaning` and to the module. Elasticsearch 9.5.6 keeps both in an
+/// `MV_UNION` and puts `-0.0` first in an `MV_SORT` (measured).
+#[verifier::opaque]
+pub(super) open spec fn one_zero(items: Seq<Value>) -> bool {
+    forall|a: int, b: int|
+        0 <= a < items.len() && 0 <= b < items.len() && key(#[trigger] items[a]) == key(
+            #[trigger] items[b],
+        ) ==> items[a] == items[b]
 }
 
 /// The lowering sorts a list, and gives a list of one for a value alone, which
@@ -1776,6 +1788,7 @@ pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
     let v = meaning::value(q, c.args@[0]);
     let t = meaning::type_of(q.cols, c.args@[0]);
     &&& v is Missing || (v is List && there(v))
+    &&& one_zero(listed(v))
     &&& t is Ip || t is Version || (t is Unknown && second(
         q.env,
         meaning::mapping_id(q, c.args@[0]),
@@ -1816,12 +1829,14 @@ pub(super) open spec fn deduplicated(v: Value) -> bool {
 /// `MV_UNION([1, 1], null)`).
 ///
 /// Further, the two differ for a list that has a `null` in it, which no column
-/// has, and for more values than a list can be counted to.
+/// has, and for more values than a list can be counted to. And both differ from
+/// Elasticsearch where a zero has a sign ([`one_zero`]).
 pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
     &&& fits_64((listed(a).len() + listed(b).len()) as int)
     &&& there(a) ==> present(listed(a)) == listed(a)
     &&& there(b) ==> present(listed(b)) == listed(b)
     &&& different(meaning::values_there(a) + meaning::values_there(b)).len() != 1
+    &&& one_zero(meaning::values_there(a) + meaning::values_there(b))
 }
 
 // Where the two differ: the functions of dates ---------------------------------------
