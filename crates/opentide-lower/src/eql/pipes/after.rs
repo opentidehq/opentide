@@ -18,8 +18,8 @@ use crate::made::nodes::{
 use crate::made::{
     constant_says, each, each_pair, lemma_absent, lemma_there, says, says_plan, says_term,
 };
-use crate::told::numbered::{lemma_numbered_tells, numbered_row, numbered_rows, numbers_rows};
 use crate::told::rows::{directions, is_sorted, lemma_map_tells, set_on, within};
+use crate::told::windows::{lemma_numbered_on, numbered};
 use crate::told::{
     gives, kept, lemma_constant_worth, lemma_filter_tells, lemma_plain_gives, lemma_tests_tell,
     one_meets, plain, tells, tests, worth,
@@ -86,6 +86,11 @@ pub(in crate::eql) open(in crate::eql) spec fn gives_after(
             skip,
         )),
     }
+}
+
+/// The rows as an order has them, each with its place.
+spec fn numbered_rows(rows: Table, found: Seq<int>, name: Text) -> Table {
+    Seq::new(rows.len(), |i: int| numbered(rows[found[i]], name, i))
 }
 
 /// How the node that numbers the rows is read.
@@ -345,6 +350,97 @@ proof fn lemma_rest(
     assert(out =~= want);
 }
 
+/// The node that numbers the rows gives them in an order that goes toward an end, numbered.
+proof fn lemma_numbers(
+    w: World,
+    n: means::Plan,
+    q: means::Plan,
+    first: Scope,
+    context: Context<'_>,
+    latest: bool,
+)
+    requires
+        n matches means::Plan::Window { input, partition, order, before, after, aggs, .. } && *input
+            == q && partition.terms.len() == 0 && order == means::Choice::Set(
+            order_toward(context, latest),
+        ) && before is None && after is None && aggs.len() == 1 && aggs[0].agg is RowNumber
+            && aggs[0].name == "$place"@,
+    ensures
+        match table(w, q, first.part(0)) {
+            Err(stop) => table(w, n, first) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, n, first) matches Ok(placed) && exists|found: Seq<int>| #[trigger]
+                is_order(found, rows.len()) && is_sorted(
+                    rows,
+                    found,
+                    toward_ways(context, latest),
+                    toward_values(context),
+                ) && placed =~= numbered_rows(rows, found, "$place"@),
+        },
+{
+    let keys = order_toward(context, latest);
+    let values = toward_values(context);
+    let any = |row: Record| true;
+    assert forall|here: Scope, k: int|
+        within(here, first) && any(here.row) && 0 <= k < keys.len() implies #[trigger] gives(
+        w,
+        keys[k].by,
+        here,
+        values(here.row)[k],
+    ) by {
+        lemma_plain_gives(w, keys[k].by, here, values(here.row)[k]);
+    }
+    lemma_numbered_on(w, n, first, values, any);
+    assert(directions(w.env, keys) =~= toward_ways(context, latest));
+}
+
+/// Whether a row has a number past `skip`, as a test with this letter case finds.
+spec fn is_past(w: World, case: Case, skip: u32) -> spec_fn(Record) -> bool {
+    |row: Record|
+        one_meets(
+            w.env,
+            w.module.tokenizers,
+            means::Op::Gt,
+            case,
+            one(column(Value::Map(row), "$place"@)),
+            seq![Value::Int(skip as int)],
+        )
+}
+
+/// The test of the node that skips them says so.
+proof fn lemma_passes(w: World, condition: means::Predicate, of: Term, count: Term, skip: u32)
+    requires
+        tests(condition, of, Op::Gt, seq![count]),
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Field("$place"@, None),
+        forall|x: means::Term| #[trigger]
+            says_term(count.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
+                Constant::Int(skip as i64).says(),
+                v,
+            )),
+    ensures
+        condition matches means::Predicate::Test(t) && forall|here: Scope| #[trigger]
+            tells(w, condition, here, is_past(w, taken(w.env, t.case), skip)(here.row)),
+{
+    let name = "$place"@;
+    let past = seq![Value::Int(skip as int)];
+    let holds = is_past(w, taken(w.env, condition->Test_0.case), skip);
+    assert forall|here: Scope| #[trigger] tells(w, condition, here, holds(here.row)) by {
+        let v = one(column(Value::Map(here.row), name));
+        assert(worth(w, of, here, v)) by {
+            assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+                w,
+                x,
+                here,
+                v,
+            ) by {
+                lemma_plain_gives(w, x, here, v);
+            }
+        }
+        lemma_constant_worth(w, Constant::Int(skip as i64), count, here);
+        lemma_tests_tell(w, condition, of, Op::Gt, seq![count], here, v, past);
+    }
+}
+
 /// The three nodes that skip places, in a world and a scope.
 proof fn lemma_gives_after(
     w: World,
@@ -383,58 +479,29 @@ proof fn lemma_gives_after(
     ensures
         gives_after(w, q, p, at, context, latest, skip),
 {
-    let keys = order_toward(context, latest);
     let values = toward_values(context);
     let name = "$place"@;
     let first = at.part(0).part(0);
-    assert(numbers_rows(w, n, first, keys, name, values)) by {
-        assert forall|here: Scope, k: int|
-            within(here, first) && 0 <= k < keys.len() implies #[trigger] gives(
-            w,
-            keys[k].by,
-            here,
-            values(here.row)[k],
-        ) by {
-            lemma_plain_gives(w, keys[k].by, here, values(here.row)[k]);
-        }
-    }
-    lemma_numbered_tells(w, n, first, keys, name, values);
-    assert(directions(w.env, keys) =~= toward_ways(context, latest));
+    lemma_numbers(w, n, q, first, context, latest);
 
     let condition = f->Filter_condition;
     let t = condition->Test_0;
     let (own, case) = (w.module.tokenizers, taken(w.env, t.case));
-    let past = seq![Value::Int(skip as int)];
-    let holds = |row: Record|
-        one_meets(w.env, own, means::Op::Gt, case, one(column(Value::Map(row), name)), past);
-    assert forall|here: Scope| #[trigger] tells(w, condition, here, holds(here.row)) by {
-        let v = one(column(Value::Map(here.row), name));
-        assert(worth(w, of, here, v)) by {
-            assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
-                w,
-                x,
-                here,
-                v,
-            ) by {
-                lemma_plain_gives(w, x, here, v);
-            }
-        }
-        lemma_constant_worth(w, Constant::Int(skip as i64), count, here);
-        lemma_tests_tell(w, condition, of, Op::Gt, seq![count], here, v, past);
-    }
+    let holds = is_past(w, case, skip);
+    lemma_passes(w, condition, of, count, skip);
     lemma_filter_tells(w, f, at.part(0), holds);
     let none = |row: Record| Seq::<Value>::empty();
     lemma_map_tells(w, p, at, none);
     if let Ok(rows) = table(w, q, first.part(0)) {
         if unplaced(rows) {
-            let numbered = table(w, n, first)->Ok_0;
+            let placed = table(w, n, first)->Ok_0;
             let found = choose|found: Seq<int>| #[trigger]
                 is_order(found, rows.len()) && is_sorted(
                     rows,
                     found,
-                    directions(w.env, keys),
+                    toward_ways(context, latest),
                     values,
-                ) && numbered == numbered_rows(rows, found, name);
+                ) && placed =~= numbered_rows(rows, found, name);
             assert forall|row: Record, i: int|
                 holds(#[trigger] with(row, name, Value::Int(i + 1))) == (i >= skip) by {
                 lemma_past(w.env, own, case, row, i, skip as int);

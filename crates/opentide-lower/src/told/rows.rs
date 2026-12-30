@@ -38,16 +38,25 @@ pub open spec fn within(here: Scope, at: Scope) -> bool {
     here.of == at.of && here.params == at.params && here.elements == at.elements
 }
 
-/// "The rows whose predicate is true", where the predicate reads what `at` gives.
-pub proof fn lemma_filter_within(
+/// The same where the predicate is known only on rows of which `good` holds, as it
+/// does of each row that the filter reads.
+pub proof fn lemma_filter_on(
     w: World,
     p: means::Plan,
     at: Scope,
     holds: spec_fn(Record) -> bool,
+    good: spec_fn(Record) -> bool,
 )
     requires
         p matches means::Plan::Filter { condition, .. } && forall|here: Scope|
-            within(here, at) ==> #[trigger] tells(w, condition, here, holds(here.row)),
+            within(here, at) && good(here.row) ==> #[trigger] tells(
+                w,
+                condition,
+                here,
+                holds(here.row),
+            ),
+        table(w, *p->Filter_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
     ensures
         p matches means::Plan::Filter { input, .. } && table(w, p, at) == match table(
             w,
@@ -79,7 +88,89 @@ pub proof fn lemma_filter_within(
                 },
             ) by {
                 let here = at.part(9).on(k as nat, rows[k].row);
+                assert(good(rows[k].row));
                 assert(within(here, at));
+                assert(tells(w, condition, here, holds(here.row)));
+                reveal(tells);
+                assert(alike(here, here));
+            }
+            lemma_kept(rows, holds, f, rows.len());
+            assert(rows.take(rows.len() as int) =~= rows);
+            assert(passing(says, rows, all, at.part(9)) == each_row(rows.len(), f));
+            reveal(opentide_semantics::nodes::filter);
+        }
+    }
+}
+
+/// "The rows whose predicate is true", where the predicate reads what `at` gives.
+pub proof fn lemma_filter_within(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    holds: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Filter { condition, .. } && forall|here: Scope|
+            within(here, at) ==> #[trigger] tells(w, condition, here, holds(here.row)),
+    ensures
+        p matches means::Plan::Filter { input, .. } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(kept(rows, holds)),
+        },
+{
+    lemma_filter_on(w, p, at, holds, |row: Record| true);
+}
+
+/// "The rows whose predicate is true", where the predicate is told of the rows that the input
+/// gives, and of no other: those are all that it is read of.
+pub proof fn lemma_filter_rows(w: World, p: means::Plan, at: Scope, holds: spec_fn(Record) -> bool)
+    requires
+        p matches means::Plan::Filter { input, condition } && (table(
+            w,
+            *input,
+            at.part(0),
+        ) matches Ok(rows) ==> forall|k: int|
+            0 <= k < rows.len() ==> #[trigger] tells(
+                w,
+                condition,
+                at.part(9).on(k as nat, rows[k].row),
+                holds(rows[k].row),
+            )),
+    ensures
+        p matches means::Plan::Filter { input, .. } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(kept(rows, holds)),
+        },
+{
+    filter_is(w, p, at);
+    if let means::Plan::Filter { input, condition } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let (all, says) = (all_rows(rows), saying(w, condition));
+            let f = |k: int|
+                match says(at.part(9).on(all[k] as nat, rows[all[k]].row)) {
+                    Ok(Truth::True) => Ok(seq![all[k]]),
+                    Ok(_) => Ok(Seq::empty()),
+                    Err(stop) => Err(stop),
+                };
+            assert forall|k: int| 0 <= k < rows.len() implies #[trigger] f(k) == Ok::<
+                Seq<int>,
+                Stop,
+            >(
+                if holds(rows[k].row) {
+                    seq![k]
+                } else {
+                    Seq::empty()
+                },
+            ) by {
+                let here = at.part(9).on(k as nat, rows[k].row);
                 assert(tells(w, condition, here, holds(here.row)));
                 reveal(tells);
                 assert(alike(here, here));
@@ -104,7 +195,7 @@ pub open spec fn set_on(
 }
 
 /// Terms that are read in turn give their values.
-proof fn lemma_read_values(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
+pub(super) proof fn lemma_read_values(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
     requires
         terms.len() == of.len(),
         forall|k: int|
@@ -129,22 +220,25 @@ proof fn lemma_read_values(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
     assert(read_all(terms, here) == each(terms.len(), f));
 }
 
-/// "Each row with the new columns": `values` says what each of its terms gives on a
-/// row.
-pub proof fn lemma_map_tells(
+/// The same where the terms have their values only on rows of which `good` holds, as
+/// it does of each row that the `map` reads.
+pub proof fn lemma_map_on(
     w: World,
     p: means::Plan,
     at: Scope,
     values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
 )
     requires
         p matches means::Plan::Map { set, .. } && forall|here: Scope, k: int|
-            within(here, at) && 0 <= k < set.len() ==> #[trigger] gives(
+            within(here, at) && good(here.row) && 0 <= k < set.len() ==> #[trigger] gives(
                 w,
                 set[k].1,
                 here,
                 values(here.row)[k],
             ),
+        table(w, *p->Map_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
     ensures
         p matches means::Plan::Map { input, set, keep, drop } && table(w, p, at) == match table(
             w,
@@ -194,6 +288,7 @@ pub proof fn lemma_map_tells(
                 seq![want[i]],
             ) by {
                 let t = rows[i];
+                assert(good(t.row));
                 let here = there.on(i as nat, t.row);
                 let of = Seq::new(set.len(), |k: int| values(t.row)[k]);
                 assert forall|k: int| 0 <= k < terms.len() implies #[trigger] (terms[k])(
@@ -216,6 +311,39 @@ pub proof fn lemma_map_tells(
             assert(nodes::map(rows, made, keep, drop, there) == each_row(rows.len(), f));
         }
     }
+}
+
+/// "Each row with the new columns": `values` says what each of its terms gives on a
+/// row.
+pub proof fn lemma_map_tells(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        p matches means::Plan::Map { set, .. } && forall|here: Scope, k: int|
+            within(here, at) && 0 <= k < set.len() ==> #[trigger] gives(
+                w,
+                set[k].1,
+                here,
+                values(here.row)[k],
+            ),
+    ensures
+        p matches means::Plan::Map { input, set, keep, drop } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(
+                rows.map_values(
+                    |t: Tuple| Tuple { row: set_on(t.row, set, keep, drop, values(t.row)), ..t },
+                ),
+            ),
+        },
+{
+    lemma_map_on(w, p, at, values, |row: Record| true);
 }
 
 /// Which of two rows comes first by the first `n` parts of an order: the direction
@@ -428,7 +556,13 @@ pub(crate) proof fn lemma_places_order(
 }
 
 /// The places of an order stand as its directions say.
-proof fn lemma_places_stand(order: Seq<By>, by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, n: nat)
+pub(super) proof fn lemma_places_stand(
+    order: Seq<By>,
+    by: Seq<(Dir, Place)>,
+    a: Seq<Key>,
+    b: Seq<Key>,
+    n: nat,
+)
     requires
         order.len() == by.len(),
         forall|k: int|
@@ -587,8 +721,14 @@ spec fn read_places(e: Env, rows: Table, here: Scope, values: spec_fn(Record) ->
     )
 }
 
+/// Whether something holds of each row of a table.
+#[verifier::opaque]
+spec fn all_good(rows: Table, good: spec_fn(Record) -> bool) -> bool {
+    forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row)
+}
+
 /// What `ordered` sorts by.
-spec fn by_places(order: Seq<By>) -> spec_fn(Placed, Placed) -> Order {
+pub(super) open spec fn by_places(order: Seq<By>) -> spec_fn(Placed, Placed) -> Order {
     |a: Placed, b: Placed| places(order, a.place, b.place, order.len())
 }
 
@@ -600,17 +740,19 @@ proof fn lemma_ordered_places(
     at: Scope,
     here: Scope,
     values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
 )
     requires
         within(here, at),
         forall|one: Scope, k: int|
-            within(one, at) && 0 <= k < of.len() ==> #[trigger] gives(
+            within(one, at) && good(one.row) && 0 <= k < of.len() ==> #[trigger] gives(
                 w,
                 of[k].by,
                 one,
                 values(one.row)[k],
             ),
         forall|row: Record| #[trigger] values(row).len() == of.len(),
+        all_good(rows, good),
     ensures
         ordered(
             w.env,
@@ -644,6 +786,9 @@ proof fn lemma_ordered_places(
         seq![found[k]],
     ) by {
         let row = rows[chosen[k]].row;
+        assert(good(row)) by {
+            reveal(all_good);
+        }
         let there = here.on(chosen[k] as nat, row);
         let terms = order.map_values(|b: By| b.term);
         reveal(opentide_semantics::meaning::by);
@@ -715,8 +860,48 @@ proof fn lemma_keep_takes(
     assert(got->Ok_0 =~= want);
 }
 
+/// Places in their order are rows in the order that the directions say.
+pub(super) proof fn lemma_placed_sorted(
+    w: World,
+    of: Seq<means::OrderKey>,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+    out: Seq<Placed>,
+    found: Seq<int>,
+)
+    requires
+        found.len() == out.len(),
+        forall|i: int|
+            0 <= i < found.len() ==> (#[trigger] out[i]).place == as_keys(
+                values(rows[found[i]].row),
+            ),
+        forall|i: int, j: int|
+            0 <= i < j < out.len() ==> !(by_places(opentide_semantics::meaning::by(w, of))(
+                #[trigger] out[i],
+                #[trigger] out[j],
+            ) is After),
+    ensures
+        is_sorted(rows, found, directions(w.env, of), values),
+{
+    let order = opentide_semantics::meaning::by(w, of);
+    let cmp = by_places(order);
+    let ways = directions(w.env, of);
+    assert(is_sorted(rows, found, ways, values)) by {
+        reveal(opentide_semantics::meaning::by);
+        assert forall|i: int, j: int| 0 <= i < j < found.len() implies !(stands(
+            ways,
+            as_keys(values(rows[#[trigger] found[i]].row)),
+            as_keys(values(rows[#[trigger] found[j]].row)),
+            ways.len(),
+        ) is After) by {
+            assert(!(cmp(out[i], out[j]) is After));
+            lemma_places_stand(order, ways, out[i].place, out[j].place, ways.len());
+        }
+    }
+}
+
 /// The numbers of rows as they are placed.
-pub open spec fn numbers(out: Seq<Placed>) -> Seq<int> {
+spec fn numbers(out: Seq<Placed>) -> Seq<int> {
     out.map_values(|p: Placed| p.row)
 }
 
@@ -881,49 +1066,9 @@ proof fn lemma_places_sorted(
     }
 }
 
-/// The rows of a table in an order, as a node reads them: each once, none after one that it
-/// stands before, and the engine picks between those that tie.
-pub proof fn lemma_ordered_rows(
-    w: World,
-    of: Seq<means::OrderKey>,
-    rows: Table,
-    at: Scope,
-    here: Scope,
-    values: spec_fn(Record) -> Seq<Value>,
-)
-    requires
-        within(here, at),
-        forall|one: Scope, k: int|
-            within(one, at) && 0 <= k < of.len() ==> #[trigger] gives(
-                w,
-                of[k].by,
-                one,
-                values(one.row)[k],
-            ),
-        forall|row: Record| #[trigger] values(row).len() == of.len(),
-    ensures
-        ordered(
-            w.env,
-            opentide_semantics::meaning::by(w, of),
-            rows,
-            Seq::new(rows.len(), |i: int| i),
-            here,
-        ) matches Ok(out) && out.len() == rows.len() && is_order(numbers(out), rows.len())
-            && is_sorted(rows, numbers(out), directions(w.env, of), values),
-{
-    hide(places);
-    hide(stands);
-    hide(opentide_semantics::function::sorted);
-    let order = opentide_semantics::meaning::by(w, of);
-    lemma_ordered_places(w, of, rows, at, here, values);
-    lemma_sorted_reads(w.env, rows, here, values, order);
-    lemma_by_directions(w, of);
-    let out = sorted(read_places(w.env, rows, here, values), by_places(order));
-    lemma_places_sorted(rows, out, order, directions(w.env, of), values);
-}
-
 /// The same of the node's table: the numbers of the rows in their order are the
 /// ones that a `keep` takes the first of.
+#[verifier::spinoff_prover]
 proof fn lemma_sorted_rows(
     w: World,
     of: Seq<means::OrderKey>,
@@ -932,17 +1077,19 @@ proof fn lemma_sorted_rows(
     per: KeyedBy,
     at: Scope,
     values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
 )
     requires
         per.terms.len() == 0,
         forall|one: Scope, k: int|
-            within(one, at) && 0 <= k < of.len() ==> #[trigger] gives(
+            within(one, at) && good(one.row) && 0 <= k < of.len() ==> #[trigger] gives(
                 w,
                 of[k].by,
                 one,
                 values(one.row)[k],
             ),
         forall|row: Record| #[trigger] values(row).len() == of.len(),
+        all_good(rows, good),
     ensures
         nodes::keep(
             w.env,
@@ -963,7 +1110,7 @@ proof fn lemma_sorted_rows(
     hide(opentide_semantics::function::sorted);
     let order = opentide_semantics::meaning::by(w, of);
     let here = at.part(9).part(1);
-    lemma_ordered_places(w, of, rows, at, here, values);
+    lemma_ordered_places(w, of, rows, at, here, values, good);
     let out = sorted(read_places(w.env, rows, here, values), by_places(order));
     lemma_sorted_reads(w.env, rows, here, values, order);
     lemma_keep_takes(w.env, rows, n, per, order, at.part(9), out);
@@ -973,6 +1120,59 @@ proof fn lemma_sorted_rows(
     lemma_places_sorted(rows, out, order, ways, values);
     let got = nodes::keep(w.env, rows, n, per, order, KeepTies::Pick, PastKeep::Cut, at.part(9));
     assert(got->Ok_0 =~= first_in(rows, found, n));
+}
+
+/// The same where the order reads its values only of rows of which `good` holds, as
+/// it does of each row that the `keep` reads.
+pub proof fn lemma_keep_sorted_on(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Keep { per, order, ties, past, .. } && per.terms.len() == 0 && ties
+            == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut)
+            && order is Set && forall|here: Scope, k: int|
+            within(here, at) && good(here.row) && 0 <= k < order->Set_0.len() ==> #[trigger] gives(
+                w,
+                order->Set_0[k].by,
+                here,
+                values(here.row)[k],
+            ),
+        forall|row: Record| #[trigger] values(row).len() == p->Keep_order->Set_0.len(),
+        table(w, *p->Keep_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Keep { input, n, order, .. } && match table(w, *input, at.part(0)) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && exists|found: Seq<int>| #[trigger]
+                is_order(found, rows.len()) && is_sorted(
+                    rows,
+                    found,
+                    directions(w.env, order->Set_0),
+                    values,
+                ) && out == first_in(rows, found, taken(w.env, n)),
+        },
+{
+    keep_is(w, p, at);
+    if let means::Plan::Keep { input, n, per, order, ties, past } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            reveal(opentide_semantics::meaning::keyed);
+            reveal(opentide_semantics::meaning::reads);
+            reveal(opentide_semantics::meaning::ordering);
+            let keys_by = keyed(w, per);
+            assert(keys_by.terms.len() == 0);
+            let of = order->Set_0;
+            reveal(opentide_semantics::meaning::by);
+            assert(ordering(w, order) =~= opentide_semantics::meaning::by(w, of));
+            assert(all_good(rows, good)) by {
+                reveal(all_good);
+            }
+            lemma_sorted_rows(w, of, rows, taken(w.env, n), keys_by, at, values, good);
+        }
+    }
 }
 
 /// "The first n rows" in an order: with no `per`, a `keep` that lets no tie stay
@@ -1007,20 +1207,7 @@ pub proof fn lemma_keep_sorted_tells(
                 ) && out == first_in(rows, found, taken(w.env, n)),
         },
 {
-    keep_is(w, p, at);
-    if let means::Plan::Keep { input, n, per, order, ties, past } = p {
-        if let Ok(rows) = table(w, *input, at.part(0)) {
-            reveal(opentide_semantics::meaning::keyed);
-            reveal(opentide_semantics::meaning::reads);
-            reveal(opentide_semantics::meaning::ordering);
-            let keys_by = keyed(w, per);
-            assert(keys_by.terms.len() == 0);
-            let of = order->Set_0;
-            reveal(opentide_semantics::meaning::by);
-            assert(ordering(w, order) =~= opentide_semantics::meaning::by(w, of));
-            lemma_sorted_rows(w, of, rows, taken(w.env, n), keys_by, at, values);
-        }
-    }
+    lemma_keep_sorted_on(w, p, at, values, |row: Record| true);
 }
 
 /// A `ref` gives the rows of the plan it names, which reads one plan less deep.
@@ -1036,6 +1223,25 @@ pub proof fn lemma_ref_tells(w: World, p: means::Plan, at: Scope)
         ),
 {
     ref_is(w, p, at);
+}
+
+/// How rows stand by the first parts of an order is an order: turned round it is the
+/// other way round, and it goes on from one row to the next.
+pub proof fn lemma_stands_order(by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>)
+    ensures
+        stands(by, b, a, by.len()) == turned(stands(by, a, b, by.len())),
+        !(stands(by, a, b, by.len()) is After) && !(stands(by, b, c, by.len()) is After) ==> !(
+        stands(by, a, c, by.len()) is After),
+{
+    let order = by.map_values(
+        |one: (Dir, Place)| By { term: arbitrary(), dir: one.0, missing: one.1 },
+    );
+    let n = by.len();
+    lemma_places_order(order, a, b, c, n);
+    lemma_places_stand(order, by, a, b, n);
+    lemma_places_stand(order, by, b, a, n);
+    lemma_places_stand(order, by, b, c, n);
+    lemma_places_stand(order, by, a, c, n);
 }
 
 } // verus!

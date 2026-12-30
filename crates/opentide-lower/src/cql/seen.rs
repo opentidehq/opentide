@@ -57,7 +57,8 @@ pub open spec fn a_time(v: Value) -> bool {
 }
 
 /// What is taken for granted of LogScale's answers about one event: it always answers,
-/// with one string.
+/// with one string; and a parameter's value is one text, or none (the profile's
+/// `parameter_value`).
 ///
 /// A box for which something is vouched (`holds`) is left out of the second, since it
 /// may only answer what meets that, and what meets it may be a map alone. Asking for
@@ -68,6 +69,10 @@ pub open spec fn vendors(e: Env) -> bool {
         (e.boxes)(ask) matches Reply::Gives(v) ==> (ask.inputs.len() == 0 && ask.call.holds is None
             ==> one_string(v))
     &&& forall|id: Text| one_string((#[trigger] (e.opened)(id)).value)
+    &&& {
+        let given = (e.opened)(super::meaning::open_name("parameter_value"@)).value;
+        given is Str || given is Missing
+    }
 }
 
 /// What is known of the row: its columns hold what the layout says, a field one string
@@ -83,15 +88,6 @@ pub open spec fn sound(q: Asked) -> bool {
     &&& a_time(value_at(q.row, "$arrived"@))
 }
 
-/// The query writes no field whose name begins with `$`. A stage gives such a field
-/// the column of its bare name today, and not that of `column_of`. This goes when the
-/// stages are proved.
-pub open spec fn no_dollar_written(cols: Layout) -> bool {
-    forall|name: Text|
-        name.len() > 0 && name[0] == '$' ==> !cols.made.contains(#[trigger] column_of(name))
-            && !cols.lists.contains(column_of(name))
-}
-
 /// Whether `q` is what something with these columns is asked of at a place of a module.
 pub open spec fn seen(query: Text, cols: Layout, q: Asked, w: World, s: Scope) -> bool {
     &&& admits(w.module, w.env)
@@ -100,7 +96,6 @@ pub open spec fn seen(query: Text, cols: Layout, q: Asked, w: World, s: Scope) -
     &&& q.cols == cols
     &&& fits(q, w, s)
     &&& sound(q)
-    &&& no_dollar_written(cols)
     &&& forall|name: Text| #[trigger]
         cols.elements.contains_key(name) ==> one_string(q.held[cols.elements[name]])
 }
@@ -119,21 +114,10 @@ impl Place {
     }
 }
 
-/// Every sound row is seen at its place in some run of any module, where what a list
-/// function looks at is held and is one string.
-pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
-    requires
-        sound(q),
-        no_dollar_written(q.cols),
-        forall|name: Text| #[trigger]
-            q.cols.elements.contains_key(name) ==> q.held.contains_key(q.cols.elements[name])
-                && one_string(q.held[q.cols.elements[name]]),
-    ensures
-        exists|asked: Asked, w: World, s: Scope|
-            w.module == m && asked.row == q.row && asked.cols == q.cols && asked.query == q.query
-                && #[trigger] (Place { query: q.query, cols: q.cols }).sees(asked, w, s),
-{
-    let e = Env {
+/// An environment that answers each box of a module as the module allows: nothing, where
+/// nothing is vouched for, else what meets it.
+pub open spec fn answering(m: Module) -> Env {
+    Env {
         boxes: |a: Ask|
             Reply::Gives(
                 if a.call.holds is None {
@@ -143,7 +127,16 @@ pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
                 },
             ),
         ..blank()
-    };
+    }
+}
+
+/// A module admits that environment, and the vendor's answers in it are one string each.
+pub proof fn lemma_answering(m: Module)
+    ensures
+        admits(m, answering(m)),
+        vendors(answering(m)),
+{
+    let e = answering(m);
     assert forall|holds: Option<Box<Predicate>>|
         may_answer(m, holds, #[trigger] an_answer(m, holds)) by {
         match holds {
@@ -162,6 +155,23 @@ pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
     }
     assert(admits(m, e));
     assert(vendors(e));
+}
+
+/// Every sound row is seen at its place in some run of any module, where what a list
+/// function looks at is held and is one string.
+pub proof fn lemma_some_place_is_seen(m: Module, q: Asked)
+    requires
+        sound(q),
+        forall|name: Text| #[trigger]
+            q.cols.elements.contains_key(name) ==> q.held.contains_key(q.cols.elements[name])
+                && one_string(q.held[q.cols.elements[name]]),
+    ensures
+        exists|asked: Asked, w: World, s: Scope|
+            w.module == m && asked.row == q.row && asked.cols == q.cols && asked.query == q.query
+                && #[trigger] (Place { query: q.query, cols: q.cols }).sees(asked, w, s),
+{
+    let e = answering(m);
+    lemma_answering(m);
     let w = World { env: e, ..nowhere(m) };
     let asked = Asked {
         env: e,
@@ -208,7 +218,6 @@ proof fn lemma_some_row_is_sound(q: Asked)
         }),
     ensures
         sound(q),
-        no_dollar_written(q.cols),
         q.cols.elements.dom() == Set::<Text>::empty(),
 {
     reveal_strlit("$time");

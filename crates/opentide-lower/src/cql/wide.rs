@@ -105,6 +105,17 @@ impl Lowerer<'_> {
     pub(super) fn read_by_name(&self, name: &str, cols: &Columns) {
         self.wants(name, cols);
     }
+
+    /// Notes that the next rows have columns of their own.
+    // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn closes(&self, cols: &Columns) {
+        self.reads
+            .0
+            .borrow_mut()
+            .closed
+            .extend(cols.open.iter().map(|one| one.stage));
+    }
 }
 
 impl Lowerer<'_> {
@@ -144,14 +155,5 @@ impl Lowerer<'_> {
         if !cols.open.is_empty() {
             self.reads.0.borrow_mut().whole = true;
         }
-    }
-
-    /// The next rows have columns of their own.
-    pub(super) fn closes(&self, cols: &Columns) {
-        self.reads
-            .0
-            .borrow_mut()
-            .closed
-            .extend(cols.open.iter().map(|one| one.stage));
     }
 }

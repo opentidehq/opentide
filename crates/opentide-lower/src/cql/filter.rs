@@ -74,7 +74,7 @@ pub(super) use super::patterns::{Regexp, literal_regexp, regexp};
 #[cfg(verus_keep_ghost)]
 use super::seen::{Place, lemma_field_seen, lemma_seen, one_string, vendors};
 use super::text::{self, Pattern};
-use super::{Columns, DEPTH, Event, Flow, KEPT, Lowerer};
+use super::{Columns, DEPTH, Event, KEPT, Lowerer};
 
 /// The column that holds the event as it was sent.
 #[verus_verify]
@@ -95,40 +95,6 @@ impl Cond {
             test,
             extracts: Vec::new(),
         }
-    }
-}
-
-impl Lowerer<'_> {
-    /// A stage that is a filter.
-    // unproved(pending #5245): it adds a node to the plan.
-    pub(super) fn filter_step(&mut self, filter: &reading::Filter, flow: &mut Flow) {
-        let at = filter.at;
-        let cond = self.condition(filter, &flow.cols);
-        self.node(flow, at, |plan| plan.filter(cond.test));
-        self.extract(flow, cond.extracts, at);
-    }
-
-    /// The columns of named groups, added to each row.
-    // unproved(pending #5245): a stage's matter, as the columns it sets.
-    pub(super) fn extract(&mut self, flow: &mut Flow, extracts: Vec<(String, Term)>, at: ByteSpan) {
-        if extracts.is_empty() {
-            return;
-        }
-        let mut set: Vec<(String, Term)> = Vec::new();
-        for (name, term) in extracts {
-            match set.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, first)) => {
-                    *first = self.at(Term::call("coalesce", vec![first.again(), term]), at);
-                }
-                None => set.push((name, term)),
-            }
-        }
-        for (name, term) in &mut set {
-            let old = self.at(Term::field(name, None), at);
-            *term = self.at(Term::call("coalesce", vec![term.again(), old]), at);
-            flow.cols.set(name, false);
-        }
-        self.node(flow, at, |plan| plan.map(set));
     }
 }
 
