@@ -50,7 +50,7 @@ use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_casing, agrees_compared_casing, compare_of, covered, everywhere, fits, proved, said_of,
-    steady, steady_under, takes_row, truth_of, typed, written_only,
+    steady, steady_under, takes_row, truth_of, typed, waits, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};

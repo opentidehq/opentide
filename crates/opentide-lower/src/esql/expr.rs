@@ -978,7 +978,7 @@ impl Lower<'_> {
     )]
     pub(super) fn span(&self, expr: &Expr) -> Option<Length> {
         match &expr.says {
-            Says::Interval(count, unit) => length(count, unit),
+            Says::Interval(count, unit) => length(count, unit, false),
             Says::Text(_) => length_of(&self.string(expr)?),
             _ => None,
         }
