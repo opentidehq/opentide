@@ -965,28 +965,35 @@ pub(in crate::kql) open spec fn length_fits(period: Text, n: int) -> bool {
     }
 }
 
-/// `round(x)` and `round(x, digits)` of a whole number. With no digits or with
-/// at least 0, the number itself, of its type: "the rounded number to the
-/// specified precision", and Kusto's analyser types it as the number. With
-/// fewer than 0 the answer is open: Microsoft's page shows only `real`s there
-/// (`round(21.5, -1)` is 20), so the row's rounding of the number as it is,
-/// or the box. Digits that are no constant Kusto's analyser refuses (KS129).
+/// `round(x)` and `round(x, digits)` of a whole number. With no digits, or with
+/// digits of 0 or more, the number itself, of its type: "the rounded number to
+/// the specified precision", and Kusto's analyser types it as the number. With
+/// fewer than 0, or digits that are no whole number (a null), the answer is
+/// open: Microsoft's page shows only `real`s there (`round(21.5, -1)` is 20),
+/// so the row `round::2` or the box. The digits are read by their value, so
+/// `round(5, 1+1)` is 5; Kusto's analyser accepts it and `round(5, int(null))`,
+/// typed `long`, and refuses only digits of a column (KS129).
 pub(in crate::kql) open spec fn rounded_whole(
     q: Asked,
     args: Seq<Comes>,
-    consts: Seq<Option<Value>>,
+    types: Seq<Type>,
 ) -> Comes {
     if args.len() == 1 {
         args[0]
     } else {
-        match consts[1] {
-            Some(Value::Int(k)) => if k >= 0 {
-                args[0]
-            } else {
-                either(by_row(q, "function"@, "round"@, args), by_box(q, "round"@, args))
-            },
-            _ => anything(),
-        }
+        let open = either(by_its_row(q, "round"@, args, types), by_box(q, "round"@, args));
+        bind(
+            args[1],
+            |digits: Value|
+                match one(digits) {
+                    Value::Int(k) => if k >= 0 {
+                        args[0]
+                    } else {
+                        open
+                    },
+                    _ => open,
+                },
+        )
     }
 }
 
@@ -1144,9 +1151,11 @@ pub(in crate::kql) open spec fn builtin(
             back
         } else if not_positive(width) && loose(types[0]) {
             either(rows, back)
-        } else if real_not_positive(width) {
-            // Open: of a `real` width below 0, or 0, no answer of Kusto is
-            // recorded, so the box of the call is meant too.
+        } else if real_not_positive(width) || not_positive(width) {
+            // Open: of a `real` width below 0, or 0, and of a `real` value
+            // by a whole width that is not above 0, no answer of Kusto is
+            // recorded ("a negative size gives null", Microsoft's page), so
+            // the box of the call is meant too.
             either(rows, by_box(q, name, args))
         } else {
             rows
@@ -1389,7 +1398,7 @@ pub(in crate::kql) open spec fn builtin(
         // later
         anything()
     } else if name == "round"@ && (n == 1 || n == 2) && whole_type(types[0]) {
-        rounded_whole(q, args, consts)
+        rounded_whole(q, args, types)
     } else {
         by_its_row(q, name, args, types)
     }
