@@ -7,10 +7,13 @@
 //! scope that [`fits`] the state, and for an expression that is [`covered`].
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
-//! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE`, `:`, the
-//! two `IN`s, lists, casts, chains of operators, and `-x` but before a number
-//! that the lowering reads. An expression beside the aggregates of a `STATS` is
-//! not covered, nor is `*` or a map of options.
+//! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE` as
+//! `like_proof::like_waits` says, `IN` of values and of a query, a list that holds
+//! more than plain values, casts, chains of operators, and `-x` but before a
+//! number that the lowering reads. `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR`
+//! are proved but beside a column of a type that only the mapping says, which
+//! `matched_proof::agrees_matched` leaves out. An expression beside the
+//! aggregates of a `STATS` is not covered, nor is `*` or a map of options.
 //!
 //! [`covered`] leaves out each part where the meaning and the lowering are known
 //! to differ. Each `agrees_…` here is one of those, and a proof that finds
@@ -580,6 +583,14 @@ pub(super) open spec fn agrees_match(c: Call) -> bool {
 pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
         &&& agrees_match(c)
+        &&& super::matched_proof::agrees_held(q, c)
+        &&& (c.name@ == "match"@ || c.name@ == "match_phrase"@) && c.args@.len() == 2
+            ==> super::matched_proof::agrees_matched(
+            q,
+            c.args@[0],
+            c.args@[1],
+            c.name@ == "match_phrase"@,
+        )
         &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
             let t = meaning::type_of(q.cols, c.args@[0]);
             &&& !(t is Ip) && !(t is Version)
@@ -1261,6 +1272,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
+                &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
@@ -1309,7 +1321,6 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A call: `call`, `function`, `filled` and `boxed` are not proved.
 /// - A comparison: `comparison` is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
-/// - `:`: `matches` is not proved.
 /// - `IN`, with values or a query: `one_of` keeps `truth_of` of an `IN` of values only where
 ///   `reads_proved_in` holds: its operands are `proved` (`operands_proved`), or, of an `IN` of
 ///   one value that the lowering gives to the engine's comparison of a casing (`in_casing`), what
@@ -1332,7 +1343,6 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::Call(_) => true,
         Says::Compare(..) => true,
         Says::Like(l) => super::like_proof::like_waits(l),
-        Says::Match(..) => true,
         Says::In(..) | Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
         Says::Cast(..) => true,
@@ -1354,8 +1364,7 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
-    name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name == "qstr"@ || name
-        == "log"@ || name == "round"@ || name == "field_extract"@
+    name == "log"@ || name == "round"@ || name == "field_extract"@
 }
 
 /// What the term of a constant says as a condition.
@@ -1770,29 +1779,6 @@ pub(super) open spec fn gives_column(r: Val, c: expr::Column) -> bool {
     &&& forall|w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))]
         stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))
-}
-
-/// Whether a call of a function says `MATCH` or `MATCH_PHRASE` of these two.
-pub(super) open spec fn truth_match(
-    l: Lower<'_>,
-    r: Predicate,
-    field: Expr,
-    asked: Expr,
-    phrase: bool,
-    stands: Stands,
-) -> bool {
-    forall|q: Asked, w: World, at: Scope|
-        #![trigger stays_truth(w, r, at, meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)))]
-        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
-            q,
-            stands.choosing,
-            asked,
-        ) && steady(q, stands, field) && steady(q, stands, asked) ==> stays_truth(
-            w,
-            r,
-            at,
-            meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)),
-        )
 }
 
 /// Whether an expression is `left op right` of these.
