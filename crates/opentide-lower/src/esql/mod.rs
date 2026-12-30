@@ -44,6 +44,8 @@ mod once;
 mod once_proof;
 mod outline;
 mod same;
+#[cfg(verus_keep_ghost)]
+mod stages;
 mod stats;
 mod texts;
 #[cfg(verus_keep_ghost)]
