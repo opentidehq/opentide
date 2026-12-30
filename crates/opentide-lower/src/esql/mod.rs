@@ -11,6 +11,8 @@ mod among;
 mod among_proof;
 mod arithmetic;
 #[cfg(verus_keep_ghost)]
+mod arithmetic_proof;
+#[cfg(verus_keep_ghost)]
 mod array_proof;
 mod call;
 #[cfg(verus_keep_ghost)]

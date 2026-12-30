@@ -890,8 +890,7 @@ proof fn lemma_proved_kind(of: Expr)
     ensures
         !(of.says is In || of.says is InQuery),
         !(of.says is Call),
-        !(of.says is Cast || of.says is Chain),
-        of.says matches Says::Minus(x) ==> x.says is Number,
+        !(of.says is Cast),
         of.says matches Says::Like(l) ==> {
             &&& !meaning::is_casing(*l.of)
             &&& meaning::patterns_read(l)
@@ -1397,6 +1396,9 @@ proof fn lemma_constant(q: Asked, of: Expr)
     decreases of, 2nat,
 {
     lemma_proved_kind(of);
+    // A chain or `-x` of constants alone waits, but for `-` before a number.
+    reveal_with_fuel(super::fits::everywhere, 1);
+    assert(!super::fits::waits(of));
     match of.says {
         Says::All(parts) => {
             lemma_constant_all(q, of, parts@);
