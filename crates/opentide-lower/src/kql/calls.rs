@@ -11,13 +11,19 @@
 use opentide_core::duration::decimal_text;
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Scope, Stop};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, taken as taken_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
     call, date_diff, date_part as part_of_date, function, some_missing,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -44,15 +50,17 @@ use super::convert::{
 };
 use super::literal;
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{any_type, conversion_target, is_parse_json};
+use super::meaning::calls::{
+    any_type, conversion_target, first_present, is_parse_json, of_weeks, taken,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::times::{
     date_of, day, moved, of_time, part_of, period_months, period_of, period_size,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{anything, bind, converted as value_converted};
+use super::meaning::values::{anything, asks, bind, converted as value_converted, of_all};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, number_type, type_named};
+use super::meaning::{Asked, loose, number_type, type_named};
 use super::rows::{given, made};
 use super::scalar::Expressed;
 #[cfg(verus_keep_ghost)]
@@ -60,13 +68,13 @@ use super::texts::mapped_text;
 use super::texts::or_empty;
 #[cfg(verus_keep_ghost)]
 use super::texts::reads::{
-    constant_int, constant_text, date_diff_of, date_part_of, lemma_comes_through, lemma_made_add,
-    lemma_made_date_diff, lemma_made_date_part, lemma_made_multiply, lemma_of_nothing,
-    lemma_of_values, lemma_single, lemma_two,
+    constant_int, constant_text, date_diff_of, date_part_of, each_reveal, lemma_comes_through,
+    lemma_made_add, lemma_made_date_diff, lemma_made_date_part, lemma_made_multiply,
+    lemma_of_nothing, lemma_of_values, lemma_single, lemma_two,
 };
 use super::types::Type;
 #[cfg(verus_keep_ghost)]
-use crate::called::made_call;
+use crate::called::{lemma_called, lemma_calls, lemma_option, made_call};
 #[cfg(verus_keep_ghost)]
 use crate::clock::lemma_calendar;
 #[cfg(verus_keep_ghost)]
@@ -76,9 +84,13 @@ use crate::form::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
+use crate::made::{call_json, each as each_written, put_in, says_term};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::drafts::lemma_constant_worth_any;
+use crate::told::lemma_each;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::drafts::{lemma_constant_worth_any, lemma_plain_worth_any};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{
     Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
@@ -270,6 +282,13 @@ pub(super) open spec fn part_word(part: Text) -> Option<(Text, Text)> {
     } else {
         None
     }
+}
+
+/// Whether the bits of a double are one below zero: its sign is set and it is
+/// neither zero nor no number.
+pub(super) open spec fn real_below_zero(bits: u64) -> bool {
+    bits >= 0x8000_0000_0000_0000u64 && (bits & 0x7fff_ffff_ffff_ffffu64) != 0 && (bits
+        & 0x7fff_ffff_ffff_ffffu64) <= 0x7ff0_0000_0000_0000u64
 }
 
 /// Whether so many of a unit are a length that 64 bits of nanoseconds hold.
@@ -1157,6 +1176,450 @@ pub(super) proof fn lemma_passed(q: Asked, takes: Seq<Text>, number: int, ty: Ty
 {
 }
 
+// ------------------------------------------------------------------ coalesce
+/// Whether `coalesce` keeps a value: one that is there, and where it skips
+/// them, one that is no text of nothing.
+pub(super) open spec fn is_kept(v: Value, empty: bool) -> bool {
+    !(v is Missing) && !(empty && v == Value::Str(Seq::empty()))
+}
+
+/// The first value that `coalesce` keeps, or null where it keeps none.
+pub(super) open spec fn kept_first(values: Seq<Value>, empty: bool) -> Value {
+    let left = values.filter(|v: Value| is_kept(v, empty));
+    if left.len() == 0 {
+        Value::Missing
+    } else {
+        left[0]
+    }
+}
+
+/// `coalesce` of values gives the first it keeps.
+proof fn lemma_coalesced_value(e: Env, values: Seq<Value>, empty: bool)
+    ensures
+        call(
+            e,
+            means::Function::Coalesce { empty: means::Choice::Set(empty) },
+            values,
+            false,
+            nothing_own(),
+        ) == Ok::<Value, Stop>(kept_first(values, empty)),
+{
+    reveal(call);
+    let p = |v: Value| is_kept(v, empty);
+    let q = |v: Value|
+        !(v is Missing) && !(taken_of(e, means::Choice::Set(empty)) && v == Value::Str(
+            Seq::empty(),
+        ));
+    assert(p =~= q);
+}
+
+/// None kept of no values.
+proof fn lemma_kept_of_none(empty: bool)
+    ensures
+        kept_first(Seq::<Value>::empty(), empty) == Value::Missing,
+{
+    reveal_with_fuel(Seq::filter, 1);
+    assert(Seq::<Value>::empty().filter(|v: Value| is_kept(v, empty)).len() == 0);
+}
+
+/// The first that is kept of values is the first of them where it is kept, and
+/// else the first that is kept of the others.
+proof fn lemma_kept_step(values: Seq<Value>, empty: bool)
+    requires
+        values.len() > 0,
+    ensures
+        kept_first(values, empty) == (if is_kept(values[0], empty) {
+            values[0]
+        } else {
+            kept_first(values.drop_first(), empty)
+        }),
+{
+    let p = |v: Value| is_kept(v, empty);
+    let head = seq![values[0]];
+    let rest = values.drop_first();
+    assert(values =~= head + rest);
+    Seq::<Value>::filter_distributes_over_add(head, rest, p);
+    reveal_with_fuel(Seq::filter, 2);
+    assert(head.drop_last() =~= Seq::<Value>::empty());
+    if is_kept(values[0], empty) {
+        assert(head.filter(p) =~= head);
+        assert(values.filter(p) =~= head + rest.filter(p));
+        assert(values.filter(p)[0] == values[0]);
+    } else {
+        assert(head.filter(p) =~= Seq::<Value>::empty());
+        assert(values.filter(p) =~= rest.filter(p));
+    }
+}
+
+/// Of values that are all there, `coalesce` that skips texts of nothing and
+/// then gives "" for none kept is what the meaning gives: the first that is
+/// neither null nor "", and the last where all are "".
+proof fn lemma_all_there(values: Seq<Value>)
+    requires
+        values.len() > 0,
+        forall|i: int| 0 <= i < values.len() ==> !(#[trigger] values[i] is Missing),
+    ensures
+        (if kept_first(values, true) is Missing {
+            Value::Str(Seq::empty())
+        } else {
+            kept_first(values, true)
+        }) == first_present(values),
+    decreases values.len(),
+{
+    lemma_kept_step(values, true);
+    let rest = values.drop_first();
+    if values.len() == 1 {
+        assert(rest =~= Seq::<Value>::empty());
+        lemma_kept_of_none(true);
+    } else {
+        assert forall|i: int| 0 <= i < rest.len() implies !(#[trigger] rest[i] is Missing) by {
+            assert(rest[i] == values[i + 1]);
+        }
+        lemma_all_there(rest);
+    }
+}
+
+/// Of values none of which is a text of nothing, `coalesce` gives what the
+/// meaning does.
+proof fn lemma_none_empty(values: Seq<Value>)
+    requires
+        values.len() < 2 || forall|i: int|
+            0 <= i < values.len() ==> (#[trigger] values[i]) != Value::Str(Seq::empty()),
+    ensures
+        kept_first(values, false) == first_present(values),
+    decreases values.len(),
+{
+    if values.len() == 0 {
+        lemma_kept_of_none(false);
+    } else {
+        lemma_kept_step(values, false);
+        let rest = values.drop_first();
+        if values.len() == 1 {
+            assert(rest =~= Seq::<Value>::empty());
+            lemma_kept_of_none(false);
+        } else {
+            assert forall|i: int| 0 <= i < rest.len() implies (#[trigger] rest[i]) != Value::Str(
+                Seq::empty(),
+            ) by {
+                assert(rest[i] == values[i + 1]);
+            }
+            assert(values[0] != Value::Str(Seq::empty()));
+            lemma_none_empty(rest);
+        }
+    }
+}
+
+/// `coalesce` of a value and "" is the value, or "" for none.
+proof fn lemma_or_blank(e: Env, i: Value)
+    ensures
+        call(
+            e,
+            means::Function::Coalesce { empty: means::Choice::Set(false) },
+            seq![i, Value::Str(Seq::empty())],
+            false,
+            nothing_own(),
+        ) == Ok::<Value, Stop>(
+            if i is Missing {
+                Value::Str(Seq::empty())
+            } else {
+                i
+            },
+        ),
+{
+    let blank = Value::Str(Seq::empty());
+    let both = seq![i, blank];
+    lemma_coalesced_value(e, both, false);
+    lemma_kept_step(both, false);
+    assert(both.drop_first() =~= seq![blank]);
+    lemma_kept_step(seq![blank], false);
+}
+
+/// Whether none of the values that may come is null.
+pub(super) open spec fn none_missing(may: Seq<Comes>) -> bool {
+    forall|i: int, f: Fate<Value>|
+        0 <= i < may.len() && #[trigger] may[i](f) ==> (f matches Ok(v) ==> !(v is Missing))
+}
+
+/// Whether none of the values that may come is a text of nothing.
+pub(super) open spec fn none_empty(may: Seq<Comes>) -> bool {
+    forall|i: int, f: Fate<Value>|
+        0 <= i < may.len() && #[trigger] may[i](f) ==> (f matches Ok(v) ==> v != Value::Str(
+            Seq::empty(),
+        ))
+}
+
+/// Whether one of these types is that.
+pub(super) open spec fn has_of(types: Seq<Type>, of: Type) -> bool {
+    exists|i: int| 0 <= i < types.len() && #[trigger] types[i] == of
+}
+
+/// Whether a choice of values of these types is of one that a `dynamic` value
+/// or a column of no known type may be.
+pub(super) open spec fn is_mixed(types: Seq<Type>, ty: Type) -> bool {
+    loose(ty) || has_of(types, Type::Dyn) || has_of(types, Type::Unknown)
+}
+
+/// What the meaning has each argument of a choice come to: as the choice's
+/// type.
+pub(super) open spec fn arguments_taken(
+    q: Asked,
+    may: Seq<Comes>,
+    types: Seq<Type>,
+    to: Type,
+) -> Seq<Comes> {
+    Seq::new(may.len(), |i: int| taken(q, may[i], types[i], to))
+}
+
+/// Whether what each argument may come to stays what it is as the choice's
+/// type.
+pub(super) open spec fn as_they_are(q: Asked, may: Seq<Comes>, types: Seq<Type>, to: Type) -> bool {
+    forall|i: int, f: Fate<Value>|
+        0 <= i < may.len() && #[trigger] may[i](f) ==> taken(q, may[i], types[i], to)(f)
+}
+
+/// Whether these terms come to these, each.
+pub(super) open spec fn all_worth(w: World, terms: Seq<Term>, at: Scope, may: Seq<Comes>) -> bool {
+    &&& terms.len() == may.len()
+    &&& forall|i: int| 0 <= i < terms.len() ==> worth_any(w, #[trigger] terms[i], at, may[i])
+}
+
+/// What `coalesced` says of what the arguments may come to. Not said of a
+/// choice that may hold a `dynamic` value or a column of no known type beside
+/// another argument: its values are not then those of the arguments.
+pub(super) open spec fn coalesce_shape(types: Seq<Type>, ty: Type, may: Seq<Comes>) -> bool {
+    let mixed = is_mixed(types, ty);
+    &&& !(mixed && types.len() >= 2)
+    &&& (ty == Type::Str && !mixed) ==> none_missing(may)
+    &&& !(ty == Type::Str && !mixed) && types.len() >= 2 ==> none_empty(may)
+}
+
+/// The function of a `coalesce` that skips texts of nothing or does not.
+pub(super) open spec fn coalescing(empty: bool) -> means::Function {
+    means::Function::Coalesce { empty: means::Choice::Set(empty) }
+}
+
+/// `true` is read as itself.
+proof fn lemma_true_read()
+    ensures
+        form::option::<bool>(formal::Json::Bool(true)) == Some(means::Choice::Set(true)),
+{
+    let j = formal::Json::Bool(true);
+    assert(true.word() == formal::value_of(j));
+    assert(!opentide_semantics::canonical::has_key(j, "open"@));
+    assert(form::word_of::<bool>(j) == Some(true));
+}
+
+/// The outcomes of the values of some arguments are among the meaning's.
+proof fn lemma_drawn_taken(
+    q: Asked,
+    may: Seq<Comes>,
+    types: Seq<Type>,
+    ty: Type,
+    fates: Seq<Fate<Value>>,
+)
+    requires
+        drawn(may, fates),
+        as_they_are(q, may, types, ty),
+    ensures
+        drawn(arguments_taken(q, may, types, ty), fates),
+{
+    let args = arguments_taken(q, may, types, ty);
+    assert(args.len() == may.len());
+    assert forall|i: int| 0 <= i < args.len() implies (#[trigger] args[i])(fates[i]) by {
+        assert(may[i](fates[i]));
+    }
+}
+
+/// `coalesce` of terms comes to what the meaning's `coalesce` does, where no
+/// argument is the text of nothing.
+proof fn lemma_coalesce_plain(
+    w: World,
+    q: Asked,
+    x: Term,
+    args: Seq<Term>,
+    at: Scope,
+    may: Seq<Comes>,
+    types: Seq<Type>,
+    ty: Type,
+)
+    requires
+        asks(q, w, at),
+        all_worth(w, args, at, may),
+        made_call(x, coalescing(false), args),
+        as_they_are(q, may, types, ty),
+        coalesce_shape(types, ty, may),
+        !(ty == Type::Str && !is_mixed(types, ty)),
+        may.len() == types.len(),
+    ensures
+        worth_any(
+            w,
+            x,
+            at,
+            of_all(arguments_taken(q, may, types, ty), |v: Seq<Value>| first_present(v)),
+        ),
+{
+    let f = coalescing(false);
+    let taken_args = arguments_taken(q, may, types, ty);
+    let more = of_all(taken_args, |v: Seq<Value>| first_present(v));
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(may, called(w.env, f, false))(out) implies more(out) by {
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(may, fates) && out == match in_order(fates) {
+                Ok(values) => called(w.env, f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        lemma_drawn_taken(q, may, types, ty, fates);
+        lemma_each(fates.len(), |i: int| fates[i]);
+        if let Ok(values) = in_order(fates) {
+            assert(values.len() == fates.len());
+            if values.len() >= 2 {
+                assert forall|i: int| 0 <= i < values.len() implies (#[trigger] values[i])
+                    != Value::Str(Seq::empty()) by {
+                    assert(fates[i] == Ok::<Value, Stop>(values[i]));
+                    assert(may[i](fates[i]));
+                }
+            }
+            lemma_none_empty(values);
+            lemma_coalesced_value(w.env, values, false);
+        }
+        assert(drawn(taken_args, fates));
+    }
+    lemma_comes_through(w, x, f, args, at, may, more);
+}
+
+/// `coalesce` of what skips texts of nothing and "" comes to what the meaning's
+/// `coalesce` does of arguments that are all there.
+proof fn lemma_coalesce_blank(
+    w: World,
+    q: Asked,
+    x: Term,
+    skipping: Term,
+    nothing: Term,
+    args: Seq<Term>,
+    at: Scope,
+    may: Seq<Comes>,
+    types: Seq<Type>,
+    ty: Type,
+)
+    requires
+        asks(q, w, at),
+        all_worth(w, args, at, may),
+        made_call(skipping, coalescing(true), args),
+        made_call(x, coalescing(false), seq![skipping, nothing]),
+        forall|y: means::Term| #[trigger]
+            says_term(nothing.formal(), y) ==> y == means::Term::Const(Value::Str(Seq::empty())),
+        as_they_are(q, may, types, ty),
+        none_missing(may),
+        may.len() == types.len(),
+        may.len() > 0,
+    ensures
+        worth_any(
+            w,
+            x,
+            at,
+            of_all(arguments_taken(q, may, types, ty), |v: Seq<Value>| first_present(v)),
+        ),
+{
+    let first_f = coalescing(true);
+    let next_f = coalescing(false);
+    let blank = Value::Str(Seq::empty());
+    let taken_args = arguments_taken(q, may, types, ty);
+    let more = of_all(taken_args, |v: Seq<Value>| first_present(v));
+    let skipped = of_each(may, called(w.env, first_f, false));
+    lemma_comes_through(w, skipping, first_f, args, at, may, skipped);
+    lemma_plain_worth_any(w, nothing, means::Term::Const(blank), at);
+    assert(worth_any(w, nothing, at, just(blank)));
+    let parts = seq![skipped, just(blank)];
+    let given = seq![skipping, nothing];
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, next_f, false))(out) implies more(out) by {
+        let fates2 = choose|fates2: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates2) && out == match in_order(fates2) {
+                Ok(values) => called(w.env, next_f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        lemma_two(fates2);
+        assert(parts[0](fates2[0]) && parts[1](fates2[1]));
+        assert(fates2[1] == Ok::<Value, Stop>(blank));
+        let fates1 = choose|fates1: Seq<Fate<Value>>| #[trigger]
+            drawn(may, fates1) && fates2[0] == match in_order(fates1) {
+                Ok(values) => called(w.env, first_f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        lemma_drawn_taken(q, may, types, ty, fates1);
+        lemma_each(fates1.len(), |i: int| fates1[i]);
+        if let Ok(values) = in_order(fates1) {
+            assert(values.len() == fates1.len());
+            assert forall|i: int| 0 <= i < values.len() implies !(
+            #[trigger] values[i] is Missing) by {
+                assert(fates1[i] == Ok::<Value, Stop>(values[i]));
+                assert(may[i](fates1[i]));
+            }
+            lemma_coalesced_value(w.env, values, true);
+            lemma_all_there(values);
+            lemma_or_blank(w.env, kept_first(values, true));
+        }
+        assert(drawn(taken_args, fates1));
+    }
+    assert forall|i: int| 0 <= i < given.len() implies worth_any(
+        w,
+        #[trigger] given[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, next_f, given, at, parts, more);
+}
+
+/// A call of `coalesce`.
+proof fn lemma_made_coalesce(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("coalesce"@, each_written(args)),
+    ensures
+        made_call(r, coalescing(false), args),
+{
+    each_reveal!();
+    lemma_calls("coalesce"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == coalescing(false) && crate::made::terms_say(
+        each_written(args),
+        xs,
+    )) by {
+        let deep = lemma_called(r.formal(), "coalesce"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::coalesce_form);
+    }
+}
+
+/// A call of `coalesce` that skips texts of nothing.
+proof fn lemma_made_coalesce_empty(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("coalesce"@, each_written(args)),
+        put_in(first.formal(), "empty"@, formal::Json::Bool(true), r.formal()),
+    ensures
+        made_call(r, coalescing(true), args),
+{
+    each_reveal!();
+    lemma_true_read();
+    lemma_calls("coalesce"@, each_written(args));
+    lemma_option(
+        first.formal(),
+        "coalesce"@,
+        each_written(args),
+        "empty"@,
+        formal::Json::Bool(true),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == coalescing(true) && crate::made::terms_say(
+        each_written(args),
+        xs,
+    )) by {
+        let deep = lemma_called(r.formal(), "coalesce"@, each_written(args), x);
+        reveal(form::function_form);
+        reveal(form::coalesce_form);
+    }
+}
+
 } // verus!
 
 /// The function that a name is, `None` for one that has no lowering of its own.
@@ -1405,9 +1868,13 @@ pub(super) fn reparsed(profile: &Profile, term: Term, ty: Type) -> Option<Term> 
 }
 
 /// `isempty(x)`, negated for `isnotempty(x)`.
+// unproved(pending #5243): the test is the row's term made a test by
+// `convert::negated_test`, which has no contract yet; proved with it, against
+// `meaning::calls::empty_row`, which this picks the row by.
 pub(super) fn is_empty(profile: &Profile, term: Term, ty: Type, negated: bool) -> Predicate {
+    // A `guid` has no text that is empty: it is null or it is not.
     let row = match ty {
-        Type::Str | Type::Guid => "isempty::string",
+        Type::Str => "isempty::string",
         Type::Dyn | Type::Unknown => "isempty::dynamic",
         _ => "isempty::other",
     };
@@ -1416,6 +1883,10 @@ pub(super) fn is_empty(profile: &Profile, term: Term, ty: Type, negated: bool) -
 }
 
 /// `isnull(x)`, negated for `isnotnull(x)`.
+// unproved(pending #5243): the test is made by `convert::negated_test` and, of a
+// string that is no plain value, `compared::settled`, neither with a contract
+// yet. Besides, this reads a `dynamic` by `isnull::dynamic`, as the measured
+// case of `isnull(d)` says, where `meaning::calls::null_row` has `isnull::other`.
 pub(super) fn is_null(profile: &Profile, term: Term, ty: Type, negated: bool) -> Predicate {
     let row = match ty {
         // A string never is null, whatever it is.
@@ -1433,6 +1904,12 @@ pub(super) fn is_null(profile: &Profile, term: Term, ty: Type, negated: bool) ->
 }
 
 /// The first value whose test is true, all of one type.
+// unproved(pending #5243): its type is the left fold of `Type::or` over the
+// values (`any_type`), where the meaning's `case_type` folds from the right: a
+// `case` of a text, a number and a `dynamic` is `dynamic` here and unknown there.
+// Beside a text and a `dynamic` it is a text whatever else it holds. What it
+// writes (`Term::choose` of tests that the walk gives) is told against
+// `case_from` once the walk states what a test is of a value.
 pub(super) fn chosen(
     profile: &Profile,
     cases: Vec<(Predicate, Term)>,
@@ -1459,8 +1936,18 @@ pub(super) fn chosen(
 }
 
 /// Whether a type is among these.
+#[verus_spec(r =>
+    ensures
+        r == has_of(types@, of),
+)]
 fn has_type(types: &[Type], of: Type) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= types@.len(),
+            forall|k: int| 0 <= k < i ==> types@[k] != of,
+        decreases types@.len() - i,
+    ))]
     while i < types.len() {
         if types[i].is(of) {
             return true;
@@ -1481,23 +1968,141 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
 
 /// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic
 /// value alike, and is what is left if all are.
-// unproved(pending #5243)
-pub(super) fn coalesced(terms: Vec<Term>, types: &[Type]) -> Option<(Term, Type)> {
+// unproved(pending #5243): of a choice of two or more values that may hold a
+// `dynamic` value or a column of no known type, which is written as `coalesce`
+// of all but the last, that skips texts of nothing, and the last; what that
+// gives is not shown (`coalesce_shape`). Where the type is a text, a `dynamic`
+// value or a column of no known type is first its text, as the meaning has it
+// (`taken`): `tostring` of null is "", and a text is never null.
+#[verus_spec(r =>
+    requires
+        terms@.len() == types@.len(),
+        forall|i: int| 0 <= i < terms@.len() ==> plainly((#[trigger] terms@[i]).formal()),
+    ensures
+        types@.len() == 0 ==> r is None,
+        types@.len() > 0 ==> r is Some,
+        r matches Some((x, ty)) ==> {
+            &&& ty == any_type(types@)
+            &&& plainly(x.formal())
+            &&& forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
+                #![trigger asks(q, w, at), all_worth(w, terms@, at, may)]
+                asks(q, w, at) && all_worth(w, terms@, at, may) && as_they_are(
+                    q,
+                    may,
+                    types@,
+                    ty,
+                ) && coalesce_shape(types@, ty, may) ==> worth_any(
+                    w,
+                    x,
+                    at,
+                    of_all(arguments_taken(q, may, types@, ty), |v: Seq<Value>| first_present(v)),
+                )
+        },
+)]
+pub(super) fn coalesced(
+    profile: &Profile,
+    terms: Vec<Term>,
+    types: &[Type],
+) -> Option<(Term, Type)> {
     let ty = Type::one_of(types)?;
-    let mixed = ty.is_loose() || has_type(types, Type::Dyn) || has_type(types, Type::Unknown);
+    proof_decl! { let ghost all = terms@; }
+    let dynamic = has_type(types, Type::Dyn);
+    let unknown = has_type(types, Type::Unknown);
+    let mixed = ty.is_loose() || dynamic || unknown;
+    proof! { assert(mixed == is_mixed(types@, ty)); }
     if matches!(ty, Type::Str) && !mixed {
-        let first = Term::call("coalesce", terms).with("empty", true);
-        return Some((Term::call("coalesce", vec![first, Term::text("")]), ty));
+        let named = Term::call("coalesce", terms);
+        proof_decl! { let ghost call_of_all = named; }
+        let first = named.with("empty", true);
+        proof_decl! { let ghost skipping = first; }
+        let blank = Term::text("");
+        proof_decl! { let ghost nothing = blank; }
+        let both = vec![first, blank];
+        proof_decl! { let ghost given = both@; }
+        let x = Term::call("coalesce", both);
+        proof! {
+            assert(given =~= seq![skipping, nothing]);
+            lemma_made_coalesce_empty(call_of_all, skipping, all);
+            lemma_made_coalesce(x, given);
+            reveal_strlit("");
+            assert(""@ =~= Seq::<char>::empty());
+            assert forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
+                #![trigger asks(q, w, at), all_worth(w, all, at, may)]
+                asks(q, w, at) && all_worth(w, all, at, may) && as_they_are(q, may, types@, ty)
+                    && coalesce_shape(types@, ty, may) implies worth_any(
+                w,
+                x,
+                at,
+                of_all(arguments_taken(q, may, types@, ty), |v: Seq<Value>| first_present(v)),
+            ) by {
+                lemma_coalesce_blank(w, q, x, skipping, nothing, all, at, may, types@, ty);
+            }
+        }
+        return Some((x, ty));
     }
     if !mixed || terms.len() < 2 {
-        return Some((Term::call("coalesce", terms), ty));
+        let x = Term::call("coalesce", terms);
+        proof! {
+            lemma_made_coalesce(x, all);
+            assert forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
+                #![trigger asks(q, w, at), all_worth(w, all, at, may)]
+                asks(q, w, at) && all_worth(w, all, at, may) && as_they_are(q, may, types@, ty)
+                    && coalesce_shape(types@, ty, may) implies worth_any(
+                w,
+                x,
+                at,
+                of_all(arguments_taken(q, may, types@, ty), |v: Seq<Value>| first_present(v)),
+            ) by {
+                lemma_coalesce_plain(w, q, x, all, at, may, types@, ty);
+            }
+        }
+        return Some((x, ty));
     }
+    // Of a text, a `dynamic` value or a column of no known type is its text.
+    let terms = if matches!(ty, Type::Str) {
+        texts_of(profile, terms, types)
+    } else {
+        terms
+    };
     // Where all are empty or null, a dynamic value gives its last as it is. Each
     // is written once: a `coalesce` in a `coalesce` would else double at each.
     let mut first = terms;
     let last = first.pop()?;
     let first = Term::call("coalesce", first).with("empty", true);
     Some((Term::call("coalesce", vec![first, last]), ty))
+}
+
+/// The terms, those that a `dynamic` value or a column of no known type may be
+/// as texts.
+#[verus_spec(r =>
+    requires
+        terms@.len() == types@.len(),
+        forall|i: int| 0 <= i < terms@.len() ==> plainly((#[trigger] terms@[i]).formal()),
+    ensures
+        r@.len() == terms@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal()),
+)]
+fn texts_of(profile: &Profile, terms: Vec<Term>, types: &[Type]) -> Vec<Term> {
+    let mut out: Vec<Term> = Vec::with_capacity(terms.len());
+    proof_decl! { let ghost all = terms@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            all.len() == types@.len(),
+            forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).formal()),
+            out@.len() == iter.index(),
+            forall|i: int| 0 <= i < out@.len() ==> plainly((#[trigger] out@[i]).formal()),
+    ))]
+    for term in terms {
+        proof! { assert(term == all[iter.index() as int]); }
+        let ty = types[out.len()];
+        if matches!(ty, Type::Dyn | Type::Unknown) {
+            out.push(converted(profile, term, ty, Type::Str));
+        } else {
+            out.push(term);
+        }
+    }
+    out
 }
 
 /// `strcat_delim(by, a, b)`: the parts with the delimiter between each two.
@@ -1526,29 +2131,15 @@ fn not_lowered(name: &str, args: Vec<Term>) -> Term {
     Term::boxed(Boxed::new(name, Why::Unsupported, of))
 }
 
-/// `round(x, n)`.
-pub(super) fn rounded(
-    profile: &Profile,
-    name: &str,
-    value: (Term, Type),
-    digits: Term,
-) -> (Term, Type) {
-    let (value, ty) = value;
-    // The digits are a whole number that the query writes.
-    if whole_of(&digits).is_none() {
-        return (not_lowered(name, vec![value, digits]), Type::Real);
-    }
-    let value = if ty.is_number() {
-        value
-    } else {
-        converted(profile, value, ty, Type::Real)
-    };
-    let args = vec![given(value), given(digits)];
-    (made(profile, "function", name, args), Type::Real)
-}
-
 /// `bin(x, w)` and `floor(x, w)`.
-// unproved(pending #5243)
+// unproved(pending #5243): the meaning counts from the year 1 as a time that no
+// module holds (`bin::datetime`'s origin), where this writes the start of the
+// bin before the epoch, which is the same bin only by a lemma on `bin` of an
+// origin moved by a multiple of the width, and the meaning's origin is not a
+// constant that any module term can write, so what it says of a time comes to
+// the box alone (the row's `filled` has no `given` for it); a `dynamic` value is
+// converted to the width's type here and read by `bin::unknown` there; a real
+// width below zero is a box here and, by `not_positive`, a row there.
 pub(super) fn binned(
     profile: &Profile,
     name: &str,
@@ -1595,20 +2186,55 @@ pub(super) fn binned(
     (made(profile, "function", "bin::other", args), ty)
 }
 
-/// Whether a term is a constant number below zero.
-// unproved(pending #5243)
+/// Whether a term is a constant number below zero. Of a whole number that 64
+/// bits do not hold (a `Huge` constant) it says no, and nothing is said of it.
+#[verus_spec(r =>
+    ensures
+        r ==> (match get(of.formal(), "const"@) {
+            Some(formal::Json::Int(n)) => n < 0,
+            Some(formal::Json::Real(bits)) => real_below_zero(bits),
+            _ => false,
+        }),
+        (of.const_member() matches Some(v) && ((v.kind matches Is::Int(n) && n < 0)
+            || (v.kind matches Is::Real(bits) && real_below_zero(bits)))) ==> r,
+)]
 fn is_below_zero(of: &Term) -> bool {
     match of.as_constant() {
         Some((value, _)) => match value.kind {
             Is::Int(n) => n < 0,
-            Is::Real(bits) => f64::from_bits(bits) < 0.0,
+            Is::Real(bits) => is_real_below_zero(bits),
             _ => false,
         },
         None => false,
     }
 }
 
-/// Whether a constant is a list or a null.
+/// Whether the bits of a real number are one below zero: a double with its sign
+/// set that is neither zero nor no number. Without its sign a double's bits are
+/// in the order of its size, and those above infinity's are no number.
+#[verus_spec(r =>
+    ensures
+        r == real_below_zero(bits),
+)]
+fn is_real_below_zero(bits: u64) -> bool {
+    let size = bits & 0x7fff_ffff_ffff_ffff;
+    proof! {
+        assert((bits != size) == (bits >= 0x8000_0000_0000_0000u64)) by (bit_vector)
+            requires
+                size == bits & 0x7fff_ffff_ffff_ffffu64,
+        ;
+    }
+    bits != size && 0 < size && size <= 0x7ff0_0000_0000_0000
+}
+
+/// Whether a term is a constant list or null.
+#[verus_spec(r =>
+    ensures
+        r == (match get(of.formal(), "const"@) {
+            Some(formal::Json::List(_)) | Some(formal::Json::Null) => true,
+            _ => false,
+        }),
+)]
 fn is_no_width(of: &Term) -> bool {
     match of.as_constant() {
         Some((value, _)) => is_list_or_null(value),
@@ -1617,6 +2243,10 @@ fn is_no_width(of: &Term) -> bool {
 }
 
 /// Whether a value is a list or a null.
+#[verus_spec(r =>
+    ensures
+        r == (json(*of) is List || json(*of) is Null),
+)]
 fn is_list_or_null(of: &Json) -> bool {
     matches!(of.kind, Is::List(_) | Is::Null)
 }
@@ -1757,26 +2387,32 @@ fn length(seconds: i64) -> Term {
 }
 
 /// `datetime_add(unit, n, t)`. A number that the query writes has to fit as a
-/// length in nanoseconds, and one that it computes has to give a value.
+/// length in nanoseconds, and one that it computes has to give a value. The
+/// period is read in any letter case (Microsoft's page writes `Day`), and the
+/// contract says what it comes to as `lowered(p)`.
 #[verus_spec(r =>
     requires
         plainly(number.formal()),
     ensures
         r matches Some(x) ==> plainly(x.formal()) && (constant_text(*unit) matches Some(p) && {
-            &&& constant_int(number) matches Some(n) ==> forall|w: World, at: Scope, time: Comes|
-                fits_length(p, n) && #[trigger] worth_any(w, of, at, time) ==> worth_any(
+            &&& constant_int(number) matches Some(n) ==> (fits_length(p, n) && forall|
+                w: World,
+                at: Scope,
+                time: Comes,
+            | #[trigger]
+                worth_any(w, of, at, time) ==> worth_any(
                     w,
                     x,
                     at,
-                    of_time(time, |t: int| moved(p, n, t)),
-                )
+                    of_time(time, |t: int| moved(lowered(p), n, t)),
+                ))
             &&& constant_int(number) is None ==> forall|w: World, at: Scope, time: Comes, by: Comes|
                 #![trigger worth_any(w, of, at, time), worth_any(w, number, at, by)]
                 worth_any(w, of, at, time) && worth_any(w, number, at, by) && (forall|
                     f: Fate<Value>,
                 | #[trigger]
                     by(f) ==> (f matches Ok(k) && (whole(k) matches Some(n) ==> fits_length(p, n))))
-                    ==> worth_any(w, x, at, added(by, time, p))
+                    ==> worth_any(w, x, at, added(by, time, lowered(p)))
         }),
 )]
 pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
@@ -1784,19 +2420,30 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
     let unit = lowercased(text_of(unit)?);
     let one = seconds(&unit)?;
     proof_decl! {
+        let ghost lower = unit@;
         let ghost (from, k) = (of, number);
         let ghost mut factors_size = number;
+        let ghost mut settled = false;
     }
     let by = match whole_of(&number) {
         Some(n) => {
             let many = one.checked_mul(n)?;
             // A length is held in nanoseconds: about 292 years of them.
-            many.checked_mul(1_000_000_000)?;
+            let _nanos = many.checked_mul(1_000_000_000)?;
+            proof! {
+                assert(n as int * (one as int * second()) == _nanos as int) by (nonlinear_arith)
+                    requires
+                        many as int == one as int * n as int,
+                        _nanos as int == many as int * 1_000_000_000,
+                        second() == 1_000_000_000,
+                ;
+                settled = constant_int(k) == Some(n as int) && fits(n as int * (one as int * second()));
+            }
             length(many)
         }
         None => {
             let size = length(one);
-            proof! { factors_size = size; }
+            proof! { factors_size = size; settled = constant_int(k) is None; }
             let factors = vec![size, number];
             proof_decl! { let ghost given = factors@; }
             let by = Term::call("multiply", factors);
@@ -1814,30 +2461,25 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
     proof! {
         let p = constant_text(written)->0;
         let size = one * second();
-        lemma_lowered(p);
+        let pl = lowered(p);
         assert(given =~= seq![from, moved_by]);
         lemma_made_add(x, given);
-        assert(period_size(p) == Some(size) || period_size(p) is None && period_months(p) is None) by {
-            reveal_strlit("second");
-            reveal_strlit("minute");
-            reveal_strlit("hour");
-            reveal_strlit("day");
-            reveal_strlit("week");
-            reveal_strlit("month");
-            reveal_strlit("quarter");
-            reveal_strlit("year");
-        }
+        assert(pl == lower);
+        assert(period_size(pl) == Some(size));
+        assert(settled);
         if constant_int(k) is Some {
             let n = constant_int(k)->0;
+            assert(fits_length(p, n)) by {
+            }
             assert forall|w: World, at: Scope, time: Comes|
-                fits_length(p, n) && #[trigger] worth_any(w, from, at, time)
-                    implies worth_any(w, x, at, of_time(time, |t: int| moved(p, n, t))) by {
+                #[trigger] worth_any(w, from, at, time)
+                    implies worth_any(w, x, at, of_time(time, |t: int| moved(pl, n, t))) by {
                 assert(n * size == one * n * second()) by (nonlinear_arith)
                     requires
                         size == one * second(),
                 ;
                 assert(worth_any(w, moved_by, at, just(Value::Duration(n * size))));
-                lemma_moved_by(w, x, from, moved_by, at, time, p, n, size);
+                lemma_moved_by(w, x, from, moved_by, at, time, pl, n, size);
             }
         } else {
             assert forall|w: World, at: Scope, time: Comes, by: Comes|
@@ -1846,12 +2488,12 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
                     f: Fate<Value>,
                 | #[trigger]
                     by(f) ==> (f matches Ok(v) && (whole(v) matches Some(n) ==> fits_length(p, n))))
-                    implies worth_any(w, x, at, added(by, time, p)) by {
+                    implies worth_any(w, x, at, added(by, time, pl)) by {
                 let sized = factors_size;
                 assert(worth_any(w, sized, at, just(Value::Duration(size))));
                 assert forall|f: Fate<Value>| #[trigger] by(f) implies (f matches Ok(v) && (whole(v) matches Some(n) ==> fits(n * size))) by {}
                 lemma_times(w, moved_by, sized, k, at, by, size);
-                lemma_added(w, x, from, moved_by, at, time, by, p, size);
+                lemma_added(w, x, from, moved_by, at, time, by, pl, size);
             }
         }
     }
@@ -1950,11 +2592,31 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
 
 /// What `datetime_diff` gives in a unit: Kusto counts weeks as a real, and
 /// every other unit as a long.
-// unproved(pending #5243)
+#[verus_spec(r =>
+    ensures
+        r == (if of_weeks(
+            match constant_text(*unit) {
+                Some(p) => Some(Value::Str(p)),
+                None => None,
+            },
+        ) {
+            Type::Real
+        } else {
+            Type::Long
+        }),
+)]
 pub(super) fn difference_type(unit: &Term) -> Type {
+    proof! { reveal_strlit("week"); }
     match text_of(unit) {
-        Some(unit) if lowercased(unit).as_str() == "week" => Type::Real,
-        _ => Type::Long,
+        Some(unit) => {
+            let lower = lowercased(unit);
+            if lower.as_str() == "week" {
+                Type::Real
+            } else {
+                Type::Long
+            }
+        }
+        None => Type::Long,
     }
 }
 
@@ -1984,7 +2646,8 @@ fn part_named(part: &str) -> Option<&'static str> {
     }
 }
 
-/// `datetime_part(part, t)`.
+/// `datetime_part(part, t)`. The part is read in any letter case, and the
+/// contract says what it comes to as `lowered(p)`.
 #[verus_spec(r =>
     requires
         plainly(of.formal()),
@@ -1995,7 +2658,7 @@ fn part_named(part: &str) -> Option<&'static str> {
                 w,
                 x,
                 at,
-                self::part(time, p),
+                self::part(time, lowered(p)),
             )),
 )]
 pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
@@ -2017,11 +2680,11 @@ pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
         lemma_made_date_part(m0, x, args, part@);
         lemma_part_word(unit, part@);
         assert(made_call(x, date_part_of(part_of_word(part@)), args));
-        lemma_lowered(p);
+        lemma_lowered(unit);
         assert forall|w: World, at: Scope, time: Comes|
             times_fit(time) && #[trigger] worth_any(w, a, at, time)
-                implies worth_any(w, x, at, self::part(time, p)) by {
-            lemma_part(w, x, a, at, time, p, unit, part_of_word(part@));
+                implies worth_any(w, x, at, self::part(time, unit)) by {
+            lemma_part(w, x, a, at, time, unit, unit, part_of_word(part@));
         }
     }
     Some(x)
@@ -2184,4 +2847,68 @@ pub(super) fn given_back(term: Term, is_test: bool, gives: Type) -> Expressed {
         term
     };
     Expressed::Value(term, gives)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_empty, is_real_below_zero};
+    use crate::form::Term;
+    use crate::kql::profile;
+    use crate::kql::types::Type;
+
+    /// The module that `isempty` of a column of a type is.
+    fn emptiness(ty: Type, negated: bool) -> String {
+        let profile = profile().unwrap();
+        let test = is_empty(profile, Term::field("g", None), ty, negated);
+        format!("{:?}", test.draft())
+    }
+
+    #[test]
+    fn a_guid_is_empty_as_any_value_that_is_no_text_is() {
+        for negated in [false, true] {
+            assert_eq!(
+                emptiness(Type::Guid, negated),
+                emptiness(Type::Long, negated)
+            );
+            assert_ne!(
+                emptiness(Type::Guid, negated),
+                emptiness(Type::Str, negated)
+            );
+        }
+    }
+
+    #[test]
+    fn a_real_is_below_zero_as_a_double_is() {
+        for of in [
+            0.0,
+            -0.0,
+            1.5,
+            -1.5,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            5e-324,
+            -5e-324,
+            f64::MAX,
+            f64::MIN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            -f64::NAN,
+        ] {
+            assert_eq!(is_real_below_zero(of.to_bits()), of < 0.0, "{of}");
+        }
+        for bits in [0x7ff0_0000_0000_0001, 0xfff0_0000_0000_0001, u64::MAX] {
+            assert!(!is_real_below_zero(bits), "{bits:x}");
+        }
+    }
+
+    #[test]
+    fn a_text_a_dynamic_value_and_another_type_are_empty_by_their_own_row() {
+        let [text, dynamic, other, unknown] =
+            [Type::Str, Type::Dyn, Type::Long, Type::Unknown].map(|ty| emptiness(ty, false));
+        assert_ne!(text, dynamic);
+        assert_ne!(text, other);
+        assert_ne!(dynamic, other);
+        assert_eq!(dynamic, unknown);
+    }
 }
