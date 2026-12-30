@@ -160,6 +160,18 @@ pub(super) open spec fn agrees_held(q: Asked, c: Call) -> bool {
     }
 }
 
+/// What is covered of a call says what it takes of the readers of its text.
+proof fn lemma_covered_held(q: Asked, choosing: bool, of: Expr, c: Call)
+    requires
+        covered(q, choosing, of),
+        of.says == Says::Call(c),
+    ensures
+        agrees_held(q, c),
+{
+    reveal_with_fuel(everywhere, 1);
+    assert(super::fits::agrees_call(q, of));
+}
+
 /// `KQL` of a text that stands by itself, where the columns are open, is the
 /// predicate that Kibana's KQL says for the text.
 pub(super) proof fn lemma_kql_gives(
@@ -203,6 +215,8 @@ pub(super) proof fn lemma_kql_gives(
     ensures
         gives_call(l, r, "kql"@, args, stands),
 {
+    hide(covered);
+    hide(steady);
     assert forall|of: Expr| #[trigger] calls(of, "kql"@, args) implies gives_expr(
         l,
         r,
@@ -227,9 +241,7 @@ pub(super) proof fn lemma_kql_gives(
             &&& stays_worth(w, r.term, at, meaning::value(q, of))
             &&& r.one ==> !(meaning::value(q, of) is List)
         } by {
-            reveal_with_fuel(everywhere, 1);
-            assert(super::fits::agrees_call(q, of));
-            assert(agrees_held(q, c));
+            lemma_covered_held(q, stands.choosing, of, c);
             lemma_full_text(q, of, c);
             reveal(meaning::full_text);
             assert(meaning::written(c, 0) == Some(args[0]));
@@ -333,6 +345,8 @@ pub(super) proof fn lemma_qstr_gives(
     ensures
         gives_call(l, r, "qstr"@, args, stands),
 {
+    hide(covered);
+    hide(steady);
     assert forall|of: Expr| #[trigger] calls(of, "qstr"@, args) implies gives_expr(
         l,
         r,
@@ -357,9 +371,7 @@ pub(super) proof fn lemma_qstr_gives(
             &&& stays_worth(w, r.term, at, meaning::value(q, of))
             &&& r.one ==> !(meaning::value(q, of) is List)
         } by {
-            reveal_with_fuel(everywhere, 1);
-            assert(super::fits::agrees_call(q, of));
-            assert(agrees_held(q, c));
+            lemma_covered_held(q, stands.choosing, of, c);
             lemma_full_text(q, of, c);
             reveal(meaning::full_text);
             assert(meaning::written(c, 0) == Some(args[0]));

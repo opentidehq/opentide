@@ -235,6 +235,8 @@ pub(super) open spec fn is_finer(of: Val) -> bool {
 
 /// The terms of [`readings_of`] are worth them: the text, and what it reads as
 /// a date, as an address and as a boolean.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub(super) proof fn lemma_readings_worth(
     w: World,
     of: Term,

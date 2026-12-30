@@ -16,10 +16,15 @@ use super::compared_proof::{
     lemma_readings_worth, lemma_same_held, lemma_same_worth, lemma_tests_say, ordered_box,
     readings_of, single_test, terms_of, tests_these, texts_read, usual_op,
 };
-use super::condition::turned;
+#[cfg(verus_keep_ghost)]
+use super::compared_said::{
+    equal_made, finished, ipv4_pair, ipv4_text, lemma_reads_proved, lemma_sides_proved,
+    lemma_truth_equal,
+};
+use super::condition::{negated_if, turned};
 use super::expr::{Lower, Stands, pure, terms};
 #[cfg(verus_keep_ghost)]
-use super::fits::{compare_of, gives_converted, keeps, read_as_meant, text_of, truth_of};
+use super::fits::{compare_of, gives_converted, keeps, proved, read_as_meant, text_of, truth_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::same::lowered;
@@ -57,13 +62,17 @@ use vstd::prelude::*;
 
 #[verus_verify]
 impl Lower<'_> {
-    /// `==`, `!=`, `<` and the like. A literal is read as what stands beside it.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// `==`, `!=`, `<` and the like. A literal is read as what stands beside it,
+    /// and a text goes to the right of a comparison, a literal that is none
+    /// after it, which turns an order round. The orders are not proved: `ordered`.
+    #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            compare_of(*expr, operator, *left, *right) && proved(*expr)
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn comparison(
         &mut self,
         expr: &Expr,
@@ -73,28 +82,101 @@ impl Lower<'_> {
         under_not: bool,
         stands: Stands,
     ) -> Predicate {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = Stands { under_not, ..stands };
+        }
         if let Some(as_one) = self.recased(expr, operator, left, right, under_not, stands) {
+            proof! {
+                if compare_of(*expr, operator, *left, *right) && proved(*expr) {
+                    lemma_reads_proved(*expr, operator, *left, *right);
+                }
+            }
             return as_one;
         }
-        let left = self.value(left, stands);
-        let right = self.value(right, stands);
-        let (left, right, operator) = if left.literal() && !right.literal() {
-            (right, left, turned(operator))
-        } else {
-            (left, right, operator)
-        };
-        match operator {
-            Compare::Eq => equal(left, vec![right]),
-            Compare::Ne => equal(left, vec![right]).negated(),
-            Compare::Lt | Compare::Le | Compare::Gt | Compare::Ge => {
-                self.ordered(left, operator, right)
+        proof_decl! { let ghost cased = *self; }
+        let a = self.value(left, stands);
+        proof_decl! { let ghost after_left = *self; let ghost given_left = a; }
+        let b = self.value(right, stands);
+        proof_decl! { let ghost given_right = b; }
+        let r = self.sides(a, b, operator);
+        proof! {
+            if compare_of(*expr, operator, *left, *right) && proved(*expr)
+                && (operator is Eq || operator is Ne)
+            {
+                lemma_sides_proved(*expr, operator, *left, *right);
+                lemma_truth_equal(
+                    before, cased, after_left, r, *expr, operator, *left, *right, given_left,
+                    given_right, stands, whole,
+                );
             }
+        }
+        r
+    }
+
+    /// The comparison of two operands that the lowering has: a text goes to the
+    /// right of one, a literal that is none after it, and `==` and `!=` are a
+    /// test of one beside the other.
+    #[inline(never)]
+    #[verus_spec(r =>
+        ensures
+            (operator is Eq || operator is Ne) && !ipv4_pair(a, b) ==> finished(a, b, operator, r),
+    )]
+    fn sides(&self, a: Val, b: Val, operator: Compare) -> Predicate {
+        let swap = (a.literal() && !b.literal()) || (a.text().is_some() && b.text().is_none());
+        proof_decl! { let ghost given_left = a; let ghost given_right = b; }
+        let (first, second, operator_after) = if swap {
+            (b, a, turned(operator))
+        } else {
+            (a, b, operator)
+        };
+        proof_decl! { let ghost fv = first; let ghost sv = second; }
+        match operator_after {
+            Compare::Eq | Compare::Ne => {
+                // An address that a log writes as IPv6 is the IPv4 one to the
+                // engine, which holds it so: an IPv4 text is also that address as
+                // IPv6.
+                let mapped = match second.text() {
+                    Some(text) if matches!(first.ty, Ty::Ip | Ty::Unknown) => mapped_of(text),
+                    _ => None,
+                };
+                proof_decl! { let ghost also = mapped is Some; }
+                let mut values = vec![second];
+                if let Some(mapped) = mapped {
+                    values.push(Val::one(Term::constant(Constant::Ip(mapped)), Ty::Ip));
+                }
+                proof_decl! { let ghost listed = values@; }
+                let equal_to = equal(first, values);
+                proof_decl! { let ghost made = equal_to; }
+                let r = negated_if(matches!(operator_after, Compare::Ne), equal_to);
+                proof! {
+                    if !ipv4_pair(given_left, given_right) {
+                        assert(!also);
+                        assert(listed =~= seq![sv]);
+                        assert(text_of(fv) is Some ==> text_of(sv) is Some);
+                        reveal(equal_made);
+                        assert(fv == if swap {
+                            given_right
+                        } else {
+                            given_left
+                        });
+                        assert(sv == if swap {
+                            given_left
+                        } else {
+                            given_right
+                        });
+                        assert(equal_made(given_left, given_right, operator, r, made, swap, fv, sv));
+                    }
+                }
+                r
+            }
+            _ => self.ordered(first, operator_after, second),
         }
     }
 
     /// Which of two comes first.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
     fn ordered(&self, left: Val, operator: Compare, right: Val) -> Predicate {
         if matches!(left.ty, Ty::Version) || matches!(right.ty, Ty::Version) {
             return boxed_order(operator, &left, &right);
@@ -221,6 +303,18 @@ fn is_ipv4_constant(of: &Val) -> bool {
 /// Whether a text is an IPv4 address.
 fn is_ipv4(text: &str) -> bool {
     text.parse::<Ipv4Addr>().is_ok()
+}
+
+/// The IPv6 address that an IPv4 one is, as a text.
+// unproved(library): std's parser and writer of addresses.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r is Some ==> ipv4_text(text@),
+)]
+fn mapped_of(text: &str) -> Option<String> {
+    let address: Ipv4Addr = text.parse().ok()?;
+    Some(address.to_ipv6_mapped().to_string())
 }
 
 /// The order of two addresses: the engine orders an IPv4 address as the IPv6
@@ -838,5 +932,30 @@ fn finer(of: &Val) -> bool {
             None => false,
         },
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mapped_of;
+
+    #[test]
+    fn an_ipv4_text_is_also_the_ipv6_address_it_maps_to() {
+        assert_eq!(
+            mapped_of("10.9.9.9").as_deref(),
+            Some("::ffff:10.9.9.9"),
+            "the address"
+        );
+        for text in [
+            "::1",
+            "::ffff:10.9.9.9",
+            "10.9.9",
+            "010.0.0.1",
+            "10.0.0.0/8",
+            "a",
+            "",
+        ] {
+            assert_eq!(mapped_of(text), None, "{text:?}");
+        }
     }
 }
