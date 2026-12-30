@@ -8,7 +8,7 @@
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
 //! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE`, `:`, the
-//! three `IN`s, lists, casts, chains of operators, and `-x` but before a number
+//! two `IN`s, lists, casts, chains of operators, and `-x` but before a number
 //! that the lowering reads. An expression beside the aggregates of a `STATS` is
 //! not covered, nor is `*` or a map of options.
 //!
@@ -45,8 +45,8 @@
 //! `MV_SLICE`, `DATE_DIFF`, `DATE_EXTRACT`, `DAY_NAME`, `MONTH_NAME`,
 //! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, `CASE` of two arguments or more
 //! (`case_proof`), the comparisons of a
-//! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`) and of two
-//! values (`equal`).
+//! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`), of two
+//! values (`equal`) and the `IN` of values (`one_of`).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -69,6 +69,7 @@ use opentide_semantics::value::{Text, Value, column, key, listed, one};
 use opentide_semantics::words::{Case, DateCount, DateUnit, Dialect};
 use vstd::prelude::*;
 
+use super::among_proof::agrees_among;
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
 use super::expr;
@@ -789,6 +790,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
+                &&& agrees_among(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
@@ -837,7 +839,15 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A comparison: `comparison` is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
 /// - `:`: `matches` is not proved.
-/// - `IN`, with values, a query or tuples: `one_of` is not proved.
+/// - `IN`, with values or a query: `one_of` keeps `truth_of` of an `IN` of values only where
+///   `reads_proved_in` holds: its operands are `proved` (`operands_proved`), or, of an `IN` of
+///   one value that the lowering gives to the engine's comparison of a casing (`in_casing`), what
+///   stands under the casing is (`casing_reads_proved`), and of the part asked of the engine
+///   (`in_box`) nothing is. A casing is a call, and calls wait, so no `IN` that has one is
+///   `proved` yet. `AND` and `OR` read an `IN` as a test (`facts`, `one_test`, `cased_test`,
+///   `one_of_several`), which the proofs of the connectives do not know, so it waits until they
+///   do. An `IN` of a query waits for the whole query. An `IN` of tuples is proved, and
+///   Elasticsearch 9.5.6 refuses it.
 /// - A list: `array` is not proved.
 /// - A cast: it is lowered by `function`. One to a name that is no type is left
 ///   out already ([`agrees_cast`]).
@@ -850,7 +860,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::Compare(..) => true,
         Says::Like(l) => super::like_proof::like_waits(l),
         Says::Match(..) => true,
-        Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
+        Says::In(..) | Says::InQuery(..) => true,
         Says::List(_) => true,
         Says::Cast(..) => true,
         Says::Chain(..) => true,

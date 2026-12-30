@@ -6,12 +6,39 @@
 use std::slice;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
 use opentide_yaral::reading::{Call, Kind, Operator, Part, Write};
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::columns::reads;
+#[cfg(verus_keep_ghost)]
+use super::fits::{fits, placeholder_column, placeholder_input, read_term, result_column};
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{held, leaf};
 use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST};
-use crate::form::{Constant, Duration, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Constant, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed_term, plainly, says_term, term_opens};
 use crate::seal::Connective;
+#[cfg(verus_keep_ghost)]
+use crate::told::fields::lemma_open_term_taken;
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, second, value_in, worth,
+};
 use crate::words::Truth;
 
 /// The most items of an array that is lowered.
@@ -222,7 +249,7 @@ impl Lowering<'_, '_> {
             Kind::Field(_) | Kind::Column(..) => {
                 return self.field(expr, ctx, false);
             }
-            Kind::Variable(name) => return self.variable(expr, name, ctx),
+            Kind::Variable(name) => return self.variable(expr, name.as_str(), ctx),
             Kind::Count(name) => {
                 return self.count_of(name, at, ctx);
             }
@@ -265,72 +292,396 @@ impl Lowering<'_, '_> {
         };
         made.at(self.session.place(at), self.session.via())
     }
+}
 
-    // unproved(pending #5246)
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// A literal. No page has a duration in an expression, so one here is a
+    /// box.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope, depth: nat, bound: Option<Value>|
+                #![trigger worth(w, r, s, leaf(q, *expr, depth, bound))]
+                q.env == w.env && old(self).profile.says().language == "yaral"@ && plain_literal(
+                    *expr,
+                ) ==> worth(w, r, s, leaf(q, *expr, depth, bound)),
+    )]
     pub(super) fn literal(&mut self, expr: &Part, ctx: Ctx) -> Term {
+        // What the meaning of a literal is, is in the lemmas.
+        verus_exec_expr! { { hide(leaf); } };
         let at = expr.at;
         let constant = match &expr.is {
-            Kind::Text(texts) => return self.text_of(texts, at),
+            Kind::Text(texts) => {
+                let r = self.text_of(texts.as_slice(), at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope, depth: nat, bound: Option<Value>|
+                        #![trigger worth(w, r, s, leaf(q, *expr, depth, bound))]
+                        q.env == w.env && self.profile.says().language == "yaral"@ && plain_literal(
+                            *expr,
+                        ) implies worth(w, r, s, leaf(q, *expr, depth, bound)) by {
+                        lemma_text_leaf(q, *expr, *texts, depth, bound);
+                        if texts@.len() == 1 {
+                            assert(worth(w, r, s, Value::Str(texts@[0]@)));
+                        } else {
+                            assert(worth(w, r, s, taken_reading(texts@, w)));
+                        }
+                    }
+                }
+                return r;
+            }
             Kind::Int(n) => Some(Constant::Int(*n)),
             Kind::Real(x) => Some(Constant::Real(*x)),
-            Kind::Regex(pattern) => Some(Constant::Text(pattern.clone())),
-            Kind::Duration(s) => Some(Constant::Duration(Duration::seconds(*s))),
+            Kind::Regex(pattern) => Some(Constant::Text(pattern.as_str().to_owned())),
             Kind::Bool(b) => Some(Constant::Bool(*b)),
             _ => None,
         };
         match constant {
             Some(constant) => {
-                Term::constant(constant).at(self.session.place(at), self.session.via())
+                proof_decl! { let ghost of = constant; }
+                let made = Term::constant(constant);
+                proof_decl! { let ghost first = made; }
+                let r = made.at(self.session.place(at), self.session.via());
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope, depth: nat, bound: Option<Value>|
+                        #![trigger worth(w, r, s, leaf(q, *expr, depth, bound))]
+                        plain_literal(*expr) implies worth(w, r, s, leaf(q, *expr, depth, bound)) by {
+                        lemma_constant_leaf(q, *expr, of, depth, bound);
+                        lemma_constant_worth(w, of, first, s);
+                        lemma_placed_worth(w, r, first, s, leaf(q, *expr, depth, bound));
+                    }
+                }
+                r
             }
             None => self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
         }
     }
 
     /// A text, which is one of two where the literal has an unknown escape.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope|
+                readings@.len() == 1 ==> #[trigger] worth(w, r, s, Value::Str(readings@[0]@)),
+            forall|w: World, s: Scope|
+                readings@.len() == 2 && self.profile.says().language == "yaral"@ ==> #[trigger] worth(
+                    w,
+                    r,
+                    s,
+                    taken_reading(readings@, w),
+                ),
+    )]
     pub(super) fn text_of(&self, readings: &[String], at: ByteSpan) -> Term {
         let place = self.session.place(at);
-        let term = |text: &str| Term::text(text).at(place, self.session.via());
-        match readings {
-            [short, long] => {
-                let why = self.profile.unknown("string_escape");
-                Term::open(&why, term(short), term(long)).at(place, self.session.via())
+        if readings.len() == 2 {
+            let why = self.profile.unknown("string_escape");
+            let short = self.placed_text(readings[0].as_str(), place);
+            let long = self.placed_text(readings[1].as_str(), place);
+            proof_decl! { let ghost (one, other) = (short, long); }
+            let made = Term::open(&why, short, long);
+            proof_decl! { let ghost first = made; }
+            let r = made.at(place, self.session.via());
+            proof! {
+                reveal_strlit("string_escape");
+                reveal_strlit("yaral");
+                reveal_strlit("yaral:string_escape");
+                assert forall|w: World, s: Scope|
+                    self.profile.says().language == "yaral"@ implies #[trigger] worth(
+                    w,
+                    r,
+                    s,
+                    taken_reading(readings@, w),
+                ) by {
+                    assert(why.name() =~= "yaral:string_escape"@);
+                    let n = if second(w.env, "yaral:string_escape"@) {
+                        1int
+                    } else {
+                        0int
+                    };
+                    let v = Value::Str(readings@[n]@);
+                    assert(v == taken_reading(readings@, w));
+                    assert forall|x: means::Term| #[trigger] says_term(first.formal(), x) implies gives(
+                        w,
+                        x,
+                        s,
+                        v,
+                    ) by {
+                        let open = x->Open_0;
+                        let of = open.candidates->0;
+                        assert(term_opens(open, why, one.formal(), other.formal()));
+                        let chosen = if n == 0 { one } else { other };
+                        assert(says_term(chosen.formal(), of[n]));
+                        lemma_plain_gives(w, of[n], s, v);
+                        lemma_open_term_taken(w, open, s, v);
+                    }
+                    lemma_placed_worth(w, r, first, s, v);
+                }
             }
-            _ => term(readings.first().map_or("", String::as_str)),
+            r
+        } else if !readings.is_empty() {
+            let r = self.placed_text(readings[0].as_str(), place);
+            proof! {
+                assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Str(readings@[0]@)) by {
+                    lemma_text_worth(w, r, s, readings@[0]@);
+                }
+            }
+            r
+        } else {
+            self.placed_text("", place)
         }
     }
 
-    // unproved(pending #5246)
+    /// A text at a place of the query.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Const(
+                Value::Str(text@),
+            ),
+    )]
+    fn placed_text(&self, text: &str, place: ByteSpan) -> Term {
+        let made = Term::text(text);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(place, self.session.via());
+        proof! {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies x
+                == means::Term::Const(Value::Str(text@)) by {
+                lemma_dressed_term(r.formal(), first.formal(), x);
+            }
+        }
+        r
+    }
+
+    /// A variable that is no event: a column where it has one, else a box.
+    #[verus_spec(r =>
+        ensures
+            result_column(*old(self), name@, ctx) || placeholder_column(*old(self), name@, ctx) ==> {
+                &&& *final(self) == *old(self)
+                &&& forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*old(self), ctx, q, w, s)]
+                    fits(*old(self), ctx, q, w, s) ==> worth(w, r, s, held(q, name@))
+            },
+    )]
     pub(super) fn variable(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Term {
         let at = expr.at;
         let place = self.session.place(at);
         if self.outcomes.contains(name)
             && (matches!(ctx, Ctx::Grouped) || (self.rows && self.defined.contains_key(name)))
         {
-            return Term::field(name, None).at(place, self.session.via());
+            let made = Term::field(name, None);
+            proof_decl! { let ghost first = made; }
+            let r = made.at(place, self.session.via());
+            proof! {
+                assert(result_column(*self, name@, ctx));
+                assert forall|q: Asked, w: World, s: Scope| #![trigger fits(*self, ctx, q, w, s)]
+                    fits(*self, ctx, q, w, s) implies worth(w, r, s, held(q, name@)) by {
+                    lemma_result_worth(*self, ctx, q, w, s, name@, first);
+                    lemma_placed_worth(w, r, first, s, held(q, name@));
+                }
+            }
+            return r;
         }
         if let Some(found) = self.placeholders.get(name) {
             if matches!(ctx, Ctx::Grouped) {
                 if self.keys.contains(name) {
-                    return Term::field(name, None).at(place, self.session.via());
+                    let made = Term::field(name, None);
+                    proof_decl! { let ghost first = made; }
+                    let r = made.at(place, self.session.via());
+                    proof! {
+                        assert(result_column(*self, name@, ctx));
+                        assert forall|q: Asked, w: World, s: Scope|
+                            #![trigger fits(*self, ctx, q, w, s)]
+                            fits(*self, ctx, q, w, s) implies worth(w, r, s, held(q, name@)) by {
+                            lemma_result_worth(*self, ctx, q, w, s, name@, first);
+                            lemma_placed_worth(w, r, first, s, held(q, name@));
+                        }
+                    }
+                    return r;
                 }
             } else {
                 let input = match ctx {
                     Ctx::Below(one) => one,
                     // Another one that has it may be joined later than this.
-                    Ctx::Where { right } if found.inputs.contains(&right) => right,
+                    Ctx::Where { right } if has_input(found.inputs.as_slice(), right) => right,
                     Ctx::Where { .. } | Ctx::Above | Ctx::Grouped => {
-                        found.inputs.first().copied().unwrap_or(0)
+                        if found.inputs.is_empty() {
+                            0
+                        } else {
+                            found.inputs[0]
+                        }
                     }
                 };
-                let column = format!("$ph.{name}");
-                return self
-                    .named(input, &column, ctx)
-                    .at(place, self.session.via());
+                proof! { assert(input == placeholder_input(*found, ctx)); }
+                proof_decl! { let ghost found_is = *found; }
+                let mut column = "$ph.".to_owned();
+                column.push_str(name);
+                let made = self.named(input, column.as_str(), ctx);
+                let r = made.again().at(place, self.session.via());
+                proof! {
+                    reveal_strlit("$ph.");
+                    assert(column@ == "$ph."@ + name@);
+                    assert forall|q: Asked, w: World, s: Scope| #![trigger fits(*self, ctx, q, w, s)]
+                        fits(*self, ctx, q, w, s) && placeholder_column(*self, name@, ctx) implies worth(
+                        w,
+                        r,
+                        s,
+                        held(q, name@),
+                    ) by {
+                        lemma_placeholder_worth(*self, ctx, q, w, s, name@, made);
+                        lemma_placed_worth(w, r, made, s, held(q, name@));
+                    }
+                }
+                return r;
             }
         }
         self.boxed_term(expr, "yaral", Why::Unresolved, ctx)
     }
+}
 
+/// Whether an input is one of these.
+#[verus_spec(r =>
+    ensures
+        r == inputs@.contains(input),
+)]
+fn has_input(inputs: &[usize], input: usize) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= inputs@.len(),
+            forall|k: int| 0 <= k < i ==> inputs@[k] != input,
+        decreases inputs@.len() - i,
+    ))]
+    while i < inputs.len() {
+        if inputs[i] == input {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+verus! {
+
+/// The one of two readings of a text that the environment takes.
+pub(super) open spec fn taken_reading(readings: Seq<String>, w: World) -> Value {
+    Value::Str(
+        readings[if second(w.env, "yaral:string_escape"@) {
+            1int
+        } else {
+            0int
+        }]@,
+    )
+}
+
+/// Whether a part is a literal whose value the module writes as the meaning
+/// says it: no duration, and a text with one or two readings.
+pub(super) open spec fn plain_literal(part: Part) -> bool {
+    match part.is {
+        Kind::Text(texts) => texts@.len() == 1 || texts@.len() == 2,
+        Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_) => true,
+        _ => false,
+    }
+}
+
+/// The meaning of a literal that is no text is the constant written for it.
+proof fn lemma_constant_leaf(q: Asked, part: Part, of: Constant, depth: nat, bound: Option<Value>)
+    requires
+        plain_literal(part),
+        match part.is {
+            Kind::Regex(pattern) => of matches Constant::Text(text) && text@ == pattern@,
+            Kind::Int(n) => of == Constant::Int(n),
+            Kind::Real(x) => of == Constant::Real(x),
+            Kind::Bool(b) => of == Constant::Bool(b),
+            _ => false,
+        },
+    ensures
+        value_in(of) == Some(leaf(q, part, depth, bound)),
+{
+}
+
+/// The meaning of a text is one of its readings.
+proof fn lemma_text_leaf(q: Asked, part: Part, texts: Vec<String>, depth: nat, bound: Option<Value>)
+    requires
+        part.is == Kind::Text(texts),
+        texts@.len() == 1 || texts@.len() == 2,
+    ensures
+        leaf(q, part, depth, bound) == if texts@.len() == 1 {
+            Value::Str(texts@[0]@)
+        } else {
+            Value::Str(
+                texts@[if second(q.env, "yaral:string_escape"@) {
+                    1int
+                } else {
+                    0int
+                }]@,
+            )
+        },
+{
+}
+
+/// A term at its place is worth what the term is.
+proof fn lemma_placed_worth(w: World, placed: Term, of: Term, at: Scope, v: Value)
+    requires
+        dressed(placed.formal(), of.formal()),
+        plainly(of.formal()),
+        worth(w, of, at, v),
+    ensures
+        worth(w, placed, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(placed.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        lemma_dressed_term(placed.formal(), of.formal(), x);
+    }
+}
+
+/// An outcome or a key that is read by its name is worth what is held.
+proof fn lemma_result_worth(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    w: World,
+    s: Scope,
+    name: Text,
+    of: Term,
+)
+    requires
+        fits(l, ctx, q, w, s),
+        result_column(l, name, ctx),
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Field(name, None),
+    ensures
+        worth(w, of, s, held(q, name)),
+{
+    assert(gives(w, means::Term::Field(name, None), s, held(q, name)));
+}
+
+/// The column of a placeholder is worth what is held.
+proof fn lemma_placeholder_worth(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    w: World,
+    s: Scope,
+    name: Text,
+    of: Term,
+)
+    requires
+        fits(l, ctx, q, w, s),
+        placeholder_column(l, name, ctx),
+        reads(
+            of,
+            read_term(l, placeholder_input(l.placeholders.at(name)->0, ctx), "$ph."@ + name, ctx),
+        ),
+    ensures
+        worth(w, of, s, held(q, name)),
+{
+}
+
+} // verus!
+
+impl Lowering<'_, '_> {
     // unproved(pending #5246)
     pub(super) fn conditional(
         &mut self,
