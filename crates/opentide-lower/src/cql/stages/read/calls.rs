@@ -18,6 +18,8 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{Says, Stage, all_alike, assigns, each_by};
 #[cfg(verus_keep_ghost)]
+use super::super::super::meaning::captures::regex_groups;
+#[cfg(verus_keep_ghost)]
 use super::super::super::meaning::values::call_value;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
@@ -97,14 +99,16 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
 /// What the named groups of a filter function add. Only `regex()` and the expression of
 /// `test()` can write a regular expression with groups that are fields.
 pub open spec fn call_captures(query: Text, call: Call, depth: nat) -> Captures {
-    if call.name@ == "regex"@ || call.name@ == "test"@ {
+    if call.name@ == "regex"@ {
+        regex_groups(call)
+    } else if call.name@ == "test"@ {
         groups_of_call(query, call, depth)
     } else {
         Seq::empty()
     }
 }
 
-/// The same of those two: what the contract of `regex()` is to say.
+/// The same of `test()`: what its contract is to say.
 pub uninterp spec fn groups_of_call(query: Text, call: Call, depth: nat) -> Captures;
 
 // ---- What the catalogue says of a function

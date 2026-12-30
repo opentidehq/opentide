@@ -53,7 +53,7 @@ use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::calls::lemma_behind_then;
 #[cfg(verus_keep_ghost)]
-use super::named_groups;
+use super::super::meaning::captures::named_groups;
 
 verus! {
 

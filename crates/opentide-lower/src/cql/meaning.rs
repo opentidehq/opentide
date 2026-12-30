@@ -59,6 +59,7 @@ use crate::told::{answer, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use self::values::{arg_values, call_kind, call_value};
 
+pub mod captures;
 mod facts;
 pub mod format;
 pub mod numbers;
@@ -530,17 +531,25 @@ pub open spec fn plain_groups(s: Text, classes: nat) -> Option<Text>
     }
 }
 
+/// How many characters a pattern may have: with more, its groups have no number in a
+/// module. A limit of ours, not LogScale's.
+pub const LONGEST: u32 = u32::MAX;
+
 /// The pattern that is searched for: without a `(?i)` at its start, its named
 /// groups plain ones.
 pub open spec fn read_pattern(p: Text) -> Option<Text> {
-    plain_groups(
-        if starts_insensitive(p) {
-            p.skip(4)
-        } else {
-            p
-        },
-        0,
-    )
+    if p.len() > LONGEST {
+        None
+    } else {
+        plain_groups(
+            if starts_insensitive(p) {
+                p.skip(4)
+            } else {
+                p
+            },
+            0,
+        )
+    }
 }
 
 /// Whether a regular expression has a match anywhere in the text of a value:
@@ -1505,7 +1514,8 @@ pub open spec fn text_said(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: 
 
 /// `regex()` as a condition (functions-regex): on `@rawstring` and with the flag
 /// `m` when it says neither; with `strict=false` "events not matching … are not
-/// filtered out". No page says what `!` makes of that.
+/// filtered out". No page says what `!` makes of that. With `repeat=true` "multiple
+/// matches yields multiple events", which no filter does.
 pub open spec fn regex_said(q: Asked, args: Seq<(Text, Arg)>, negated: bool) -> Option<bool> {
     let name = if argument(args, "field"@) is Some {
         field_of(q, args, "field"@)
@@ -1519,7 +1529,7 @@ pub open spec fn regex_said(q: Asked, args: Seq<(Text, Arg)>, negated: bool) -> 
     };
     match (literal_of(q, args, "regex"@), name, flags, flag(q, args, "strict"@, true)) {
         (Some(pattern), Some(name), Some(flags), Some(strict)) => if !known_flags(flags) || (!strict
-            && negated) {
+            && negated) || flag(q, args, "repeat"@, false) != Some(false) {
             None
         } else {
             Some(!strict || found(q, field(q, name), pattern, flags))
