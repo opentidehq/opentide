@@ -3129,7 +3129,7 @@
    "window::by"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3217,7 +3217,7 @@
    "operator::event absent"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3253,7 +3253,7 @@
    "operator::event count"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3297,7 +3297,7 @@
    "section::outcome"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3334,7 +3334,7 @@
    "section::options"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3378,7 +3378,7 @@
    "section::options"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/options-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3414,7 +3414,7 @@
    "function::strings.to_lower"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3448,7 +3448,7 @@
    "window::by"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "time": "2026-01-01T00:59:59Z",
@@ -3487,7 +3487,7 @@
    "operator::placeholder"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3522,7 +3522,7 @@
    "function::avg"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3567,7 +3567,7 @@
    "function::array"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3617,7 +3617,7 @@
    "operator::if"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3643,7 +3643,7 @@
    "operator::if"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3677,7 +3677,7 @@
    "operator::+ - * / %"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3707,7 +3707,7 @@
    "function::window.last"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "time": "2026-01-01T00:02:00Z",
@@ -3755,7 +3755,7 @@
    "function::latest"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "time": "2026-01-01T00:02:00Z",
@@ -3803,7 +3803,7 @@
    "function::window.variance"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3844,7 +3844,7 @@
    "function::stddev"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3891,7 +3891,7 @@
    "function::window.median"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3945,7 +3945,7 @@
    "function::window.median"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -3999,7 +3999,7 @@
    "function::window.median"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -4032,7 +4032,7 @@
    "function::window.avg"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -4080,7 +4080,7 @@
    "function::window.range"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -4141,7 +4141,7 @@
    "function::arrays.max"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -4174,7 +4174,7 @@
    "function::arrays.min"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -4215,7 +4215,7 @@
    "window::after"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "time": "2026-01-01T00:10:00Z",
@@ -4299,7 +4299,7 @@
    "window::before"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "time": "2026-01-01T00:20:00Z",
@@ -4686,7 +4686,7 @@
    "section::condition"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "time": "2026-01-01T00:10:00Z",
@@ -4720,7 +4720,7 @@
    "window::by"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "time": "2026-01-01T00:59:00Z",
@@ -4756,8 +4756,8 @@
   "covers": [
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "says": "hand",
+  "source": "By hand: the data table page does not say whether it is one detection or one for each row (open: table_rows); this is the first.",
   "events": [
    {
     "fields": {
@@ -4800,7 +4800,7 @@
    "operator::event exists"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -4876,7 +4876,7 @@
    "operator::[\"key\"]"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/detection/composite-detections",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/composite-detections; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "source": "detection",
@@ -5314,7 +5314,7 @@
   "query": "stage s {\n  $h = principal.hostname\n  $h != \"\"\n  match:\n    $h by hour\n  outcome:\n    $b = sum(network.sent_bytes)\n}\n$date = timestamp.get_date($s.window_start)\nmatch:\n  $date\noutcome:\n  $hours = count_distinct($s.window_start)\n  $last = max($s.window_end)",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral; the value of window_end is assumed to be the end of the window (open: window_end)",
   "now": "2026-01-03T00:00:00Z",
   "events": [
    {
@@ -5364,7 +5364,7 @@
   "query": "stage s {\n  $h = principal.hostname\n  $h != \"\"\n  match:\n    $h by hour\n  outcome:\n    $b = sum(network.sent_bytes)\n}\n$h = $s.h\nmatch:\n  $h by day\noutcome:\n  $most = max($s.b)",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral; the value of window_end is assumed to be the end of the window (open: window_end)",
   "now": "2026-01-03T00:00:00Z",
   "events": [
    {
@@ -5418,7 +5418,7 @@
    "operator::event exists"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5474,7 +5474,7 @@
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    $a or #b > 1\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5544,7 +5544,7 @@
    "operator::any of [..]"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5591,7 +5591,7 @@
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n    $c.metadata.event_type = \"C\"\n    $user = $c.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    2 of [$a, $b, $c]\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5665,7 +5665,7 @@
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    ALL OF [$a, $b]\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5711,7 +5711,7 @@
   "query": "rule r {\n  events:\n    $u1.metadata.event_type = \"A\"\n    $u2.metadata.event_type = \"B\"\n    $h = $u1.principal.hostname\n    $port = $u1.target.port\n    $ip = $u1.target.ip\n    $ip = $u2.target.ip\n  match:\n    $h by 1h\n  condition:\n    #port > 1 and #ip = 0\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5792,7 +5792,7 @@
    "operator::event absent"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5841,7 +5841,7 @@
   "query": "rule r {\n  events:\n    $e.principal.hostname = $host\n    $host = %exclusion_table.host\n  match:\n    $host by 1h\n  outcome:\n    $match_count = count(%exclusion_table.host)\n  condition:\n    $e and #exclusion_table >= 0 and $match_count = 0\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5877,7 +5877,7 @@
   "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $h = $b.principal.hostname\n    $a.metadata.event_type = \"A\"\n    $h = $a.principal.hostname\n  match:\n    $h by 1h\n  condition:\n    $a and !$b\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -5962,7 +5962,7 @@
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  outcome:\n    $host = max($b.target.port)\n  condition:\n    $a and !$b\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -6014,7 +6014,7 @@
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $user = $a.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $user = $b.principal.user.userid\n  match:\n    $user by 1h\n  condition:\n    $a and not $b\n}",
   "covers": [],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -6341,7 +6341,7 @@
     ]
    },
    "open": {
-    "yaral:column_type": 1
+    "yaral:column_type:t.net": 1
    }
   }
  },
@@ -6379,7 +6379,7 @@
     ]
    },
    "open": {
-    "yaral:column_type": 0
+    "yaral:column_type:t.net": 0
    }
   }
  },
@@ -6391,7 +6391,7 @@
    "section::setup"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -7854,7 +7854,7 @@
    "operator::<"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -7913,7 +7913,7 @@
    "operator::any of [..]"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -7946,7 +7946,7 @@
    "operator::or"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -7979,7 +7979,7 @@
    "operator::or"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -8015,7 +8015,7 @@
    "operator::any"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -8076,7 +8076,7 @@
    "operator::or"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics",
+  "source": "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -8185,7 +8185,7 @@
    "function::strings.to_lower"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -8532,8 +8532,8 @@
   "covers": [
    "section::outcome"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search",
+  "says": "hand",
+  "source": "By hand: the outcome page wants an aggregate here, as the query has a match section; a field that match names has one value in its group.",
   "events": [
    {
     "fields": {
@@ -8901,7 +8901,7 @@
    "section::dedup"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -9249,7 +9249,7 @@
    "operator::placeholder"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -10675,7 +10675,7 @@
    "operator::placeholder"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -10707,7 +10707,7 @@
    "operator::placeholder"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -10739,7 +10739,7 @@
    "operator::placeholder"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -14758,7 +14758,7 @@
    "operator::event count"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -14801,7 +14801,7 @@
    "operator::event absent"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -14843,7 +14843,7 @@
    "operator::event count"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -14891,7 +14891,7 @@
    "operator::placeholder"
   ],
   "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started; the value of window_end is assumed to be the end of the window (open: window_end)",
   "events": [
    {
     "fields": {
@@ -15507,6 +15507,96 @@
    }
   ],
   "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a tumbling window gives one detection for each user and block (the window columns assumed)",
+  "quiet": true,
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    $e.principal.user.userid = $userid\n  match:\n    $userid by 1h\n  condition:\n    $e\n}",
+  "covers": [
+   "window::by"
+  ],
+  "says": "hand",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic",
+  "events": [
+   {
+    "time": "2026-01-01T00:30:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Alex"
+    }
+   },
+   {
+    "time": "2026-01-01T00:45:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Taylor"
+    }
+   },
+   {
+    "time": "2026-01-01T00:40:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Alex"
+    }
+   },
+   {
+    "time": "2026-01-01T01:20:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Alex"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "userid": "Alex",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "userid": "Taylor",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "userid": "Alex",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ]
+ },
+ {
+  "name": "a search whose outcome reads a repeated field without aggregating it, which the pages refuse, has a row for each value",
+  "quiet": true,
+  "query": "principal.hostname = \"h\"\noutcome:\n  $ips = principal.ip",
+  "covers": [
+   "section::outcome"
+  ],
+  "says": "hand",
+  "source": "By hand: the outcome page refuses this query, as it wants an aggregate here (https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax); no value is dropped, so the event has a row for each.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1.1.1.1",
+      "2.2.2.2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "k",
+     "principal.ip": [
+      "3.3.3.3"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
    "a"
   ]
  },
