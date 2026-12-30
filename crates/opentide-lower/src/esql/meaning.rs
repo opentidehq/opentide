@@ -97,7 +97,11 @@
 //! - The sign of a zero: a `double` of the engine has `-0.0` beside `0.0`, and
 //!   this file one zero. `BUCKET(n, -5)` of -3 is `-0.0` and of 0 is `0.0`, two
 //!   groups of a `STATS` (`TO_STRING` gives `"-0.0"`), and `MV_UNION(0.0, -0.0)`
-//!   keeps both: for a zero below zero.
+//!   keeps both: for a zero below zero. So do `MV_SORT([0.0, -0.0])`, which is
+//!   `[-0.0, 0.0]`, and `LEAST(0.0, -0.0)`, which is `-0.0` in either order.
+//! - The type of a list of numbers of several types, which is the widest one's,
+//!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
+//!   5 is divided.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -4323,6 +4327,7 @@ pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
 }
 
 /// What the parts of an `AND` are to it in a `WHERE`, part by part.
+#[verifier::spinoff_prover]
 pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
     ensures
         filtered_all(q, of, n).len() == n,
@@ -4331,11 +4336,16 @@ pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_filtered_all(q, of, (n - 1) as nat);
+        let before = (n - 1) as nat;
+        lemma_filtered_all(q, of, before);
+        let so_far = filtered_all(q, of, before);
+        let last = filtered_all_part(q, of, n - 1);
+        assert(filtered_all(q, of, n) == so_far.push(last));
     }
 }
 
 /// What the parts of an `OR` are to it in a `WHERE`, part by part.
+#[verifier::spinoff_prover]
 pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
     ensures
         filtered_any(q, of, n).len() == n,
@@ -4344,7 +4354,11 @@ pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_filtered_any(q, of, (n - 1) as nat);
+        let before = (n - 1) as nat;
+        lemma_filtered_any(q, of, before);
+        let so_far = filtered_any(q, of, before);
+        let last = filtered_any_part(q, of, n - 1);
+        assert(filtered_any(q, of, n) == so_far.push(last));
     }
 }
 

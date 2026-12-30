@@ -2123,6 +2123,7 @@ fn is_at(of: &[char], at: usize, c: char) -> bool {
             filled(t@, m) == filled(dollars(of@), m),
         r is None ==> odd_rewrite(of@),
 )]
+#[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
 #[cfg_attr(
     not(verus_keep_ghost),
     expect(

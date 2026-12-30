@@ -3,6 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 
+use super::condition::Written;
 use opentide_esql::reading::{Compare, Expr, Says};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
@@ -15,8 +16,9 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    bare, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved, said_of, steady,
-    steady_under, truth_match, truth_of,
+    asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
+    read_at, said_of, seen_gather_parts, seen_gather_upto, seen_read, seen_within, steady,
+    steady_under, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -488,6 +490,128 @@ pub(super) proof fn lemma_truth_negated(
     }
 }
 
+/// A part that is asked stands for the part of the query it is.
+pub(super) proof fn lemma_asked_at(held: Seq<(&Expr, Compare, Written)>, i: int)
+    requires
+        0 <= i < held.len(),
+    ensures
+        asked_parts(held).len() == held.len(),
+        asked_parts(held)[i] == (*held[i].0, held[i].1, held[i].2),
+{
+}
+
+/// One more of what is asked is one more of the parts of the query it stands for.
+pub(super) proof fn lemma_asked_push(
+    held: Seq<(&Expr, Compare, Written)>,
+    x: (&Expr, Compare, Written),
+)
+    ensures
+        asked_parts(held.push(x)) == asked_parts(held) + seq![(*x.0, x.1, x.2)],
+{
+    assert(asked_parts(held.push(x)) =~= asked_parts(held) + seq![(*x.0, x.1, x.2)]);
+}
+
+/// What the first `n` parts of an `AND` ask is what `gather` asks of them.
+pub(super) proof fn lemma_gather_all(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+    within: Seq<Expr>,
+    n: nat,
+)
+    requires
+        of.says matches Says::All(list) && list@ == within,
+        n <= within.len(),
+    ensures
+        seen_gather_upto(text, cols, of, n) == seen_gather_parts(text, cols, within, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_gather_all(text, cols, of, within, (n - 1) as nat);
+    }
+}
+
+/// The first part that can be read is the only one there is.
+pub(super) proof fn lemma_read_unique(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    parts: Seq<Expr>,
+    i: int,
+    j: int,
+)
+    requires
+        read_at(text, cols, choosing, and, parts, i),
+        read_at(text, cols, choosing, and, parts, j),
+    ensures
+        i == j,
+{
+    if i < j {
+        assert(!can_read(text, cols, choosing, and, parts, i));
+    } else if j < i {
+        assert(!can_read(text, cols, choosing, and, parts, j));
+    }
+}
+
+/// What `read_index` finds of the parts of an `AND` or an `OR` is what
+/// [`seen_within`] says.
+pub(super) proof fn lemma_within_parts(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+    and: bool,
+    parts: Seq<Expr>,
+    r: Option<usize>,
+)
+    requires
+        match of.says {
+            Says::All(list) => list@ == parts && and,
+            Says::Any(list) => list@ == parts && !and,
+            _ => false,
+        },
+        match r {
+            Some(k) => k < parts.len() && read_at(text, cols, choosing, and, parts, k as int),
+            None => !exists|k: int| read_at(text, cols, choosing, and, parts, k),
+        },
+    ensures
+        seen_within(text, cols, choosing, of) == match r {
+            Some(k) => Some(parts[k as int]),
+            None => None,
+        },
+{
+    if r is Some {
+        let k = r->0 as int;
+        let c = choose|i: int| read_at(text, cols, choosing, and, parts, i);
+        lemma_read_unique(text, cols, choosing, and, parts, k, c);
+    }
+}
+
+/// A condition `lone` reads one part of is read as that part.
+pub(super) proof fn lemma_read_step(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+    part: Expr,
+)
+    requires
+        seen_within(text, cols, choosing, of) == Some(part),
+    ensures
+        seen_read(text, cols, choosing, of) == seen_read(text, cols, choosing, part),
+{
+}
+
+/// Where `lone` finds no part to read, the condition is what it reads.
+pub(super) proof fn lemma_read_stops(text: Text, cols: meaning::Columns, choosing: bool, of: Expr)
+    requires
+        seen_within(text, cols, choosing, of) is None,
+    ensures
+        seen_read(text, cols, choosing, of) == of,
+{
+}
+
 /// Nothing is said of a `NOT` over a condition that `lone` finds, which
 /// [`super::fits::agrees_left`] leaves out.
 pub(super) proof fn lemma_lone_left_out(l: Lower<'_>, r: Predicate, x: Expr, stands: Stands)
@@ -758,16 +882,15 @@ proof fn lemma_truth_twice_at(
 }
 
 // A condition with no part that waits -----------------------------------------------
-/// The kinds such a condition is of: none is a comparison, a call or one of the
-/// others that [`super::fits::waits`] lists.
+/// The kinds such a condition is of: none is an order, a call or one of the others
+/// that [`super::fits::waits`] lists. A `:` is not one.
 proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
-        !(of.says is Compare || of.says is In || of.says is InQuery),
-        !(of.says is Match || of.says is Call || of.says is List),
-        !(of.says is Cast || of.says is Chain),
-        of.says matches Says::Minus(x) ==> x.says is Number,
+        !(of.says is In || of.says is InQuery),
+        !(of.says is Call),
+        !(of.says is Cast),
         of.says matches Says::Like(l) ==> {
             &&& !meaning::is_casing(*l.of)
             &&& meaning::patterns_read(l)
@@ -778,7 +901,10 @@ proof fn lemma_proved_kind(of: Expr)
                     l.is_regex,
                 ) && meaning::only_text(meaning::pattern_texts(l)[i], l.is_regex) is None
         },
+        of.says matches Says::Compare(op, left, right) ==> (op is Eq || op is Ne) && proved(*left)
+            && proved(*right),
 {
+    reveal_with_fuel(super::fits::everywhere, 2);
 }
 
 /// A part of an `AND` or `OR` with no part that waits has none either.
@@ -790,8 +916,24 @@ proof fn lemma_proved_part(of: Expr, parts: Seq<Expr>, i: int)
         0 <= i < parts.len(),
     ensures
         proved(parts[i]),
+        !(parts[i].says is Compare),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
+    reveal_with_fuel(super::fits::holds_comparison, 2);
+    assert(!super::fits::waits(of));
+    assert(!super::fits::holds_comparison(of));
+    match of.says {
+        Says::All(list) => {
+            assert(parts =~= list@);
+            assert(!super::fits::holds_comparison(list@[i]));
+        },
+        Says::Any(list) => {
+            assert(parts =~= list@);
+            assert(!super::fits::holds_comparison(list@[i]));
+        },
+        _ => {},
+    }
+    assert(!super::fits::holds_comparison(parts[i]));
 }
 
 /// The same of what a `NOT` stands over.
@@ -801,8 +943,13 @@ proof fn lemma_proved_not(of: Expr, x: Expr)
         of.says matches Says::Not(y) && *y == x,
     ensures
         proved(x),
+        !(x.says is Compare),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
+    reveal_with_fuel(super::fits::holds_comparison, 2);
+    assert(!super::fits::waits(of));
+    assert(!super::fits::holds_comparison(of));
+    assert(!super::fits::holds_comparison(x));
 }
 
 /// Such a condition is no test of a casing, and is left as none.
@@ -837,6 +984,15 @@ proof fn lemma_no_test(q: Asked, of: Expr)
         },
         Says::Like(_) => {
             reveal(meaning::one_test);
+        },
+        Says::Compare(op, left, right) => {
+            lemma_no_test(q, *left);
+            lemma_no_test(q, *right);
+            lemma_proved_kind(*left);
+            lemma_proved_kind(*right);
+            assert(!meaning::is_casing(*left) && !meaning::is_casing(*right));
+            reveal(meaning::one_test);
+            assert(meaning::one_test(q, of) is None);
         },
         _ => {
             lemma_other_test(q, of);
@@ -973,14 +1129,16 @@ proof fn lemma_other_test(q: Asked, of: Expr)
     reveal(meaning::one_test);
 }
 
-/// An `IN` and a comparison wait: a part that is one is no part with none that
-/// waits.
+/// An `IN` waits, and a comparison that has one on a side: a part that is one of
+/// these is no part with none that waits.
 pub(super) proof fn lemma_in_waits(of: Expr)
     requires
-        of.says is In || of.says is Compare,
+        of.says is In || (of.says matches Says::Compare(_, left, right) && (left.says is In
+            || right.says is In)),
     ensures
         !proved(of),
 {
+    reveal_with_fuel(super::fits::everywhere, 2);
 }
 
 /// A part with no part that waits is joined to no other.
@@ -1003,6 +1161,7 @@ proof fn lemma_plain_part(q: Asked, parts: Seq<Expr>, i: int)
 proof fn lemma_no_facts(q: Asked, of: Expr)
     requires
         proved(of),
+        !(of.says is Compare),
     ensures
         meaning::facts(q, of) == Seq::<meaning::Fact>::empty(),
         !meaning::contradicted(q, meaning::facts(q, of)),
@@ -1105,6 +1264,37 @@ proof fn lemma_negation_plain(q: Asked, of: Expr)
         super::like_proof::lemma_like_said(q, of, like, plain);
         assert(meaning::negation_truth(q, of) == not(meaning::holds(q, of)));
     }
+    if of.says is Compare {
+        lemma_negation_compare(q, of);
+    }
+}
+
+/// `NOT` of a comparison that is proved is the `not` of it.
+#[verifier::spinoff_prover]
+proof fn lemma_negation_compare(q: Asked, of: Expr)
+    requires
+        proved(of),
+        of.says is Compare,
+    ensures
+        meaning::negation_truth(q, of) == not(meaning::holds(q, of)),
+{
+    lemma_proved_kind(of);
+    match of.says {
+        Says::Compare(op, left, right) => {
+            lemma_no_test(q, *left);
+            lemma_no_test(q, *right);
+            lemma_proved_kind(*left);
+            lemma_proved_kind(*right);
+            assert(!meaning::is_casing(*left) && !meaning::is_casing(*right));
+            reveal(meaning::one_test);
+            assert(!super::compared_said::casing_branch(q, op, *left, *right));
+            assert(!super::compared_said::bool_quirk(q, op, *left, *right));
+            super::compared_said::lemma_no_lone(of);
+            super::compared_said::lemma_negation_generic(q, of, op, *left, *right);
+            super::compared_said::lemma_holds_generic(q, of, op, *left, *right);
+        },
+        _ => {},
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -1197,6 +1387,7 @@ proof fn lemma_constant(q: Asked, of: Expr)
     requires
         proved(of),
         meaning::row_free(of),
+        !(of.says is Compare),
     ensures
         forall|to: bool| #[trigger]
             meaning::decided(q, of, to) ==> meaning::holds(q, of) == meaning::said(to),
@@ -1205,6 +1396,9 @@ proof fn lemma_constant(q: Asked, of: Expr)
     decreases of, 2nat,
 {
     lemma_proved_kind(of);
+    // A chain or `-x` of constants alone waits, but for `-` before a number.
+    reveal_with_fuel(super::fits::everywhere, 1);
+    assert(!super::fits::waits(of));
     match of.says {
         Says::All(parts) => {
             lemma_constant_all(q, of, parts@);
@@ -1225,6 +1419,16 @@ proof fn lemma_constant(q: Asked, of: Expr)
         Says::Null => {},
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
+        },
+        Says::List(items) => {
+            reveal_with_fuel(super::fits::everywhere, 1);
+            reveal(super::array_proof::plain_list);
+            if items@.len() > 0 {
+                let first = items@[0].1;
+                assert(first.says is Number || first.says is Bool || first.says is Text);
+                assert(!(meaning::type_of(q.cols, first) is Null));
+            }
+            assert(!(meaning::type_of(q.cols, of) is Null));
         },
         Says::Like(like) => {
             assert(!meaning::row_free(*like.of));
@@ -1907,7 +2111,7 @@ pub(super) proof fn lemma_truth_matched(
         stands.choosing == whole.choosing,
         stands.several == whole.several,
         !stands.under_not,
-        truth_match(l, r, field, asked, false, stands),
+        super::matched_proof::truth_matched(l, r, field, asked, false, stands),
     ensures
         truth_of(l, r, expr, whole),
 {
@@ -1925,6 +2129,7 @@ pub(super) proof fn lemma_truth_matched(
         assert(covered(q, whole.choosing, asked));
         lemma_steady(q, whole, stands, field);
         lemma_steady(q, whole, stands, asked);
+        assert(super::matched_proof::agrees_matches(q, expr));
         let t = meaning::said(meaning::matched(q, field, meaning::value(q, asked), false));
         assert(stays_truth(w, r, at, t));
         lemma_said_match(q, expr, field, asked, whole);
@@ -1932,6 +2137,8 @@ pub(super) proof fn lemma_truth_matched(
 }
 
 /// A value written as a condition.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub(super) proof fn lemma_truth_as_value(
     l: Lower<'_>,
     of: Val,
@@ -2443,6 +2650,12 @@ proof fn lemma_decided_where(q: Asked, of: Expr, to: bool)
 {
     hide(meaning::value);
     hide(meaning::null_for_all);
+    if of.says is Compare {
+        reveal_with_fuel(meaning::decided, 2);
+        assert(meaning::holds(q, of) == meaning::said(to));
+        assert(meaning::filtered(q, of) == meaning::holds(q, of));
+        return;
+    }
     if meaning::row_free(of) {
         lemma_constant(q, of);
         return;
@@ -3092,6 +3305,7 @@ proof fn lemma_or_parts_constant(q: Asked, of: Expr, parts: Seq<Expr>)
 
 /// The same of an `OR`.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_or_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(list) && list@ == parts,
