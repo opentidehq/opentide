@@ -4327,6 +4327,7 @@ pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
 }
 
 /// What the parts of an `AND` are to it in a `WHERE`, part by part.
+#[verifier::spinoff_prover]
 pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
     ensures
         filtered_all(q, of, n).len() == n,
@@ -4335,11 +4336,16 @@ pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_filtered_all(q, of, (n - 1) as nat);
+        let before = (n - 1) as nat;
+        lemma_filtered_all(q, of, before);
+        let so_far = filtered_all(q, of, before);
+        let last = filtered_all_part(q, of, n - 1);
+        assert(filtered_all(q, of, n) == so_far.push(last));
     }
 }
 
 /// What the parts of an `OR` are to it in a `WHERE`, part by part.
+#[verifier::spinoff_prover]
 pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
     ensures
         filtered_any(q, of, n).len() == n,
@@ -4348,7 +4354,11 @@ pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_filtered_any(q, of, (n - 1) as nat);
+        let before = (n - 1) as nat;
+        lemma_filtered_any(q, of, before);
+        let so_far = filtered_any(q, of, before);
+        let last = filtered_any_part(q, of, n - 1);
+        assert(filtered_any(q, of, n) == so_far.push(last));
     }
 }
 
