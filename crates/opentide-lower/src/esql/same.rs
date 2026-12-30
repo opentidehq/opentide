@@ -180,7 +180,6 @@ proof fn lemma_same_unsigned_after(
 
 /// Two parts that say the same have one value, one type and one name as an
 /// operand.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_same_value(q: Asked, a: Expr, b: Expr)
     requires
         alike_parts(a, b),
@@ -194,11 +193,9 @@ pub(super) proof fn lemma_same_value(q: Asked, a: Expr, b: Expr)
     decreases a, 1nat, 0nat,
 {
     match (a.says, b.says) {
-        (Says::Number(x), Says::Number(y)) => {
-            lemma_digits(x@, y@);
-        },
         (Says::Minus(x), Says::Minus(y)) => {
             lemma_same_value(q, *x, *y);
+            lemma_same_minus(q, a, b);
         },
         (Says::List(x), Says::List(y)) => {
             assert forall|i: int| 0 <= i < x@.len() implies meaning::value(q, (#[trigger] x@[i]).1)
@@ -209,6 +206,88 @@ pub(super) proof fn lemma_same_value(q: Asked, a: Expr, b: Expr)
                 lemma_same_value(q, x@[i].1, y@[i].1);
             }
             lemma_same_parts(q, a, b, x@.len());
+            lemma_same_list(q, a, b);
+        },
+        (Says::Chain(x, r), Says::Chain(y, s)) => {
+            lemma_same_value(q, *x, *y);
+            lemma_same_chain(q, a, b, r@.len());
+            lemma_same_chained(q, a, b);
+        },
+        _ => {
+            lemma_same_leaf(q, a, b);
+        },
+    }
+}
+
+/// Two literals, names and the like that say the same.
+#[verifier::spinoff_prover]
+proof fn lemma_same_leaf(q: Asked, a: Expr, b: Expr)
+    requires
+        alike_parts(a, b),
+        repeatable(a),
+        !(a.says is Minus || a.says is List || a.says is Chain),
+    ensures
+        meaning::value(q, a) == meaning::value(q, b),
+        meaning::type_of(q.cols, a) == meaning::type_of(q.cols, b),
+        meaning::operand_name(q.cols, a) == meaning::operand_name(q.cols, b),
+        a.says is Number <==> b.says is Number,
+        a.says matches Says::Number(s) ==> (b.says matches Says::Number(t) && s@ == t@),
+{
+    match (a.says, b.says) {
+        (Says::Number(x), Says::Number(y)) => {
+            lemma_digits(x@, y@);
+        },
+        _ => {},
+    }
+}
+
+/// Two signs before parts that have one value.
+#[verifier::spinoff_prover]
+proof fn lemma_same_minus(q: Asked, a: Expr, b: Expr)
+    requires
+        alike_parts(a, b),
+        repeatable(a),
+        a.says matches Says::Minus(x) && b.says matches Says::Minus(y) && meaning::value(q, *x)
+            == meaning::value(q, *y) && meaning::type_of(q.cols, *x) == meaning::type_of(q.cols, *y)
+            && meaning::operand_name(q.cols, *x) == meaning::operand_name(q.cols, *y) && (
+        x.says is Number <==> y.says is Number) && (x.says matches Says::Number(s) ==> (
+        y.says matches Says::Number(t) && s@ == t@)),
+    ensures
+        meaning::value(q, a) == meaning::value(q, b),
+        meaning::type_of(q.cols, a) == meaning::type_of(q.cols, b),
+        meaning::operand_name(q.cols, a) == meaning::operand_name(q.cols, b),
+        a.says is Number <==> b.says is Number,
+        a.says matches Says::Number(s) ==> (b.says matches Says::Number(t) && s@ == t@),
+{
+}
+
+/// Two lists whose items have one value.
+#[verifier::spinoff_prover]
+proof fn lemma_same_list(q: Asked, a: Expr, b: Expr)
+    requires
+        alike_parts(a, b),
+        repeatable(a),
+        a.says matches Says::List(x) && b.says matches Says::List(y) && (forall|i: int|
+            0 <= i < x@.len() ==> meaning::value(q, (#[trigger] x@[i]).1) == meaning::value(
+                q,
+                y@[i].1,
+            ) && meaning::type_of(q.cols, x@[i].1) == meaning::type_of(q.cols, y@[i].1) && (
+            x@[i].1.says matches Says::Number(s) ==> (y@[i].1.says matches Says::Number(t) && s@
+                == t@)) && (x@[i].1.says is Number <==> y@[i].1.says is Number)),
+        a.says matches Says::List(x) ==> meaning::values_to(q, a, x@.len()) == meaning::values_to(
+            q,
+            b,
+            x@.len(),
+        ),
+    ensures
+        meaning::value(q, a) == meaning::value(q, b),
+        meaning::type_of(q.cols, a) == meaning::type_of(q.cols, b),
+        meaning::operand_name(q.cols, a) == meaning::operand_name(q.cols, b),
+        a.says is Number <==> b.says is Number,
+        a.says matches Says::Number(s) ==> (b.says matches Says::Number(t) && s@ == t@),
+{
+    match (a.says, b.says) {
+        (Says::List(x), Says::List(y)) => {
             let left = meaning::values_to(q, a, x@.len());
             let right = meaning::values_to(q, b, y@.len());
             assert(meaning::list_value(x@, left) =~= meaning::list_value(y@, right)) by {
@@ -240,12 +319,32 @@ pub(super) proof fn lemma_same_value(q: Asked, a: Expr, b: Expr)
                 assert(meaning::type_of(q.cols, x@[0].1) == meaning::type_of(q.cols, y@[0].1));
             }
         },
-        (Says::Chain(x, r), Says::Chain(y, s)) => {
-            lemma_same_value(q, *x, *y);
-            lemma_same_chain(q, a, b, r@.len());
-        },
         _ => {},
     }
+}
+
+/// Two chains whose steps give the same.
+#[verifier::spinoff_prover]
+proof fn lemma_same_chained(q: Asked, a: Expr, b: Expr)
+    requires
+        alike_parts(a, b),
+        repeatable(a),
+        a.says matches Says::Chain(x, r) && b.says matches Says::Chain(y, s) && meaning::value(
+            q,
+            *x,
+        ) == meaning::value(q, *y) && meaning::type_of(q.cols, *x) == meaning::type_of(q.cols, *y)
+            && meaning::operand_name(q.cols, *x) == meaning::operand_name(q.cols, *y) && (
+        x.says is Number <==> y.says is Number) && (x.says matches Says::Number(m) ==> (
+        y.says matches Says::Number(n) && m@ == n@)) && meaning::chain_value(q, a, r@.len())
+            == meaning::chain_value(q, b, r@.len()) && meaning::chain_type(q.cols, a, r@.len())
+            == meaning::chain_type(q.cols, b, r@.len()),
+    ensures
+        meaning::value(q, a) == meaning::value(q, b),
+        meaning::type_of(q.cols, a) == meaning::type_of(q.cols, b),
+        meaning::operand_name(q.cols, a) == meaning::operand_name(q.cols, b),
+        a.says is Number <==> b.says is Number,
+        a.says matches Says::Number(s) ==> (b.says matches Says::Number(t) && s@ == t@),
+{
 }
 
 /// The items of two lists that say the same have the same values.

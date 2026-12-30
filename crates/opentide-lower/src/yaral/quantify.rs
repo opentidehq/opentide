@@ -34,6 +34,10 @@ impl Lowering<'_, '_> {
         let place = self.session.place(at);
         let made = self.levels(input, &path, place, ctx)?;
         let levels = made.levels;
+        // No page says which list the `any` of a path through two repeated fields goes over.
+        if levels.len() > 1 {
+            return None;
+        }
         let saved = self.quantified.replace((at, made.leaf));
         let body = self.test_of(expr, ctx, depth);
         self.quantified = saved;

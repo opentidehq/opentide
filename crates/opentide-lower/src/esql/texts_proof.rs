@@ -3140,6 +3140,7 @@ pub(super) open spec fn replaced(
 }
 
 /// `REPLACE` by a pattern the query writes rewrites what it finds.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_replace(
     l: Lower<'_>,
     second: Lower<'_>,
