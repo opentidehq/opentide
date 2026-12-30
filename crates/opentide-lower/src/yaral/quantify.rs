@@ -5,19 +5,59 @@
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Part, Sign};
+use vstd::prelude::*;
 
 use super::aggs::AGGREGATES;
+#[cfg(verus_keep_ghost)]
+use super::boxes::{lemma_simple_all, simple, simple_one};
 use super::expr::itself;
 use super::fields::{self, Zero};
+use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::parts::{pointed, preorder};
 use super::{Ctx, Lowering, walk};
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::profile::Lowers;
 use crate::words::Truth;
 
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// Whether an `any` or `all` is in a part.
+    #[verus_spec(r =>
+        ensures
+            simple(*expr) ==> !r,
+    )]
+    pub(super) fn has_quantifier(expr: &Part) -> bool {
+        let mut parts = Vec::new();
+        parts_of(expr, &mut parts);
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                pointed(parts@) =~= preorder(*expr),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            if matches!(parts[i].is, Kind::Each(..)) {
+                proof! {
+                    if simple(*expr) {
+                        lemma_simple_all(*expr);
+                        assert(simple_one(pointed(parts@)[i as int]));
+                    }
+                }
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
 impl Lowering<'_, '_> {
     /// `any` or `all` of a path around the test that reads it, over every
     /// repeated level.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
     pub(super) fn quantify(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Option<Predicate> {
         if self.quantified_inside(expr) {
             return None;
@@ -130,11 +170,6 @@ impl Lowering<'_, '_> {
             Kind::Call(call) => self.call_truth_of(expr, call, ctx, depth),
             _ => self.boxed_truth(expr, ctx),
         }
-    }
-
-    // unproved(pending #5246)
-    pub(super) fn has_quantifier(expr: &Part) -> bool {
-        walk(expr).any(|p| matches!(p.is, Kind::Each(..)))
     }
 
     /// Whether an `any` or `all` in a test is not one the test itself reads: it

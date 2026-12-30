@@ -114,7 +114,7 @@ const fn is_test(part: &Part) -> bool {
 }
 
 /// Whether the text of `part` is a constant.
-// unproved(pending #5246)
+#[verus_spec]
 pub(super) fn is_literal(part: &Part) -> bool {
     match &part.is {
         Kind::Text(_)
@@ -234,40 +234,7 @@ impl Lowering<'_, '_> {
     pub(super) fn truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
         if depth >= NEST {
-            let term = self.boxed_deep(expr, ctx);
-            proof_decl! { let ghost asked = term; }
-            let made = Predicate::truth(term);
-            proof_decl! { let ghost first = made; }
-            let r = made.at(self.session.place(at), self.session.via());
-            proof! {
-                if covered_truth(*expr, depth as nat) && old(self).quantified is None {
-                    assert forall|q: Asked, w: World, s: Scope|
-                        #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
-                        fits(*self, ctx, q, w, s) && ready(
-                            *old(self),
-                            ctx,
-                            q,
-                            *expr,
-                            depth as nat,
-                        ) implies true_when(w, r, s, holds(q, *expr, depth as nat)) by {
-                        lemma_box_value(q, "yaral"@, *expr, true);
-                        let v = box_value(q, "yaral"@, *expr, true);
-                        assert(worth(w, asked, s, v));
-                        assert(holds(q, *expr, depth as nat) == (one(v) == Value::Bool(true)));
-                        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
-                            w,
-                            p,
-                            s,
-                            one(v) == Value::Bool(true),
-                        ) by {
-                            lemma_dressed(r.formal(), first.formal(), p);
-                            let x = p->Truth_0;
-                            lemma_truth_tells(w, x, s, v);
-                        }
-                    }
-                }
-            }
-            return r;
+            return self.deep_truth(expr, ctx, depth);
         }
         // Only these parts are tests of how many there are.
         if !matches!(ctx, Ctx::Below(_) | Ctx::Where { .. })
@@ -281,9 +248,17 @@ impl Lowering<'_, '_> {
             }
         }
         match &expr.is {
-            Kind::Compare(..) => self
-                .comparison(expr, ctx, depth)
-                .at(self.session.place(at), self.session.via()),
+            Kind::Compare(..) => {
+                let made = self.comparison(expr, ctx, depth);
+                let r = made.at(self.session.place(at), self.session.via());
+                proof! {
+                    assert forall|w: World, s: Scope, so: bool| #[trigger]
+                        true_when(w, made, s, so) implies true_when(w, r, s, so) by {
+                        lemma_placed_true(w, r, made, s, so);
+                    }
+                }
+                r
+            }
             Kind::In(..) => self
                 .within_list(expr, ctx, depth)
                 .at(self.session.place(at), self.session.via()),
@@ -332,6 +307,62 @@ impl Lowering<'_, '_> {
                 r
             }
         }
+    }
+
+    /// A test past [`NEST`] levels: the box of the part, asked of the part too.
+    #[verus_spec(r =>
+        requires
+            depth >= NEST,
+        ensures
+            covered_truth(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the proof names the depth")
+    )]
+    fn deep_truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        let at = expr.at;
+        let term = self.boxed_deep(expr, ctx);
+        proof_decl! { let ghost asked = term; }
+        let made = Predicate::truth(term);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if covered_truth(*expr, depth as nat) && old(self).quantified is None {
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                    fits(*self, ctx, q, w, s) && ready(
+                        *old(self),
+                        ctx,
+                        q,
+                        *expr,
+                        depth as nat,
+                    ) implies true_when(w, r, s, holds(q, *expr, depth as nat)) by {
+                    lemma_box_value(q, "yaral"@, *expr, true);
+                    let v = box_value(q, "yaral"@, *expr, true);
+                    assert(worth(w, asked, s, v));
+                    assert(holds(q, *expr, depth as nat) == (one(v) == Value::Bool(true)));
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                        w,
+                        p,
+                        s,
+                        one(v) == Value::Bool(true),
+                    ) by {
+                        lemma_dressed(r.formal(), first.formal(), p);
+                        let x = p->Truth_0;
+                        lemma_truth_tells(w, x, s, v);
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// A value. Proved where [`covered`] holds: a literal, a read, a part that
@@ -1103,7 +1134,7 @@ pub(super) fn has_input(inputs: &[usize], input: usize) -> bool {
 verus! {
 
 /// A lowering has grown into itself.
-proof fn lemma_still(l: Lowering)
+pub(super) proof fn lemma_still(l: Lowering)
     ensures
         grows(l, l),
 {
@@ -1184,7 +1215,8 @@ pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool
 /// value of an aggregate; past the limit a box of the part is asked of what the
 /// meaning tells it; a field or a column is one that a box is told plainly and
 /// the lowering reads; a variable or a count is one it reads; a box by its
-/// kind is asked of its reads; of the others each part in it is ready.
+/// kind is asked of its reads; of the others each part in it is ready, and a
+/// comparison has sides that both know alike ([`compare::sides_ready`]).
 pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth: nat) -> bool
     decreases part,
 {
@@ -1203,7 +1235,7 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
             _ => if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
-                forall|i: int|
+                compare::sides_ready(l, ctx, q, part, depth) && forall|i: int|
                     0 <= i < children(part).len() && is_smaller_than(children(part)[i], part)
                         ==> ready(l, ctx, q, #[trigger] children(part)[i], depth + 1)
             },
@@ -1227,6 +1259,7 @@ pub(super) proof fn lemma_same_ready(
     decreases part,
 {
     lemma_same_readable(was, is, ctx, q, part);
+    compare::lemma_same_sides(was, is, ctx, q, part, depth);
     assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
         is,
         ctx,
@@ -1473,6 +1506,24 @@ pub(super) proof fn lemma_placed_worth(w: World, placed: Term, of: Term, at: Sco
         v,
     ) by {
         lemma_dressed_term(placed.formal(), of.formal(), x);
+    }
+}
+
+/// The same of a predicate.
+proof fn lemma_placed_true(w: World, placed: Predicate, of: Predicate, at: Scope, holds: bool)
+    requires
+        dressed(placed.formal(), of.formal()),
+        true_when(w, of, at, holds),
+    ensures
+        true_when(w, placed, at, holds),
+{
+    assert forall|p: means::Predicate| #[trigger] says(placed.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        holds,
+    ) by {
+        lemma_dressed(placed.formal(), of.formal(), p);
     }
 }
 

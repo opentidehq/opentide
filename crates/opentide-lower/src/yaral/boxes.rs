@@ -122,6 +122,58 @@ pub(super) open spec fn simple(part: Part) -> bool
         )
 }
 
+/// Each part in a simple part is simple by itself.
+pub(super) proof fn lemma_simple_all(part: Part)
+    requires
+        simple(part),
+    ensures
+        forall|k: int| 0 <= k < preorder(part).len() ==> simple_one(#[trigger] preorder(part)[k]),
+    decreases part, 1nat,
+{
+    let below = preorders_under(part, children(part).len());
+    lemma_simple_under(part, children(part).len());
+    assert forall|k: int| 0 <= k < preorder(part).len() implies simple_one(
+        #[trigger] preorder(part)[k],
+    ) by {
+        if k > 0 {
+            assert(preorder(part)[k] == below[k - 1]);
+        }
+    }
+}
+
+/// The same of what is in the first `n` parts right under it.
+proof fn lemma_simple_under(part: Part, n: nat)
+    requires
+        simple(part),
+        n <= children(part).len(),
+    ensures
+        forall|k: int|
+            0 <= k < preorders_under(part, n).len() ==> simple_one(
+                #[trigger] preorders_under(part, n)[k],
+            ),
+    decreases part, 0nat, n,
+{
+    if n > 0 {
+        lemma_simple_under(part, (n - 1) as nat);
+        let child = children(part)[n - 1];
+        let before = preorders_under(part, (n - 1) as nat);
+        if is_smaller_than(child, part) {
+            lemma_simple_all(child);
+            assert forall|k: int| 0 <= k < preorders_under(part, n).len() implies simple_one(
+                #[trigger] preorders_under(part, n)[k],
+            ) by {
+                if k < before.len() {
+                    assert(preorders_under(part, n)[k] == before[k]);
+                } else {
+                    assert(preorders_under(part, n)[k] == preorder(child)[k - before.len()]);
+                }
+            }
+        } else {
+            assert(preorders_under(part, n) =~= before);
+        }
+    }
+}
+
 /// Whether what a part itself tells a box in the meaning (`told`) is what the
 /// box of the lowering is asked of it ([`own_told`]), then of the parts in it.
 /// It is not where the meaning tells a box more than the lowering asks:
