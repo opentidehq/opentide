@@ -410,6 +410,10 @@ impl Kql<'_> {
             other => other,
         };
         match how {
+            Membership::Texts(op, Quantor::All) if compared::has_run_time_list(&values) => {
+                let test = searched::all_found(profile, op, written, &left, values);
+                Expressed::Test(test)
+            }
             Membership::Texts(op, how) => {
                 let test = searched::on_text(profile, op, written, left, values, how);
                 Expressed::Test(test)
