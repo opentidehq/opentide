@@ -460,10 +460,68 @@ fn a_whole_number_with_white_space_behind_is_no_time() {
         "index=a earliest=\"1\"",
         "index=a earliest=\"-1h \"",
         "index=a earliest=\"-3600 \"",
-        "index=a latest=\"now \"",
+        "index=a latest=\"@d-1h \"",
     ] {
         let said = window(query);
         assert!(!said.contains("\"box\""), "{query}: {said}");
+    }
+}
+
+/// Splunk refuses a start after its end and a time that it does not hold, and the run stops. The
+/// module says so only where it can happen: a window that goes back, with its start before its end,
+/// has nothing that stops.
+#[test]
+fn a_window_stops_only_where_splunk_may_refuse_it() {
+    let module = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        assert!(lowered.gave_up.is_none(), "{query}");
+        lowered.module.write()
+    };
+    for query in [
+        "index=a",
+        "index=a earliest=-1h",
+        "index=a earliest=-60m@m latest=now",
+        "index=a earliest=-2h latest=-1h",
+        "index=a earliest=-65m@m latest=-5m@m",
+        "index=a earliest=-7d@d latest=@d",
+        "index=a earliest=-3600 latest=-60",
+        "index=a earliest=0 latest=-1h",
+        "index=a earliest=1 latest=now",
+        "index=a earliest=1 latest=-1h",
+        "index=a earliest=1700000000 latest=1700003600",
+        "index=a _index_earliest=-15m",
+        "index=a latest=@d",
+        "index=a latest=@d-5900d",
+        "| tstats count where index=a earliest=1700000000",
+    ] {
+        let said = module(query);
+        assert!(!said.contains("\"past\":\"fail\""), "{query}: {said}");
+    }
+    let always = "\"where\":{\"lit\":true}";
+    for query in [
+        "index=a earliest=-1h latest=-2h",
+        "index=a earliest=1700003600 latest=1700000000",
+        "index=a earliest=\"now \"",
+        "index=a earliest=2147483648",
+        "index=a earliest=99999999999999999999",
+        "index=a earliest=-9999999999h",
+        "index=a earliest=-1h _index_latest=\"1 \"",
+        "index=a hoursago=2 latest=\"@h \"",
+    ] {
+        let said = module(query);
+        assert!(said.contains(always), "{query}: {said}");
+    }
+    for query in [
+        "index=a latest=+1h",
+        "index=a earliest=-1d@d latest=@d",
+        "index=a latest=@d-6300d",
+        "index=a earliest=-18000d",
+        "index=a earliest=1700000000",
+        "index=a earliest=-1h latest=1700000000",
+    ] {
+        let said = module(query);
+        let may = said.contains("\"past\":\"fail\"") && !said.contains(always);
+        assert!(may, "{query}: {said}");
     }
 }
 
@@ -473,7 +531,7 @@ fn a_word_of_the_window_is_never_a_field() {
     for query in [
         "index=a (x=1 OR hoursago=2)",
         "index=a NOT earliest IN (-1h)",
-        "index=a _index_earliest!=-1h",
+        "| tstats count where index=a _index_earliest!=-1h",
         "index=a | search hoursago=2",
         "index=a [ search index=b | table earliest latest ]",
     ] {

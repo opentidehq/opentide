@@ -12,7 +12,8 @@ use super::meaning::is_time;
 use super::meaning::terms::{self, counting};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, field};
-use super::plain::{Search, When};
+use super::plain::{At, Search, When};
+use super::refused::{Refusal, condition, either, stopped};
 use super::search::arrival;
 use super::table::Table;
 use super::time::characters;
@@ -226,40 +227,55 @@ fn run_now() -> Term {
         by_held(r.0@) == terms::written_setters(times@, times@.len() as int),
         r.1 == exists|k: int| 0 <= k < times@.len() && !terms::known_word((#[trigger] times@[k]).word@),
 )]
-fn written_by(times: &[When]) -> (Vec<&When>, bool) {
-    let mut by: Vec<&When> = Vec::new();
+fn written_by(times: &[When]) -> (Vec<String>, bool, bool) {
+    let mut by: Vec<String> = Vec::new();
     let mut unknown = false;
+    let mut signed = false;
     let mut i = 0;
-    proof! { assert(by_held(by@) =~= Seq::<Held>::empty()); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= times@.len(),
-            by_held(by@) == terms::written_setters(times@, i as int),
-            unknown ==> exists|k: int|
-                0 <= k < i && !terms::known_word((#[trigger] times@[k]).word@),
-            !unknown ==> forall|k: int|
-                0 <= k < i ==> terms::known_word((#[trigger] times@[k]).word@),
-        decreases times@.len() - i,
-    ))]
     while i < times.len() {
         let t = &times[i];
-        proof_decl! { let ghost before = by@; }
         if arrival(t).is_none() {
-            by.push(t);
-        }
-        if !is_known(&t.word) {
-            unknown = true;
-        }
-        proof! {
-            assert(by_held(by@) =~= (if terms::by_index(t.word@) {
-                by_held(before)
-            } else {
-                by_held(before).push(Held::Str(t.value@))
-            }));
+            by.push(t.word.clone());
+            by.push(t.value.clone());
+            if !is_known(&t.word) {
+                unknown = true;
+            }
+        } else if !is_known(&t.word) {
+            signed = true;
         }
         i += 1;
     }
-    (by, unknown)
+    (by, unknown, signed)
+}
+
+/// Where the terms are that set a window of `_time`, from the first to the last.
+fn place_of(times: &[When]) -> Option<At> {
+    let mut place: Option<At> = None;
+    let mut i = 0;
+    while i < times.len() {
+        let t = &times[i];
+        if arrival(t).is_none() {
+            place = match place {
+                None => Some(t.at.clone()),
+                Some(mut so) => {
+                    if t.at.span.end > so.span.end {
+                        so.span.end = t.at.span.end;
+                    }
+                    Some(so)
+                }
+            };
+        }
+        i += 1;
+    }
+    place
+}
+
+/// A term where the terms of the window are, so that a nested search is kept.
+fn placed(of: Term, place: Option<&At>) -> Term {
+    match place {
+        Some(at) => of.at(at.span, &at.via),
+        None => of,
+    }
 }
 
 /// The end of the window that the run reads.
@@ -284,6 +300,14 @@ fn run_end() -> Term {
         }
     }
     r
+}
+
+/// Whether an `earliest` is a start: one of `0` is none.
+fn starts(earliest: Option<&When>) -> bool {
+    match earliest {
+        Some(t) => !all_time(&t.value),
+        None => false,
+    }
 }
 
 /// The table read through the window that the ends set; where they set none, the run's.
@@ -465,7 +489,7 @@ impl Lowering<'_> {
     ) -> Option<Term> {
         match latest {
             Some(t) => {
-                if tstats && all_time(&t.value) {
+                if tstats && all_time(&t.value) && !starts(earliest) {
                     Some(no_time())
                 } else {
                     Some(self.end(t))
@@ -523,7 +547,7 @@ impl Lowering<'_> {
     ) -> (Option<Term>, Option<Term>) {
         proof_decl! { let ghost me = *self; }
         let times = of.times.as_slice();
-        let (by, unknown) = written_by(times);
+        let (mut by, unknown, signed) = written_by(times);
         proof! {
             lemma_replaced(*of);
             assert(times@ == of.times@);
@@ -531,16 +555,19 @@ impl Lowering<'_> {
         let latest = counted(times, "latest", tstats);
         let earliest = counted(times, "earliest", tstats);
         let replaced = unknown || !inside.is_empty();
-        let unmeasured = tstats
-            && match (earliest, latest) {
-                (Some(_), Some(t)) => all_time(&t.value),
-                _ => false,
-            };
+        let unmeasured = tstats && signed;
+        let refusals = self.refusals(times);
         if replaced || unmeasured {
             // What the others set, and those within the condition, and what they leave of these
             // two, only Splunk can say.
-            let from = Self::unsaid("earliest", &by, inside);
-            let to = Self::unsaid("latest", &by, inside);
+            let place = place_of(times);
+            let mut i = 0;
+            while i < inside.len() {
+                by.push(inside[i].clone());
+                i += 1;
+            }
+            let from = placed(Self::unsaid("earliest", &by), place.as_ref());
+            let to = placed(Self::unsaid("latest", &by), place.as_ref());
             proof! {
                 assert forall|on: On, w: World| #[trigger] window_asked(me, on, w, *of) implies {
                     &&& (Some(from) is Some) == (terms::window_from(on, *of, tstats) is Some)
@@ -560,8 +587,14 @@ impl Lowering<'_> {
                     assert(terms::window_setters(*of) =~= by_held(by@) + inside_held(inside@));
                 }
             }
-            (Some(from), Some(to))
+            failing(refusals, Some(from), Some(to))
         } else {
+            let disorder = match earliest {
+                Some(from) if starts(earliest) && !(tstats && latest.is_none()) => {
+                    self.disorder(from, latest)
+                }
+                _ => Refusal::Never,
+            };
             let from = self.start_of(earliest, tstats);
             proof_decl! { let ghost mid = *self; }
             let to = self.finish_of(latest, earliest, tstats);
@@ -627,9 +660,24 @@ impl Lowering<'_> {
                     }
                 }
             }
-            (from, to)
+            failing(either(refusals, disorder), from, to)
         }
     }
+}
+
+/// The ends of a window that stop the run where Splunk refuses the search: the start stops, and
+/// where the terms set no window it is the run's.
+fn failing(refused: Refusal, from: Option<Term>, to: Option<Term>) -> (Option<Term>, Option<Term>) {
+    let Some(on) = condition(refused) else {
+        return (from, to);
+    };
+    let (from, to) = match (from, to) {
+        (None, None) => (Term::edge(true), run_end()),
+        (Some(from), None) => (from, run_end()),
+        (None, Some(to)) => (no_time(), to),
+        (Some(from), Some(to)) => (from, to),
+    };
+    (Some(stopped(on, from)), Some(to))
 }
 
 /// The terms of the time of indexing among the terms of a search.

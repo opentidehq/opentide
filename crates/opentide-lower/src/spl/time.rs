@@ -1,6 +1,7 @@
 //! Splunk's words for times: `-1d@d`, `now`, `1h`.
 
 use super::Lowering;
+use super::refused::{LAST, ends_in_offset};
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms;
 #[cfg(verus_keep_ghost)]
@@ -258,7 +259,7 @@ pub(super) fn between(of: &[char], from: usize, to: usize) -> String {
             }
         }),
 )]
-fn step(of: &[char], at: usize, to: usize) -> Option<(Step, usize)> {
+pub(super) fn step(of: &[char], at: usize, to: usize) -> Option<(Step, usize)> {
     let sign = of[at];
     let mut end = at + 1;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -305,7 +306,7 @@ fn step(of: &[char], at: usize, to: usize) -> Option<(Step, usize)> {
     ensures
         r@ == terms::without_white_behind(of@),
 )]
-fn cut_behind(of: &str) -> String {
+pub(super) fn cut_behind(of: &str) -> String {
     let all = characters(of);
     let mut to = all.len();
     proof! { assert(of@.take(to as int) =~= of@); }
@@ -556,6 +557,11 @@ impl Lowering<'_> {
             let ghost part = Step::Move { minus, many, by };
         }
         let seconds = match by {
+            // Splunk reads an amount of seconds in 32 bits (measured).
+            Unit::Seconds(1) => match many % 4_294_967_296 {
+                held if held < 2_147_483_648 => Some(held),
+                _ => None,
+            },
             Unit::Seconds(each) => many.checked_mul(each),
             Unit::Days(each) => {
                 let utc = match &self.zone {
@@ -674,7 +680,7 @@ pub(super) fn digits_from(of: &[char], from: usize) -> bool {
     clippy::question_mark,
     reason = "a proof stands between the test and the return"
 )]
-fn number(of: &[char]) -> Option<i64> {
+pub(super) fn number(of: &[char]) -> Option<i64> {
     let mut i = 0;
     let mut n: i64 = 0;
     proof! {
@@ -745,8 +751,8 @@ impl Lowering<'_> {
         let of = cut.as_str();
         let unchanged = of == original;
         let written = characters(of);
-        // Splunk refuses digits with white space behind them: `earliest="1 "` is an error.
-        let whole = !written.is_empty() && digits_from(&written, 0);
+        // Splunk refuses white space behind all but an offset: `earliest="1 "` is an error.
+        let whole = !ends_in_offset(&written);
         proof! {
             lemma_cut_once(raw);
             lemma_whole_digits(of@);
@@ -797,7 +803,13 @@ impl Lowering<'_> {
         if !signed && !written.is_empty() && digits_from(&written, 0) {
             proof! { lemma_leading_is(of@, of@.len() as int); }
             // `earliest=1` is the usual way to write "from the start".
-            if let Some(seconds) = number(&written) {
+            let Some(seconds) = number(&written) else {
+                return None;
+            };
+            {
+                if seconds > LAST {
+                    return None;
+                }
                 let Some(at) = seconds.checked_mul(1_000_000_000) else {
                     proof! {
                         assert forall|on: On, w: World, sc: Scope|

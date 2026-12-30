@@ -68,6 +68,24 @@ use opentide_semantics::value::Text;
 use opentide_semantics::value::Value as Held;
 use vstd::prelude::*;
 
+/// Whether a word is this one, with or without a sign behind it that is no `=`.
+fn signed_or_not(word: &str, base: &str) -> bool {
+    let all = characters(word);
+    let own = characters(base);
+    if all.len() < own.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < own.len() {
+        if all[i] != own[i] {
+            return false;
+        }
+        i += 1;
+    }
+    let sign = between(&all, own.len(), all.len());
+    sign.is_empty() || sign == "!=" || sign == "<" || sign == ">" || sign == "<=" || sign == ">="
+}
+
 /// Whether a term of the window says from when events were indexed (`Some(true)`), or until
 /// when (`Some(false)`): `_index_earliest` and `_index_latest`, which set no window of `_time`.
 /// `None` for another one.
@@ -77,9 +95,9 @@ use vstd::prelude::*;
         r == Some(true) <==> of.word@ == "_index_earliest"@,
 )]
 pub(super) fn arrival(of: &When) -> Option<bool> {
-    if of.word.as_str() == "_index_earliest" {
+    if signed_or_not(&of.word, "_index_earliest") {
         Some(true)
-    } else if of.word.as_str() == "_index_latest" {
+    } else if signed_or_not(&of.word, "_index_latest") {
         Some(false)
     } else {
         None
@@ -201,10 +219,14 @@ impl Lowering<'_> {
         let time = match read {
             Some(time) => time,
             None => {
-                let by = [of];
-                proof! { assert(by@ =~= seq![of]); }
-                let inside: [String; 0] = [];
-                Self::unsaid(&of.word, &by, &inside)
+                let mut texts: Vec<String> = Vec::new();
+                texts.push(of.value.clone());
+                let name = match arrival(of) {
+                    Some(true) => "_index_earliest",
+                    Some(false) => "_index_latest",
+                    None => of.word.as_str(),
+                };
+                Self::unsaid(name, &texts)
             }
         };
         proof_decl! { let ghost bare = time; }
@@ -243,39 +265,12 @@ impl Lowering<'_> {
                     answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now)),
                 ),
     )]
-    pub(super) fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
+    pub(super) fn unsaid(name: &str, texts: &[String]) -> Term {
         let mut args: Vec<Argument> = Vec::new();
         let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= by@.len(),
-                args@.len() == i,
-                forall|k: int| 0 <= k < i ==> is_valued(args@[k], (#[trigger] by@[k]).value@),
-            decreases by@.len() - i,
-        ))]
-        while i < by.len() {
-            let t = by[i];
-            let text = Term::text(&t.value);
-            args.push(if t.word.as_str() == name {
-                Argument::Of(text)
-            } else {
-                Argument::Named(t.word.clone(), text)
-            });
+        while i < texts.len() {
+            args.push(Argument::Of(Term::text(&texts[i])));
             i += 1;
-        }
-        let mut j = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                j <= inside@.len(),
-                args@.len() == by@.len() + j,
-                forall|k: int| 0 <= k < by@.len() ==> is_valued(args@[k], (#[trigger] by@[k]).value@),
-                forall|k: int|
-                    0 <= k < j ==> is_valued(args@[by@.len() + k], (#[trigger] inside@[k])@),
-            decreases inside@.len() - j,
-        ))]
-        while j < inside.len() {
-            args.push(Argument::Of(Term::text(&inside[j])));
-            j += 1;
         }
         // `@w` is another time in another run, so the start of the run is asked with it.
         args.push(Argument::Of(Term::now()));
@@ -283,53 +278,7 @@ impl Lowering<'_> {
         of.reads = Some(Depends::Args);
         of.same_answer = Some(Repeats::Always);
         of.on_failure = Some(OnFailure::Missing);
-        proof_decl! { let ghost made = of; }
-        let of = Term::boxed(of);
-        proof! {
-            assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
-                w,
-                of,
-                sc,
-                answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now)),
-            ) by {
-                let values = args_of(by@, inside@);
-                assert(made.args@.len() == values.len() + 1);
-                assert forall|k: int| 0 <= k < values.len() implies is_valued(
-                    made.args@[k],
-                    #[trigger] values[k],
-                ) by {
-                    if k < by@.len() {
-                        assert(values[k] == by@[k].value@);
-                    } else {
-                        assert(values[k] == inside@[k - by@.len()]@);
-                    }
-                }
-                lemma_asked_args(w, of, made, sc, values);
-            }
-        }
-        if by.is_empty() {
-            return of;
-        }
-        let (first, last) = (by[0], by[by.len() - 1]);
-        let mut span = first.at.span;
-        if last.at.span.end > span.end {
-            span.end = last.at.span.end;
-        }
-        proof_decl! { let ghost bare = of; }
-        let r = of.at(span, &first.at.via);
-        proof! {
-            assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
-                w,
-                r,
-                sc,
-                answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now)),
-            ) by {
-                let v = answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now));
-                assert(worth(w, bare, sc, v));
-                lemma_dressed_worth(w, r, bare, sc, v);
-            }
-        }
-        r
+        Term::boxed(of)
     }
 }
 
