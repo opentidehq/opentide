@@ -67,9 +67,6 @@ use opentide_cql::reading::Call;
 /// The columns a module keeps through a `project`: the event's own.
 pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
 
-/// The field that stands in for it where an event has none.
-const INGESTED: &str = "@ingesttimestamp";
-
 /// The field that orders events, and the column that holds it.
 #[verus_verify]
 const TIMESTAMP: &str = "@timestamp";
@@ -684,6 +681,7 @@ impl Lowerer<'_> {
                 says,
             ),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn sort_key(
         &self,
         key: &SortKey,
@@ -1139,6 +1137,10 @@ impl Lowerer<'_> {
     /// `head()` and `tail()`.
     // unproved(pending #5245): where no one column has the time of the events, and the box
     pub(super) fn ends(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        // "Minimum 1" (functions-tail): `tail(0)` is the vendor's.
+        if call.name == "tail" && limit_written(call) == Some(0) {
+            return self.box_call(call, flow, at);
+        }
         if self.lower_ends(call, flow, at) {
             flow.aggregated = true;
             return;
@@ -1154,25 +1156,17 @@ impl Lowerer<'_> {
     }
 
     /// The order `head()` takes the first rows of, and `tail()` the last: that of
-    /// the time of the events, whatever order a `sort()` left. Rows that have no time
-    /// are an error of the vendor's; those are taken in the order they stand in.
+    /// the time of the events, whatever order a `sort()` left. None where no one column
+    /// has it.
     pub(super) fn ends_order(
         &mut self,
         flow: &mut Flow,
         at: ByteSpan,
         tail: bool,
     ) -> Option<Order> {
-        let Some(field) = time_written(&flow.cols) else {
-            let cols = &flow.cols;
-            // Where both may be there, no one column has the time of a row.
-            if !cols.no_time || cols.made.contains(TIMESTAMP) {
-                return None;
-            }
-            if cols.made.contains(INGESTED) || !cols.changed {
-                return None;
-            }
-            return self.order_of(flow, at, tail);
-        };
+        // Where no one column has the time of a row, a row may have none: "the search
+        // will report the error" (functions-tail), which no module says.
+        let field = time_written(&flow.cols)?;
         let by = By {
             field: field.to_owned(),
             descending: false,

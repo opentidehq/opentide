@@ -210,7 +210,8 @@ pub open spec fn plain(v: Value) -> bool {
 }
 
 /// Whether an event has in the fields of a sort what it compares, and its time where
-/// the last of them is the time.
+/// the last of them is the time. Narrower than [`compared_by`], which [`sort_means`]
+/// asks: the proofs of the first rows by one key state this.
 pub open spec fn sortable(by: Seq<rows::By>, e: Event) -> bool {
     &&& forall|k: int| 0 <= k < by.len() ==> plain(e((#[trigger] by[k]).field))
     &&& by.len() > 0 && by.last().field == "@timestamp"@ ==> there(e("@timestamp"@))
@@ -269,7 +270,8 @@ pub open spec fn table_asked(call: Call, fields: Seq<Text>, by: Seq<rows::By>, l
 }
 
 // ---- head() and tail()
-/// The field that `head()` and `tail()` go by, after stages that left these columns:
+/// The field that `head()` and `tail()` go by, after stages that left these columns
+/// (what the proofs of one column of time state; [`sort_means`] asks [`ended`]):
 /// "@timestamp ..., if not available, the @ingesttimestamp field" (functions-tail).
 /// None where the two may both be there and no one column has the time of a row, or
 /// where neither is.
@@ -319,6 +321,101 @@ pub open spec fn tailed(field: Text, limit: nat) -> Stage {
 pub open spec fn ends_asked(call: Call, limit: nat) -> bool {
     &&& no_others(call, seq!["limit"@])
     &&& limit_given(args_of(call)) == Some(limit)
+}
+
+// ---- What the four mean
+/// Whether an event has in the fields of a sort what it compares: values that a
+/// field may hold. Unlike [`sortable`], it asks nothing of the time: a row without
+/// `@timestamp` stands where a row without the field stands ([`rows::group`]).
+pub open spec fn compared_by(by: Seq<rows::By>, e: Event) -> bool {
+    forall|k: int| 0 <= k < by.len() ==> plain(e((#[trigger] by[k]).field))
+}
+
+/// Whether every one of some events is so.
+pub open spec fn all_compared(by: Seq<rows::By>, events: Events) -> bool {
+    forall|i: int| 0 <= i < events.len() ==> compared_by(by, #[trigger] events[i])
+}
+
+/// `sort()`: the first `limit` events by its keys, each key in its turn ("Events can
+/// be sorted by multiple fields"), whatever fields the events have.
+pub open spec fn sorted_by(by: Seq<rows::By>, limit: nat) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        all_compared(by, before) ==> rows::sort(rows_asked(g), before, by, limit, after)
+}
+
+/// `table()`: the same, with the columns it names.
+pub open spec fn tabled_by(fields: Seq<Text>, by: Seq<rows::By>, limit: nat) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        all_compared(by, before) ==> rows::table(rows_asked(g), before, fields, by, limit, after)
+}
+
+/// `head()` (`newest` false) and `tail()` (`newest` true): by "@timestamp ... If not
+/// available, the @ingesttimestamp field is used instead" (functions-tail), event by
+/// event, whatever the columns before them. Where an event has neither, "the search
+/// will report the error", and nothing is said ([`rows::all_timed`]).
+pub open spec fn ended(newest: bool, limit: nat) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        if newest {
+            rows::tail(rows_asked(g), before, limit, after)
+        } else {
+            rows::head(rows_asked(g), before, limit, after)
+        }
+}
+
+/// The least `limit` a function takes: "Minimum 1" for `tail()`, "Minimum 0" for
+/// `head()` (their parameter tables). The pages of `sort()` and `table()` give none,
+/// so what they do with 0 is left open: 1 here, and 0 is a box.
+pub open spec fn least_limit(name: Text) -> nat {
+    if name == "head"@ {
+        0
+    } else {
+        1
+    }
+}
+
+/// `sort()`, `table()`, `head()` and `tail()`. What they give stands in their order,
+/// or in any order where `lost`: the meaning of one stage cannot see whether a later
+/// one reads the order, so it allows both (see the pull request of S-B, #5245).
+pub open spec fn sort_means(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> bool {
+    let name = call.name@;
+    if name == "sort"@ {
+        exists|by: Seq<rows::By>, limit: nat, lost: bool|
+            {
+                &&& sort_asked(call, by, limit)
+                &&& limit >= least_limit(name)
+                &&& stage == #[trigger] in_any_order(lost, sorted_by(by, limit))
+            }
+    } else if name == "table"@ {
+        exists|fields: Seq<Text>, by: Seq<rows::By>, limit: nat, lost: bool|
+            {
+                &&& table_asked(call, fields, by, limit)
+                &&& limit >= least_limit(name)
+                &&& stage == #[trigger] in_any_order(lost, tabled_by(fields, by, limit))
+            }
+    } else if name == "head"@ {
+        exists|limit: nat, lost: bool|
+            {
+                &&& ends_asked(call, limit)
+                &&& limit >= least_limit(name)
+                &&& stage == #[trigger] in_any_order(lost, ended(false, limit))
+            }
+    } else if name == "tail"@ {
+        exists|limit: nat, lost: bool|
+            {
+                &&& ends_asked(call, limit)
+                &&& limit >= least_limit(name)
+                &&& stage == #[trigger] in_any_order(lost, ended(true, limit))
+            }
+    } else {
+        false
+    }
 }
 
 } // verus!

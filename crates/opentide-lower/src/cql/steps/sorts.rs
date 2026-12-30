@@ -569,7 +569,7 @@ impl Lowerer<'_> {
                 && final(flow).cols.layout() == old(flow).cols.layout()
                 && exists|by: Seq<rows::By>, limit: nat|
                     #![trigger sorted(by, limit)]
-                    sort_asked(*call, by, limit) && final(flow).may() == flow::behind(
+                    sort_asked(*call, by, limit) && limit >= 1 && final(flow).may() == flow::behind(
                         old(flow).may(),
                         in_any_order(final(flow).cols.kept().2, sorted(by, limit)),
                     ),
@@ -586,6 +586,13 @@ impl Lowerer<'_> {
         let (Some(keys), Some(rows), true) = (keys, rows, only(call, &parameters)) else {
             return false;
         };
+        // The page gives no least limit: 0 is left to the vendor.
+        let Some(least) = limit_written(call) else {
+            return false;
+        };
+        if least == 0 {
+            return false;
+        }
         proof_decl! {
             let ghost by = keys_said(keys@);
             let ghost limit = limit_given(args_of(*call))->0;
@@ -618,7 +625,7 @@ impl Lowerer<'_> {
             r ==> final(flow).told(final(self).query@, final(self).plans())
                 && exists|fields: Seq<Text>, by: Seq<rows::By>, limit: nat|
                     #![trigger tabled(fields, by, limit)]
-                    table_asked(*call, fields, by, limit) && final(flow).may() == flow::behind(
+                    table_asked(*call, fields, by, limit) && limit >= 1 && final(flow).may() == flow::behind(
                         old(flow).may(),
                         in_any_order(final(flow).cols.kept().2, tabled(fields, by, limit)),
                     ),
@@ -644,6 +651,13 @@ impl Lowerer<'_> {
         ) else {
             return false;
         };
+        // The page gives no least limit: 0 is left to the vendor.
+        let Some(least) = limit_written(call) else {
+            return false;
+        };
+        if least == 0 {
+            return false;
+        }
         proof_decl! {
             let ghost by = keys_said(keys@);
             let ghost limit = limit_given(args_of(*call))->0;

@@ -34,6 +34,9 @@ use super::columns::{
 };
 #[cfg(verus_keep_ghost)]
 use super::filters::{Captures, Test, passing, takes};
+// `sort()`, `table()`, `head()` and `tail()`: their reading is in `orders`.
+#[cfg(verus_keep_ghost)]
+pub use super::orders::sort_means;
 // The aggregate functions and `[f(), g()]` (`aggregates`), named here as every family is.
 #[cfg(verus_keep_ghost)]
 pub use super::aggregates::{aggregate_means, stats_means};
@@ -88,16 +91,6 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
 }
 
 // ---- The families without a reading of their own yet
-/// `sort()`, `table()`, `head()` and `tail()`.
-pub uninterp spec fn sort_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
 /// `split()`, `splitString()` without an index, and the functions of arrays.
 pub uninterp spec fn array_means(
     query: Text,

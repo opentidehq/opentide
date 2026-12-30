@@ -241,6 +241,11 @@ impl Lowerer<'_> {
                 Cond::of(self.compare(&name, Sign::Eq, value, cols, at))
             }
             Guard::Regex(regex) => {
+                // A guard tests the field and "does not transform the event": one
+                // that names a group would add a column.
+                if may_name_a_group(&regex.pattern) {
+                    return None;
+                }
                 let re = literal_regexp(regex)?;
                 let read = self.read(&name, cols, name_at).0;
                 let test = self.regex_test(read, &re, false);
@@ -251,7 +256,12 @@ impl Lowerer<'_> {
             Guard::Call(Called::Plain(call)) => {
                 let mut call = call.clone();
                 super::steps::bind_field(&mut call, field.clone(), self.query);
-                self.call_test(&call, cols)?
+                let cond = self.call_test(&call, cols)?;
+                // A function that adds columns transforms the event.
+                if !cond.extracts.is_empty() {
+                    return None;
+                }
+                cond
             }
             Guard::Call(Called::Not(_, call)) => {
                 let mut call = call.clone();
@@ -260,6 +270,9 @@ impl Lowerer<'_> {
                     return None;
                 }
                 let cond = self.call_test(&call, cols)?;
+                if !cond.extracts.is_empty() {
+                    return None;
+                }
                 let inner = self.at(cond.test, call.at);
                 let settled = self.at(Predicate::settle(inner), call.at);
                 Cond::of(Predicate::not(settled))
@@ -390,6 +403,20 @@ impl Lowerer<'_> {
         flow.plan = self.at(Plan::union(arms), at);
         self.merged(flow, &columns, at);
     }
+}
+
+/// Whether a regular expression may name a group: a `(` is followed by `?<name>`, which
+/// is no look behind. A `\(` counts too, so that this says so of more patterns than
+/// name one.
+fn may_name_a_group(pattern: &str) -> bool {
+    let chars: Vec<char> = pattern.chars().collect();
+    chars.iter().enumerate().any(|(at, c)| {
+        let rest = &chars[at + 1..];
+        *c == '('
+            && rest.starts_with(&['?', '<'])
+            && !matches!(rest.get(2), Some('=' | '!'))
+            && rest.iter().skip(2).any(|c| *c == '>')
+    })
 }
 
 /// Whether a call is a `regex()` that may keep every event: "No page says what `!`
