@@ -623,8 +623,9 @@ pub open spec fn equal(a: Value, b: Value, case: Case) -> bool {
 
 /// [`equal`] of two sides; `enums` where the schema makes both enums. An enum
 /// that an event does not have is the value whose number is 0, also where the
-/// page names none for it: that value has no name here, so it is missing, and
-/// two of them are the same number.
+/// page names none for it (only `EntityType`): that value has no name here, so
+/// it is missing, and two of them are the same number. The zero of another enum
+/// has a name, and the two compare as different values.
 pub open spec fn same(enums: bool, a: Value, b: Value, case: Case) -> bool {
     enums && one(a) is Missing && one(b) is Missing || equal(a, b, case)
 }

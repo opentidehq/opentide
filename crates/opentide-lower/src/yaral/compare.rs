@@ -391,7 +391,8 @@ fn test_of(
         Compare::Ge => Op::Ge,
     };
     // What is still missing here is a zero value without a name, which is no
-    // other value, but for that of another enum: both are the number 0.
+    // other value, but for another of one enum: both are the number 0. One with
+    // a name (`X_UNSPECIFIED`) is no longer missing, and differs from it.
     let missing = if negated { Truth::True } else { Truth::False };
     let values = vec![right];
     proof! { assert(values@ =~= seq![right]); }
