@@ -489,7 +489,9 @@ impl Lowering<'_, '_> {
         let at = expr.at;
         // A read that is not asked of is in the text by its name alone, which is
         // the same in every event.
-        let mut told = own || !is_read(expr);
+        // The box of a part in a test of `any` or `all` depends on the element
+        // that the test is at, and on the list it is of.
+        let mut told = (own || !is_read(expr)) && self.quantified.is_none();
         let mut missing = true;
         let mut args = Vec::new();
         // Where the paths are that a call reads as whole lists, those that
@@ -863,11 +865,19 @@ fn list_fields(call: &Call) -> Vec<&Part> {
 #[verus_verify(external_body)]
 fn call_reads_more(profile: &Profile, call: &Call) -> bool {
     let name = call.name.as_str();
+    // The list of a field that a function of arrays takes is all that the event
+    // has under its first repeated field, wherever the argument stands.
+    let of_lists = takes_list(name)
+        && call.args.iter().any(|a| {
+            a.value
+                .as_ref()
+                .is_some_and(|of| matches!(itself(of).is, Kind::Field(_)))
+        });
     if AGGREGATES.contains(&name)
         || OF_THE_RUN.contains(&name)
         || name == "group"
         || names_arguments(call)
-        || !list_fields(call).is_empty()
+        || of_lists
     {
         return true;
     }
@@ -968,6 +978,28 @@ mod tests {
         // How a call may fail is what its row says, and this row says nothing.
         let fails = whole(&long("net.lookup($e.principal.ip)"));
         assert_eq!(fails.get("on_failure"), None, "{fails}");
+    }
+
+    #[test]
+    fn a_box_over_a_list_that_is_no_first_argument_declares_nothing_of_its_answer() {
+        let made = whole(&long(
+            "arrays.index_to_int(strings.split($e.principal.hostname), $e.principal.ip)",
+        ));
+        for says in ["reads", "same_answer", "on_failure"] {
+            assert_eq!(made.get(says), None, "{made}");
+        }
+    }
+
+    #[test]
+    fn a_box_beside_an_any_declares_nothing_of_its_answer() {
+        let sum = long("$e.principal.port");
+        let made = whole(&format!(
+            "any $e.principal.ip = {}",
+            sum.trim_end_matches(" = 1")
+        ));
+        for says in ["reads", "same_answer", "on_failure"] {
+            assert_eq!(made.get(says), None, "{made}");
+        }
     }
 
     #[test]

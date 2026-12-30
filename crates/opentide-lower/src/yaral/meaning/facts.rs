@@ -21,7 +21,7 @@ use opentide_semantics::value::{Value, column, in_order, key, one, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Quotient};
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Call, Kind, Least, Operator, Part, Path, Sign, Within};
+use opentide_yaral::reading::{Argument, Call, Kind, Least, Operator, Part, Path, Sign, Within};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::*;
@@ -1468,10 +1468,9 @@ proof fn a_named_argument_is_a_metrics_one(
     assert(metric_argument(call, 0));
 }
 
-/// A metrics function's own answer is told the name of each filter: "a filter
-/// is known by its field's name", so `target.user.userid: $u` and
-/// `principal.user.userid: $u` are told apart (C2).
-proof fn a_filter_is_told_its_name(a: Call, b: Call, args: Seq<Value>)
+/// A metrics function's own answer is told the name of each argument, so
+/// `target.user.userid: $u` and `principal.user.userid: $u` are told apart (C2).
+proof fn a_metric_s_argument_is_told_its_name(q: Asked, a: Call, b: Call, args: Seq<Value>)
     requires
         args.len() == 1,
         a.args@.len() == 1,
@@ -1480,13 +1479,36 @@ proof fn a_filter_is_told_its_name(a: Call, b: Call, args: Seq<Value>)
         b.args@[0].name is Some,
         a.args@[0].name->Some_0@ != b.args@[0].name->Some_0@,
     ensures
-        vendor_told(a, args) != vendor_told(b, args),
+        vendor_told(q, a, args) != vendor_told(q, b, args),
 {
-    assert(vendor_told(a, args)[0] != vendor_told(b, args)[0]) by {
-        let x = vendor_told(a, args)[0];
-        let y = vendor_told(b, args)[0];
-        assert(x->List_0[0] != y->List_0[0]);
-    }
+    let x = vendor_told(q, a, args)[0];
+    let y = vendor_told(q, b, args)[0];
+    assert(x->List_0[0] != y->List_0[0]);
+}
+
+/// "filter:value_sum > 10" and "filter:value_sum > 20" (metrics functions) are
+/// told apart, whether or not each holds of the event, as each is told its text;
+/// and `*` is told apart from the text `"*"`.
+proof fn a_metric_s_filter_is_told_its_text(q: Asked, a: Argument, b: Argument, v: Value, u: Value)
+    requires
+        is_filter(a),
+        is_filter(b),
+        source_at(q.query, a.value->Some_0.at) != source_at(q.query, b.value->Some_0.at),
+    ensures
+        vendor_told_of(q, a, v) != vendor_told_of(q, b, u),
+{
+    let x = vendor_told_of(q, a, v)->List_0;
+    let y = vendor_told_of(q, b, u)->List_0;
+    assert(x.last() != y.last());
+}
+
+/// See [`a_metric_s_filter_is_told_its_text`].
+proof fn a_wildcard_is_no_text(q: Asked, of: Argument, v: Value)
+    requires
+        of.value is None,
+    ensures
+        !(vendor_told_of(q, of, v) is Str),
+{
 }
 
 } // verus!

@@ -31,7 +31,7 @@ use opentide_semantics::words::{Case, Dialect, Half};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::zone::{ahead, shown_at, zone_file};
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Call, Kind, Part};
+use opentide_yaral::reading::{Argument, Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -40,6 +40,8 @@ use crate::told::filled::{row_truth, row_value};
 use crate::yaral::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::{elements, item, named, seen, steps_of, whole};
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::{is_boolean, source_at, told};
 
 verus! {
 
@@ -387,10 +389,12 @@ pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value
     }
 }
 
-/// The part of a zone's offset behind its sign, in seconds: `H[H][:M[M]]`.
+/// The part of a zone's offset behind its sign, in seconds: `H[H][:M[M]]`, an hour and a minute
+/// of a clock. The page gives the digits alone: of `99:99` it does not say that it is taken.
 pub open spec fn clock_offset(body: Text) -> Option<int> {
     let parts = split(body, seq![':']);
-    if 1 <= parts.len() <= 2 && two_or_one(parts[0]) && (parts.len() == 1 || two_or_one(parts[1])) {
+    if 1 <= parts.len() <= 2 && two_or_one(parts[0]) && digits_value(parts[0]) < 24 && (parts.len()
+        == 1 || (two_or_one(parts[1]) && digits_value(parts[1]) < 60)) {
         Some(
             3600 * (digits_value(parts[0]) as int) + if parts.len() == 2 {
                 60 * (digits_value(parts[1]) as int)
@@ -432,9 +436,9 @@ pub open spec fn written_offset(zone: Text) -> Option<int> {
 /// `(+|-)H[H][:M[M]]`", and the page's list of valid ones, which has `"UTC"`
 /// and `"GMT"` and says `("PST" is not supported)` and `("EST" is not
 /// supported)` (functions, timestamp.*). `EST` is a name of the database too,
-/// so a name is taken where it has the database's `Area/Location` form; of a
-/// name without a `/` but `UTC` and `GMT` no page says, and it has no meaning
-/// here.
+/// so that a name is in the database is not enough. A name is taken where it has
+/// the database's `Area/Location` form. That is narrower than the page, by our
+/// choice: `Japan` is a name of the database, and is the vendor's to answer.
 pub open spec fn supported_zone(zone: Text) -> bool {
     written_offset(zone) is Some || zone == "UTC"@ || zone == "GMT"@ || (zone.contains('/')
         && zone_file(zone) is Some)
@@ -571,9 +575,9 @@ pub open spec fn stamp(of: Civil, format: Text) -> Option<Text> {
 
 /// The `timestamp.get_*` functions, of "an integer representing the number of
 /// seconds past Unix epoch" and a zone that "defaults to \"GMT\"".
-/// "No page says what the `timestamp.get_*` functions give of what is no whole
-/// number", which their page gives as `INT`, "an integer representing the
-/// number of seconds past Unix epoch": that is the box. A zone that the vendor
+/// No page says what they give of what is no whole number, and their page has it
+/// as `INT`, "an integer representing the number of seconds past Unix epoch":
+/// that is the box. A zone that the vendor
 /// does not take ([`supported_zone`]) is the box too.
 pub open spec fn time_part(name: Text, args: Seq<Value>, unknown: Value) -> Value {
     match argument(args, 0) {
@@ -860,8 +864,10 @@ pub open spec fn folded(value: Value) -> Value {
 /// name (`period:1d`), a word (`agg:max`) or the wildcard `*`. "Due to the large
 /// number of arguments used in these functions, the example uses named
 /// parameters, which can be specified in any order"; "This is indicated by
-/// using the wildcard token `*` as the filter value" (metrics functions). No
-/// page names another function with one.
+/// using the wildcard token `*` as the filter value" (metrics functions). Another
+/// function has one only inside a metric's filter, where a word is a column of
+/// the metric: "filter:timestamp.get_day_of_week(first_seen) = 3". The metric is
+/// told that filter as it is written ([`vendor_told`]).
 pub open spec fn metric_argument(call: Call, at: int) -> bool {
     0 <= at < call.args@.len() && (call.args@[at].name is Some || call.args@[at].value is None || (
     call.args@[at].value matches Some(of) && of.is is Word))
@@ -872,16 +878,47 @@ pub open spec fn has_metric_argument(call: Call) -> bool {
     exists|at: int| metric_argument(call, at)
 }
 
-/// What the vendor's own answer for a function is told: each argument, with its
-/// name where it has one, as "named parameters ... can be specified in any
-/// order" and a filter is known by its field's name (metrics functions). A named
-/// one is the list of its name and its value, any other the list of its value.
-pub open spec fn vendor_told(call: Call, args: Seq<Value>) -> Seq<Value> {
+/// Whether an argument of a metrics function is a filter of the metric: its name
+/// is `filter`, or it is a test. "Filters allow filtering a metric before
+/// aggregation by a value in the pre-computed metric" (metrics functions).
+pub open spec fn is_filter(of: Argument) -> bool {
+    of.value matches Some(part) && (of.name matches Some(name) && name@ == "filter"@ || is_boolean(
+        part.is,
+    ))
+}
+
+/// What the vendor's own answer for a function is told of one argument.
+/// - Of the wildcard `*`: a list of nothing, which is no text `"*"`.
+/// - Of a filter: what it reads and its text, as the box of a part is. It is a
+///   test of each value of the metric, and not of this event, so whether it
+///   holds here says nothing: "filter:value_sum > 10" and "filter:value_sum > 20"
+///   are two filters.
+/// - Of any other: its value.
+pub open spec fn vendor_told_of(q: Asked, of: Argument, value: Value) -> Value {
+    match of.value {
+        None => Value::List(Seq::empty()),
+        Some(part) => if is_filter(of) {
+            Value::List(told(q, part).push(Value::Str(source_at(q.query, part.at))))
+        } else {
+            value
+        },
+    }
+}
+
+/// What the vendor's own answer for a function is told: each argument
+/// ([`vendor_told_of`]), with its name where it has one, as "named parameters,
+/// which can be specified in any order" (metrics functions). A named one is the
+/// list of its name and its value, any other the list of its value.
+pub open spec fn vendor_told(q: Asked, call: Call, args: Seq<Value>) -> Seq<Value> {
     Seq::new(
         args.len(),
         |i: int|
-            if 0 <= i < call.args@.len() && call.args@[i].name is Some {
-                Value::List(seq![Value::Str(call.args@[i].name->Some_0@), args[i]])
+            if 0 <= i < call.args@.len() {
+                let value = vendor_told_of(q, call.args@[i], args[i]);
+                match call.args@[i].name {
+                    Some(name) => Value::List(seq![Value::Str(name@), value]),
+                    None => Value::List(seq![value]),
+                }
             } else {
                 Value::List(seq![args[i]])
             },
@@ -935,7 +972,7 @@ pub open spec fn call_value_of(q: Asked, call: Call, args: Seq<Value>, unknown: 
                 };
                 Value::Bool(row_truth(q.env, q.own, q.now, row, given) == Truth::True)
             },
-            Some(Defined::Vendor) => (q.said)(name, vendor_told(call, args)),
+            Some(Defined::Vendor) => (q.said)(name, vendor_told(q, call, args)),
             Some(Defined::Here) => coded(q, call, args, unknown),
             _ => unknown,
         }
