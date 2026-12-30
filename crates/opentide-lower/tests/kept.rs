@@ -867,7 +867,8 @@ fn an_eql_float_beside_what_is_computed_is_a_box() {
     for (condition, boxed) in [
         ("event.risk_score == 0.1 + 0.2", true),
         ("-event.risk_score == 0.1 + 0.2", true),
-        ("event.risk_score == 1 + 2", false),
+        // A float rounds what a script computes of whole numbers too: `f == 4096 * 4096 + 1`.
+        ("event.risk_score == 1 + 2", true),
         ("event.risk_score * 1 == 0.1 + 0.2", false),
         (
             "gen_ai.request.temperature * 49 == 1 or gen_ai.request.temperature * 49 == 3",
@@ -969,7 +970,8 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ("event.risk_score * 0 == 1 - 1", true),
         ("event.risk_score * 0 == 60 * 60", false),
         ("event.risk_score == 0.1 + 0.2", true),
-        ("event.risk_score == 1 + 2", false),
+        // A float rounds what a script computes of whole numbers too: `f == 4096 * 4096 + 1`.
+        ("event.risk_score == 1 + 2", true),
         ("event.risk_score * 1 == 0.0 * -1", true),
         ("event.risk_score == -0.0", false),
         // The mapping of these says which number a literal is beside them.

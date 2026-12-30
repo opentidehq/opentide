@@ -12,11 +12,9 @@ use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{constant, constants};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::pipes::{
-    Settled as Said, before_events, literal, paired, reads, settled as said,
-};
+use crate::eql::meaning::pipes::{Settled as Said, before_events, literal, reads, settled as said};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{is_numeric, literal_in};
+use crate::eql::meaning::values::literal_in;
 #[cfg(verus_keep_ghost)]
 use crate::indexed::itself;
 use opentide_eql::reading::{Expr, Says};
@@ -184,9 +182,6 @@ proof fn lemma_compared(
             constants(q, itself(literal_in(left)->0), sign, itself(literal_in(right)->0)) == Some(
                 b,
             ),
-        sign is Eq || sign is Ne || is_numeric(itself(literal_in(left)->0)) && is_numeric(
-            itself(literal_in(right)->0),
-        ),
     ensures
         said(node) == if b {
             Said::True
@@ -197,10 +192,6 @@ proof fn lemma_compared(
     let q = before_events();
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
-    if !(sign is Eq || sign is Ne) {
-        assert(!paired(left));
-        assert(!paired(right));
-    }
     assert(constants(q, constant(q, left), sign, constant(q, right)) == Some(b));
     assert(literal(left) && literal(right));
 }

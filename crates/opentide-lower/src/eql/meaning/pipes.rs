@@ -146,10 +146,12 @@ pub open spec fn before_events() -> Asked {
 /// `9007199254740993 == 9007199254740992`. No answer: `1 == "1"`, `true == 1`, `"a" < 1`,
 /// `1.5 < null`. Of 2,000 random comparisons of two literals (`null`, truth values, texts
 /// of `aAbB0 éz😀｡`, whole numbers and doubles with and without a sign, up to `2^63 - 1`
-/// and `1e308`), each asked as `any where c` and `any where not (c)`, 1,904 are as
-/// `constants` says and 77 are orders of a text with a character above U+FFFF (`paired`);
-/// Elasticsearch refuses 19: 13 write `\u00e9`, which EQL does not read, and 6 `-4.9e-324`
-/// (`double overflow`).
+/// and `1e308`), each asked as `any where c` and `any where not (c)`, 1,904 were as
+/// `constants` says and 77 were orders of a text with a character above U+FFFF, which
+/// `constants` did not have in Java's order then; Elasticsearch refuses 19: 13 write
+/// `\u00e9`, which EQL does not read, and 6 `-4.9e-324` (`double overflow`). With
+/// `units_ordered`, 600 more random orders of texts, of characters on both sides of U+FFFF,
+/// are all as `constants` says; 47 of them another way in the order of characters.
 pub open spec fn compared(left: Expr, sign: Sign, right: Expr) -> Settled {
     let q = before_events();
     match constants(q, constant(q, left), sign, constant(q, right)) {
@@ -232,15 +234,6 @@ proof fn lemma_plain_order(q: Asked, other: Asked, op: Op, x: Value, y: Value)
     assert(taken_if(q.env, p.convert) == taken_if(other.env, p.convert));
 }
 
-/// Whether a side is a text with a character above U+FFFF, which Java writes as two units.
-/// Elasticsearch puts texts in the order of those units, in which such a character comes
-/// before U+E000 to U+FFFF, and `constants` in the order of the characters: an order of such
-/// a text is not said here. Measured on 9.5.6: `"😀" < "｡"` is true, `"｡" < "😀"` false.
-pub open spec fn paired(of: Expr) -> bool {
-    of.says matches Says::Text(text) && exists|i: int|
-        0 <= i < text@.len() && #[trigger] text@[i] > '\u{FFFF}'
-}
-
 /// Whether a side is a literal that is compared here: `null`, a truth value, a text, or a
 /// number with or without a sign that Elasticsearch reads as a `long` or a `double`.
 /// Another, such as `9223372036854775808`, is not said here.
@@ -292,8 +285,11 @@ pub open spec fn settled(e: Expr) -> Settled
         } else {
             Settled::False
         },
-        Says::Compare(left, sign, right) if literal(*left) && literal(*right) && !(!(sign is Eq
-            || sign is Ne) && (paired(*left) || paired(*right))) => compared(*left, sign, *right),
+        Says::Compare(left, sign, right) if literal(*left) && literal(*right) => compared(
+            *left,
+            sign,
+            *right,
+        ),
         _ => if reads(e) {
             Settled::Reads
         } else {
