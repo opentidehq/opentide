@@ -156,7 +156,7 @@ impl Lowering<'_, '_> {
         let at = expr.at;
         let place = self.session.place(at);
         if self.aggregating.is_none() {
-            return self.boxed_call(expr, name, call, Why::Unsupported, Ctx::Above, depth);
+            return self.boxed_call(expr, Why::Unsupported, Ctx::Above);
         }
         let args = arguments(call);
         // What is aggregated is read over the joined rows, and aggregates do
@@ -170,7 +170,7 @@ impl Lowering<'_, '_> {
         self.aggregating = held;
         let made = self.aggregate_of(name, &args, values);
         let Some(agg) = made else {
-            return self.boxed_call(expr, name, call, Why::Unsupported, Ctx::Above, depth);
+            return self.boxed_call(expr, Why::Unsupported, Ctx::Above);
         };
         let column = format!("$agg.{}", self.made);
         self.made += 1;
