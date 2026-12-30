@@ -1489,6 +1489,78 @@ FROM rv | WHERE TO_UPPER(s) IN ("STRASSE") | KEEP id
 FROM rv | WHERE TO_UPPER(s) IN ("STRASSE","X") | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[49,56],"input":{"at":[10,46],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,46],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[25,26],"field":"s"}],"at":[16,27],"call":"upper","case":"full","lists":"each"},"values":[{"at":[32,41],"const":"STRASSE"},{"at":[42,45],"const":"X"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
+## FROM t | EVAL z = n IN (1, null) | KEEP id, z
+FROM t | EVAL z = n IN (1, null) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[35,45],"input":{"at":[9,32],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,32],"bool":{"at":[18,32],"elements":"single","missing":"unknown","op":"eq","test":{"at":[18,19],"field":"n"},"values":[{"at":[24,25],"const":1},{"at":[27,31],"const":null}]}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT n IN (1, null) | KEEP id
+FROM t | WHERE NOT n IN (1, null) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[36,43],"input":{"at":[9,33],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,33],"not":{"at":[19,33],"elements":"single","missing":"unknown","op":"eq","test":{"at":[19,20],"field":"n"},"values":[{"at":[25,26],"const":1},{"at":[28,32],"const":null}]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE n IN (1, null) | KEEP id
+FROM t | WHERE n IN (1, null) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[32,39],"input":{"at":[9,29],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,29],"elements":"single","missing":"unknown","op":"eq","test":{"at":[15,16],"field":"n"},"values":[{"at":[21,22],"const":1},{"at":[24,28],"const":null}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = n IN (1, 5) | KEEP id, z
+FROM t | EVAL z = n IN (1, 5) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[32,42],"input":{"at":[9,29],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,29],"bool":{"at":[18,29],"elements":"single","missing":"unknown","op":"eq","test":{"at":[18,19],"field":"n"},"values":[{"at":[24,25],"const":1},{"at":[27,28],"const":5}]}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE TO_LOWER(s) IN ("a", "B") | KEEP id
+FROM t | WHERE TO_LOWER(s) IN ("a", "B") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[43,50],"input":{"at":[9,40],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,40],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[24,25],"field":"s"}],"at":[15,26],"call":"lower","case":"full","lists":"each"},"values":[{"at":[31,34],"const":"a"},{"at":[36,39],"const":"B"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = TO_LOWER(s) IN ("a", "B") | KEEP id, z
+FROM t | EVAL z = TO_LOWER(s) IN ("a", "B") | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[46,56],"input":{"at":[9,43],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,43],"bool":{"at":[18,43],"elements":"single","missing":"unknown","op":"eq","test":{"args":[{"at":[27,28],"field":"s"}],"at":[18,29],"call":"lower","case":"full","lists":"each"},"values":[{"at":[34,37],"const":"a"},{"at":[39,42],"const":"B"}]}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE "k" IN (TO_LOWER(s)) | KEEP id
+FROM t | WHERE "k" IN (TO_LOWER(s)) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[38,45],"input":{"at":[9,35],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,35],"case":"ascii","elements":"single","missing":"unknown","op":"eq","test":{"at":[32,33],"field":"s"},"values":[{"const":"k"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = "k" IN (TO_LOWER(s)) | KEEP id, z
+FROM t | EVAL z = "k" IN (TO_LOWER(s)) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[41,51],"input":{"at":[9,38],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,38],"bool":{"at":[18,38],"case":"ascii","elements":"single","missing":"unknown","op":"eq","test":{"at":[35,36],"field":"s"},"values":[{"const":"k"}]}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id
+FROM t | WHERE TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[50,57],"input":{"at":[9,47],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,47],"truth":{"args":[{"row":true}],"at":[15,47],"box":"TO_LOWER(s) IN (CONCAT(\"\", \"k\"))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id, z
+FROM t | EVAL z = TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[53,63],"input":{"at":[9,50],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,50],"bool":{"at":[18,50],"truth":{"args":[{"row":true}],"at":[18,50],"box":"TO_LOWER(s) IN (CONCAT(\"\", \"k\"))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "a")) | KEEP id
+FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "a")) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[54,61],"input":{"at":[9,51],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,51],"not":{"at":[19,51],"not":{"truth":{"args":[{"row":true}],"at":[19,51],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"a\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT TO_LOWER(s) NOT IN ("a") | KEEP id
+FROM t | WHERE NOT TO_LOWER(s) NOT IN ("a") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[46,53],"input":{"at":[9,43],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,43],"not":{"at":[19,43],"case":"ascii","elements":"single","missing":"unknown","negated":true,"op":"eq","test":{"at":[28,29],"field":"s"},"values":[{"const":"a"}]}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE s IN ("a", "b") | KEEP id
+FROM t | WHERE s IN ("a", "b") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[33,40],"input":{"at":[9,30],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,30],"elements":"single","missing":"unknown","op":"eq","test":{"at":[15,16],"field":"s"},"values":[{"at":[21,24],"const":"a"},{"at":[26,29],"const":"b"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id
+FROM t | WHERE NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[54,61],"input":{"at":[9,51],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,51],"not":{"at":[19,51],"not":{"truth":{"args":[{"row":true}],"at":[19,51],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"K\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id, z
+FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "K")) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[57,67],"input":{"at":[9,54],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,54],"bool":{"at":[18,54],"not":{"at":[22,54],"not":{"truth":{"args":[{"row":true}],"at":[22,54],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"K\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE TO_LOWER(s) NOT IN (CONCAT("", "K")) | KEEP id
+FROM t | WHERE TO_LOWER(s) NOT IN (CONCAT("", "K")) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[54,61],"input":{"at":[9,51],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,51],"truth":{"args":[{"row":true}],"at":[15,51],"box":"TO_LOWER(s) NOT IN (CONCAT(\"\", \"K\"))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | WHERE NOT (TO_LOWER(s) NOT IN (CONCAT("", "K"))) | KEEP id
+FROM t | WHERE NOT (TO_LOWER(s) NOT IN (CONCAT("", "K"))) | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[60,67],"input":{"at":[9,57],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,57],"not":{"at":[20,56],"not":{"truth":{"args":[{"row":true}],"at":[20,56],"box":"NOT (TO_LOWER(s) NOT IN (CONCAT(\"\", \"K\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id, z
+FROM t | EVAL z = NOT TO_LOWER(s) IN (CONCAT("", "k")) | KEEP id, z
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[57,67],"input":{"at":[9,54],"input":{"at":[0,6],"name":"t","node":"source"},"node":"map","set":[["z",{"at":[18,54],"bool":{"at":[18,54],"not":{"at":[22,54],"not":{"truth":{"args":[{"row":true}],"at":[22,54],"box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"k\")))","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}]]},"keep":["id","z"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
 ## FROM rv | WHERE STARTS_WITH(TO_LOWER(s),"FOO") | KEEP id
 FROM rv | WHERE STARTS_WITH(TO_LOWER(s),"FOO") | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[49,56],"input":{"at":[10,46],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,46],"case":"exact","elements":"single","missing":"unknown","op":"prefix","test":{"args":[{"at":[37,38],"field":"s"}],"at":[28,39],"call":"lower","case":"full","lists":"each"},"values":[{"at":[40,45],"const":"FOO"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
