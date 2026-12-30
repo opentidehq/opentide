@@ -296,6 +296,14 @@ fn lower_all<'a>(
                 case.name,
                 lowered.mended
             );
+            // What a proof of the translation says is said of a module with no box for size.
+            assert!(
+                lowered.large.is_empty(),
+                "{}: a box for size at {:?}: {}",
+                case.name,
+                lowered.large,
+                case.query
+            );
             // A plan that nests too deep is pulled out with nothing in `mended`.
             assert!(
                 lowered.as_drafted,
