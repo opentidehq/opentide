@@ -25,9 +25,9 @@ use crate::words::{Case, Dialect, Span, TextUnit, Truth};
 
 use super::expr::Ty;
 use super::filter::{regexp, text_test};
-use super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::given::lemma_argument;
+use super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::{
     base64_given, charset_of, hex_given, length_given, url_given, written_or,
@@ -35,22 +35,21 @@ use super::meaning::texts::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, args_of, field, other};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::coded::Coding;
+use super::seen::{lemma_field_seen, lemma_seen};
+use super::values::{Claim, kind_of, plain_pattern};
+use super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
-#[cfg(verus_keep_ghost)]
-use super::seen::{lemma_field_seen, lemma_seen};
-use super::values::Claim;
-use super::values::plain_pattern;
-use super::{Columns, Lowerer};
 use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::coded::Coding;
 
 mod coded;
 mod made;
 #[cfg(verus_keep_ghost)]
-use made::lemma_length_worth;
-#[cfg(verus_keep_ghost)]
 use coded::{decoded_as, lemma_coded_worth, lemma_failed_is_none, lemma_url_worth};
+#[cfg(verus_keep_ghost)]
+use made::lemma_length_worth;
 
 /// Whether a text is a word.
 #[verus_spec(r => ensures r == (of@ == word@))]
@@ -282,12 +281,27 @@ impl Lowerer<'_> {
                 let counted = self.length(call, cols, boxed);
                 return Claim::Mine(Some((self.at(counted, call.at), Ty::Num)));
             }
-            "text:length" | "urlDecode" if self.by_row(call) => {
+            "urlDecode" => {
+                if !call.only(&["field", "as"]) {
+                    return Claim::Mine(None);
+                }
+                let boxed = self.box_of(call, cols);
+                let decoded = self.url_decode(call, cols, boxed);
+                Some((decoded, kind_of(&call.name)))
+            }
+            "base64Decode" | "parseHexString" => {
+                if !call.only(&["field", "charset", "as"]) {
+                    return Claim::Mine(None);
+                }
+                let hex = call.name == "parseHexString";
+                let boxed = self.box_of(call, cols);
+                let decoded = self.coded(call, cols, boxed, hex);
+                Some((decoded, kind_of(&call.name)))
+            }
+            "text:length" if self.by_row(call) => {
                 return Claim::Mine(self.row_value(call, cols));
             }
             "replace" => self.replace(call, cols),
-            "base64Decode" => self.decode(call, cols, "base64_decode"),
-            "parseHexString" => self.decode(call, cols, "hex_decode"),
             "text:substring" => self.substring(call, cols),
             "text:trim" => self.trim(call, cols),
             "splitString" => self.split_part(call, cols),
@@ -334,26 +348,6 @@ impl Lowerer<'_> {
         } else {
             term.with("flags", re.flags)
         };
-        Some((term, Ty::Str))
-    }
-
-    fn decode(&mut self, call: &Call, cols: &Columns, function: &str) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "charset", "as"]) {
-            return None;
-        }
-        let value = self.input(call, cols, "field")?;
-        let charset = match call.get("charset") {
-            Some(charset) => charset.literal()?,
-            None => "UTF-8".to_owned(),
-        };
-        // Those a module has: another is left to a box.
-        if !matches!(
-            charset.as_str(),
-            "UTF-8" | "UTF-16LE" | "UTF-16BE" | "ISO-8859-1"
-        ) {
-            return None;
-        }
-        let term = Term::call(function, vec![value]).with("charset", charset.as_str());
         Some((term, Ty::Str))
     }
 

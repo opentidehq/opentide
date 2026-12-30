@@ -347,7 +347,14 @@ impl Lowerer<'_> {
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, boxed, s, u)]
                 self.place(*cols).sees(q, w, s) && hedged && other(q, "parameter_default"@) && worth(w, boxed, s, u) ==> worth(w, r, s, u),
     )]
-    pub(super) fn hedged(&self, built: Term, hedged: bool, boxed: Term, cols: &Columns, at: ByteSpan) -> Term {
+    pub(super) fn hedged(
+        &self,
+        built: Term,
+        hedged: bool,
+        boxed: Term,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Term {
         if hedged {
             self.either_term("parameter_default", built, boxed, cols, at)
         } else {

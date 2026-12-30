@@ -759,8 +759,10 @@ proof fn fact_nothing_is_decoded_of_a_missing_field(charset: Charset, s: Text)
     ensures
         base64_of(charset, Value::Missing) == Some(Value::Missing),
         hex_of(charset, Value::Missing) == Some(Value::Missing),
-        decoded(Coding::Base64, Some(charset), s) is None ==> base64_of(charset, Value::Str(s))
-            is None,
+        decoded(Coding::Base64, Some(charset), s) is None ==> base64_of(
+            charset,
+            Value::Str(s),
+        ) is None,
         decoded(Coding::Hex, Some(charset), s) is None ==> hex_of(charset, Value::Str(s)) is None,
 {
 }

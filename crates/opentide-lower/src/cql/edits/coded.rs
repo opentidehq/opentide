@@ -27,22 +27,24 @@ use opentide_semantics::words::{Charset, OnFail, OnUrlFail, Plus};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::called::{comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call};
+use crate::called::{
+    comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call,
+};
+use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each, put_in, says_term, terms_say};
 use crate::placed::{both, not, present, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
 
-#[cfg(verus_keep_ghost)]
-use super::super::meaning::texts::{charset_of, spaced};
-use super::super::texts::chosen_if;
 use super::super::Lowerer;
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::texts::{charset_of, spaced};
+#[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
+use super::super::texts::chosen_if;
 #[cfg(verus_keep_ghost)]
 use super::made::lemma_one_string;
 
@@ -56,14 +58,23 @@ verus! {
 
 /// What the module's decoding gives for a value: no value where there is no text, and where it
 /// does not decode.
-pub open spec fn decoded_as(coding: Coding, charset: Option<Charset>, plus: bool, v: Value) -> Value {
+pub open spec fn decoded_as(
+    coding: Coding,
+    charset: Option<Charset>,
+    plus: bool,
+    v: Value,
+) -> Value {
     match as_text(v) {
         None => Value::Missing,
-        Some(s) => match decoded(coding, charset, if plus {
-            spaced(s)
-        } else {
-            s
-        }) {
+        Some(s) => match decoded(
+            coding,
+            charset,
+            if plus {
+                spaced(s)
+            } else {
+                s
+            },
+        ) {
             Some(t) => Value::Str(t),
             None => Value::Missing,
         },
@@ -95,9 +106,7 @@ proof fn lemma_spaced(s: Text)
 /// The words of the options are read as they are.
 proof fn lemma_plus_space()
     ensures
-        form::option::<Plus>(formal::Json::Str("space"@)) == Some(
-            means::Choice::Set(Plus::Space),
-        ),
+        form::option::<Plus>(formal::Json::Str("space"@)) == Some(means::Choice::Set(Plus::Space)),
 {
     reveal_strlit("space");
     reveal_strlit("keep");
@@ -160,7 +169,14 @@ pub proof fn lemma_url_node(first: formal::Json, r: Term, args: Seq<Term>)
     letters!["plus" "call" "args" "lists" "field" "const" "row" "url_decode" "on_fail" "charset" "space"];
     lemma_plus_space();
     lemma_calls("url_decode"@, each(args));
-    lemma_option(first, "url_decode"@, each(args), "plus"@, formal::Json::Str("space"@), r.formal());
+    lemma_option(
+        first,
+        "url_decode"@,
+        each(args),
+        "plus"@,
+        formal::Json::Str("space"@),
+        r.formal(),
+    );
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
     x matches means::Term::Call(g, xs, false) && g == (means::Function::UrlDecode {
         plus: means::Choice::Set(Plus::Space),
@@ -174,14 +190,7 @@ pub proof fn lemma_url_node(first: formal::Json, r: Term, args: Seq<Term>)
 }
 
 /// A `url_decode` of one term is worth the decoding of its value.
-pub proof fn lemma_url_worth(
-    first: formal::Json,
-    r: Term,
-    arg: Term,
-    w: World,
-    at: Scope,
-    v: Value,
-)
+pub proof fn lemma_url_worth(first: formal::Json, r: Term, arg: Term, w: World, at: Scope, v: Value)
     requires
         first == call_json("url_decode"@, each(seq![arg])),
         put_in(first, "plus"@, formal::Json::Str("space"@), r.formal()),
@@ -192,7 +201,12 @@ pub proof fn lemma_url_worth(
 {
     lemma_url_node(first, r, seq![arg]);
     lemma_url_out(w.env, v);
-    assert forall|i: int| 0 <= i < seq![arg].len() implies worth(w, #[trigger] seq![arg][i], at, seq![v][i]) by {}
+    assert forall|i: int| 0 <= i < seq![arg].len() implies worth(
+        w,
+        #[trigger] seq![arg][i],
+        at,
+        seq![v][i],
+    ) by {}
     lemma_call_worth(
         w,
         r,
@@ -291,7 +305,14 @@ pub proof fn lemma_coded_node(
     letters!["charset" "call" "args" "lists" "field" "const" "row" "base64_decode" "hex_decode" "on_fail"];
     lemma_charset_named(name, charset);
     lemma_calls(decoder_name(coding), each(args));
-    lemma_option(first, decoder_name(coding), each(args), "charset"@, formal::Json::Str(name), r.formal());
+    lemma_option(
+        first,
+        decoder_name(coding),
+        each(args),
+        "charset"@,
+        formal::Json::Str(name),
+        r.formal(),
+    );
     assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
     x matches means::Term::Call(g, xs, false) && g == decoder(coding, charset) && terms_say(
         each(args),
@@ -328,7 +349,12 @@ pub proof fn lemma_coded_worth(
 {
     lemma_coded_node(first, r, seq![arg], coding, name, charset);
     lemma_coded_out(w.env, coding, decoder(coding, charset), charset, v);
-    assert forall|i: int| 0 <= i < seq![arg].len() implies worth(w, #[trigger] seq![arg][i], at, seq![v][i]) by {}
+    assert forall|i: int| 0 <= i < seq![arg].len() implies worth(
+        w,
+        #[trigger] seq![arg][i],
+        at,
+        seq![v][i],
+    ) by {}
     lemma_call_worth(
         w,
         r,
@@ -341,24 +367,38 @@ pub proof fn lemma_coded_worth(
 }
 
 /// A value that is there and decodes to none is the one thing that makes the vendor's answer.
-pub proof fn lemma_failed_is_none(v: Value, d: Value, coding: Coding, charset: Option<Charset>, plus: bool)
+pub proof fn lemma_failed_is_none(
+    v: Value,
+    d: Value,
+    coding: Coding,
+    charset: Option<Charset>,
+    plus: bool,
+)
     requires
         one_string(v),
         d == decoded_as(coding, charset, plus, v),
     ensures
-        (there(v) && !there(d)) == (as_text(v) matches Some(s) && decoded(coding, charset, if plus {
-            spaced(s)
-        } else {
-            s
-        }) is None),
+        (there(v) && !there(d)) == (as_text(v) matches Some(s) && decoded(
+            coding,
+            charset,
+            if plus {
+                spaced(s)
+            } else {
+                s
+            },
+        ) is None),
 {
     if let Some(s) = as_text(v) {
         assert(there(v));
-        if let Some(t) = decoded(coding, charset, if plus {
-            spaced(s)
-        } else {
-            s
-        }) {
+        if let Some(t) = decoded(
+            coding,
+            charset,
+            if plus {
+                spaced(s)
+            } else {
+                s
+            },
+        ) {
             assert(d == Value::Str(t));
             assert(there(d));
         } else {
@@ -382,7 +422,13 @@ impl Lowerer<'_> {
                 worth(w, read, s, x) && worth(w, decoded, s, d) && worth(w, *boxed, s, v0) ==> worth(w, r, s,
                     if there(x) && !there(d) { v0 } else { d }),
     )]
-    pub(super) fn unless_failed(&self, read: Term, decoded: Term, boxed: &Term, at: ByteSpan) -> Term {
+    pub(super) fn unless_failed(
+        &self,
+        read: Term,
+        decoded: Term,
+        boxed: &Term,
+        at: ByteSpan,
+    ) -> Term {
         proof_decl! { let ghost (tested, decoded_term) = (read, decoded); }
         let again = decoded.again();
         proof_decl! { let ghost copied = again; }

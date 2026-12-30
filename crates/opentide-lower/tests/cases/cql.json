@@ -17774,5 +17774,158 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a text that is no url encoding is the vendor's",
+  "query": "y := urlDecode(a) | table([a, y])",
+  "covers": [
+   "function::urlDecode"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-urldecode.html does not say what a text gives that does not decode, as a lone percent sign",
+  "events": [
+   {
+    "fields": {
+     "a": "a+b%2Fc"
+    }
+   },
+   {
+    "fields": {
+     "a": "100%"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "urlDecode": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "a": "a+b%2Fc",
+    "y": "a b/c"
+   },
+   {
+    "a": "100%",
+    "y": "?"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a text that base64Decode has to pass over or complete is the vendor's",
+  "query": "y := base64Decode(a) | table([a, y])",
+  "covers": [
+   "function::base64Decode"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-base64decode.html says that characters outside the alphabet are ignored, and not what is valid where the last group lacks its = or the bytes are no text; a module decodes only whole groups of the alphabet",
+  "events": [
+   {
+    "fields": {
+     "a": "aGVsbG8="
+    }
+   },
+   {
+    "fields": {
+     "a": "aGVs bG8="
+    }
+   },
+   {
+    "fields": {
+     "a": "aGVsbG8"
+    }
+   },
+   {
+    "fields": {
+     "a": "//8="
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "base64Decode": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "a": "aGVsbG8=",
+    "y": "hello"
+   },
+   {
+    "a": "aGVs bG8=",
+    "y": "?"
+   },
+   {
+    "a": "aGVsbG8",
+    "y": "?"
+   },
+   {
+    "a": "//8=",
+    "y": "?"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a text that is not pairs of hexadecimal digits is the vendor's",
+  "query": "y := parseHexString(a) | table([a, y])",
+  "covers": [
+   "function::parseHexString"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-parsehexstring.html passes over a prefix and other characters and does not say what an odd number of digits gives; a module decodes only pairs of digits",
+  "events": [
+   {
+    "fields": {
+     "a": "6869"
+    }
+   },
+   {
+    "fields": {
+     "a": "0x6869"
+    }
+   },
+   {
+    "fields": {
+     "a": "686"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseHexString": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "a": "6869",
+    "y": "hi"
+   },
+   {
+    "a": "0x6869",
+    "y": "?"
+   },
+   {
+    "a": "686",
+    "y": "?"
+   },
+   {}
+  ]
  }
 ]

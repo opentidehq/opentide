@@ -6,7 +6,9 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, group_text, length, reads_lists, some_list, some_missing};
+use opentide_semantics::function::{
+    call, function, group_text, length, reads_lists, some_list, some_missing,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -24,13 +26,15 @@ use opentide_semantics::words::TextUnit as Unit;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::called::{comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call};
+use crate::called::of_calls;
+#[cfg(verus_keep_ghost)]
+use crate::called::{
+    comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, call_json, each, put_in, says_term, terms_say};
-#[cfg(verus_keep_ghost)]
-use crate::called::of_calls;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 #[cfg(verus_keep_ghost)]
@@ -167,7 +171,12 @@ pub proof fn lemma_length_worth(
     lemma_length_node(first, r, seq![arg], unit);
     lemma_length_out(w.env, unit, v);
     assert(seq![arg].len() == 1);
-    assert forall|i: int| 0 <= i < seq![arg].len() implies worth(w, #[trigger] seq![arg][i], at, seq![v][i]) by {}
+    assert forall|i: int| 0 <= i < seq![arg].len() implies worth(
+        w,
+        #[trigger] seq![arg][i],
+        at,
+        seq![v][i],
+    ) by {}
     lemma_call_worth(
         w,
         r,
