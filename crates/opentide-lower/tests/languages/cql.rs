@@ -1412,6 +1412,20 @@ fn a_parameter_given_twice_is_the_vendors_in_every_function_of_texts() {
 }
 
 #[test]
+fn a_parameter_given_twice_is_the_vendors_in_every_stage() {
+    for (name, query, boxed) in [
+        ("drop", "drop(fields=a, fields=b)", true),
+        ("drop", "drop([a, b])", false),
+        ("select", "select(fields=a, fields=b)", true),
+        ("sort", "sort(field=a, field=b)", true),
+        ("groupBy", "groupBy(field=a, field=b)", true),
+        ("eval", "eval(a=1, a=2)", false),
+    ] {
+        boxes(name, &[(query, boxed)]);
+    }
+}
+
+#[test]
 fn the_box_of_a_call_that_is_asked_before_its_arms_has_the_type_the_meaning_gives() {
     // A parameter given twice and a field in backticks make the call the vendor's before any
     // arm reads it, and what the vendor gives is of the type of its function's name: a number

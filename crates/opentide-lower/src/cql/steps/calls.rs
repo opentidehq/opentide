@@ -378,16 +378,18 @@ pub(in crate::cql) fn bind_field(call: &mut Call, field: Arg, query: &str) {
     }
 }
 
-/// Whether a function that is no filter and gives no value names a field in backticks inside a
-/// text. No page says which field that is, so the call is a box; a filter and a value see to
-/// it where they are read. Nothing is claimed of it: where it says yes, the call is a box.
+/// Whether a call of a function that is no filter and gives no value is written in a way that
+/// no page has: a field in backticks inside a text, or a parameter of fields given twice. A
+/// filter and a value see to it where they are read. Nothing is claimed of it: where it says
+/// yes, the call is a box.
 #[verus_verify(external_body)]
-fn quoted_name(call: &Call) -> bool {
+fn beyond_the_pages(call: &Call) -> bool {
     let Some(function) = call.function() else {
         return false;
     };
     let kind = |of: &str| function.kind.iter().any(|kind| kind == of);
-    if kind("filter") || kind("field-computation") && !kind("transformation") {
+    // `replace()` writes to the field it reads, which is then not known either.
+    if kind("filter") || kind("field-computation") && call.name != "replace" {
         return false;
     }
     let is_field = |name: &str| {
@@ -398,9 +400,11 @@ fn quoted_name(call: &Call) -> bool {
                 .iter()
                 .any(|p| p.name == name && typed(&p.ty))
     };
-    call.args
-        .iter()
-        .any(|(name, value)| is_field(name) && value.elements().iter().any(in_backticks))
+    call.args.iter().enumerate().any(|(i, (name, value))| {
+        is_field(name)
+            && (value.elements().iter().any(in_backticks)
+                || call.args.iter().skip(i + 1).any(|(other, _)| other == name))
+    })
 }
 
 /// Whether a call writes or takes away an array that is one column, or one element of
@@ -618,7 +622,7 @@ impl Lowerer<'_> {
             bind_field(&mut bound, cloned_arg(field), self.query);
         }
         proof! { assert(bound_as(query, *call, given_field, bound)); }
-        if !quoted_name(&bound) && self.negated_entry(&bound, flow, at, written) {
+        if !beyond_the_pages(&bound) && self.negated_entry(&bound, flow, at, written) {
             proof! {
                 let s = choose|s: Stage|
                     (join_not_means(query, before, bound, depth, s, flow.cols.layout()) || is_box(s))
@@ -812,7 +816,7 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
         }
-        if !call.known || writes_list(call, &flow.cols) || quoted_name(call) {
+        if !call.known || writes_list(call, &flow.cols) || beyond_the_pages(call) {
             let why = if call.known {
                 Why::Unsupported
             } else {
