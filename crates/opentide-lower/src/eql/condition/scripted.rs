@@ -1030,6 +1030,7 @@ proof fn lemma_script_call(
 }
 
 /// An empty text written as what `stringContains` looks for is found nowhere.
+#[verifier::rlimit(40)]
 proof fn lemma_nothing_sought(q: Asked, at: ByteSpan, name: Text, folded: bool, args: Seq<Expr>)
     requires
         name == "stringContains"@,
