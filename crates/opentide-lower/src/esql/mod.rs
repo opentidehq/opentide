@@ -6,8 +6,13 @@
 //!
 //! Verus: pending #5242
 
+mod among;
+#[cfg(verus_keep_ghost)]
+mod among_proof;
 mod arithmetic;
 mod call;
+#[cfg(verus_keep_ghost)]
+mod case_proof;
 mod cased;
 #[cfg(verus_keep_ghost)]
 mod cased_proof;
@@ -39,11 +44,14 @@ mod once;
 mod once_proof;
 mod outline;
 mod same;
+#[cfg(verus_keep_ghost)]
+mod stages;
 mod stats;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
 pub(crate) mod value;
+mod widened;
 
 use std::sync::LazyLock;
 

@@ -154,3 +154,235 @@ fn a_deep_query_lowers_on_a_small_stack() {
     let small = std::thread::Builder::new().stack_size(1 << 20);
     small.spawn(deep).unwrap().join().unwrap();
 }
+
+/// What is `null` without a field is in no order, so nothing is after it; a remainder of
+/// `null` of a field is false of the events that have the field and gives no answer for those
+/// that have not (Elasticsearch 9.5.6, `null > 1`, `n % null > 5`).
+#[test]
+fn an_order_with_a_null_before_it_is_read_by_what_the_null_is_of() {
+    let where_of = |query: &str| {
+        let module = lower(query, Context::default()).unwrap().module.write();
+        let (_, rest) = module.split_once(r#""where":"#).expect("a filter");
+        rest.split_once(r#","at":[0,"#)
+            .expect("its end")
+            .0
+            .to_owned()
+    };
+    let none = r#"{"lit":false,"at":[10,18]}"#;
+    assert_eq!(where_of("any where null > 1"), none);
+    assert_eq!(
+        where_of("any where null < 1"),
+        r#"{"lit":false,"at":[10,18]}"#
+    );
+    assert_eq!(
+        where_of("any where n % null > 5"),
+        r#"{"settle":{"some":{"field":"n"},"as":"v1","where":{"lit":false}},"at":[10,22]}"#
+    );
+}
+
+/// Elasticsearch refuses a sequence whose keys do not pair up, a key that is no field, and a
+/// category asked of a key `@timestamp` (a module reads it as the time). Each is one box named
+/// `sequence`; the same sequence made regular is none. Elasticsearch 9.5.6 answered each of the
+/// first with an error ("Inconsistent number of join keys", "Unsupported join key", "Sequence key
+/// [@timestamp] type [date] is incompatible").
+#[test]
+fn a_sequence_that_elasticsearch_refuses_as_irregular_is_one_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, Context::default()).unwrap();
+        lowered.module.write().contains(r#""box":"sequence""#)
+    };
+    for (query, regular) in [
+        // Keys that do not pair up: one step has a key of its own, the other has none.
+        (
+            "sequence [a where true] by k [b where true]",
+            "sequence [a where true] by k [b where true] by k",
+        ),
+        // The shared key and a step's own: one step has two keys, the other one.
+        (
+            "sequence by k [a where true] by j [b where true]",
+            "sequence by k [a where true] by j [b where true] by j",
+        ),
+        // `until` has a key more than the steps.
+        (
+            "sequence by k [a where true] [b where true] until [c where true] by j",
+            "sequence by k [a where true] [b where true] until [c where true]",
+        ),
+        // A key that is no field: a call, a number.
+        (
+            "sequence [a where true] by length(k) [b where true] by k",
+            "sequence [a where true] by j [b where true] by k",
+        ),
+        (
+            "sequence [a where true] by 1 [b where true] by k",
+            "sequence [a where true] by j [b where true] by k",
+        ),
+        // The category field is one step's key, and `@timestamp` the other's at its place.
+        (
+            "sequence [a where true] by event.category [b where true] by @timestamp",
+            "sequence [a where true] by event.category [b where true] by k",
+        ),
+        (
+            "sequence [a where true] by @timestamp [b where true] by event.category",
+            "sequence [a where true] by k [b where true] by event.category",
+        ),
+    ] {
+        assert!(boxed(query), "{query}");
+        assert!(!boxed(regular), "{regular}");
+    }
+}
+
+/// A step or `until` without its brackets never reaches the sequence: the parser refuses it, so
+/// the query is an error and no module says it.
+#[test]
+fn a_step_without_brackets_is_a_parse_error() {
+    for query in [
+        "sequence [a where true] b",
+        "sequence [a where true] []",
+        "sequence [a where true] [b where true] until",
+        "sequence [a where true] [b where true] until c",
+    ] {
+        let Err(refused) = lower(query, Context::default()) else {
+            panic!("{query} lowers");
+        };
+        let refused = refused.to_string();
+        assert!(refused.contains("does not parse"), "{query}: {refused}");
+    }
+}
+
+/// Whether a query lowers to one box of this name.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a helper of tests: a query that does not lower is a failure"
+)]
+fn is_boxed_as(query: &str, named: &str) -> bool {
+    let lowered = lower(query, Context::default()).unwrap();
+    lowered
+        .module
+        .write()
+        .contains(&format!(r#""box":"{named}""#))
+}
+
+/// Elasticsearch refuses a sample whose keys do not pair up, a key that is no field, and a
+/// category asked of a key `@timestamp`. Each is one box named `sample`; the same sample made
+/// regular is none.
+#[test]
+fn a_sample_that_elasticsearch_refuses_as_irregular_is_one_box() {
+    for (query, regular) in [
+        // Keys that do not pair up: one step has a key of its own, the other has none.
+        (
+            "sample [a where true] by k [b where true]",
+            "sample [a where true] by k [b where true] by j",
+        ),
+        // The shared key and a step's own: one step has two keys, the other one.
+        (
+            "sample by k [a where true] by j [b where true]",
+            "sample by k [a where true] by j [b where true] by m",
+        ),
+        // A key that is no field: a call, a number.
+        (
+            "sample [a where true] by length(k) [b where true] by k",
+            "sample [a where true] by j [b where true] by k",
+        ),
+        (
+            "sample [a where true] by 1 [b where true] by k",
+            "sample [a where true] by j [b where true] by k",
+        ),
+        // The category field is one step's key, and `@timestamp` the other's at its place.
+        (
+            "sample [a where true] by event.category [b where true] by @timestamp",
+            "sample [a where true] by event.category [b where true] by k",
+        ),
+        (
+            "sample [a where true] by @timestamp [b where true] by event.category",
+            "sample [a where true] by k [b where true] by event.category",
+        ),
+    ] {
+        assert!(is_boxed_as(query, "sample"), "{query}");
+        assert!(!is_boxed_as(regular, "sample"), "{regular}");
+    }
+}
+
+/// A step of a sample is an event that has to be there: a missing event is none, and Elasticsearch
+/// refuses it. Nothing is claimed of the query, so it is one box.
+#[test]
+fn a_sample_with_a_missing_event_is_one_box_or_a_parse_error() {
+    let query = "sample by k [a where true] ![b where true]";
+    match lower(query, Context::default()) {
+        Ok(lowered) => {
+            let module = lowered.module.write();
+            assert!(module.contains(r#""box":"sample""#), "{query}: {module}");
+        }
+        Err(refused) => {
+            let refused = refused.to_string();
+            assert!(refused.contains("does not parse"), "{query}: {refused}");
+        }
+    }
+}
+
+/// Which steps read the same key fields decides whether one event may be two of them, and a
+/// sample whose steps are alike in some and unlike in others, or unlike where a key may be
+/// missing, is one box.
+#[test]
+fn a_sample_with_keys_that_are_alike_in_some_steps_only_is_one_box() {
+    for (query, regular) in [
+        (
+            "sample by k [a where true] [b where true] by j",
+            "sample by k [a where true] [b where true]",
+        ),
+        (
+            "sample [a where true] by k [b where true] by k [c where true] by j",
+            "sample [a where true] by k [b where true] by k [c where true] by k",
+        ),
+        // Unlike keys where one may be missing.
+        (
+            "sample [a where true] by ?k [b where true] by j",
+            "sample [a where true] by k [b where true] by j",
+        ),
+    ] {
+        assert!(is_boxed_as(query, "sample"), "{query}");
+        assert!(!is_boxed_as(regular, "sample"), "{regular}");
+    }
+    // Alike keys, also where one may be missing, are read.
+    for query in [
+        "sample [a where true] by ?k [b where true] by ?k",
+        "sample [a where true] by ?k [b where true] by k",
+    ] {
+        assert!(!is_boxed_as(query, "sample"), "{query}");
+    }
+}
+
+/// Where no key has to have a value, what a step asks of its keys (its category, or a part that
+/// reads nothing else) is asked of the other steps as Elasticsearch asks it (measured on 9.5.6,
+/// 155 queries): such a sample is read, not a box.
+#[test]
+fn a_sample_that_asks_of_keys_that_may_all_be_missing_is_read() {
+    for query in [
+        "sample by ?k [a where k == \"x\"] [b where true]",
+        "sample by ?k [a where true] [b where k == null]",
+        "sample by ?event.category [a where true] [b where true]",
+    ] {
+        assert!(!is_boxed_as(query, "sample"), "{query}");
+    }
+}
+
+/// A sample that is left out is a call of `sample` over every event of the indices, which gives
+/// any rows, and says why: nothing in the module is left of what its text asks.
+#[test]
+fn the_box_of_a_sample_names_its_input_rows_and_reason() {
+    let lowered = lower(
+        "sample [a where true] by k [b where true]",
+        Context::default(),
+    )
+    .unwrap();
+    let module = lowered.module.write();
+    for part in [
+        r#""box":"sample""#,
+        r#""args":[{"const":"sample [a where true] by k [b where true]"}]"#,
+        r#""inputs":[{"node":"source","name":"events"}]"#,
+        r#""node":"box""#,
+        r#""rows":"any""#,
+        r#""why":"unsupported""#,
+    ] {
+        assert!(module.contains(part), "{part}: {module}");
+    }
+}

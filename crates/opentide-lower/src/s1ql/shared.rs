@@ -108,7 +108,7 @@ pub open spec fn inner(of: Shared, here: Scope, v: Value) -> Scope {
 }
 
 /// A list of one value: a missing one is left out.
-proof fn lemma_one_listed(v: Value)
+pub proof fn lemma_one_listed(v: Value)
     ensures
         present(seq![v]) == if v is Missing {
             Seq::<Value>::empty()
@@ -499,5 +499,21 @@ mod tests {
         assert!(is_small(&Term::call("add", vec![one(), one()])));
         let many = (0..MOST_COPIED).map(|_| one()).collect();
         assert!(!is_small(&Term::call("concat", many)));
+    }
+
+    /// A value of exactly `MOST_COPIED` parts is small, one of two more is not.
+    #[test]
+    fn a_value_of_the_most_parts_is_small_and_one_more_is_not() {
+        let one = || Term::constant(Constant::Int(1));
+        // A call is 3 parts (the call, its name and its list of arguments), an argument that is
+        // a constant 2 (an object and its value), and one that is a call of its own 3 more.
+        let call = |constants: usize| {
+            let mut arguments: Vec<Term> = (0..constants).map(|_| one()).collect();
+            arguments.push(Term::call("list", Vec::new()));
+            Term::call("concat", arguments)
+        };
+        assert!(is_small(&call(0)));
+        assert!(is_small(&call((MOST_COPIED - 6) / 2)));
+        assert!(!is_small(&call((MOST_COPIED - 6) / 2 + 1)));
     }
 }

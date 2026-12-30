@@ -28,6 +28,7 @@ mod distance;
 #[doc(hidden)]
 pub mod grammar;
 mod highlight;
+pub mod hunt;
 mod lexer;
 mod parser;
 pub mod reading;

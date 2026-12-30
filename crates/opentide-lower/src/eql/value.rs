@@ -4,7 +4,7 @@
 //! number, date, address or version a text is, `texts` defines and proves.
 
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{java_text, signed};
+use crate::eql::meaning::values::{java_text, signed, type_of_written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -23,6 +23,8 @@ use opentide_semantics::value::two_to;
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::{globbed_in_lines, has_wildcard, like_shape, not_folded};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -44,6 +46,11 @@ use crate::texts::time::{Date, Moves, date, dated, moves};
 use crate::told::{
     gives, lemma_constant_worth, lemma_known, lemma_moved_gives, moves as moves_to, value_in, worth,
 };
+#[cfg(verus_keep_ghost)]
+use crate::words::{Case, Dialect};
+use opentide_mir::spelled::characters;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, fold, regex_matches};
 
 /// A literal the query writes.
 #[verus_verify]
@@ -266,6 +273,7 @@ impl Literal {
     }
 
     /// Its type.
+    #[verus_spec(r => ensures r == type_of_written(self.means()))]
     pub const fn ty(&self) -> Ty {
         match self {
             Self::Null => Ty::Null,
@@ -495,7 +503,7 @@ fn read(of: Constant) -> Reading {
     clippy::cast_sign_loss,
     reason = "neither is below zero there, which is proved"
 )]
-fn written(n: i64) -> String {
+pub(crate) fn written(n: i64) -> String {
     let mut out = String::new();
     if n < 0 {
         out.push('-');
@@ -760,17 +768,108 @@ proof fn lemma_moved_worth(
 } // verus!
 
 /// A pattern of `:` or `like`, where every `\` is one of the text.
+#[verus_verify]
+#[verus_spec(r => ensures r@ == doubled(pattern@))]
 pub fn glob(pattern: &str) -> String {
-    pattern.replace('\\', r"\\")
+    let all = characters(pattern);
+    let mut out = String::new();
+    let mut i = 0;
+    proof! { assert(all@.skip(0) =~= pattern@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == pattern@,
+            out@ + doubled(all@.skip(i as int)) =~= doubled(pattern@),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        proof_decl! { let ghost (before, rest) = (out@, all@.skip(i as int)); }
+        let c = all[i];
+        if c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+        proof! {
+            assert(rest[0] == c);
+            assert(rest.skip(1) =~= all@.skip(i + 1));
+            assert(out@ + doubled(rest.skip(1)) =~= before + doubled(rest));
+        }
+        i += 1;
+    }
+    proof! { assert(out@ + doubled(all@.skip(all@.len() as int)) =~= out@); }
+    out
 }
 
+verus! {
+
+/// A text with a `\` before each `\`.
+pub open spec fn doubled(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else if text[0] == '\\' {
+        seq!['\\', '\\'] + doubled(text.skip(1))
+    } else {
+        seq![text[0]] + doubled(text.skip(1))
+    }
+}
+
+/// Whether `made` is the regular expression that `expression` writes for the
+/// pattern. It is not defined: what `expression` writes is held by the unit test
+/// `a_pattern_is_written_as_the_regular_expression_of_a_script`, character by
+/// character, and by the measured cases that read it.
+pub uninterp spec fn expression_of(pattern: Seq<char>, made: Seq<char>) -> bool;
+
+/// Whether the regular expression `made`, as a script's module reads it, has the
+/// whole of the texts that a pattern of `:` and `like` has there. What the
+/// uninterpreted `expression_of` is to be: it is not proved of it.
+pub open spec fn expresses(made: Seq<char>, pattern: Seq<char>) -> bool {
+    forall|case: Case, s: Seq<char>|
+        case is Exact || case is Ascii ==> (#[trigger] regex_matches(
+            Dialect::Re2,
+            made,
+            Seq::empty(),
+            case,
+            Asks::Whole,
+            s,
+        ) matches Some(found) && (found.len() > 0) == globbed_in_lines(
+            fold(case, s),
+            like_shape(fold(case, pattern)),
+        ))
+}
+
+} // verus!
+
 /// Whether a pattern has a wildcard.
+#[verus_verify]
+#[verus_spec(r => ensures r == has_wildcard(pattern@))]
 pub fn wild(pattern: &str) -> bool {
-    pattern.contains(['*', '?'])
+    let all = characters(pattern);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == pattern@,
+            forall|j: int| 0 <= j < i ==> #[trigger] all@[j] != '*' && all@[j] != '?',
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] == '*' || all[i] == '?' {
+            proof! { assert(pattern@.contains(all@[i as int])); }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// A pattern as the regular expression a script makes of it. Its wildcards take
 /// no end of a line.
+// unproved(vendor): that RE2 reads what is written here as the pattern (`expresses`). It
+// takes RE2's parser and matcher over every pattern; a unit test holds what is written
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures expression_of(pattern@, r@))]
 pub fn expression(pattern: &str) -> String {
     const ANY: &str = "[^\\n\\r\u{85}\u{2028}\u{2029}]";
     let mut out = String::new();
@@ -785,13 +884,24 @@ pub fn expression(pattern: &str) -> String {
 }
 
 /// A text as a regular expression of itself.
+// unproved(library): that the engine finds in it the text and nothing else is
+// taken as given where it is used (`captured` of the texts of a script).
 pub fn literally(text: &str) -> String {
     let mut out = String::new();
     text.chars().for_each(|c| quoted(&mut out, c));
     out
 }
 
+verus! {
+
+/// Whether this is how a module says the expressions of `regex~` on a field, so
+/// that it finds what Elasticsearch does.
+pub uninterp spec fn folds_as(patterns: Seq<String>, made: Option<Folded>) -> bool;
+
+} // verus!
+
 /// How a module says the expressions of `regex~` on a field.
+#[verus_verify]
 pub enum Folded {
     /// As written, with every letter in either case.
     Every(Vec<String>),
@@ -802,7 +912,15 @@ pub enum Folded {
 /// The expressions of `regex~` on a field as Elasticsearch reads them, where they
 /// take more than one text: every letter in either case, but for those of a
 /// range, which stays as written. `None` where no node says it.
-// unproved(pending #5241)
+// unproved(vendor): which texts a regexp of Lucene has, as written and as a `regexp`
+// query of any letter case reads it, is Lucene's: no spec of patterns says that both
+// readings have the same. A unit test holds what it writes
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        folds_as(patterns@, r),
+        r is None == not_folded(patterns@.map_values(|p: String| p@)),
+)]
 pub fn folded(patterns: &[String]) -> Option<Folded> {
     let each: Vec<Spelled> = patterns.iter().map(|p| spelled(p)).collect();
     if each.iter().any(|one| one.dotted) {
@@ -830,7 +948,7 @@ struct Spelled {
     dotted: bool,
 }
 
-// unproved(pending #5241)
+// unproved(vendor): it is what `folded` says of one pattern, in Lucene's syntax
 fn spelled(pattern: &str) -> Spelled {
     let mut out = Spelled {
         text: String::new(),
@@ -895,31 +1013,73 @@ fn spelled(pattern: &str) -> Spelled {
 
 /// The characters that are a letter of ASCII in another case: beside its
 /// capital and its small one, the long `s` and the Kelvin sign.
-// unproved(pending #5241)
+#[verus_verify]
+#[verus_spec(
+    requires
+        is_letter(c),
+    ensures
+        final(out)@ == old(out)@ + cases_of(c),
+)]
 fn every_case(out: &mut String, c: char) {
-    let small = c.to_ascii_lowercase();
-    out.extend([small, c.to_ascii_uppercase()]);
+    let (small, capital) = if c >= 'a' {
+        (c, ((c as u8) - 32) as char)
+    } else {
+        (((c as u8) + 32) as char, c)
+    };
+    out.push(small);
+    out.push(capital);
     if small == 's' {
         out.push('\u{17f}');
     } else if small == 'k' {
         out.push('\u{212a}');
     }
+    proof! { assert(out@ =~= old(out)@ + cases_of(c)); }
 }
 
 /// Whether a character has another case.
-// unproved(pending #5241)
+// unproved(library): Rust's tables of letter case
+#[verus_verify(external_body)]
 fn cased(c: char) -> bool {
     !c.to_lowercase().eq([c]) || !c.to_uppercase().eq([c])
 }
 
 /// Whether a range of a class may hold a letter. One that leaves ASCII may.
-// unproved(pending #5241)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        !r ==> forall|c: char|
+            low <= c <= high ==> #[trigger] (c as u32) < 128 && !is_letter(c),
+)]
 const fn holds_letters(low: char, high: char) -> bool {
-    !low.is_ascii()
-        || !high.is_ascii()
-        || (low <= 'Z' && high >= 'A')
-        || (low <= 'z' && high >= 'a')
+    low > '\x7f' || high > '\x7f' || (low <= 'Z' && high >= 'A') || (low <= 'z' && high >= 'a')
 }
+
+verus! {
+
+/// Whether a character is a letter of ASCII.
+spec fn is_letter(c: char) -> bool {
+    ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+}
+
+/// A letter of ASCII in every case: its small one, its capital, and the other
+/// character that Unicode folds to it.
+spec fn cases_of(c: char) -> Seq<char> {
+    let small = if c >= 'a' {
+        c
+    } else {
+        ((c as u32 + 32) as u8) as char
+    };
+    let capital = ((small as u32 - 32) as u8) as char;
+    seq![small, capital] + if small == 's' {
+        seq!['\u{17f}']
+    } else if small == 'k' {
+        seq!['\u{212a}']
+    } else {
+        Seq::empty()
+    }
+}
+
+} // verus!
 
 /// A character of a text, as a script's regular expression says it. There `<` and
 /// `>` mean nothing by themselves, and a module reads no `\<`, the edge of a word
@@ -962,8 +1122,33 @@ mod tests {
         assert_eq!(literally("a.b*"), r"a\.b\*");
         assert_eq!(literally("<a>/b"), r"<a>\/b");
         assert_eq!(spelled(r#""<1"-"9>"[a-c]"#).text, r"\<1-9\>[a-c]");
-        assert!(expression("a?.").starts_with("a[^"));
-        assert!(expression("a?.").ends_with(r"]\."));
+    }
+
+    /// The regular expression that a script makes of a pattern, written out for
+    /// every character: a wildcard takes no end of a line, and a character that
+    /// is punctuation is quoted but for `<` and `>`.
+    #[test]
+    fn a_pattern_is_written_as_the_regular_expression_of_a_script() {
+        const ANY: &str = "[^\\n\\r\u{85}\u{2028}\u{2029}]";
+        assert_eq!(expression(""), "");
+        assert_eq!(expression("*"), format!("{ANY}*"));
+        assert_eq!(expression("?"), ANY);
+        assert_eq!(expression("a?."), format!("a{ANY}\\."));
+        assert_eq!(expression("a*b?c"), format!("a{ANY}*b{ANY}c"));
+        for c in (0..=0x7f_u8).map(char::from) {
+            let said = expression(&c.to_string());
+            let quoted = c.is_ascii_punctuation() && c != '<' && c != '>';
+            match c {
+                '*' => assert_eq!(said, format!("{ANY}*")),
+                '?' => assert_eq!(said, ANY),
+                c if quoted => assert_eq!(said, format!("\\{c}"), "{c:?}"),
+                c => assert_eq!(said, c.to_string(), "{c:?}"),
+            }
+        }
+        // Not ASCII is left as it is, also a character that ends a line.
+        for c in ['\u{85}', '\u{2028}', '\u{2029}', 'é', '😀'] {
+            assert_eq!(expression(&c.to_string()), c.to_string());
+        }
     }
 
     #[test]

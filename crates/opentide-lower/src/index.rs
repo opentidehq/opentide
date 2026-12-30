@@ -33,8 +33,8 @@ use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{
     self, Stands, all_stand, anything, asked, compared, has_every_ipv4_in, in_one_of, in_some,
-    index_asked, is_beside, is_literal, is_one, is_ranged, itself, of_type, op_of, own_address,
-    sign_of, some_value, stands, texts, typed, within,
+    index_asked, is_beside, is_literal, is_one, is_ranged, itself, mapped_to, of_type, op_of,
+    own_address, sign_of, some_value, stands, texts, typed, within,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{
@@ -43,7 +43,7 @@ use crate::made::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
-use crate::texts::address::{as_own, every_ipv4, is_odd_address};
+use crate::texts::address::{as_mapped, as_own, every_ipv4, is_odd_address};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, answer, asks, asks_of_event, gives, lemma_all_tells, lemma_asks_worth,
@@ -351,7 +351,7 @@ fn beside_time(of: &Term, op: Op, at: i64) -> Predicate {
         plainly(r.formal()),
         forall|w: World, here: Scope, i: nat, x: Value| #[trigger] worth(w, r, here.element(i, "t"@, x), x),
 )]
-fn element() -> Term {
+pub(crate) fn element() -> Term {
     let r = Term::element("t");
     proof! {
         assert forall|w: World, here: Scope, i: nat, x: Value| #[trigger] worth(w, r, here.element(i, "t"@, x), x) by {
@@ -369,7 +369,7 @@ fn element() -> Term {
         forall|w: World, at: Scope, v: Value, is: spec_fn(Value) -> bool|
             worth(w, *of, at, v) && #[trigger] each_is(w, each, at, v, is) ==> true_when(w, r, at, some_value(v, is)),
 )]
-fn some_is(of: &Term, each: Predicate) -> Predicate {
+pub(crate) fn some_is(of: &Term, each: Predicate) -> Predicate {
     let own = of.again();
     let some = Predicate::some(own, "t", each);
     let r = Predicate::settle(some);
@@ -613,29 +613,67 @@ fn named(of: &[String]) -> Vec<String> {
         invariant
             i <= of.len(),
             own == views(of@).map_values(|one: Seq<char>| own_address(one)),
-            views(all@) =~= own.take(i as int),
-            every == exists|k: int| 0 <= k < i && has_every_ipv4_in(#[trigger] own[k]),
+            views(all@) =~= indexed::with_mapped(own.take(i as int)),
+            every == exists|k: int| 0 <= k < views(all@).len() && has_every_ipv4_in(#[trigger] views(all@)[k]),
         decreases of.len() - i
     ))]
     while i < of.len() {
         // `::ffff:10.0.0.1` is `10.0.0.1`.
         let one = as_own(&of[i]);
-        proof_decl! { let ghost (before, more) = (views(all@), one@); }
-        proof! { assert(more == own[i as int]); }
+        let mapped = as_mapped(&one);
+        proof_decl! { let ghost (before, more, was) = (views(all@), one@, every); }
+        proof! {
+            assert(more == own[i as int]);
+            let now = own.take(i + 1);
+            assert(now.drop_last() =~= own.take(i as int));
+            assert(now.last() == more);
+        }
         if every_ipv4(&one) {
             every = true;
         }
         all.push(one);
+        proof! { assert(views(all@) =~= before.push(more)); }
+        if let Some(mapped) = mapped {
+            proof_decl! { let ghost pushed = views(all@); }
+            if every_ipv4(&mapped) {
+                every = true;
+            }
+            all.push(mapped);
+            proof! { assert(views(all@) =~= pushed.push(mapped_to(more)->0)); }
+        }
         proof! {
-            assert(views(all@) =~= before.push(more));
-            assert(own.take(i + 1) =~= own.take(i as int).push(more));
+            let after = views(all@);
+            let n = before.len() as int;
+            assert(after =~= before.push(more) + indexed::some(mapped_to(more)));
+            assert(after =~= indexed::with_mapped(own.take(i + 1)));
+            assert forall|k: int| 0 <= k < n implies after[k] == before[k] by {}
+            assert(after[n] == more);
+            if mapped_to(more) is Some {
+                assert(after[n + 1] == mapped_to(more)->0);
+                assert(after.len() == n + 2);
+            } else {
+                assert(after.len() == n + 1);
+            }
+            let found = exists|k: int| 0 <= k < after.len() && has_every_ipv4_in(#[trigger] after[k]);
+            if found {
+                let k = choose|k: int| 0 <= k < after.len() && has_every_ipv4_in(#[trigger] after[k]);
+                if k < n {
+                    assert(has_every_ipv4_in(before[k]));
+                }
+            }
+            if was {
+                let k = choose|k: int| 0 <= k < before.len() && has_every_ipv4_in(#[trigger] before[k]);
+                assert(has_every_ipv4_in(after[k]));
+            }
+            assert(every == found);
         }
         i += 1;
     }
     proof! { assert(own.take(own.len() as int) =~= own); }
     if every {
+        proof_decl! { let ghost kept = views(all@); }
         all.push("0.0.0.0/0".to_owned());
-        proof! { assert(views(all@) =~= own.push("0.0.0.0/0"@)); }
+        proof! { assert(views(all@) =~= kept.push("0.0.0.0/0"@)); }
     }
     all
 }

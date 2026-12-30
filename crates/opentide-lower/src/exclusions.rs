@@ -17,10 +17,13 @@
 //! (`opentide_mir::comes_apart`), each plan gives, in every admitted world, the rows it
 //! gave, and the module's tokenizers, which they read, stay. [`Named::same_rows`] says
 //! whether a module is one.
+//!
+//! What deploy writes beside a query and not in it is added to the module by
+//! `filters`, whose head says what is proved of that.
 
 use opentide_core::ByteSpan;
 use opentide_core::stitched::Piece;
-use opentide_mir::{Checked, Kind as Is, Problem, comes_apart};
+use opentide_mir::{Checked, Problem, comes_apart};
 #[cfg(verus_keep_ghost)]
 use opentide_mir::{is_form, json};
 #[cfg(verus_keep_ghost)]
@@ -33,7 +36,7 @@ use opentide_semantics::json as formal;
 use opentide_semantics::module::Module;
 use vstd::prelude::*;
 
-use crate::form::{Json, copy};
+use crate::form::copy;
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_module, module_says};
 use crate::session::{LeftOut, Lowered};
@@ -43,7 +46,7 @@ use related::{rest_stays, same_rows, stays, theorem_related};
 
 #[cfg(verus_keep_ghost)]
 pub(crate) mod apart;
-mod filters;
+pub(crate) mod filters;
 mod naming;
 #[cfg(verus_keep_ghost)]
 mod noted;
@@ -197,29 +200,34 @@ fn unchecked(problems: &[Problem]) -> String {
     words
 }
 
-/// Whether what is under this key is data, in which `at` is no place.
-fn is_data(name: &str) -> bool {
-    matches!(name, "const" | "example" | "empty")
-}
-
-fn find<'j>(part: &'j Json, key: &str) -> Option<&'j Json> {
-    let Is::Object(members) = &part.kind else {
-        return None;
-    };
-    members
-        .iter()
-        .find_map(|(name, of)| (name == key).then_some(of))
-}
-
-fn is_text(of: &Json, text: &str) -> bool {
-    matches!(&of.kind, Is::Str(is) if is == text)
-}
-
 #[cfg(test)]
 mod tests {
     use opentide_core::stitched::Whose;
 
     use super::*;
+
+    /// A module that does not check is refused with its first problem, and the name it is
+    /// about.
+    #[test]
+    fn a_module_that_does_not_check_says_its_first_problem() {
+        let problem = |says, name: Option<&str>| Problem {
+            at: 3,
+            says,
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(unchecked(&[]), "it is not well formed");
+        assert_eq!(
+            unchecked(&[problem("a test is missing", None)]),
+            "a test is missing"
+        );
+        assert_eq!(
+            unchecked(&[
+                problem("a plan is not named", Some("main")),
+                problem("a test is missing", None),
+            ]),
+            "a plan is not named main"
+        );
+    }
 
     /// The module of `a AND NOT b`, `b` an entry's that reads its field as a number.
     fn module(on_fail: &str) -> String {

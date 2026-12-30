@@ -2,44 +2,37 @@
 //!
 //! A STAR custom rule's body (`s1ql`, [`lower`]) is one filter over single
 //! events: `PowerQuery`'s initial filter. A hunt (`powerquery`,
-//! [`lower_search`]) is that filter and `| command` stages. Both read the same
-//! tree and share the filter's expressions (`expr`), and each has a profile of
-//! its own, which `data/catalogs/s1ql/mir/` writes.
+//! [`lower_search`]) is that filter and `| command` stages. Both are read into plain
+//! data (`opentide_s1ql::reading` and `opentide_s1ql::hunt`), share the lowering of
+//! an expression (`filter`), and each has a profile of its own, which
+//! `data/catalogs/s1ql/mir/` writes.
 //!
 //! What is proved: the module of a rule body's filter (`alerting`) gives an event
 //! exactly when the filter holds for it, as `meaning` defines that, where the module
-//! is the draft as it was made. The rest is driven from `rowan` trees, and what it
-//! gives is what `crate::seal`, which is proved, lets through.
+//! is the draft as it was made. The stages of a hunt (`powerquery`) are not, and
+//! what they give is what `crate::seal`, which is proved, lets through.
 
-mod arithmetic;
-mod arrays;
-mod call;
 mod calls;
-mod combine;
-mod compare;
 mod compared;
 #[cfg(verus_keep_ghost)]
 mod excluded;
-mod expr;
 mod filter;
-mod group;
 mod kind;
-mod literal;
+mod lists;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod never;
 mod numbers;
-mod parse;
-mod pipeline;
+mod outline;
 mod place;
+mod powerquery;
 mod shared;
 
 use std::sync::LazyLock;
 
-use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
-use opentide_s1ql::reading::{self, Against, Form, Literal, Part, Says, Sign};
-use opentide_s1ql::{SyntaxKind, SyntaxNode, ast};
+use opentide_s1ql::ast;
+use opentide_s1ql::reading::{self, Against, Literal, Part, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::member;
 #[cfg(verus_keep_ghost)]
@@ -62,17 +55,18 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_dressed_plan, module_says, says_plan};
 use crate::profile::{Profile, Wrong};
-use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
-use crate::told::{kept, lemma_filter_tells, tells, true_when};
+use crate::told::rows::{lemma_filter_within, within};
+#[cfg(verus_keep_ghost)]
+use crate::told::{kept, tells, true_when};
 #[cfg(verus_keep_ghost)]
 use crate::words::Clock;
 
-use expr::{Lower, spanned, strip};
 #[cfg(verus_keep_ghost)]
 use meaning::{Asked, holds, steady};
 use never::{NO_NULL, nothing};
+use outline::{outline, spanned};
 
 /// The source of a rule or a hunt that names none.
 #[verus_verify]
@@ -130,6 +124,8 @@ pub fn search_profile() -> Result<&'static Profile, &'static Wrong> {
 /// # Errors
 ///
 /// A query that does not parse, or is empty.
+// unproved(library): it hands the plain data of a text to `powerquery`, and tells the
+// session what the tree has
 pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
     let profile = search_profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
     let (root, error) = opentide_s1ql::tree(query, true);
@@ -139,23 +135,18 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
     let Some(parsed) = ast::Query::cast(root.clone()) else {
         return Err(Refused::Empty);
     };
-    let initial = parsed.expr();
-    let stages: Vec<ast::Stage> = parsed.stages().collect();
-    if initial.is_none() && stages.is_empty() {
+    let Some(hunt) = opentide_s1ql::hunt::read(&parsed) else {
         return Err(Refused::Empty);
-    }
-    let mut lower = Lower::new(Session::new(profile, query), query, true);
-    outline(&root, &mut lower.session);
+    };
+    let mut session = Session::new(profile, query);
+    outline(&root, &mut session);
     for node in root.descendants() {
         if let Some(stage) = ast::Stage::cast(node) {
-            lower.session.stage(spanned(stage.syntax()));
-            // It raises the limits wherever it stands.
-            lower.nolimit |= matches!(stage, ast::Stage::NolimitStage(_));
+            session.stage(spanned(stage.syntax()));
         }
     }
-    let whole = ByteSpan::new(0, query.len());
-    let (table, _) = lower.pipeline(initial, &stages, false, whole);
-    lower.session.finish_boxing(table.plan)
+    let plan = powerquery::plan(&mut session, query, &hunt);
+    session.finish_boxing(plan)
 }
 
 /// The module of a rule body: the events the filter keeps.
@@ -184,8 +175,17 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
 verus! {
 
 /// What a filter is asked of an event in a module.
-spec fn asked_of(w: World, query: &str, row: Record) -> Asked {
-    Asked { env: w.env, own: w.module.tokenizers, language: "s1ql"@, query: query@, row }
+spec fn asked_of(w: World, query: &str, here: Scope, row: Record) -> Asked {
+    Asked {
+        env: w.env,
+        own: w.module.tokenizers,
+        language: "s1ql"@,
+        query: query@,
+        row,
+        run: w.run,
+        elements: place::nameable(here.elements),
+        found: Seq::empty(),
+    }
 }
 
 /// Whether a plan gives, in every run, the events that meet a filter, in their order.
@@ -198,7 +198,7 @@ spec fn keeps(p: means::Plan, query: &str, part: Part) -> bool {
         ) {
             Err(stop) => Err(stop),
             Ok(rows) => Ok::<Table, Stop>(
-                kept(rows, |row: Record| holds(asked_of(w, query, row), part, true)),
+                kept(rows, |row: Record| holds(asked_of(w, query, at, row), part, true)),
             ),
         }
 }
@@ -232,6 +232,7 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
         s: &s,
         query,
         language: "s1ql",
+        found: &[],
     };
     let meets = lower.holds(part, true);
     let at = s.place(part.at);
@@ -259,15 +260,15 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
             assert(reads_all(input));
             assert forall|w: World, here: Scope| admits(w.module, w.env) && steady(w.env) implies #[trigger] table(w, p, here) == match table(w, input, here.part(0)) {
                 Err(stop) => Err(stop),
-                Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| holds(asked_of(w, query, row), *part, true))),
+                Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| holds(asked_of(w, query, here, row), *part, true))),
             } by {
-                let hold = |row: Record| holds(asked_of(w, query, row), *part, true);
-                assert forall|scope: Scope| #[trigger] tells(w, p->Filter_condition, scope, hold(scope.row)) by {
-                    let q = asked_of(w, query, scope.row);
+                let hold = |row: Record| holds(asked_of(w, query, here, row), *part, true);
+                assert forall|scope: Scope| within(scope, here) implies #[trigger] tells(w, p->Filter_condition, scope, hold(scope.row)) by {
+                    let q = asked_of(w, query, here, scope.row);
                     assert(lower.fits(q, w, scope));
                     assert(true_when(w, condition, scope, holds(q, *part, true)));
                 }
-                lemma_filter_tells(w, p, here, hold);
+                lemma_filter_within(w, p, here, hold);
             }
         }
     }
@@ -276,7 +277,7 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
 
 /// Tells the session the parts of a filter that match nothing whatever the event has,
 /// which a module says as `false`.
-// unproved(pending #5247): it only records; which parts, `nothing` is proved to say
+// unproved(pending #5731): it only records; which parts, `nothing` is proved to say
 fn aside(of: &Part, session: &mut Session<'_>) {
     let mut open = vec![of];
     while let Some(next) = open.pop() {
@@ -296,123 +297,19 @@ fn aside(of: &Part, session: &mut Session<'_>) {
 }
 
 /// The parts right inside a part.
-// unproved(pending #5247): it gives the parts of each form
+// unproved(pending #5731): it gives the parts of each form
 fn inside(of: &Part) -> Vec<&Part> {
     match &of.says {
         Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
             parts.iter().collect()
         }
         Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => vec![of],
-        Says::Math(a, _, b) => vec![a, b],
+        Says::Math(a, _, b) | Says::Either(_, a, b) | Says::Over(_, a, _, b) => vec![a, b],
         Says::Choose(when, a, b) => vec![when, a, b],
         Says::Compare(of, _, Against::Part(with)) => vec![of, with],
         Says::Compare(of, _, Against::List(_)) => vec![of],
         _ => Vec::new(),
     }
-}
-
-/// Whether a hunt's filter means what a rule body does. A hunt has more: the fields of a
-/// shortcut, a table of values in parentheses, and `== null`.
-// unproved(pending #5247): it goes when a hunt's filter is proved whole
-fn as_a_rule(of: &Part) -> bool {
-    let mut open = vec![of];
-    while let Some(next) = open.pop() {
-        let more = match &next.says {
-            Says::Shortcut | Says::Other(Form::Subquery) => true,
-            Says::Compare(_, Sign::Eq, Against::Part(with)) => {
-                matches!(with.says, Says::Literal(Literal::Null))
-            }
-            _ => false,
-        };
-        if more {
-            return false;
-        }
-        open.extend(inside(next));
-    }
-    true
-}
-
-/// Tells the session every connective the query writes, from the tree and
-/// before anything is made of it: a chain of one connective is one, whatever
-/// its parentheses. An `or` that chooses a value is no connective.
-fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
-    for node in root.descendants() {
-        let Some(expr) = ast::Expr::cast(node.clone()) else {
-            continue;
-        };
-        match &expr {
-            ast::Expr::AndExpr(_) | ast::Expr::OrExpr(_) => {
-                if continues(&node) {
-                    continue;
-                }
-                let what = if node.kind() == SyntaxKind::AND_EXPR {
-                    Connective::All
-                } else {
-                    Connective::Any
-                };
-                let parts = expr::operands(&expr);
-                if what == Connective::Any
-                    && is_a_value(&node)
-                    && !parts.iter().all(expr::is_predicate)
-                {
-                    continue;
-                }
-                let parts: Vec<ByteSpan> =
-                    parts.iter().map(|part| spanned(part.syntax())).collect();
-                session.connective(spanned(&node), what, &parts);
-            }
-            ast::Expr::PrefixExpr(prefix) if expr::negates(prefix) => {
-                if let Some(operand) = prefix.operand() {
-                    let of = spanned(strip(operand).syntax());
-                    session.connective(spanned(&node), Connective::Not, &[of]);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Whether an expression stands where its value is asked, and not whether it holds:
-/// in a comparison, in arithmetic, as an argument, as a branch of a ternary.
-// unproved(library): it reads a `rowan` tree
-fn is_a_value(node: &SyntaxNode) -> bool {
-    let mut of = node.clone();
-    while let Some(parent) = of.parent() {
-        match parent.kind() {
-            SyntaxKind::PAREN_EXPR => of = parent,
-            SyntaxKind::PREFIX_EXPR => {
-                return !ast::PrefixExpr::cast(parent).is_some_and(|of| expr::negates(&of));
-            }
-            SyntaxKind::TERNARY_EXPR => {
-                return ast::TernaryExpr::cast(parent)
-                    .and_then(|of| of.condition())
-                    .is_none_or(|condition| *condition.syntax() != of);
-            }
-            kind => {
-                return matches!(
-                    kind,
-                    SyntaxKind::COMPARISON
-                        | SyntaxKind::ADD_EXPR
-                        | SyntaxKind::MUL_EXPR
-                        | SyntaxKind::ARG_LIST
-                        | SyntaxKind::METHOD_CALL
-                );
-            }
-        }
-    }
-    false
-}
-
-/// Whether a chain's node is a part of a chain of the same connective.
-fn continues(node: &SyntaxNode) -> bool {
-    let mut above = node.parent();
-    while let Some(parent) = above {
-        if parent.kind() != SyntaxKind::PAREN_EXPR {
-            return parent.kind() == node.kind();
-        }
-        above = parent.parent();
-    }
-    false
 }
 
 #[cfg(test)]
@@ -436,6 +333,36 @@ mod tests {
             ("(a = 1 or b = 2)", Some("a = 1 or b = 2")),
             ("not (a = 1)", Some("not (a = 1)")),
             ("a = 1", None),
+        ] {
+            let says = connective.map(|at| format!("the draft does not keep `{at}`"));
+            assert_eq!(lost(query), says, "{query}");
+        }
+    }
+
+    /// An `or` that chooses a value is no connective; one of predicates is, wherever it stands.
+    #[test]
+    fn an_or_that_chooses_a_value_is_no_connective() {
+        for (query, connective) in [
+            // A filter's `or` over what is no predicate is a connective.
+            ("a = 1 or b", Some("a = 1 or b")),
+            ("a or b", Some("a or b")),
+            // Where a value is asked, it chooses one.
+            ("x = (a or b)", None),
+            ("x = (a = 1 or b)", None),
+            ("x = (-a or b = 1)", None),
+            ("f(a or b) = 1", None),
+            // Where a value is asked, and every part holds or not, it is one.
+            ("x = (a = 1 or b = 2)", Some("a = 1 or b = 2")),
+            (
+                "x = (a = 1 or (b = 2 and c = 3))",
+                Some("a = 1 or (b = 2 and c = 3)"),
+            ),
+            ("x = (!a or b = 1)", Some("!a or b = 1")),
+            ("x = (not a or b = 1)", Some("not a or b = 1")),
+            ("x = ($\"a\" or b = 1)", Some("$\"a\" or b = 1")),
+            // An `and` is one wherever it stands.
+            ("x = (a and b)", Some("a and b")),
+            ("x = (a = 1 and b)", Some("a = 1 and b")),
         ] {
             let says = connective.map(|at| format!("the draft does not keep `{at}`"));
             assert_eq!(lost(query), says, "{query}");

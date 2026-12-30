@@ -46,6 +46,11 @@ fn not(condition: &str) -> String {
     format!("not (({condition}, else false))")
 }
 
+/// The same of one that stands in parentheses of its own.
+fn not_of(condition: &str) -> String {
+    format!("not ({condition}, else false)")
+}
+
 /// A condition on a field whose mapping nobody gave.
 fn either(field: &str, condition: &str) -> String {
     format!("not (<not known, kuery:mapping:{field}: {condition}>, else false)")
@@ -61,6 +66,19 @@ fn like(field: &str, asked: &str) -> String {
 
 fn caseless(value: &str) -> String {
     format!(r#""value":"{value}","case_insensitive":true"#)
+}
+
+/// Where a value has a character that the reading of a query does not follow, or a word that
+/// the analyzer cuts at 255 characters, only the index says (#5712).
+const UNLIKE: &str = r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]|[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{256}";
+
+/// A test of words on a field, which is the index's where its tokens may be other than
+/// the module's words.
+fn worded(field: &str, then: &str, name: &str, asked: &str) -> String {
+    let unlike = UNLIKE.replace('\\', r"\\");
+    format!(
+        r#"(if {field} matches "{unlike}" (dialect: pcre) then <{name}({field}, "{asked}"), not computed>, if {then} then true, else false)"#
+    )
 }
 
 #[test]
@@ -85,7 +103,8 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
         ),
         (
             term("source.ip", r#""value":"10.0.0.0/8""#),
-            not(r#"source.ip is in the network "10.0.0.0/8""#),
+            // A document may write an IPv4 address as the IPv6 one it maps to.
+            not(r#"source.ip is in the network any of ["10.0.0.0/8", "::ffff:a00:0/104"]"#),
         ),
         (
             term("@timestamp", r#""value":"2026-01-01""#),
@@ -95,11 +114,12 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
         ),
         (
             term("message", &caseless("cmd")),
-            not(r#"message has the word "cmd" (any case)"#),
-        ),
-        (
-            term("message", &caseless("a b")),
-            not(r#"(<term(message, "a b"), not computed>, else false)"#),
+            not_of(&worded(
+                "message",
+                r#"message has the word "cmd" (any case)"#,
+                "match",
+                "cmd",
+            )),
         ),
     ] {
         assert_eq!(taken(ECS, &clause), expected, "{clause}");
@@ -109,7 +129,15 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
         taken(OWN, &term("source.port", r#""value":22"#)),
         either(
             "source.port",
-            r#"source.port is any of ["22", 22] or source.port has the word "22" (any case)"#
+            &format!(
+                r#"source.port is any of ["22", 22] or {}"#,
+                worded(
+                    "source.port",
+                    r#"source.port has the word "22" (any case)"#,
+                    "match",
+                    "22"
+                )
+            )
         )
     );
 }
@@ -127,7 +155,12 @@ fn a_pattern_and_a_bool_take_away_what_elasticsearch_would_match() {
         ),
         (
             like("message", &caseless("*cmd*")),
-            not(r#"message contains "cmd" (any case)"#),
+            not_of(&worded(
+                "message",
+                r#"message contains "cmd" (any case)"#,
+                "word_like",
+                "*cmd*",
+            )),
         ),
         (
             like("source.ip", &caseless("10*")),
@@ -137,14 +170,30 @@ fn a_pattern_and_a_bool_take_away_what_elasticsearch_would_match() {
             like("my.field", &caseless("cmd*")),
             either(
                 "my.field",
-                r#"my.field is like "cmd*" (any case of a to z, wildcards: *?) or my.field has the word "cmd" (any case, part: prefix)"#,
+                &format!(
+                    r#"my.field is like "cmd*" (any case of a to z, wildcards: *?) or {}"#,
+                    worded(
+                        "my.field",
+                        r#"my.field has the word "cmd" (any case, part: prefix)"#,
+                        "word_like",
+                        "cmd*",
+                    )
+                ),
             ),
         ),
         (
             term("my.field", &caseless("cmd")),
             either(
                 "my.field",
-                r#"my.field = "cmd" (any case of a to z) or my.field has the word "cmd" (any case)"#,
+                &format!(
+                    r#"my.field = "cmd" (any case of a to z) or {}"#,
+                    worded(
+                        "my.field",
+                        r#"my.field has the word "cmd" (any case)"#,
+                        "match",
+                        "cmd",
+                    )
+                ),
             ),
         ),
         (
@@ -312,16 +361,293 @@ fn a_term_of_a_large_number_takes_away_what_elasticsearch_would_match() {
         (r#""9007199254740993.0""#, "process.pid = 9007199254740993"),
         // A JSON number is read as its double, written as briefly as it can be.
         ("9007199254740993.0", "process.pid = 9007199254740992"),
-        ("1.152921504606847e+18", "process.pid = 1152921504606847000"),
     ] {
         assert_eq!(taken(ECS, &pid(value)), not(expected), "{value}");
     }
+    // Past 2 to the 53rd, Java's writing of it decides: only the index says.
+    assert_eq!(
+        taken(ECS, &pid("1.152921504606847e+18")),
+        r#"not ((<term(process.pid, "1.152921504606847E18"), not computed>, else false), else false)"#
+    );
     // Where the mapping is not known, a `double` field may read it as another number.
     assert_eq!(
         taken(OWN, &pid(r#""9007199254740993.0""#)),
         either(
             "process.pid",
-            r#"(<term(process.pid, "9007199254740993.0"), not computed>, else false) or process.pid has the word "9007199254740993.0" (any case)"#
+            &format!(
+                r#"(<term(process.pid, "9007199254740993.0"), not computed>, else false) or {}"#,
+                worded(
+                    "process.pid",
+                    r#"process.pid has the word "9007199254740993.0" (any case)"#,
+                    "match",
+                    "9007199254740993.0"
+                )
+            )
         )
     );
+}
+
+/// Measured on Elasticsearch 9.5.6: the clauses that a comparison would get wrong.
+#[test]
+fn a_star_of_a_term_is_left_to_a_constant_keyword_field() {
+    let clause = term("data_stream.dataset", r#""value":"ng*nx""#);
+    let asked = r#"(<term(data_stream.dataset, "ng*nx"), not computed>, else false)"#;
+    assert_eq!(taken(ECS, &clause), not(asked), "{clause}");
+}
+
+#[test]
+fn a_caseless_pattern_of_a_constant_keyword_field_lowers_both_texts_whole() {
+    let clause = like("data_stream.dataset", &caseless("Ng*"));
+    let lowered = r#"not (({some: data_stream.dataset, as: t, where: {element: t} is like "*" (wildcards: *?) and lower({element: t}) (case: full) is like "ng*" (wildcards: *?}, else false), else false)"#;
+    assert_eq!(taken(ECS, &clause), lowered, "{clause}");
+}
+
+#[test]
+fn a_term_of_an_unknown_mapping_finds_a_boolean_or_asks_the_index() {
+    for (clause, expected) in [
+        (
+            term("my.field", &caseless("true")),
+            format!(
+                r#"my.field = "true" (any case of a to z) or my.field = true or {}"#,
+                worded(
+                    "my.field",
+                    r#"my.field has the word "true" (any case)"#,
+                    "match",
+                    "true",
+                )
+            ),
+        ),
+        // Written like an IPv6 address that is none: only the index reads it.
+        (
+            term("my.field", r#""value":"::ffff:1.2.3""#),
+            r#"(<term(my.field, "::ffff:1.2.3"), not computed>, else false) or false"#.to_owned(),
+        ),
+    ] {
+        assert_eq!(
+            taken(OWN, &clause),
+            either("my.field", &expected),
+            "{clause}"
+        );
+    }
+}
+
+#[test]
+fn a_term_that_a_typed_field_reads_its_own_way_is_left_to_the_index() {
+    for (clause, field, value) in [
+        (term("source.port", &caseless("22")), "source.port", "22"),
+        (term("@timestamp", r#""value":1.5"#), "$time", "1.5"),
+        (term("@timestamp", r#""value":"now-1d""#), "$time", "now-1d"),
+        (
+            term("event.risk_score", r#""value":"1.2345678""#),
+            "event.risk_score",
+            "1.2345678",
+        ),
+    ] {
+        let asked = format!(r#"(<term({field}, "{value}"), not computed>, else false)"#);
+        assert_eq!(taken(ECS, &clause), not(&asked), "{clause}");
+    }
+}
+
+#[test]
+fn a_field_cut_into_words_has_no_token_of_two_words_or_of_a_capital() {
+    for clause in [
+        term("message", &caseless("a b")),
+        term("message", r#""value":"Cmd""#),
+    ] {
+        assert_eq!(taken(ECS, &clause), not("false"), "{clause}");
+    }
+}
+
+#[test]
+fn a_field_that_the_event_has_no_column_for_is_asked_of_the_event() {
+    for (clause, asked) in [
+        (
+            term("_id", r#""value":"a""#),
+            r#"term({row: true}, "_id", "a")"#,
+        ),
+        (
+            like("_id", r#""value":"a*""#),
+            r#"wildcard({row: true}, "_id", "a*")"#,
+        ),
+    ] {
+        let asked = format!("(<{asked}, not computed>, else false)");
+        assert_eq!(taken(ECS, &clause), not(&asked), "{clause}");
+    }
+}
+
+#[test]
+fn an_empty_should_takes_every_event_and_an_empty_pattern_none() {
+    let should = r#"{"bool":{"should":[],"minimum_should_match":1}}"#;
+    assert_eq!(taken(ECS, should), not("true"));
+    let clause = like("process.name", r#""value":"""#);
+    assert_eq!(taken(ECS, &clause), not("false"));
+}
+
+/// Java's `Double.toString`, as Elasticsearch writes a number into a text field.
+#[test]
+fn a_fraction_is_compared_as_java_writes_it() {
+    for (value, text) in [
+        ("1e7", "1.0E7"),
+        ("1e2", "100.0"),
+        ("1e-4", "1.0E-4"),
+        ("1e-3", "0.001"),
+    ] {
+        let clause = term("process.name", &format!(r#""value":{value}"#));
+        let expected = format!(r#"process.name = "{text}""#);
+        assert_eq!(taken(ECS, &clause), not(&expected), "{clause}");
+    }
+}
+
+#[test]
+fn a_large_number_that_a_field_may_read_as_another_is_left_to_the_index() {
+    // Past the least of 64 bits, and past 2 to the 53rd and not written whole.
+    for value in [r#""-9223372036854775809""#, "1e19", "-9007199254740994.0"] {
+        let clause = term("my.field", &format!(r#""value":{value}"#));
+        let page = taken(OWN, &clause);
+        assert!(page.contains("<term(my.field, "), "{clause}: {page}");
+        assert!(!page.contains("my.field = "), "{clause}: {page}");
+    }
+    for value in ["1e19", "-9007199254740994.0"] {
+        let clause = term("process.pid", &format!(r#""value":{value}"#));
+        let page = taken(ECS, &clause);
+        assert!(page.contains("<term(process.pid, "), "{clause}: {page}");
+    }
+}
+
+#[test]
+fn a_letter_of_two_forms_is_left_to_the_index_in_a_field_cut_into_words() {
+    for clause in [
+        term("message", r#""value":"ſ""#),
+        like("message", r#""value":"*ς*""#),
+    ] {
+        let page = taken(ECS, &clause);
+        assert!(page.contains("not computed"), "{clause}: {page}");
+    }
+}
+
+#[test]
+fn a_field_cut_into_words_has_no_token_past_255_characters() {
+    let long = "a".repeat(256);
+    for clause in [
+        term("message", &format!(r#""value":"{long}""#)),
+        like("message", &format!(r#""value":"*{long}*""#)),
+    ] {
+        assert_eq!(taken(ECS, &clause), not("false"), "{clause}");
+    }
+}
+
+/// A module holds no whole number past 64 signed bits, so none is compared.
+#[test]
+fn a_whole_number_past_64_signed_bits_is_not_compared() {
+    let huge = r#""value":18446744073709551615"#;
+    let page = taken(OWN, &term("my.field", huge));
+    assert!(page.contains("<term(my.field, "), "{page}");
+    assert!(!page.contains("my.field = "), "{page}");
+    assert_eq!(taken(ECS, &term("process.pid", huge)), not("false"));
+    for field in [
+        "@timestamp",
+        "source.ip",
+        "event.risk_score",
+        "dll.code_signature.exists",
+    ] {
+        let page = taken(ECS, &term(field, huge));
+        assert!(page.contains("not computed"), "{page}");
+    }
+}
+
+/// Elasticsearch reads "1000" as the year 1000, which no module can write.
+#[test]
+fn a_time_past_what_a_module_writes_is_left_to_the_index() {
+    let clause = term("@timestamp", r#""value":"1000""#);
+    let asked = r#"(<term($time, "1000"), not computed>, else false)"#;
+    assert_eq!(taken(ECS, &clause), not(asked), "{clause}");
+}
+
+/// `日本` has a token, which a test of a word does not see.
+#[test]
+fn a_star_alone_of_a_field_cut_into_words_is_left_to_the_index() {
+    for value in ["*", "**"] {
+        let clause = like("message", &format!(r#""value":"{value}""#));
+        let asked = format!(r#"(<wildcard(message, "{value}"), not computed>, else false)"#);
+        assert_eq!(taken(ECS, &clause), not(&asked), "{clause}");
+    }
+}
+
+/// Each `via` of a module, as the names and definitions in it, and what it stands on.
+fn named(of: &Json, into: &mut Vec<(Vec<String>, String)>) {
+    match of {
+        Json::Object(members) => {
+            if let Some(Json::Array(steps)) = members.get("via") {
+                let steps = steps.iter().map(Json::to_compact).collect();
+                into.push((steps, of.to_compact()));
+            }
+            for (_, one) in members {
+                named(one, into);
+            }
+        }
+        Json::Array(all) => all.iter().for_each(|one| named(one, into)),
+        _ => {}
+    }
+}
+
+/// Of two exclusions, each test names its own, with its home, and the filter both.
+fn holds_the_names_of_two(module: &str) {
+    let step =
+        |name: &str, home: &str| format!(r#"{{"name":"exclusion::{name}","definition":"{home}"}}"#);
+    let (one, other) = (step("one", "rule"), step("other", "shared.toml"));
+    let mut found = Vec::new();
+    named(&Json::parse(module).unwrap(), &mut found);
+    let on = |via: &[&String]| -> Vec<&str> {
+        let is = |steps: &Vec<String>| steps.iter().eq(via.iter().copied());
+        let found = found.iter().filter(|(steps, _)| is(steps));
+        found.map(|(_, of)| of.as_str()).collect()
+    };
+    assert_eq!(on(&[&one, &other]).len(), 1, "{module}");
+    for (step, value, not) in [(&one, "\"aa\"", "\"bb\""), (&other, "\"bb\"", "\"aa\"")] {
+        let [test] = on(&[step])[..] else {
+            panic!("{step} is not on one test: {module}");
+        };
+        assert!(test.contains(value) && !test.contains(not), "{test}");
+    }
+}
+
+#[test]
+fn each_of_two_exclusions_is_named_by_its_own_test() {
+    let entries = || {
+        let shared = Entry {
+            name: "other".to_owned(),
+            home: "shared.toml".to_owned(),
+        };
+        [entry("one"), shared]
+    };
+
+    let context = kuery::Context {
+        indices: ECS,
+        ..Default::default()
+    };
+    let lowered = kuery::lower("event.code: 1", context).unwrap();
+    let clause =
+        |value: &str| Json::parse(&term("user.name", &format!(r#""value":"{value}""#))).unwrap();
+    let [one, other] = entries();
+    let beside = [(one, clause("aa")), (other, clause("bb"))];
+    holds_the_names_of_two(&filtered(lowered, &beside, ECS).unwrap().module.write());
+
+    let definitions = Definitions::default();
+    let lowered = falco::lower("evt.type = open", &definitions).unwrap();
+    let exception = |values: Vec<Item>| Exception {
+        name: "known".to_owned(),
+        fields: Some(Strs::Many(vec!["proc.name".into()])),
+        comps: None,
+        values,
+    };
+    let of = |value: &str| exception(vec![Item::List(vec![Item::Scalar(value.into())])]);
+    let [one, other] = entries();
+    // The first has no values, so it excludes nothing and is named nowhere.
+    let beside = [
+        (entry("none"), exception(Vec::new())),
+        (one, of("aa")),
+        (other, of("bb")),
+    ];
+    let made = excepted(lowered, &beside, &definitions).unwrap();
+    holds_the_names_of_two(&made.module.write());
 }

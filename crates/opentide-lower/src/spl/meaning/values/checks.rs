@@ -80,6 +80,8 @@ spec fn not(e: Expr, a: Expr) -> bool {
 }
 
 // ---- What the parts give
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_name(on: On, e: Expr, name: Text, v: Value)
     requires
         names(e, name),
@@ -89,6 +91,8 @@ proof fn lemma_name(on: On, e: Expr, name: Text, v: Value)
 {
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_text(on: On, e: Expr, text: Text)
     requires
         writes(e, text),
@@ -97,6 +101,8 @@ proof fn lemma_text(on: On, e: Expr, text: Text)
 {
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_number(on: On, e: Expr, text: Text, n: Value)
     requires
         numbers(e, text),
@@ -106,6 +112,8 @@ proof fn lemma_number(on: On, e: Expr, text: Text, n: Value)
 {
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_minus(on: On, e: Expr, a: Expr)
     requires
         minus(e, a),
@@ -114,6 +122,8 @@ proof fn lemma_minus(on: On, e: Expr, a: Expr)
 {
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_compared(on: On, e: Expr, sign: Sign, a: Expr, b: Expr)
     requires
         compares(e, sign, a, b),
@@ -126,6 +136,8 @@ proof fn lemma_compared(on: On, e: Expr, sign: Sign, a: Expr, b: Expr)
 }
 
 /// `a join b` is the join of the two.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_joined(on: On, e: Expr, a: Expr, join: Join, b: Expr)
     requires
         joins(e, a, join, b),
@@ -159,6 +171,8 @@ proof fn lemma_joined(on: On, e: Expr, a: Expr, join: Join, b: Expr)
 }
 
 /// `a j b k c`, where neither join binds tighter, is from the left.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_joined2(on: On, e: Expr, a: Expr, j: Join, b: Expr, k: Join, c: Expr)
     requires
         joins2(e, a, j, b, k, c),
@@ -201,6 +215,8 @@ proof fn lemma_joined2(on: On, e: Expr, a: Expr, j: Join, b: Expr, k: Join, c: E
 }
 
 /// `a j b k c`, where `k` binds tighter and `j` does not: `b k c` first.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_joined2_tight(on: On, e: Expr, a: Expr, j: Join, b: Expr, k: Join, c: Expr)
     requires
         joins2(e, a, j, b, k, c),
@@ -241,6 +257,8 @@ proof fn lemma_joined2_tight(on: On, e: Expr, a: Expr, j: Join, b: Expr, k: Join
     }
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_not(on: On, e: Expr, a: Expr)
     requires
         not(e, a),
@@ -250,6 +268,8 @@ proof fn lemma_not(on: On, e: Expr, a: Expr)
 }
 
 /// What is not a time nor a list is as it was once settled.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_settled(cols: super::super::Layout, e: Expr, m: Made)
     requires
         !(m.v is Time),
@@ -260,6 +280,8 @@ proof fn lemma_settled(cols: super::super::Layout, e: Expr, m: Made)
 }
 
 // ---- Texts and digits
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_digit(c: char)
     requires
         '0' <= c <= '9',
@@ -279,6 +301,8 @@ proof fn lemma_digit(c: char)
 }
 
 /// A text that begins with no digit, sign or point is no number.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_no_number(s: Text)
     requires
         s.len() > 0,
@@ -292,6 +316,8 @@ proof fn lemma_no_number(s: Text)
     assert(s.skip(0) =~= s);
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_one()
     ensures
         read_number("1"@) == Some(Value::Int(1)),
@@ -301,6 +327,8 @@ proof fn lemma_one()
     lemma_digit('1');
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_five()
     ensures
         read_number("5"@) == Some(Value::Int(5)),
@@ -310,6 +338,8 @@ proof fn lemma_five()
     lemma_digit('5');
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_x1()
     ensures
         read_number("x1"@) is None,
@@ -318,6 +348,8 @@ proof fn lemma_x1()
     lemma_no_number("x1"@);
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_abc()
     ensures
         read_number("aBc"@) is None,
@@ -326,6 +358,8 @@ proof fn lemma_abc()
     lemma_no_number("aBc"@);
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_a()
     ensures
         read_number("a"@) is None,
@@ -335,6 +369,8 @@ proof fn lemma_a()
 }
 
 /// The text of a whole number below ten.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_int_text(n: int)
     requires
         0 <= n < 10,
@@ -346,6 +382,8 @@ proof fn lemma_int_text(n: int)
 }
 
 // ---- Numbers compared
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_two_to(n: nat)
     ensures
         two_to(n) > 0,
@@ -357,6 +395,8 @@ proof fn lemma_two_to(n: nat)
 }
 
 /// Two whole numbers stand as their values do.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_ints_ordered(x: int, y: int)
     ensures
         opentide_semantics::value::keys(
@@ -375,6 +415,8 @@ proof fn lemma_ints_ordered(x: int, y: int)
 // ---- The cases of `+` beside a number that is written
 /// `n+1` with n x1 gives nothing (Splunk: no value, typeof Invalid): neither the
 /// number 1 is added nor x11 put together.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn n_plus_one_of_a_word(on: On, e: Expr, n: Expr, one: Expr)
     requires
         joins(e, n, Join::Plus, one),
@@ -396,6 +438,8 @@ proof fn n_plus_one_of_a_word(on: On, e: Expr, n: Expr, one: Expr)
 }
 
 /// `n+1` with n 5 is 6.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn n_plus_one_of_a_number(on: On, e: Expr, n: Expr, one: Expr)
     requires
         joins(e, n, Join::Plus, one),
@@ -416,6 +460,8 @@ proof fn n_plus_one_of_a_number(on: On, e: Expr, n: Expr, one: Expr)
 }
 
 /// `n+n` with n x1 is x1x1: two fields that are no numbers are put together.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_word_plus_itself(on: On, e: Expr, n: Expr, n2: Expr)
     requires
         joins(e, n, Join::Plus, n2),
@@ -439,6 +485,8 @@ proof fn a_word_plus_itself(on: On, e: Expr, n: Expr, n2: Expr)
 
 /// Fault 2 of #5244: `k+"a"`, with k stored by `eval k=5`, is 5a: a stored number and
 /// a text are put together as texts (Splunk: 5a).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_stored_number_plus_a_text(on: On, e: Expr, k: Expr, a: Expr)
     requires
         joins(e, k, Join::Plus, a),
@@ -465,6 +513,8 @@ proof fn a_stored_number_plus_a_text(on: On, e: Expr, k: Expr, a: Expr)
 
 /// `"5"+n` with n x1 is 5x1, with n 5 it is 55: a written text is never a number, so
 /// nothing is added (Splunk: 5x1 and 55).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_text_plus_a_field(on: On, e: Expr, five: Expr, n: Expr)
     requires
         joins(e, five, Join::Plus, n),
@@ -488,6 +538,8 @@ proof fn a_text_plus_a_field(on: On, e: Expr, five: Expr, n: Expr)
 }
 
 /// `s."5"` with s aBc is aBc5.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_field_and_a_text_put_together(on: On, e: Expr, s: Expr, five: Expr)
     requires
         joins(e, s, Join::Point, five),
@@ -511,6 +563,8 @@ proof fn a_field_and_a_text_put_together(on: On, e: Expr, s: Expr, five: Expr)
 
 // ---- The other joins
 /// Fault 4 of #5244: `7%-2` gives nothing: `%` by a negative number (Splunk: no value).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn modulo_by_a_negative(on: On, e: Expr, seven: Expr, m: Expr, two: Expr)
     requires
         joins(e, seven, Join::Modulo, m),
@@ -539,6 +593,8 @@ proof fn modulo_by_a_negative(on: On, e: Expr, seven: Expr, m: Expr, two: Expr)
 }
 
 /// `-7%2` is 1: the remainder of the floor (Splunk: 1).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn modulo_of_a_negative(on: On, e: Expr, m: Expr, seven: Expr, two: Expr)
     requires
         joins(e, m, Join::Modulo, two),
@@ -566,6 +622,8 @@ proof fn modulo_of_a_negative(on: On, e: Expr, m: Expr, seven: Expr, two: Expr)
 }
 
 /// `-s` with s aBc gives nothing, with s 10 it is -10 (Splunk: no value, and -10).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn minus_of_a_word(on: On, e: Expr, s: Expr)
     requires
         minus(e, s),
@@ -582,6 +640,8 @@ proof fn minus_of_a_word(on: On, e: Expr, s: Expr)
 }
 
 /// `10-2-3` is 5: from the left (Splunk: 5).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn minus_from_the_left(on: On, e: Expr, ten: Expr, two: Expr, three: Expr)
     requires
         joins2(e, ten, Join::Minus, two, Join::Minus, three),
@@ -609,6 +669,8 @@ proof fn minus_from_the_left(on: On, e: Expr, ten: Expr, two: Expr, three: Expr)
     lemma_settled(on.cols, e, Made { v: Value::Int(5), ty: Ty::Num });
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_ten()
     ensures
         read_number("10"@) == Some(Value::Int(10)),
@@ -630,6 +692,8 @@ proof fn lemma_ten()
     assert(digits_value(s) == 10);
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_zero_ten()
     ensures
         read_number("010"@) == Some(Value::Int(10)),
@@ -656,6 +720,8 @@ proof fn lemma_zero_ten()
 // ---- Comparisons
 /// `k<"10"`, with k stored by `eval k=5`, is false: a stored number and a text compare
 /// as texts (Splunk: false), where as numbers it would be true.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_stored_number_below_a_text(on: On, e: Expr, k: Expr, ten: Expr)
     requires
         compares(e, Sign::Lt, k, ten),
@@ -681,6 +747,8 @@ proof fn a_stored_number_below_a_text(on: On, e: Expr, k: Expr, ten: Expr)
 
 /// `z<9` with z 010 is false: a field that reads as a number beside a number that is
 /// written compares as numbers (Splunk: false); as texts it would be true.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_field_below_a_number(on: On, e: Expr, z: Expr, nine: Expr)
     requires
         compares(e, Sign::Lt, z, nine),
@@ -705,6 +773,8 @@ proof fn a_field_below_a_number(on: On, e: Expr, z: Expr, nine: Expr)
 
 /// `NOT gone=1` holds: `NOT` takes an undecided condition as false (Splunk: `where NOT
 /// gone=1` keeps both events).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn not_of_undecided(on: On, e: Expr, c: Expr, g: Expr, one: Expr)
     requires
         not(e, c),
@@ -726,6 +796,8 @@ proof fn not_of_undecided(on: On, e: Expr, c: Expr, g: Expr, one: Expr)
 }
 
 /// Which file a call is looked up in.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_dispatch(on: On, name: Text, args: Seq<Made>, written: Seq<Expr>)
     requires
         args.len() == written.len(),
@@ -779,13 +851,16 @@ spec fn calls3(e: Expr, name: Text, a: Expr, b: Expr, c: Expr) -> bool {
     e.says matches Says::Call(n, ps) && n@ == name && ps@ == seq![a, b, c]
 }
 
-proof fn lemma_call1(on: On, e: Expr, name: Text, a: Expr)
+/// What a call gives, by the values of its arguments as they stand.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_called(on: On, e: Expr, name: Text, written: Seq<Expr>)
     requires
-        calls1(e, name, a),
+        e.says matches Says::Call(n, ps) && n@ == name && ps@ == written,
         name != "mvfilter"@,
         name != "mvmap"@,
     ensures
-        made(on, e) == settled(on.cols, e, call_made(on, name, seq![made(on, a)], seq![a])),
+        made(on, e) == settled(on.cols, e, call_made(on, name, super::parts_made(on, e), written)),
 {
     hide(super::macro_name);
     hide(super::macro_args);
@@ -811,12 +886,67 @@ proof fn lemma_call1(on: On, e: Expr, name: Text, a: Expr)
     hide(super::first_type);
     hide(super::mapped);
     assert(made(on, e) == settled(on.cols, e, super::call_of(on, e)));
-    assert(super::parts_made(on, e) =~= seq![made(on, a)]);
-    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), seq![a]));
+    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), written));
+}
+
+/// The value of an argument at its place.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_part(on: On, e: Expr, written: Seq<Expr>, i: int)
+    requires
+        e.says matches Says::Call(_, ps) && ps@ == written,
+        0 <= i < written.len(),
+    ensures
+        super::parts_made(on, e).len() == written.len(),
+        super::parts_made(on, e)[i] == made(on, written[i]),
+{
+    hide(super::macro_name);
+    hide(super::macro_args);
+    hide(super::unread_box);
+    hide(super::read_values);
+    hide(super::boxed);
+    hide(super::name_made);
+    hide(super::operators::compared);
+    hide(super::operators::among);
+    hide(super::operators::chained);
+    hide(super::operators::negated);
+    hide(super::element_name);
+    hide(super::typing::known);
+    hide(super::typing::checked);
+    hide(settled);
+    hide(call_made);
+    hide(super::one_field);
+    hide(super::named);
+    hide(super::values_of);
+    hide(super::inside);
+    hide(super::gathered);
+    hide(super::flattened);
+    hide(super::first_type);
+    hide(super::mapped);
 }
 
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(30)]
+proof fn lemma_call1(on: On, e: Expr, name: Text, a: Expr)
+    requires
+        calls1(e, name, a),
+        name != "mvfilter"@,
+        name != "mvmap"@,
+    ensures
+        made(on, e) == settled(on.cols, e, call_made(on, name, seq![made(on, a)], seq![a])),
+{
+    hide(made);
+    hide(settled);
+    hide(call_made);
+    hide(super::parts_made);
+    let written = seq![a];
+    lemma_called(on, e, name, written);
+    lemma_part(on, e, written, 0);
+    assert(super::parts_made(on, e) =~= seq![made(on, a)]);
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_call2(on: On, e: Expr, name: Text, a: Expr, b: Expr)
     requires
         calls2(e, name, a, b),
@@ -829,36 +959,19 @@ proof fn lemma_call2(on: On, e: Expr, name: Text, a: Expr, b: Expr)
             call_made(on, name, seq![made(on, a), made(on, b)], seq![a, b]),
         ),
 {
-    hide(super::macro_name);
-    hide(super::macro_args);
-    hide(super::unread_box);
-    hide(super::read_values);
-    hide(super::boxed);
-    hide(super::name_made);
-    hide(super::operators::compared);
-    hide(super::operators::among);
-    hide(super::operators::chained);
-    hide(super::operators::negated);
-    hide(super::element_name);
-    hide(super::typing::known);
-    hide(super::typing::checked);
+    hide(made);
     hide(settled);
     hide(call_made);
-    hide(super::one_field);
-    hide(super::named);
-    hide(super::values_of);
-    hide(super::inside);
-    hide(super::gathered);
-    hide(super::flattened);
-    hide(super::first_type);
-    hide(super::mapped);
-    assert(made(on, e) == settled(on.cols, e, super::call_of(on, e)));
+    hide(super::parts_made);
+    let written = seq![a, b];
+    lemma_called(on, e, name, written);
+    lemma_part(on, e, written, 0);
+    lemma_part(on, e, written, 1);
     assert(super::parts_made(on, e) =~= seq![made(on, a), made(on, b)]);
-    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), seq![a, b]));
 }
 
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(30)]
 proof fn lemma_call3(on: On, e: Expr, name: Text, a: Expr, b: Expr, c: Expr)
     requires
         calls3(e, name, a, b, c),
@@ -871,35 +984,21 @@ proof fn lemma_call3(on: On, e: Expr, name: Text, a: Expr, b: Expr, c: Expr)
             call_made(on, name, seq![made(on, a), made(on, b), made(on, c)], seq![a, b, c]),
         ),
 {
-    hide(super::macro_name);
-    hide(super::macro_args);
-    hide(super::unread_box);
-    hide(super::read_values);
-    hide(super::boxed);
-    hide(super::name_made);
-    hide(super::operators::compared);
-    hide(super::operators::among);
-    hide(super::operators::chained);
-    hide(super::operators::negated);
-    hide(super::element_name);
-    hide(super::typing::known);
-    hide(super::typing::checked);
+    hide(made);
     hide(settled);
     hide(call_made);
-    hide(super::one_field);
-    hide(super::named);
-    hide(super::values_of);
-    hide(super::inside);
-    hide(super::gathered);
-    hide(super::flattened);
-    hide(super::first_type);
-    hide(super::mapped);
-    assert(made(on, e) == settled(on.cols, e, super::call_of(on, e)));
+    hide(super::parts_made);
+    let written = seq![a, b, c];
+    lemma_called(on, e, name, written);
+    lemma_part(on, e, written, 0);
+    lemma_part(on, e, written, 1);
+    lemma_part(on, e, written, 2);
     assert(super::parts_made(on, e) =~= seq![made(on, a), made(on, b), made(on, c)]);
-    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), seq![a, b, c]));
 }
 
 /// A list without times is as it was once settled.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_settled_list(cols: super::super::Layout, e: Expr, m: Made)
     requires
         m.v is List,
@@ -912,6 +1011,8 @@ proof fn lemma_settled_list(cols: super::super::Layout, e: Expr, m: Made)
 }
 
 /// A part of a pattern that holds a character is found only where that is.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_held_char(s: Text, v: Text, i: int)
     requires
         0 <= i < v.len(),
@@ -927,6 +1028,8 @@ proof fn lemma_held_char(s: Text, v: Text, i: int)
     }
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_zero()
     ensures
         read_number("0"@) == Some(Value::Int(0)),
@@ -937,6 +1040,8 @@ proof fn lemma_zero()
 }
 
 /// `mvindex(x, 0)` of several values is the first, as a text that is made.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_mvindex_first(on: On, e: Expr, x: Expr, zero: Expr, items: Seq<Value>)
     requires
         calls2(e, "mvindex"@, x, zero),
@@ -968,6 +1073,8 @@ proof fn lemma_mvindex_first(on: On, e: Expr, x: Expr, zero: Expr, items: Seq<Va
 }
 
 /// `mvindex(x, 0)` of one value is that value, with its type.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_mvindex_one(on: On, e: Expr, x: Expr, zero: Expr, v: Value)
     requires
         calls2(e, "mvindex"@, x, zero),
@@ -1009,6 +1116,8 @@ spec fn b_a_b() -> Seq<Value> {
 
 /// Fault 3 of #5244: `isnum(mvindex(m,0))` with m of 1, 2, 3 is false: one of several
 /// values is a text that is made (Splunk: false, and typeof String).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn isnum_of_one_of_several(on: On, e: Expr, x: Expr, m: Expr, zero: Expr)
     requires
         calls1(e, "isnum"@, x),
@@ -1032,6 +1141,8 @@ proof fn isnum_of_one_of_several(on: On, e: Expr, x: Expr, m: Expr, zero: Expr)
 }
 
 /// `isnum(mvindex(m,0))` with m 4 is true: one value is as it was (Splunk: true).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn isnum_of_the_one_value(on: On, e: Expr, x: Expr, m: Expr, zero: Expr)
     requires
         calls1(e, "isnum"@, x),
@@ -1057,6 +1168,8 @@ proof fn isnum_of_the_one_value(on: On, e: Expr, x: Expr, m: Expr, zero: Expr)
 }
 
 /// Fault 3 of #5244: `s+mvindex(m,0)` with s aBc is aBc1 (Splunk: aBc1).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_field_plus_one_of_several(on: On, e: Expr, s: Expr, x: Expr, m: Expr, zero: Expr)
     requires
         joins(e, s, Join::Plus, x),
@@ -1085,6 +1198,8 @@ proof fn a_field_plus_one_of_several(on: On, e: Expr, s: Expr, x: Expr, m: Expr,
 
 // ---- Numbers
 /// The names of `numbers.rs` before the bits and `min`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_number_names()
     ensures
         super::super::calls::numbers::real_named("bit_and"@) is None,
@@ -1104,8 +1219,30 @@ proof fn lemma_number_names()
     reveal_strlit("atan");
 }
 
+/// `6` and `3` are those numbers.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(30)]
+proof fn lemma_six_and_three(on: On, six: Expr, three: Expr)
+    requires
+        numbers(six, "6"@),
+        numbers(three, "3"@),
+    ensures
+        made(on, six) == (Made { v: Value::Int(6), ty: Ty::Num }),
+        made(on, three) == (Made { v: Value::Int(3), ty: Ty::Num }),
+{
+    hide(settled);
+    reveal_strlit("6");
+    reveal_strlit("3");
+    assert("6"@ =~= seq!['6']);
+    assert("3"@ =~= seq!['3']);
+    lemma_digit('6');
+    lemma_digit('3');
+    lemma_number(on, six, "6"@, Value::Int(6));
+    lemma_number(on, three, "3"@, Value::Int(3));
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_given_bits_of_two_numbers(on: On, e: Expr, six: Expr, three: Expr)
     requires
         calls2(e, "bit_and"@, six, three),
@@ -1126,14 +1263,7 @@ proof fn lemma_given_bits_of_two_numbers(on: On, e: Expr, six: Expr, three: Expr
     hide(super::super::calls::numbers::kept);
     hide(super::super::calls::numbers::of_doubles);
     hide(super::super::calls::numbers::extreme_of);
-    reveal_strlit("6");
-    reveal_strlit("3");
-    assert("6"@ =~= seq!['6']);
-    assert("3"@ =~= seq!['3']);
-    lemma_digit('6');
-    lemma_digit('3');
-    lemma_number(on, six, "6"@, Value::Int(6));
-    lemma_number(on, three, "3"@, Value::Int(3));
+    lemma_six_and_three(on, six, three);
     lemma_bit_and();
     lemma_number_names();
     lemma_dispatch(on, "bit_and"@, seq![made(on, six), made(on, three)], seq![six, three]);
@@ -1154,6 +1284,8 @@ proof fn lemma_given_bits_of_two_numbers(on: On, e: Expr, six: Expr, three: Expr
 }
 
 /// `bit_and(6,3)` is 2 (Splunk: 2).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn bits_of_two_numbers(on: On, e: Expr, six: Expr, three: Expr)
     requires
         calls2(e, "bit_and"@, six, three),
@@ -1179,6 +1311,8 @@ proof fn bits_of_two_numbers(on: On, e: Expr, six: Expr, three: Expr)
     lemma_settled(on.cols, e, Made { v: Value::Int(2), ty: Ty::Num });
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_given_max_of_two_texts(on: On, e: Expr, nine: Expr, ten: Expr)
     requires
         calls2(e, "max"@, nine, ten),
@@ -1230,6 +1364,8 @@ proof fn lemma_given_max_of_two_texts(on: On, e: Expr, nine: Expr, ten: Expr)
 }
 
 /// Fault 7 of #5244: `max("9","10")` is 9: written texts sort as texts (Splunk: 9).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn max_of_two_texts(on: On, e: Expr, nine: Expr, ten: Expr)
     requires
         calls2(e, "max"@, nine, ten),
@@ -1254,6 +1390,8 @@ proof fn max_of_two_texts(on: On, e: Expr, nine: Expr, ten: Expr)
 
 /// Open point 1 of #5728: `min(_time)` is a number of seconds, never a time (Splunk:
 /// 1767225600, typeof Number).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn min_of_the_time(on: On, e: Expr, t: Expr, at: int)
     requires
         calls1(e, "min"@, t),
@@ -1291,6 +1429,8 @@ proof fn min_of_the_time(on: On, e: Expr, t: Expr, at: int)
 
 // ---- The functions that choose
 /// What `chosen` gives for `isnull` and `nullif`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_chosen_names()
     ensures
         forall|args: Seq<Made>|
@@ -1323,6 +1463,8 @@ proof fn lemma_chosen_names()
 
 /// Fault 6 of #5244: `isnull(n=5)` with n x1 is true: a comparison that is undecided is
 /// nothing (Splunk: true); with n 5 it is false.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn isnull_of_undecided(on: On, e: Expr, c: Expr, n: Expr, five: Expr)
     requires
         calls1(e, "isnull"@, c),
@@ -1347,6 +1489,8 @@ proof fn isnull_of_undecided(on: On, e: Expr, c: Expr, n: Expr, five: Expr)
     lemma_settled(on.cols, e, super::operators::decided(true));
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn isnull_of_decided(on: On, e: Expr, c: Expr, n: Expr, five: Expr)
     requires
         calls1(e, "isnull"@, c),
@@ -1373,6 +1517,8 @@ proof fn isnull_of_decided(on: On, e: Expr, c: Expr, n: Expr, five: Expr)
 
 /// Fault 8 of #5244: `nullif(5,"5")` is 5: a number and a written text are never equal
 /// (Splunk: 5).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn nullif_of_a_number_and_a_text(on: On, e: Expr, five: Expr, t: Expr)
     requires
         calls2(e, "nullif"@, five, t),
@@ -1417,6 +1563,8 @@ proof fn nullif_of_a_list_and_a_value(on: On, e: Expr, l: Expr, b: Expr)
 }
 
 /// No part that Splunk reads anew is in `(b)`: each holds a character it has not.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_b_is_read()
     ensures
         !super::super::calls::texts::read_anew("(b)"@),
@@ -1467,6 +1615,8 @@ proof fn lemma_b_is_read()
 }
 
 /// What `\2` puts where `(b)` matches in abc: a\2c.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_b_rewritten()
     ensures
         super::super::calls::texts::taken(
@@ -1646,6 +1796,8 @@ proof fn replace_with_a_missing_group(on: On, e: Expr, s: Expr, p: Expr, r: Expr
 }
 
 // ---- IN and in()
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_among(on: On, e: Expr, x: Expr, b: Expr)
     requires
         e.says matches Says::Among(a, is) && *a == x && is@ == seq![b],
@@ -1716,6 +1868,8 @@ proof fn lemma_given_a_list_in_numbers(on: On, e: Expr, f: Expr, m: Expr, one: E
 /// Open point 2 of #5728: `m IN (1)` with m of 1, 2, 3 is false, as `in(m,1)` is: a
 /// list is never a number that is written (Splunk: false for both, where as texts
 /// both would be true).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_list_in_numbers(on: On, e: Expr, f: Expr, m: Expr, one: Expr)
     requires
         e.says matches Says::Among(a, is) && *a == m && is@ == seq![one],
@@ -1743,6 +1897,8 @@ proof fn a_list_in_numbers(on: On, e: Expr, f: Expr, m: Expr, one: Expr)
 
 /// Fault 5 of #5244: `o=m` with o 01 and m of 1, 2, 3 is false: a field and a list
 /// compare as texts (Splunk: false), where as numbers 01 is 1.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_field_equal_to_a_list(on: On, e: Expr, o: Expr, m: Expr)
     requires
         compares(e, Sign::Eq, o, m),
@@ -1778,6 +1934,8 @@ proof fn a_field_equal_to_a_list(on: On, e: Expr, o: Expr, m: Expr)
 }
 
 /// `m=1` with m of 1, 2, 3 is undecided, and `m="1"` true (Splunk: undecided and true).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_list_equal_to_a_number(on: On, e: Expr, f: Expr, m: Expr, one: Expr, t: Expr)
     requires
         compares(e, Sign::Eq, m, one),
@@ -1804,6 +1962,8 @@ proof fn a_list_equal_to_a_number(on: On, e: Expr, f: Expr, m: Expr, one: Expr, 
 
 // ---- The order of a chain
 /// `2+3*4` is 14: `*` first (Splunk: 14).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn times_before_plus(on: On, e: Expr, two: Expr, three: Expr, four: Expr)
     requires
         joins2(e, two, Join::Plus, three, Join::Times, four),
@@ -1833,6 +1993,8 @@ proof fn times_before_plus(on: On, e: Expr, two: Expr, three: Expr, four: Expr)
 }
 
 /// `1+2 . 3` is 33: `+` and `.` from the left (Splunk: 33).
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn plus_then_point(on: On, e: Expr, one: Expr, two: Expr, three: Expr)
     requires
         joins2(e, one, Join::Plus, two, Join::Point, three),
@@ -1862,8 +2024,245 @@ proof fn plus_then_point(on: On, e: Expr, one: Expr, two: Expr, three: Expr)
     lemma_settled(on.cols, e, Made { v: Value::Str("33"@), ty: Ty::Str });
 }
 
+// ---- The review of #5728 (review 1, F1 and F2)
+/// `(k * d) / d` is `k`.
+proof fn lemma_whole_part(k: int, d: int)
+    requires
+        d > 0,
+    ensures
+        opentide_semantics::number::down(k * d, d) == k,
+{
+    vstd::arithmetic::div_mod::lemma_div_multiples_vanish(k, d);
+    assert(k * d == d * k) by (nonlinear_arith);
+}
+
+/// R1 of the review (and F1 before it): `round(0.44999999999999996,1)` is 0.5 in
+/// Splunk, which computes in doubles. The product by 10 is the double 4.5 and 4.5 + 0.5
+/// is 5, though the exact `x` is below 0.45, so that rounding `x` exactly gives 0.4. The
+/// IEEE steps are taken as given, as Splunk's `printf("%.17g")` shows them: `x` is a
+/// double (its own nearest), the product by 10 is exactly 4.5, and the sum exactly 5.
+proof fn round_by_the_doubles_up(x: Value, n: int, d: int, n1: int, d1: int, n2: int, d2: int)
+    requires
+        x is Real,
+        opentide_semantics::number::fraction(x) == (n, d),
+        super::super::calls::numbers::double_of(n, d) == Some((n, d)),
+        super::super::calls::numbers::double_of(n * 10, d) == Some((n1, d1)),
+        2 * n1 == 9 * d1,
+        super::super::calls::numbers::double_of(2 * n1 + d1, 2 * d1) == Some((n2, d2)),
+        n2 == 5 * d2,
+        d2 > 0,
+    ensures
+        super::super::calls::numbers::rounded_count(x, 1) == Some(5int),
+        super::super::calls::numbers::rounded_count(x, 1) != Some(4int),
+{
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(1) == 10) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 2);
+    }
+    lemma_whole_part(5, d2);
+}
+
+/// R1 of the review: `round(0.49999999999999994)` is 1 in Splunk: 0.49999999999999994
+/// + 0.5 is the double 1, where the exact sum is below 1, so rounding exactly gives 0.
+proof fn round_by_the_doubles_to_one(x: Value, n: int, d: int, n2: int, d2: int)
+    requires
+        x is Real,
+        opentide_semantics::number::fraction(x) == (n, d),
+        super::super::calls::numbers::double_of(n, d) == Some((n, d)),
+        super::super::calls::numbers::double_of(2 * n + d, 2 * d) == Some((n2, d2)),
+        n2 == d2,
+        d2 > 0,
+    ensures
+        super::super::calls::numbers::rounded_count(x, 0) == Some(1int),
+        super::super::calls::numbers::rounded_to(Made { v: x, ty: Ty::Num }, 0) == Some(
+            Made { v: Value::Int(1), ty: Ty::Num },
+        ),
+        super::super::calls::numbers::rounded_to(Made { v: x, ty: Ty::Num }, 0) != Some(
+            Made { v: Value::Int(0), ty: Ty::Num },
+        ),
+{
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(0) == 1) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 1);
+    }
+    assert(n * 1 == n);
+    lemma_whole_part(1, d2);
+}
+
+/// R1 of the review: `round(4503599627370497)` is 4503599627370498 in Splunk: the whole
+/// number is a double, and it plus 0.5 lies halfway between two doubles, so it goes to
+/// the even one. The two steps are taken as given.
+proof fn round_by_the_doubles_to_even(n2: int, d2: int)
+    requires
+        super::super::calls::numbers::double_of(4503599627370497int, 1int) == Some(
+            (4503599627370497int, 1int),
+        ),
+        super::super::calls::numbers::double_of(9007199254740995int, 2int) == Some((n2, d2)),
+        n2 == 4503599627370498 * d2,
+        d2 > 0,
+    ensures
+        super::super::calls::numbers::rounded_to(
+            Made { v: Value::Int(4503599627370497), ty: Ty::Num },
+            0,
+        ) == Some(Made { v: Value::Int(4503599627370498), ty: Ty::Num }),
+{
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(0) == 1) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 1);
+    }
+    lemma_whole_part(4503599627370498, d2);
+}
+
+/// F1 of the review: `round(1.005,2)` is 1.00 in Splunk, not 1.01: the product by 100
+/// is the double 100.49999999999999, and that plus 0.5 is below 101.
+proof fn round_by_the_doubles_down(x: Value, n: int, d: int, n1: int, d1: int, n2: int, d2: int)
+    requires
+        x is Real,
+        opentide_semantics::number::fraction(x) == (n, d),
+        super::super::calls::numbers::double_of(n, d) == Some((n, d)),
+        super::super::calls::numbers::double_of(n * 100, d) == Some((n1, d1)),
+        super::super::calls::numbers::double_of(2 * n1 + d1, 2 * d1) == Some((n2, d2)),
+        100 * d2 <= n2 < 101 * d2,
+        d2 > 0,
+    ensures
+        super::super::calls::numbers::rounded_count(x, 2) == Some(100int),
+        super::super::calls::numbers::rounded_count(x, 2) != Some(101int),
+{
+    hide(super::super::calls::numbers::double_of);
+    assert(opentide_semantics::number::ten_to(2) == 100) by {
+        reveal_with_fuel(opentide_semantics::number::ten_to, 3);
+    }
+    assert(n2 / d2 == 100) by (nonlinear_arith)
+        requires
+            100 * d2 <= n2 < 101 * d2,
+            d2 > 0,
+    ;
+}
+
+/// What a box of `round` is: fewer than no digits, or more than 22.
+proof fn round_past_its_places(x: Made)
+    ensures
+        super::super::calls::numbers::rounded_to(x, -1) is None,
+        super::super::calls::numbers::rounded_to(x, 23) is None,
+{
+}
+
+/// `round` of two is `rounded_to`, where the place is written.
+proof fn lemma_round_two(args: Seq<Made>, written: Seq<Expr>)
+    requires
+        args.len() == 2,
+        written.len() == 2,
+        numbers(written[1], "1"@),
+    ensures
+        super::super::calls::numbers::given("round"@, args, written)
+            == super::super::calls::numbers::rounded_to(args[0], 1),
+{
+    hide(super::super::calls::numbers::rounded_to);
+    hide(super::super::calls::numbers::to_number);
+    hide(super::super::calls::numbers::kept);
+    hide(super::super::calls::numbers::of_doubles);
+    hide(super::super::calls::numbers::extreme_of);
+    hide(super::super::calls::numbers::bitwise);
+    reveal_strlit("tonumber");
+    reveal_strlit("round");
+    lemma_one();
+}
+
+/// " 7 " without the spaces at its ends is 7.
+proof fn lemma_unspaced_seven()
+    ensures
+        super::super::calls::numbers::unspaced(seq![' ', '7', ' ']) == Some(seq!['7']),
+        super::super::calls::numbers::has_blank(seq![' ', '7', ' ']),
+{
+    let s = seq![' ', '7', ' '];
+    let is_space = |c: char| c == ' ';
+    reveal_with_fuel(opentide_semantics::function::trimmed_start, 3);
+    reveal_with_fuel(opentide_semantics::function::trimmed_end, 3);
+    assert(s.skip(1) =~= seq!['7', ' ']);
+    let a = opentide_semantics::function::trimmed_start(s, is_space);
+    assert(a =~= seq!['7', ' ']);
+    assert(a.drop_last() =~= seq!['7']);
+    let t = opentide_semantics::function::trimmed_end(a, is_space);
+    assert(t =~= seq!['7']);
+    assert(super::super::calls::numbers::blank(s[0]));
+    assert(!super::super::calls::numbers::has_blank(t));
+}
+
+/// A bit function reads a field of " 7 " as 7.
+proof fn lemma_bit_seven()
+    ensures
+        super::super::calls::numbers::bit_operand(
+            Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field },
+        ) == Some(Some(7i64)),
+{
+    hide(super::super::calls::numbers::unspaced);
+    hide(super::super::calls::numbers::has_blank);
+    lemma_unspaced_seven();
+    lemma_digit('7');
+    let m = Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field };
+    assert(super::super::plain(m.v) == m.v);
+    assert(opentide_semantics::value::one(m.v) == m.v);
+    assert(super::super::calls::numbers::bit_number(m) == Some(read_number(seq!['7'])));
+    assert(super::super::calls::numbers::bit_number(m) == Some(Some(Value::Int(7))));
+    assert(opentide_semantics::number::number(Value::Int(7)) == Some(Value::Int(7)));
+    assert(opentide_semantics::number::fraction(Value::Int(7)) == (7int, 1int));
+    assert(opentide_semantics::number::whole(Value::Int(7)) == Some(7int));
+}
+
+/// A bit function reads the number 3 as 3.
+proof fn lemma_bit_three()
+    ensures
+        super::super::calls::numbers::bit_operand(Made { v: Value::Int(3), ty: Ty::Num }) == Some(
+            Some(3i64),
+        ),
+{
+}
+
+/// F2 of the review: a field of " 7 " is 7 to a bit function (Splunk: `bit_and(n,3)` is
+/// 3), though no other function reads it as a number.
+proof fn bits_of_a_field_with_spaces()
+    ensures
+        super::super::calls::numbers::bitwise(
+            Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field },
+            Made { v: Value::Int(3), ty: Ty::Num },
+            |x: i64, y: i64| x & y,
+        ) == Some(Made { v: Value::Int(3), ty: Ty::Num }),
+        super::as_number(Made { v: Value::Str(seq![' ', '7', ' ']), ty: Ty::Field }) is None,
+{
+    hide(super::super::calls::numbers::bit_operand);
+    lemma_bit_seven();
+    lemma_bit_three();
+    assert((7i64 & 3i64) == 3i64) by (bit_vector);
+    lemma_no_number(seq![' ', '7', ' ']);
+}
+
+/// A field with a tab at its end is a box to a bit function: Splunk was asked of
+/// spaces only.
+proof fn bits_of_a_field_with_a_tab()
+    ensures
+        super::super::calls::numbers::bitwise(
+            Made { v: Value::Str(seq!['7', '\t']), ty: Ty::Field },
+            Made { v: Value::Int(3), ty: Ty::Num },
+            |x: i64, y: i64| x & y,
+        ) is None,
+{
+    let s = seq!['7', '\t'];
+    let is_space = |c: char| c == ' ';
+    reveal_with_fuel(opentide_semantics::function::trimmed_start, 2);
+    reveal_with_fuel(opentide_semantics::function::trimmed_end, 2);
+    let a = opentide_semantics::function::trimmed_start(s, is_space);
+    assert(a == s);
+    let t = opentide_semantics::function::trimmed_end(a, is_space);
+    assert(t == s);
+    assert(super::super::calls::numbers::blank(s[1]));
+    assert(super::super::calls::numbers::has_blank(s));
+    assert(super::super::plain(Value::Str(s)) == Value::Str(s));
+}
+
 // ---- Names with points
 /// The parts of `n.2.5`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_points()
     ensures
         opentide_semantics::text::split("n.2.5"@, "."@) == seq!["n"@, "2"@, "5"@],
@@ -1912,6 +2311,8 @@ proof fn lemma_points()
 }
 
 /// A name with points is what [`super::name_made`] makes of it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_name_with_points(on: On, e: Expr, name: Text)
     requires
         e.says matches Says::Name(n) && n@ == name,
@@ -1926,6 +2327,8 @@ proof fn lemma_name_with_points(on: On, e: Expr, name: Text)
 }
 
 /// `5` and then a number of a double that writes itself as 2.5: 52.5.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_five_then_half(on: On, half: Value)
     requires
         half is Real,
@@ -1948,6 +2351,8 @@ proof fn lemma_five_then_half(on: On, half: Value)
 
 /// Fault 1 of #5244: `n.2.5` with n 5 is n and then 2.5, 52.5, not n, 2 and 5
 /// (Splunk: 52.5). The double that 2.5 reads as is taken as given, with its text.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn a_name_with_a_number_after_points(on: On, e: Expr, half: Value)
     requires
         e.says matches Says::Name(n) && n@ == "n.2.5"@,
@@ -1977,11 +2382,57 @@ proof fn a_name_with_a_number_after_points(on: On, e: Expr, half: Value)
     lemma_five_then_half(on, half);
 }
 
+/// `l` inside two `mvmap`s is the whole field again.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_l_inside_two_mvmaps(on: On, l: Expr, x: Value, y: Value)
+    requires
+        names(l, "l"@),
+        holding(on, "l"@, Value::List(b_a_b())),
+        !(x is List),
+        on.cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        made(super::inside(super::inside(on, "l"@, x), "m"@, y), l) == (Made {
+            v: Value::List(b_a_b()),
+            ty: Ty::Field,
+        }),
+{
+    hide(settled);
+    reveal_strlit("l");
+    reveal_strlit("m");
+    let inner = super::inside(super::inside(on, "l"@, x), "m"@, y);
+    assert(inner.cols.elements.dom() =~= set!["m"@]);
+    assert(!inner.cols.elements.contains_key("l"@));
+    assert(place_of(inner.cols, "l"@) == place_of(on.cols, "l"@));
+    assert(read(inner, place_of(inner.cols, "l"@)) == Value::List(b_a_b()));
+    lemma_name(inner, l, "l"@, Value::List(b_a_b()));
+}
+
+/// `mvcount` of a list of three is 3.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_mvcount_of_the_list(on: On, l: Expr)
+    requires
+        made(on, l) == (Made { v: Value::List(b_a_b()), ty: Ty::Field }),
+    ensures
+        super::call_made(on, "mvcount"@, seq![made(on, l)], seq![l]) == (Made {
+            v: Value::Int(3),
+            ty: Ty::Num,
+        }),
+{
+    hide(made);
+    hide(settled);
+    lemma_mvcount();
+    lemma_dispatch(on, "mvcount"@, seq![made(on, l)], seq![l]);
+    reveal_strlit("mvindex");
+    reveal_strlit("mvcount");
+}
+
 /// Fault 10 of #5244: in `mvmap(l, mvmap(m, mvcount(l)))` the inner `mvmap` has an
 /// element of its own, so `l` there is the whole field again: `mvcount(l)` is 3 for
 /// each value (Splunk: nine values of 3), not 1.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(30)]
 proof fn an_outer_list_inside_a_nested_mvmap(on: On, e: Expr, l: Expr, x: Value, y: Value)
     requires
         calls1(e, "mvcount"@, l),
@@ -1995,23 +2446,16 @@ proof fn an_outer_list_inside_a_nested_mvmap(on: On, e: Expr, l: Expr, x: Value,
 {
     hide(made);
     hide(settled);
-    reveal_strlit("l");
-    reveal_strlit("m");
+    lemma_l_inside_two_mvmaps(on, l, x, y);
     let inner = super::inside(super::inside(on, "l"@, x), "m"@, y);
-    assert(inner.cols.elements.dom() =~= set!["m"@]);
-    assert(!inner.cols.elements.contains_key("l"@));
-    assert(place_of(inner.cols, "l"@) == place_of(on.cols, "l"@));
-    assert(read(inner, place_of(inner.cols, "l"@)) == Value::List(b_a_b()));
-    lemma_name(inner, l, "l"@, Value::List(b_a_b()));
-    lemma_mvcount();
+    lemma_mvcount_of_the_list(inner, l);
     lemma_call1(inner, e, "mvcount"@, l);
-    lemma_dispatch(inner, "mvcount"@, seq![made(inner, l)], seq![l]);
-    reveal_strlit("mvindex");
-    reveal_strlit("mvcount");
     lemma_settled(inner.cols, e, Made { v: Value::Int(3), ty: Ty::Num });
 }
 
 /// Where `isnum` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_isnum()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("isnum"@, args) is None,
@@ -2095,6 +2539,8 @@ proof fn lemma_isnum()
 }
 
 /// Where `mvindex` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_mvindex()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("mvindex"@, args) is None,
@@ -2178,6 +2624,8 @@ proof fn lemma_mvindex()
 }
 
 /// Where `bit_and` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_bit_and()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("bit_and"@, args) is None,
@@ -2261,6 +2709,8 @@ proof fn lemma_bit_and()
 }
 
 /// Where `min` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_min()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("min"@, args) is None,
@@ -2344,6 +2794,8 @@ proof fn lemma_min()
 }
 
 /// Where `max` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_max()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("max"@, args) is None,
@@ -2427,6 +2879,8 @@ proof fn lemma_max()
 }
 
 /// Where `replace` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_replace()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("replace"@, args) is None,
@@ -2510,6 +2964,8 @@ proof fn lemma_replace()
 }
 
 /// Where `mvappend` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_mvappend()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("mvappend"@, args) is None,
@@ -2593,6 +3049,8 @@ proof fn lemma_mvappend()
 }
 
 /// Where `in` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_in()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("in"@, args) is None,
@@ -2676,6 +3134,8 @@ proof fn lemma_in()
 }
 
 /// Where `like` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_like()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("like"@, args) is None,
@@ -2759,6 +3219,8 @@ proof fn lemma_like()
 }
 
 /// Where `mvcount` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_mvcount()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("mvcount"@, args) is None,
@@ -2842,6 +3304,8 @@ proof fn lemma_mvcount()
 }
 
 /// Where `mvjoin` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_mvjoin()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("mvjoin"@, args) is None,
@@ -2925,6 +3389,8 @@ proof fn lemma_mvjoin()
 }
 
 /// Where `tostring` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_tostring()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("tostring"@, args) is None,
@@ -3008,6 +3474,8 @@ proof fn lemma_tostring()
 }
 
 /// Where `substr` is looked up.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_substr()
     ensures
         forall|args: Seq<Made>| #[trigger] super::chosen("substr"@, args) is None,

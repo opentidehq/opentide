@@ -307,7 +307,8 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["math.pow"]
-term = '{"call": "coalesce", "args": [{"call": "pow", "args": [{"arg": 0}, {"arg": 1}]}, {"const": 0}]}'
+# The page: it returns a float. Of two whole numbers `pow` would overflow.
+term = '{"call": "coalesce", "args": [{"call": "pow", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"call": "cast", "args": [{"arg": 1}], "to": "real"}]}, {"const": 0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
