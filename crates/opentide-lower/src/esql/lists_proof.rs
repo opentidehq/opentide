@@ -576,6 +576,8 @@ proof fn lemma_mv_union_at(
     ensures
         stays_worth(w, r.term, at, meaning::value(q, e)),
 {
+    hide(agrees_union);
+    hide(meaning::union_of);
     hide(agrees_slice);
     hide(agrees_sort);
     hide(agrees_furthest);
