@@ -764,7 +764,7 @@ proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
-        !(of.says is Compare || of.says is In || of.says is InQuery || of.says is InTuples),
+        !(of.says is Compare || of.says is In || of.says is InQuery),
         !(of.says is Like || of.says is Match || of.says is Call || of.says is List),
         !(of.says is Cast || of.says is Chain),
         of.says matches Says::Minus(x) ==> x.says is Number,
@@ -1750,7 +1750,7 @@ pub(super) proof fn lemma_truth_is_null(
 
 /// What the lowering gives of an expression is worth, where it is asked.
 #[verifier::spinoff_prover]
-proof fn lemma_given_worth(
+pub(super) proof fn lemma_given_worth(
     l: Lower<'_>,
     r: Val,
     of: Expr,
