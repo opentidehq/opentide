@@ -640,6 +640,10 @@ impl Lowering<'_> {
                 #[trigger] window_asked(*self, on, w, *of) && answers_bound(on, *of, tstats)
                     ==> ends_are(w, on, *of, tstats, r.0, r.1),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "only the proof reads whose window it is")
+    )]
     fn unsaid_ends(
         &self,
         of: &Search,

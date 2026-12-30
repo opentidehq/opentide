@@ -224,6 +224,7 @@ fn back(of: &str) -> Option<Back> {
     }
     let mut text = String::new();
     text.push_str(of);
+    proof! { assert(text@ =~= of@); }
     let all = characters(of);
     if all.len() > 1 && all[0] == '-' && digits_from(&all, 1) {
         text.push('s');
@@ -231,8 +232,6 @@ fn back(of: &str) -> Option<Back> {
             lemma_signed_digits(of@);
             assert(text@ =~= of@.push('s'));
         }
-    } else {
-        proof! { assert(text@ =~= of@); }
     }
     let all = characters(&text);
     if all.is_empty() {
@@ -330,6 +329,7 @@ fn too_long(many: i64, by: Unit) -> bool {
     ensures
         r ==> forall|on: On| !#[trigger] reachable(on, of@),
 )]
+#[expect(clippy::collapsible_if, reason = "Verus reads no `let` chain")]
 fn far(of: &str) -> bool {
     let all = characters(of);
     let mut at = 0;

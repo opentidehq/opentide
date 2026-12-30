@@ -731,6 +731,7 @@ pub(super) fn number(of: &[char]) -> Option<i64> {
 impl Lowering<'_> {
     /// The time that a value of `earliest=` or `latest=` is written for: `None` for every value
     /// that the meaning does not read, and for a second after the last one that Splunk has.
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     #[expect(
         clippy::question_mark,
         reason = "a proof stands between the test and the return"

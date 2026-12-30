@@ -249,8 +249,7 @@ impl Lowering<'_> {
         let time = match read {
             Some(time) => time,
             None => {
-                let mut texts: Vec<String> = Vec::new();
-                texts.push(of.value.clone());
+                let texts = vec![of.value.clone()];
                 let name = match arrival(of) {
                     Some(true) => "_index_earliest",
                     Some(false) => "_index_latest",
