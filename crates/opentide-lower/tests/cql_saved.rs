@@ -112,19 +112,19 @@ fn a_text_that_an_argument_makes_is_written_up_to_the_room_and_no_more() {
     assert_eq!(boxed(&call(1)), 1);
 }
 
-/// A saved search that only makes tables makes no rows, so the call passes every event; one that
-/// does something else too does not.
+/// A saved search that only makes tables is a box at its call; one that does something else too
+/// is read as its stages.
 #[test]
-fn a_saved_search_of_tables_alone_passes_every_event() {
+fn a_saved_search_of_tables_alone_is_a_box() {
     let table = "defineTable(query={t=def}, name=\"roles\", include=[u, role])";
-    let passes = |body: String| {
+    let is_box = |body: String| {
         let module = module("a=1 | $s() | b=2", &with(&[("s", body)]));
-        module.contains("\"where\":{\"lit\":true,")
+        module.contains("\"box\":\"saved search\"")
     };
-    assert!(passes(table.to_owned()));
-    assert!(passes(format!("{table} | {table}")));
-    assert!(!passes(format!("{table} | y=1")));
-    assert!(!passes("y=1".to_owned()));
+    assert!(is_box(table.to_owned()));
+    assert!(is_box(format!("{table} | {table}")));
+    assert!(!is_box(format!("{table} | y=1")));
+    assert!(!is_box("y=1".to_owned()));
 }
 
 /// A name that a saved search has, and the query has not, is the query's: `parseTimestamp()` also

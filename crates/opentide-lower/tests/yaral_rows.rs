@@ -307,12 +307,10 @@ fn a_format_with_an_element_that_strftime_does_not_have_is_a_box() {
         )))
     };
     let known = made("%Y-%d");
-    assert!(!known.contains("\"box\":\""), "{known}");
+    assert!(known.contains("\"format_time\""), "{known}");
     let unknown = made("%Y-%q");
-    assert!(
-        unknown.contains("\"box\":\"timestamp.get_timestamp\""),
-        "{unknown}"
-    );
+    assert!(!unknown.contains("\"format_time\""), "{unknown}");
+    assert!(unknown.contains("\"box\":\"yaral\""), "{unknown}");
 }
 
 /// An aggregate reads the rows of a group, where no element of a list stands, so an `any` under it
