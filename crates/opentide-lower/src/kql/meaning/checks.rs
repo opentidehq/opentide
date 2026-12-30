@@ -3550,13 +3550,27 @@ proof fn lemma_true_is_not_two(q: Asked)
     assert(only(Truth::False)(Ok(Truth::False)));
 }
 
-/// `round` of a whole number with no digits, or with 0 or more, is the number
-/// itself.
-proof fn lemma_round_of_a_whole(q: Asked, a: Comes, two: Comes)
+/// `round(5)` is 5, and so is `round(5, 1+1)`, whose digits a computation
+/// gives: neither null nor 6.
+proof fn lemma_round_of_a_whole(q: Asked)
     ensures
-        super::calls::rounded_whole(q, seq![a], seq![None]) == a,
-        super::calls::rounded_whole(q, seq![a, two], seq![None, Some(Value::Int(2))]) == a,
+        ({
+            let five = Value::Int(5);
+            let may = super::calls::rounded_whole(
+                q,
+                seq![just(five), just(Value::Int(2))],
+                seq![Type::Long, Type::Long],
+            );
+            &&& super::calls::rounded_whole(q, seq![just(five)], seq![Type::Long]) == just(five)
+            &&& may(Ok(five))
+            &&& !may(Ok(Value::Missing))
+            &&& !may(Ok(Value::Int(6)))
+        }),
 {
+    let five = Value::Int(5);
+    assert(just(Value::Int(2))(Ok::<Value, Stop>(Value::Int(2))));
+    assert(one(Value::Int(2)) == Value::Int(2));
+    assert(just(five)(Ok::<Value, Stop>(five)));
 }
 
 } // verus!
