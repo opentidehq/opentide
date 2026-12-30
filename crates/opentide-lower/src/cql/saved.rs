@@ -104,7 +104,7 @@ impl Saved {
             calling: Vec::new(),
             calls: 0,
             written: 0,
-            base: query.len() + 1,
+            base: query.len(),
             given: BTreeMap::new(),
         };
         let query = writer.calls(query, tree, 0);
@@ -187,7 +187,7 @@ impl Writer<'_> {
         }
         let tables = only_tables(&written, &tree);
         let base = self.base;
-        self.base += written.len() + 1;
+        self.base += written.len();
         self.calling.push(name.clone());
         let calls = self.calls(&written, &tree, base);
         self.calling.pop();
