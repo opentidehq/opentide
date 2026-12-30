@@ -78,6 +78,8 @@ fn an_unknown_field_is_not_matched_with_a_network_or_a_time() {
     for text in ["10.0.0.0/8", "2024-01-01"] {
         let made = module(&format!("FROM t | WHERE x : \"{text}\""));
         assert!(boxed(&made), "{text}: {made}");
+        // Nor is it open between the text and its words.
+        assert!(!made.contains("esql:mapping:x"), "{text}: {made}");
     }
     let made = module(r#"FROM t | WHERE x : "a""#);
     assert!(!boxed(&made), "{made}");
@@ -101,4 +103,29 @@ fn an_order_of_addresses_asks_the_constant_only_where_it_is_not_ipv4() {
 fn a_list_keeps_the_sign_of_its_numbers() {
     let made = module("ROW a = [-1, -2]");
     assert!(made.contains("\"const\":[-1,-2]"), "{made}");
+}
+
+/// A text is matched by its words only where it has words of letters, digits and `_`: one with
+/// another character is not one word, and one of spaces alone is not no words.
+#[test]
+fn a_text_that_is_not_plain_words_is_not_matched_by_words() {
+    for (text, values) in [("a-b", "[{\"const\":\"a-b\"}]"), ("  ", "[]")] {
+        let made = matched(&format!("process.command_line : \"{text}\""));
+        let words = format!("\"op\":\"word\",\"values\":{values}");
+        assert!(!made.contains(&words), "{text}: {made}");
+    }
+}
+
+/// `CASE` has one value only where each value it can give is one: a field that may hold several, as
+/// a value or as the last, is compared element by element.
+#[test]
+fn a_case_may_have_several_values_where_one_of_its_values_may() {
+    let several = |case: &str| {
+        let made = module(&format!("FROM t | EVAL c = {case} | WHERE c == \"a\""));
+        let test = made.split("\"where\":").nth(1).unwrap_or_default();
+        test.contains("\"elements\":\"single\"")
+    };
+    assert!(several("CASE(k > 1, y, \"a\")"));
+    assert!(several("CASE(k > 1, \"a\", y)"));
+    assert!(!several("CASE(k > 1, \"b\", \"a\")"));
 }

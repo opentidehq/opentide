@@ -329,3 +329,22 @@ fn an_any_under_an_aggregate_is_not_quantified() {
         "{made}"
     );
 }
+
+/// `graph.` before a field of an entity is the source and not a part of the name; `graph` alone is
+/// a name.
+#[test]
+fn graph_before_a_field_of_an_entity_is_not_part_of_its_name() {
+    let columns = |field: &str| {
+        let made = module(&format!(
+            "rule r {{ events: $e.metadata.event_type = \"X\"\n$e.principal.hostname = $h\n$g.graph.entity.hostname = $h\n$g.{field} = \"x\" match: $h by 5m condition: $e and $g }}"
+        ));
+        let columns = made.split("\"name\":\"graph\",\"columns\":[").nth(1);
+        let columns = columns.and_then(|rest| rest.split(']').next());
+        columns.unwrap_or_default().to_owned()
+    };
+    let stripped = columns("graph.metadata.entity_type");
+    assert!(stripped.contains("\"metadata.entity_type\""), "{stripped}");
+    assert!(!stripped.contains("\"graph."), "{stripped}");
+    let alone = columns("graph");
+    assert!(alone.contains("\"graph\""), "{alone}");
+}
