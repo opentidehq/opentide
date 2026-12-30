@@ -521,3 +521,56 @@ fn a_slice_to_the_greatest_place_lowers() {
     let module = lower(query, Context::default()).unwrap().module.write();
     assert!(module.contains(r#""call":"slice""#), "{module}");
 }
+
+/// An `IN` of one value is `==`. The engine does not compute a casing beside a
+/// text: it compares with the case of ASCII ignored, whichever side the casing
+/// is on. Beside what is no text and names no column it is asked the `IN` as
+/// written. Two values are compared as they are, the casing computed.
+#[test]
+fn an_in_of_one_value_beside_a_casing_is_compared_as_the_engine_does() {
+    for (query, says) in [
+        (r#"TO_LOWER(s) IN ("k")"#, r#""case":"ascii""#),
+        (r#""k" IN (TO_LOWER(s))"#, r#""case":"ascii""#),
+        (r#"TO_UPPER(s) IN ("K")"#, r#""case":"ascii""#),
+        (
+            r#"TO_LOWER(s) IN (CONCAT("", "k"))"#,
+            r#""box":"TO_LOWER(s) IN (CONCAT(\"\", \"k\"))""#,
+        ),
+        (
+            r#"CONCAT("", "k") IN (TO_LOWER(s))"#,
+            r#""box":"CONCAT(\"\", \"k\") IN (TO_LOWER(s))""#,
+        ),
+        (r#"TO_LOWER(s) IN ("k", "a")"#, r#""call":"lower""#),
+        (r#"TO_LOWER(s) IN (t)"#, r#""call":"lower""#),
+        // Right under a `NOT` the engine rewrites the test, and the box asks the
+        // `NOT` as well, not the `IN` alone.
+        (
+            r#"NOT TO_LOWER(s) IN (CONCAT("", "K"))"#,
+            r#""box":"NOT (TO_LOWER(s) IN (CONCAT(\"\", \"K\")))""#,
+        ),
+        (
+            r#"NOT (TO_LOWER(s) NOT IN (CONCAT("", "K")))"#,
+            r#""box":"NOT (TO_LOWER(s) NOT IN (CONCAT(\"\", \"K\")))""#,
+        ),
+    ] {
+        let query = format!("FROM t | WHERE {query}");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        assert!(module.contains(says), "{query}: {module}");
+    }
+}
+
+/// A tuple against a query is asked of the engine, whatever its values are: the
+/// box answers by its arguments alone, and says so.
+#[test]
+fn an_in_of_tuples_is_a_box_that_depends_on_its_arguments() {
+    let query = "FROM t | WHERE (a, b) IN (FROM u | KEEP a, b)";
+    let module = lower(query, Context::default()).unwrap().module.write();
+    assert!(
+        module.contains(r#""box":"IN","args":[{"field":"a""#),
+        "{module}"
+    );
+    assert!(
+        module.contains(r#""reads":"args","same_answer":"always","on_failure":"missing""#),
+        "{module}"
+    );
+}
