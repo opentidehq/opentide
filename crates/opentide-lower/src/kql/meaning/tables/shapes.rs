@@ -10,7 +10,7 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::super::super::tree::{
-    Argument, Body, Call, Does, Expr, Gives, Item, Name, Of, Primary, Says, Source, Stage, Stands,
+    Argument, Body, Call, Does, Expr, Gives, Name, Of, Primary, Says, Source, Stage, Stands,
     Tabular,
 };
 #[cfg(verus_keep_ghost)]
@@ -20,11 +20,14 @@ use super::super::values::anything;
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Bound, Tabled, found, outside, type_of};
 #[cfg(verus_keep_ghost)]
+use super::finds::{clashes, common, is_said, is_smart, smart_columns, tag_first, with_others};
+#[cfg(verus_keep_ghost)]
+use super::named::{fresh, gives_many, items_of, made_names, name_by};
+#[cfg(verus_keep_ghost)]
 use super::rows::{boxed_table, has_column, names_of, refused, refused_table, set_column};
 #[cfg(verus_keep_ghost)]
 use super::{
-    after, columns_named, columns_of, count_of, fewer, fitting, fresh, name_by, on_row, renamed,
-    search_tag, workspace,
+    after, columns_of, count_of, fewer, fitting, on_row, range_type, renamed, search_tag, workspace,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
@@ -292,7 +295,7 @@ pub(in crate::kql) open spec fn shape_searched(q: Asked, s: Source, n: nat) -> T
             let leg = shape_named(q, sr.tables@[n - 1].1);
             shape_of(
                 q,
-                before.columns + leg.columns,
+                with_others(before.columns, leg.columns),
                 before.open || leg.open,
                 before.stored.union_prefer_right(leg.stored),
             )
@@ -300,6 +303,20 @@ pub(in crate::kql) open spec fn shape_searched(q: Asked, s: Source, n: nat) -> T
             shape_of(q, Seq::empty(), false, Map::empty())
         },
         _ => boxed_table(q, "search"@, Seq::empty()),
+    }
+}
+
+/// The first `n` tables that a `search` or a `find` names, by their columns.
+pub(in crate::kql) open spec fn named_shapes_of(q: Asked, s: Source, n: nat) -> Seq<Tabled>
+    decreases s, 0nat, n,
+{
+    match s.is {
+        Primary::Search(sr) => if 0 < n <= sr.tables@.len() {
+            named_shapes_of(q, s, (n - 1) as nat).push(shape_named(q, sr.tables@[n - 1].1))
+        } else {
+            Seq::empty()
+        },
+        _ => Seq::empty(),
     }
 }
 
@@ -316,7 +333,7 @@ pub(in crate::kql) open spec fn shape_search(q: Asked, s: Source) -> Tabled
                 shape_searched(q, s, sr.tables@.len())
             };
             let tagged = if sr.tagged {
-                Tabled { columns: set_column(all.columns, tag, Type::Str), ..all }
+                Tabled { columns: tag_first(all.columns, tag), ..all }
             } else {
                 all
             };
@@ -324,14 +341,23 @@ pub(in crate::kql) open spec fn shape_search(q: Asked, s: Source) -> Tabled
                 Some(columns) => shape_of(
                     q,
                     if sr.tagged {
-                        set_column(columns_of(columns@), tag, Type::Str)
+                        tag_first(columns_of(columns@), tag)
                     } else {
                         columns_of(columns@)
                     },
                     false,
                     tagged.stored,
                 ),
-                None => tagged,
+                None => if is_smart(sr) {
+                    let legs = named_shapes_of(q, s, sr.tables@.len());
+                    if is_said(legs, sr.asks) && !clashes(legs) {
+                        shape_of(q, smart_columns(legs, tag), false, Map::empty())
+                    } else {
+                        shape_of(q, tag_first(common(legs), tag), true, tagged.stored)
+                    }
+                } else {
+                    tagged
+                },
             }
         },
         _ => boxed_table(q, "search"@, Seq::empty()),
@@ -371,9 +397,18 @@ pub(in crate::kql) open spec fn shape_source(q: Asked, s: Source) -> Tabled
         } else {
             refused_table(boxed_table(q, "externaldata"@, Seq::empty()))
         },
-        Primary::Points(name, from, _, _) => shape_of(
+        Primary::Points(name, from, to, by) => shape_of(
             q,
-            seq![(name@, type_of(outside(q), *from))],
+            seq![
+                (
+                    name@,
+                    range_type(
+                        type_of(outside(q), *from),
+                        type_of(outside(q), *to),
+                        type_of(outside(q), *by),
+                    ),
+                ),
+            ],
             false,
             Map::empty(),
         ),
@@ -394,34 +429,9 @@ pub(in crate::kql) open spec fn shape_source(q: Asked, s: Source) -> Tabled
 }
 
 // ------------------------------------------------------------------ stages
-/// The columns after an item of `extend` or `project`: the one it sets, of
-/// its expression's type.
-pub(in crate::kql) open spec fn shape_set_of(q: Asked, t: Tabled, it: Item) -> Tabled
-    decreases it, 3nat,
-{
-    match it.gives {
-        Gives::Named(name, Some(e)) => Tabled {
-            columns: set_column(t.columns, name@, type_of(on_row(q, t, Seq::empty()), e)),
-            ..t
-        },
-        Gives::Unnamed(e) => {
-            let name = match name_by(e) {
-                Some(name) => name,
-                None => fresh(t.columns, 1, t.columns.len() + 1),
-            };
-            Tabled {
-                columns: set_column(t.columns, name, type_of(on_row(q, t, Seq::empty()), e)),
-                ..t
-            }
-        },
-        Gives::Named(_, None) => refused_table(t),
-        Gives::Several(..) => Tabled { open: true, ..t },
-    }
-}
-
-/// The columns after the first `n` items of an `extend`, a `project` or a
-/// `distinct`.
-pub(in crate::kql) open spec fn shape_extended(q: Asked, before: Tabled, s: Stage, n: nat) -> Tabled
+/// The types of the columns that the first `n` items of an `extend`, a
+/// `project` or a `distinct` make, each asked of the row as it was.
+pub(in crate::kql) open spec fn item_types(q: Asked, before: Tabled, s: Stage, n: nat) -> Seq<Type>
     decreases s, 1nat, n,
 {
     let items = match s.is {
@@ -431,48 +441,78 @@ pub(in crate::kql) open spec fn shape_extended(q: Asked, before: Tabled, s: Stag
         _ => Seq::empty(),
     };
     if 0 < n <= items.len() {
-        shape_set_of(q, shape_extended(q, before, s, (n - 1) as nat), items[n - 1])
-    } else {
-        before
-    }
-}
-
-/// The names that the first `n` items of a `project` or a `distinct` give.
-pub(in crate::kql) open spec fn shape_names(q: Asked, before: Tabled, s: Stage, n: nat) -> Seq<Text>
-    decreases s, 2nat, n,
-{
-    let items = match s.is {
-        Does::Project(items) => items@,
-        Does::Distinct(_, items) => items@,
-        _ => Seq::empty(),
-    };
-    if 0 < n <= items.len() {
-        let done = shape_names(q, before, s, (n - 1) as nat);
-        let columns = shape_extended(q, before, s, (n - 1) as nat).columns;
-        match super::item_name(columns, items[n - 1]) {
-            Some(name) => done.push(name),
-            None => match items[n - 1].gives {
-                Gives::Several(names, _) => done + names@.map_values(|x: String| x@),
-                _ => done,
-            },
+        let done = item_types(q, before, s, (n - 1) as nat);
+        match items[n - 1].gives {
+            Gives::Named(_, Some(e)) => done.push(type_of(on_row(q, before, Seq::empty()), e)),
+            Gives::Unnamed(e) => done.push(type_of(on_row(q, before, Seq::empty()), e)),
+            Gives::Named(_, None) => done.push(Type::Unknown),
+            Gives::Several(names, _) => done + Seq::new(names@.len(), |i: int| Type::Unknown),
         }
     } else {
         Seq::empty()
     }
 }
 
+/// Columns of these names and types.
+pub(in crate::kql) open spec fn columns_typed(names: Seq<Text>, types: Seq<Type>) -> Seq<
+    (Text, Type),
+> {
+    Seq::new(
+        names.len(),
+        |i: int|
+            (
+                names[i],
+                if i < types.len() {
+                    types[i]
+                } else {
+                    Type::Unknown
+                },
+            ),
+    )
+}
+
+/// Some columns with the first `n` of others set.
+pub(in crate::kql) open spec fn set_columns(
+    columns: Seq<(Text, Type)>,
+    more: Seq<(Text, Type)>,
+    n: nat,
+) -> Seq<(Text, Type)>
+    decreases n,
+{
+    if 0 < n <= more.len() {
+        set_column(set_columns(columns, more, (n - 1) as nat), more[n - 1].0, more[n - 1].1)
+    } else {
+        columns
+    }
+}
+
+/// The columns after an `extend`: those before it, with its own.
+pub(in crate::kql) open spec fn shape_extended(q: Asked, before: Tabled, s: Stage) -> Tabled
+    decreases s, 2nat, 0nat,
+{
+    let made = columns_typed(
+        made_names(before.columns, s),
+        item_types(q, before, s, items_of(s).len()),
+    );
+    Tabled {
+        columns: set_columns(before.columns, made, made.len()),
+        open: before.open || gives_many(s),
+        ..before
+    }
+}
+
 /// The columns of a `project`, and of what a `distinct` lists.
 pub(in crate::kql) open spec fn shape_projected(q: Asked, before: Tabled, s: Stage) -> Tabled
-    decreases s, 3nat, 0nat,
+    decreases s, 2nat, 0nat,
 {
-    let n = match s.is {
-        Does::Project(items) => items@.len(),
-        Does::Distinct(_, items) => items@.len(),
-        _ => 0,
-    };
-    let made = shape_extended(q, before, s, n);
-    let names = shape_names(q, before, s, n);
-    Tabled { columns: columns_named(made, names), open: false, ..made }
+    Tabled {
+        columns: columns_typed(
+            made_names(before.columns, s),
+            item_types(q, before, s, items_of(s).len()),
+        ),
+        open: false,
+        ..before
+    }
 }
 
 /// The tables of the legs of a `union` stage, each asked of what the one before
@@ -551,7 +591,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
     match s.is {
         Does::Where(Some(_)) => before,
         Does::Where(None) => refused_table(before),
-        Does::Extend(items) => shape_extended(q, before, s, items@.len()),
+        Does::Extend(_) => shape_extended(q, before, s),
         Does::Serialize => before,
         Does::Project(_) => shape_projected(q, before, s),
         Does::Fewer(keep, of) => fewer(q, before, keep, of@),
@@ -570,9 +610,9 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
         Does::Sort(_) => before,
         Does::SampleDistinct(n, of) => match (count_of(after(q, before), n), of) {
             (Some(_), Some(e)) => {
-                let name = match name_by(e) {
+                let name = match name_by(before.columns, e) {
                     Some(name) => name,
-                    None => fresh(before.columns, 1, before.columns.len() + 1),
+                    None => fresh(before.columns),
                 };
                 shape_of(
                     q,
@@ -642,7 +682,11 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
                 s,
                 stages@.len(),
             );
-            Tabled { columns: shape.columns, open: before.open || shape.open, ..before }
+            Tabled {
+                columns: super::expanded::applied_columns(before, x, shape),
+                open: before.open || shape.open,
+                ..before
+            }
         } else {
             refused_table(before)
         },
@@ -657,7 +701,7 @@ pub(in crate::kql) open spec fn shape_step(q: Asked, before: Tabled, s: Stage) -
             columns: before.columns + columns_of(columns@),
             ..before
         },
-        Does::Search(..) => before,
+        Does::Search(..) => Tabled { columns: tag_first(before.columns, "$table"@), ..before },
         Does::Invoke(_) => shape_invoked(q, before, s),
         Does::Unread(_, keeps) => match keeps {
             super::super::super::tree::Keeps::Each => Tabled { open: true, ..before },

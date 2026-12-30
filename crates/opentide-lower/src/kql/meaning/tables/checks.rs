@@ -10,18 +10,26 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::super::super::tree::{Does, Expr, Primary, Query, Stage};
+use super::super::super::tree::{Argument, Call, Does, Expr, Item, Primary, Query, Says, Stage};
+#[cfg(verus_keep_ghost)]
+use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, kept_as, test};
 #[cfg(verus_keep_ghost)]
 use super::expanded::elements;
 #[cfg(verus_keep_ghost)]
-use super::grouped::{in_a_group, is_grouping};
+use super::grouped::{in_a_group, is_grouping, is_key, key_column};
 #[cfg(verus_keep_ghost)]
-use super::joined::{Kind, join_gives, kind_of};
+use super::joined::{Kind, every, join_gives, kind_of, numbered, pair_of, pairs_of_all};
+#[cfg(verus_keep_ghost)]
+use super::named::{
+    apart, argument_name, before_first_name, column_n, first_names, free_number, is_nameless,
+    items_of, last_number, made_names, name_by, untyped,
+};
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    events_of, exactly, in_any_order, in_order_of, picks, reorders, row_by_row, set_value, then,
+    events_of, exactly, has_column, in_any_order, in_order_of, number_text, picks, reorders,
+    row_by_row, set_value, then,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -503,6 +511,114 @@ proof fn lemma_nulls_in_order(n: int)
     assert(!super::is_null(Value::Int(5)));
     assert(!super::is_null(Value::Int(-7)));
     assert(!super::is_null(Value::Int(0)));
+}
+
+// ------------------------------------------------------------------ the names
+/// A list of one item, that nothing names.
+spec fn is_one_nameless(s: Stage, columns: Seq<(Text, Type)>) -> bool {
+    items_of(s).len() == 1 && is_nameless(columns, items_of(s)[0])
+}
+
+/// `T | extend Column1=1 | project i+1` is `Column1`, and `T | extend
+/// Column1=1 | extend i+1` adds `Column2`: `extend` counts the columns there
+/// are, `project` its own.
+proof fn lemma_next_column(columns: Seq<(Text, Type)>, s: Stage)
+    requires
+        is_one_nameless(s, columns),
+        has_column(columns, column_n(1)),
+        !has_column(columns, column_n(2)),
+    ensures
+        s.is is Project ==> made_names(columns, s) =~= seq![column_n(1)],
+        s.is is Extend ==> made_names(columns, s) =~= seq![column_n(2)],
+{
+    let items = items_of(s);
+    let none = Seq::<(Text, Type)>::empty();
+    reveal_with_fuel(first_names, 2);
+    reveal_with_fuel(last_number, 2);
+    reveal_with_fuel(free_number, 3);
+    reveal_with_fuel(apart, 2);
+    assert(columns.len() > 0);
+    assert(!has_column(none, column_n(1)));
+    assert(!has_column(untyped(Seq::<Text>::empty()), column_n(1)));
+}
+
+/// `T | project r, abs(r)` is `r` and `r1`: a second column of one name gets
+/// a number, and replaces nothing.
+proof fn lemma_numbered_apart(r: Text)
+    ensures
+        apart(seq![r, r], 2) =~= seq![r, r + number_text(1)],
+{
+    let names = seq![r, r];
+    reveal_with_fuel(apart, 3);
+    reveal_with_fuel(numbered, 2);
+    assert(apart(names, 0) =~= Seq::<Text>::empty());
+    assert(!has_column(untyped(Seq::<Text>::empty()), r));
+    assert(apart(names, 1) =~= seq![r]);
+    assert(untyped(seq![r])[0].0 == r);
+    let all = untyped(seq![r] + names);
+    assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i]).0 != r + number_text(
+        1,
+    ) by {
+        assert(all[i].0 == r);
+        assert(number_text(1).len() == 1);
+        assert((r + number_text(1)).len() == r.len() + 1);
+    }
+}
+
+/// `abs(r)` is `r`, `strlen(s)` `strlen_s` and `gettype(s)` `type_s`.
+proof fn lemma_named_by_argument(columns: Seq<(Text, Type)>, e: Expr, c: Call, a: Expr, x: Text)
+    requires
+        e.says == Says::Call(c),
+        c.args@ == seq![Argument::Of(a)],
+        a.says matches Says::Name(n) && n.text@ == x,
+    ensures
+        c.name@ == "abs"@ ==> name_by(columns, e) == Some(x),
+        before_first_name("strlen"@) == Some("strlen"@),
+        before_first_name("gettype"@) == Some("type"@),
+        name_by(columns, a) == Some(x),
+        argument_name(columns, c, 0) == Some(x),
+{
+    reveal_with_fuel(name_by, 3);
+    reveal_with_fuel(argument_name, 2);
+    reveal_strlit("strlen");
+    reveal_strlit("string_size");
+    reveal_strlit("percentile_tdigest");
+    reveal_strlit("dcount_hll");
+    reveal_strlit("gettype");
+    assert(c.args@[0] == Argument::Of(a));
+}
+
+/// `T | summarize arg_max(i, *) by z=s`: `*` leaves out `s`, a key under any
+/// name, and none that a key only reads.
+proof fn lemma_star_leaves_keys(keys: Seq<Item>, at: Expr, s: Text)
+    requires
+        keys.len() == 1,
+        super::item_expr(keys[0]) == Some(at),
+    ensures
+        at.says matches Says::Name(n) && n.text@ == s ==> is_key(keys, s),
+        at.says is Call ==> !is_key(keys, s),
+{
+    if at.says matches Says::Name(n) && n.text@ == s {
+        assert(key_column(keys[0]) == Some(s));
+    }
+}
+
+/// `on $left.a == $right.b and $left.c == $right.d` pairs both.
+proof fn lemma_on_both(e: Expr, one: Expr, two: Expr, p: (Text, Text), q: (Text, Text))
+    requires
+        e.says matches Says::All(of) && of@ == seq![one, two],
+        pair_of(one) == Some(seq![p]),
+        pair_of(two) == Some(seq![q]),
+    ensures
+        pair_of(e) == Some(seq![p, q]),
+{
+    reveal_with_fuel(pairs_of_all, 4);
+    reveal_with_fuel(pair_of, 2);
+    assert(every(e).len() == 2);
+    assert(pairs_of_all(e, 0) == Some(Seq::<(Text, Text)>::empty()));
+    assert(pairs_of_all(e, 1) == Some(Seq::<(Text, Text)>::empty() + seq![p]));
+    assert(pairs_of_all(e, 2) == Some(Seq::<(Text, Text)>::empty() + seq![p] + seq![q]));
+    assert(Seq::<(Text, Text)>::empty() + seq![p] + seq![q] =~= seq![p, q]);
 }
 
 } // verus!

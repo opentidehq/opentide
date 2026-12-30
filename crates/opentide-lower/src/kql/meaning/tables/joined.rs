@@ -11,6 +11,8 @@ use super::super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, found, kept_as};
 #[cfg(verus_keep_ghost)]
+use super::finds::tag_first;
+#[cfg(verus_keep_ghost)]
 use super::rows::{
     Rows, boxed, has_column, in_any_order, names_of, number_text, refused_table, set_value, then,
 };
@@ -294,7 +296,7 @@ pub(in crate::kql) open spec fn unioned(
     } else {
         Tabled {
             columns: match tags {
-                Some((column_name, _)) => known.push((column_name, Type::Str)),
+                Some((column_name, _)) => tag_first(known, column_name),
                 None => known,
             },
             open: open && !inner,
@@ -385,8 +387,9 @@ pub(in crate::kql) open spec fn union_stage(q: Asked, before: Tabled, s: Stage) 
 
 // ------------------------------------------------------------------ join
 /// The columns a `join`'s `on` pairs, left and right: `on a` pairs `a` with
-/// `a`, and `$left.a == $right.b` `a` with `b`. None where it says other
-/// than that, which Kusto refuses ("only equality is supported").
+/// `a`, and `$left.a == $right.b` `a` with `b`; "you can either use the `and`
+/// keyword or separate them with commas". None where it says other than that,
+/// which Kusto refuses ("only equality is supported").
 pub(in crate::kql) open spec fn pairs_of(on: Seq<Expr>) -> Option<Seq<(Text, Text)>>
     decreases on.len(),
 {
@@ -394,24 +397,52 @@ pub(in crate::kql) open spec fn pairs_of(on: Seq<Expr>) -> Option<Seq<(Text, Tex
         Some(Seq::empty())
     } else {
         match (pairs_of(on.drop_last()), pair_of(on.last())) {
-            (Some(done), Some(p)) => Some(done.push(p)),
+            (Some(done), Some(p)) => Some(done + p),
             _ => None,
         }
     }
 }
 
 /// The columns one condition of `on` pairs.
-pub(in crate::kql) open spec fn pair_of(e: Expr) -> Option<(Text, Text)> {
+pub(in crate::kql) open spec fn pair_of(e: Expr) -> Option<Seq<(Text, Text)>>
+    decreases e, 1nat, 0nat,
+{
     match e.says {
-        Says::Name(n) => Some((n.text@, n.text@)),
+        Says::Name(n) => Some(seq![(n.text@, n.text@)]),
         Says::Compare(op, a, b) => if op@ == "=="@ {
             match (a.says, b.says) {
-                (Says::Side(true, x), Says::Side(false, y)) => Some((x@, y@)),
-                (Says::Side(false, y), Says::Side(true, x)) => Some((x@, y@)),
+                (Says::Side(true, x), Says::Side(false, y)) => Some(seq![(x@, y@)]),
+                (Says::Side(false, y), Says::Side(true, x)) => Some(seq![(x@, y@)]),
                 _ => None,
             }
         } else {
             None
+        },
+        Says::All(_) => pairs_of_all(e, every(e).len()),
+        _ => None,
+    }
+}
+
+/// The conditions of an `and`.
+pub(in crate::kql) open spec fn every(e: Expr) -> Seq<Expr> {
+    match e.says {
+        Says::All(of) => of@,
+        _ => Seq::empty(),
+    }
+}
+
+/// The columns that the first `n` conditions of an `and` pair.
+pub(in crate::kql) open spec fn pairs_of_all(e: Expr, n: nat) -> Option<Seq<(Text, Text)>>
+    decreases e, 0nat, n,
+{
+    match e.says {
+        Says::All(of) => if 0 < n <= of@.len() {
+            match (pairs_of_all(e, (n - 1) as nat), pair_of(of@[n - 1])) {
+                (Some(done), Some(p)) => Some(done + p),
+                _ => None,
+            }
+        } else {
+            Some(Seq::empty())
         },
         _ => None,
     }
@@ -469,8 +500,8 @@ pub(in crate::kql) open spec fn numbered(
     }
 }
 
-/// The right side's columns as a `join` gives them; `lookup` leaves out
-/// those it pairs by name.
+/// The right side's columns as a `join` gives them; `lookup` "doesn't repeat
+/// columns from the `$right` table that are the basis for the join operation".
 pub(in crate::kql) open spec fn right_columns(
     left: Tabled,
     right: Tabled,
@@ -480,7 +511,7 @@ pub(in crate::kql) open spec fn right_columns(
     right.columns.filter(
         |c: (Text, Type)|
             !(looks_up && exists|k: int|
-                0 <= k < pairs.len() && (#[trigger] pairs[k]).0 == c.0 && pairs[k].1 == c.0),
+                0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
     ).map_values(|c: (Text, Type)| (right_name(left.columns, c.0), c.1))
 }
 
@@ -497,7 +528,7 @@ pub(in crate::kql) open spec fn paired(
     let kept = right.columns.filter(
         |c: (Text, Type)|
             !(looks_up && exists|k: int|
-                0 <= k < pairs.len() && (#[trigger] pairs[k]).0 == c.0 && pairs[k].1 == c.0),
+                0 <= k < pairs.len() && (#[trigger] pairs[k]).1 == c.0),
     );
     let base = match l {
         Some(l) => l,

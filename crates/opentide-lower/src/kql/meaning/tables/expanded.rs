@@ -12,17 +12,22 @@ use super::super::values::{by_box, converted, either, real_of};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Tabled, kept_as, value};
 #[cfg(verus_keep_ghost)]
+use super::named::{fresh, name_by};
+#[cfg(verus_keep_ghost)]
 use super::rows::{
-    Rows, boxed, exactly, refused_table, row_by_row, set_column, set_value, then, with_rows,
+    Rows, boxed, exactly, has_column, refused_table, row_by_row, set_column, set_value, then,
+    with_rows,
 };
 #[cfg(verus_keep_ghost)]
-use super::{after, count_of, fresh, name_by, on_row, step};
+use super::shapes::set_columns;
+#[cfg(verus_keep_ghost)]
+use super::{after, count_of, on_row, step};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, over};
+use opentide_semantics::value::{Record, Text, Value, column, over};
 use vstd::prelude::*;
 
 verus! {
@@ -40,9 +45,9 @@ pub(in crate::kql) open spec fn expand_of(s: Stage) -> Option<Expand> {
 pub(in crate::kql) open spec fn list_name(t: Tabled, it: Item) -> Option<Text> {
     match it.gives {
         Gives::Named(name, Some(_)) => Some(name@),
-        Gives::Unnamed(e) => match name_by(e) {
+        Gives::Unnamed(e) => match name_by(t.columns, e) {
             Some(name) => Some(name),
-            None => Some(fresh(t.columns, 1, t.columns.len() + 1)),
+            None => Some(fresh(t.columns)),
         },
         _ => None,
     }
@@ -400,24 +405,79 @@ pub(in crate::kql) open spec fn sub_table(before: Tabled, x: Expand, rows: Seq<R
     }
 }
 
+/// Whether a column is one of the lists of an `mv-apply`.
+pub(in crate::kql) open spec fn is_listed(before: Tabled, x: Expand, name: Text) -> bool {
+    exists|k: int|
+        0 <= k < x.lists@.len() && list_name(before, (#[trigger] x.lists@[k]).0) == Some(name)
+}
+
+/// The columns after an `mv-apply`: the table's, without the lists that its
+/// pipeline does not give, and with what the pipeline gives.
+pub(in crate::kql) open spec fn applied_columns(before: Tabled, x: Expand, sub: Tabled) -> Seq<
+    (Text, Type),
+> {
+    set_columns(
+        before.columns.filter(
+            |c: (Text, Type)| !is_listed(before, x, c.0) || has_column(sub.columns, c.0),
+        ),
+        sub.columns,
+        sub.columns.len(),
+    )
+}
+
+/// The first `n` columns of a pipeline's row put into another, as each table
+/// stores them.
+pub(in crate::kql) open spec fn put_columns(
+    before: Tabled,
+    sub: Tabled,
+    into: Record,
+    made: Record,
+    n: nat,
+) -> Record
+    decreases n,
+{
+    if 0 < n <= sub.columns.len() {
+        let name = sub.columns[n - 1].0;
+        set_value(
+            before.stored,
+            put_columns(before, sub, into, made, (n - 1) as nat),
+            name,
+            column(Value::Map(made), kept_as(sub.stored, name)),
+        )
+    } else {
+        into
+    }
+}
+
 /// A row of an `mv-apply`: the row it was applied to, without its lists, with
-/// what its pipeline gave.
+/// what its pipeline gave; a null that the pipeline gives is one, also where
+/// the row has a column of the name, as measured (`project i=int(null)`).
 pub(in crate::kql) open spec fn merged(
     before: Tabled,
     x: Expand,
+    sub: Tabled,
     row: Record,
     made: Record,
 ) -> Record {
-    over(
-        row.filter(
-            |c: (Text, Value)|
-                !(exists|k: int|
-                    0 <= k < x.lists@.len() && (list_name(
-                        before,
-                        (#[trigger] x.lists@[k]).0,
-                    ) matches Some(name) && kept_as(before.stored, name) == c.0)),
-        ),
+    let kept = row.filter(
+        |c: (Text, Value)|
+            !(exists|k: int|
+                0 <= k < x.lists@.len() && (list_name(
+                    before,
+                    (#[trigger] x.lists@[k]).0,
+                ) matches Some(name) && kept_as(before.stored, name) == c.0)),
+    );
+    put_columns(
+        before,
+        sub,
+        // Of a pipeline whose columns are not all known, the others as they are.
+        if sub.open {
+            over(kept, made)
+        } else {
+            kept
+        },
         made,
+        sub.columns.len(),
     )
 }
 
@@ -440,11 +500,12 @@ pub(in crate::kql) open spec fn applies(
             &&& match sub {
                 Err(stop) => g == Err::<Seq<Record>, Stop>(stop),
                 Ok(rows) => {
-                    &&& (applied_stages(q, sub_table(before, x, rows), s, stages_of(s)).may)(h)
+                    let made_of = applied_stages(q, sub_table(before, x, rows), s, stages_of(s));
+                    &&& (made_of.may)(h)
                     &&& g == match h {
                         Err(stop) => Err::<Seq<Record>, Stop>(stop),
                         Ok(made) => Ok::<Seq<Record>, Stop>(
-                            made.map_values(|m: Record| merged(before, x, row, m)),
+                            made.map_values(|m: Record| merged(before, x, made_of, row, m)),
                         ),
                     }
                 },
@@ -486,7 +547,7 @@ pub(in crate::kql) open spec fn applied(q: Asked, before: Tabled, s: Stage) -> T
         Some(x) => if well_listed(before, x) {
             let shape = applied_stages(q, sub_table(before, x, Seq::empty()), s, stages_of(s));
             Tabled {
-                columns: shape.columns,
+                columns: applied_columns(before, x, shape),
                 open: before.open || shape.open,
                 may: then(before.may, apply_rows(q, before, s)),
                 ..before

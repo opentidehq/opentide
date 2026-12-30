@@ -26,6 +26,10 @@
 //!   its type ("`a_long`, `a_string`", a name that is taken with a number), and
 //!   no page gives the whole rule. Here each such column may have any name of
 //!   its own, and the table is open ([`joined::unioned`]).
+//! - `materialize` and `as`: "the rows … can be referenced multiple times
+//!   without recalculation". Here each reference asks the pipeline again, so two
+//!   may read other rows where the engine picks them (`sample`, `take` of no
+//!   order). Every outcome of Kusto's is allowed, and more.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -36,7 +40,7 @@ use super::super::tree::{
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
-use super::values::{anything, by_box, converted};
+use super::values::{converted, real_of};
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, Bound, Tabled, constant, found, kept, kept_as, outside, table_named, test, type_of,
@@ -63,9 +67,13 @@ mod checks;
 #[cfg(verus_keep_ghost)]
 pub(super) mod expanded;
 #[cfg(verus_keep_ghost)]
+pub(super) mod finds;
+#[cfg(verus_keep_ghost)]
 pub(super) mod grouped;
 #[cfg(verus_keep_ghost)]
 pub(super) mod joined;
+#[cfg(verus_keep_ghost)]
+pub(super) mod named;
 #[cfg(verus_keep_ghost)]
 pub(super) mod parsed;
 #[cfg(verus_keep_ghost)]
@@ -73,6 +81,10 @@ pub(super) mod rows;
 #[cfg(verus_keep_ghost)]
 pub(super) mod shapes;
 
+#[cfg(verus_keep_ghost)]
+use finds::{own_table, searched_name, tag_first};
+#[cfg(verus_keep_ghost)]
+use named::{fresh, gives_many, made_names, made_rows, name_by, refuses_items};
 #[cfg(verus_keep_ghost)]
 use rows::{
     Rows, as_read, boxed, boxed_each, boxed_table, events_of, exactly, has_column, in_any_order,
@@ -165,7 +177,14 @@ pub(in crate::kql) open spec fn staged(q: Asked, t: Tabular, n: nat) -> Tabled
 {
     // The columns are those of `shapes`, which asks nothing of rows.
     if 0 < n <= t.stages@.len() {
-        let made = step(q, staged(q, t, (n - 1) as nat), t.stages@[n - 1]);
+        let before = staged(q, t, (n - 1) as nat);
+        let stage = t.stages@[n - 1];
+        let made = if stage.is is Search {
+            // What `$table` is, only the pipeline says.
+            finds::searched(q, before, stage, searched_name(t, (n - 1) as nat))
+        } else {
+            step(q, before, stage)
+        };
         let shape = shapes::shape_staged(q, t, n);
         Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..made }
     } else {
@@ -433,21 +452,41 @@ pub(in crate::kql) open spec fn columns_of(columns: Seq<(String, Type)>) -> Seq<
     columns.map_values(|c: (String, Type)| (c.0@, c.1))
 }
 
-/// "`externaldata`": the rows of the file at its first address, which only the
+/// The rows of the files at the first `n` addresses of an `externaldata`, one
+/// after the other; none where the query does not write an address.
+pub(in crate::kql) open spec fn external_rows(q: Asked, s: Source, n: nat) -> Option<Seq<Record>>
+    decreases s, 0nat, n,
+{
+    match s.is {
+        Primary::External(_, files) => if 0 < n <= files@.len() {
+            match (external_rows(q, s, (n - 1) as nat), constant(outside(q), files@[n - 1])) {
+                (Some(done), Some(Value::Str(address))) => Some(
+                    done + (q.env.references)(address),
+                ),
+                _ => None,
+            }
+        } else {
+            Some(Seq::empty())
+        },
+        _ => None,
+    }
+}
+
+/// "`externaldata`": the rows of the files at its addresses, which only the
 /// environment holds, each with the columns it declares.
 pub(in crate::kql) open spec fn external_table(q: Asked, s: Source) -> Tabled
-    decreases s, 0nat, 0nat,
+    decreases s, 1nat, 0nat,
 {
     match s.is {
         Primary::External(columns, files) => if files@.len() > 0 {
-            match constant(outside(q), files@[0]) {
-                Some(Value::Str(address)) => Tabled {
+            match external_rows(q, s, files@.len()) {
+                Some(rows) => Tabled {
                     columns: columns_of(columns@),
                     open: false,
                     stored: Map::empty(),
                     may: exactly(
                         Ok(
-                            (q.env.references)(address).map_values(
+                            rows.map_values(
                                 |r: Record|
                                     only_columns(
                                         Map::empty(),
@@ -486,6 +525,25 @@ pub(in crate::kql) open spec fn range_count(from: Value, to: Value, step: Value)
     }
 }
 
+/// The type of `range`'s column: a `real` where a bound or the step is one,
+/// as measured (`range x from 1 to 3 step 1.0`), else its first bound's.
+pub(in crate::kql) open spec fn range_type(from: Type, to: Type, by: Type) -> Type {
+    if from == Type::Real || to == Type::Real || by == Type::Real {
+        Type::Real
+    } else {
+        from
+    }
+}
+
+/// A point of a `range` as its column's type.
+pub(in crate::kql) open spec fn point_as(ty: Type, v: Value) -> Value {
+    if ty == Type::Real && v is Int {
+        real_of(v)
+    } else {
+        v
+    }
+}
+
 /// "`range x from a to b step c`": a row for each of `a`, `a + c`, … that
 /// does not pass `b`.
 pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
@@ -494,9 +552,10 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
     match s.is {
         Primary::Points(name, from, to, by) => {
             let o = outside(q);
+            let ty = range_type(type_of(o, *from), type_of(o, *to), type_of(o, *by));
             match (constant(o, *from), constant(o, *to), constant(o, *by)) {
                 (Some(a), Some(b), Some(c)) => Tabled {
-                    columns: seq![(name@, type_of(o, *from))],
+                    columns: seq![(name@, ty)],
                     open: false,
                     stored: Map::empty(),
                     may: exactly(
@@ -504,7 +563,12 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                             Seq::new(
                                 range_count(a, b, c),
                                 |k: int|
-                                    set_value(Map::empty(), Seq::empty(), name@, point(a, c, k)),
+                                    set_value(
+                                        Map::empty(),
+                                        Seq::empty(),
+                                        name@,
+                                        point_as(ty, point(a, c, k)),
+                                    ),
                             ),
                         ),
                     ),
@@ -512,12 +576,13 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                 },
                 // Of bounds the query does not write, what each comes to.
                 _ => Tabled {
-                    columns: seq![(name@, type_of(o, *from))],
+                    columns: seq![(name@, ty)],
                     open: false,
                     stored: Map::empty(),
                     may: |f: Fate<Seq<Record>>|
                         exists|a: Fate<Value>, b: Fate<Value>, c: Fate<Value>| #[trigger]
                             ranged_of(
+                                ty,
                                 value(o, *from),
                                 value(o, *to),
                                 value(o, *by),
@@ -537,6 +602,7 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
 
 /// Whether `f` is a `range` of bounds that come to these.
 pub(in crate::kql) open spec fn ranged_of(
+    ty: Type,
     from: Comes,
     to: Comes,
     by: Comes,
@@ -553,7 +619,8 @@ pub(in crate::kql) open spec fn ranged_of(
         (Ok(a), Ok(b), Ok(c)) => f == Ok::<Seq<Record>, Stop>(
             Seq::new(
                 range_count(a, b, c),
-                |k: int| set_value(Map::empty(), Seq::empty(), name, point(a, c, k)),
+                |k: int|
+                    set_value(Map::empty(), Seq::empty(), name, point_as(ty, point(a, c, k))),
             ),
         ),
     }
@@ -563,12 +630,13 @@ pub(in crate::kql) open spec fn ranged_of(
 /// (`source_` of `find`): a table of the workspace by its name, one the query
 /// makes by its number ("`search_arg0`", "`find_arg0`", as measured).
 pub(in crate::kql) open spec fn search_name(finds: bool, n: Name, i: nat) -> Text {
-    if n.stands is Nothing {
-        n.text@
-    } else if finds {
-        "find_arg"@ + number_text(i)
-    } else {
-        "search_arg"@ + number_text(i)
+    match own_table(n) {
+        Some(name) => name,
+        None => if finds {
+            "find_arg"@ + number_text(i)
+        } else {
+            "search_arg"@ + number_text(i)
+        },
     }
 }
 
@@ -581,125 +649,6 @@ pub(in crate::kql) open spec fn search_tag(sr: Search) -> Text {
         } else {
             "$table"@
         },
-    }
-}
-
-/// The tables of a `search` or `find` that names them, the first `n` of them
-/// one after the other, each row with its table's name where something reads
-/// it.
-pub(in crate::kql) open spec fn searched_tables(q: Asked, s: Source, n: nat) -> Tabled
-    decreases s, 0nat, n,
-{
-    match s.is {
-        Primary::Search(sr) => if 0 < n <= sr.tables@.len() {
-            let before = searched_tables(q, s, (n - 1) as nat);
-            let name = sr.tables@[n - 1].1;
-            let leg = named_table(q, name);
-            let tag = search_tag(sr);
-            let called = search_name(sr.finds, name, (n - 1) as nat);
-            let tagging = if sr.tagged {
-                Some((tag, called))
-            } else {
-                None
-            };
-            Tabled {
-                columns: before.columns + leg.columns,
-                open: before.open || leg.open,
-                stored: before.stored.union_prefer_right(leg.stored),
-                may: |f: Fate<Seq<Record>>|
-                    exists|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
-                        joined::both_rows(before.may, leg.may, a, b, f, tagging),
-                given: q.given,
-            }
-        } else {
-            Tabled {
-                columns: Seq::empty(),
-                open: false,
-                stored: Map::empty(),
-                may: exactly(Ok(Seq::empty())),
-                given: q.given,
-            }
-        },
-        _ => boxed_table(q, "search"@, Seq::empty()),
-    }
-}
-
-/// "`search`" and "`find`" at the beginning of a pipeline: the rows of the
-/// tables it names, of all where it names none, that what it looks for is true
-/// of, in every order. `find … project` keeps the columns it lists.
-pub(in crate::kql) open spec fn search_source(q: Asked, s: Source) -> Tabled
-    decreases s, 1nat, 0nat,
-{
-    match s.is {
-        Primary::Search(sr) => {
-            let tag = search_tag(sr);
-            let all = if sr.tables@.len() == 0 {
-                Tabled {
-                    columns: Seq::empty(),
-                    open: true,
-                    stored: q.fields,
-                    may: exactly(
-                        Ok(
-                            q.events.map_values(
-                                |v: Event|
-                                    if sr.tagged {
-                                        set_value(
-                                            Map::empty(),
-                                            event_row(v),
-                                            tag,
-                                            Value::Str(v.source),
-                                        )
-                                    } else {
-                                        event_row(v)
-                                    },
-                            ),
-                        ),
-                    ),
-                    given: q.given,
-                }
-            } else {
-                searched_tables(q, s, sr.tables@.len())
-            };
-            let tagged = if sr.tagged {
-                Tabled { columns: set_column(all.columns, tag, Type::Str), ..all }
-            } else {
-                all
-            };
-            let found = match sr.asks {
-                Some(e) => with_rows(tagged, then(tagged.may, where_rows(q, tagged, e))),
-                None => tagged,
-            };
-            let shown = match sr.gives {
-                Some(columns) => {
-                    let keep = if sr.tagged {
-                        set_column(columns_of(columns@), tag, Type::Str)
-                    } else {
-                        columns_of(columns@)
-                    };
-                    Tabled {
-                        columns: keep,
-                        open: false,
-                        stored: found.stored,
-                        may: then(
-                            found.may,
-                            |rows: Seq<Record>|
-                                exactly(
-                                    Ok(
-                                        rows.map_values(
-                                            |r: Record|
-                                                only_columns(found.stored, r, names_of(keep)),
-                                        ),
-                                    ),
-                                ),
-                        ),
-                        given: q.given,
-                    }
-                },
-                None => found,
-            };
-            with_rows(shown, in_any_order(as_read(shown.stored, shown.may)))
-        },
-        _ => boxed_table(q, "search"@, Seq::empty()),
     }
 }
 
@@ -728,9 +677,11 @@ pub(in crate::kql) open spec fn source(q: Asked, s: Source) -> Tabled
             Says::Call(c) => boxed_table(q, c.name@, Seq::empty()),
             _ => boxed_table(q, "workspace"@, Seq::empty()),
         },
-        // "`materialize`": the rows of its pipeline, which every reader reads.
+        // "`materialize`": the rows of its pipeline. Every reader reads the
+        // same rows; here each may read others where the engine picks (`take`,
+        // `sample`): looser than Kusto, and said in the header.
         Primary::Once(t) => tabled(q, t),
-        Primary::Search(..) => search_source(q, s),
+        Primary::Search(..) => finds::search_source(q, s),
         Primary::Value(e) => match table_named(q, e) {
             Some(t) => t,
             // Kusto refuses a value where rows stand.
@@ -738,75 +689,6 @@ pub(in crate::kql) open spec fn source(q: Asked, s: Source) -> Tabled
         },
         Primary::PrintsSeveral => boxed_table(q, "print"@, Seq::empty()),
         Primary::Unread(name) => boxed_table(q, name@, Seq::empty()),
-    }
-}
-
-// ------------------------------------------------------------------ names of columns
-/// Whether a call gives its column the name of its first argument, as KQL
-/// names `bin(t, 1h)` `t` and `tostring(b)` `b` (measured), where nothing
-/// names it.
-pub(in crate::kql) open spec fn keeps_first_name(name: Text) -> bool {
-    name == "bin"@ || name == "floor"@ || name == "tostring"@ || name == "tolong"@ || name
-        == "toint"@ || name == "toreal"@ || name == "todouble"@ || name == "tobool"@ || name
-        == "toboolean"@ || name == "todatetime"@ || name == "totimespan"@ || name == "toguid"@
-        || name == "todynamic"@ || name == "todecimal"@
-}
-
-/// The name KQL gives the column of an expression that nothing names, where
-/// it gives one by the expression: a column its own (`x`), a member `d_k`
-/// (`d.k`, `d["k"]`), a call above the name of its first argument.
-pub(in crate::kql) open spec fn name_by(e: Expr) -> Option<Text>
-    decreases e,
-{
-    match e.says {
-        Says::Name(n) => Some(n.text@),
-        Says::Member(a, b) => match name_by(*a) {
-            Some(x) => Some(x + "_"@ + b@),
-            None => None,
-        },
-        Says::Index(a, at) => match (name_by(*a), at.says) {
-            (Some(x), Says::Literal(l)) => if l.key@.len() > 0 {
-                Some(x + "_"@ + l.key@)
-            } else {
-                None
-            },
-            _ => None,
-        },
-        Says::Call(c) => if keeps_first_name(c.name@) && c.args@.len() > 0 {
-            match c.args@[0] {
-                Argument::Of(a) => name_by(a),
-                _ => None,
-            }
-        } else {
-            None
-        },
-        _ => None,
-    }
-}
-
-/// `Column1`, `Column2`, …: the first that no column has, from `k` on; `fuel`
-/// bounds the search, of which the number of columns is enough.
-pub(in crate::kql) open spec fn fresh(columns: Seq<(Text, Type)>, k: nat, fuel: nat) -> Text
-    decreases fuel,
-{
-    let name = "Column"@ + number_text(k);
-    if fuel == 0 || !has_column(columns, name) {
-        name
-    } else {
-        fresh(columns, k + 1, (fuel - 1) as nat)
-    }
-}
-
-/// The name of an item of `extend`, `project` and the keys of `summarize`:
-/// its own, the expression's, or the next `ColumnN` free.
-pub(in crate::kql) open spec fn item_name(columns: Seq<(Text, Type)>, it: Item) -> Option<Text> {
-    match it.gives {
-        Gives::Named(name, _) => Some(name@),
-        Gives::Unnamed(e) => match name_by(e) {
-            Some(name) => Some(name),
-            None => Some(fresh(columns, 1, columns.len() + 1)),
-        },
-        Gives::Several(..) => None,
     }
 }
 
@@ -922,80 +804,22 @@ pub(in crate::kql) open spec fn set_item(q: Asked, t: Tabled, e: Expr, name: Tex
     }
 }
 
-/// An item of `extend` or `project`. `(a, b) = f(…)` is of a function that
-/// gives several values, whose rows a box gives; Kusto refuses an item
-/// without an expression.
-pub(in crate::kql) open spec fn set_of(q: Asked, t: Tabled, it: Item) -> Tabled
-    decreases it, 6nat,
+/// "`extend`": each row with what its items come to, each asked of the row as
+/// it was: `extend a=a+1, b=a` gives `b` what `a` was, as measured. `(a, b) =
+/// f(…)` is of a function that gives several values, whose rows a box gives.
+pub(in crate::kql) open spec fn extended(q: Asked, before: Tabled, s: Stage) -> Tabled
+    decreases s, 1nat, 0nat,
 {
-    match it.gives {
-        Gives::Named(name, Some(e)) => set_item(q, t, e, name@),
-        Gives::Unnamed(e) => set_item(
-            q,
-            t,
-            e,
-            match name_by(e) {
-                Some(name) => name,
-                None => fresh(t.columns, 1, t.columns.len() + 1),
-            },
-        ),
-        Gives::Named(_, None) => refused_table(t),
-        Gives::Several(..) => Tabled {
+    if refuses_items(before.columns, s) {
+        refused_table(before)
+    } else if gives_many(s) {
+        Tabled {
             open: true,
-            may: then(t.may, |rows: Seq<Record>| boxed_each(q, "extend"@, rows)),
-            ..t
-        },
-    }
-}
-
-/// The table after the first `n` items of an `extend`: "a later item reads an
-/// earlier one".
-pub(in crate::kql) open spec fn extended(q: Asked, before: Tabled, s: Stage, n: nat) -> Tabled
-    decreases s, 1nat, n,
-{
-    match s.is {
-        Does::Extend(items) => if 0 < n <= items@.len() {
-            set_of(q, extended(q, before, s, (n - 1) as nat), items@[n - 1])
-        } else {
-            before
-        },
-        Does::Project(items) => if 0 < n <= items@.len() {
-            set_of(q, extended(q, before, s, (n - 1) as nat), items@[n - 1])
-        } else {
-            before
-        },
-        Does::Distinct(_, items) => if 0 < n <= items@.len() {
-            set_of(q, extended(q, before, s, (n - 1) as nat), items@[n - 1])
-        } else {
-            before
-        },
-        _ => before,
-    }
-}
-
-/// The names that the first `n` items of a `project` or a `distinct` give.
-pub(in crate::kql) open spec fn projected_names(q: Asked, before: Tabled, s: Stage, n: nat) -> Seq<
-    Text,
->
-    decreases s, 1nat, n,
-{
-    let items = match s.is {
-        Does::Project(items) => items@,
-        Does::Distinct(_, items) => items@,
-        _ => Seq::empty(),
-    };
-    if 0 < n <= items.len() {
-        let done = projected_names(q, before, s, (n - 1) as nat);
-        let columns = extended(q, before, s, (n - 1) as nat).columns;
-        match item_name(columns, items[n - 1]) {
-            Some(name) => done.push(name),
-            None => match items[n - 1].gives {
-                Gives::Several(names, _) => done + names@.map_values(|x: String| x@),
-                _ => done,
-            },
+            may: then(before.may, |rows: Seq<Record>| boxed_each(q, "extend"@, rows)),
+            ..before
         }
     } else {
-        Seq::empty()
+        with_rows(before, then(before.may, made_rows(q, before, s)))
     }
 }
 
@@ -1028,17 +852,30 @@ pub(in crate::kql) open spec fn only(made: Tabled, names: Seq<Text>) -> Tabled {
     }
 }
 
-/// "`project`": the columns it lists, alone, in its order. So the columns
-/// that `distinct` lists, before it.
+/// "`project`": the columns it lists, alone, in its order, each asked of the
+/// row as it was. So the columns that `distinct` lists, before it.
 pub(in crate::kql) open spec fn projected(q: Asked, before: Tabled, s: Stage) -> Tabled
     decreases s, 2nat, 0nat,
 {
-    let n = match s.is {
-        Does::Project(items) => items@.len(),
-        Does::Distinct(_, items) => items@.len(),
-        _ => 0,
-    };
-    only(extended(q, before, s, n), projected_names(q, before, s, n))
+    if refuses_items(before.columns, s) {
+        refused_table(before)
+    } else if gives_many(s) {
+        only(
+            Tabled {
+                open: true,
+                may: then(before.may, |rows: Seq<Record>| boxed_each(q, "extend"@, rows)),
+                ..before
+            },
+            made_names(before.columns, s),
+        )
+    } else {
+        Tabled {
+            columns: shapes::shape_projected(q, before, s).columns,
+            open: false,
+            may: then(before.may, made_rows(q, before, s)),
+            ..before
+        }
+    }
 }
 
 // ------------------------------------------------------------------ fewer columns
@@ -1482,7 +1319,16 @@ pub(in crate::kql) open spec fn sorted(q: Asked, before: Tabled, s: Stage) -> Ta
             } else {
                 refused_table(before)
             },
-            // Kusto refuses a `top` without a constant count or a key.
+            // Of a count that the query does not write, a box of the stage.
+            (None, Some(by)) => if n is Some && by.by is Some {
+                with_rows(
+                    before,
+                    then(before.may, |rows: Seq<Record>| boxed(q, "top"@, seq![rows])),
+                )
+            } else {
+                // Kusto refuses a `top` without a count or a key.
+                refused_table(before)
+            },
             _ => refused_table(before),
         },
         _ => before,
@@ -1491,22 +1337,32 @@ pub(in crate::kql) open spec fn sorted(q: Asked, before: Tabled, s: Stage) -> Ta
 
 // ------------------------------------------------------------------ distinct
 /// Whether two rows have the same values in some columns: "keys keep a null
-/// as a value of its own".
+/// as a value of its own", and a `string` that a row lacks is `""`.
 pub(in crate::kql) open spec fn same_in(
-    stored: Map<Text, Text>,
+    t: Tabled,
     a: Record,
     b: Record,
     names: Seq<Text>,
 ) -> bool {
     forall|i: int|
-        0 <= i < names.len() ==> key(column(Value::Map(a), kept_as(stored, #[trigger] names[i])))
-            == key(column(Value::Map(b), kept_as(stored, names[i])))
+        0 <= i < names.len() ==> key(cell(t, a, #[trigger] names[i])) == key(cell(t, b, names[i]))
+}
+
+/// What a column holds in a row of a table: "the `string` data type doesn't
+/// support null values".
+pub(in crate::kql) open spec fn cell(t: Tabled, row: Record, name: Text) -> Value {
+    let v = column(Value::Map(row), kept_as(t.stored, name));
+    if v is Missing && found(t.columns, name) == Some(Type::Str) {
+        Value::Str(Seq::empty())
+    } else {
+        v
+    }
 }
 
 /// Whether `out` has one row for each different value of the columns `names`
 /// among `rows`, each with those columns alone.
 pub(in crate::kql) open spec fn distinct_of(
-    stored: Map<Text, Text>,
+    t: Tabled,
     rows: Seq<Record>,
     names: Seq<Text>,
     out: Seq<Record>,
@@ -1514,15 +1370,15 @@ pub(in crate::kql) open spec fn distinct_of(
     &&& forall|i: int|
         0 <= i < out.len() ==> exists|j: int|
             0 <= j < rows.len() && #[trigger] out[i] == only_columns(
-                stored,
+                t.stored,
                 #[trigger] rows[j],
                 names,
             )
     &&& forall|j: int|
         0 <= j < rows.len() ==> exists|i: int|
-            0 <= i < out.len() && same_in(stored, #[trigger] out[i], #[trigger] rows[j], names)
+            0 <= i < out.len() && same_in(t, #[trigger] out[i], #[trigger] rows[j], names)
     &&& forall|i: int, k: int|
-        0 <= i < k < out.len() ==> !same_in(stored, #[trigger] out[i], #[trigger] out[k], names)
+        0 <= i < k < out.len() ==> !same_in(t, #[trigger] out[i], #[trigger] out[k], names)
 }
 
 /// One row of each that are the same in their columns, in every order.
@@ -1535,7 +1391,7 @@ pub(in crate::kql) open spec fn deduplicated(t: Tabled) -> Tabled {
                 t.may,
                 |rows: Seq<Record>|
                     |f: Fate<Seq<Record>>|
-                        f matches Ok(out) && distinct_of(t.stored, rows, names, out),
+                        f matches Ok(out) && distinct_of(t, rows, names, out),
             ),
         ),
     )
@@ -1576,9 +1432,9 @@ pub(in crate::kql) open spec fn sample_distinct(q: Asked, before: Tabled, s: Sta
     match s.is {
         Does::SampleDistinct(n, of) => match (count_of(after(q, before), n), of) {
             (Some(n), Some(e)) => {
-                let name = match name_by(e) {
+                let name = match name_by(before.columns, e) {
                     Some(name) => name,
-                    None => fresh(before.columns, 1, before.columns.len() + 1),
+                    None => fresh(before.columns),
                 };
                 sampled(deduplicated(only(set_item(q, before, e, name), seq![name])), n)
             },
@@ -1598,7 +1454,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
         Does::Where(Some(e)) => with_rows(before, then(before.may, where_rows(q, before, e))),
         // Kusto refuses `where` without a condition.
         Does::Where(None) => refused_table(before),
-        Does::Extend(items) => extended(q, before, s, items@.len()),
+        Does::Extend(_) => extended(q, before, s),
         // "`serialize`": the rows as they are, now in an order.
         Does::Serialize => before,
         Does::Project(_) => projected(q, before, s),
@@ -1649,11 +1505,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
             may: then(before.may, |rows: Seq<Record>| boxed_each(q, "parse-kv"@, rows)),
             ..before
         },
-        // "`search`" as a stage: the rows that what it looks for is true of.
-        Does::Search(_, asks) => match asks {
-            Some(e) => with_rows(before, then(before.may, where_rows(q, before, e))),
-            None => before,
-        },
+        Does::Search(..) => finds::searched(q, before, s, "search_arg0"@),
         // "`invoke f()`": the rows of `f`, the rows before it its first
         // argument.
         Does::Invoke(c) => invoked(q, before, s),

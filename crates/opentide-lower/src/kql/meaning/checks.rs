@@ -2316,6 +2316,9 @@ proof fn lemma_iff(
         held != Value::Bool(true) ==> value(q, e)(Ok(b)) && !value(q, e)(Ok(a)),
 {
     hide(builtin);
+    hide(value);
+    hide(test);
+    hide(type_of);
     lemma_names();
     let values = seq![just(held), just(a), just(b)];
     let types = seq![Type::Bool, ty, ty];
