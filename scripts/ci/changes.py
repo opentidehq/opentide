@@ -483,12 +483,21 @@ def split_shards(crate: str, weights: Mapping[str, float]) -> list[dict[str, str
 #: number of jobs is this plan's alone: ci.yml's matrix reads `proof_names`.
 PROOF_SHARDS = 5
 PROOF_TARGET_SECONDS = 300.0
-#: Each verified crate's proving time on CI's runner. One the file does not name yet takes
+#: Each verified crate's proving time on CI's runner, and each part's of a crate that
+#: xtask/verus.toml splits (`opentide-lower:1`). One the file does not name yet takes
 #: DEFAULT_PROOF_SECONDS.
 PROOF_SECONDS: Mapping[str, float] = tomllib.loads(
     (ROOT / "tests" / "bench" / "verus.toml").read_text(encoding="utf-8")
 )["seconds"]
 DEFAULT_PROOF_SECONDS = 30.0
+#: How many parts the proof of each crate that does not fit one job is split in (xtask/verus.toml's
+#: `[parts]` lists the modules of all but the last).
+PROOF_PARTS: Mapping[str, int] = {
+    crate: len(listed) + 1
+    for crate, listed in tomllib.loads((ROOT / "xtask" / "verus.toml").read_text(encoding="utf-8"))
+    .get("parts", {})
+    .items()
+}
 
 
 def proof_time(seconds: Collection[float]) -> float:
@@ -499,19 +508,47 @@ def proof_time(seconds: Collection[float]) -> float:
     return slowest + (sum(seconds) - slowest) / 2
 
 
+def proof_units(crate: str) -> list[str]:
+    """What a job proves of *crate*: the crate, or each of its parts (`opentide-lower:1`)."""
+    parts = PROOF_PARTS.get(crate, 1)
+    return [crate] if parts == 1 else [f"{crate}:{number}" for number in range(1, parts + 1)]
+
+
+def proof_arguments(unit: str) -> str:
+    """`cargo xtask verify`'s arguments for *unit*: `-p opentide-lower --part 1` for a part."""
+    crate, _, part = unit.partition(":")
+    return f"-p {crate} --part {part}" if part else f"-p {crate}"
+
+
 def proof_shards(crates: Iterable[str]) -> list[list[str]]:
     """The verified *crates* in as many shards as the target asks for, each in xtask/verus.toml's
-    order: slowest first, each into the shard that is then done first."""
-    seconds = {c: PROOF_SECONDS.get(c, DEFAULT_PROOF_SECONDS) for c in crates}
-    target = max([PROOF_TARGET_SECONDS, *seconds.values()])
+    order: slowest first, each into the shard that is then done first. A crate split in parts
+    gives one shard to each part (`opentide-lower:1`): a job proves its part alone, because the
+    modules that select it are Verus's arguments for the one crate."""
+    seconds: dict[str, float] = {}
+    for crate in crates:
+        units = proof_units(crate)
+        for unit in units:
+            seconds[unit] = PROOF_SECONDS.get(
+                unit, PROOF_SECONDS.get(crate, DEFAULT_PROOF_SECONDS) / len(units)
+            )
+    order = {crate: index for index, crate in enumerate(VERIFIED)}
+
+    def listed(unit: str) -> tuple[int, str]:
+        return order[unit.partition(":")[0]], unit
+
+    parts = [unit for unit in seconds if ":" in unit]
+    whole = {unit: s for unit, s in seconds.items() if ":" not in unit}
+    target = max([PROOF_TARGET_SECONDS, *whole.values()])
     shards: list[list[str]] = []
-    for count in range(1, min(PROOF_SHARDS, len(seconds)) + 1):
+    for count in range(1, min(max(1, PROOF_SHARDS - len(parts)), len(whole)) + 1):
         shards = [[] for _ in range(count)]
-        for crate in sorted(seconds, key=lambda c: (-seconds[c], c)):
-            min(shards, key=lambda s: proof_time([seconds[c] for c in (*s, crate)])).append(crate)
-        if max(proof_time([seconds[c] for c in shard]) for shard in shards) <= target:
+        for crate in sorted(whole, key=lambda c: (-whole[c], c)):
+            min(shards, key=lambda s: proof_time([whole[c] for c in (*s, crate)])).append(crate)
+        if max(proof_time([whole[c] for c in shard]) for shard in shards) <= target:
             break
-    return [sorted(shard, key=VERIFIED.index) for shard in shards]
+    alone = sorted(parts, key=lambda unit: (-seconds[unit], listed(unit)))
+    return [[unit] for unit in alone] + [sorted(shard, key=listed) for shard in shards]
 
 
 #: The tests of `CHECKS["wiring"]`, which a shard of their own runs when xtask is not affected.
@@ -640,7 +677,7 @@ class Plan:
         out["proof_names"] = json.dumps(names)
         out["proofs"] = json.dumps(
             {
-                name: " ".join(f"-p {crate}" for crate in shard)
+                name: " ".join(proof_arguments(unit) for unit in shard)
                 for name, shard in zip(names, proofs, strict=True)
             }
         )

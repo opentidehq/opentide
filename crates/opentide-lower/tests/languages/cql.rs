@@ -233,6 +233,26 @@ fn saved_searches_end_and_stay_small() {
     }
 }
 
+/// A call is lowered as the text it is written out to: a parameter is the argument's text, or
+/// its default, and the context is told which search it was. What `expansion` returns is trusted
+/// to be that (`docs/internal/proofs.md`).
+#[test]
+fn a_saved_search_is_lowered_as_the_text_it_is_written_out_to() {
+    let mut definitions = Definitions::default();
+    definitions.saved_searches.insert(
+        "s".to_owned(),
+        r#"name=?{who="nobody"} | x := 1"#.to_owned(),
+    );
+    for (query, who) in [(r#"$s(who="ann")"#, "ann"), ("$s()", "nobody")] {
+        let lowered = lower(query, &definitions).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(&format!("\"{who}\"")), "{query}: {module}");
+        assert!(!module.contains(r#""box":"saved search""#), "{query}");
+        assert!(module.contains("saved_search::s"), "{query}: {module}");
+    }
+}
+
 /// A link that a saved search holds, or that its argument makes, would be lost
 /// in a query of `correlate()`, so the call is a box.
 #[test]
@@ -487,7 +507,7 @@ fn a_name_that_holds_no_number_any_more_is_a_key_as_text() {
         ("n := 1 | select([a]) | groupBy(n)", "n"),
         (
             r#""$run0" := 1 | session(count()) | groupBy("$run0")"#,
-            "$run0",
+            "$$run0",
         ),
         // One branch of two makes a number of it, the other a text.
         (
@@ -586,6 +606,60 @@ fn what_the_branches_of_case_leave_is_what_each_of_them_leaves() {
     assert!(one.contains("cql:number_equality"), "{one}");
     let both = module("case { k=y | x := 1 ; * | x := 2 } | x=1");
     assert!(!both.contains("cql:number_equality"), "{both}");
+}
+
+/// No page says what a stage that reads all the events does inside a branch of `case`
+/// or `match`, which take one event at a time (syntax-conditional): such a statement is
+/// a box. So is a guard that would name a group of a regular expression, which turns the
+/// event, where the page says a guard tests one field and does not transform the event.
+#[test]
+fn a_branch_that_reads_all_events_or_a_guard_that_turns_the_event_is_a_box() {
+    boxes(
+        "case",
+        &[
+            ("case { count() ; * }", true),
+            ("case { x=1 | count() ; * }", true),
+            ("case { x=1 | sort(a) ; * }", true),
+            ("case { x=1 | head(3) ; * }", true),
+            ("case { x=1 | tail(3) ; * }", true),
+            ("case { x=1 | table([a]) ; * }", true),
+            ("case { x=1 | groupBy(a) ; * }", true),
+            ("case { x=1 | y := 2 ; * }", false),
+        ],
+    );
+    boxes(
+        "match",
+        &[
+            ("x match { /(?<n>a)/ => y := 1 ; * => y := 2 }", true),
+            (
+                r#"x match { regex("(?<n>a)") => y := 1 ; * => y := 2 }"#,
+                true,
+            ),
+            (r#"x match { regex("a") => y := 1 ; * => y := 2 }"#, false),
+            ("x match { /a/ => y := 1 ; * => y := 2 }", false),
+            ("x match { a => count() ; * => y := 2 }", true),
+            ("x match { a => sort(y) ; * => y := 2 }", true),
+        ],
+    );
+}
+
+/// `sort(limit=0)`, `table(limit=0)` and `tail(0)` are boxes: the pages of `sort()` and
+/// `table()` give no least limit, and `tail()` has "Minimum 1". `head(0)` gives no event.
+#[test]
+fn a_limit_below_the_least_one_is_a_box() {
+    boxes(
+        "sort",
+        &[("sort(n, limit=0)", true), ("sort(n, limit=1)", false)],
+    );
+    boxes(
+        "table",
+        &[
+            ("table([n], limit=0)", true),
+            ("table([n], limit=1)", false),
+        ],
+    );
+    boxes("tail", &[("tail(0)", true), ("tail(1)", false)]);
+    boxes("head", &[("head(0)", false), ("head(1)", false)]);
 }
 
 /// A box writes the column of its field: `$time` as the query writes it is not the
@@ -916,4 +990,612 @@ fn writing_over_an_array_that_is_one_column_is_a_box() {
             (r#"p := splitString(field=x, by=",") | p[0].x := 1"#, false),
         ],
     );
+}
+
+#[test]
+fn a_function_of_fields_reads_names_and_nothing_else() {
+    for (query, reads) in [
+        ("y := lower(x)", true),
+        ("y := lower(x + 1)", false),
+        ("y := lower(?p)", false),
+    ] {
+        // A field is lowered, with the vendor's value for the texts Java cases otherwise; the
+        // rest is the vendor's alone.
+        let lowered = module(query);
+        assert_eq!(lowered.contains("\"call\":\"lower\""), reads, "{query}");
+        assert!(lowered.contains("\"box\":\"lower\""), "{query}");
+    }
+    boxes(
+        "getField",
+        &[
+            ("y := getField(source=\"x\")", false),
+            ("y := getField(source=x)", true),
+        ],
+    );
+    boxes(
+        "crypto:md5",
+        &[
+            ("y := crypto:md5([a, b])", false),
+            ("y := crypto:md5([a, b + 1])", true),
+            ("y := crypto:md5(field=[a, b])", false),
+            // No parameter is given twice, a list is written in `[ ]` (review (a), R5), and
+            // `as` once.
+            ("y := crypto:md5(field=a, field=b)", true),
+            ("y := crypto:md5(field=a, as=b, as=c)", true),
+        ],
+    );
+    // A quoted item names a field, as any other does.
+    let quoted = module("y := concat([\"a.b[0]\", c])");
+    assert!(quoted.contains("\"field\":\"a.b[0]\""), "{quoted}");
+    assert!(!quoted.contains("\"const\":\"a.b[0]\""), "{quoted}");
+    // The default of a parameter is a field unless the vendor says `*`.
+    for query in [
+        "y := lower(?{p=x})",
+        "y := concat([?{p=x}, c])",
+        "y := crypto:sha1([?{p=x}])",
+    ] {
+        let either = module(query);
+        assert!(
+            either.contains("cql:parameter_default"),
+            "{query}: {either}"
+        );
+        assert!(either.contains("\"field\":\"x\""), "{query}: {either}");
+    }
+}
+
+#[test]
+fn a_flag_is_true_or_false_as_written() {
+    boxes(
+        "coalesce",
+        &[
+            ("y := coalesce([a, b], ignoreEmpty=false)", false),
+            ("y := coalesce([a, b], ignoreEmpty=FALSE)", true),
+        ],
+    );
+}
+
+#[test]
+fn a_field_written_with_backticks_in_a_text_is_the_vendors() {
+    // Backticks quote a name only in `array:`'s array (syntax-array); no page says what a
+    // `field=` of "`a b`" reads (review (a) of #5727, R6), so each is the vendor's, whatever the
+    // function and wherever the name stands.
+    for (name, query) in [
+        ("lower", r#"y := lower(field="`a b`")"#),
+        ("lower", r#"y := lower("`a b`")"#),
+        ("lower", r#"y := lower(?{p="`a b`"})"#),
+        ("upper", r#"y := upper(field="`a b`")"#),
+        ("concat", r#"y := concat(field=["`a b`"])"#),
+        ("concat", r#"y := concat(["`a b`", c])"#),
+        ("concat", r#"y := concat([c, ?{p="`a b`"}])"#),
+        ("crypto:md5", r#"y := crypto:md5(field="`a b`")"#),
+        ("crypto:sha1", r#"y := crypto:sha1(["`a b`", c])"#),
+        ("in", r#"in(field="`a b`", values=[x])"#),
+        ("cidr", r#"cidr(field="`a b`", subnet="10.0.0.0/8")"#),
+    ] {
+        boxes(name, &[(query, true)]);
+        let lowered = module(query);
+        assert!(!lowered.contains("\"field\":\"a b\""), "{query}: {lowered}");
+        assert!(
+            !lowered.contains("\"call\":\"lower\""),
+            "{query}: {lowered}"
+        );
+        assert!(!lowered.contains("\"call\":\"hash\""), "{query}: {lowered}");
+    }
+    // The box of a filter keeps rows, and writes no column.
+    for query in [
+        r#"in(field="`a b`", values=[x])"#,
+        r#"cidr(field="`a b`", subnet="10.0.0.0/8")"#,
+    ] {
+        let lowered = module(query);
+        assert!(!lowered.contains("\"node\":\"map\""), "{query}: {lowered}");
+    }
+    // So it is of every stage that is given a name, and of `:=`.
+    for (name, query) in [
+        ("sort", r#"sort("`n`", order=asc, limit=1)"#),
+        ("table", r#"table(["`n`"], limit=1)"#),
+        ("drop", r#"drop(["`x`"])"#),
+        ("select", r#"select(["`x`"])"#),
+        ("rename", r#"rename(field="`x`", as=y)"#),
+        ("default", r#"default(field="`x`", value="-")"#),
+        ("splitString", r#"splitString(field="`m`", by=",", as=p)"#),
+        ("groupBy", r#"groupBy("`x`")"#),
+        (":=", r#""`x`" := "v""#),
+    ] {
+        boxes(name, &[(query, true)]);
+    }
+    // `as` is a field's name too.
+    let named = module(r#"lower(x, as="`a b`")"#);
+    assert!(!named.contains("\"call\":\"lower\""), "{named}");
+    // One backtick alone is no pair, so it stays a name; so does a pair with something in it that
+    // is not at both ends.
+    for query in [r#"y := lower(field="`")"#, r#"y := lower(field="`a")"#] {
+        let lowered = module(query);
+        assert!(lowered.contains("\"call\":\"lower\""), "{query}: {lowered}");
+        assert!(lowered.contains("\"field\":\"`"), "{query}: {lowered}");
+    }
+    // A pair with nothing in it is a pair, so it names no field either.
+    let empty = module(r#"y := lower(field="``")"#);
+    assert!(!empty.contains("\"call\":\"lower\""), "{empty}");
+    // `getField()` is no exception (review (a) of #5727, A2): its page names fields as `"foo"` and
+    // says nothing of backticks.
+    boxes("getField", &[(r#"y := getField(source="`a b`")"#, true)]);
+    boxes("getField", &[(r#"y := getField(source="`a")"#, false)]);
+    let read = module(r#"y := getField(source="`a")"#);
+    assert!(read.contains("\"field\":\"`a\""), "{read}");
+}
+
+#[test]
+fn a_box_of_a_call_is_told_the_event_beside_its_arguments() {
+    // The vendor may answer two events apart that differ only in the field a call reads by
+    // the value of another (`getField(foo)`, `lower(field=x, locale="tr")`), so a box of a
+    // call is told the row, the call's text and the rest of the event first (review (a) of
+    // #5727, R1).
+    for (query, call) in [
+        ("y := getField(foo)", "getField(foo)"),
+        (
+            r#"y := lower(field=x, locale="tr")"#,
+            r#"lower(field=x, locale="tr")"#,
+        ),
+        (
+            r#"cidr(field=x, file="n.csv")"#,
+            r#"cidr(field=x, file="n.csv")"#,
+        ),
+        (
+            "y := crypto:md5(field=a, field=b)",
+            "crypto:md5(field=a, field=b)",
+        ),
+        (r#"y := concat([a, "/", b])"#, r#"concat([a, "/", b])"#),
+        (r#"y := lower(field="`a b`")"#, r#"lower(field="`a b`")"#),
+    ] {
+        let lowered = module(query);
+        assert_eq!(
+            common::blind_boxes(&lowered),
+            Vec::<String>::new(),
+            "{query}"
+        );
+        assert!(lowered.contains("\"row\":true"), "{query}: {lowered}");
+        let text = serde_json::to_string(call).unwrap();
+        assert!(
+            lowered.contains(&format!("\"const\":{text}")),
+            "{query}: {lowered}"
+        );
+        assert!(
+            lowered.contains("\"field\":\"$time\""),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_quoted_item_of_concat_is_a_field_only_where_it_is_a_path() {
+    // functions-concat: the function "is not capable of combining arbitrary strings"; of
+    // `concat([dirname,"/",filename])` the page says "This will raise an error", yet its worked
+    // examples quote fields as `"in.others[1].d"`. A quoted item is a field where it is a path of
+    // syntax-array's grammar: identifiers (a letter, `_`, `@` or `#` first, then letters, digits
+    // and `_`) joined by `.` and `[n]` (review (a) of #5727, R3, A1).
+    for item in [
+        "/",
+        "",
+        "[",
+        "`",
+        "{",
+        "é",
+        ".",
+        "http://",
+        " at ",
+        "a/b",
+        "user name",
+        "a[]",
+        "1a",
+        "a.",
+        "a-b",
+        "a[0]b",
+        "-a",
+        "a[x]",
+        ".a",
+        "a..b",
+        "a[0",
+        "a]",
+        "[0]",
+        "a b",
+        "a.1",
+        "0",
+    ] {
+        let query = format!("y := concat([\"{item}\", a])");
+        let lowered = module(&query);
+        assert!(
+            !lowered.contains("\"call\":\"concat\""),
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("\"box\":\"concat\""), "{query}: {lowered}");
+    }
+    for item in [
+        "in.a",
+        "x.key.others[0]",
+        "in.others[1].d",
+        "@e[12]",
+        "_x",
+        "#t",
+        "a_1",
+        "A",
+        "Z9",
+        "z",
+        "a[0][1]",
+        "@",
+        "a.b.c",
+        "a.b[0].c[1]",
+    ] {
+        let query = format!("y := concat([\"{item}\", a])");
+        let lowered = module(&query);
+        assert!(
+            lowered.contains("\"call\":\"concat\""),
+            "{query}: {lowered}"
+        );
+        assert!(
+            lowered.contains(&format!("\"field\":\"{item}\"")),
+            "{query}: {lowered}"
+        );
+        assert!(
+            !lowered.contains("\"box\":\"concat\""),
+            "{query}: {lowered}"
+        );
+    }
+    // One item that is no path is enough, wherever it stands and however it is given.
+    for query in [
+        r#"y := concat([a, b, "."])"#,
+        r#"y := concat(field=[a], field="/")"#,
+        r#"y := concat(["/", "-"])"#,
+        r#"y := concat([a, "/", b], as=y)"#,
+    ] {
+        let lowered = module(query);
+        assert!(
+            !lowered.contains("\"call\":\"concat\""),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_digest_of_one_field_is_the_vendors_where_it_is_missing() {
+    // The pages give the empty text for a missing field only "when providing more than one
+    // field" (review (a) of #5727, R4): a test of the field comes first for one, none for more.
+    for (query, tests_one) in [
+        ("y := crypto:md5(a)", true),
+        ("y := crypto:sha1([a])", true),
+        ("y := crypto:sha256(field=[a])", true),
+        ("y := crypto:md5([a, b])", false),
+        ("y := crypto:sha1([a, b, c])", false),
+    ] {
+        let lowered = module(query);
+        assert_eq!(
+            lowered.contains("\"present\""),
+            tests_one,
+            "{query}: {lowered}"
+        );
+        assert_eq!(
+            lowered.contains("\"box\":\"crypto:"),
+            tests_one,
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("\"call\":\"hash\""), "{query}: {lowered}");
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test that cannot read its module fails"
+)]
+/// The characters that a module of `lower` or `upper` of a field tests, each as a text of its
+/// own.
+fn tested_for_java(query: &str) -> std::collections::BTreeSet<char> {
+    fn walk(of: &Value, out: &mut std::collections::BTreeSet<char>) {
+        match of {
+            Value::Object(members) => {
+                if members.get("op") == Some(&json!("contains")) {
+                    for value in members["values"].as_array().unwrap() {
+                        let text = value["const"].as_str().unwrap();
+                        let mut letters = text.chars();
+                        let one = letters.next().unwrap();
+                        assert!(letters.next().is_none(), "{text}");
+                        out.insert(one);
+                    }
+                }
+                members.values().for_each(|part| walk(part, out));
+            }
+            Value::Array(parts) => parts.iter().for_each(|part| walk(part, out)),
+            _ => {}
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    walk(&serde_json::from_str(&module(query)).unwrap(), &mut out);
+    out
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test that cannot read its spans fails"
+)]
+/// Every character of these code point spans, each end included.
+fn spans(of: &[(u32, u32)]) -> std::collections::BTreeSet<char> {
+    of.iter()
+        .flat_map(|(from, to)| (*from..=*to).map(|n| char::from_u32(n).unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_text_that_java_cases_otherwise_is_asked_of_the_platform_character_by_character() {
+    // Measured on OpenJDK 21 (review (a) of #5727, R2): `String.toUpperCase` and `toLowerCase`
+    // differ from Unicode's simple mapping at these, and at the characters given a case after
+    // Unicode 13.0, the version of Java 17.
+    let newer = [
+        (0x19b, 0x19b),
+        (0x264, 0x264),
+        (0x2c2f, 0x2c2f),
+        (0x2c5f, 0x2c5f),
+        (0x1c89, 0x1c8a),
+        (0xa7c0, 0xa7c1),
+        (0xa7cb, 0xa7dc),
+        (0x10570, 0x105bc),
+        (0x10d50, 0x10d85),
+        (0x16ea0, 0x16ed3),
+    ];
+    let upper = [
+        (0xdf, 0xdf),
+        (0x149, 0x149),
+        (0x1f0, 0x1f0),
+        (0x390, 0x390),
+        (0x3b0, 0x3b0),
+        (0x587, 0x587),
+        (0x1e96, 0x1e9a),
+        (0x1f50, 0x1f56),
+        (0x1f80, 0x1ffc),
+        (0xfb00, 0xfb17),
+    ];
+    let lower = [(0x130, 0x130), (0x3a3, 0x3a3)];
+    let mut upper_set = spans(&newer);
+    upper_set.extend(spans(&upper));
+    let mut lower_set = spans(&newer);
+    lower_set.extend(spans(&lower));
+    assert_eq!(tested_for_java("y := upper(x)"), upper_set);
+    assert_eq!(tested_for_java("y := lower(x)"), lower_set);
+    // `ß` is upper-case only; `Σ` and `İ` lower-case only; `ƛ` both.
+    for c in ['\u{df}', '\u{ff}', '\u{1f7f}', '\u{1ffd}'] {
+        assert_eq!(upper_set.contains(&c), c == '\u{df}', "{c}");
+        assert!(!lower_set.contains(&c), "{c}");
+    }
+    assert!(lower_set.contains(&'\u{3a3}') && !upper_set.contains(&'\u{3a3}'));
+    assert!(lower_set.contains(&'\u{130}') && !upper_set.contains(&'\u{130}'));
+    assert!(lower_set.contains(&'\u{19b}') && upper_set.contains(&'\u{19b}'));
+}
+
+#[test]
+fn a_text_function_gives_a_value_of_no_known_type() {
+    // What a call gives is a number only where its function's name says so (`call_kind` of the
+    // meaning): a text that a function makes is a value like a field's, so `==` reads it as it
+    // reads a field, and the vendor's way to compare is left open. A text the query writes is
+    // not (review (b) of #5727, B1 to B3).
+    for call in [
+        "lower(x)",
+        "upper(x)",
+        "lower(?{p=x})",
+        "concat([a, b])",
+        "concat([?{p=a}, b])",
+        "crypto:md5([a, b])",
+        "crypto:sha1(a)",
+        "crypto:sha256(?{p=a})",
+        r#"getField("n")"#,
+        r#"if(a > 1, then="x", else="y")"#,
+        "if(a > 1, then=1, else=2)",
+        "coalesce([a, b])",
+    ] {
+        let query = format!("test({call} == z)");
+        assert!(
+            module(&query).contains("cql:expression_equality"),
+            "{query}"
+        );
+    }
+    // Where the query writes a text, or the function gives a number, there is nothing open.
+    for query in [
+        r#"test("a" == z)"#,
+        "test(length(x) == z)",
+        r#"test(lower(x) == "a")"#,
+        "test(lower(x) == 1)",
+    ] {
+        assert!(
+            !module(query).contains("cql:expression_equality"),
+            "{query}"
+        );
+    }
+    // `y` is no number column where its function gives no number, whatever it was given.
+    for query in [
+        r#"y := if(a > 1, then=1, else="x") | y = 1"#,
+        "y := if(a > 1, then=1, else=2) | y = 1",
+        r#"y := if(a > 1, then="x", else="y") | y = 1"#,
+        r#"y := getField("n") | y = 1"#,
+        "y := lower(x) | y = 1",
+        "y := concat([a, b]) | y = 1",
+        "y := crypto:md5(a) | y = 1",
+    ] {
+        assert!(module(query).contains("cql:number_equality"), "{query}");
+    }
+    // Where `x` is missing `y` keeps what the event had, which may be a text, so only a column
+    // that held a number before holds one after (`:=` keeps a value where there is no new one).
+    assert!(module("y := length(x) | y = 1").contains("cql:number_equality"));
+    assert!(!module("y := 1 | y := length(x) | y = 1").contains("cql:number_equality"));
+}
+
+#[test]
+fn the_box_of_a_value_is_unsupported_where_this_crate_does_not_lower_the_call() {
+    // `Why::Unsupported` is what `explain` shows of it (review (b) of #5727, B4).
+    for query in [
+        r#"y := lower(field=x, locale="tr")"#,
+        "y := lower(x + 1)",
+        "y := getField(foo)",
+        "y := upper(?p)",
+        r#"y := concat([a, "/"])"#,
+        "y := crypto:md5(a + 1)",
+        "y := crypto:sha1(field=a, field=b)",
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains("\"why\":\"unsupported\""),
+            "{query}: {lowered}"
+        );
+        assert!(
+            !lowered.contains("\"why\":\"closed\""),
+            "{query}: {lowered}"
+        );
+        assert!(
+            !lowered.contains("\"why\":\"dynamic\""),
+            "{query}: {lowered}"
+        );
+        assert!(
+            !lowered.contains("\"why\":\"unresolved\""),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_parameter_given_twice_is_the_vendors_in_every_function_of_texts() {
+    // No page lets a parameter repeat (review (a) of #5727, R5); a list is written `[ ]`.
+    for (name, query) in [
+        ("lower", "y := lower(field=a, field=b)"),
+        ("upper", "y := upper(field=a, field=b)"),
+        ("concat", "y := concat(field=a, field=b)"),
+        ("crypto:md5", "y := crypto:md5(field=a, field=b)"),
+        ("crypto:sha1", "y := crypto:sha1(field=a, field=b)"),
+        ("crypto:sha256", "y := crypto:sha256(field=a, field=b)"),
+        ("coalesce", "y := coalesce(expressions=a, expressions=b)"),
+        ("getField", r#"y := getField(source="a", source="b")"#),
+        ("if", r#"y := if(a, then=1, then=2, else=3)"#),
+        ("lower", "y := lower(field=a, as=y, as=z)"),
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{query}: {lowered}"
+        );
+        for lowered_call in ["lower", "hash", "concat"] {
+            assert!(
+                !lowered.contains(&format!("\"call\":\"{lowered_call}\"")),
+                "{query}: {lowered}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_parameter_given_twice_is_the_vendors_in_every_stage() {
+    for (name, query, boxed) in [
+        ("drop", "drop(fields=a, fields=b)", true),
+        ("drop", "drop([a, b])", false),
+        ("select", "select(fields=a, fields=b)", true),
+        ("sort", "sort(field=a, field=b)", true),
+        ("groupBy", "groupBy(field=a, field=b)", true),
+        ("eval", "eval(a=1, a=2)", false),
+    ] {
+        boxes(name, &[(query, boxed)]);
+    }
+}
+
+#[test]
+fn the_box_of_a_call_that_is_asked_before_its_arms_has_the_type_the_meaning_gives() {
+    // A parameter given twice and a field in backticks make the call the vendor's before any
+    // arm reads it, and what the vendor gives is of the type of its function's name: a number
+    // where `call_kind` says so, else of no known type (review (b), round 2, F1 and F2).
+    for (call, number) in [
+        ("lower(field=a, field=b)", false),
+        ("upper(field=a, field=b)", false),
+        (r#"lower("`a`")"#, false),
+        ("concat(field=a, field=b)", false),
+        ("crypto:md5(field=a, field=b)", false),
+        (r#"getField(source="a", source="b")"#, false),
+        ("if(a, then=1, then=2, else=3)", false),
+        ("coalesce(expressions=a, expressions=b)", false),
+        ("text:trim(field=a, field=b)", false),
+        ("urlDecode(field=a, field=b)", false),
+        ("shannonEntropy(field=a, field=b)", true),
+        ("parseInt(field=a, field=b)", true),
+        (r#"parseInt(field="`a`")"#, true),
+        ("round(field=a, field=b)", true),
+        ("math:abs(field=a, field=b)", true),
+        ("length(field=a, field=b)", true),
+        ("text:length(string=a, string=b)", true),
+        ("array:length(array=a, array=b)", true),
+        ("time:hour(field=a, field=b)", true),
+        ("parseTimestamp(field=a, field=b)", true),
+    ] {
+        let query = format!("test({call} == z)");
+        let lowered = module(&query);
+        assert_eq!(
+            lowered.contains("cql:expression_equality"),
+            !number,
+            "{query}: {lowered}"
+        );
+        assert!(lowered.contains("\"box\":"), "{query}: {lowered}");
+    }
+}
+
+#[test]
+fn a_parameter_that_is_no_field_may_hold_backticks() {
+    // Backticks make a name no field's only where the parameter names a field (review (a) of
+    // #5727, R6); a format, a pattern or a replacement is a text (review (b), round 2, F3).
+    for (query, name) in [
+        (r#"y := format("`%s`", field=a)"#, "format"),
+        (r#"y := replace(regex="`", with="`x`", field=a)"#, "replace"),
+        (r#"regex("`a`", field=b)"#, "regex"),
+        (r#"in(field=a, values=["`b`"])"#, "in"),
+        (r#"wildcard(pattern="`a`*", field=b)"#, "wildcard"),
+    ] {
+        let lowered = module(query);
+        assert!(
+            !lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_parameter_given_twice_is_seen_wherever_the_second_stands() {
+    // Not only right after the first (review (b), round 2, F4).
+    for (name, query) in [
+        ("if", "y := if(a, then=1, else=2, then=3)"),
+        ("if", "y := if(a, then=1, else=2, condition=b)"),
+        ("lower", "y := lower(field=a, as=y, field=b)"),
+        ("crypto:md5", "y := crypto:md5(field=a, as=y, field=b)"),
+        (
+            "coalesce",
+            "y := coalesce(expressions=a, ignoreEmpty=true, expressions=b)",
+        ),
+        ("concat", "y := concat(field=a, as=y, field=b)"),
+        ("getField", r#"y := getField(source="a", as=y, source="b")"#),
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{query}: {lowered}"
+        );
+        // A box of a value, in the map of its column, not a stage of the plan.
+        assert!(!lowered.contains("\"node\":\"box\""), "{query}: {lowered}");
+    }
+}
+
+#[test]
+fn the_default_of_a_parameter_in_backticks_names_no_field_of_any_function() {
+    // `field_in` proves it of the functions of this part; the others ask `in_backticks`
+    // (review (b), round 2, F5). A function that is not lowered gives the box of a value in
+    // the map of its column, not a stage of the plan, and so it does where the call is asked
+    // before its arms.
+    for (name, query) in [
+        ("shannonEntropy", r#"y := shannonEntropy(?{p="`a b`"})"#),
+        ("parseInt", r#"y := parseInt(?{p="`a b`"}, radix=10)"#),
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{query}: {lowered}"
+        );
+        assert!(!lowered.contains("\"node\":\"box\""), "{query}: {lowered}");
+    }
 }

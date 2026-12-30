@@ -19,14 +19,14 @@ mod call;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;
-mod compute;
 mod correlate;
+mod edits;
 mod expr;
 mod fields;
 mod filter;
 #[cfg(verus_keep_ghost)]
 pub mod flow;
-mod format;
+mod given;
 mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
@@ -36,6 +36,7 @@ mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod numbers;
 mod patterns;
 mod place;
 mod read;
@@ -49,7 +50,10 @@ pub mod stages;
 mod stats;
 mod steps;
 mod strings;
+mod terms;
 mod text;
+mod texts;
+mod times;
 mod transform;
 mod values;
 mod wide;
@@ -962,6 +966,19 @@ impl Flow {
     pub closed spec fn may(self) -> flow::May {
         self.said@
     }
+}
+
+/// A flow that is told in the text of one query is told in that of another: what a row is and
+/// the event it makes do not depend on the text. A saved search, which has one of its own, is
+/// lowered over the flow of the statement around it.
+pub(in crate::cql) proof fn lemma_told_text(flow: Flow, q1: Text, q2: Text, names: plans::Names)
+    requires
+        flow.told(q1, names),
+    ensures
+        flow.told(q2, names),
+{
+    flow::branches::lemma_flows_text(flow.plan.formal(), names, flow.shape(q1), q2, flow.said@);
+    assert(flow.shape(q2) == (flow::Shape { query: q2, ..flow.shape(q1) }));
 }
 
 impl Lowerer<'_> {

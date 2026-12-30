@@ -5,7 +5,10 @@
 //! or a field nobody knows, can stand for: its documents, and each clause that
 //! deploy sends with the documents that it found, as bits in the order of the
 //! documents, or `null` where the search failed. The answers are those measured:
-//! where a module's certain answer is another, `DIFFERENT` says so.
+//! where a module's certain answer is another, `DIFFERENT` says so. A module whose
+//! boxes stand all on one side of its `not`s is certain of a document where it gives
+//! the same answer with every box true and with every box false: so is a box that
+//! only some documents reach checked.
 #![expect(
     clippy::unwrap_used,
     clippy::panic,
@@ -17,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use opentide_core::json::Json;
 use opentide_lower::exclusions::{Entry, filtered};
 use opentide_lower::kuery;
-use opentide_mir::{Environment, Event, Picks, Trace, Value, evaluate, time};
+use opentide_mir::{Answers, Checked, Environment, Event, Picks, Trace, Value, evaluate, time};
 use serde::Deserialize;
 use serde_json::Value as Text;
 
@@ -62,18 +65,6 @@ const DIFFERENT: &[(&str, usize, &str, &str)] = &[
     ("whole_float", 4, "mzero zero", ""),
     ("whole_long", 10, "onehalf", "onehalf"),
     ("ignore_above", 4, "both long", ""),
-    // An IPv4 address that the document writes as IPv6 is the IPv4 one to
-    // Elasticsearch.
-    ("ip", 7, "", "mapped"),
-    // The words of a text: the analyzer lowers letter by letter where a module
-    // folds case, a module's regular expression takes only ASCII letters for
-    // those of a word, and a word past 255 characters is several tokens.
-    (
-        "t_match_only_text",
-        13,
-        "long_s",
-        "cap_sharp dotted_I long sharp",
-    ),
     // A number of four digits in a `date` field is read as a year.
     ("whole_date", 1, "thousand", ""),
     // -9223372036854775809, a JSON number past 64 bits, is read as a double
@@ -200,11 +191,69 @@ fn has(part: &Text, member: &str) -> bool {
     }
 }
 
+/// The name of each box of a part of a module, and whether a `not` or a negated
+/// test turns it, as often as not.
+fn boxes(part: &Text, turned: bool, out: &mut Vec<(String, bool)>) {
+    match part {
+        Text::Object(members) => {
+            if let Some(Text::String(name)) = members.get("box") {
+                out.push((name.clone(), turned));
+            }
+            let negated = members.get("negated") == Some(&Text::Bool(true));
+            for (key, one) in members {
+                boxes(one, turned ^ (key == "not") ^ negated, out);
+            }
+        }
+        Text::Array(all) => {
+            for one in all {
+                boxes(one, turned, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The documents that a module takes away, with each of these boxes answered so.
+fn taken(made: &Checked, events: &Trace, names: &[String], is: bool) -> BTreeSet<String> {
+    let environment = Environment {
+        references: Vec::new(),
+        boxes: names
+            .iter()
+            .map(|name| {
+                let answers = Answers {
+                    cases: Vec::new(),
+                    otherwise: Some(Value::Bool(is)),
+                };
+                (name.clone(), answers)
+            })
+            .collect(),
+        open: Vec::new(),
+        pick: Some(Picks::First),
+        exact: true,
+        budget: None,
+    };
+    let alerts = evaluate(made, events, &environment)
+        .unwrap_or_else(|_| panic!("the evaluator lacks something"));
+    let kept: BTreeSet<String> = alerts
+        .iter()
+        .flat_map(|alert| &alert.rows)
+        .flat_map(|row| row.behind.names())
+        .collect();
+    events
+        .events
+        .iter()
+        .map(|event| event.id.clone())
+        .filter(|id| !kept.contains(id))
+        .collect()
+}
+
 #[test]
 fn a_certain_answer_is_the_measured_one() {
     let measured: Measured =
         serde_json::from_str(include_str!("cases/elastic_exclusions.json")).unwrap();
-    let (mut certain, mut boxed, mut open) = (0, 0, 0);
+    // Clauses that are certain, certain of some documents, boxed and open, and the
+    // documents that were compared.
+    let (mut certain, mut partly, mut boxed, mut open, mut compared) = (0, 0, 0, 0, 0);
     let mut differ: BTreeMap<String, Differs> = BTreeMap::new();
     for index in &measured.indices {
         let events = trace(index);
@@ -223,35 +272,44 @@ fn a_certain_answer_is_the_measured_one() {
             let made = filtered(lowered, &[(entry, json)], &["logs-*"])
                 .unwrap_or_else(|why| panic!("{sent}: {why}"));
             let module: Text = serde_json::from_str(&made.module.write()).unwrap();
-            if has(&module, "box") {
-                boxed += 1;
-                continue;
-            }
             if has(&module, "open") {
                 open += 1;
                 continue;
             }
-            certain += 1;
-            let environment = Environment {
-                references: Vec::new(),
-                boxes: Vec::new(),
-                open: Vec::new(),
-                pick: Some(Picks::First),
-                exact: true,
-                budget: None,
-            };
-            let alerts = evaluate(&made.module, &events, &environment)
-                .unwrap_or_else(|_| panic!("{sent}: the evaluator lacks something"));
-            let kept: Vec<String> = alerts
+            let mut asked = Vec::new();
+            boxes(&module, false, &mut asked);
+            if asked.iter().any(|&(_, turned)| turned != asked[0].1) {
+                boxed += 1;
+                continue;
+            }
+            let names: Vec<String> = asked.iter().map(|(name, _)| name.clone()).collect();
+            let (yes, no) = (
+                taken(&made.module, &events, &names, true),
+                taken(&made.module, &events, &names, false),
+            );
+            // Only the documents whose answer no box changes are certain.
+            let sure: BTreeSet<&String> = index
+                .docs
                 .iter()
-                .flat_map(|alert| &alert.rows)
-                .flat_map(|row| row.behind.names())
+                .map(|(id, _)| id)
+                .filter(|&id| yes.contains(id) == no.contains(id))
                 .collect();
+            // A search that failed has no answer: a box may stand for the failure, and
+            // no certain answer is it.
+            if sure.is_empty() || found.is_none() && !asked.is_empty() {
+                boxed += 1;
+                continue;
+            } else if sure.len() == index.docs.len() {
+                certain += 1;
+            } else {
+                partly += 1;
+            }
+            compared += sure.len();
             let gives: Vec<&String> = index
                 .docs
                 .iter()
                 .map(|(id, _)| id)
-                .filter(|id| !kept.contains(id))
+                .filter(|&id| sure.contains(id) && yes.contains(id))
                 .collect();
             let measured: Option<Vec<&String>> = found.as_ref().map(|bits| {
                 let bits = u128::from_str_radix(bits, 16).unwrap();
@@ -259,7 +317,7 @@ fn a_certain_answer_is_the_measured_one() {
                     .docs
                     .iter()
                     .enumerate()
-                    .filter(|(n, _)| bits >> n & 1 == 1)
+                    .filter(|(n, (id, _))| bits >> n & 1 == 1 && sure.contains(id))
                     .map(|(_, (id, _))| id)
                     .collect()
             });
@@ -293,5 +351,8 @@ fn a_certain_answer_is_the_measured_one() {
         })
         .collect();
     assert_eq!(differ, known);
-    assert_eq!((certain, boxed, open), (2002, 893, 481));
+    assert_eq!(
+        (certain, partly, boxed, open, compared),
+        (1858, 144, 772, 602, 34925)
+    );
 }

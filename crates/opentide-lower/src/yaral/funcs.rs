@@ -185,10 +185,33 @@ impl Lowering<'_, '_> {
     // unproved(pending #5246)
     fn listed(&mut self, arg: &Part, ctx: Ctx, depth: u32) -> Term {
         if matches!(arg.is, Kind::Field(_)) {
+            if let Some(values) = self.values_below(arg, ctx) {
+                return values;
+            }
             self.field(arg, ctx, true)
         } else {
             self.value(arg, ctx, depth + 1)
         }
+    }
+
+    /// The whole list of a field below a repeated one, without unnesting.
+    // unproved(pending #5246)
+    fn values_below(&mut self, arg: &Part, ctx: Ctx) -> Option<Term> {
+        if ctx == Ctx::Grouped {
+            return None;
+        }
+        let (input, path) = self.locate(arg)?;
+        let place = self.session.place(arg.at);
+        let one = self.inputs.get_mut(input)?;
+        // A column of a stage or a table is no list of an event.
+        if matches!(one.source, Source::Stage(_) | Source::Table(_)) {
+            return None;
+        }
+        let column = one.values_below(self.profile, &path, place)?;
+        Some(
+            self.named(input, &column, ctx)
+                .at(place, self.session.via()),
+        )
     }
 
     // unproved(pending #5246)

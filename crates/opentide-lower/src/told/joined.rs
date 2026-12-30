@@ -15,7 +15,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Table, as_map, each, each_row, taken_if};
+use opentide_semantics::env::{Table, as_map, both, each, each_row, taken_if};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{apply_is, fill_is, giving, join_is, reading, side_of};
 #[cfg(verus_keep_ghost)]
@@ -250,6 +250,7 @@ proof fn lemma_no_names(row: Record)
         =~= none);
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_all and lemma_filter_none, PR 4, once it is in (the plan's statement, a copy here)
 /// A filter that every column passes leaves a record, and one that none does empties
 /// it.
 proof fn lemma_all_or_none(row: Record, passes: spec_fn((Text, Value)) -> bool, all: bool)
@@ -476,6 +477,7 @@ proof fn lemma_numbers(rows: Table, passes: spec_fn(int) -> bool, holds: spec_fn
     assert(all_rows(rows) =~= Seq::new(rows.len(), |i: int| i));
 }
 
+// algebra: replace with algebra::seqs::lemma_each_row_kept, PR 4, once it is in (the plan's statement, a copy here)
 /// Each number that passes, one after the other, is the numbers that pass.
 proof fn lemma_passed_numbers(
     n: nat,
@@ -519,6 +521,7 @@ proof fn lemma_passed_numbers(
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_filter_some, PR 4, once it is in (the plan's statement, a copy here)
 /// Some rows are kept exactly when one of them is so.
 proof fn lemma_some_kept(rows: Table, holds: spec_fn(Record) -> bool)
     ensures
@@ -917,10 +920,9 @@ proof fn lemma_join_tables(
             0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
     ensures
         p matches means::Plan::Join { kind, left, right, names, clash, .. } && table(w, p, at)
-            == match (table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(a), Ok(b)) => Ok::<Table, Stop>(
+            == match both(table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
+            Err(stop) => Err(stop),
+            Ok((a, b)) => Ok::<Table, Stop>(
                 match kind {
                     JoinKind::Inner => all_pairs(
                         missing,
@@ -1050,13 +1052,12 @@ pub proof fn lemma_join_exists(
         table(w, *p->Join_right, at.part(1)) matches Ok(rows) ==> forall|i: int|
             0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
     ensures
-        p matches means::Plan::Join { kind, left, right, .. } && table(w, p, at) == match (
+        p matches means::Plan::Join { kind, left, right, .. } && table(w, p, at) == match both(
             table(w, *left, at.part(0)),
             table(w, *right, at.part(1)),
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(a), Ok(b)) => Ok::<Table, Stop>(
+            Err(stop) => Err(stop),
+            Ok((a, b)) => Ok::<Table, Stop>(
                 if kind is Semi {
                     with_pair(missing, a, b, left_values, right_values)
                 } else {
@@ -1111,13 +1112,10 @@ pub proof fn lemma_join_pairs(
         table(w, *p->Join_right, at.part(1)) matches Ok(rows) ==> forall|i: int|
             0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
     ensures
-        p matches means::Plan::Join { kind, left, right, clash, .. } && table(w, p, at) == match (
-            table(w, *left, at.part(0)),
-            table(w, *right, at.part(1)),
-        ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(a), Ok(b)) => Ok::<Table, Stop>(
+        p matches means::Plan::Join { kind, left, right, clash, .. } && table(w, p, at)
+            == match both(table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
+            Err(stop) => Err(stop),
+            Ok((a, b)) => Ok::<Table, Stop>(
                 if kind is Inner {
                     pairs_of(missing, a, b, left_values, right_values, taken(w.env, clash))
                 } else {
@@ -1689,6 +1687,7 @@ proof fn lemma_no_keys(rows: Table, names: Seq<Text>, every: Seq<Seq<Value>>)
     }
 }
 
+// algebra: replace with algebra::seqs::lemma_each_row_kept with lemma_filter_map, PR 4, once it is in (the plan's statement, a copy here)
 /// The points that pass give their rows, in the order of the points.
 proof fn lemma_points_given(
     grid: Seq<Value>,
@@ -2015,6 +2014,19 @@ pub proof fn lemma_time_points(first: int, last: int, step: int)
                 0
             },
     ;
+    assert(one(Value::Time(first)) == Value::Time(first));
+    assert(one(Value::Time(last)) == Value::Time(last));
+    assert(one(Value::Duration(step)) == Value::Duration(step));
+    assert(opentide_semantics::keys::measures(Value::Duration(step), Value::Time(first)));
+    assert(opentide_semantics::keys::distance(Value::Time(first), Value::Time(last)) == Some(
+        (last - first, 1int),
+    ));
+    assert(opentide_semantics::number::fraction(Value::Duration(step)) == (step, 1int));
+    assert(opentide_semantics::keys::measured(
+        Value::Time(first),
+        Value::Time(last),
+        Value::Duration(step),
+    ) == Some((last - first, 1int)));
     assert(grid.len() == many);
     assert forall|k: int| 0 <= k implies (k < grid.len() <==> #[trigger] (first + k * step)
         < last) by {

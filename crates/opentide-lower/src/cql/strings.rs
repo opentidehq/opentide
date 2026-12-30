@@ -11,7 +11,7 @@ use crate::words::{Case, Dialect, Span, Truth};
 use super::filter::RAW;
 use super::filter::text_test;
 use super::names::Names;
-use super::{Columns, Flow, Lowerer, wide};
+use super::{Flow, Lowerer, wide};
 use opentide_cql::reading::Call;
 
 /// The most columns a `parseCsv()` names.
@@ -67,12 +67,9 @@ impl Pairs {
     }
 }
 
-/// The short English names of the months, as `MMM` writes them.
-const MONTHS: &str = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)";
-
 impl Lowerer<'_> {
     /// Whether a part of a text matches an expression.
-    fn found(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
+    pub(super) fn found(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
         let test = text_test(
             value,
             Op::Regex(Case::Exact.into(), Dialect::Java, "", Span::Part),
@@ -80,60 +77,6 @@ impl Lowerer<'_> {
             Truth::False,
         );
         self.at(test, at)
-    }
-
-    /// `shannonEntropy()`: the sum, over the different characters of a text,
-    /// of `p * log2(1 / p)`, where `p` is the share of the text that one is.
-    pub(super) fn shannon_entropy(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
-        if !call.only(&["field", "as"]) {
-            return None;
-        }
-        let at = call.at;
-        let field = call.literal("field")?;
-        let read = self.read(&field, cols, at).0;
-        let text = self.at(Term::call("cast", vec![read]).with("to", "string"), at);
-        let characters = Term::call("capture", vec![text.again()])
-            .with("pattern", "(?s).")
-            .with("dialect", "java")
-            .with("group", 0_u32)
-            .with("case", "exact")
-            .with("all", true);
-        let characters = self.at(characters, at);
-        let (one, other) = (self.name("character"), self.name("character"));
-        let element = |of: &Self, name: &str| of.at(Term::element(name), at);
-        let same = Predicate::test(
-            element(self, &other),
-            Op::Eq(Some(Case::Exact.into())),
-            vec![element(self, &one)],
-            Truth::False,
-        );
-        let same = self.at(same, at);
-        let these = Term::call("list_filter", vec![characters.again()])
-            .with("as", other.as_str())
-            .with("where", same);
-        let count = self.at(Term::call("size", vec![self.at(these, at)]), at);
-        let all = self.at(Term::call("size", vec![characters.again()]), at);
-        let share = Term::call("divide", vec![count.again(), all.again()]).with("result", "real");
-        let inverse = Term::call("divide", vec![all, count]).with("result", "real");
-        let bits = Term::call("log", vec![self.at(inverse, at)]).with("base", 2_u32);
-        let part = Term::call("multiply", vec![self.at(share, at), self.at(bits, at)]);
-        let distinct = self.at(Term::call("list_distinct", vec![characters]), at);
-        let parts = Term::call("list_map", vec![distinct])
-            .with("as", one.as_str())
-            .with("do", self.at(part, at));
-        let sum = self.at(Term::call("list_sum", vec![self.at(parts, at)]), at);
-        // What a character is beyond ASCII, and what an empty text gives, no
-        // page says.
-        let beyond = self.found(text.again(), r"[^\x00-\x7F]", at);
-        let empty = self.at(Term::text(""), at);
-        let none = Predicate::test(text, Op::Eq(None), vec![empty], Truth::False);
-        let none = self.at(none, at);
-        let bytes = self.at(Term::any(&self.profile.unknown("entropy_unit")), at);
-        let nothing = self.at(Term::any(&self.profile.unknown("entropy_empty")), at);
-        Some(Term::choose(
-            vec![(beyond, bytes), (none, nothing)],
-            Some(sum),
-        ))
     }
 
     /// `parseCsv()`: a column for each part of a line. Whether it is lowered.
@@ -412,32 +355,6 @@ impl Lowerer<'_> {
         let cases = vec![(plain, self.at(parsed, at)), (other, unsaid)];
         self.at(Term::choose(cases, None), at)
     }
-
-    /// `parseTimestamp()` with a pattern that has the name of a month, which
-    /// `strftime` reads more loosely than Java: the text is held to the
-    /// pattern first.
-    pub(super) fn month_time(
-        &mut self,
-        java: &str,
-        value: Term,
-        zone: &str,
-        at: ByteSpan,
-    ) -> Option<Term> {
-        let (shape, format, doubled) = month_pattern(java)?;
-        let text = self.at(Term::call("cast", vec![value]).with("to", "string"), at);
-        let fits = self.found(text.again(), &shape, at);
-        let mut read = text;
-        if doubled {
-            let two = self.at(Term::text("  "), at);
-            let one = self.at(Term::text(" "), at);
-            let single = Term::call("replace", vec![read, two, one]).with("case", "exact");
-            read = self.at(single, at);
-        }
-        let time = Term::call("parse_time", vec![read])
-            .with("format", format.as_str())
-            .with("zone", zone);
-        Some(Term::choose(vec![(fits, self.at(time, at))], None))
-    }
 }
 
 /// A text as an expression that matches it and nothing else, also in a class.
@@ -452,59 +369,4 @@ fn literal(of: &str) -> String {
         out.push(c);
     }
     out
-}
-
-/// A Java pattern with `MMM` as an expression its texts match, the same in the
-/// letters of `strftime`, and whether a text may have two spaces for one. `None`
-/// also without a year, which the vendor guesses.
-fn month_pattern(java: &str) -> Option<(String, String, bool)> {
-    let (mut shape, mut format) = ("^".to_owned(), String::new());
-    let (mut doubled, mut month, mut year) = (false, false, false);
-    let mut rest = java;
-    while let Some(c) = rest.chars().next() {
-        // An optional space after a space.
-        if let Some(after) = rest.strip_prefix("[ ]") {
-            if !shape.ends_with(' ') || doubled {
-                return None;
-            }
-            shape.push_str("{1,2}");
-            doubled = true;
-            rest = after;
-            continue;
-        }
-        let after = rest.trim_start_matches(c);
-        let run = rest.len() - after.len();
-        // Java gives a single `d` right before other digits as many of them as
-        // the rest leaves, so where it ends is not in the letters.
-        if (c, run) == ('d', 1) && after.starts_with(['y', 'H', 'm', 's']) {
-            return None;
-        }
-        let (piece, letter) = match (c, run) {
-            ('y', 4) => (r"\d{4}", "%Y"),
-            ('M', 3) => (MONTHS, "%b"),
-            ('d', 1) => (r"\d{1,2}", "%-d"),
-            ('d', 2) => (r"\d{2}", "%d"),
-            ('H', 2) => (r"\d{2}", "%H"),
-            ('m', 2) => (r"\d{2}", "%M"),
-            ('s', 2) => (r"\d{2}", "%S"),
-            (' ' | ':' | '-' | '/' | 'T', 1) => {
-                // A `T` is a letter of Java's, and has to be quoted.
-                if c == 'T' {
-                    return None;
-                }
-                shape.push(c);
-                format.push(c);
-                rest = rest.get(1..)?;
-                continue;
-            }
-            _ => return None,
-        };
-        month |= letter == "%b";
-        year |= letter == "%Y";
-        shape.push_str(piece);
-        format.push_str(letter);
-        rest = rest.get(run..)?;
-    }
-    shape.push('$');
-    (month && year).then_some((shape, format, doubled))
 }

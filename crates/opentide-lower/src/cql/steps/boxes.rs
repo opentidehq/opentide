@@ -212,7 +212,7 @@ impl<'q> Lowerer<'q> {
         let inputs = vec![input];
         proof! { assert(inputs@ =~= seq![under]); }
         let node = Plan::boxed(of, inputs, rows);
-        flow.plan = self.placed(node, at);
+        flow.plan = self.plan_placed(node, at);
         flow.cols.unknown();
         flow.cols.unsorted();
         flow.cols.changed = true;
@@ -240,6 +240,7 @@ impl<'q> Lowerer<'q> {
     /// the function, or anything where it would write a part of an array.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             old(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
         ensures
@@ -323,7 +324,7 @@ impl<'q> Lowerer<'q> {
         if let Some(columns) = sets_to {
             node = node.sets(columns);
         }
-        flow.plan = self.placed(node, at);
+        flow.plan = self.plan_placed(node, at);
         proof! {
             let (query, names) = (self.query@, self.plans());
             let (s, t) = (was.shape(query), flow.shape(query));
@@ -462,8 +463,11 @@ impl<'q> Lowerer<'q> {
 
     /// What is known of a call that is not lowered. Another proof is to say that
     /// none of its arguments stops.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,

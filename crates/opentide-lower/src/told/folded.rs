@@ -515,4 +515,79 @@ pub proof fn lemma_exact_of_all(
     }
 }
 
+/// The values that an aggregate reads of some rows, in an order of them.
+pub open spec fn read_in(rows: Table, value: spec_fn(Record) -> Value, order: Seq<int>) -> Seq<
+    Value,
+> {
+    order.map_values(|i: int| one(value(rows[i].row)))
+}
+
+/// An aggregate that reads a value of each row, with no condition and no order, says what
+/// the aggregate says of the values of the rows in some order of them: the one that the
+/// engine picks for it, which no one else knows.
+pub proof fn lemma_exact_of_values(
+    w: World,
+    a: means::Aggregate,
+    rows: Table,
+    at: Scope,
+    value: spec_fn(Record) -> Value,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        !a.each,
+        a.order is None,
+        a.condition is None,
+        a.of is Some,
+        !(a.agg is First) && !(a.agg is Last),
+        forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+        a.of matches Some(x) ==> forall|there: Scope|
+            #![trigger within(there, group_at(at))]
+            within(there, group_at(at)) && good(there.row) ==> gives(w, x, there, value(there.row)),
+    ensures
+        ({
+            opentide_semantics::aggregate::exact(
+                w.env,
+                opentide_semantics::meaning::agg(w, a),
+                rows,
+                every(rows.len()),
+                group_at(at).site,
+                own_scope(a, group_own(at)),
+            ) matches Ok((v, many)) && exists|order: Seq<int>|
+                #![trigger read_in(rows, value, order)]
+                is_order(order, rows.len()) && v == aggregated(
+                    w.env,
+                    a,
+                    read_in(rows, value, order),
+                    present(read_in(rows, value, order)),
+                )
+        }),
+{
+    reveal(opentide_semantics::meaning::agg);
+    reveal(opentide_semantics::meaning::says);
+    let made = opentide_semantics::meaning::agg(w, a);
+    let here = group_at(at);
+    let own = own_scope(a, group_own(at));
+    let all = every(rows.len());
+    assert(made.agg == a && made.order is None && made.condition is None);
+    assert(made.of is None <==> a.of is None);
+    let x = a.of->Some_0;
+    assert forall|there: Scope|
+        #![trigger within(there, own)]
+        within(there, own) && good(there.row) implies gives(w, x, there, value(there.row)) by {
+        assert(within(there, here));
+    }
+    lemma_items(w, a, rows, all, own, value, good);
+    let base = Seq::new(rows.len(), |i: int| one(value(rows[i].row)));
+    let items = items_of(made, rows, all, own)->Ok_0;
+    assert(items.map_values(|i: opentide_semantics::aggregate::Item| i.value) =~= base);
+    let order = picked(w.env, own.site, rows.len());
+    assert(is_order(order, rows.len())) by {
+        assert(is_order(Seq::new(rows.len(), |i: int| i), rows.len()));
+    }
+    assert(shuffled(w.env, own.site, items).map_values(
+        |i: opentide_semantics::aggregate::Item| i.value,
+    ) =~= order.map_values(|i: int| base[i]));
+    assert(order.map_values(|i: int| base[i]) =~= read_in(rows, value, order));
+}
+
 } // verus!

@@ -482,6 +482,7 @@ impl Lowerer<'_> {
     /// `default()`. `false` where the call is not lowered, and the flow is as it was.
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
         ensures
             final(self).query == old(self).query,
@@ -565,6 +566,7 @@ impl Lowerer<'_> {
         let mut next = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                crate::cql::steps::pending_holds(),
                 next <= names@.len(),
                 all == texts_of(names@),
                 writes_value(*arg),

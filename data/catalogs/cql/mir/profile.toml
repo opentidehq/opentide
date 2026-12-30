@@ -75,7 +75,7 @@ reason = "Values are strings, and the documentation does not say whether `==` be
 
 [[open]]
 name = "unicode_case"
-reason = "No page says which Unicode case mapping lower() and upper() use."
+reason = "No page says which Unicode case mapping lower() and upper() use. The candidates, in order: `simple`, Unicode's simple mapping of each character, then `ascii`, A to Z alone. A text that Java, on which LogScale runs, cases otherwise than the simple mapping (`ß`, `İ`, `Σ`, a character given a case after Unicode 13.0) is the vendor's."
 
 [[open]]
 name = "ignore_case"

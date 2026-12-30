@@ -282,6 +282,7 @@ impl Lowerer<'_> {
     /// One stage: what it may make of the events is what its kind means.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -296,6 +297,7 @@ impl Lowerer<'_> {
             },
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn step(&mut self, step: &Step, flow: &mut Flow) {
         proof_decl! {
@@ -413,6 +415,7 @@ impl Lowerer<'_> {
     /// behind each in turn.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -426,6 +429,7 @@ impl Lowerer<'_> {
                 &&& final(flow).may() == one_after_another(old(flow).may(), said)
             },
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
         proof_decl! {
             let ghost query = self.query@;
@@ -441,6 +445,7 @@ impl Lowerer<'_> {
         proof! { assert(steps@.take(0) =~= Seq::empty()); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                crate::cql::steps::pending_holds(),
                 i <= steps@.len(),
                 self.query@ == query,
                 self.query == old(self).query,
@@ -512,6 +517,7 @@ impl Lowerer<'_> {
     /// The stages of a pipeline that is read by itself.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

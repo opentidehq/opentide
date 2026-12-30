@@ -21,7 +21,7 @@ use super::super::super::flow::{Says, Stage, all_alike, assigns, each_by};
 use super::super::super::meaning::values::call_value;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    self, Asked, Layout, args_of, argument, column_of, last_open, unticked,
+    self, Asked, Layout, args_of, argument, column_of, last_open, room, unticked,
 };
 #[cfg(verus_keep_ghost)]
 pub use super::super::arrays::array_means;
@@ -38,6 +38,14 @@ use super::columns::{
 };
 #[cfg(verus_keep_ghost)]
 use super::filters::{Captures, Test, passing, takes};
+// `sort()`, `table()`, `head()` and `tail()`: their reading is in `orders`.
+#[cfg(verus_keep_ghost)]
+pub use super::orders::sort_means;
+// The aggregate functions and `[f(), g()]` (`aggregates`), named here as every family is.
+#[cfg(verus_keep_ghost)]
+pub use super::aggregates::{aggregate_means, stats_means};
+#[cfg(verus_keep_ghost)]
+pub use super::joins::{correlate_means, join_means, join_not_means, sequence_means};
 
 verus! {
 
@@ -85,80 +93,6 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
         then(stage, each_by(takes(query, cols, of)))
     }
 }
-
-// ---- The families without a reading of their own yet
-/// `count()`, `sum()` and the other aggregate functions, `stats()`, `groupBy()`,
-/// `top()`, `sankey()`, `bucket()`, `timeChart()`, `array:intersection()` and
-/// `appendAggregation()`.
-pub uninterp spec fn aggregate_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `sort()`, `table()`, `head()` and `tail()`.
-pub uninterp spec fn sort_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `accumulate()`, `neighbor()`, `partition()`, `session()` and the sliding windows.
-pub uninterp spec fn sequence_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `correlate()`.
-pub uninterp spec fn correlate_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `join()`, `selfJoin()`, `selfJoinFilter()`, `match()`, `matchAsArray()`,
-/// `defineTable()` and `readFile()`.
-pub uninterp spec fn join_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `!join()`, `!selfJoinFilter()`, `!match()` and `!matchAsArray()`.
-pub uninterp spec fn join_not_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `[f(), g()]` as a stage.
-pub uninterp spec fn stats_means(
-    query: Text,
-    before: Layout,
-    functions: Seq<Arg>,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
 
 /// What the named groups of a filter function add.
 pub uninterp spec fn call_captures(query: Text, call: Call, depth: nat) -> Captures;
@@ -416,7 +350,7 @@ pub open spec fn run_says(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases fuel, 3nat,
+    decreases room(depth), 4nat, fuel, 3nat,
 {
     ||| is_box(stage)
     ||| match family(call.name@, argument(args_of(call), "index"@) is Some) {
@@ -458,7 +392,7 @@ pub open spec fn evaluated(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases fuel, 2nat,
+    decreases room(depth), 4nat, fuel, 2nat,
 {
     match arg.is {
         Given::Assign(a) => assign_says(fuel, query, before, a, depth, stage, after),
@@ -486,7 +420,7 @@ pub open spec fn argument_says(
     k: int,
     stage: Stage,
 ) -> bool
-    decreases fuel, 1nat,
+    decreases room(depth), 4nat, fuel, 1nat,
 {
     exists|less: nat, between: Layout, next: Layout| #[trigger]
         chained(less, between, next) && less < fuel && evaluated(
@@ -511,7 +445,7 @@ pub open spec fn eval_says(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases fuel, 2nat,
+    decreases room(depth), 4nat, fuel, 2nat,
 {
     exists|said: Seq<Stage>|
         {
@@ -540,7 +474,7 @@ pub open spec fn assign_says(
     stage: Stage,
     after: Layout,
 ) -> bool
-    decreases fuel, 1nat,
+    decreases room(depth), 4nat, fuel, 1nat,
 {
     ||| assign_stage(a, depth) == Some(stage)
     ||| a.value.is matches Kind::Call(c) && fuel > 0 && exists|bound: Call| #[trigger]
@@ -556,6 +490,14 @@ pub open spec fn assign_says(
     ||| is_box(stage)
 }
 
+/// A fuel that is tried for a call or an assignment. It is true: it is the trigger of
+/// the two `exists` below, a function that is not in the decreasing group, so that a
+/// proof can pick the fuel it knows (Verus triggers a quantifier on a call of the group
+/// only at the group's own fuel, which no proof can name).
+pub open spec fn fuel_tried(fuel: nat, query: Text, depth: nat) -> bool {
+    true
+}
+
 /// A call as a stage.
 pub open spec fn run_means(
     query: Text,
@@ -564,8 +506,11 @@ pub open spec fn run_means(
     depth: nat,
     stage: Stage,
     after: Layout,
-) -> bool {
-    exists|fuel: nat| #[trigger] run_says(fuel, query, before, call, depth, stage, after)
+) -> bool
+    decreases room(depth), 5nat, 0nat, 0nat,
+{
+    exists|fuel: nat| #[trigger]
+        fuel_tried(fuel, query, depth) && run_says(fuel, query, before, call, depth, stage, after)
 }
 
 /// `field := value` as a stage.
@@ -576,8 +521,11 @@ pub open spec fn assign_means(
     depth: nat,
     stage: Stage,
     after: Layout,
-) -> bool {
-    exists|fuel: nat| #[trigger] assign_says(fuel, query, before, a, depth, stage, after)
+) -> bool
+    decreases room(depth), 5nat, 0nat, 0nat,
+{
+    exists|fuel: nat| #[trigger]
+        fuel_tried(fuel, query, depth) && assign_says(fuel, query, before, a, depth, stage, after)
 }
 
 /// `f()`, or `field =~ f()`, as a stage.
@@ -589,7 +537,9 @@ pub open spec fn call_means(
     depth: nat,
     stage: Stage,
     after: Layout,
-) -> bool {
+) -> bool
+    decreases room(depth), 6nat, 0nat, 0nat,
+{
     exists|bound: Call| #[trigger]
         bound_as(query, call, field, bound) && run_means(query, before, bound, depth, stage, after)
 }
@@ -608,7 +558,9 @@ pub open spec fn negated_means(
     depth: nat,
     stage: Stage,
     after: Layout,
-) -> bool {
+) -> bool
+    decreases room(depth), 6nat, 0nat, 0nat,
+{
     exists|bound: Call| #[trigger]
         bound_as(query, call, field, bound) && {
             ||| negates_join(bound.name@) && join_not_means(
@@ -633,7 +585,9 @@ pub open spec fn shorthand_means(
     depth: nat,
     stage: Stage,
     after: Layout,
-) -> bool {
+) -> bool
+    decreases room(depth), 7nat, 0nat, 0nat,
+{
     match called {
         Called::Plain(call) => call_means(query, before, call, Some(field), depth, stage, after),
         Called::Not(_, call) => negated_means(

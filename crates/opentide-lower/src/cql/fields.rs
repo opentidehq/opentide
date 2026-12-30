@@ -218,6 +218,7 @@ impl Lowerer<'_> {
     /// where it is not lowered, and the flow is as it was.
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -295,6 +296,7 @@ impl Lowerer<'_> {
         let mut next = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                crate::cql::steps::pending_holds(),
                 next <= flags@.len(),
                 *flow == *old(flow),
                 self.query == old(self).query,
@@ -455,6 +457,7 @@ impl Lowerer<'_> {
     /// the flow is as it was.
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -522,6 +525,7 @@ impl Lowerer<'_> {
         let mut next = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
+                crate::cql::steps::pending_holds(),
                 next <= names@.len(),
                 *flow == *old(flow),
                 self.query == old(self).query,
@@ -621,6 +625,7 @@ impl Lowerer<'_> {
     /// not lowered as written is its box.
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -722,12 +727,12 @@ impl Lowerer<'_> {
     }
 
     /// `bitfield:extractFlagsAsArray()`: the names of the set flags as an
-    /// array, and nothing where the field is missing.
-    ///
-    /// TEMPORARY contract: proved with S-C's arrays.
+    /// array, and nothing where the field is missing. Stated and not proved yet.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

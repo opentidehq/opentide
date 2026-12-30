@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, assigns, each_by};
+use super::super::given::is_ticked;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Asked, column_of};
 use super::super::names::bare;
@@ -26,6 +27,7 @@ impl Lowerer<'_> {
     /// and the flow is as it was.
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
         ensures
             final(self).query == old(self).query,
@@ -49,6 +51,10 @@ impl Lowerer<'_> {
         let Some(written) = text_written(&assignment.field) else {
             return false;
         };
+        // No page says what a name in backticks inside a text is.
+        if is_ticked(written.as_str()) {
+            return false;
+        }
         let name = bare(written.as_str());
         proof! { lemma_columns_of_list(flow.cols, name@); }
         if name.is_empty() || flow.cols.lists.contains(&name) || flow.cols.within(&name) {

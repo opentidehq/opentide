@@ -61,7 +61,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost was = *flow; }
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
         let node = input.filter(test);
-        flow.plan = self.placed(node, at);
+        flow.plan = self.plan_placed(node, at);
         proof! {
             lemma_by_keys(was.cols.kept().1, false);
             let (query, cols) = (self.query@, was.cols.layout());
@@ -83,8 +83,11 @@ pub uninterp spec fn named_groups(filter: reading::Filter, depth: nat) -> Captur
 #[verus_verify]
 impl Lowerer<'_> {
     /// A condition with what its named groups add.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
@@ -101,6 +104,7 @@ impl Lowerer<'_> {
     /// any events at all may be behind it.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             old(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
         ensures
