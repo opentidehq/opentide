@@ -1433,7 +1433,7 @@ fn a_list_of_an_event_is_a_box_above_the_groups() {
         ("condition:\n namespace = \"1\"", "yaral"),
         (
             "condition:\n group(principal.ip, target.ip) = \"1\"",
-            "group",
+            "yaral",
         ),
         (
             "outcome:\n $n = arrays.length(principal.ip)",
