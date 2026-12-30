@@ -2,26 +2,87 @@
 //!
 //! Verus: pending #5246
 
-#[cfg(verus_keep_ghost)]
-use super::expr::gives_truth;
-#[cfg(verus_keep_ghost)]
-use super::spelled::{all_said, written_as};
 use std::slice;
+
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope, Stop, each as each_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, pred};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::{lemma_pred, nth_term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::any;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{
+    Key, Text, Value, key, keys, lemma_one_is_settled, one, rank, texts, turned,
+};
+use opentide_yaral::reading::{Call, Kind, Part, Sign};
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
-use opentide_yaral::reading::{Call, Kind, Part, Sign};
-
+#[cfg(verus_keep_ghost)]
+use super::NEST;
+#[cfg(verus_keep_ghost)]
+use super::boxes::{
+    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, readable, readable_one, simple,
+};
+#[cfg(verus_keep_ghost)]
+use super::exists::counts_rows;
+#[cfg(verus_keep_ghost)]
+use super::expr::{covered_plain, gives_truth, lemma_same_ready, ready};
 use super::expr::{is_literal, regex_literal};
 use super::fields;
+#[cfg(verus_keep_ghost)]
+use super::fields::{Raw, keyed};
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    comes_from, fits, grows, input_grows, input_of, lemma_fits_fewer, lemma_input_named,
+    lemma_same_input, lemma_same_located, located, read_typing, unstripped,
+};
 use super::funcs::string_of;
 use super::kinds::Typed;
+#[cfg(verus_keep_ghost)]
+use super::kinds::{holds_enum, of_stage, typed_as};
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::fields::{grouped_names, path_type, rootless, seen, step_of, steps_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{
+    atom, boxed_as, depth_limit, eaches, eaches_of, equal, holds, leaf, ordered, same, tested,
+    told, typing, value_in as meant,
+};
+#[cfg(verus_keep_ghost)]
+use super::parts::{children, lemma_child_below, preorder};
+#[cfg(verus_keep_ghost)]
+use super::spelled::{all_said, below_root, written_as};
 pub(super) use super::words::grouped_fields;
 use super::{Ctx, Lowering};
-use crate::form::{Op, Predicate};
-use crate::words::{As, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Choice, Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    Reads as _, case_says, compares, each, lemma_plain_options, lemma_test, op_says, says,
+    says_term,
+};
+#[cfg(verus_keep_ghost)]
+use crate::tested::{adds, lemma_yes};
+#[cfg(verus_keep_ghost)]
+use crate::told::{alike, gives, lemma_each, tells, true_when, worth};
+use crate::words::{As, Case, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::words::{Elements, Quantor};
 
 /// What a comparison's operator is, with its sense.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Compare {
     Eq,
@@ -32,8 +93,12 @@ pub(super) enum Compare {
     Ge,
 }
 
+#[verus_verify]
 impl Compare {
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            sign_of(r) == sign,
+    )]
     pub(super) const fn read(sign: Sign) -> Self {
         match sign {
             Sign::Eq => Self::Eq,
@@ -46,21 +111,28 @@ impl Compare {
     }
 
     /// The same comparison with its sides the other way round.
+    #[verus_spec(r =>
+        ensures
+            sign_of(r) == swapped(sign_of(self)),
+    )]
     pub(super) const fn swapped(self) -> Self {
         match self {
             Self::Lt => Self::Gt,
             Self::Le => Self::Ge,
             Self::Gt => Self::Lt,
             Self::Ge => Self::Le,
-            other => other,
+            Self::Eq => Self::Eq,
+            Self::Ne => Self::Ne,
         }
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    /// A comparison as a test. Proved where [`covered`] holds.
     #[verus_spec(r =>
+        requires
+            depth < NEST,
         ensures
             covered(*expr, depth as nat) ==> gives_truth(
                 *old(self),
@@ -70,6 +142,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
+        decreases *expr, 7nat,
     )]
     pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
@@ -104,72 +177,246 @@ impl Lowering<'_, '_> {
         self.call_truth_of(expr, of, ctx, depth)
     }
 
+    /// A comparison with a regular expression on one side.
     // unproved(pending #5246)
-    pub(super) fn comparison_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
-        let at = expr.at;
+    #[verus_verify(external_body)]
+    fn compared_to_pattern(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let Kind::Compare(left, sign, right, nocase) = &expr.is else {
             return self.boxed_truth(expr, ctx);
         };
-        let (mut left, mut right): (&Part, &Part) = (left, right);
-        let mut op = Compare::read(*sign);
-        let nocase = *nocase;
-        if let Some(pattern) = regex_literal(right).or_else(|| regex_literal(left)) {
-            let other = if regex_literal(right).is_some() {
-                left
-            } else {
-                right
-            };
-            if !matches!(op, Compare::Eq | Compare::Ne) {
-                return self.boxed_truth(expr, ctx);
-            }
-            let other = self.value(other, ctx, depth + 1);
-            // `!=` is `not =`: it holds where the value is missing.
-            return if op == Compare::Ne {
-                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::True)
-                    .negated()
-            } else {
-                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::False)
-            };
-        }
-        if let Some(found) = self.grouped(left, right, op, nocase, ctx, at) {
-            return found;
-        }
-        if is_literal(left) && !is_literal(right) {
-            std::mem::swap(&mut left, &mut right);
-            op = op.swapped();
-        }
-        let textual = string_of(right).is_some();
-        let bounds_a_window = matches!(left.is, Kind::Bound(_));
-        let enums = [left, right].map(|side| matches!(self.typed(side), Typed::Enum(_)));
-        if enums.contains(&true) && !matches!(op, Compare::Eq | Compare::Ne) {
-            // They compare by the numbers of the values, which the catalogue
-            // does not have.
-            return self.boxed_as(expr, "yaral.enum_order", ctx);
-        }
-        let case = self.case_between(nocase, left, right);
-        let left = self.value(left, ctx, depth + 1);
-        let right = self.value(right, ctx, depth + 1);
-        let negated = op == Compare::Ne;
-        let test = match op {
-            Compare::Eq | Compare::Ne => Op::Eq(case),
-            Compare::Lt => Op::Lt,
-            Compare::Le => Op::Le,
-            Compare::Gt => Op::Gt,
-            Compare::Ge => Op::Ge,
+        let (pattern, other) = match (regex_literal(right), regex_literal(left)) {
+            (Some(pattern), _) => (pattern, left),
+            (None, Some(pattern)) => (pattern, right),
+            (None, None) => return self.boxed_truth(expr, ctx),
         };
-        // What is still missing here is a zero value without a name, which is
-        // no other value.
-        let missing = if negated { Truth::True } else { Truth::False };
-        let mut made = Predicate::test(left, test, vec![right], missing);
-        if enums == [true, true] {
-            made = made.both_missing(if negated { Truth::False } else { Truth::True });
+        let (op, nocase, at) = (Compare::read(*sign), *nocase, expr.at);
+        if !matches!(op, Compare::Eq | Compare::Ne) {
+            return self.boxed_truth(expr, ctx);
+        }
+        let other = self.value(other, ctx, depth + 1);
+        // `!=` is `not =`: it holds where the value is missing.
+        if op == Compare::Ne {
+            self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::True)
+                .negated()
+        } else {
+            self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::False)
+        }
+    }
+
+    /// A comparison that has no `any` or `all`, or whose element stands.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            covered(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 6nat,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+    )]
+    pub(super) fn comparison_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        let Kind::Compare(first, sign, second, nocase) = &expr.is else {
+            return self.boxed_truth(expr, ctx);
+        };
+        let (first, second): (&Part, &Part) = (first, second);
+        let nocase = *nocase;
+        let op = Compare::read(*sign);
+        if matches!(first.is, Kind::Regex(_)) || matches!(second.is, Kind::Regex(_)) {
+            return self.compared_to_pattern(expr, ctx, depth);
+        }
+        // Only a search has grouped fields, each a word.
+        if self.search && matches!(first.is, Kind::Word(_)) {
+            if let Some(found) = self.grouped(first, second, op, nocase, ctx, expr.at) {
+                return found;
+            }
+        }
+        // The literal goes on the right.
+        let turned = is_literal(first) && !is_literal(second);
+        let (left, right, op) = if turned {
+            (second, first, op.swapped())
+        } else {
+            (first, second, op)
+        };
+        let left_enum = matches!(self.typed(left), Typed::Enum(_));
+        let right_enum = matches!(self.typed(right), Typed::Enum(_));
+        let equality = matches!(op, Compare::Eq | Compare::Ne);
+        if (left_enum || right_enum) && !equality {
+            let r = self.enum_order(expr, ctx, depth);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                    covered(*expr, depth as nat) && old(self).quantified is None && fits(*self, ctx, q, w, s)
+                        && ready(*old(self), ctx, q, *expr, depth as nat) implies true_when(
+                    w,
+                    r,
+                    s,
+                    holds(q, *expr, depth as nat),
+                ) by {
+                    lemma_fits_fewer(*old(self), *self, ctx, q, w, s);
+                    lemma_same_enum(*old(self), ctx, q, w, s, *first);
+                    lemma_same_enum(*old(self), ctx, q, w, s, *second);
+                    assert(orders_enums(q, *expr));
+                }
+            }
+            return r;
         }
         // The page compares the bounds of a window with a timestamp's text.
-        if bounds_a_window && textual {
-            made = made.converted(As::Time);
+        let timed = matches!(left.is, Kind::Bound(_)) && string_of(right).is_some();
+        let case = self.case_between(nocase, left, right);
+        proof! {
+            lemma_child_below(*expr, 0);
+            lemma_child_below(*expr, 1);
+            assert(children(*expr)[0] == *first && children(*expr)[1] == *second);
         }
-        if negated { made.negated() } else { made }
+        let left_value = self.value(left, ctx, depth + 1);
+        proof_decl! { let ghost between = *self; }
+        let right_value = self.value(right, ctx, depth + 1);
+        let r = test_of(
+            left_value,
+            op,
+            right_value,
+            case,
+            left_enum && right_enum,
+            timed,
+        );
+        proof! {
+            if covered(*expr, depth as nat) && old(self).quantified is None {
+                let below = depth as nat + 1;
+                lemma_grows_on(*old(self), between, *self);
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                    fits(*self, ctx, q, w, s) && ready(*old(self), ctx, q, *expr, depth as nat)
+                        implies true_when(w, r, s, holds(q, *expr, depth as nat)) by {
+                    lemma_fits_fewer(between, *self, ctx, q, w, s);
+                    lemma_fits_fewer(*old(self), *self, ctx, q, w, s);
+                    assert(ready(*old(self), ctx, q, *left, below));
+                    assert(ready(*old(self), ctx, q, *right, below));
+                    lemma_same_ready(*old(self), between, ctx, q, *right, below);
+                    assert(worth(w, left_value, s, meant(q, *left, below, None)));
+                    assert(worth(w, right_value, s, meant(q, *right, below, None)));
+                    lemma_comparison_holds(
+                        *old(self),
+                        ctx,
+                        q,
+                        w,
+                        s,
+                        *expr,
+                        depth as nat,
+                        turned,
+                        (left_value, right_value),
+                        (left_enum, right_enum),
+                        r,
+                    );
+                }
+            }
+        }
+        r
     }
+
+    /// An order of enums: they compare by the numbers of the values, which the
+    /// catalogue does not have, so it is a box.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+        ensures
+            covered(*expr, depth as nat) && old(self).quantified is None ==> {
+                &&& grows(*old(self), *final(self))
+                &&& forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*final(self), ctx, q, w, s), holds(q, *expr, depth as nat)]
+                    fits(*final(self), ctx, q, w, s) && orders_enums(q, *expr) && ready(
+                        *old(self),
+                        ctx,
+                        q,
+                        *expr,
+                        depth as nat,
+                    ) ==> true_when(w, r, s, holds(q, *expr, depth as nat))
+            },
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the proof names the depth")
+    )]
+    fn enum_order(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        let r = self.boxed_as(expr, "yaral.enum_order", ctx);
+        proof! {
+            if covered(*expr, depth as nat) && old(self).quantified is None {
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                    fits(*self, ctx, q, w, s) && orders_enums(q, *expr) && ready(
+                        *old(self),
+                        ctx,
+                        q,
+                        *expr,
+                        depth as nat,
+                    ) implies true_when(w, r, s, holds(q, *expr, depth as nat)) by {
+                    lemma_holds_compared(q, *expr, depth as nat);
+                    lemma_box_value(q, "yaral.enum_order"@, *expr, false);
+                    let v = box_value(q, "yaral.enum_order"@, *expr, false);
+                    assert(true_when(w, r, s, one(v) == Value::Bool(true)));
+                }
+            }
+        }
+        r
+    }
+}
+
+/// The test of two sides under an operator. `both` where both are enums, and
+/// `timed` where they are compared as times.
+#[verus_spec(r =>
+    ensures
+        case is None && !timed ==> tests_sides(r.formal(), left, right, sign_of(op), both),
+)]
+fn test_of(
+    left: Term,
+    op: Compare,
+    right: Term,
+    case: Option<Choice<Case>>,
+    both: bool,
+    timed: bool,
+) -> Predicate {
+    let negated = matches!(op, Compare::Ne);
+    let test = match op {
+        Compare::Eq | Compare::Ne => Op::Eq(case),
+        Compare::Lt => Op::Lt,
+        Compare::Le => Op::Le,
+        Compare::Gt => Op::Gt,
+        Compare::Ge => Op::Ge,
+    };
+    // What is still missing here is a zero value without a name, which is no
+    // other value, but for another of one enum: both are the number 0. One with
+    // a name (`X_UNSPECIFIED`) is no longer missing, and differs from it.
+    let missing = if negated { Truth::True } else { Truth::False };
+    let values = vec![right];
+    proof! { assert(values@ =~= seq![right]); }
+    let made = Predicate::test(left, test, values, missing);
+    proof_decl! { let ghost first = made.formal(); }
+    let made = if both {
+        made.both_missing(if negated { Truth::False } else { Truth::True })
+    } else {
+        made
+    };
+    proof_decl! { let ghost second = made.formal(); }
+    let made = if timed {
+        made.converted(As::Time)
+    } else {
+        made
+    };
+    let r = if negated { made.negated() } else { made };
+    proof! {
+        if case is None && !timed {
+            let made = seq![first, second, r.formal()];
+            assert(made_as(made, left, right, sign_of(op), both));
+        }
+    }
+    r
 }
 
 /// The column of a reference a path reads.
@@ -204,9 +451,599 @@ pub(super) fn one_of_reference(path: &fields::Path) -> String {
 
 verus! {
 
-/// Whether [`Lowering::comparison`] is proved of a part. It is not yet: no part is covered.
+/// The sign that an operator is.
+pub(super) open spec fn sign_of(op: Compare) -> Sign {
+    match op {
+        Compare::Eq => Sign::Eq,
+        Compare::Ne => Sign::Ne,
+        Compare::Lt => Sign::Lt,
+        Compare::Le => Sign::Le,
+        Compare::Gt => Sign::Gt,
+        Compare::Ge => Sign::Ge,
+    }
+}
+
+/// The sign of the same comparison with its sides the other way round.
+pub(super) open spec fn swapped(sign: Sign) -> Sign {
+    match sign {
+        Sign::Lt => Sign::Gt,
+        Sign::Le => Sign::Ge,
+        Sign::Gt => Sign::Lt,
+        Sign::Ge => Sign::Le,
+        other => other,
+    }
+}
+
+/// Whether a part is one that a proved comparison has on a side: a field, a
+/// column of a data table, a variable, a count, a literal that is no regular
+/// expression, a list or a part the reader does not know.
+pub(super) open spec fn sided(part: Part) -> bool {
+    match part.is {
+        Kind::Field(_)
+        | Kind::Column(_, _)
+        | Kind::Variable(_)
+        | Kind::Count(_)
+        | Kind::Text(_)
+        | Kind::Int(_)
+        | Kind::Real(_)
+        | Kind::Duration(_)
+        | Kind::Bool(_)
+        | Kind::List(_)
+        | Kind::Broken(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether [`Lowering::comparison`] is proved of a part: a comparison without
+/// `nocase`, of two sides that [`sided`] has and whose values are proved. One
+/// with a regular expression, a word, a call, arithmetic, `if`, a bound of a window, a
+/// test or `any` on a side is not yet.
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
-    false
+    part.is matches Kind::Compare(left, _, right, nocase) && {
+        &&& !nocase
+        &&& simple(part)
+        &&& sided(*left) && covered_plain(*left, depth + 1)
+        &&& sided(*right) && covered_plain(*right, depth + 1)
+    }
+}
+
+/// Whether a value is one that a comparison compares as it stands: no list, of
+/// which a test takes each element, and no whole message.
+pub(super) open spec fn single(value: Value) -> bool {
+    !(one(value) is List) && !(one(value) is Map)
+}
+
+/// Whether the lowering knows a side as an enum exactly where the meaning
+/// does: no column of a stage, no path with a key that the schema makes an
+/// enum, and a variable of whose type both say the same.
+pub(super) open spec fn known_alike(l: Lowering, q: Asked, part: Part) -> bool {
+    match part.is {
+        Kind::Field(path) => located(l, path) is Some && !of_stage(l, path) && unstripped(l, path)
+            && (keyed(path.steps@) ==> !(typing(q, part) is Enum)),
+        Kind::Column(table, _) => !(input_of(l, "%"@ + table@) matches Some(i)
+            && l.inputs@[i].source is Stage),
+        Kind::Variable(name) => holds_enum(l, name@) == (typing(q, part) is Enum),
+        _ => true,
+    }
+}
+
+/// What a comparison needs beside what its sides need ([`ready`]): it is not in
+/// a search, whose setting may ignore case; each side has one value, and a type
+/// that both know; above the joins no side counts rows that have no id; and an
+/// order of enums is a box that is asked of what the meaning tells it.
+pub(super) open spec fn sides_ready(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    depth: nat,
+) -> bool {
+    part.is matches Kind::Compare(left, _, right, _) ==> {
+        &&& !l.search
+        &&& single(meant(q, *left, depth + 1, None)) && single(meant(q, *right, depth + 1, None))
+        &&& known_alike(l, q, *left) && known_alike(l, q, *right)
+        &&& ctx is Below || ctx is Where || !counts_rows(l, *left) && !counts_rows(l, *right)
+        &&& orders_enums(q, part) ==> readable(l, ctx, q, part, false)
+    }
+}
+
+/// What a lowering that has grown knows of the sides is what it knew.
+pub(super) proof fn lemma_same_sides(
+    was: Lowering,
+    is: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    depth: nat,
+)
+    requires
+        grows(was, is),
+    ensures
+        sides_ready(is, ctx, q, part, depth) == sides_ready(was, ctx, q, part, depth),
+{
+    if let Kind::Compare(left, _, right, _) = part.is {
+        lemma_same_known(was, is, q, *left);
+        lemma_same_known(was, is, q, *right);
+        assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
+            is,
+            ctx,
+            q,
+            #[trigger] preorder(part)[k],
+        ) == readable_one(was, ctx, q, preorder(part)[k]) by {
+            lemma_same_readable(was, is, ctx, q, preorder(part)[k]);
+        }
+    }
+}
+
+/// The same of one side.
+proof fn lemma_same_known(was: Lowering, is: Lowering, q: Asked, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        known_alike(is, q, part) == known_alike(was, q, part),
+        counts_rows(is, part) == counts_rows(was, part),
+{
+    assert forall|i: int| 0 <= i < was.inputs@.len() implies (#[trigger] is.inputs@[i]).var
+        == was.inputs@[i].var && is.inputs@[i].source == was.inputs@[i].source by {
+        assert(input_grows(was.inputs@[i], is.inputs@[i]));
+    }
+    match part.is {
+        Kind::Field(path) => {
+            lemma_same_located(was, is, path);
+            lemma_same_input(was.inputs@, is.inputs@, path.of@, 0);
+        },
+        Kind::Column(table, _) => {
+            lemma_same_input(was.inputs@, is.inputs@, "%"@ + table@, 0);
+        },
+        Kind::Variable(name) | Kind::Count(name) => {
+            lemma_same_input(was.inputs@, is.inputs@, name@, 0);
+            lemma_same_input(was.inputs@, is.inputs@, "%"@ + name@, 0);
+        },
+        _ => {},
+    }
+}
+
+/// The lowering says of a side that it is an enum exactly where the meaning
+/// does.
+proof fn lemma_same_enum(l: Lowering, ctx: Ctx, q: Asked, w: World, s: Scope, part: Part)
+    requires
+        fits(l, ctx, q, w, s),
+        sided(part),
+        known_alike(l, q, part),
+    ensures
+        forall|found: bool| #[trigger]
+            typed_as(l, part, found) ==> found == (typing(q, part) is Enum),
+{
+    if let Kind::Field(path) = part.is {
+        lemma_same_input(l.inputs@, l.inputs@, path.of@, 0);
+        let i = input_of(l, path.of@)->0;
+        let source = l.inputs@[i].source;
+        assert(comes_from(source, seen(q, l.inputs@[i].var@).from));
+        lemma_input_named(l, path.of@);
+        let to = |step: Raw| step_of(step);
+        assert(path.steps@.map_values(to) =~= steps_of(path));
+        assert(below_root(path.steps@).map_values(to) =~= rootless(steps_of(path)));
+        assert(read_typing(l, path) == path_type(q, path));
+    }
+}
+
+/// What a comparison of two values says where letter case is kept; `enums`
+/// where both are enums.
+pub(super) open spec fn compared(enums: bool, v: Value, u: Value, sign: Sign) -> bool {
+    match sign {
+        Sign::Eq => same(enums, v, u, Case::Exact),
+        Sign::Ne => !same(enums, v, u, Case::Exact),
+        _ => ordered(v, u, sign),
+    }
+}
+
+/// No `any` or `all` is in a side.
+proof fn lemma_side_has_no_each(part: Part)
+    requires
+        sided(part),
+    ensures
+        eaches(part) == Seq::<Part>::empty(),
+{
+    assert(eaches(part) =~= Seq::<Part>::empty());
+}
+
+/// So a comparison of two sides is one test.
+proof fn lemma_holds_atom(q: Asked, part: Part, depth: nat)
+    requires
+        part.is matches Kind::Compare(left, _, right, _) && sided(*left) && sided(*right),
+        depth < depth_limit(),
+    ensures
+        holds(q, part, depth) == atom(q, part, depth, None),
+{
+    if let Kind::Compare(left, _, right, _) = part.is {
+        reveal_with_fuel(holds, 3);
+        reveal_with_fuel(tested, 3);
+        assert(eaches(*left) =~= Seq::<Part>::empty());
+        assert(eaches(*right) =~= Seq::<Part>::empty());
+        assert(eaches_of(part) =~= Seq::<Part>::empty());
+    }
+}
+
+/// The meaning of a comparison of two sides without `nocase`, in a rule.
+#[verifier::spinoff_prover]
+proof fn lemma_holds_compared(q: Asked, part: Part, depth: nat)
+    requires
+        part.is matches Kind::Compare(left, _, right, nocase) && !nocase && sided(*left) && sided(
+            *right,
+        ),
+        depth < depth_limit(),
+        !q.search,
+    ensures
+        part.is matches Kind::Compare(left, sign, right, _) && holds(q, part, depth)
+            == if orders_enums(q, part) {
+            one(boxed_as(q, "yaral.enum_order"@, part)) == Value::Bool(true)
+        } else {
+            compared(
+                typing(q, *left) is Enum && typing(q, *right) is Enum,
+                meant(q, *left, depth + 1, None),
+                meant(q, *right, depth + 1, None),
+                sign,
+            )
+        },
+{
+    lemma_holds_atom(q, part, depth);
+    reveal_with_fuel(atom, 3);
+}
+
+/// Whether a part puts an enum in an order.
+pub(super) open spec fn orders_enums(q: Asked, part: Part) -> bool {
+    part.is matches Kind::Compare(left, sign, right, _) && !(sign is Eq) && !(sign is Ne) && (
+    typing(q, *left) is Enum || typing(q, *right) is Enum)
+}
+
+/// The test that a comparison makes holds where the meaning says so; `turned`
+/// where its sides stand the other way round, `sides` as they stand in it.
+#[verifier::spinoff_prover]
+proof fn lemma_comparison_holds(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    w: World,
+    s: Scope,
+    expr: Part,
+    depth: nat,
+    turned: bool,
+    sides: (Term, Term),
+    enums: (bool, bool),
+    r: Predicate,
+)
+    requires
+        covered(expr, depth),
+        depth < depth_limit(),
+        fits(l, ctx, q, w, s),
+        sides_ready(l, ctx, q, expr, depth),
+        expr.is matches Kind::Compare(first, written, second, _) && {
+            let (left, right, sign) = if turned {
+                (*second, *first, swapped(written))
+            } else {
+                (*first, *second, written)
+            };
+            &&& typed_as(l, left, enums.0)
+            &&& typed_as(l, right, enums.1)
+            &&& enums.0 || enums.1 ==> sign is Eq || sign is Ne
+            &&& worth(w, sides.0, s, meant(q, left, depth + 1, None))
+            &&& worth(w, sides.1, s, meant(q, right, depth + 1, None))
+            &&& tests_sides(r.formal(), sides.0, sides.1, sign, enums.0 && enums.1)
+        },
+    ensures
+        true_when(w, r, s, holds(q, expr, depth)),
+{
+    hide(fits);
+    hide(meant);
+    hide(typing);
+    hide(simple);
+    hide(covered_plain);
+    hide(known_alike);
+    hide(typed_as);
+    hide(made_as);
+    hide(orders_enums);
+    if let Kind::Compare(first, written, second, _) = expr.is {
+        assert(q.search == l.search) by {
+            reveal(fits);
+        }
+        lemma_same_enum(l, ctx, q, w, s, *first);
+        lemma_same_enum(l, ctx, q, w, s, *second);
+        lemma_holds_compared(q, expr, depth);
+        let (a, b) = (meant(q, *first, depth + 1, None), meant(q, *second, depth + 1, None));
+        lemma_turned(a, b, written);
+        let both = enums.0 && enums.1;
+        let (v, u, sign) = if turned {
+            (b, a, swapped(written))
+        } else {
+            (a, b, written)
+        };
+        assert(!orders_enums(q, expr)) by {
+            reveal(orders_enums);
+        }
+        assert(compared(both, v, u, sign) == holds(q, expr, depth));
+        let made = choose|made: Seq<formal::Json>| #[trigger]
+            made_as(made, sides.0, sides.1, sign, both) && made.len() == 3 && made[2] == r.formal();
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            holds(q, expr, depth),
+        ) by {
+            lemma_compared_tells(w, made, sides.0, sides.1, sign, both, p, s, v, u);
+        }
+    }
+}
+
+/// The operator of a sign, where letter case is kept.
+pub(super) open spec fn op_of(sign: Sign) -> Op {
+    match sign {
+        Sign::Eq | Sign::Ne => Op::Eq(None),
+        Sign::Lt => Op::Lt,
+        Sign::Le => Op::Le,
+        Sign::Gt => Op::Gt,
+        Sign::Ge => Op::Ge,
+    }
+}
+
+/// Whether a predicate is the test of two sides ([`made_as`]).
+pub(super) open spec fn tests_sides(
+    r: formal::Json,
+    left: Term,
+    right: Term,
+    sign: Sign,
+    both: bool,
+) -> bool {
+    exists|made: Seq<formal::Json>| #[trigger]
+        made_as(made, left, right, sign, both) && made.len() == 3 && made[2] == r
+}
+
+/// How the test of two sides is made: with what it gives where a side is
+/// missing, then where both are, for two enums, then negated for `!=`.
+pub(super) open spec fn made_as(
+    made: Seq<formal::Json>,
+    left: Term,
+    right: Term,
+    sign: Sign,
+    both: bool,
+) -> bool {
+    &&& compares(
+        made[0],
+        left.formal(),
+        op_of(sign),
+        each(seq![right]),
+        missing_for(sign is Ne).formal(),
+    )
+    &&& adds(
+        made[0],
+        "both_missing"@,
+        if both {
+            Some(missing_for(!(sign is Ne)).formal())
+        } else {
+            None
+        },
+        made[1],
+    )
+    &&& adds(
+        made[1],
+        "negated"@,
+        if sign is Ne {
+            Some(formal::Json::Bool(true))
+        } else {
+            None
+        },
+        made[2],
+    )
+}
+
+/// The order of two texts turned round.
+proof fn lemma_texts_turned(a: Text, b: Text)
+    ensures
+        texts(b, a) == turned(texts(a, b)),
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 {
+        lemma_texts_turned(a.skip(1), b.skip(1));
+    }
+}
+
+/// A comparison of single values is that of the same values the other way
+/// round, with the sign for it.
+proof fn lemma_turned(a: Value, b: Value, sign: Sign)
+    requires
+        single(a),
+        single(b),
+    ensures
+        forall|enums: bool| #[trigger]
+            compared(enums, b, a, swapped(sign)) == compared(enums, a, b, sign),
+{
+    let (x, y) = (key(one(a)), key(one(b)));
+    if let (Key::Str(s), Key::Str(t)) = (x, y) {
+        lemma_texts_turned(s, t);
+    }
+    if rank(x) == rank(y) {
+        assert(keys(y, x) == turned(keys(x, y)));
+    }
+}
+
+/// What a test of two sides is read as, from how it was made.
+proof fn lemma_compared_options(
+    made: Seq<formal::Json>,
+    left: Term,
+    right: Term,
+    sign: Sign,
+    both: bool,
+    p: means::Predicate,
+)
+    requires
+        made.len() == 3,
+        made_as(made, left, right, sign, both),
+        says(made[2], p),
+    ensures
+        p matches means::Predicate::Test(t) && {
+            &&& says_term(left.formal(), t.test)
+            &&& op_says(op_of(sign), t.op)
+            &&& case_says(op_of(sign), t.case)
+            &&& t.values.len() == 1
+            &&& says_term(right.formal(), t.values[0])
+            &&& t.matches == means::Choice::Set(Quantor::Any)
+            &&& t.elements == means::Choice::Set(Elements::Any)
+            &&& t.negated == means::Choice::Set(sign is Ne)
+            &&& t.missing == means::Choice::Set(missing_for(sign is Ne))
+            &&& t.both_missing == means::Choice::Set(missing_for((sign is Ne) != both))
+            &&& t.convert is None
+        },
+{
+    reveal_strlit("match");
+    reveal_strlit("as");
+    reveal_strlit("elements");
+    reveal_strlit("negated");
+    reveal_strlit("both_missing");
+    reveal_strlit("test");
+    reveal_strlit("op");
+    reveal_strlit("values");
+    reveal_strlit("missing");
+    reveal_strlit("case");
+    reveal_strlit("from");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("written");
+    reveal_strlit("wildcards");
+    reveal_strlit("dialect");
+    reveal_strlit("flags");
+    reveal_strlit("span");
+    reveal_strlit("tokenizer");
+    reveal_strlit("part");
+    let missing = missing_for(sign is Ne).formal();
+    lemma_plain_options(made[0], left.formal(), op_of(sign), each(seq![right]), missing);
+    lemma_test(made[0], made[2], left.formal(), op_of(sign), each(seq![right]), missing, p);
+    Truth::True.lemma_reads();
+    Truth::False.lemma_reads();
+    lemma_yes();
+    let all = each(seq![right])->List_0;
+    assert(all[0] == right.formal());
+}
+
+/// What a test gives that finds nothing on a side: what makes `!=` hold.
+pub(super) open spec fn missing_for(negated: bool) -> Truth {
+    if negated {
+        Truth::True
+    } else {
+        Truth::False
+    }
+}
+
+/// What a test of one single value with another says.
+proof fn lemma_one_with_one(
+    e: Env,
+    own: Map<Text, Text>,
+    t: means::Test,
+    negated: bool,
+    both: bool,
+    sign: Sign,
+    v: Value,
+    u: Value,
+)
+    requires
+        single(v),
+        single(u),
+        negated == (sign is Ne),
+        both ==> sign is Eq || sign is Ne,
+        match sign {
+            Sign::Eq | Sign::Ne => t.op is Eq,
+            Sign::Lt => t.op is Lt,
+            Sign::Le => t.op is Le,
+            Sign::Gt => t.op is Gt,
+            Sign::Ge => t.op is Ge,
+        },
+        t.case == means::Choice::Set(Case::Exact),
+        t.matches == means::Choice::Set(Quantor::Any),
+        t.elements == means::Choice::Set(Elements::Any),
+        t.negated == means::Choice::Set(negated),
+        t.missing == means::Choice::Set(missing_for(negated)),
+        t.both_missing == means::Choice::Set(missing_for(negated != both)),
+        t.convert is None,
+    ensures
+        test(e, own, t, v, seq![u]) is True == compared(both, v, u, sign),
+{
+    hide(compare);
+    reveal(test);
+    let against = compared_with(seq![u], Elements::Any);
+    lemma_compared_alone(u);
+    assert(against =~= seq![one(u)]);
+    let said = compare(e, own, t, one(v), one(u));
+    let of = against.map_values(|b: Value| compare(e, own, t, one(v), b));
+    assert(of =~= seq![said]);
+    assert(of[0] == said);
+    assert(any(of) == said) by {
+        assert(of.contains(said));
+        assert forall|x| of.contains(x) implies x == said by {}
+    }
+    lemma_one_is_settled(v);
+    lemma_one_is_settled(u);
+    assert(said is Unknown == (one(v) is Missing || one(u) is Missing || (!(sign is Eq) && !(
+    sign is Ne) && rank(key(one(v))) != rank(key(one(u)))))) by {
+        reveal(compare);
+    }
+    assert(!(said is Unknown) ==> said is True == match sign {
+        Sign::Eq | Sign::Ne => equal(v, u, Case::Exact),
+        _ => ordered(v, u, sign),
+    }) by {
+        reveal(compare);
+    }
+    if one(v) is Missing && one(u) is Missing {
+        assert(against[0] is Missing);
+    }
+}
+
+/// The test that a comparison makes tells what the comparison of its sides'
+/// values says.
+proof fn lemma_compared_tells(
+    w: World,
+    made: Seq<formal::Json>,
+    left: Term,
+    right: Term,
+    sign: Sign,
+    both: bool,
+    p: means::Predicate,
+    at: Scope,
+    v: Value,
+    u: Value,
+)
+    requires
+        made.len() == 3,
+        made_as(made, left, right, sign, both),
+        says(made[2], p),
+        both ==> sign is Eq || sign is Ne,
+        worth(w, left, at, v),
+        worth(w, right, at, u),
+        single(v),
+        single(u),
+    ensures
+        tells(w, p, at, compared(both, v, u, sign)),
+{
+    lemma_compared_options(made, left, right, sign, both, p);
+    let t = p->Test_0;
+    let (e, own) = (w.env, w.module.tokenizers);
+    let holds = compared(both, v, u, sign);
+    lemma_one_with_one(e, own, t, sign is Ne, both, sign, v, u);
+    assert(gives(w, t.test, at, v));
+    assert(gives(w, t.values[0], at, u));
+    reveal(tells);
+    reveal(gives);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, p, here) matches Ok(said)
+        && (said is True <==> holds)) by {
+        lemma_pred(w, p, here);
+        assert(alike(here.part(0), at));
+        assert(alike(here.part(1), at));
+        let f = nth_term(w, t.values, here.part(1));
+        lemma_each(1, f);
+        assert(alike(here.part(1).part(0), at));
+        assert(f(0) is Ok);
+        if let Ok(all) = each_of(1, f) {
+            assert(f(0) == Ok::<Value, Stop>(all[0]));
+            assert(all =~= seq![u]);
+        }
+    }
 }
 
 } // verus!

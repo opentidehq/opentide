@@ -19,8 +19,8 @@ use super::condition_proof::{
     lemma_gather_all, lemma_in_waits, lemma_joined_core, lemma_lone_left_out, lemma_part_gone,
     lemma_part_read, lemma_read_step, lemma_read_stops, lemma_stays_literal, lemma_stays_not,
     lemma_stays_present, lemma_stays_truth_of, lemma_truth_as_value, lemma_truth_dressed,
-    lemma_truth_is_null, lemma_truth_kept, lemma_truth_negated, lemma_truth_same,
-    lemma_truth_twice, lemma_unknown, lemma_within_parts, part_read,
+    lemma_truth_is_null, lemma_truth_kept, lemma_truth_matched, lemma_truth_negated,
+    lemma_truth_same, lemma_truth_twice, lemma_unknown, lemma_within_parts, part_read,
 };
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
@@ -86,6 +86,7 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             proved(*expr) ==> truth_of(*old(self), r, *expr, stands),
     )]
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of condition")]
     pub(super) fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
         proof_decl! {
             let ghost before = *self;
@@ -161,7 +162,16 @@ impl Lower<'_> {
                 }
                 of
             }
-            Says::Match(field, query) => self.matches(field, query, false, stands),
+            Says::Match(field, query) => {
+                let of = self.matches(field, query, false, stands);
+                proof! {
+                    if proved(*expr) {
+                        reveal_with_fuel(super::fits::everywhere, 2);
+                        lemma_truth_matched(before, of, *expr, **field, **query, stands, whole);
+                    }
+                }
+                of
+            }
             _ => {
                 let of = self.value(expr, stands);
                 proof_decl! { let ghost asked = of; }
@@ -1300,7 +1310,14 @@ impl Lower<'_> {
     )]
     #[expect(clippy::collapsible_if, reason = "the form the proof reads")]
     fn part(&mut self, expr: &Expr, stands: Stands) -> Predicate {
-        if matches!(expr.says, Says::In(..) | Says::Compare(..)) && !stands.several {
+        let has_in = match &expr.says {
+            Says::In(..) => true,
+            Says::Compare(_, left, right) => {
+                matches!(left.says, Says::In(..)) || matches!(right.says, Says::In(..))
+            }
+            _ => false,
+        };
+        if has_in && !stands.several {
             if let Some(of) = self.open_in(expr, stands) {
                 proof! { lemma_in_waits(*expr); }
                 return of;
