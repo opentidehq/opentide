@@ -130,7 +130,7 @@ fn whole(
         negated: false,
     };
     let table = lowering.pipeline(&pipeline);
-    lowering.session.finish(table.plan)
+    lowering.session.finish_boxing(table.plan)
 }
 
 /// One search at work.

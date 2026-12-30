@@ -25,7 +25,7 @@ use crate::scope::Times;
 #[cfg(verus_keep_ghost)]
 use crate::scope::time_of;
 use crate::size::hold_line;
-use crate::table::{Line, same_ids, same_line};
+use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of, tag_of};
 use crate::value::Value;
@@ -346,7 +346,7 @@ pub(crate) fn expand_row(
             };
             set(&mut row, name.clone(), Value::Int(nth));
         }
-        let behind = same_ids(&of.behind);
+        let behind = of.behind.again();
         out.push(Line { row, behind });
         i += 1;
     }

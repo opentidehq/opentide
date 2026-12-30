@@ -443,7 +443,7 @@ impl<'q> Lowerer<'q> {
         self.everything(&flow.cols);
         let main = self.tail(flow);
         let session = std::mem::replace(&mut self.s, Session::new(self.profile, self.query));
-        session.finish(main)
+        session.finish_boxing(main)
     }
 
     /// A part with its place.

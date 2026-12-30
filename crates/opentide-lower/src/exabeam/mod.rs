@@ -149,7 +149,7 @@ pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
         limited: false,
     };
     let plan = lowering.file(file.as_ref(), runs);
-    lowering.session.finish(plan)
+    lowering.session.finish_boxing(plan)
 }
 
 /// The filter of a query that is nothing but one.

@@ -274,5 +274,5 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
             Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[])
         }
     };
-    session.finish(main)
+    session.finish_boxing(main)
 }

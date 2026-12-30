@@ -140,7 +140,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         };
         plan = plan.filter(not).with("from", From::Rule).at(all, &[]);
     }
-    work.session.finish(plan)
+    work.session.finish_boxing(plan)
 }
 
 /// Whether each of some exceptions holds for an event of a rule. They are not of its

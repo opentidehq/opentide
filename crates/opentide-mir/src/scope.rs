@@ -21,7 +21,7 @@ use crate::given::given_of;
 use crate::given::{Environment, Row};
 use crate::module::Module;
 use crate::read::characters;
-use crate::source::Event;
+use crate::source::Seen;
 #[cfg(verus_keep_ghost)]
 use crate::source::seen_of;
 use crate::value::Value;
@@ -89,7 +89,7 @@ pub(crate) struct Here<'a> {
     /// The run's times.
     pub(crate) times: Times,
     /// The events the run sees.
-    pub(crate) events: &'a Vec<&'a Event>,
+    pub(crate) events: &'a Vec<Seen<'a>>,
     /// Whether the ends of its window belong to it.
     pub(crate) edges: Edges,
     /// How many `ref`s may still be followed.

@@ -186,7 +186,7 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
             "Elasticsearch gives null for a result of `integer` numbers past 32 bits; the module's numbers have 64.",
         );
     }
-    lower.s.finish(main)
+    lower.s.finish_boxing(main)
 }
 
 /// Whether a node is a command of a pipeline.

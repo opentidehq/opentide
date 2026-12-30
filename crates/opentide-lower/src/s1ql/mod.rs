@@ -113,7 +113,7 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
     }
     let whole = ByteSpan::new(0, query.len());
     let (table, _) = lower.pipeline(initial, &stages, false, whole);
-    lower.session.finish(table.plan)
+    lower.session.finish_boxing(table.plan)
 }
 
 /// The module of a rule body: the events the filter keeps.
@@ -136,7 +136,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let at = spanned(filter.syntax());
     let meets = lower.pred(&filter, Ctx::Filter);
     let main = Plan::source(&[SOURCE.to_owned()]).filter(meets).at(at, &[]);
-    lower.session.finish(main)
+    lower.session.finish_boxing(main)
 }
 
 /// Tells the session every connective the query writes, from the tree and

@@ -60,6 +60,10 @@ use crate::pattern::views;
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
+use crate::told::exact::{
+    self, May, comes_to, lemma_settle_comes, lemma_settled, lemma_wider, may_be, only, settle_of,
+};
+#[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, gives, kept as rows_kept, lemma_all_tells, lemma_any_tells, lemma_box_of,
     lemma_filter_tells, lemma_literal_tells, lemma_not_tells, lemma_plain_gives, lemma_regex_op,
@@ -158,10 +162,11 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
 }
 
 /// The module of a query that is read: the events of its indices that it holds
-/// for.
+/// for. A part whose regular expression a module does not read is a box
+/// (`crate::unread`), and nothing is claimed of a query with one.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is None && s.named().len() == 0 ==> {
+        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, *part)
         },
@@ -176,10 +181,10 @@ fn alerting(s: Session<'_>, context: Context<'_>, part: &Part) -> Result<Lowered
     let names = sources(context.indices);
     let plan = lower.alerts(&names, part);
     proof_decl! { let ghost (named, main) = (s.named(), plan.formal()); }
-    let r = s.finish(plan);
+    let r = s.finish_boxing(plan);
     proof! {
         assert(lower.within(context, names@));
-        if r is Ok && r->Ok_0.gave_up is None && named.len() == 0 {
+        if r is Ok && r->Ok_0.gave_up is None && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
             let it = r->Ok_0;
             assert(named.push(("main"@, main)) =~= seq![("main"@, main)]);
             lemma_member_of_one("main"@, main);
@@ -240,6 +245,9 @@ fn moved(part: &mut Part, by: usize) {
     ensures
         forall|w: World, at: Scope| #![trigger true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))]
             admits(w.module, w.env) ==> true_when(w, r, at, holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)),
+        // Never unknown, which the `NOT` of the other language would keep.
+        forall|w: World, at: Scope| #![trigger may_be(w, r, at, decisive(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)))]
+            admits(w.module, w.env) ==> may_be(w, r, at, decisive(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))),
 )]
 fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) -> Predicate {
     let lower = Lower {
@@ -263,11 +271,37 @@ fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) ->
                 lemma_settle_tells(w, *p->Settle_0, at, holds(q, *part));
             }
         }
+        assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, decisive(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part)))]
+            admits(w.module, w.env) implies may_be(w, r, at, decisive(holds(asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row), *part))) by {
+            let q = asked_of(w, Dialect::Esql { lenient: true }, ecs, at.row);
+            let is = holds(q, *part);
+            assert(lower.fits(q, w, at));
+            assert(true_when(w, of, at, is));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, decisive(is)) by {
+                lemma_dressed(r.formal(), settled.formal(), p);
+                let own = *p->Settle_0;
+                lemma_settled(w, own, at, is);
+                lemma_settle_comes(w, own, at, exact::settled(is));
+                assert(p == means::Predicate::Settle(Box::new(own)));
+                lemma_wider(w, p, at, settle_of(exact::settled(is)), decisive(is));
+            }
+        }
     }
     r
 }
 
 verus! {
+
+/// `true` or `false`, and nothing else.
+spec fn decisive(is: bool) -> May {
+    only(
+        if is {
+            Truth::True
+        } else {
+            Truth::False
+        },
+    )
+}
 
 /// What a query is asked of where a module reads a row of its indices.
 spec fn asked_of(w: World, dialect: Dialect, ecs: bool, row: Record) -> Asked {
@@ -1061,11 +1095,23 @@ impl Lower<'_, '_> {
         {
             return Firm::Always;
         }
-        let Query::Text { text, quoted, near } = query else {
-            return Firm::Always;
+        let text = match query {
+            Query::Text { text, quoted, near } => {
+                let ranges = near.is_none() && one_sided(text).is_some();
+                if !*quoted && (ranges || near.is_some()) {
+                    return Firm::Always;
+                }
+                text
+            }
+            Query::Like(bits) if matches!(self.dialect, Dialect::Elastic) => {
+                match prefix_of(bits) {
+                    Some(text) => text,
+                    None => return Firm::Always,
+                }
+            }
+            _ => return Firm::Always,
         };
-        let ranges = !*quoted && near.is_none() && one_sided(text).is_some();
-        if ranges || (distant(near) && !*quoted) || !words::none(text) {
+        if !words::none(text) {
             return Firm::Always;
         }
         let field = self.field(&name.text);
@@ -1442,7 +1488,30 @@ impl Lower<'_, '_> {
         if distant(near) && !quoted {
             return self.asked("fuzzy", field, text);
         }
+        if near.is_some() && !quoted {
+            return self.exact(field, how, text);
+        }
         self.equals(field, how, text, quoted, distant(near))
+    }
+
+    /// `field:text~0`: the value itself, which only a field of texts is asked for.
+    #[verus_spec(r =>
+        requires
+            self.knows(*field),
+        ensures
+            self.right(r, |q: Asked| meaning::exact(q, value_of(q, field.name@), *how, text@)),
+    )]
+    fn exact(&self, field: &Field, how: &Kept, text: &str) -> Predicate {
+        match how {
+            Kept::Words | Kept::Other | Kept::Whole(Ty::Version) => {
+                self.asked("fuzzy", field, text)
+            }
+            Kept::Whole(Ty::Unknown) => self.is_read(field, Ty::Text, reads(text, false, Ty::Text)),
+            Kept::Whole(Ty::Text) | Kept::Wildcard | Kept::Constant | Kept::Folded => {
+                self.equals(field, how, text, false, false)
+            }
+            Kept::Whole(_) | Kept::Stamp => self.never(),
+        }
     }
 
     /// `field:>text`.
@@ -1453,10 +1522,6 @@ impl Lower<'_, '_> {
             self.right(r, |q: Asked| meaning::sided(q, field.name@, value_of(q, field.name@), *how, order, end@)),
     )]
     fn sided(&self, field: &Field, how: &Kept, order: Order, end: &str) -> Predicate {
-        if empty(end) {
-            // Nothing is after no value.
-            return self.never();
-        }
         let within = matches!(order, Order::Ge | Order::Le);
         let bound = Bound {
             text: if same(end, "*") {
@@ -1961,11 +2026,7 @@ spec fn may_keep(of: (Kept, Option<(Kept, Unknown)>)) -> bool {
 /// Whether a query asks the same of a field whether it is kept whole or not.
 spec fn is_once(query: Query) -> bool {
     match query {
-        Query::Text { text, quoted, near } => if meaning::bare(quoted, near) {
-            meaning::one_sided(text@) matches Some((_, end)) && end.len() == 0
-        } else {
-            meaning::far(near) && !quoted
-        },
+        Query::Text { quoted, near, .. } => meaning::far(near) && !quoted,
         Query::Like(bits) => meaning::lone(bits@),
         Query::Regexp(body) => meaning::grouped(body@) is None,
         Query::Range(..) => false,
@@ -2377,8 +2438,8 @@ fn one_sided(text: &str) -> Option<(Order, String)> {
     match (first, second) {
         (Some('>'), Some('=')) if more => Some((Order::Ge, later)),
         (Some('<'), Some('=')) if more => Some((Order::Le, later)),
-        (Some('>'), _) => Some((Order::Gt, after)),
-        (Some('<'), _) => Some((Order::Lt, after)),
+        (Some('>'), Some(_)) => Some((Order::Gt, after)),
+        (Some('<'), Some(_)) => Some((Order::Lt, after)),
         _ => None,
     }
 }
@@ -2390,15 +2451,7 @@ fn one_sided(text: &str) -> Option<(Order, String)> {
 )]
 fn once(query: &Query) -> bool {
     match query {
-        Query::Text { text, quoted, near } => {
-            if *quoted || near.is_some() {
-                return distant(near) && !*quoted;
-            }
-            match one_sided(text) {
-                Some((_, end)) => empty(&end),
-                None => false,
-            }
-        }
+        Query::Text { quoted, near, .. } => distant(near) && !*quoted,
         Query::Like(bits) => lone(bits),
         Query::Regexp(body) => grouped(body).is_none(),
         Query::Range(..) => false,
@@ -2424,6 +2477,24 @@ fn anything(query: &Query) -> bool {
 )]
 fn lone(bits: &[Bit]) -> bool {
     bits.len() == 1 && matches!(bits[0], Bit::Run)
+}
+
+/// The text of a pattern that is one and a `*` after it.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(text) => meaning::prefix_of(bits@) == Some(text@),
+            None => meaning::prefix_of(bits@) is None,
+        },
+)]
+pub(super) fn prefix_of(bits: &[Bit]) -> Option<&String> {
+    if bits.len() != 2 || !matches!(bits[1], Bit::Run) {
+        return None;
+    }
+    match &bits[0] {
+        Bit::Is(text) => Some(text),
+        _ => None,
+    }
 }
 
 /// Whether a pattern is wildcards for any run alone.
@@ -3189,8 +3260,8 @@ fn iso(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Loose, Schemed, Taken, has_maths, is_wildcard, iso, loose, lowered, near_enough, network,
-        schemed, taken, trimmed, unsuffixed,
+        Loose, Schemed, Taken, begins, has_maths, is_wildcard, iso, loose, lowered, near_enough,
+        network, one_sided, schemed, taken, trimmed, unsuffixed,
     };
 
     #[test]
@@ -3271,7 +3342,25 @@ mod tests {
     }
 
     #[test]
+    fn a_text_begins_with_another() {
+        assert!(begins("_id", "_") && begins("a", ""));
+        assert!(!begins("user_name", "_") && !begins("", "_"));
+    }
+
+    #[test]
+    fn a_sign_alone_is_a_text() {
+        let read = |text| one_sided(text).map(|(_, end)| end);
+        assert_eq!(read(">"), None);
+        assert_eq!(read("<"), None);
+        assert_eq!(read(">=").as_deref(), Some("="));
+        assert_eq!(read(">=5").as_deref(), Some("5"));
+    }
+
+    #[test]
     fn lucene_takes_an_expression_or_not() {
+        // The two releases differ in how large an expression may be.
+        assert!(matches!(taken("(abc){1,5000}", true), Taken::Unsure));
+        assert!(matches!(taken("(abc){1,5000}", false), Taken::Yes));
         for old in [true, false] {
             assert!(matches!(taken("fo+", old), Taken::Yes));
             assert!(matches!(taken("(a", old), Taken::No));

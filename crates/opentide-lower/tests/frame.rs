@@ -13,7 +13,7 @@ use opentide_lower::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Fill, Frame, From, Json, Keys,
     Limit, Op, Order, Plan, Predicate, Reach, Sequence, Step, Term, Via, Why, copy, int, object,
 };
-use opentide_lower::profile::{Given, Lowers, Profile, Status, asks, fill};
+use opentide_lower::profile::{Given, Lowers, Profile, Status, Template, asks, fill};
 use opentide_lower::seal::{self, Broken, Connective, Guide, Hint, Outline, Shape};
 use opentide_lower::session::Session;
 use opentide_lower::words::*;
@@ -700,6 +700,77 @@ fn a_row_fills_its_holes() {
 }
 
 #[test]
+fn every_kind_of_hole_is_filled() {
+    let row = |text: &str| Template::read(text).unwrap();
+    let given = |term| Given { term, test: None };
+    let all = || [given(f("a")), given(f("b")), given(f("c"))];
+    // The arguments from one on, also where there are none.
+    let rest = row(r#"{"call":"concat","args":[{"arg":0},{"args":1}],"n":[1,{"args":9}]}"#);
+    assert_eq!(
+        shown(&fill(&rest, &all()).unwrap()),
+        r#"{"call":"concat","args":[{"field":"a"},{"field":"b"},{"field":"c"}],"n":[1]}"#
+    );
+    // The value of a constant, and nothing where it is none.
+    let bare = row(r#"{"call":"bin","args":[],"width":{"bare":0}}"#);
+    assert_eq!(
+        shown(&fill(&bare, &[given(Term::text("5m"))]).unwrap()),
+        r#"{"call":"bin","args":[],"width":"5m"}"#
+    );
+    assert!(fill(&bare, &[given(f("a"))]).is_none());
+    // An argument as a predicate, and nothing where it is not given as one.
+    let test = row(r#"{"not":{"test":0}}"#);
+    let asked = [Given {
+        term: f("a"),
+        test: Some(Predicate::present(f("a"))),
+    }];
+    assert_eq!(
+        shown(&fill(&test, &asked).unwrap()),
+        r#"{"not":{"present":{"field":"a"}}}"#
+    );
+    assert!(fill(&test, &[given(f("a"))]).is_none());
+    // What only looks like a hole is written as it is.
+    for text in [r#"{"arg":"0"}"#, r#"{"arg":-1}"#, r#"{"arg":0,"as":1}"#] {
+        assert_eq!(shown(&fill(&row(text), &[]).unwrap()), text);
+    }
+}
+
+#[test]
+fn what_a_row_asks_for() {
+    let of =
+        asks(&Template::read(r#"[{"arg":1},{"x":{"test":3}},{"test":0},{"bare":2}]"#).unwrap());
+    assert_eq!((of.tests, of.least, of.rest), (vec![3, 0], 4, false));
+    let of = asks(&Template::read(r#"{"args":[{"arg":0},{"args":1}]}"#).unwrap());
+    assert_eq!((of.tests, of.least, of.rest), (vec![], 1, true));
+}
+
+#[test]
+fn an_argument_is_written_once_from_25_parts_and_two_holes_on() {
+    let read = |term: &str| {
+        let row = format!(
+            "profile = \"toy/1\"\nlanguage = \"toy\"\n[[row]]\nof = \"function\"\n\
+             names = [\"f\"]\nabsent = \"empty\"\nstatus = \"open\"\nsource = \"\"\n{term}\n"
+        );
+        Profile::read(&[&row])
+    };
+    let once = |profile: &Profile, items: i64| {
+        // An object, its member and the list in it, and the items.
+        let list = (0..items).map(opentide_lower::form::int).collect();
+        let term = Term::from_json(object(vec![("const", opentide_lower::form::list(list))]));
+        let row = profile.row("function", "f").unwrap();
+        let of = row.fill(&[Given { term, test: None }]).unwrap();
+        shown(&of).contains("list_map")
+    };
+    let twice = read(r#"term = '{"call":"concat","args":[{"arg":0},{"arg":0}]}'"#).unwrap();
+    assert!(!once(&twice, 22));
+    assert!(once(&twice, 23));
+    let single = read(r#"term = '{"call":"concat","args":[{"arg":0}]}'"#).unwrap();
+    assert!(!once(&single, 23));
+    // A list's element is no predicate.
+    let test = read(r#"test = '{"any":[{"test":0},{"test":0}]}'"#).err();
+    assert!(test.unwrap().0.contains("`absent`"));
+}
+
+#[test]
 fn a_large_argument_is_written_once() {
     let row = PROFILE.row("conversion", "text").unwrap();
     let mut term = f("a");
@@ -716,7 +787,7 @@ fn a_large_argument_is_written_once() {
 
 #[test]
 fn a_row_that_doubles_its_argument_does_not_fill_the_machine() {
-    let twice = read_text(r#"{"call":"concat","args":[{"arg":0},{"arg":0}]}"#).unwrap();
+    let twice = Template::read(r#"{"call":"concat","args":[{"arg":0},{"arg":0}]}"#).unwrap();
     let mut term = f("a");
     let mut times = 0;
     while let Some(next) = fill(

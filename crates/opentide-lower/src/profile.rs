@@ -22,29 +22,28 @@
 //! `{"bare": n}`, the value of an argument that must be a constant, such as the
 //! width of a `bin`.
 //!
-//! Verus: out of scope (rule 3): what the profiles say of vendors is data; a
-//! test holds every row to the specification's checker
+//! What is proved: a row's expression comes out with each argument where the row
+//! asks for it ([`Row::fill`], in [`crate::fill`]). What the rows say of vendors
+//! is data: a test holds each to the specification's checker. That the row a
+//! lowering looks up is the one its text writes is not proved yet
+//! ([#5358](https://github.com/opentidehq/opentide/issues/5358)), and the proofs
+//! of the languages that use rows (#5237) need it.
 
 use std::collections::HashMap;
 use std::fmt;
 
-use opentide_mir::{Kind as Is, read_text};
+use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
 use serde::Deserialize;
 use vstd::prelude::*;
 
-use crate::form::{
-    Argument, Boxed, Json, Predicate, Term, Unknown, Value as _, Why, copy, object, under,
-};
+use crate::fill::fill_row;
+#[cfg(verus_keep_ghost)]
+use crate::fill::row_gives;
+pub use crate::fill::{Absent, Asks, Given, Template, asks, fill};
+use crate::form::{Argument, Boxed, Json, Unknown, Why, object, under};
 use crate::words::{Depends, OnFailure, Repeats};
-
-/// The most parts one expression may have: a function whose row names an
-/// argument twice doubles it, and thirty of them nested would not fit a
-/// machine. What is larger is a box.
-const MOST_PARTS: usize = 50_000;
-
-/// The largest argument that a row may write several times. A larger one is
-/// written once, with a name.
-const MOST_COPIED: usize = 24;
 
 /// The ten questions every profile answers, in the specification's order.
 pub const QUESTIONS: [&str; 10] = [
@@ -61,6 +60,8 @@ pub const QUESTIONS: [&str; 10] = [
 ];
 
 /// What a row rests on.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
@@ -73,11 +74,12 @@ pub enum Status {
 }
 
 /// What an entry of a catalogue lowers to.
+#[verus_verify]
 pub enum Lowers {
     /// A term, with holes.
-    Term(Json),
+    Term(Template),
     /// A predicate, with holes.
-    Test(Json),
+    Test(Template),
     /// Something the language's code makes; the text says what.
     Code(String),
     /// A box.
@@ -87,6 +89,8 @@ pub enum Lowers {
 }
 
 /// What is known of a box's answer.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
@@ -96,17 +100,8 @@ pub struct Signature {
     on_failure: Option<String>,
 }
 
-/// What a function of one argument gives without one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Absent {
-    /// Nothing.
-    Missing,
-    /// `""`.
-    Empty,
-}
-
 /// One row.
+#[verus_verify]
 pub struct Row {
     /// What its entry lowers to.
     pub lowers: Lowers,
@@ -202,9 +197,10 @@ struct WrittenRow {
 }
 
 impl WrittenRow {
+    // unproved(pending #5358): a profile's text and the look-up of its rows
     fn lowers(&self) -> Result<Lowers, Wrong> {
         let template = |of: &String| {
-            read_text(of).map_err(|at| {
+            Template::read(of).map_err(|at| {
                 Wrong(format!(
                     "{:?}: no JSON at character {at} of `{of}`",
                     self.names
@@ -216,6 +212,12 @@ impl WrittenRow {
             all.push(Lowers::Term(template(of)?));
         }
         if let Some(of) = &self.test {
+            if self.absent.is_some() {
+                return Err(Wrong(format!(
+                    "{:?}: `absent` is what a term gives, and this is a test",
+                    self.names
+                )));
+            }
             all.push(Lowers::Test(template(of)?));
         }
         all.extend(self.code.clone().map(Lowers::Code));
@@ -386,194 +388,26 @@ impl Signature {
     }
 }
 
-/// An argument, for the holes of a row.
-pub struct Given {
-    /// Its value.
-    pub term: Term,
-    /// It as a predicate, where a row asks for one.
-    pub test: Option<Predicate>,
-}
-
+#[verus_verify]
 impl Row {
     /// Its expression with its holes filled; `None` where it has none, or where
-    /// [`fill`] gives none.
-    ///
-    /// Where the row says what it gives without its one argument, and that is
-    /// large and read several times, the argument is written once: as the one
-    /// element of a list, over which the expression is mapped. Conversions
-    /// inside conversions would else double with each.
+    /// [`fill`] gives none. Where the row says what it gives without its one
+    /// argument, and that is large and read several times, it is written once.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(j) ==> match self.lowers {
+                Lowers::Term(t) => row_gives(t, self.absent, given@, json(j)),
+                Lowers::Test(t) => row_gives(t, None, given@, json(j)),
+                _ => false,
+            },
+    )]
     pub fn fill(&self, given: &[Given]) -> Option<Json> {
-        let (Lowers::Term(template) | Lowers::Test(template)) = &self.lowers else {
-            return None;
-        };
-        let (Some(absent), [one]) = (self.absent, given) else {
-            return fill(template, given);
-        };
-        if parts(one.term.draft()) <= MOST_COPIED || holes(template) < 2 {
-            return fill(template, given);
+        match &self.lowers {
+            Lowers::Term(template) => fill_row(template, self.absent, given),
+            Lowers::Test(template) => fill(template, given),
+            _ => None,
         }
-        let body = fill(
-            template,
-            &[Given {
-                term: Term::element(ELEMENT),
-                test: None,
-            }],
-        )?;
-        let each = Term::call("list", vec![one.term.again()]);
-        let mapped = Term::call("list_map", vec![each])
-            .with("as", ELEMENT)
-            .with("do", body);
-        let of = Term::call(
-            "get",
-            vec![mapped, Term::constant(crate::form::Constant::Int(0))],
-        );
-        Some(
-            match absent {
-                Absent::Missing => of,
-                Absent::Empty => Term::call("coalesce", vec![of, Term::text("")]),
-            }
-            .json(),
-        )
-    }
-}
-
-/// The name of an argument that is written once.
-const ELEMENT: &str = "it";
-
-fn holes(template: &Json) -> usize {
-    match (hole(template), &template.kind) {
-        (Some(_), _) => 1,
-        (None, Is::List(items)) => items.iter().map(holes).sum(),
-        (None, Is::Object(members)) => members.iter().map(|(_, item)| holes(item)).sum(),
-        _ => 0,
-    }
-}
-
-/// The largest argument a row reads as a predicate or as a value, and whether it
-/// reads all: what a caller must give.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Asks {
-    /// The arguments it reads as predicates.
-    pub tests: Vec<usize>,
-    /// How many it reads by their number.
-    pub least: usize,
-    /// Whether it reads the rest as well.
-    pub rest: bool,
-}
-
-/// What a row's expression asks for.
-#[must_use]
-pub fn asks(template: &Json) -> Asks {
-    let mut of = Asks::default();
-    ask(template, &mut of);
-    of
-}
-
-fn ask(template: &Json, of: &mut Asks) {
-    match hole(template) {
-        Some(Hole::Term(n) | Hole::Bare(n)) => of.least = of.least.max(n + 1),
-        Some(Hole::Test(n)) => {
-            of.least = of.least.max(n + 1);
-            of.tests.push(n);
-        }
-        Some(Hole::Rest(_)) => of.rest = true,
-        None => match &template.kind {
-            Is::List(items) => items.iter().for_each(|item| ask(item, of)),
-            Is::Object(members) => members.iter().for_each(|(_, item)| ask(item, of)),
-            _ => {}
-        },
-    }
-}
-
-enum Hole {
-    Term(usize),
-    Test(usize),
-    Bare(usize),
-    Rest(usize),
-}
-
-fn hole(of: &Json) -> Option<Hole> {
-    let Is::Object(members) = &of.kind else {
-        return None;
-    };
-    let [(name, value)] = members.as_slice() else {
-        return None;
-    };
-    let Is::Int(n) = value.kind else {
-        return None;
-    };
-    let n = usize::try_from(n).ok()?;
-    match name.as_str() {
-        "arg" => Some(Hole::Term(n)),
-        "test" => Some(Hole::Test(n)),
-        "bare" => Some(Hole::Bare(n)),
-        "args" => Some(Hole::Rest(n)),
-        _ => None,
-    }
-}
-
-/// A row's expression with its holes filled. `None` where an argument it needs
-/// is not given, one is given that it does not read, one is no constant where
-/// that is asked for, or where the whole is too large.
-#[must_use]
-pub fn fill(template: &Json, given: &[Given]) -> Option<Json> {
-    let asks = asks(template);
-    if given.len() > asks.least && !asks.rest {
-        return None;
-    }
-    let mut room = MOST_PARTS;
-    filled(template, given, &mut room)
-}
-
-fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
-    match hole(template) {
-        Some(Hole::Term(n)) => return taken(given.get(n)?.term.draft(), room),
-        Some(Hole::Test(n)) => return taken(given.get(n)?.test.as_ref()?.draft(), room),
-        Some(Hole::Bare(n)) => {
-            let (value, _) = given.get(n)?.term.as_constant()?;
-            return taken(value, room);
-        }
-        Some(Hole::Rest(_)) | None => {}
-    }
-    *room = room.checked_sub(1)?;
-    let kind = match &template.kind {
-        Is::List(items) => {
-            let mut all = Vec::with_capacity(items.len());
-            for item in items {
-                if let Some(Hole::Rest(from)) = hole(item) {
-                    for one in given.iter().skip(from) {
-                        all.push(taken(one.term.draft(), room)?);
-                    }
-                } else {
-                    all.push(filled(item, given, room)?);
-                }
-            }
-            Is::List(all)
-        }
-        Is::Object(members) => {
-            let mut all = Vec::with_capacity(members.len());
-            for (name, item) in members {
-                all.push((name.clone(), filled(item, given, room)?));
-            }
-            Is::Object(all)
-        }
-        _ => return Some(copy(template)),
-    };
-    Some(Json { at: 0, kind })
-}
-
-fn taken(of: &Json, room: &mut usize) -> Option<Json> {
-    *room = room.checked_sub(parts(of))?;
-    Some(copy(of))
-}
-
-/// How many values a value holds, with itself.
-fn parts(of: &Json) -> usize {
-    match &of.kind {
-        Is::List(items) => 1 + items.iter().map(parts).sum::<usize>(),
-        Is::Object(members) => 1 + members.iter().map(|(_, v)| parts(v)).sum::<usize>(),
-        _ => 1,
     }
 }
 

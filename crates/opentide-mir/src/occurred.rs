@@ -20,6 +20,8 @@ use opentide_semantics::sequence::{self as formal, Entry, Found};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value as Means, over, value_at};
 
+use crate::behind::{Behind, Union};
+use crate::budget::Budget;
 use crate::columns::own_value;
 use crate::constant::set;
 use crate::entered::Entered;
@@ -30,7 +32,7 @@ use crate::every::{all_whole, founds_of};
 use crate::fits::{is_ready, lemma_step, search};
 use crate::given::{Ended, Environment, Row};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
+use crate::given::{Lacks, given_of, lacking};
 use crate::hunt::{Hunt, Met, one_key};
 #[cfg(verus_keep_ghost)]
 use crate::hunt::{all_met, found_of, met_of};
@@ -42,7 +44,6 @@ use crate::picks::numbers_of;
 use crate::picks::order;
 #[cfg(verus_keep_ghost)]
 use crate::scope::Here;
-use crate::some_groups::add_ids;
 #[cfg(verus_keep_ghost)]
 use crate::stand::key_of;
 use crate::stand::stand;
@@ -312,10 +313,13 @@ fn time_of(found: &Vec<Met<'_>>, latest: bool) -> Value {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
-        ids_of(r@) == behind(found_of(found@).map_values(|r: Entry| r.tuple)),
+        match r {
+            Ok(r) => r.ids() == behind(found_of(found@).map_values(|r: Entry| r.tuple)),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn events(found: &Vec<Met<'_>>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+fn events(found: &Vec<Met<'_>>, budget: &Budget) -> Result<Behind, Ended> {
+    let mut out = Union::none();
     let mut i: usize = 0;
     proof_decl! { let ghost all = found_of(found@).map_values(|r: Entry| r.tuple); }
     proof! { assert(all.take(0).len() == 0); }
@@ -324,7 +328,7 @@ fn events(found: &Vec<Met<'_>>) -> Vec<String> {
             i <= found@.len(),
             all == found_of(found@).map_values(|r: Entry| r.tuple),
             all.len() == found@.len(),
-            ids_of(out@) == behind(all.take(i as int)),
+            out.ids() == behind(all.take(i as int)),
         decreases found@.len() - i,
     ))]
     while i < found.len() {
@@ -332,11 +336,11 @@ fn events(found: &Vec<Met<'_>>) -> Vec<String> {
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
             assert(all.take(i + 1).last() == line_of(found@[i as int].of.line));
         }
-        add_ids(&mut out, &found[i].of.line.behind);
+        out = out.and(&found[i].of.line.behind);
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
-    out
+    out.all(budget)
 }
 
 /// The columns of all steps.
@@ -460,13 +464,21 @@ pub(crate) proof fn lemma_filtered_same<T>(of: Seq<T>, a: spec_fn(T) -> bool, b:
         is_ready(w, *h, *p),
         all_whole(*h, all@),
     ensures
-        forall|f: World, s: Sees| #[trigger] formal::rows_of(
-            search(*h, *p, f, s),
-            founds_of(all@),
-            h.limits@.len(),
-        ) == lines_of(r@),
+        match r {
+            Ok(r) => forall|f: World, s: Sees| #[trigger] formal::rows_of(
+                search(*h, *p, f, s),
+                founds_of(all@),
+                h.limits@.len(),
+            ) == lines_of(r@),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-pub(crate) fn rows_of(h: &Hunt<'_>, p: &Plan, all: &Vec<Vec<Met<'_>>>) -> Vec<Line> {
+pub(crate) fn rows_of(
+    h: &Hunt<'_>,
+    p: &Plan,
+    all: &Vec<Vec<Met<'_>>>,
+    budget: &Budget,
+) -> Result<Vec<Line>, Ended> {
     let mut out: Vec<Line> = Vec::with_capacity(all.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -495,7 +507,7 @@ pub(crate) fn rows_of(h: &Hunt<'_>, p: &Plan, all: &Vec<Vec<Met<'_>>>) -> Vec<Li
         }
         out.push(Line {
             row,
-            behind: events(found),
+            behind: events(found, budget)?,
         });
         i += 1;
     }
@@ -508,7 +520,7 @@ pub(crate) fn rows_of(h: &Hunt<'_>, p: &Plan, all: &Vec<Vec<Met<'_>>>) -> Vec<Li
             assert(formal::rows_of(search(*h, *p, f, s), founds_of(all@), h.limits@.len()) =~= lines_of(out@));
         }
     }
-    out
+    Ok(out)
 }
 
 /// Whether one of some occurrences has another's key.

@@ -25,9 +25,9 @@ use crate::cap::{Capped, capped};
 use crate::consumed::lemma_first_stop;
 #[cfg(verus_keep_ghost)]
 use crate::family::agrees;
-use crate::fresh::fresh;
 #[cfg(verus_keep_ghost)]
 use crate::fresh::{_VERUS_VERIFIED_fresh, limit_in, span_as};
+use crate::fresh::{all_behind, fresh};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
 use crate::given::{ends, lacking};
@@ -160,9 +160,14 @@ fn keys_again(of: &Keys) -> Keys {
         forall|f: World, rule: means::Alert| #[trigger] is_known(*of, f, rule) ==> is_known(r, f, rule),
 )]
 pub(crate) fn found_again(of: &Found) -> Found {
+    proof! { use_type_invariant(of); }
     Found {
         rows: lines_again(&of.rows),
         keys: keys_again(&of.keys),
+        events: match &of.events {
+            Some(all) => Some(all.again()),
+            None => None,
+        },
     }
 }
 
@@ -199,10 +204,19 @@ fn one_known(w: &Here<'_>, rule: &Alert, rows: &Vec<Line>) -> Result<Found, Ende
     let (keys, why) = known_by(w, rule, rows)?;
     match why {
         Some(why) => Err(why),
-        None => Ok(Found {
-            rows: lines_again(rows),
-            keys,
-        }),
+        None => {
+            let looks = matches!(rule.dedup, Some(Dedup::SameEvents(_))) || rule.consumes.is_some();
+            let events = if looks {
+                Some(all_behind(rows, w.budget)?)
+            } else {
+                None
+            };
+            Ok(Found {
+                rows: lines_again(rows),
+                keys,
+                events,
+            })
+        }
     }
 }
 

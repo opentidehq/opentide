@@ -15,6 +15,7 @@ use opentide_semantics::text::{self, glob, starts};
 use opentide_semantics::value::{Record, Text, Value as Means, one as means_one, with};
 use opentide_semantics::words::{Clock, Edges};
 
+use crate::behind::Behind;
 use crate::constant::set;
 use crate::given::Row;
 use crate::keyed::{again, one};
@@ -22,6 +23,7 @@ use crate::matching::{Piece, matches};
 #[cfg(verus_keep_ghost)]
 use crate::matching::{piece_of, pieces_of};
 use crate::read::characters;
+use crate::schedule::Trace;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
@@ -47,6 +49,15 @@ pub struct Event {
     pub fields: Row,
 }
 
+/// An event that a run sees. Its identity is computed once for all runs.
+#[verus_verify]
+pub(crate) struct Seen<'a> {
+    /// The event.
+    of: &'a Event,
+    /// Its identity.
+    behind: &'a Behind,
+}
+
 verus! {
 
 /// An event, to the definition.
@@ -65,9 +76,33 @@ pub open spec fn events_of(of: Seq<Event>) -> Seq<formal::Event> {
     of.map_values(|v: Event| event_of(v))
 }
 
+/// Whether these are the identities of those events.
+pub open(crate) spec fn are_behind(of: Seq<Behind>, events: Seq<Event>) -> bool {
+    &&& of.len() == events.len()
+    &&& forall|i: int|
+        0 <= i < of.len() ==> (#[trigger] of[i]).ids() == Set::<Text>::empty().insert(events[i].id@)
+}
+
 /// The same of those a run sees, which the trace has.
-pub open(crate) spec fn seen_of(of: Seq<&Event>) -> Seq<formal::Event> {
-    of.map_values(|v: &Event| event_of(*v))
+pub open(crate) spec fn seen_of(of: Seq<Seen<'_>>) -> Seq<formal::Event> {
+    of.map_values(|v: Seen<'_>| v.means())
+}
+
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "Verus wants the name for the type invariant"
+)]
+impl<'a> Seen<'a> {
+    /// Its identity stands behind it.
+    #[verifier::type_invariant]
+    closed spec fn wf(self) -> bool {
+        self.behind.ids() == Set::<Text>::empty().insert(self.of.id@)
+    }
+
+    /// The event, to the definition.
+    pub closed spec fn means(self) -> formal::Event {
+        event_of(*self.of)
+    }
 }
 
 /// The parts of a name with `*` in it.
@@ -310,12 +345,12 @@ pub(crate) fn kept_fields(fields: &Row) -> Row {
 #[verus_spec(r =>
     ensures
         line_of(r) == (formal::Tuple {
-            row: event_row(event_of(*v)),
-            behind: Set::empty().insert(v.id@),
+            row: event_row(v.means()),
+            behind: Set::empty().insert(v.means().id),
         }),
 )]
-#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
-pub(crate) fn line(v: &Event) -> Line {
+pub(crate) fn line(v: &Seen<'_>) -> Line {
+    let (v, behind) = (v.event(), v.behind());
     proof! {
         reveal_strlit("$time");
         reveal_strlit("$arrived");
@@ -327,13 +362,75 @@ pub(crate) fn line(v: &Event) -> Line {
     set(&mut row, "$arrived".to_owned(), Value::Time(v.arrived));
     set(&mut row, "$id".to_owned(), Value::Str(v.id.clone()));
     set(&mut row, "$source".to_owned(), Value::Str(v.source.clone()));
-    let mut behind: Vec<String> = Vec::new();
-    behind.push(v.id.clone());
-    proof! {
-        assert(behind@.drop_last() =~= Seq::empty());
-        assert(ids_of(behind@.drop_last()) == Set::<Text>::empty());
-    }
     Line { row, behind }
+}
+
+/// The identity of each event of a trace, to stand behind the rows of all runs.
+#[verus_spec(r =>
+    ensures
+        are_behind(r@, t.events@),
+)]
+pub(crate) fn identities(t: &Trace) -> Vec<Behind> {
+    let mut out: Vec<Behind> = Vec::with_capacity(t.events.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= t.events@.len(),
+            are_behind(out@, t.events@.take(i as int)),
+        decreases t.events@.len() - i,
+    ))]
+    while i < t.events.len() {
+        out.push(Behind::one(&t.events[i].id));
+        i += 1;
+    }
+    proof! { assert(t.events@.take(i as int) =~= t.events@); }
+    out
+}
+
+#[verus_verify]
+impl<'a> Seen<'a> {
+    /// An event with its identity.
+    #[verus_spec(r =>
+        requires
+            behind.ids() == Set::<Text>::empty().insert(of.id@),
+        ensures
+            r.means() == event_of(*of),
+    )]
+    pub(crate) fn new(of: &'a Event, behind: &'a Behind) -> Self {
+        Self { of, behind }
+    }
+
+    /// The same.
+    #[verus_spec(r =>
+        ensures
+            r.means() == self.means(),
+    )]
+    pub(crate) fn again(&self) -> Self {
+        proof! { use_type_invariant(self); }
+        Self {
+            of: self.of,
+            behind: self.behind,
+        }
+    }
+
+    /// The event.
+    #[verus_spec(r =>
+        ensures
+            event_of(*r) == self.means(),
+    )]
+    pub(crate) fn event(&self) -> &'a Event {
+        self.of
+    }
+
+    /// Its identity.
+    #[verus_spec(r =>
+        ensures
+            r.ids() == Set::<Text>::empty().insert(self.means().id),
+    )]
+    pub(crate) fn behind(&self) -> Behind {
+        proof! { use_type_invariant(self); }
+        self.behind.again()
+    }
 }
 
 /// Whether a time is not before the start of a window.
@@ -381,7 +478,7 @@ pub(crate) fn not_over(to: &Value, at: i64, edges: Edges) -> bool {
         ),
 )]
 pub(crate) fn read_source(
-    events: &Vec<&Event>,
+    events: &Vec<Seen<'_>>,
     names: &Vec<String>,
     clock: Clock,
     from: &Value,
@@ -411,7 +508,8 @@ pub(crate) fn read_source(
         decreases events@.len() - i,
     ))]
     while i < events.len() {
-        let v = events[i];
+        let seen = &events[i];
+        let v = seen.event();
         proof! {
             reveal(Seq::filter);
             assert(all.take(i + 1).drop_last() =~= all.take(i as int));
@@ -431,7 +529,7 @@ pub(crate) fn read_source(
         };
         if ours {
             proof_decl! { let ghost was = out@; }
-            let new = line(v);
+            let new = line(seen);
             proof! { assert(lines_of(was.push(new)) =~= lines_of(was).push(line_of(new))); }
             out.push(new);
         }

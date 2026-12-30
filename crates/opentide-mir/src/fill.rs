@@ -25,6 +25,7 @@ use opentide_semantics::value::{
 };
 use opentide_semantics::words::OnEmpty;
 
+use crate::behind::Behind;
 use crate::columns::own_value;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
@@ -643,7 +644,7 @@ fn add_point(
     let mut out: Vec<Line> = Vec::with_capacity(1);
     out.push(Line {
         row,
-        behind: Vec::new(),
+        behind: Behind::none(),
     });
     proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
     Ok(out)

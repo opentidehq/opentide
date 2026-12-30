@@ -144,7 +144,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
         _ => Rows::Sequences,
     };
     let plan = work.pipes(plan, of, &pipes);
-    work.lower.s.finish(plan)
+    work.lower.s.finish_boxing(plan)
 }
 
 fn range(node: &SyntaxNode) -> std::ops::Range<usize> {

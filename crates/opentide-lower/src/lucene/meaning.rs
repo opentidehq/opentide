@@ -144,6 +144,8 @@ pub open spec fn gone(part: Part) -> bool
 {
     match part.says {
         Says::Asks(_, Query::Text { text, .. }) => wordless(text@) || unsure(text@),
+        Says::Asks(_, Query::Like(bits)) => prefix_of(bits@) matches Some(text) && (wordless(text)
+            || unsure(text)),
         Says::Asks(..) => false,
         Says::List { of, .. } => forall|i: int|
             0 <= i < of@.len() ==> gone((#[trigger] of@[i]).part),
@@ -171,6 +173,16 @@ pub open spec fn unstated(solr: bool, of: Seq<Clause>, mixed: bool, top: bool) -
     |
         0 <= i < j < of.len() && (#[trigger] of[i]).role is Should && !((
         #[trigger] of[j]).role is Should) && gone(of[j].part))
+    ||| overtakes(of)
+}
+
+/// The same where nothing is required: in `a OR NOT b AND NOT c`, `AND` requires `a`
+/// where `b` is none.
+pub open spec fn overtakes(of: Seq<Clause>) -> bool {
+    exists|i: int, j: int, k: int|
+        0 <= i < j < k < of.len() && (#[trigger] of[i]).role is Should && !((
+        #[trigger] of[j]).role is Should) && gone(of[j].part) && !((
+        #[trigger] of[k]).role is Should)
 }
 
 /// The column a module has for a field.
@@ -279,10 +291,29 @@ pub open spec fn bare(quoted: bool, near: Option<String>) -> bool {
     !quoted && near is None
 }
 
-/// "A text without a word is no clause" of a field that is cut into words.
+/// The text of a pattern that is one and a `*` after it: `te*`.
+pub open spec fn prefix_of(bits: Seq<Bit>) -> Option<Text> {
+    if bits.len() == 2 && bits[1] is Run {
+        match bits[0] {
+            Bit::Is(text) => Some(text@),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// "A text without a word is no clause" of a field that is cut into words, nor for
+/// Kibana such a text before a `*`. One with a distance stays, for it is not cut.
 pub open spec fn no_clause(q: Asked, name: Text, query: Query) -> bool {
-    query matches Query::Text { text, quoted, near } && wordless(text@) && kept(q, name) is Words
-        && !(bare(quoted, near) && one_sided(text@) is Some) && !(far(near) && !quoted)
+    kept(q, name) is Words && match query {
+        Query::Text { text, quoted, near } => wordless(text@) && !(bare(quoted, near) && one_sided(
+            text@,
+        ) is Some) && (quoted || near is None),
+        Query::Like(bits) => q.dialect is Elastic && (prefix_of(bits@) matches Some(text)
+            && wordless(text)),
+        _ => false,
+    }
 }
 
 /// Whether a clause holds: `field:query`, or a query alone.
@@ -348,15 +379,15 @@ pub open spec fn boxed(q: Asked, name: Text, v: Value, text: Text) -> bool {
 }
 
 /// "A range with one end": the operator a text begins with, and what follows it.
-/// "`>=` alone is `>` of `=`."
+/// "`>=` alone is `>` of `=`, and `>` alone a text."
 pub open spec fn one_sided(text: Text) -> Option<(Order, Text)> {
     if text.len() > 2 && text[0] == '>' && text[1] == '=' {
         Some((Order::Ge, text.skip(2)))
     } else if text.len() > 2 && text[0] == '<' && text[1] == '=' {
         Some((Order::Le, text.skip(2)))
-    } else if text.len() > 0 && text[0] == '>' {
+    } else if text.len() > 1 && text[0] == '>' {
         Some((Order::Gt, text.skip(1)))
-    } else if text.len() > 0 && text[0] == '<' {
+    } else if text.len() > 1 && text[0] == '<' {
         Some((Order::Lt, text.skip(1)))
     } else {
         None
@@ -379,9 +410,30 @@ pub open spec fn texted(
         _ => if far(near) && !quoted {
             // "A box: the words within a distance."
             boxed(q, "fuzzy"@, v, text)
+        } else if near is Some && !quoted {
+            exact(q, v, how, text)
         } else {
             equals(q, v, how, text, quoted, far(near))
         },
+    }
+}
+
+/// `field:text~0`: "the text itself, not cut into words, which only a field of texts
+/// is asked for".
+pub open spec fn exact(q: Asked, v: Value, how: Kept, text: Text) -> bool {
+    match how {
+        Kept::Words | Kept::Other | Kept::Whole(Ty::Version) => boxed(q, "fuzzy"@, v, text),
+        // A number that is not known to be one has no such query.
+        Kept::Whole(Ty::Unknown) => is_read(q, v, Ty::Text, read(text, false, Ty::Text)),
+        Kept::Whole(Ty::Text) | Kept::Wildcard | Kept::Constant | Kept::Folded => equals(
+            q,
+            v,
+            how,
+            text,
+            false,
+            false,
+        ),
+        Kept::Whole(_) | Kept::Stamp => false,
     }
 }
 
@@ -396,10 +448,7 @@ pub open spec fn sided(q: Asked, name: Text, v: Value, how: Kept, order: Order, 
         within: order is Ge || order is Le,
     };
     let none = End { text: None, within: bound.within };
-    if end.len() == 0 {
-        // Nothing is before or after no value.
-        false
-    } else if order is Gt || order is Ge {
+    if order is Gt || order is Ge {
         in_range(q, name, v, how, bound, none)
     } else {
         in_range(q, name, v, how, none, bound)

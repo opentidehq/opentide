@@ -29,6 +29,7 @@ use crate::apply::apply;
 use crate::asked::has_name;
 #[cfg(verus_keep_ghost)]
 use crate::asked::lists;
+use crate::behind::Behind;
 use crate::boxed::boxed;
 use crate::budget::{Budget, deeper};
 use crate::constant::set;
@@ -64,7 +65,7 @@ use crate::simple::{
 use crate::size::{hold_expanded, keep_lines};
 use crate::source::{kept_fields, read_source};
 use crate::spread::{Grid, expand_row, hop_row};
-use crate::table::{Line, lay, same_ids, same_line, stay};
+use crate::table::{Line, lay, same_line, stay};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of, naming_if, paired, tag_of};
 #[cfg(verus_keep_ghost)]
@@ -683,8 +684,8 @@ fn read_reference(rows: &Vec<Row>) -> Vec<Line> {
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
-        let behind: Vec<String> = Vec::new();
-        proof! { assert(ids_of(behind@) == Set::<Text>::empty()); }
+        let behind = Behind::none();
+        proof! { assert(behind.ids() == Set::<Text>::empty()); }
         out.push(Line {
             row: kept_fields(&rows[i]),
             behind,
@@ -1466,7 +1467,7 @@ fn map(
                 let mut row = stay(&rows[i].row, keep, drop);
                 lay(&mut row, &names, &values);
                 let mut some: Vec<Line> = Vec::new();
-                let behind = same_ids(&rows[i].behind);
+                let behind = rows[i].behind.again();
                 some.push(Line { row, behind });
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)
@@ -1546,8 +1547,8 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
                 proof! { assert(record_of(row) =~= Seq::empty()); }
                 lay(&mut row, columns, &values);
                 let mut some: Vec<Line> = Vec::new();
-                let behind: Vec<String> = Vec::new();
-                proof! { assert(ids_of(behind@) == Set::<Text>::empty()); }
+                let behind = Behind::none();
+                proof! { assert(behind.ids() == Set::<Text>::empty()); }
                 some.push(Line { row, behind });
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)

@@ -7,9 +7,9 @@ use opentide_core::ByteSpan;
 use opentide_lucene::reading::{Clause, Name, Part, Query, Role, Says};
 use vstd::prelude::*;
 
-use super::has_no_word;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, clause, gone, product_says, said, some_are, unstated};
+use super::meaning::{Asked, clause, gone, overtakes, product_says, said, some_are, unstated};
+use super::{has_no_word, prefix_of};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::every_value;
 use crate::seal::Connective;
@@ -172,35 +172,66 @@ pub proof fn lemma_joined(all: bool, of: Seq<Option<bool>>)
             0 <= i < of.len() ==> #[trigger] of[i] != Some(false)),
         !all && joined(all, of) is Some ==> (joined(all, of) == Some(true) <==> exists|i: int|
             0 <= i < of.len() && #[trigger] of[i] == Some(true)),
+{
+    lemma_none(all, of);
+    lemma_one(all, of);
+    if joined(all, of) == Some(!all) {
+        let i = choose|i: int| 0 <= i < of.len() && #[trigger] of[i] == Some(!all);
+        assert(of[i] == Some(!all));
+        assert(all ==> of[i] == Some(false));
+    }
+    if all && exists|i: int| 0 <= i < of.len() && #[trigger] of[i] == Some(false) {
+        let i = choose|i: int| 0 <= i < of.len() && #[trigger] of[i] == Some(false);
+        assert(of[i] == Some(!all));
+    }
+    if !all && exists|i: int| 0 <= i < of.len() && #[trigger] of[i] == Some(true) {
+        let i = choose|i: int| 0 <= i < of.len() && #[trigger] of[i] == Some(true);
+        assert(of[i] == Some(!all));
+    }
+}
+
+/// Parts of which none is a clause are none together.
+proof fn lemma_none(all: bool, of: Seq<Option<bool>>)
+    ensures
+        joined(all, of) is None <==> forall|i: int|
+            0 <= i < of.len() ==> (#[trigger] of[i]) is None,
     decreases of.len(),
 {
     if of.len() > 0 {
         let (rest, last) = (of.drop_last(), of.last());
-        lemma_joined(all, rest);
+        lemma_none(all, rest);
         assert(of[of.len() - 1] == last);
-        assert forall|i: int| 0 <= i < rest.len() implies #[trigger] rest[i] == of[i] by {}
         assert forall|i: int| 0 <= i < rest.len() implies #[trigger] of[i] == rest[i] by {}
-        if joined(all, rest) is Some && !(forall|i: int|
-            0 <= i < rest.len() ==> (#[trigger] rest[i]) is None) {
+        if joined(all, rest) is Some {
             let i = choose|i: int| 0 <= i < rest.len() && !((#[trigger] rest[i]) is None);
             assert(of[i] == rest[i]);
         }
-        if all && joined(all, of) == Some(true) {
-            assert forall|i: int| 0 <= i < of.len() implies #[trigger] of[i] != Some(false) by {
-                if i < rest.len() {
-                    assert(rest[i] != Some(false));
-                } else {
-                    assert(of[i] == last);
-                }
+    }
+}
+
+/// The one that decides: a false part of `all`, a true one of `any`.
+proof fn lemma_one(all: bool, of: Seq<Option<bool>>)
+    ensures
+        joined(all, of) == Some(!all) <==> exists|i: int|
+            0 <= i < of.len() && #[trigger] of[i] == Some(!all),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let (rest, last) = (of.drop_last(), of.last());
+        lemma_one(all, rest);
+        if joined(all, of) == Some(!all) {
+            if last == Some(!all) {
+                assert(of[of.len() - 1] == Some(!all));
+            } else {
+                let i = choose|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == Some(!all);
+                assert(of[i] == Some(!all));
             }
         }
-        if all && joined(all, rest) == Some(false) {
-            let i = choose|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == Some(false);
-            assert(of[i] == rest[i]);
-        }
-        if !all && joined(all, rest) == Some(true) {
-            let i = choose|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == Some(true);
-            assert(of[i] == rest[i]);
+        if exists|i: int| 0 <= i < of.len() && #[trigger] of[i] == Some(!all) {
+            let i = choose|i: int| 0 <= i < of.len() && #[trigger] of[i] == Some(!all);
+            if i < rest.len() {
+                assert(rest[i] == Some(!all));
+            }
         }
     }
 }
@@ -533,10 +564,50 @@ fn nobody_states(of: &[Clause], mixed: bool, solr: bool, top: bool) -> bool {
     if solr && (mixed || !top && negative(of)) {
         return true;
     }
-    if !has(of, Role::Must) || !has(of, Role::Should) {
-        return false;
+    if overtaken(of) {
+        return true;
     }
-    !lasting(of) || shifting(of)
+    has(of, Role::Must) && has(of, Role::Should) && (!lasting(of) || shifting(of))
+}
+
+/// Whether an optional clause is before one that may be none, before another that is
+/// not optional.
+#[verus_spec(r =>
+    ensures
+        r == overtakes(of@),
+)]
+fn overtaken(of: &[Clause]) -> bool {
+    let (mut after, mut lost) = (false, false);
+    let mut i = 0;
+    proof_decl! { let ghost (mut first, mut second) = (0int, 0int); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            after ==> 0 <= first < i && of@[first].role is Should,
+            !after ==> forall|k: int| 0 <= k < i ==> !((#[trigger] of@[k]).role is Should),
+            lost ==> after && first < second < i && !(of@[second].role is Should) && gone(of@[second].part),
+            !lost ==> forall|a: int, b: int| 0 <= a < b < i && (#[trigger] of@[a]).role is Should ==> (#[trigger] of@[b]).role is Should || !gone(of@[b].part),
+            forall|a: int, b: int, c: int| 0 <= a < b < c < i && (#[trigger] of@[a]).role is Should && !((#[trigger] of@[b]).role is Should) && gone(of@[b].part) ==> (#[trigger] of@[c]).role is Should,
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if matches!(of[i].role, Role::Should) {
+            if !after {
+                proof! { first = i as int; }
+            }
+            after = true;
+        } else if lost {
+            proof! {
+                assert(of@[first].role is Should && !(of@[second].role is Should) && !(of@[i as int].role is Should));
+            }
+            return true;
+        } else if after && may_be_none(&of[i].part) {
+            proof! { second = i as int; }
+            lost = true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether a list has a clause of a role.
@@ -654,6 +725,10 @@ fn shifting(of: &[Clause]) -> bool {
 fn may_be_none(part: &Part) -> bool {
     match &part.says {
         Says::Asks(_, Query::Text { text, .. }) => has_no_word(text),
+        Says::Asks(_, Query::Like(bits)) => match prefix_of(bits) {
+            Some(text) => has_no_word(text),
+            None => false,
+        },
         Says::Asks(..) => false,
         Says::List { of, .. } => {
             let mut i = 0;
