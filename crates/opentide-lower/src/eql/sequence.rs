@@ -2146,7 +2146,7 @@ fn but_for(events: Plan, one: Plan) -> Plan {
     ensures
         is_numbered(r.formal(), n as int, events.formal(), by@, runs),
 )]
-fn numbered(n: usize, events: Plan, by: Vec<Term>, runs: Option<i64>) -> Step {
+pub(super) fn numbered(n: usize, events: Plan, by: Vec<Term>, runs: Option<i64>) -> Step {
     proof_decl! { let ghost (input, keys) = (events.formal(), by@); }
     let step = Step::new(&step_name(n + 1), events, by);
     proof_decl! { let ghost first = step.formal(); }
