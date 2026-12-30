@@ -389,7 +389,7 @@ pub struct EditorLatency {
 /// as it runs, and the user presses Ctrl+Space between two pulls or during
 /// one. The run opens `document` in the heavy workspace, pulls its
 /// diagnostics and the workspace's three times, then [`EDITOR_CYCLES`] times pulls
-/// the workspace again and, [a few milliseconds](completion_delay) later, asks
+/// the workspace again and, a few milliseconds later (`completion_delay`), asks
 /// for a completion: the time that
 /// completion waits is what a server that runs the pull to its end first
 /// makes the user wait for.
