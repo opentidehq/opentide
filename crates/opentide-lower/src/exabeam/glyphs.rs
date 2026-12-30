@@ -170,7 +170,7 @@ pub proof fn lemma_writes(of: Seq<Glyph>)
 
 /// The characters of a text.
 #[verus_spec(r => ensures r@ == of@)]
-pub(super) fn characters(of: &str) -> Vec<char> {
+pub(crate) fn characters(of: &str) -> Vec<char> {
     let mut out: Vec<char> = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
