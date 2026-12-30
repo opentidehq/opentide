@@ -160,7 +160,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["arrays.length"]
-code = "The `size` of the list. Of a path through several repeated fields, the number of elements of the last one in all the elements of those before it: \"If multiple repeated fields are along the path, returns the total number of repeated field elements.\""
+code = "The `size` of the list. Of a path through several repeated fields, the number of elements of the last one in all the elements of those before it: \"If multiple repeated fields are along the path, returns the total number of repeated field elements.\" That these are the elements of the last field only, not of every field on the path, is our reading of it."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
