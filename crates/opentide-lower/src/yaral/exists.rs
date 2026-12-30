@@ -185,8 +185,8 @@ impl Lowering<'_, '_> {
         self.named(input, if own { "$id" } else { ROW }, ctx)
     }
 
-    /// `$e` as a test of how many there are, or nothing where a part says
-    /// something else.
+    /// `$e` or `#e` as a test of how many there are, or nothing where a part
+    /// says something else.
     // unproved(pending #5246)
     pub(super) fn existence(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
         let at = part.at;
@@ -204,6 +204,17 @@ impl Lowering<'_, '_> {
                 .iter()
                 .any(|s| matches!(s.is, Kind::Int(0)) && self.session.written(s.at) == "0");
             return (table && !with_zero).then(|| self.boxed_as(part, "yaral.count", ctx));
+        }
+        // A count alone states that there is one: `#e > 0`.
+        if let Kind::Count(name) = &part.is {
+            if !matches!(ctx, Ctx::Grouped) {
+                return None;
+            }
+            let count = self.count_of(name, at, ctx);
+            return Some(
+                Predicate::test(count, Op::Gt, vec![zero], Truth::False)
+                    .at(place, self.session.via()),
+            );
         }
         let Kind::Variable(_) = part.is else {
             return None;

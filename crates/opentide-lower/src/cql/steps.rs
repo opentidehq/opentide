@@ -60,6 +60,17 @@ pub(super) use fields::{all_free, by_bit, flags_given, own_names_all, widths_giv
 pub(super) use fields::{as_flags, as_widths, flag_open};
 pub(super) use written::{each_once, given, names_written, switched, text_written};
 
+verus! {
+
+/// Whether what this crate still says without a proof holds: the contracts of
+/// `steps/pending`, and those of the values, conditions and boxes that a stage asks for.
+///
+/// Nothing defines it, and nothing proves it. A function that asks for it is proved only as
+/// far as those contracts are true, and one that does not is proved outright. It goes, with
+/// the last of those contracts, in #5245.
+pub uninterp spec fn pending_holds() -> bool;
+
+} // verus!
 /// A field that a stage sets.
 #[verus_verify]
 pub(super) struct Field {
@@ -100,7 +111,7 @@ impl Lowerer<'_> {
         ensures
             forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> says_plan(plan.formal(), p),
     )]
-    fn placed(&self, plan: Plan, at: ByteSpan) -> Plan {
+    fn plan_placed(&self, plan: Plan, at: ByteSpan) -> Plan {
         placed::plan(&self.s, plan, at)
     }
 
@@ -169,7 +180,7 @@ impl Lowerer<'_> {
         proof! { assert(to.take(all.len() as int) =~= to); }
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
         let node = input.map(set);
-        flow.plan = self.placed(node, at);
+        flow.plan = self.plan_placed(node, at);
         proof! {
             lemma_put(node.formal(), input.formal(), set@, all, more, self.plans(), was.shape(self.query@),
                 was.cols.kept(), flow.cols.kept(), was.said@, values, does);

@@ -21,10 +21,31 @@ const URL_PARTS: [&str; 8] = [
     "scheme", "username", "password", "host", "port", "path", "fragment", "query",
 ];
 
+/// Whether an argument that names a field (`as` is one) does it in backticks, which no
+/// field's name has: the call is the vendor's.
+pub(super) fn names_in_backticks(call: &Call) -> bool {
+    let Some(function) = call.function() else {
+        return false;
+    };
+    call.args.iter().any(|(name, value)| {
+        let names = function
+            .parameters
+            .iter()
+            .any(|p| &p.name == name && p.ty == "field");
+        names && value.elements().iter().any(super::given::in_backticks)
+    })
+}
+
 impl Lowerer<'_> {
     /// What is known of a call that is not lowered.
+    ///
+    /// A call's box is told what a box of a form is told, the row, the call's text, the
+    /// rest of the event and the elements that are looked at, and then the values of
+    /// the arguments: `getField(foo)` reads the field that `foo` holds, and
+    /// `lower(field=x, locale="tr")` the field `x`, so the same arguments may be
+    /// answered apart from one event to the next (review (a) of #5727, R1).
     pub(super) fn signature_box(&mut self, call: &Call, why: Why, cols: &Columns) -> Boxed {
-        let mut args = Vec::new();
+        let mut args = self.told(cols, call.at);
         for (name, value) in &call.args {
             let at = value.at;
             let is_field = call.function().is_some_and(|f| {
@@ -182,6 +203,9 @@ impl Lowerer<'_> {
 
     /// The functions that are filters.
     pub(super) fn call_test(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
+        if names_in_backticks(call) {
+            return None;
+        }
         let at = call.at;
         let test = match call.name.as_str() {
             "test" => {

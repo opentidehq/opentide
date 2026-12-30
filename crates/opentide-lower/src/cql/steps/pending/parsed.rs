@@ -1,16 +1,19 @@
-//! The fields that parsed texts and fixed widths write (S-C): the stages and calls that are not proved yet, each behind a contract
-//! marked TEMPORARY. Its family's proof takes the entries over and deletes this file.
+//! The fields that parsed texts and fixed widths write: the stages and calls that are not proved yet, each behind a contract
+//! that is stated under `pending_holds` and not proved. Its family's proof takes the entries over and
+//! deletes this file.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// TEMPORARY contract: `lowercase()`, `parseFixedWidth()`, the flags of a number
+    /// Stated and not proved yet: `lowercase()`, `parseFixedWidth()`, the flags of a number
     /// and the two beta functions. Whether the call is one of them.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -33,10 +36,12 @@ impl Lowerer<'_> {
         self.field_step(call, flow, at)
     }
 
-    /// TEMPORARY contract: `parseCsv()`, `kvParse()` and `parseJson()`.
+    /// Stated and not proved yet: `parseCsv()`, `kvParse()` and `parseJson()`.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

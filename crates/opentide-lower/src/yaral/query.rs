@@ -4,6 +4,8 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+use super::spelled::written_of_path;
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
@@ -423,18 +425,48 @@ impl Lowering<'_, '_> {
         }
         out
     }
+}
 
+#[verus_verify]
+impl Lowering<'_, '_> {
     /// The column of the groups that has the value of a field, where `match`
     /// groups by it.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(column) => exists|i: int|
+                    0 <= i < self.matched@.len() && (#[trigger] self.matched@[i]).of@ == path.of@
+                        && self.matched@[i].path@ == written_of_path(*path)
+                        && self.matched@[i].column@ == column@,
+                None => forall|i: int|
+                    0 <= i < self.matched@.len() ==> (#[trigger] self.matched@[i]).of@ != path.of@
+                        || self.matched@[i].path@ != written_of_path(*path),
+            },
+    )]
     pub(super) fn grouped_by(&self, path: &Path) -> Option<&str> {
         let written = written_of(path);
-        let mut fields = self.matched.iter();
-        fields
-            .find(|field| field.of == path.of && field.path == written)
-            .map(|field| field.column.as_str())
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.matched@.len(),
+                written@ == written_of_path(*path),
+                forall|k: int|
+                    0 <= k < i ==> (#[trigger] self.matched@[k]).of@ != path.of@
+                        || self.matched@[k].path@ != written_of_path(*path),
+            decreases self.matched@.len() - i,
+        ))]
+        while i < self.matched.len() {
+            let field = &self.matched[i];
+            if field.of.as_str() == path.of.as_str() && field.path.as_str() == written.as_str() {
+                return Some(field.column.as_str());
+            }
+            i += 1;
+        }
+        None
     }
+}
 
+impl Lowering<'_, '_> {
     /// The conditions of `events`, sorted into filters, keys and the rest.
     // unproved(pending #5246)
     pub(super) fn events<'p>(&mut self, parts: &'p Query) -> Events<'p> {

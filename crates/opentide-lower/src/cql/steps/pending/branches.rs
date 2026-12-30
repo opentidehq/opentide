@@ -1,15 +1,18 @@
-//! Case, match, saved searches and createEvents() (S-B): the stages and calls that are not proved yet, each behind a contract
-//! marked TEMPORARY. Its family's proof takes the entries over and deletes this file.
+//! Case, match, saved searches and createEvents(): the stages and calls that are not proved yet, each behind a contract
+//! that is stated under `pending_holds` and not proved. Its family's proof takes the entries over and
+//! deletes this file.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// TEMPORARY contract: `createEvents()`.
+    /// Stated and not proved yet: `createEvents()`.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -26,10 +29,12 @@ impl Lowerer<'_> {
         self.create_events(call, flow, at);
     }
 
-    /// TEMPORARY contract: `case { }`.
+    /// Stated and not proved yet: `case { }`.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -51,10 +56,12 @@ impl Lowerer<'_> {
         self.case_step(branches, flow, at);
     }
 
-    /// TEMPORARY contract: `match { }`.
+    /// Stated and not proved yet: `match { }`.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -77,10 +84,12 @@ impl Lowerer<'_> {
         self.match_step(field, branches, flow, at);
     }
 
-    /// TEMPORARY contract: a saved search.
+    /// Stated and not proved yet: a saved search.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
