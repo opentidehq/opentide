@@ -33,7 +33,8 @@ fn an_unnamed_column_is_named_for_its_literal() {
 
 /// `count` `let`s, each of a number.
 fn lets(count: usize) -> String {
-    (0..count).map(|k| format!("let a{k} = {k};\n")).collect()
+    let each: Vec<String> = (0..count).map(|k| format!("let a{k} = {k};\n")).collect();
+    each.concat()
 }
 
 /// Whether the whole query is one box, for what its names stand for.

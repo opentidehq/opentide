@@ -110,7 +110,7 @@ fn a_list_keeps_the_sign_of_its_numbers() {
 #[test]
 fn a_text_that_is_not_plain_words_is_not_matched_by_words() {
     for (text, values) in [("a-b", "[{\"const\":\"a-b\"}]"), ("  ", "[]")] {
-        let made = matched(&format!("process.command_line : \"{text}\""));
+        let made = matched(&format!("message : \"{text}\""));
         let words = format!("\"op\":\"word\",\"values\":{values}");
         assert!(!made.contains(&words), "{text}: {made}");
     }

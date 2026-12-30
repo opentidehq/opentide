@@ -12,16 +12,12 @@ fn module(query: &str) -> String {
 
 /// A module without where its parts are, which depends on how the query is written.
 fn without_places(module: &str) -> String {
-    let mut out = String::new();
-    let mut rest = module;
-    while let Some(start) = rest.find("\"at\":[") {
-        out.push_str(&rest[..start]);
-        let end = rest[start..]
-            .find(']')
-            .map_or(rest.len(), |end| start + end + 1);
-        rest = &rest[end..];
+    let mut parts = module.split("\"at\":[");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str(part.split_once(']').map_or("", |(_, after)| after));
     }
-    out + rest
+    out
 }
 
 /// Every order of some lines.
