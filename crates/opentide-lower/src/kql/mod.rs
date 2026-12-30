@@ -121,6 +121,7 @@ fn one_box(profile: &'static Profile, source: &str, dialect: Dialect) -> Result<
     let text = vec![BoxArgument::Of(Term::text(source))];
     let of = Boxed::new("kql", Why::Unsupported, text);
     let at = ByteSpan::new(0, source.len());
+    session.too_large(at);
     session.finish(Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]))
 }
 
@@ -577,8 +578,8 @@ const fn has_room(calls: usize, expansions: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS, MOST_WORK, Session,
-        fits, has_room, lower, parts_in, profile, read,
+        Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS, MOST_LEVELS,
+        MOST_WORK, Session, fits, has_room, lower, parts_in, profile, read,
     };
     use crate::form::{int, list, object, text};
 
@@ -736,6 +737,80 @@ mod tests {
         let often = ["X"; 40].join(", ");
         more(8_000, &|n| format!("{}union {often}", wide(n)));
         more(8_000, &|n| format!("{}search in ({often}) 'b'", wide(n)));
+    }
+
+    /// What a module has no room for is a box, and the lowering says where (#5243).
+    #[test]
+    fn each_box_for_size_is_said() {
+        let said = |query: &str| {
+            let lowered = lower(query, Dialect::Sentinel).unwrap();
+            assert_eq!(lowered.gave_up, None, "{query}");
+            lowered.large
+        };
+        // Within every limit: none.
+        assert_eq!(said("print x = 1 + (1 + 1)"), vec![]);
+        // An expression too deep for a module, at the level where it is made.
+        let deep = |levels: usize| {
+            let (open, close) = ("(1 + ".repeat(levels), ")".repeat(levels));
+            format!("print x = {open}1{close}")
+        };
+        assert_eq!(said(&deep(10)), vec![]);
+        assert!(!said(&deep(MOST_LEVELS + 5)).is_empty());
+        // An expression with too many parts.
+        let wide = |parts: usize| format!("print x = dynamic([{}])", vec!["1"; parts].join(", "));
+        assert_eq!(said(&wide(100)), vec![]);
+        assert!(!said(&wide(LARGEST + 1)).is_empty());
+        // Names that stand in too many expansions.
+        let names = |n: usize| {
+            let chain = (1..n).fold(String::new(), |text, k| {
+                text + &format!(
+                    "let a{k} = a{} + 1;
+",
+                    k - 1
+                )
+            });
+            format!("let a0 = 1;\n{chain}print x = a{}", n - 1)
+        };
+        assert_eq!(said(&names(10)), vec![]);
+        assert!(!said(&names(MOST_EXPANSIONS + 5)).is_empty());
+        // More expansions than a query may make: of a value, a function, a table
+        // that is a `let` of a value, and one that is of a table; each a place.
+        let many = MOST_CALLS + 5;
+        let uses = |each: &str| vec![each; many].join(" + ");
+        let tables = |each: &str| format!("union {}", vec![each; many].join(", "));
+        // Each use past the limit is a box, said at the use: the whole expression
+        // is also too large, which says nothing of where the limit was met.
+        let at_use = |query: &str, each: &str| {
+            let lowered = lower(query, Dialect::Sentinel).unwrap();
+            lowered
+                .large
+                .iter()
+                .any(|at| query.get(at.start..at.end) == Some(each))
+        };
+        assert!(at_use(&format!("let a = 1;\nprint x = {}", uses("a")), "a"));
+        assert!(at_use(
+            &format!("let f = () {{ 1 }};\nprint x = {}", uses("f()")),
+            "f()"
+        ));
+        let g = format!("let f = () {{ T }};\n{}", tables("f()"));
+        assert!(!said(&g).is_empty());
+        let lets = (0..many).fold(String::new(), |text, n| {
+            text + &format!(
+                "let t{n} = T | where a == {n};
+"
+            )
+        });
+        let names: Vec<String> = (0..many).map(|n| format!("t{n}")).collect();
+        assert!(!said(&format!("{lets}union {}", names.join(", "))).is_empty());
+        // Tables inside tables.
+        let nested = |levels: usize| format!("{}T{}", "(".repeat(levels), ")".repeat(levels));
+        assert_eq!(said(&nested(10)), vec![]);
+        assert!(!said(&nested(MOST_LEVELS + 5)).is_empty());
+        // The whole query as one box, for what its names stand for.
+        let query = (0..60).fold("let a0 = 'x';\n".to_owned(), |text, n| {
+            text + &format!("let a{} = strcat(a{n}, a{n});\n", n + 1)
+        }) + "T | where s == a60";
+        assert_eq!(said(&query).len(), 1);
     }
 
     /// A plan is counted once, however many come after it.

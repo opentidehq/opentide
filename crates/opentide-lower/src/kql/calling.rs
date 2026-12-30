@@ -758,6 +758,7 @@ impl Kql<'_> {
             return self.undefined(name, at);
         };
         if !self.may_expand() {
+            self.s.too_large(at);
             return self.undefined(unlabelled(name), at);
         }
         self.enter(name, at);

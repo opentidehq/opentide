@@ -17,8 +17,8 @@ use opentide_semantics::test::test;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, Civil, Match, contains, date, day_number, digits_at, digits_value, fits, fixed_offset,
-    fold, int_text, joined, last_digits, leading, month_days, number_at, regex_matches, second,
-    split,
+    fold, int_text, joined, last_digits, leading, month_days, number_at, read_pattern,
+    regex_matches, second, split,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
@@ -29,9 +29,9 @@ use opentide_semantics::value::{Text, Value, key, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect, Half};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::zone::{ahead, shown_at};
+use opentide_semantics::zone::{ahead, shown_at, zone_file};
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Call, Kind};
+use opentide_yaral::reading::{Argument, Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -40,6 +40,8 @@ use crate::told::filled::{row_truth, row_value};
 use crate::yaral::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::{elements, item, named, seen, steps_of, whole};
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::{is_boolean, source_at, told};
 
 verus! {
 
@@ -147,11 +149,37 @@ pub open spec fn matches_of(pattern: Text, value: Value, asks: Asks) -> Option<S
     }
 }
 
+/// Whether a pattern has two capture groups or more, as RE2 reads it, whether
+/// or not it matches: "Defining two or more capture groups returns a compiler
+/// error" (functions, re.capture); "This regular expression must not contain
+/// more than one capturing group" (re.capture_all).
+pub open spec fn many_groups(pattern: Text, asks: Asks) -> bool {
+    read_pattern(Dialect::Re2, pattern, Seq::empty(), Case::Exact, asks) matches Some(read)
+        && read.groups >= 2
+}
+
 /// `re.capture` and `re.capture_all`. "If the regular expression does not match
-/// any substring in the text, the function returns an empty string"; "Defining
-/// two or more capture groups returns a compiler error", so there is no meaning.
-/// `re.capture_all` gives "every non-overlapping match".
+/// any substring in the text, the function returns an empty string"; a pattern
+/// with two groups or more is a compiler error ([`many_groups`]), so it has no
+/// meaning, with or without a match. `re.capture_all` gives "every
+/// non-overlapping match".
 pub open spec fn capture(value: Value, pattern: Text, every: bool, unknown: Value) -> Value {
+    if many_groups(
+        pattern,
+        if every {
+            Asks::Groups
+        } else {
+            Asks::First
+        },
+    ) {
+        unknown
+    } else {
+        capture_found(value, pattern, every, unknown)
+    }
+}
+
+/// `re.capture` and `re.capture_all` of a pattern that has at most one group.
+pub open spec fn capture_found(value: Value, pattern: Text, every: bool, unknown: Value) -> Value {
     match matches_of(
         pattern,
         value,
@@ -361,10 +389,12 @@ pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value
     }
 }
 
-/// The part of a zone's offset behind its sign, in seconds: `H[H][:M[M]]`.
+/// The part of a zone's offset behind its sign, in seconds: `H[H][:M[M]]`, an hour and a minute
+/// of a clock. The page gives the digits alone: of `99:99` it does not say that it is taken.
 pub open spec fn clock_offset(body: Text) -> Option<int> {
     let parts = split(body, seq![':']);
-    if 1 <= parts.len() <= 2 && two_or_one(parts[0]) && (parts.len() == 1 || two_or_one(parts[1])) {
+    if 1 <= parts.len() <= 2 && two_or_one(parts[0]) && digits_value(parts[0]) < 24 && (parts.len()
+        == 1 || (two_or_one(parts[1]) && digits_value(parts[1]) < 60)) {
         Some(
             3600 * (digits_value(parts[0]) as int) + if parts.len() == 2 {
                 60 * (digits_value(parts[1]) as int)
@@ -399,6 +429,19 @@ pub open spec fn written_offset(zone: Text) -> Option<int> {
             None => None,
         }
     }
+}
+
+/// Whether the vendor takes a zone: "The TZ database name, for example
+/// `America/Los_Angeles`", "The time zone offset from UTC, in the format
+/// `(+|-)H[H][:M[M]]`", and the page's list of valid ones, which has `"UTC"`
+/// and `"GMT"` and says `("PST" is not supported)` and `("EST" is not
+/// supported)` (functions, timestamp.*). `EST` is a name of the database too,
+/// so that a name is in the database is not enough. A name is taken where it has
+/// the database's `Area/Location` form. That is narrower than the page, by our
+/// choice: `Japan` is a name of the database, and is the vendor's to answer.
+pub open spec fn supported_zone(zone: Text) -> bool {
+    written_offset(zone) is Some || zone == "UTC"@ || zone == "GMT"@ || (zone.contains('/')
+        && zone_file(zone) is Some)
 }
 
 /// How far ahead of UTC a zone's clocks are at a second: a written offset, or
@@ -532,18 +575,33 @@ pub open spec fn stamp(of: Civil, format: Text) -> Option<Text> {
 
 /// The `timestamp.get_*` functions, of "an integer representing the number of
 /// seconds past Unix epoch" and a zone that "defaults to \"GMT\"".
+/// No page says what they give of what is no whole number, and their page has it
+/// as `INT`, "an integer representing the number of seconds past Unix epoch":
+/// that is the box. A zone that the vendor
+/// does not take ([`supported_zone`]) is the box too.
 pub open spec fn time_part(name: Text, args: Seq<Value>, unknown: Value) -> Value {
     match argument(args, 0) {
         Value::Int(at) => {
             let gmt = "GMT"@;
-            if name == "timestamp.get_timestamp"@ {
-                let of = local(text_or(args, 2, gmt), at);
+            let zone = text_or(
+                args,
+                if name == "timestamp.get_timestamp"@ {
+                    2
+                } else {
+                    1
+                },
+                gmt,
+            );
+            if !supported_zone(zone) {
+                unknown
+            } else if name == "timestamp.get_timestamp"@ {
+                let of = local(zone, at);
                 match stamp(of, text_or(args, 1, "%F %T"@)) {
                     Some(text) => Value::Str(text),
                     None => unknown,
                 }
             } else {
-                let of = local(text_or(args, 1, gmt), at);
+                let of = local(zone, at);
                 if name == "timestamp.get_date"@ {
                     Value::Str(date_text(of.year, of.month, of.day))
                 } else if name == "timestamp.get_hour"@ {
@@ -560,7 +618,7 @@ pub open spec fn time_part(name: Text, args: Seq<Value>, unknown: Value) -> Valu
                 }
             }
         },
-        _ => Value::Missing,
+        _ => unknown,
     }
 }
 
@@ -591,14 +649,18 @@ pub open spec fn shown(text: Text) -> Option<int> {
 /// past a Unix epoch for the given timestamp string", of the format `%F %T` in a
 /// zone that defaults to GMT. "No page says what `timestamp.as_unix_seconds`
 /// gives for a text that is not a time" (profile, open `bad_time`).
-pub open spec fn unix_seconds(q: Asked, args: Seq<Value>) -> Value {
+pub open spec fn unix_seconds(q: Asked, args: Seq<Value>, unknown: Value) -> Value {
     let zone = text_or(args, 1, "GMT"@);
-    match shown(text_or(args, 0, Seq::empty())) {
-        Some(wall) => match written_offset(zone) {
-            Some(by) => Value::Int(wall - by),
-            None => Value::Int(shown_at(zone, wall)),
-        },
-        None => (q.env.opened)("yaral:bad_time"@).value,
+    if !supported_zone(zone) {
+        unknown
+    } else {
+        match shown(text_or(args, 0, Seq::empty())) {
+            Some(wall) => match written_offset(zone) {
+                Some(by) => Value::Int(wall - by),
+                None => Value::Int(shown_at(zone, wall)),
+            },
+            None => (q.env.opened)("yaral:bad_time"@).value,
+        }
     }
 }
 
@@ -675,8 +737,56 @@ pub open spec fn group(q: Asked, call: Call) -> Value {
     }
 }
 
+/// Whether a part is written as a literal: a text, a number, `-` of a number or
+/// a boolean.
+pub open spec fn is_literal(part: Part) -> bool {
+    match part.is {
+        Kind::Text(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_) => true,
+        Kind::Minus(of) => of.is is Int || of.is is Real,
+        _ => false,
+    }
+}
+
+/// Whether the argument at a place is a literal, or is not written.
+pub open spec fn literal_at(call: Call, at: int) -> bool {
+    at >= call.args@.len() || (call.args@[at].value matches Some(of) && is_literal(of))
+}
+
+/// Whether each argument that a function of `code` takes as a setting is a
+/// literal: the pattern of `re.capture` and `re.capture_all`, the pattern and
+/// the replacement of `re.replace`, the cut set of the `trim` functions, the
+/// delimiter of `strings.split`, the flag of `arrays.min`, the places of
+/// `math.round`, the format and the zone of the `timestamp` functions. "You can
+/// specify time zones using string literals" (functions, timestamp.*), and the
+/// compiler refuses a pattern with two groups, which it can only see in a
+/// literal (re.capture). Of the others the page writes a literal in every
+/// example and does not say what a value of each event gives there: such a call
+/// has no meaning here.
+pub open spec fn settings_written(call: Call) -> bool {
+    let name = call.name@;
+    if name == "re.replace"@ || name == "timestamp.get_timestamp"@ {
+        literal_at(call, 1) && literal_at(call, 2)
+    } else if name == "re.capture"@ || name == "re.capture_all"@ || name == "strings.trim"@ || name
+        == "strings.ltrim"@ || name == "strings.rtrim"@ || name == "strings.split"@ || name
+        == "arrays.min"@ || name == "math.round"@ || name == "timestamp.as_unix_seconds"@
+        || "timestamp.get_"@.is_prefix_of(name) {
+        literal_at(call, 1)
+    } else {
+        true
+    }
+}
+
 /// A function whose row says `code`.
 pub open spec fn coded(q: Asked, call: Call, args: Seq<Value>, unknown: Value) -> Value {
+    if settings_written(call) {
+        coded_of(q, call, args, unknown)
+    } else {
+        unknown
+    }
+}
+
+/// A function whose row says `code`, whose settings are literals.
+pub open spec fn coded_of(q: Asked, call: Call, args: Seq<Value>, unknown: Value) -> Value {
     let name = call.name@;
     if name == "re.capture"@ || name == "re.capture_all"@ {
         capture(
@@ -718,7 +828,7 @@ pub open spec fn coded(q: Asked, call: Call, args: Seq<Value>, unknown: Value) -
     } else if name == "math.round"@ {
         math_round(q, args, unknown)
     } else if name == "timestamp.as_unix_seconds"@ {
-        unix_seconds(q, args)
+        unix_seconds(q, args, unknown)
     } else if "timestamp.get_"@.is_prefix_of(name) {
         time_part(name, args, unknown)
     } else {
@@ -750,12 +860,88 @@ pub open spec fn folded(value: Value) -> Value {
     }
 }
 
+/// Whether an argument is of the kinds that only a metrics function takes: a
+/// name (`period:1d`), a word (`agg:max`) or the wildcard `*`. "Due to the large
+/// number of arguments used in these functions, the example uses named
+/// parameters, which can be specified in any order"; "This is indicated by
+/// using the wildcard token `*` as the filter value" (metrics functions). Another
+/// function has one only inside a metric's filter, where a word is a column of
+/// the metric: "filter:timestamp.get_day_of_week(first_seen) = 3". The metric is
+/// told that filter as it is written ([`vendor_told`]).
+pub open spec fn metric_argument(call: Call, at: int) -> bool {
+    0 <= at < call.args@.len() && (call.args@[at].name is Some || call.args@[at].value is None || (
+    call.args@[at].value matches Some(of) && of.is is Word))
+}
+
+/// Whether a call has such an argument.
+pub open spec fn has_metric_argument(call: Call) -> bool {
+    exists|at: int| metric_argument(call, at)
+}
+
+/// Whether an argument of a metrics function is a filter of the metric: its name
+/// is `filter`, or it is a test. "Filters allow filtering a metric before
+/// aggregation by a value in the pre-computed metric" (metrics functions).
+pub open spec fn is_filter(of: Argument) -> bool {
+    of.value matches Some(part) && (of.name matches Some(name) && name@ == "filter"@ || is_boolean(
+        part.is,
+    ))
+}
+
+/// What the vendor's own answer for a function is told of one argument.
+/// - Of the wildcard `*`: a list of nothing, which is no text `"*"`.
+/// - Of a filter: what it reads and its text, as the box of a part is. It is a
+///   test of each value of the metric, and not of this event, so whether it
+///   holds here says nothing: "filter:value_sum > 10" and "filter:value_sum > 20"
+///   are two filters.
+/// - Of any other: its value.
+pub open spec fn vendor_told_of(q: Asked, of: Argument, value: Value) -> Value {
+    match of.value {
+        None => Value::List(Seq::empty()),
+        Some(part) => if is_filter(of) {
+            Value::List(told(q, part).push(Value::Str(source_at(q.query, part.at))))
+        } else {
+            value
+        },
+    }
+}
+
+/// What the vendor's own answer for a function is told: each argument
+/// ([`vendor_told_of`]), with its name where it has one, as "named parameters,
+/// which can be specified in any order" (metrics functions). A named one is the
+/// list of its name and its value, any other the list of its value.
+pub open spec fn vendor_told(q: Asked, call: Call, args: Seq<Value>) -> Seq<Value> {
+    Seq::new(
+        args.len(),
+        |i: int|
+            if 0 <= i < call.args@.len() {
+                let value = vendor_told_of(q, call.args@[i], args[i]);
+                match call.args@[i].name {
+                    Some(name) => Value::List(seq![Value::Str(name@), value]),
+                    None => Value::List(seq![value]),
+                }
+            } else {
+                Value::List(seq![args[i]])
+            },
+    )
+}
+
 /// What a call gives, of the values of its arguments in the order written: a
-/// function of arrays has the list of a repeated field, `missing` stands for
-/// `*`, and a word of a metric is its text. `unknown` is the answer where the
-/// call has no meaning here. "You can use the nocase modifier after strings"
-/// (functions, re.regex); after another function it has no meaning here.
+/// function of arrays has the list of a repeated field, `*` is the text `*`,
+/// and a word of a metric is its text. `unknown` is the answer where the call
+/// has no meaning here: a named argument, a word or `*` beside a function that
+/// is not the vendor's own ([`metric_argument`]). "You can use the nocase
+/// modifier after strings" (functions, re.regex); no page says that `nocase`
+/// may follow another function, and there it has no meaning here.
 pub open spec fn call_value(q: Asked, call: Call, args: Seq<Value>, unknown: Value) -> Value {
+    if has_metric_argument(call) && defined(call.name@) != Some(Defined::Vendor) {
+        unknown
+    } else {
+        call_value_of(q, call, args, unknown)
+    }
+}
+
+/// What a call gives, where its arguments are of the kinds its function takes.
+pub open spec fn call_value_of(q: Asked, call: Call, args: Seq<Value>, unknown: Value) -> Value {
     let name = call.name@;
     if name == "re.regex"@ && args.len() == 2 {
         let pattern = text_or(args, 1, Seq::empty());
@@ -786,7 +972,7 @@ pub open spec fn call_value(q: Asked, call: Call, args: Seq<Value>, unknown: Val
                 };
                 Value::Bool(row_truth(q.env, q.own, q.now, row, given) == Truth::True)
             },
-            Some(Defined::Vendor) => (q.said)(name, args),
+            Some(Defined::Vendor) => (q.said)(name, vendor_told(q, call, args)),
             Some(Defined::Here) => coded(q, call, args, unknown),
             _ => unknown,
         }

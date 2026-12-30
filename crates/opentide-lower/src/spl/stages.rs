@@ -202,7 +202,7 @@ impl Lowering<'_> {
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
         let table = if first {
-            self.window(table, &search.times, false)
+            self.window(table, search, false)
         } else {
             table
         };
