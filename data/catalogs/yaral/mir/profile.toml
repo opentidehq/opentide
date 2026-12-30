@@ -18,15 +18,15 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions; https
 
 [[answer]]
 to = "missing"
-says = "An absent field reads as the zero value of its type: \"\" for text, 0 for a number, false for a boolean, and the value numbered 0 of an enum. An entity's type is the one enum whose page lists no such value: an absent one stays missing, which is none of the listed values. A test therefore never sees a missing value, so `and`, `or` and `not` are two-valued. A rule drops a detection whose match variable has a zero value, unless `allow_zero_values` is on or the variable is assigned from a function; Search does not."
+says = "An absent field reads as the zero value of its type: \"\" for text, 0 for a number, false for a boolean, and the value numbered 0 of an enum. An entity's type is the one enum whose page lists no such value: an absent one stays missing, which is none of the listed values. A test therefore never sees a missing value, so `and`, `or` and `not` are two-valued. A rule drops a detection whose match variable has a zero value, unless `allow_zero_values` is on or the variable is assigned from a function; whether Search does is open."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-best-practices"
 
 [[answer]]
 to = "lists"
-says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. The copies are not in the result: an event that matches, or a pair of events, is there once, in a rule and in a search. A search that shows a variable or an outcome of a repeated field has a row for each of its values. What `any` or `all` give on an empty list is open."
+says = "A repeated field gives one copy of the event for each element, and every test that does not say `any` or `all` must hold on the same copy. A nested repeated field unnests level by level. `any` and `all` test the list of the original event. `[n]` reads one element and gives the zero value out of bounds. An event with no element keeps one copy, in which the field has its zero value. The copies are not in the result: an event that matches, or a pair of events, is there once, in a rule and in a search. A search that shows a variable of a repeated field has a row for each of its values; an outcome of a repeated field without `match` must be aggregated. For a search, two pages pull apart and this is not settled (#5246), neither that its tests hold on one copy nor that it has a row for each value: the page of repeated fields applies a query to each copy, and the page that compares a search with a rule says that a search takes `any` for a repeated field. What `any` or `all` give on an empty list is open."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues"
+source = "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields; https://docs.cloud.google.com/chronicle/docs/detection/yara-l-issues; https://docs.cloud.google.com/chronicle/docs/yara-l/outcome-syntax; https://docs.cloud.google.com/chronicle/docs/investigation/udm-search-vs-rules-results"
 
 [[answer]]
 to = "conversion"
@@ -98,7 +98,7 @@ reason = "No page says whether `#x` counts a value that only some of the events 
 
 [[open]]
 name = "column_type"
-reason = "`in` tests a column of a data table for equality, or as networks or patterns where the table gives the column that type, which the query does not say."
+reason = "`in` tests a column of a data table for equality, or as networks or patterns where the table gives the column that type, which the query does not say. Each column has its own type, so each column of a table has its own answer."
 
 [[open]]
 name = "string_escape"
@@ -135,6 +135,46 @@ reason = "An entity applies within its interval, and no page says whether the en
 [[open]]
 name = "interval_events"
 reason = "An entity applies to an event within its interval, and no page says whether it also has to apply to an event of the row that it shares no condition with."
+
+[[open]]
+name = "same_event"
+reason = "No page says whether one event can be the event of two variables of a row; the known issues page counts the combinations of three events for two variables, and none of them has one event twice."
+
+[[open]]
+name = "hop_edges"
+reason = "No page says which ends of a hop window are in it; the windowing page writes them as [1:00, 1:30]."
+
+[[open]]
+name = "window_end"
+reason = "No page says whether `window_end` is the end of the window or its last second; the windowing page draws a block as [00:00:00-00:59:59]."
+
+[[open]]
+name = "detection_edges"
+reason = "A composite rule matches a detection whose time window overlaps the hop window, and no page says whether the ends of the detection's window are in it."
+
+[[open]]
+name = "detection_windows"
+reason = "The composite rules page says that a detection matches a hop window that its time window overlaps, and no page says whether it also does so in a tumbling or a sliding window, or is there at its own time."
+
+[[open]]
+name = "search_zero_values"
+reason = "The match page says that zero values of match variables are filtered out, and that `allow_zero_values` is only for rules; no page says whether Search filters them."
+
+[[open]]
+name = "empty_aggregate"
+reason = "No page says what `sum`, `avg`, `min`, `max`, `stddev`, `earliest`, `latest` and the `window` functions give over no values, their zero (a whole 0 for `sum`, `min` and `max`, a real 0 for the averages and deviations) or none; only `count` is 0."
+
+[[open]]
+name = "exclude_copies"
+reason = "No page says whether `graph_exclude` removes a whole entity where one value of a repeated field meets the condition, or only the copies that do."
+
+[[open]]
+name = "microsecond_round"
+reason = "`earliest` and `latest` have microsecond resolution, and no page says whether they cut a time to it or round it."
+
+[[open]]
+name = "table_rows"
+reason = "No page says whether a rule without `match` gives one detection, or one for each row of a data table, where several rows of the table meet one event."
 
 [[open]]
 name = "log_domain"

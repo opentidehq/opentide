@@ -2,6 +2,12 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+use super::expr::gives_truth;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{final_, nat, old};
+use vstd::prelude::{verus, verus_spec, verus_verify};
+
 use opentide_yaral::reading::{Kind, Part, Within};
 
 use super::kinds::Typed;
@@ -11,6 +17,18 @@ use crate::words::{Case, Dialect, Span, Truth};
 
 impl Lowering<'_, '_> {
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            covered(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn within_list(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -78,7 +96,10 @@ impl Lowering<'_, '_> {
                         Predicate::test(given.again(), Op::Cidr, vec![item.again()], Truth::False);
                     let pattern = Predicate::test(given, regex, vec![item], Truth::False);
                     let tests = [equal, network, pattern].map(|t| t.at(place, &via));
-                    several(&self.profile.unknown("column_type"), tests.into())
+                    // Each column has a type of its own.
+                    let mut why = self.profile.unknown("column_type");
+                    why.id = format!("{}:{name}.{column}", why.id);
+                    several(&why, tests.into())
                 }
             }
         }
@@ -116,3 +137,12 @@ fn several(why: &Unknown, tests: Vec<Predicate>) -> Predicate {
         ("reason", text(&why.reason)),
     ]))
 }
+
+verus! {
+
+/// Whether [`Lowering::within_list`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!

@@ -218,8 +218,8 @@ pub open spec fn takes_list(steps: Seq<Step>) -> bool {
 
 /// Every value that the steps lead to from a value, through each element of
 /// each repeated field: the list of the original event, which `any` and `all`
-/// test ("they ... operate on the repeated field list in the original event",
-/// repeated fields). A field with no value gives `missing`, and a repeated
+/// test ("Expressions on repeated fields which use `any` or `all` operate on the
+/// list in `event_original`", repeated fields). A field with no value gives `missing`, and a repeated
 /// field with no element gives nothing. `before` is the dotted name that is
 /// still to be read in the value.
 pub open spec fn reached(of: Typing, value: Value, before: Text, steps: Seq<Step>) -> Seq<Value>

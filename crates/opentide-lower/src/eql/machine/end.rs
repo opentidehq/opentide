@@ -236,22 +236,54 @@ proof fn lemma_in_the_way(
         assert(time_of(log, found[k].tuple.row) == Some(at_time(log, events[k])));
     }
     if lies(log, q, events, k, t) {
-        assert forall|m: int| 0 <= m < count implies (#[trigger] found[m]).who != row.who by {
-            assert(all_of(x).contains(found[m]));
-            lemma_row_event(log, q, s, r, x, rank, found[m]);
-            lemma_times(log, q, s, r, x, rank, found, 0, m);
-            lemma_times(log, q, s, r, x, rank, found, m, count - 1);
-            if 0 < k < count {
-                if m < k {
-                    lemma_times(log, q, s, r, x, rank, found, m, k - 1);
-                } else {
-                    lemma_times(log, q, s, r, x, rank, found, k, m);
-                }
+        lemma_lies_apart(log, q, s, r, x, rank, found, row, before_it);
+    }
+}
+
+/// What lies in the way is of no other place than the occurrence's.
+#[verifier::spinoff_prover]
+proof fn lemma_lies_apart(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    found: Found,
+    row: Entry,
+    before_it: int,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        found.len() > 0,
+        each_before(x, found),
+        forall|m: int| 0 <= m < found.len() ==> all_of(x).contains(#[trigger] found[m]),
+        0 <= before_it <= found.len(),
+        all_of(x).contains(row),
+        lies(log, q, events_of(log, found), before_it, at_time(log, event_of(log, row))),
+    ensures
+        forall|m: int| 0 <= m < found.len() ==> (#[trigger] found[m]).who != row.who,
+{
+    let count = found.len() as int;
+    let events = events_of(log, found);
+    let k = before_it;
+    let t = at_time(log, event_of(log, row));
+    lemma_row_event(log, q, s, r, x, rank, row);
+    assert forall|m: int| 0 <= m < count implies (#[trigger] found[m]).who != row.who by {
+        assert(all_of(x).contains(found[m]));
+        lemma_row_event(log, q, s, r, x, rank, found[m]);
+        lemma_times(log, q, s, r, x, rank, found, 0, m);
+        lemma_times(log, q, s, r, x, rank, found, m, count - 1);
+        if 0 < k < count {
+            if m < k {
+                lemma_times(log, q, s, r, x, rank, found, m, k - 1);
+            } else {
+                lemma_times(log, q, s, r, x, rank, found, k, m);
             }
-            assert(events[m] == event_of(log, found[m]));
-            assert(at_time(log, event_of(log, found[m])) != t);
-            super::step::lemma_same_place(log, q, s, r, x, rank, found[m], row);
         }
+        assert(events[m] == event_of(log, found[m]));
+        assert(at_time(log, event_of(log, found[m])) != t);
+        super::step::lemma_same_place(log, q, s, r, x, rank, found[m], row);
     }
 }
 
