@@ -362,6 +362,23 @@ mod tests {
         }
     }
 
+    /// The walk lists as many entries as its bound, and no more.
+    #[test]
+    fn a_folder_past_the_entry_bound_is_unread() {
+        for (entries, past) in [(MAX_ENTRIES, false), (MAX_ENTRIES + 1, true)] {
+            let tree = MemoryFs::new();
+            for n in 0..entries {
+                tree.write(format!("/ws/objects/rules/d/{n}.txt"), "");
+            }
+            let found = strays_of(tree, "/ws/none");
+            let expected: Vec<PathBuf> = past
+                .then(|| PathBuf::from("/ws/objects/rules/d"))
+                .into_iter()
+                .collect();
+            assert_eq!(found.unread, expected, "{entries} entries");
+        }
+    }
+
     /// An empty file and a `uuid` left as no value hold no rule, so neither
     /// keeps a deleted rule from being retired.
     #[test]

@@ -358,9 +358,7 @@ impl QueryHighlighter {
             for line in first..=last {
                 let start = if line == first { column } else { 1 };
                 let end = if line == last { end_column } else { usize::MAX };
-                if start < end {
-                    by_line.entry(line).or_default().push((start, end, style));
-                }
+                by_line.entry(line).or_default().push((start, end, style));
             }
         }
         by_line
@@ -656,9 +654,9 @@ impl Frames {
                 for (column, end_column, span_style) in
                     styles.styles(path, line_number, &mut *sources)
                 {
-                    // One cell in: the source starts after the gutter's blank.
+                    // One cell in: the source starts after the gutter's blank. A run
+                    // outside the part shown is left empty, which styles nothing.
                     let (column, end_column) = match shift {
-                        Some(shift) if end_column <= shift.start + 1 => continue,
                         Some(shift) => (shift.column(column), shift.column(end_column)),
                         None => (column, end_column),
                     };
@@ -1541,6 +1539,23 @@ mod tests {
         assert!(
             frame.contains(&format!("{key}description{key:#}: ")),
             "{frame}"
+        );
+    }
+
+    #[test]
+    fn a_long_line_above_the_finding_is_cut_at_its_end() {
+        let out = frame_at_line(&format!("{}\nb: 1\n", "y".repeat(500)), 2);
+        assert!(out.contains(&format!(" {}…\n", "y".repeat(400))), "{out}");
+    }
+
+    #[test]
+    fn each_file_of_a_diff_has_its_own_header() {
+        let diff = "--- a/r.yaml\n+++ b/r.yaml\n@@ -1 +1 @@\n-a: 1\n+a: 2\n\
+                    --- a/s.yaml\n+++ b/s.yaml\n";
+        let out = runs_of(&render_diff(diff, Colour::Full));
+        assert!(
+            out.ends_with("⟨1|--- a/s.ya|l⟩\n⟨1|+++ b/s.ya|l⟩\n\n"),
+            "{out}"
         );
     }
 
