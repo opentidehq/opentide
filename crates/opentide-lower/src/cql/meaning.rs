@@ -1402,9 +1402,16 @@ pub open spec fn in_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     }
 }
 
+/// Whether a pattern matches one of the fields that some arguments name.
+pub open spec fn in_a_field(q: Asked, of: Seq<Arg>, p: Text, case: Case) -> bool {
+    exists|i: int|
+        0 <= i < of.len() && text_matches(field(q, field_named(q, #[trigger] of[i])->0), p, case)
+}
+
 /// `wildcard()` (functions-wildcard): without a field, `*<pattern>*` on "the
 /// entire, original, unmodified event"; with fields, "`field1=<pattern> OR
-/// field2=<pattern>`". With `includeEverythingOnAsterisk` and the pattern `*`,
+/// field2=<pattern>`", and where the case is ignored "as unanchored regexes": the
+/// pattern anywhere in the field. With `includeEverythingOnAsterisk` and the pattern `*`,
 /// every event.
 pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -> Option<bool> {
     match (
@@ -1423,14 +1430,12 @@ pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -
             } else if of.len() == 0 {
                 Some(free_text(q, p, case, at))
             } else if fields(q, of) {
-                Some(
-                    exists|i: int|
-                        0 <= i < of.len() && text_matches(
-                            field(q, field_named(q, #[trigger] of[i])->0),
-                            p,
-                            case,
-                        ),
-                )
+                let asked = if ignore {
+                    anywhere(p)
+                } else {
+                    p
+                };
+                Some(in_a_field(q, of, asked, case))
             } else {
                 None
             }

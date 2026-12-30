@@ -7,7 +7,7 @@ use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// Stated and not proved yet: the functions that are filters.
+    /// Stated and not proved yet: the other functions that are filters.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
@@ -20,7 +20,7 @@ impl Lowerer<'_> {
             r matches Some(c) ==> true_there(old(self).plans(), old(self).query@, cols.layout(), c.test, says_call(*call, false, old(self).depth as nat))
                 && captures_fit(old(self).plans(), old(self).query@, cols.layout(), c.extracts@, call_captures(old(self).query@, *call, old(self).depth as nat)),
     )]
-    pub(in crate::cql) fn call_tested(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
+    pub(in crate::cql) fn call_tested_rest(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
         self.call_test(call, cols)
     }
 

@@ -1,0 +1,1 @@
+- **CQL: `in()` with a value outside square brackets is left to the vendor** ([#5245](https://github.com/opentidehq/opentide/issues/5245)). LogScale's page says "you have to include the square-brackets", so `opentide explain query` shows `in(x, values=abc)` as a box, where it read the value as a list of one.

@@ -5,15 +5,15 @@
 
 use opentide_core::ByteSpan;
 use opentide_cql::catalog::Function;
-use opentide_cql::reading::{Arg, Call, Kind};
+use opentide_cql::reading::{Call, Kind};
 use opentide_mir::Kind as Is;
 
-use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Plan, Predicate, Term, Why, under};
+use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Why, under};
 use crate::profile::{Lowers, Signature};
-use crate::words::{BoxRows, Case, Truth, Wildcards};
+use crate::words::{BoxRows, Case, Truth};
 
 use super::filter::{Cond, RAW, number, regexp, text_test};
-use super::text::{self, Pattern};
+use super::text::{self};
 use super::{Columns, Flow, Lowerer};
 
 /// What `parseUrl()` takes a URL apart into.
@@ -235,146 +235,6 @@ impl Lowerer<'_> {
             test: self.at(test.test, at),
             extracts,
         })
-    }
-
-    fn in_values(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        if !call.only(&["field", "values", "ignoreCase"]) {
-            return None;
-        }
-        let field = call.literal("field")?;
-        let mut parameter = false;
-        let values: Vec<(String, ByteSpan)> = call
-            .all("values")
-            .iter()
-            .map(|v| {
-                let (value, from) = self.written(v)?;
-                parameter |= from;
-                Some((value, v.at))
-            })
-            .collect::<Option<_>>()?;
-        if values.is_empty() {
-            return None;
-        }
-        let ignore = call.flag("ignoreCase", false)?;
-        let case: Option<Choice<Case>> = ignore.then(|| self.case(true, "ignore_case"));
-        let glob = parameter || values.iter().any(|(v, _)| v.contains('*'));
-        let terms = values
-            .iter()
-            .map(|(v, at)| {
-                let v = if glob { text::glob(v) } else { v.clone() };
-                self.at(Term::text(&v), *at)
-            })
-            .collect();
-        let op = if glob {
-            Op::Glob(case.unwrap_or_else(|| Case::Exact.into()), Wildcards::Star)
-        } else {
-            Op::Eq(case)
-        };
-        let read = self.read(&field, cols, call.at).0;
-        let test = text_test(read, op, terms, Truth::False);
-        Some(if parameter {
-            test.from(From::Default)
-        } else {
-            test
-        })
-    }
-
-    /// A pattern as it is written, or what a parameter stands for in a saved
-    /// search nobody gives a value: `*`. The flag says it is the latter.
-    fn written(&self, arg: &Arg) -> Option<(String, bool)> {
-        if let Some(Kind::Parameter(parameter)) = arg.expr().map(|e| &e.is) {
-            return parameter
-                .default
-                .as_deref()
-                .is_none_or(|d| d == "*")
-                .then(|| ("*".to_owned(), true));
-        }
-        Some((arg.literal()?, false))
-    }
-
-    fn wildcard(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        if !call.only(&[
-            "field",
-            "pattern",
-            "ignoreCase",
-            "includeEverythingOnAsterisk",
-        ]) {
-            return None;
-        }
-        let (pattern, parameter) = self.written(call.get("pattern")?)?;
-        let ignore = call.flag("ignoreCase", false)?;
-        let everything = call.flag("includeEverythingOnAsterisk", false)?;
-        let fields: Vec<String> = call
-            .all("field")
-            .iter()
-            .map(|f| f.literal())
-            .collect::<Option<_>>()?;
-        if everything && text::pattern(&pattern) == Pattern::Any {
-            return Some(Predicate::literal(Truth::True));
-        }
-        // With `ignoreCase` the pattern may stand anywhere in the value.
-        let core = pattern.trim_matches('*');
-        let written = if !ignore {
-            pattern.clone()
-        } else if core.is_empty() {
-            "*".to_owned()
-        } else {
-            format!("*{core}*")
-        };
-        if fields.is_empty() {
-            let row = self.event(cols, call.at)?;
-            if !ignore {
-                return Some(self.contains_row(row, &written, call.at));
-            }
-            let value = self.at(Term::text(&text::glob(&written)), call.at);
-            return Some(text_test(
-                row,
-                Op::Glob(self.case(true, "ignore_case"), Wildcards::Star),
-                vec![value],
-                Truth::False,
-            ));
-        }
-        let mut tests = Vec::new();
-        for field in fields {
-            let read = self.read(&field, cols, call.at).0;
-            let value = self.at(Term::text(&text::glob(&written)), call.at);
-            let test = text_test(
-                read,
-                Op::Glob(self.case(ignore, "ignore_case"), Wildcards::Star),
-                vec![value],
-                Truth::False,
-            );
-            let test = if parameter {
-                test.from(From::Default)
-            } else {
-                test
-            };
-            tests.push(self.at(test, call.at));
-        }
-        Some(if tests.len() == 1 {
-            tests.remove(0)
-        } else {
-            Predicate::some_of(tests)
-        })
-    }
-
-    fn cidr(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        // `negate` is deprecated, and what it does with a missing field is
-        // not said; `!cidr()` is.
-        if !call.only(&["field", "subnet"]) {
-            return None;
-        }
-        let field = call.literal("field")?;
-        let subnets: Vec<Term> = call
-            .all("subnet")
-            .iter()
-            .map(|v| Some(self.at(Term::text(&v.literal()?), v.at)))
-            .collect::<Option<_>>()?;
-        if subnets.is_empty() {
-            return None;
-        }
-        let read = self.read(&field, cols, call.at).0;
-        Some(Predicate::test(read, Op::Cidr, subnets, Truth::False))
     }
 
     fn text_test(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {

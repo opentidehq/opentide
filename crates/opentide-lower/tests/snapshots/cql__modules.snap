@@ -177,6 +177,18 @@ wildcard(field=x, pattern="Ab*")
 wildcard(field=x, pattern="abc*", ignoreCase=true)
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,50],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,50],"case":{"id":"cql:ignore_case","open":["ascii","simple"],"reason":"No page says whether ignoring case folds only A to Z or all of Unicode."},"missing":false,"op":"glob","test":{"at":[0,50],"field":"x"},"values":[{"at":[0,50],"const":"*abc*"}],"wildcards":"*"}}},"profile":"cql/1"}
 
+## wildcard ignoring case looks anywhere in each of its fields
+wildcard(field=[x, y], pattern="abc", ignoreCase=true)
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,54],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"as":"string","at":[0,54],"case":{"id":"cql:ignore_case","open":["ascii","simple"],"reason":"No page says whether ignoring case folds only A to Z or all of Unicode."},"missing":false,"op":"glob","test":{"at":[0,54],"field":"x"},"values":[{"at":[0,54],"const":"*abc*"}],"wildcards":"*"},{"as":"string","at":[0,54],"case":{"id":"cql:ignore_case","open":["ascii","simple"],"reason":"No page says whether ignoring case folds only A to Z or all of Unicode."},"missing":false,"op":"glob","test":{"at":[0,54],"field":"y"},"values":[{"at":[0,54],"const":"*abc*"}],"wildcards":"*"}],"at":[0,54]}}},"profile":"cql/1"}
+
+## wildcard in two fields is the whole of one of them
+wildcard(field=[x, y], pattern="abc*")
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"as":"string","at":[0,38],"case":"exact","missing":false,"op":"glob","test":{"at":[0,38],"field":"x"},"values":[{"at":[0,38],"const":"abc*"}],"wildcards":"*"},{"as":"string","at":[0,38],"case":"exact","missing":false,"op":"glob","test":{"at":[0,38],"field":"y"},"values":[{"at":[0,38],"const":"abc*"}],"wildcards":"*"}],"at":[0,38]}}},"profile":"cql/1"}
+
+## wildcard of a star and everything keeps an event without the field
+wildcard(field=x, pattern="*", includeEverythingOnAsterisk=true)
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,64],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,64],"lit":true}}},"profile":"cql/1"}
+
 ## cidr
 cidr(ip, subnet="10.0.0.0/8")
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"cidr","test":{"at":[0,29],"field":"ip"},"values":[{"at":[16,28],"const":"10.0.0.0/8"}]}}},"profile":"cql/1"}

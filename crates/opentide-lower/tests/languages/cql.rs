@@ -545,7 +545,8 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
 
 /// Where a stage would not be what the query says, it is a box: a turned `regex()`
 /// that keeps every event, a column or a named group written over an element of an array
-/// that is one column, and an array given to `eval()`. A field of the array's own name is
+/// that is one column, an array given to `eval()`, and a value of `in()` without the square
+/// brackets that its page asks for. A field of the array's own name is
 /// another field.
 #[test]
 fn a_stage_that_would_be_wrong_is_a_box() {
@@ -554,6 +555,13 @@ fn a_stage_that_would_be_wrong_is_a_box() {
         &[
             (r#"!regex("a", strict=false)"#, true),
             (r#"!regex("a")"#, false),
+        ],
+    );
+    boxes(
+        "in",
+        &[
+            ("in(x, values=abc)", true),
+            ("in(x, values=[abc])", false),
         ],
     );
     boxes(

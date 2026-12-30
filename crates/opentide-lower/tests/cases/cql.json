@@ -1617,6 +1617,100 @@
   ]
  },
  {
+  "name": "wildcard ignoring case looks anywhere in each of its fields",
+  "query": "wildcard(field=[x, y], pattern=\"abc\", ignoreCase=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "an ABC z"
+    }
+   },
+   {
+    "fields": {
+     "y": "xabcx"
+    }
+   },
+   {
+    "fields": {
+     "x": "ab",
+     "y": "c"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "wildcard in two fields is the whole of one of them",
+  "query": "wildcard(field=[x, y], pattern=\"abc*\")",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abcd"
+    }
+   },
+   {
+    "fields": {
+     "y": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "xabc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "wildcard of a star and everything keeps an event without the field",
+  "query": "wildcard(field=x, pattern=\"*\", includeEverythingOnAsterisk=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "y": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
   "name": "cidr",
   "query": "cidr(ip, subnet=\"10.0.0.0/8\")",
   "covers": [
