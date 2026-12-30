@@ -77,6 +77,12 @@ impl Counted {
     }
 }
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// `DATE_DIFF` of a unit the query writes.
