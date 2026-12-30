@@ -5,6 +5,7 @@
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Part};
+use vstd::prelude::*;
 
 use super::compare::Compare;
 use super::fields::{self, Raw};
@@ -17,6 +18,7 @@ impl Lowering<'_, '_> {
     /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields. Only
     /// `=` and `!=` with a text that is not empty, the group on the left.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
     pub(super) fn grouped(
         &mut self,
         left: &Part,
@@ -26,7 +28,7 @@ impl Lowering<'_, '_> {
         ctx: Ctx,
         at: ByteSpan,
     ) -> Option<Predicate> {
-        if !self.search || ctx == Ctx::Grouped {
+        if ctx == Ctx::Grouped {
             return None;
         }
         let Kind::Word(name) = &left.is else {

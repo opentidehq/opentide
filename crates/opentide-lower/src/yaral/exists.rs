@@ -9,16 +9,18 @@
 //! Verus: pending #5246
 
 #[cfg(verus_keep_ghost)]
-use super::expr::gives_truth;
+use super::boxes::simple;
 #[cfg(verus_keep_ghost)]
-use vstd::prelude::{final_, nat, old};
-use vstd::prelude::{verus, verus_spec, verus_verify};
+use super::expr::{gives_truth, lemma_still};
 
 use std::collections::BTreeSet;
 
 use opentide_yaral::reading::{Kind, Least, Part, Query, Says};
+use vstd::prelude::*;
 
 use super::fields::Source;
+#[cfg(verus_keep_ghost)]
+use super::fits::{grows, has_own, input_of};
 use super::query::{assignment, bare_variable, compared_to_none, counted, part_of, said};
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{Boxed, Constant, Op, Predicate, Term, Why};
@@ -63,11 +65,71 @@ fn shared(sets: &[BTreeSet<usize>], least: usize) -> BTreeSet<usize> {
         .collect()
 }
 
+verus! {
+
+/// The input that `$e`, `#e` or, for a data table, `#table` names.
+pub(super) open spec fn counted_input(l: Lowering, name: Seq<char>) -> Option<int> {
+    match input_of(l, name) {
+        Some(i) => Some(i),
+        None => input_of(l, "%"@ + name),
+    }
+}
+
+/// Whether a part counts the rows of an input that have no id.
+pub(super) open spec fn counts_rows(l: Lowering, part: Part) -> bool {
+    match part.is {
+        Kind::Variable(name) | Kind::Count(name) => counted_input(l, name@) matches Some(i)
+            && !has_own(l.inputs@[i].source),
+        _ => false,
+    }
+}
+
+} // verus!
+
 impl Lowering<'_, '_> {
     /// The input that `$e`, `#e` or, for a data table, `#table` names.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(i) => counted_input(*self, name@) == Some(i as int) && i < self.inputs@.len(),
+                None => counted_input(*self, name@) is None,
+            },
+    )]
     pub(super) fn input_counted(&self, name: &str) -> Option<usize> {
-        self.input_named(name)
-            .or_else(|| self.input_named(&format!("%{name}")))
+        let own = self.input_named(name);
+        if own.is_some() {
+            return own;
+        }
+        proof! { reveal_strlit("%"); }
+        let mut table = "%".to_owned();
+        table.push_str(name);
+        self.input_named(table.as_str())
+    }
+
+    /// Whether a side of a comparison is the count of an input whose rows have
+    /// no id: how many there are is known only as none or some.
+    #[verus_spec(r =>
+        ensures
+            r == counts_rows(*self, *side),
+    )]
+    fn has_only_rows(&self, side: &Part) -> bool {
+        let (Kind::Variable(name) | Kind::Count(name)) = &side.is else {
+            return false;
+        };
+        match self.input_counted(name.as_str()) {
+            Some(input) => !matches!(
+                self.inputs[input].source,
+                Source::Events | Source::Detections
+            ),
+            None => false,
+        }
+    }
+
+    /// Whether a side of a comparison is `0`, written so.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn is_written_zero(&self, side: &Part) -> bool {
+        matches!(side.is, Kind::Int(0)) && self.session.written(side.at) == "0"
     }
 
     /// The inputs a variable of the condition stands for: a placeholder, all
@@ -193,25 +255,33 @@ impl Lowering<'_, '_> {
 
     /// `$e` or `#e` as a test of how many there are, or nothing where a part
     /// says something else.
+    #[verus_spec(r =>
+        ensures
+            part.is matches Kind::Compare(left, _, right, _) ==> {
+                &&& r is None ==> *final(self) == *old(self)
+                &&& r is Some ==> counts_rows(*old(self), *left) || counts_rows(*old(self), *right)
+                &&& simple(*part) ==> grows(*old(self), *final(self))
+            },
+    )]
+    pub(super) fn existence(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
+        if let Kind::Compare(left, _, right, _) = &part.is {
+            proof! { lemma_still(*self); }
+            let rows = self.has_only_rows(left) || self.has_only_rows(right);
+            if !rows || self.is_written_zero(left) || self.is_written_zero(right) {
+                return None;
+            }
+            return Some(self.boxed_as(part, "yaral.count", ctx));
+        }
+        self.existence_of(part, ctx)
+    }
+
+    /// The same of `$e` and `#e` alone.
     // unproved(pending #5246)
     #[verus_verify(external_body)]
-    pub(super) fn existence(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
+    fn existence_of(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
         let at = part.at;
         let place = self.session.place(at);
         let zero = Term::constant(Constant::Int(0)).at(place, &[]);
-        if let Kind::Compare(left, _, right, _) = &part.is {
-            // How many rows of a table there are is known only as none or some.
-            let sides: [&Part; 2] = [left, right];
-            let table = sides.iter().any(|s| {
-                counted(s).is_some_and(|(name, _)| {
-                    self.input_counted(&name).is_some_and(|i| self.has_no_id(i))
-                })
-            });
-            let with_zero = sides
-                .iter()
-                .any(|s| matches!(s.is, Kind::Int(0)) && self.session.written(s.at) == "0");
-            return (table && !with_zero).then(|| self.boxed_as(part, "yaral.count", ctx));
-        }
         // A count alone states that there is one: `#e > 0`.
         if let Kind::Count(name) = &part.is {
             if !matches!(ctx, Ctx::Grouped) {
