@@ -17774,5 +17774,265 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a text that is no url encoding is the vendor's",
+  "query": "y := urlDecode(a) | table([a, y])",
+  "covers": [
+   "function::urlDecode"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-urldecode.html does not say what a text gives that does not decode, as a lone percent sign",
+  "events": [
+   {
+    "fields": {
+     "a": "a+b%2Fc"
+    }
+   },
+   {
+    "fields": {
+     "a": "100%"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "urlDecode": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "a": "a+b%2Fc",
+    "y": "a b/c"
+   },
+   {
+    "a": "100%",
+    "y": "?"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a text that base64Decode has to pass over or complete is the vendor's",
+  "query": "y := base64Decode(a) | table([a, y])",
+  "covers": [
+   "function::base64Decode"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-base64decode.html says that characters outside the alphabet are ignored, and not whether a last group without its = is valid, nor which placeholder stands for bytes that are no text; a module decodes only whole groups of the alphabet",
+  "events": [
+   {
+    "fields": {
+     "a": "aGVsbG8="
+    }
+   },
+   {
+    "fields": {
+     "a": "aGVs bG8="
+    }
+   },
+   {
+    "fields": {
+     "a": "aGVsbG8"
+    }
+   },
+   {
+    "fields": {
+     "a": "//8="
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "base64Decode": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "a": "aGVsbG8=",
+    "y": "hello"
+   },
+   {
+    "a": "aGVs bG8=",
+    "y": "?"
+   },
+   {
+    "a": "aGVsbG8",
+    "y": "?"
+   },
+   {
+    "a": "//8=",
+    "y": "?"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a text that is not pairs of hexadecimal digits is the vendor's",
+  "query": "y := parseHexString(a) | table([a, y])",
+  "covers": [
+   "function::parseHexString"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-parsehexstring.html passes over a prefix and other characters and does not say what an odd number of digits gives; a module decodes only pairs of digits",
+  "events": [
+   {
+    "fields": {
+     "a": "6869"
+    }
+   },
+   {
+    "fields": {
+     "a": "0x6869"
+    }
+   },
+   {
+    "fields": {
+     "a": "686"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "parseHexString": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "a": "6869",
+    "y": "hi"
+   },
+   {
+    "a": "0x6869",
+    "y": "?"
+   },
+   {
+    "a": "686",
+    "y": "?"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a time function of what is no whole number of milliseconds is the vendor's",
+  "query": "y := time:hour(field=t, timezone=UTC) | table([t, y])",
+  "covers": [
+   "function::time:hour"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-time-hour.html says the field holds a timestamp and no page says what a text or a fraction of a millisecond is, so the module has the vendor's answer for it; a time before 1970 counts down (1969-12-31T23:59:59.999Z)",
+  "events": [
+   {
+    "fields": {
+     "t": "1756284711312"
+    }
+   },
+   {
+    "fields": {
+     "t": "-1"
+    }
+   },
+   {
+    "fields": {
+     "t": "abc"
+    }
+   },
+   {
+    "fields": {
+     "t": "1756284711312.5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "time:hour": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "t": "1756284711312",
+    "y": 8
+   },
+   {
+    "t": "-1",
+    "y": 23
+   },
+   {
+    "t": "abc",
+    "y": "?"
+   },
+   {
+    "t": "1756284711312.5",
+    "y": "?"
+   },
+   {
+    "y": "?"
+   }
+  ]
+ },
+ {
+  "name": "a time function of an event with a field @timezone is the vendor's, but dayOfMonth reads none",
+  "query": "y := time:hour(field=t) | d := time:dayOfMonth(field=t) | table([y, d])",
+  "covers": [
+   "function::time:hour",
+   "function::time:dayOfMonth"
+  ],
+  "says": "hand",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-time-hour.html gives timezoneField the default @timezone, so an event that has the field names the zone, which only the vendor reads; time:dayOfMonth has no such parameter (functions-time-dayofmonth.html), so it uses the query's zone",
+  "events": [
+   {
+    "fields": {
+     "t": "1756284711312"
+    }
+   },
+   {
+    "fields": {
+     "t": "1756284711312",
+     "@timezone": "+05:00"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:time_zone": {
+     "value": "UTC"
+    }
+   },
+   "boxes": {
+    "time:hour": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "y": 8,
+    "d": 27
+   },
+   {
+    "y": "?",
+    "d": 27
+   }
+  ]
  }
 ]
