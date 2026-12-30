@@ -771,6 +771,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_call(q, e)
                 &&& super::case_proof::agrees_case_values(q, e)
                 &&& agrees_any(e)
+                &&& super::like_proof::agrees_like(q, e)
                 &&& agrees_joined(q, e)
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, choosing, e)
@@ -843,7 +844,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(_) => true,
         Says::Compare(..) => true,
-        Says::Like(_) => true,
+        Says::Like(l) => super::like_proof::like_waits(l),
         Says::Match(..) => true,
         Says::In(..) | Says::InQuery(..) => true,
         Says::List(_) => true,
@@ -915,6 +916,7 @@ pub(super) open spec fn steady(q: Asked, stands: Stands, of: Expr) -> bool {
                 &&& stands.several && (e.says is In || e.says is Like) && meaning::cased_test(
                     e,
                 ) is Some ==> meaning::computed_equals(q, e) == meaning::holds(q, e)
+                &&& stands.several && e.says is Like ==> meaning::cased_test(e) is Some
             },
     )
 }
@@ -936,8 +938,9 @@ pub(super) open spec fn steady_under(q: Asked, stands: Stands, of: Expr) -> bool
         Says::InTuples(operands, _) => forall|i: int|
             0 <= i < operands@.len() ==> steady(q, stands, #[trigger] operands@[i]),
         Says::IsNull(x, _) => steady(q, stands, *x),
-        Says::Like(like) => steady(q, stands, *like.of) && forall|i: int|
-            0 <= i < like.patterns@.len() ==> steady(q, stands, #[trigger] like.patterns@[i]),
+        Says::Like(like) => steady(q, stands, *like.of) && (forall|i: int|
+            0 <= i < like.patterns@.len() ==> steady(q, stands, #[trigger] like.patterns@[i])) && (
+        stands.several ==> meaning::cased_test(of) is Some),
         Says::Match(field, asked) => steady(q, stands, *field) && steady(q, stands, *asked),
         _ => steady(q, stands, of),
     }

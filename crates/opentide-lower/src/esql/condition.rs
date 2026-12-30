@@ -28,6 +28,8 @@ use super::fits::{
     seen_settled, seen_shares, truth_of,
 };
 #[cfg(verus_keep_ghost)]
+use super::like_proof::lemma_like_ready;
+#[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::same::same;
 use super::value::{Ty, Val};
@@ -134,7 +136,15 @@ impl Lower<'_> {
                 }
                 of
             }
-            Says::Like(like) => self.like(expr, like, under_not, stands),
+            Says::Like(like) => {
+                let of = self.like(expr, like, under_not, stands);
+                proof! {
+                    if proved(*expr) {
+                        lemma_like_ready(*expr, *like);
+                    }
+                }
+                of
+            }
             Says::Match(field, query) => self.matches(field, query, false, stands),
             _ => {
                 let of = self.value(expr, stands);
