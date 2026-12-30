@@ -1568,6 +1568,16 @@ pub open spec fn mentions(reads: Seq<Queried>) -> Seq<(int, Text, Text)> {
     ).flatten()
 }
 
+/// Whether what stands before the dot of a link's other side is the name of a query: no
+/// page gives a link variable a dot, so a name no query has is not read as one.
+pub open spec fn dotted_name_a_query(names: Seq<Text>, all: Seq<(int, Text, Text)>) -> bool {
+    forall|k: int|
+        0 <= k < all.len() && first_at((#[trigger] all[k]).2, '.') > 0 ==> linked_to(
+            names,
+            all[k].2,
+        ) is Some
+}
+
 /// The links that one link as written makes: to the field of another query; or, of a
 /// variable, to every link of the same variable, its own too, so that the field is
 /// there.
@@ -1818,7 +1828,7 @@ pub open spec fn correlated(
     aggregations: Seq<Aggregated>,
     asks: Asks,
 ) -> Option<Stage> {
-    if forall|i: int|
+    if dotted_name_a_query(names, mentions(reads)) && forall|i: int|
         0 <= i < aggregations.len() ==> extra_links(
             names,
             (#[trigger] aggregations[i]).links,
