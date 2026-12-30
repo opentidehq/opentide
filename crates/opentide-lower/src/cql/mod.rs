@@ -18,12 +18,12 @@ mod call;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;
-mod compute;
 mod correlate;
+mod edits;
 mod expr;
 mod fields;
 mod filter;
-mod format;
+mod given;
 mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
@@ -33,6 +33,7 @@ mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod numbers;
 mod patterns;
 mod place;
 mod read;
@@ -43,7 +44,10 @@ pub mod seen;
 mod sequences;
 mod stats;
 mod strings;
+mod terms;
 mod text;
+mod texts;
+mod times;
 mod transform;
 mod values;
 mod wide;

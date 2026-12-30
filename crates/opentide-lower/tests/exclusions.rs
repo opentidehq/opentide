@@ -46,6 +46,11 @@ fn not(condition: &str) -> String {
     format!("not (({condition}, else false))")
 }
 
+/// The same of one that stands in parentheses of its own.
+fn not_of(condition: &str) -> String {
+    format!("not ({condition}, else false)")
+}
+
 /// A condition on a field whose mapping nobody gave.
 fn either(field: &str, condition: &str) -> String {
     format!("not (<not known, kuery:mapping:{field}: {condition}>, else false)")
@@ -61,6 +66,19 @@ fn like(field: &str, asked: &str) -> String {
 
 fn caseless(value: &str) -> String {
     format!(r#""value":"{value}","case_insensitive":true"#)
+}
+
+/// Where a value has a character that the reading of a query does not follow, or a word that
+/// the analyzer cuts at 255 characters, only the index says (#5712).
+const UNLIKE: &str = r"[^\x{0}-\x{7f}\x{a0}\x{aa}\x{ba}\x{c0}-\x{d6}\x{d8}-\x{f6}\x{f8}-\x{12f}\x{132}-\x{17e}\x{180}-\x{2c1}\x{2c6}-\x{2d1}\x{2e0}-\x{2e4}\x{2ec}\x{2ee}\x{400}-\x{481}\x{48a}-\x{52f}\x{2010}-\x{2015}\x{201c}-\x{201d}]|[^\t-\r !#-&(-+\-/<-@\[-^`{-~]{256}";
+
+/// A test of words on a field, which is the index's where its tokens may be other than
+/// the module's words.
+fn worded(field: &str, then: &str, name: &str, asked: &str) -> String {
+    let unlike = UNLIKE.replace('\\', r"\\");
+    format!(
+        r#"(if {field} matches "{unlike}" (dialect: pcre) then <{name}({field}, "{asked}"), not computed>, if {then} then true, else false)"#
+    )
 }
 
 #[test]
@@ -85,7 +103,8 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
         ),
         (
             term("source.ip", r#""value":"10.0.0.0/8""#),
-            not(r#"source.ip is in the network "10.0.0.0/8""#),
+            // A document may write an IPv4 address as the IPv6 one it maps to.
+            not(r#"source.ip is in the network any of ["10.0.0.0/8", "::ffff:a00:0/104"]"#),
         ),
         (
             term("@timestamp", r#""value":"2026-01-01""#),
@@ -95,7 +114,12 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
         ),
         (
             term("message", &caseless("cmd")),
-            not(r#"message has the word "cmd" (any case)"#),
+            not_of(&worded(
+                "message",
+                r#"message has the word "cmd" (any case)"#,
+                "match",
+                "cmd",
+            )),
         ),
     ] {
         assert_eq!(taken(ECS, &clause), expected, "{clause}");
@@ -105,7 +129,15 @@ fn a_term_takes_away_what_elasticsearch_would_match() {
         taken(OWN, &term("source.port", r#""value":22"#)),
         either(
             "source.port",
-            r#"source.port is any of ["22", 22] or source.port has the word "22" (any case)"#
+            &format!(
+                r#"source.port is any of ["22", 22] or {}"#,
+                worded(
+                    "source.port",
+                    r#"source.port has the word "22" (any case)"#,
+                    "match",
+                    "22"
+                )
+            )
         )
     );
 }
@@ -123,7 +155,12 @@ fn a_pattern_and_a_bool_take_away_what_elasticsearch_would_match() {
         ),
         (
             like("message", &caseless("*cmd*")),
-            not(r#"message contains "cmd" (any case)"#),
+            not_of(&worded(
+                "message",
+                r#"message contains "cmd" (any case)"#,
+                "word_like",
+                "*cmd*",
+            )),
         ),
         (
             like("source.ip", &caseless("10*")),
@@ -133,14 +170,30 @@ fn a_pattern_and_a_bool_take_away_what_elasticsearch_would_match() {
             like("my.field", &caseless("cmd*")),
             either(
                 "my.field",
-                r#"my.field is like "cmd*" (any case of a to z, wildcards: *?) or my.field has the word "cmd" (any case, part: prefix)"#,
+                &format!(
+                    r#"my.field is like "cmd*" (any case of a to z, wildcards: *?) or {}"#,
+                    worded(
+                        "my.field",
+                        r#"my.field has the word "cmd" (any case, part: prefix)"#,
+                        "word_like",
+                        "cmd*",
+                    )
+                ),
             ),
         ),
         (
             term("my.field", &caseless("cmd")),
             either(
                 "my.field",
-                r#"my.field = "cmd" (any case of a to z) or my.field has the word "cmd" (any case)"#,
+                &format!(
+                    r#"my.field = "cmd" (any case of a to z) or {}"#,
+                    worded(
+                        "my.field",
+                        r#"my.field has the word "cmd" (any case)"#,
+                        "match",
+                        "cmd",
+                    )
+                ),
             ),
         ),
         (
@@ -321,7 +374,15 @@ fn a_term_of_a_large_number_takes_away_what_elasticsearch_would_match() {
         taken(OWN, &pid(r#""9007199254740993.0""#)),
         either(
             "process.pid",
-            r#"(<term(process.pid, "9007199254740993.0"), not computed>, else false) or process.pid has the word "9007199254740993.0" (any case)"#
+            &format!(
+                r#"(<term(process.pid, "9007199254740993.0"), not computed>, else false) or {}"#,
+                worded(
+                    "process.pid",
+                    r#"process.pid has the word "9007199254740993.0" (any case)"#,
+                    "match",
+                    "9007199254740993.0"
+                )
+            )
         )
     );
 }
@@ -346,17 +407,25 @@ fn a_term_of_an_unknown_mapping_finds_a_boolean_or_asks_the_index() {
     for (clause, expected) in [
         (
             term("my.field", &caseless("true")),
-            r#"my.field = "true" (any case of a to z) or my.field = true or my.field has the word "true" (any case)"#,
+            format!(
+                r#"my.field = "true" (any case of a to z) or my.field = true or {}"#,
+                worded(
+                    "my.field",
+                    r#"my.field has the word "true" (any case)"#,
+                    "match",
+                    "true",
+                )
+            ),
         ),
         // Written like an IPv6 address that is none: only the index reads it.
         (
             term("my.field", r#""value":"::ffff:1.2.3""#),
-            r#"(<term(my.field, "::ffff:1.2.3"), not computed>, else false) or false"#,
+            r#"(<term(my.field, "::ffff:1.2.3"), not computed>, else false) or false"#.to_owned(),
         ),
     ] {
         assert_eq!(
             taken(OWN, &clause),
-            either("my.field", expected),
+            either("my.field", &expected),
             "{clause}"
         );
     }

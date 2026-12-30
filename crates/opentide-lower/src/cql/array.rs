@@ -37,10 +37,6 @@ impl Lowerer<'_> {
         flat(&call.literal(parameter)?)
     }
 
-    pub(super) fn whole(&self, of: i64, at: ByteSpan) -> Term {
-        self.at(Term::constant(Constant::Int(of)), at)
-    }
-
     /// The elements of an array from one place on, up to the first gap, and to
     /// another place where one is given. An event without them has none.
     pub(super) fn elements(
