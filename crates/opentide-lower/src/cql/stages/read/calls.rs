@@ -24,6 +24,10 @@ use super::super::super::meaning::{
     self, Asked, Layout, args_of, argument, column_of, last_open, room, unticked,
 };
 #[cfg(verus_keep_ghost)]
+pub use super::super::arrays::array_means;
+#[cfg(verus_keep_ghost)]
+pub use super::super::parsed::{field_means, parse_means};
+#[cfg(verus_keep_ghost)]
 use super::super::{self as stages, Event, Events, rows};
 #[cfg(verus_keep_ghost)]
 use super::boxes::{any_events, left_open};
@@ -89,38 +93,6 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
         then(stage, each_by(takes(query, cols, of)))
     }
 }
-
-// ---- The families without a reading of their own yet
-/// `split()`, `splitString()` without an index, and the functions of arrays.
-pub uninterp spec fn array_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `parseCsv()`, `kvParse()` and `parseJson()`.
-pub uninterp spec fn parse_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
-
-/// `lowercase()`, `parseFixedWidth()`, the flags of a number and the two beta
-/// functions.
-pub uninterp spec fn field_means(
-    query: Text,
-    before: Layout,
-    call: Call,
-    depth: nat,
-    stage: Stage,
-    after: Layout,
-) -> bool;
 
 /// What the named groups of a filter function add.
 pub uninterp spec fn call_captures(query: Text, call: Call, depth: nat) -> Captures;

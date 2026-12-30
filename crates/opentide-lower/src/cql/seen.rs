@@ -57,7 +57,8 @@ pub open spec fn a_time(v: Value) -> bool {
 }
 
 /// What is taken for granted of LogScale's answers about one event: it always answers,
-/// with one string.
+/// with one string; and a parameter's value is one text, or none (the profile's
+/// `parameter_value`).
 ///
 /// A box for which something is vouched (`holds`) is left out of the second, since it
 /// may only answer what meets that, and what meets it may be a map alone. Asking for
@@ -68,6 +69,10 @@ pub open spec fn vendors(e: Env) -> bool {
         (e.boxes)(ask) matches Reply::Gives(v) ==> (ask.inputs.len() == 0 && ask.call.holds is None
             ==> one_string(v))
     &&& forall|id: Text| one_string((#[trigger] (e.opened)(id)).value)
+    &&& {
+        let given = (e.opened)(super::meaning::open_name("parameter_value"@)).value;
+        given is Str || given is Missing
+    }
 }
 
 /// What is known of the row: its columns hold what the layout says, a field one string

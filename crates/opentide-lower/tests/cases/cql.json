@@ -17993,6 +17993,249 @@
   ]
  },
  {
+  "name": "splitString of the sample at a space",
+  "query": "part := splitString(field=@rawstring, by=\" \") | select([part[0], part[1], part[2]])",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-splitstring.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "2007-01-01 test bar"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "part[0]": "2007-01-01",
+    "part[1]": "test",
+    "part[2]": "bar"
+   }
+  ]
+ },
+ {
+  "name": "splitString into the array of the raw string, split into an event for each line",
+  "query": "splitString(by=\"\\n\", as=@rawstring) | split(@rawstring) | select([@rawstring, _index])",
+  "covers": [
+   "function::splitString",
+   "function::split"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-splitstring.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "one\ntwo"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "@rawstring": "one",
+    "_index": 0
+   },
+   {
+    "@rawstring": "two",
+    "_index": 1
+   }
+  ]
+ },
+ {
+  "name": "array:filter of the sample keeps the matching addresses in order",
+  "query": "array:filter(array=\"mailto[]\", var=\"addr\", function={addr=\"ba*@example.com\"}, asArray=\"out[]\") | select([out[0], out[1], out[2], mailto[0]])",
+  "covers": [
+   "function::array:filter"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-filter.html",
+  "events": [
+   {
+    "fields": {
+     "mailto[0]": "foo@example.com",
+     "mailto[1]": "bar@example.com",
+     "mailto[2]": "baz@example.com"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "out[0]": "bar@example.com",
+    "out[1]": "baz@example.com",
+    "mailto[0]": "foo@example.com"
+   }
+  ]
+ },
+ {
+  "name": "array:append of the sample overwrites the element after a gap",
+  "query": "array:append(\"array[]\", values=[\"x\", \"y\", \"z\"]) | select([array[0], array[1], array[2], array[3], array[4]])",
+  "covers": [
+   "function::array:append"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-append.html",
+  "events": [
+   {
+    "fields": {
+     "array[0]": "foo",
+     "array[1]": "bar",
+     "array[3]": "baz"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "array[0]": "foo",
+    "array[1]": "bar",
+    "array[2]": "x",
+    "array[3]": "y",
+    "array[4]": "z"
+   }
+  ]
+ },
+ {
+  "name": "array:append extends an array that splitString made",
+  "query": "splitString(field=numbers, by=\",\", as=numbarr) | array:append(array=\"numbarr[]\", values=[4]) | select([numbarr[0], numbarr[1], numbarr[2], numbarr[3]])",
+  "covers": [
+   "function::array:append",
+   "function::splitString"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-append.html",
+  "events": [
+   {
+    "fields": {
+     "numbers": "1,2,3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "numbarr[0]": "1",
+    "numbarr[1]": "2",
+    "numbarr[2]": "3",
+    "numbarr[3]": 4
+   }
+  ]
+ },
+ {
+  "name": "array:append of values that functions give",
+  "query": "array:append(array=\"related.user[]\", values=[lower(source.user.name), lower(destination.user.name)]) | select([related.user[0], related.user[1]])",
+  "covers": [
+   "function::array:append"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-append.html",
+  "events": [
+   {
+    "fields": {
+     "source.user.name": "user_1",
+     "destination.user.name": "USER_2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "related.user[0]": "user_1",
+    "related.user[1]": "user_2"
+   }
+  ]
+ },
+ {
+  "name": "kvParse with override replaces a field of the event",
+  "query": "kvParse(field=message, override=true) | select([user, status, role, sessionID])",
+  "covers": [
+   "function::kvParse"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-kvparse.html",
+  "events": [
+   {
+    "fields": {
+     "status": "200",
+     "message": "user=john.doe status=active role=admin sessionID=12345"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "john.doe",
+    "status": "active",
+    "role": "admin",
+    "sessionID": "12345"
+   }
+  ]
+ },
+ {
+  "name": "kvParse of a created event with a number that has a fraction",
+  "query": "createEvents([\"animal=dog weight=7.0\"]) | kvParse() | select([animal, weight])",
+  "covers": [
+   "function::kvParse",
+   "function::createEvents"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "animal": "dog",
+    "weight": "7.0"
+   }
+  ]
+ },
+ {
+  "name": "parseJson writes a number with a fraction as the text has it",
+  "query": "parseJson() | select([animal.kind, animal.weight])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"animal\":{\"kind\":\"dog\", \"weight\":7.0}}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "animal.kind": "dog",
+    "animal.weight": "7.0"
+   }
+  ]
+ },
+ {
+  "name": "parseJson writes the numbers of a sample as the page shows them",
+  "query": "parseJson() | select([a, b, c])",
+  "covers": [
+   "function::parseJson"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsejson.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "{\"a\":4.2,\"b\":3,\"c\":\"x\"}"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "4.2",
+    "b": "3",
+    "c": "x"
+   }
+  ]
+ },
+ {
   "name": "sort by text, greatest first, the page's referrers",
   "query": "sort(ref_url, type=string, order=desc, limit=3)",
   "covers": [
