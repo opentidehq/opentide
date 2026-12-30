@@ -45,9 +45,9 @@ use super::flow::{self, holds_field, worth_there};
 use super::lemma_plans_vendors;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, args_of, argument, field, field as field_of, open_name};
-use super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::names::texts_of;
+use super::names::{bare, listed};
 #[cfg(verus_keep_ghost)]
 use super::stages::parsed::{flags_array_means, param_args, param_means};
 #[cfg(verus_keep_ghost)]
@@ -765,9 +765,8 @@ impl Lowerer<'_> {
         let value = self.at(value, at);
         let list = Term::choose(vec![(absent, kept)], Some(value));
         let list = self.at(list, at);
-        flow.cols.set(&out, false);
-        flow.cols.lists.insert(out.clone());
-        self.node(flow, at, |plan| plan.map(vec![(out, list)]));
+        flow.cols.set_list(&out);
+        self.node(flow, at, |plan| plan.map(vec![(listed(&out), list)]));
         Some(())
     }
 

@@ -92,7 +92,6 @@ pub proof fn lemma_sets_unnumbered(cols: Layout, names: Seq<Text>)
         sets_in(cols, unnumbered(names)) == (Layout {
             made: cols.made.union(names.to_set().map(|n: Text| column_of(n))),
             numbers: cols.numbers.difference(names.to_set().map(|n: Text| column_of(n))),
-            lists: cols.lists.difference(names.to_set().map(|n: Text| column_of(n))),
             ..cols
         }),
     decreases names.len(),
@@ -106,7 +105,6 @@ pub proof fn lemma_sets_unnumbered(cols: Layout, names: Seq<Text>)
         }
         assert(cols.made.union(all) =~= cols.made);
         assert(cols.numbers.difference(all) =~= cols.numbers);
-        assert(cols.lists.difference(all) =~= cols.lists);
     } else {
         let less = names.drop_last();
         lemma_sets_unnumbered(cols, less);
@@ -136,7 +134,6 @@ pub proof fn lemma_sets_unnumbered(cols: Layout, names: Seq<Text>)
         let c = column_of(names.last());
         assert(cols.made.union(few).insert(c) =~= cols.made.union(all));
         assert(cols.numbers.difference(few).remove(c) =~= cols.numbers.difference(all));
-        assert(cols.lists.difference(few).remove(c) =~= cols.lists.difference(all));
     }
 }
 

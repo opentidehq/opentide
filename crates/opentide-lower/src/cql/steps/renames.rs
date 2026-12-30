@@ -54,8 +54,6 @@ use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::chain::{between, lemma_drops_keep};
 #[cfg(verus_keep_ghost)]
-use super::drops::{in_array, lemma_columns_of_list, lemma_no_field, no_field};
-#[cfg(verus_keep_ghost)]
 use super::written::pairs_of;
 use super::written::pairs_written;
 
@@ -95,14 +93,10 @@ impl Lowerer<'_> {
             let (old, new) = &pairs[next];
             proof! {
                 assert(pairs_of(pairs@)[next as int] == (old@, new@));
-                lemma_columns_of_list(flow.cols, new@);
             }
             if old.is_empty()
                 || new.is_empty()
-                || (old != new
-                    && (flow.cols.lists.contains(new)
-                        || flow.cols.within(new)
-                        || flow.cols.in_list(old)))
+                || (old != new && (flow.cols.within(new) || flow.cols.in_list(old)))
             {
                 return false;
             }
@@ -148,8 +142,6 @@ impl Lowerer<'_> {
                 assert(all.take(k + 1).drop_last() =~= all.take(k));
                 assert(all.take(k + 1).last() == (from, to));
                 assert(can_move(layout, all[k]));
-                lemma_columns_of_list(flow.cols, from);
-                lemma_columns_of_list(flow.cols, to);
             }
             if old == new {
                 self.s
@@ -162,37 +154,6 @@ impl Lowerer<'_> {
                         lemma_same_name(all.take(k + 1), was);
                     }
                     lemma_narrow(self.plans(), flow.plan.formal(), flow.shape(self.query@), flow.may(), start, so_far, none, further);
-                    flow.said@ = flow::behind(start, each_by(to_each(further)));
-                }
-            } else if flow.cols.lists.contains(old) || flow.cols.within(old) {
-                // The vendor has no field of the name, so there is none to move.
-                self.s
-                    .leave_out(at, "an array has no field of its own name to rename");
-                proof! {
-                    assert(no_field(flow.cols.layout(), from));
-                    let none = |g: Ground, x: Event, y: Event| y == x && x(from) is Missing;
-                    assert forall|g: Ground, was: Event, x: Event, y: Event|
-                        #![trigger none(g, x, y), so_far(was)]
-                        none(g, x, y) && alike(so_far(was), x) implies alike(further(was), y) by {
-                        assert(so_far(was)(from) == x(from));
-                        lemma_no_value(all.take(k + 1), was);
-                    }
-                    let s = flow.shape(self.query@);
-                    assert forall|w: World, row: Record|
-                        #![trigger has_plans(w, self.plans()), fit(ground(w), s, row)]
-                        has_plans(w, self.plans()) && fit(ground(w), s, row) implies {
-                        let was = event_of(ground(w), s.query, s.cols, row);
-                        changes(ground(w), none, was, without(was, Seq::empty()))
-                    } by {
-                        let was = event_of(ground(w), s.query, s.cols, row);
-                        lemma_no_field(ground(w), s.query, s.cols, row, from);
-                        assert(none(ground(w), was, was));
-                        assert(without(was, Seq::empty()) =~= was);
-                    }
-                    lemma_drops_nothing(flow.plan.formal(), self.plans(), s, flow.may(), none);
-                    lemma_then(start, so_far, none, further);
-                    lemma_weaker(flow.plan.formal(), self.plans(), s, flow::behind(flow.may(), each_by(none)),
-                        flow::behind(start, each_by(to_each(further))));
                     flow.said@ = flow::behind(start, each_by(to_each(further)));
                 }
             } else {
@@ -365,7 +326,7 @@ spec fn can_move(cols: Layout, pair: (Text, Text)) -> bool {
     &&& pair.0 != pair.1 ==> !cols.lists.contains(column_of(pair.1)) && array_of(
         cols,
         pair.1,
-    ) is None && !in_array(cols, pair.0)
+    ) is None && droppable(cols, pair.0)
 }
 
 /// Renaming asks nothing of the run.
@@ -399,16 +360,6 @@ proof fn lemma_same_name(pairs: Seq<(Text, Text)>, e: Event)
     requires
         pairs.len() > 0,
         pairs.last().0 == pairs.last().1,
-    ensures
-        renaming_of(pairs)(e) == renaming_of(pairs.drop_last())(e),
-{
-}
-
-/// A pair whose old field has no value changes nothing.
-proof fn lemma_no_value(pairs: Seq<(Text, Text)>, e: Event)
-    requires
-        pairs.len() > 0,
-        renaming_of(pairs.drop_last())(e)(pairs.last().0) is Missing,
     ensures
         renaming_of(pairs)(e) == renaming_of(pairs.drop_last())(e),
 {

@@ -39,8 +39,6 @@ use super::super::stages::read::columns::*;
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::chain::between;
-#[cfg(verus_keep_ghost)]
-use super::drops::lemma_columns_of_list;
 use super::written::{all_of, names_written};
 
 #[verus_verify]
@@ -115,7 +113,6 @@ impl Lowerer<'_> {
             }
             proof! {
                 assert(all.take(next + 1) =~= all.take(next as int).push(n));
-                lemma_columns_of_list(flow.cols, n);
             }
             let becomes = flow.cols.becomes_column(name);
             if becomes {
@@ -126,7 +123,7 @@ impl Lowerer<'_> {
                 proof! {
                     assert(made_names(made@) =~= made_so_far.push(n));
                 }
-            } else if !flow.cols.lists.contains(name) {
+            } else {
                 proof_decl! { let ghost before = left@; }
                 left.push(name.clone());
                 proof! { assert(texts_of(left@) =~= kept_so_far.push(n)); }

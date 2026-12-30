@@ -300,7 +300,9 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
-        flow.cols.lists.extend(&folds.lists);
+        for name in &folds.lists {
+            flow.cols.set_list(name);
+        }
         flow.cols.present.extend(&folds.always);
         // The groups come one after another, in an order no page says.
         if !keys.is_empty() {

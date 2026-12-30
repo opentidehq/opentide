@@ -16,8 +16,6 @@ use super::super::stages::read::columns::*;
 use super::super::{Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::chain::between;
-#[cfg(verus_keep_ghost)]
-use super::drops::lemma_columns_of_list;
 use super::written::text_written;
 
 #[verus_verify]
@@ -56,8 +54,7 @@ impl Lowerer<'_> {
             return false;
         }
         let name = bare(written.as_str());
-        proof! { lemma_columns_of_list(flow.cols, name@); }
-        if name.is_empty() || flow.cols.lists.contains(&name) || flow.cols.within(&name) {
+        if name.is_empty() || flow.cols.within(&name) {
             return false;
         }
         proof_decl! {
