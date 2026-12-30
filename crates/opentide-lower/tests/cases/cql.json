@@ -18579,6 +18579,496 @@
   ]
  },
  {
+  "name": "a negated join keeps the sessions that the other source lacks",
+  "query": "src=A session_id=* | !join(query={src=B session_id=*}, field=session_id, key=session_id)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html (\"Filter For Items Not Part of Data Set Using !join()\", with the field src for the tag #repo)",
+  "events": [
+   {
+    "fields": {
+     "src": "A",
+     "session_id": "123456",
+     "user_name": "john.doe"
+    }
+   },
+   {
+    "fields": {
+     "src": "A",
+     "session_id": "123457",
+     "user_name": "jane.smith"
+    }
+   },
+   {
+    "fields": {
+     "src": "A",
+     "session_id": "123458",
+     "user_name": "mike.jones"
+    }
+   },
+   {
+    "fields": {
+     "src": "A",
+     "session_id": "123459",
+     "user_name": "sara.wilson"
+    }
+   },
+   {
+    "fields": {
+     "src": "A",
+     "session_id": "123460",
+     "user_name": "bob.brown"
+    }
+   },
+   {
+    "fields": {
+     "src": "B",
+     "session_id": "123456",
+     "user_name": "john.doe"
+    }
+   },
+   {
+    "fields": {
+     "src": "B",
+     "session_id": "123457",
+     "user_name": "jane.smith"
+    }
+   },
+   {
+    "fields": {
+     "src": "B",
+     "session_id": "123460",
+     "user_name": "bob.brown"
+    }
+   }
+  ],
+  "ids": [
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "a negated join after readFile keeps the rows the subquery lacks, its include disregarded",
+  "query": "readFile(\"host_names.csv\") | !join(query={groupBy(host_name)}, field=host_name, key=host_name, include=[host_name, id]) | table([host_name, host_id])",
+  "covers": [
+   "function::join",
+   "function::readFile"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html (\"Preview Content in a Lookup File With readFile() and Filter With !join()\")",
+  "events": [
+   {
+    "fields": {
+     "host_name": "DESKTOP-VSKPBK8"
+    }
+   },
+   {
+    "fields": {
+     "host_name": "FINANCE"
+    }
+   },
+   {
+    "fields": {
+     "host_name": "homer-xubuntu"
+    }
+   },
+   {
+    "fields": {
+     "host_name": "logger"
+    }
+   },
+   {
+    "fields": {
+     "host_name": "FINANCE"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "host_names.csv": [
+     {
+      "host_name": "DESKTOP-VSKPBK8",
+      "host_id": "1"
+     },
+     {
+      "host_name": "FINANCE",
+      "host_id": "2"
+     },
+     {
+      "host_name": "homer-xubuntu",
+      "host_id": "3"
+     },
+     {
+      "host_name": "logger",
+      "host_id": "4"
+     },
+     {
+      "host_name": "DESKTOP-1",
+      "host_id": "5"
+     },
+     {
+      "host_name": "DESKTOP-2",
+      "host_id": "6"
+     },
+     {
+      "host_name": "DESKTOP-3",
+      "host_id": "7"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "host_name": "DESKTOP-1",
+    "host_id": "5"
+   },
+   {
+    "host_name": "DESKTOP-2",
+    "host_id": "6"
+   },
+   {
+    "host_name": "DESKTOP-3",
+    "host_id": "7"
+   }
+  ]
+ },
+ {
+  "name": "join keeps the events whose key the subquery finds",
+  "query": "join(field=x, query={x=42}) | count()",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "the page's sample output is that of explain:asTable(); the count follows from \"lets the events through that match on the join keys\" (https://library.humio.com/crowdstrike-query-language/functions-join.html, \"Profile Performance of Join Operations\")",
+  "events": [
+   {
+    "fields": {
+     "x": "42",
+     "value": "100"
+    }
+   },
+   {
+    "fields": {
+     "x": "42",
+     "value": "200"
+    }
+   },
+   {
+    "fields": {
+     "x": "41",
+     "value": "300"
+    }
+   },
+   {
+    "fields": {
+     "x": "42",
+     "value": "400"
+    }
+   },
+   {
+    "fields": {
+     "x": "43",
+     "value": "500"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 3
+   }
+  ]
+ },
+ {
+  "name": "match on two columns adds the other column of the last row that has both",
+  "query": "match(test.csv, field=[field1, field2], column=[column1, column2]) | table([field1, field2, column3])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "field1": "c",
+     "field2": "f"
+    }
+   },
+   {
+    "fields": {
+     "field1": "c",
+     "field2": "e"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "test.csv": [
+     {
+      "column1": "a",
+      "column2": "b",
+      "column3": "d"
+     },
+     {
+      "column1": "c",
+      "column2": "d",
+      "column3": "a"
+     },
+     {
+      "column1": "c",
+      "column2": "e",
+      "column3": "f"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "field1": "c",
+    "field2": "e",
+    "column3": "f"
+   }
+  ]
+ },
+ {
+  "name": "match with nrows=2 gives an event for each of the last two rows",
+  "query": "match(test.csv, field=field1, column=column1, nrows=2) | table([field1, column2, column3])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [
+   {
+    "fields": {
+     "field1": "c"
+    }
+   }
+  ],
+  "environment": {
+   "pick": "last",
+   "references": {
+    "test.csv": [
+     {
+      "column1": "c",
+      "column2": "b",
+      "column3": "a"
+     },
+     {
+      "column1": "a",
+      "column2": "b",
+      "column3": "d"
+     },
+     {
+      "column1": "c",
+      "column2": "d",
+      "column3": "a"
+     },
+     {
+      "column1": "c",
+      "column2": "e",
+      "column3": "f"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "field1": "c",
+    "column2": "e",
+    "column3": "f"
+   },
+   {
+    "field1": "c",
+    "column2": "d",
+    "column3": "a"
+   }
+  ]
+ },
+ {
+  "name": "match adds the columns of include",
+  "query": "match(file=\"users.csv\", field=username, column=username, include=[email])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html (\"Negating match() and the include Parameter\")",
+  "events": [
+   {
+    "fields": {
+     "username": "user1"
+    }
+   },
+   {
+    "fields": {
+     "username": "user2"
+    }
+   },
+   {
+    "fields": {
+     "username": "user5"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "users.csv": [
+     {
+      "username": "user1",
+      "email": "user1@domain1.com",
+      "role": "admin"
+     },
+     {
+      "username": "user2",
+      "email": "user2@domain2.com",
+      "role": "user"
+     },
+     {
+      "username": "user3",
+      "email": "user3@domain3.com",
+      "role": "user"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "username": "user1",
+    "email": "user1@domain1.com"
+   },
+   {
+    "username": "user2",
+    "email": "user2@domain2.com"
+   }
+  ]
+ },
+ {
+  "name": "a negated match disregards include",
+  "query": "!match(file=\"users.csv\", field=username, column=username, include=[email])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html (\"Negating match() and the include Parameter\")",
+  "events": [
+   {
+    "fields": {
+     "username": "user1"
+    }
+   },
+   {
+    "fields": {
+     "username": "user2"
+    }
+   },
+   {
+    "fields": {
+     "username": "user5"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "users.csv": [
+     {
+      "username": "user1",
+      "email": "user1@domain1.com",
+      "role": "admin"
+     },
+     {
+      "username": "user2",
+      "email": "user2@domain2.com",
+      "role": "user"
+     },
+     {
+      "username": "user3",
+      "email": "user3@domain3.com",
+      "role": "user"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "username": "user5"
+   }
+  ]
+ },
+ {
+  "name": "match with an empty include adds no column",
+  "query": "match(file=\"users.csv\", column=userid, field=id, include=[])",
+  "covers": [
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html (\"Match Event Fields Against Lookup Table Values\")",
+  "events": [
+   {
+    "fields": {
+     "id": "1"
+    }
+   },
+   {
+    "fields": {
+     "id": "3"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "users.csv": [
+     {
+      "userid": "1",
+      "name": "chr"
+     },
+     {
+      "userid": "2",
+      "name": "krab"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "id": "1"
+   }
+  ]
+ },
+ {
+  "name": "a table that defineTable makes is matched by the main query",
+  "query": "defineTable(query={email=*}, name=\"emails\", include=[email,firstname, lastname]) | match(table=\"emails\", field=loginemail, column=email)",
+  "covers": [
+   "function::defineTable",
+   "function::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-definetable.html (\"defineTable() Syntax Examples\")",
+  "events": [
+   {
+    "fields": {
+     "email": "bob@example.com",
+     "firstname": "bob",
+     "lastname": "thomas"
+    }
+   },
+   {
+    "fields": {
+     "loginemail": "bob@example.com",
+     "action": "register"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "loginemail": "bob@example.com",
+    "action": "register",
+    "firstname": "bob",
+    "lastname": "thomas"
+   }
+  ]
+ },
+ {
   "name": "round the page's table of numbers",
   "query": "round(myvalue, as=y)",
   "covers": [

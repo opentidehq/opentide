@@ -664,6 +664,7 @@ impl Lowerer<'_> {
 
     /// One key of an order, whose column `read` reads.
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(
         with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
         requires
