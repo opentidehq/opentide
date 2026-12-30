@@ -378,9 +378,10 @@ pub open spec fn charset_of(name: Text) -> Option<Charset> {
 }
 
 /// `base64Decode()` of a value (functions-base64decode). The page says that
-/// "non-alphabet characters are ignored", and no page says what is Base64 and
-/// what is not where the last group lacks its `=`, or the bytes are no text in
-/// the charset. Only a text that is Base64 as a module reads it, that is to say
+/// characters outside the alphabet are ignored, that what is no valid Base64 makes
+/// no field, and that bytes that are no text in the charset give a placeholder. It
+/// does not say whether a last group without its `=` is valid, nor which character
+/// the placeholder is. Only a text that is Base64 as a module reads it, that is to say
 /// a text of the alphabet in groups of four, is given a value here; another, with
 /// characters to pass over or not Base64, is the vendor's.
 pub open spec fn base64_of(charset: Charset, v: Value) -> Option<Value> {

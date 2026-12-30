@@ -17824,7 +17824,7 @@
    "function::base64Decode"
   ],
   "says": "hand",
-  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-base64decode.html says that characters outside the alphabet are ignored, and not what is valid where the last group lacks its = or the bytes are no text; a module decodes only whole groups of the alphabet",
+  "source": "our reading: https://library.humio.com/crowdstrike-query-language/functions-base64decode.html says that characters outside the alphabet are ignored, and not whether a last group without its = is valid, nor which placeholder stands for bytes that are no text; a module decodes only whole groups of the alphabet",
   "events": [
    {
     "fields": {
