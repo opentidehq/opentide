@@ -674,8 +674,13 @@ pub open spec fn cell(row: Record, name: Text) -> Value {
     one(column(Value::Map(stored(row)), name))
 }
 
-/// Whether a value is in one value of a list, as `in` compares. A row without the
-/// value has no pattern, so nothing is found by it.
+/// Whether a value is in one value of a list, as `in` compares.
+///
+/// No page says what a pattern is in a row that has no text there. It is read as no
+/// pattern, by which nothing is found; an empty text is the empty pattern, which is
+/// found in every text. Nor does a page say how a cell with several values, of a
+/// column that is "repeated" (data tables), is compared: that is not decided here,
+/// and the proof leaves such a table out (`lists::list_ready`).
 pub open spec fn member(within: Within, value: Value, of: Value, case: Case) -> bool {
     match within {
         Within::Plain => equal(value, of, case),

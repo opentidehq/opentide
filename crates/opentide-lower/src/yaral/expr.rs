@@ -1232,7 +1232,7 @@ pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool
 /// the lowering reads; a variable or a count is one it reads; a box by its
 /// kind is asked of its reads; of the others each part in it is ready, and a
 /// comparison has sides that both know alike ([`compare::sides_ready`]); and
-/// `in` has a ready left side and a list with one value in each row
+/// `in` has a ready left side and a list with at most one value in a row
 /// ([`lists::list_ready`]).
 pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth: nat) -> bool
     decreases part,
