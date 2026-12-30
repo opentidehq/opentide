@@ -560,6 +560,7 @@ impl Lowerer<'_> {
     /// functions that `aggregate_rest` has until its proof.
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -631,14 +632,6 @@ impl Lowerer<'_> {
                 }
                 return;
             }
-        }
-        // No page says what rows `sankey()` and `percentage()` give: only a box stands for them.
-        if call.name.as_str() == "sankey" || call.name.as_str() == "percentage" {
-            self.boxed_call(call, flow, at);
-            proof! {
-                let s = choose|s: Stage| is_box(s) && flow.may() == #[trigger] flow::behind(was, s);
-            }
-            return;
         }
         self.aggregate_rest(call, flow, at);
     }

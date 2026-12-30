@@ -9,8 +9,10 @@ use std::net::{IpAddr, Ipv6Addr};
 use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
+#[cfg(verus_keep_ghost)]
+use super::among_proof::lemma_proved_among;
 use super::cased::is_plain;
-use super::compared::{boolean_written, equal};
+use super::compared::boolean_written;
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
     joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_joined_core,
@@ -31,7 +33,7 @@ use super::same::same;
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Predicate, Term, Why, copy, under};
+use crate::form::{Predicate, Term, copy, under};
 use crate::texts::time::instant;
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{stays_truth, stays_worth};
@@ -111,7 +113,13 @@ impl Lower<'_> {
                 self.comparison(expr, *operator, left, right, under_not, stands)
             }
             Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => {
-                self.one_of(expr, under_not, stands)
+                let of = self.one_of(expr, under_not, stands);
+                proof! {
+                    if proved(*expr) {
+                        lemma_proved_among(*expr, Stands { under_not, ..stands });
+                    }
+                }
+                of
             }
             Says::IsNull(operand, not) => {
                 let of = self.value(operand, stands);
@@ -836,66 +844,6 @@ impl Lower<'_> {
         }
         false
     }
-
-    /// `IN`, with its values, a query or tuples.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    fn one_of(&mut self, expr: &Expr, under_not: bool, stands: Stands) -> Predicate {
-        match &expr.says {
-            Says::InTuples(left, negated) => {
-                let mut args = Vec::new();
-                let mut i = 0;
-                while i < left.len() {
-                    args.push(Argument::Of(self.value(&left[i], stands).term));
-                    i += 1;
-                }
-                let of = Boxed::new("IN", Why::Unsupported, args);
-                let place = self.s.place(expr.at);
-                let of = Predicate::truth(Term::boxed(of).at(place, self.s.via()));
-                negated_if(*negated, of)
-            }
-            Says::InQuery(left, negated, sub) => {
-                let left = self.value(left, stands);
-                let of = self.in_subquery(left, sub);
-                negated_if(*negated, of)
-            }
-            Says::In(left, negated, parts) => {
-                // One of one text is `==`.
-                if let Some((read, lower, says)) = self.one_text_in_case(left, parts, stands) {
-                    return self.equal_in_case(read, lower, &says, *negated, under_not, stands);
-                }
-                let left = self.value(left, stands);
-                let values = self.values(parts, stands);
-                let of = equal(left, values);
-                if *negated { of.negated() } else { of }
-            }
-            _ => {
-                let of = self.value(expr, stands);
-                as_condition(of)
-            }
-        }
-    }
-
-    /// What a call of `TO_LOWER` or `TO_UPPER` reads, where an `IN` of it has
-    /// one value, a text.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn one_text_in_case<'e>(
-        &self,
-        of: &'e Expr,
-        values: &[Expr],
-        stands: Stands,
-    ) -> Option<(&'e Expr, bool, String)> {
-        if values.len() != 1 || stands.several {
-            return None;
-        }
-        let (read, lower) = self.cased(of)?;
-        Some((read, lower, self.string(&values[0])?))
-    }
 }
 
 /// `x` of `x == true` and `x != false`, where `x` is a condition.
@@ -1225,7 +1173,7 @@ fn constant_condition(term: &Term) -> Option<Predicate> {
                 meaning::as_truth(v),
             ),
 )]
-fn as_condition(of: Val) -> Predicate {
+pub(super) fn as_condition(of: Val) -> Predicate {
     proof_decl! { let ghost given = of; }
     if let Some(of) = unwrapped(&of.term) {
         return of;

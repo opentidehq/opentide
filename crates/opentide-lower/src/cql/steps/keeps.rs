@@ -276,7 +276,7 @@ impl Lowerer<'_> {
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
         proof_decl! { let ghost (terms, kept_columns) = (set@, keep@); }
         let node = input.project(set, keep);
-        flow.plan = self.placed(node, at);
+        flow.plan = self.plan_placed(node, at);
         proof! {
             let reading = selects(all);
             flow.said@ = flow::behind(was.said@, reading);

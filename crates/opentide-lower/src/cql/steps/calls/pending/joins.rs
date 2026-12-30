@@ -1,15 +1,18 @@
-//! Joins, tables and sequences (S-D): the stages and calls that are not proved yet, each behind a contract
-//! marked TEMPORARY. Its family's proof takes the entries over and deletes this file.
+//! Joins, tables and sequences: the stages and calls that are not proved yet, each behind a contract
+//! that is stated under `pending_holds` and not proved. Its family's proof takes the entries over and
+//! deletes this file.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// TEMPORARY contract: the negated joins. Whether the call is one of them.
+    /// Stated and not proved yet: the negated joins. Whether the call is one of them.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -40,10 +43,12 @@ impl Lowerer<'_> {
         true
     }
 
-    /// TEMPORARY contract: the functions that read the rows in their order.
+    /// Stated and not proved yet: the functions that read the rows in their order.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -60,10 +65,12 @@ impl Lowerer<'_> {
         self.sequence_step(call, flow, at);
     }
 
-    /// TEMPORARY contract: the joins and the tables.
+    /// Stated and not proved yet: the joins and the tables.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

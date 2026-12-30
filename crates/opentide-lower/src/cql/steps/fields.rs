@@ -374,10 +374,12 @@ impl Lowerer<'_> {
     /// is not set, and the vendor's answer, under the flag's name, for a value that
     /// is no whole number of 64 bits.
     ///
-    /// TEMPORARY contract: it is proved with CQL's values.
+    /// Stated and not proved: that comes with CQL's values.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
+            crate::cql::steps::pending_holds(),
             argument(args_of(*call), "field"@) matches Some(arg) && spelled(arg) == Some(number@),
         ensures
             final(self).query == old(self).query,
@@ -413,9 +415,12 @@ impl Lowerer<'_> {
     /// a field from `start` on, trimmed if asked, and nothing where the text ends
     /// before them.
     ///
-    /// TEMPORARY contract: it is proved with CQL's values.
+    /// Stated and not proved: that comes with CQL's values.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
         ensures
             worth_there(self.plans(), self.query@, cols.layout(), r, part_says(number@, start as int, width as int, trim)),
             holds_field(self.plans(), self.query@, cols.layout(), part_says(number@, start as int, width as int, trim), false),

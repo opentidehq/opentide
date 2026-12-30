@@ -153,7 +153,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-avg.htm
 [[row]]
 of = "function"
 names = ["base64Decode"]
-code = "base64 decode with the charset"
+code = "base64 decode with the charset, or the vendor's answer for a text that does not decode"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-base64decode.html"
 
@@ -250,7 +250,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-communi
 [[row]]
 of = "function"
 names = ["concat"]
-code = "the fields joined: a missing one adds nothing, and with none there is no value"
+code = "the fields joined: a missing one adds nothing, and with none there is no value; a box where one is no field, or a quoted item is no path of syntax-array's grammar (identifiers joined by `.` and `[n]`): the page says `concat([field1,\"/\",field2])` \"will not work\" and `concat([dirname,\"/\",filename])` \"will raise an error\""
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-concat.html"
 
@@ -303,21 +303,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-createe
 [[row]]
 of = "function"
 names = ["crypto:md5"]
-term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "md5"}'
+code = "the digest of the fields' texts, one after another, a missing one adding nothing; a box where one is no field, and of one field that is missing (the pages say what a missing field is only for more than one)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-md5.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha1"]
-term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha1"}'
+code = "the digest of the fields' texts, one after another, a missing one adding nothing; a box where one is no field, and of one field that is missing (the pages say what a missing field is only for more than one)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha1.html"
 
 [[row]]
 of = "function"
 names = ["crypto:sha256"]
-term = '{"call": "hash", "args": [{"call": "concat", "args": [{"args": 0}], "missing": ""}], "algorithm": "sha256"}'
+code = "the digest of the fields' texts, one after another, a missing one adding nothing; a box where one is no field, and of one field that is missing (the pages say what a missing field is only for more than one)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-crypto-sha256.html"
 
@@ -359,7 +359,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-duratio
 [[row]]
 of = "function"
 names = ["end"]
-term = '{"call": "cast", "args": [{"run": "end"}], "to": "int", "unit": "1ms"}'
+term = '{"call": "cast", "args": [{"run": "end"}], "to": "int", "unit": "1ms", "fraction": "floor"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-end.html"
 
@@ -568,7 +568,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-kvparse
 [[row]]
 of = "function"
 names = ["length"]
-term = '{"call": "length", "args": [{"arg": 0}], "unit": "utf16"}'
+code = "the length in UTF-16 units"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-length.html"
 
@@ -592,7 +592,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-match.h
 [[row]]
 of = "function"
 names = ["lower"]
-term = '{"call": "lower", "args": [{"arg": 0}], "case": {"open": ["simple", "ascii"], "id": "cql:unicode_case", "reason": "No page says which Unicode case mapping lower() and upper() use."}}'
+code = "the field in lower case, by Unicode's simple mapping or A to Z alone (cql:unicode_case); a box of what is no field, and of a text that Java lower-cases otherwise (`İ`, `Σ`, a character given a case after Unicode 13.0)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-lower.html"
 
@@ -620,28 +620,28 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-matchas
 [[row]]
 of = "function"
 names = ["math:abs"]
-term = '{"call": "abs", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "abs of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-abs.html"
 
 [[row]]
 of = "function"
 names = ["math:arccos"]
-term = '{"call": "acos", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "acos of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-arccos.html"
 
 [[row]]
 of = "function"
 names = ["math:arcsin"]
-term = '{"call": "asin", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "asin of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-arcsin.html"
 
 [[row]]
 of = "function"
 names = ["math:arctan"]
-term = '{"call": "atan", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "atan of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-arctan.html"
 
@@ -655,14 +655,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-ar
 [[row]]
 of = "function"
 names = ["math:ceil"]
-term = '{"call": "ceil", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "ceil of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-ceil.html"
 
 [[row]]
 of = "function"
 names = ["math:cos"]
-term = '{"call": "cos", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "cos of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-cos.html"
 
@@ -685,7 +685,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-de
 [[row]]
 of = "function"
 names = ["math:exp"]
-term = '{"call": "exp", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "exp of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-exp.html"
 
@@ -700,21 +700,21 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-ex
 [[row]]
 of = "function"
 names = ["math:floor"]
-term = '{"call": "floor", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "floor of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-floor.html"
 
 [[row]]
 of = "function"
 names = ["math:log"]
-term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "log of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-log.html"
 
 [[row]]
 of = "function"
 names = ["math:log10"]
-term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}], "base": 10}'
+code = "log, base 10 of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-log10.html"
 
@@ -729,7 +729,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-lo
 [[row]]
 of = "function"
 names = ["math:log2"]
-term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}], "base": 2}'
+code = "log, base 2 of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-log2.html"
 
@@ -758,7 +758,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-ra
 [[row]]
 of = "function"
 names = ["math:sin"]
-term = '{"call": "sin", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "sin of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-sin.html"
 
@@ -781,14 +781,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-math-sp
 [[row]]
 of = "function"
 names = ["math:sqrt"]
-term = '{"call": "sqrt", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "sqrt of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-sqrt.html"
 
 [[row]]
 of = "function"
 names = ["math:tan"]
-term = '{"call": "tan", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
+code = "tan of the field as a double, or the vendor's answer where it is no number"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-math-tan.html"
 
@@ -824,7 +824,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-neighbo
 [[row]]
 of = "function"
 names = ["now"]
-term = '{"call": "cast", "args": [{"run": "now"}], "to": "int", "unit": "1ms"}'
+term = '{"call": "cast", "args": [{"run": "now"}], "to": "int", "unit": "1ms", "fraction": "floor"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-now.html"
 
@@ -871,7 +871,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-parsefi
 [[row]]
 of = "function"
 names = ["parseHexString"]
-code = "hex decode with the charset"
+code = "hex decode with the charset, or the vendor's answer for a text that does not decode"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-parsehexstring.html"
 
@@ -942,7 +942,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-partiti
 [[row]]
 of = "function"
 names = ["percentage"]
-box = { why = "unsupported" }
+code = "the events that pass the condition of those there are, times 100; with no event an open value"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-percentage.html"
 
@@ -1034,7 +1034,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-sample.
 [[row]]
 of = "function"
 names = ["sankey"]
-box = { why = "unsupported" }
+code = "a group by the source and the target field with a count, or the aggregate of `weight`, as the columns `source`, `target` and `weight`; whether an event without one of them counts is open"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-sankey.html"
 
@@ -1155,7 +1155,7 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-splitst
 [[row]]
 of = "function"
 names = ["start"]
-term = '{"call": "cast", "args": [{"run": "start"}], "to": "int", "unit": "1ms"}'
+term = '{"call": "cast", "args": [{"run": "start"}], "to": "int", "unit": "1ms", "fraction": "floor"}'
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-start.html"
 
@@ -1407,14 +1407,14 @@ source = "https://library.humio.com/crowdstrike-query-language/functions-unit-co
 [[row]]
 of = "function"
 names = ["upper"]
-term = '{"call": "upper", "args": [{"arg": 0}], "case": {"open": ["simple", "ascii"], "id": "cql:unicode_case", "reason": "No page says which Unicode case mapping lower() and upper() use."}}'
+code = "the field in upper case, by Unicode's simple mapping or A to Z alone (cql:unicode_case); a box of what is no field, and of a text that Java upper-cases otherwise (`ß` to `SS`, `ﬁ` to `FI`, a character given a case after Unicode 13.0)"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-upper.html"
 
 [[row]]
 of = "function"
 names = ["urlDecode"]
-term = '{"call": "url_decode", "args": [{"arg": 0}], "plus": "space"}'
+code = "url decode with `+` a space, or the vendor's answer for a text that does not decode"
 status = "documented"
 source = "https://library.humio.com/crowdstrike-query-language/functions-urldecode.html"
 

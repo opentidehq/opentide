@@ -18,13 +18,17 @@ use opentide_semantics::address::read_network;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::test::in_network;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Piece, fold, glob};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Text, Value, key, keys, scaled, texts, two_to};
+use opentide_semantics::value::{
+    Order, Record, Text, Value, key, keys, scaled, texts, two_to, value_at,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
@@ -479,7 +483,7 @@ pub open spec fn grouped(
 /// the events of the keys that meet every clause are "passed into the
 /// GroupBy()", which "uses either collect() or selectLast()" (functions-selfjoin):
 /// `aggregate`. `postfilter` asks to "re-run the and of the where clauses after
-/// collating results".
+/// collating results": `again` is that and, asked of a row.
 pub open spec fn self_join(
     q: Asked,
     before: Events,
@@ -489,6 +493,7 @@ pub open spec fn self_join(
     postfilter: bool,
     limit: nat,
     aggregate: spec_fn(Events, Event) -> bool,
+    again: spec_fn(Event) -> bool,
     after: Events,
 ) -> bool {
     exists|passed: Events, rows: Events|
@@ -502,7 +507,7 @@ pub open spec fn self_join(
             aggregate,
             rows,
         ) && if postfilter {
-            in_any_order(rows.filter(|r: Event| meets_all(r, clauses)), after)
+            in_any_order(rows.filter(again), after)
         } else {
             after == rows
         }
@@ -803,19 +808,22 @@ pub open spec fn table_of(
         )
 }
 
-/// `defineTable(…) | …`: the stages after it, `readers`, have the table; the
-/// events themselves go on as they are (functions-definetable).
-pub open spec fn define_table(
-    q: Asked,
-    before: Events,
-    source: Events,
-    query: spec_fn(Events, Events) -> bool,
-    include: Include,
-    readers: spec_fn(Events) -> spec_fn(Events, Events) -> bool,
-    after: Events,
-) -> bool {
-    exists|table: Events| #[trigger]
-        table_of(q, source, query, include, table) && (readers(table))(before, after)
+/// `defineTable(…) | …`: "Must Come Before Main query", and the table is "Used
+/// to reference the table in other functions within the primary query"
+/// (functions-definetable): the events go on as they are, and a function that
+/// names the table reads what [`table_of`] gives.
+pub open spec fn define_table(q: Asked, before: Events, after: Events) -> bool {
+    after == before
+}
+
+/// A row of a lookup file as an event: its columns, none of them empty.
+pub open spec fn file_row(row: Record) -> Event {
+    |name: Text|
+        if name.len() == 0 {
+            Value::Map(stored(row))
+        } else {
+            value_at(stored(row), name)
+        }
 }
 
 // ----- the pipeline, saved searches, parameters -----
@@ -1822,6 +1830,7 @@ mod sane {
             false,
             self_join_keys(),
             aggregate,
+            |r: Event| true,
             rows,
         ));
         // Its one key gives a row: none is wrong.
@@ -1843,7 +1852,18 @@ mod sane {
             all_of_one(at, first, no_better(), self_join_keys());
             assert(false);
         }
-        if self_join(q, before, fields, clauses, false, false, self_join_keys(), aggregate, none) {
+        if self_join(
+            q,
+            before,
+            fields,
+            clauses,
+            false,
+            false,
+            self_join_keys(),
+            aggregate,
+            |r: Event| true,
+            none,
+        ) {
             let passed = choose|passed: Events|
                 #![trigger self_join_filter(q, before, fields, clauses, false, passed)]
                 self_join_filter(q, before, fields, clauses, false, passed) && grouped(
@@ -2292,17 +2312,9 @@ mod sane {
                 }
             }
         }
-        let readers = |table: Events| |i: Events, o: Events| o == table;
-        assert((readers(source))(before, source));
-        assert(define_table(q, before, source, query, Include::All, readers, source));
-        if define_table(q, before, source, query, Include::All, readers, Seq::empty()) {
-            let table = choose|table: Events| #[trigger]
-                table_of(q, source, query, Include::All, table) && (readers(table))(
-                    before,
-                    Seq::empty(),
-                );
-            assert(table =~= Seq::<Event>::empty());
-            assert(false);
+        assert(define_table(q, source, source));
+        assert(!define_table(q, source, Seq::empty())) by {
+            assert(source.len() == 1);
         }
         // pipeline
 

@@ -10,6 +10,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
@@ -20,7 +22,7 @@ use super::super::super::flow::Stage;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::numbers::duration_millis;
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::times::{hours_minutes, zone_of};
+use super::super::super::meaning::times::zone_of;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
     DEPTH, Event as Where, Layout, args_of, argument, items_of, room,
@@ -548,15 +550,24 @@ pub open spec fn table_read(args: Seq<(Text, Arg)>, stray: bool) -> Option<Readi
 }
 
 // ---- Time zones and spans of bucket() and timeChart()
+/// A decimal digit's value; none for another character.
+pub open spec fn digit_at(c: char) -> Option<int> {
+    if '0' <= c <= '9' {
+        Some(c as int - '0' as int)
+    } else {
+        None
+    }
+}
+
 /// A zone as an offset east of UTC in milliseconds, where it is UTC or a fixed offset
 /// (`+hh:mm`, as `zone_of` writes one); none for a region, whose offset changes.
 pub open spec fn zone_millis(zone: Text) -> Option<int> {
     if zone == "UTC"@ {
         Some(0)
-    } else if zone.len() == 6 && (zone[0] == '+' || zone[0] == '-') {
-        match hours_minutes(zone.skip(1)) {
-            Some((h, m)) => {
-                let size = h * 3600000 + m * 60000;
+    } else if zone.len() == 6 && (zone[0] == '+' || zone[0] == '-') && zone[3] == ':' {
+        match (digit_at(zone[1]), digit_at(zone[2]), digit_at(zone[4]), digit_at(zone[5])) {
+            (Some(a), Some(b), Some(c), Some(d)) => {
+                let size = (10 * a + b) * 3600000 + (10 * c + d) * 60000;
                 Some(
                     if zone[0] == '-' {
                         -size
@@ -565,7 +576,7 @@ pub open spec fn zone_millis(zone: Text) -> Option<int> {
                     },
                 )
             },
-            None => None,
+            _ => None,
         }
     } else {
         None
@@ -1063,10 +1074,18 @@ pub open spec fn gathered() -> Layout {
     }
 }
 
+/// What a call or a list means that holds what is not read here yet: a pipeline in
+/// braces where a function goes (`groupBy(u, function={ … })`), `sankey()` and
+/// `percentage()`. It is not defined, so a proof can say nothing of them but under
+/// `pending_holds`: the lowering of each is held by the pages' examples in
+/// `tests/cases/cql.json` until then. A call the pages give no meaning to is a box, which
+/// `a_cql_aggregate_that_has_no_reading_is_a_box` holds.
+pub uninterp spec fn unread_means(query: Text, before: Layout, at: ByteSpan, stage: Stage) -> bool;
+
 /// `count()`, `sum()` and the other aggregate functions, `stats()`, `groupBy()`,
 /// `top()`, `bucket()`, `timeChart()`, `array:union()`, `array:intersection()` and
-/// `appendAggregation()` as a stage. `sankey()` and `percentage()` have no reading:
-/// only a box stands for them. What the columns behind it are is the module's to say.
+/// `appendAggregation()` as a stage. What has no reading here is [`unread_means`]. What
+/// the columns behind it are is the module's to say.
 pub open spec fn aggregate_means(
     query: Text,
     before: Layout,
@@ -1076,11 +1095,15 @@ pub open spec fn aggregate_means(
     after: Layout,
 ) -> bool {
     if call.name@ == "appendAggregation"@ {
-        append_read(before, args_of(call), call.stray, depth) matches Some(reading) && stage
-            == appended(reading)
+        match append_read(before, args_of(call), call.stray, depth) {
+            Some(reading) => stage == appended(reading),
+            None => unread_means(query, before, call.at, stage),
+        }
     } else {
-        called_reading(before, call.name@, args_of(call), call.stray, depth) matches Some(reading)
-            && stage == alone(reading)
+        match called_reading(before, call.name@, args_of(call), call.stray, depth) {
+            Some(reading) => stage == alone(reading),
+            None => unread_means(query, before, call.at, stage),
+        }
     }
 }
 
@@ -1093,7 +1116,10 @@ pub open spec fn stats_means(
     stage: Stage,
     after: Layout,
 ) -> bool {
-    list_reading(before, functions, depth) matches Some(reading) && stage == alone(reading)
+    match list_reading(before, functions, depth) {
+        Some(reading) => stage == alone(reading),
+        None => functions.len() > 0 && unread_means(query, before, functions[0].at, stage),
+    }
 }
 
 } // verus!

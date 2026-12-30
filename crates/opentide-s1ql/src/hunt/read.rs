@@ -89,6 +89,8 @@ pub(super) fn pipeline(
             columns: None,
         };
     }
+    // The context is this pipeline's own (`Cx::inner` hands each its copy), so nothing counts
+    // the way out of it.
     cx.nesting += 1;
     let mut columns = None;
     let first = stages.first().filter(|stage| {
@@ -119,7 +121,6 @@ pub(super) fn pipeline(
         }
     };
     let stages = rest.iter().map(|of| stage(cx, of, &mut columns)).collect();
-    cx.nesting -= 1;
     Made {
         hunt: Hunt {
             at,

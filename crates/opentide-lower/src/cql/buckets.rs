@@ -91,7 +91,7 @@ impl Lowerer<'_> {
         let zone = match call.get("timezone") {
             None => None,
             Some(zone) => {
-                let zone = super::values::zone_of(&zone.literal()?)?;
+                let zone = super::times::zone_of(&zone.literal()?)?;
                 Some(crate::zone::ahead(&zone))
             }
         };
@@ -158,7 +158,10 @@ impl Lowerer<'_> {
         match call.get("function") {
             Some(function) => {
                 let function = function.clone();
-                if self.folded(&function, &flow.cols, &mut folds).is_none() {
+                if self
+                    .folded_alone(&function, &flow.cols, &mut folds)
+                    .is_none()
+                {
                     return false;
                 }
             }

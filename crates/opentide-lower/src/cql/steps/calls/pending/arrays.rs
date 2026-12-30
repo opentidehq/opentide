@@ -1,15 +1,18 @@
-//! The functions of arrays (S-C): the stages and calls that are not proved yet, each behind a contract
-//! marked TEMPORARY. Its family's proof takes the entries over and deletes this file.
+//! The functions of arrays: the stages and calls that are not proved yet, each behind a contract
+//! that is stated under `pending_holds` and not proved. Its family's proof takes the entries over and
+//! deletes this file.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// TEMPORARY contract: the functions of arrays.
+    /// Stated and not proved yet: the functions of arrays.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures

@@ -1,15 +1,18 @@
-//! The aggregate functions and `[f(), g()]` (S-A): the stages and calls that are not proved yet, each behind a contract
-//! marked TEMPORARY. Its family's proof takes the entries over and deletes this file.
+//! The aggregate functions and `[f(), g()]`: the stages and calls that are not proved yet, each behind a contract
+//! that is stated under `pending_holds` and not proved. Its family's proof takes the entries over and
+//! deletes this file.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// TEMPORARY contract: the aggregate functions that `aggregate_entry` does not prove.
+    /// Stated and not proved yet: the aggregate functions that `aggregate_entry` does not prove.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
@@ -26,6 +29,7 @@ impl Lowerer<'_> {
         match call.name.as_str() {
             "groupBy" => self.group_by(call, flow, at),
             "top" => self.top(call, flow, at),
+            "sankey" => self.sankey(call, flow, at),
             "bucket" | "timeChart" => self.bucket(call, flow, at),
             "array:intersection" => self.array_intersection(call, flow, at),
             "appendAggregation" => self.append_aggregation(call, flow, at),
@@ -33,10 +37,12 @@ impl Lowerer<'_> {
         }
     }
 
-    /// TEMPORARY contract: `[f(), g()]`.
+    /// Stated and not proved yet: `[f(), g()]`.
+    // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
+            crate::cql::steps::pending_holds(),
             old(flow).told(old(self).query@, old(self).plans()),
             staged(*old(flow)),
         ensures
