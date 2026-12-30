@@ -345,7 +345,16 @@ label = "language server, the longest completion after a keystroke and its pulls
 # keystroke (the 48 ms keystroke of #2122 would fail it) and the pull's yielding, which
 # the 0.4 s it had while the pull dominated did not. Not guarded here: a regression of the
 # pull's own cost that leaves the completion first. The oracle (0.23.0) is not measured.
+# Since #5803 the completions come 2, 4, ... 20 ms after the pull is sent, not each 2 ms after
+# it: then chance decided whether one waited for the pull, and one build measured 0.016 s
+# or 0.041 s. Every run now has the longer wait. A keystroke's own cost that stays under that
+# wait does not show here.
 target_s = 0.06
+accepted = "#5803, a completion of every run waits for the workspace pull"
+accepted_engine = "rust"
+accepted_unix = 1798659122
+accepted_s = 0.045
+accepted_rss_mib = 418.3
 
 [commands.lsp_tokens_during_first_pull]
 label = "language server, a rule's semantic tokens asked while the first workspace pull runs"

@@ -17776,6 +17776,91 @@
   ]
  },
  {
+  "name": "round the page's table of numbers",
+  "query": "round(myvalue, as=y)",
+  "covers": [
+   "function::round"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-round.html",
+  "events": [
+   {
+    "fields": {
+     "myvalue": "3.2"
+    }
+   },
+   {
+    "fields": {
+     "myvalue": "3.7"
+    }
+   },
+   {
+    "fields": {
+     "myvalue": "4.5"
+    }
+   },
+   {
+    "fields": {
+     "myvalue": "4.51"
+    }
+   },
+   {
+    "fields": {
+     "myvalue": "5.49"
+    }
+   },
+   {
+    "fields": {
+     "myvalue": "5.5"
+    }
+   },
+   {
+    "fields": {
+     "myvalue": "-3.2"
+    }
+   },
+   {
+    "fields": {
+     "myvalue": "-3.7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "myvalue": "3.2",
+    "y": 3
+   },
+   {
+    "myvalue": "3.7",
+    "y": 4
+   },
+   {
+    "myvalue": "4.5",
+    "y": 5
+   },
+   {
+    "myvalue": "4.51",
+    "y": 5
+   },
+   {
+    "myvalue": "5.49",
+    "y": 5
+   },
+   {
+    "myvalue": "5.5",
+    "y": 6
+   },
+   {
+    "myvalue": "-3.2",
+    "y": -3
+   },
+   {
+    "myvalue": "-3.7",
+    "y": -4
+   }
+  ]
+ },
+ {
   "name": "a text that is no url encoding is the vendor's",
   "query": "y := urlDecode(a) | table([a, y])",
   "covers": [
