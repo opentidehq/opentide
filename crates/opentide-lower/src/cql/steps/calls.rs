@@ -3,7 +3,6 @@
 //!
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
-#[path = "pending/mod.rs"]
 mod pending;
 
 use super::super::given::in_backticks;
