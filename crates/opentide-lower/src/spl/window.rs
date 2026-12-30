@@ -13,24 +13,38 @@ use super::meaning::terms::{self, counting};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, field};
 use super::plain::{At, Search, When};
+#[cfg(verus_keep_ghost)]
+use super::refusals::{
+    all_true, all_worth, asked_ends, asked_times, end_value, lemma_either, read_word, refusal_says,
+    some_refused,
+};
 use super::refused::{Refusal, condition, either, stopped};
 use super::search::arrival;
+#[cfg(verus_keep_ghost)]
+use super::sets::{
+    failing_says, finish_is, has_start, lemma_ends_made, lemma_fails_is, lemma_known_words,
+    lemma_no_index_words, start_is, starts_with,
+};
 use super::table::Table;
 use super::time::characters;
 #[cfg(verus_keep_ghost)]
-use super::times::lemma_now_worth;
+use super::times::{
+    asked_name, end_read, held_args, lemma_dressed_worth, lemma_end_read, lemma_now_worth, texts_of,
+};
 #[cfg(verus_keep_ghost)]
-use super::times::{asked_time, reachable};
+use super::times::{asked_time, past_digits, reachable, white_refused};
 #[cfg(verus_keep_ghost)]
 use super::windowed::{
-    by_held, inside_held, inside_values, lemma_args_held, lemma_from_is, lemma_not_zero,
-    lemma_replaced, lemma_texts_end, lemma_texts_head, lemma_to_is, lemma_zeros, window_asked,
+    answers_bound, ends_are, ends_say, fails, has_index, index_bounds, indexed_one, is_bound,
+    lemma_condition_tells, lemma_dressed_when, lemma_filter_fails, lemma_indexed_hold,
+    lemma_indexed_tells, lemma_indexed_within, lemma_none_when, lemma_one_side, lemma_own_names,
+    lemma_tested_from, lemma_window_fails, lemma_window_is, noted, plain_source, source_alike,
+    source_in, taken_from, tested_by, window_is,
 };
 #[cfg(verus_keep_ghost)]
 use super::windowed::{
-    ends_say, has_index, index_bounds, indexed_one, is_bound, lemma_condition_tells,
-    lemma_indexed_hold, lemma_indexed_tells, lemma_indexed_within, lemma_tested_from,
-    lemma_window_is, noted, plain_source, source_alike, source_in, tested_by, window_is,
+    inside_held, inside_values, lemma_args_held, lemma_not_zero, lemma_replaced, lemma_texts_end,
+    lemma_texts_head, lemma_zeros, window_asked,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -59,8 +73,6 @@ use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::last_in;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::time_or_missing;
@@ -73,7 +85,7 @@ use opentide_semantics::value::Value as Held;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::texts;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Clock;
+use opentide_semantics::words::{Clock, Edges};
 use vstd::prelude::*;
 
 /// Whether a text is `0`, `00` and so on, which "indicates that time is not used".
@@ -110,7 +122,7 @@ fn all_time(of: &str) -> bool {
     ensures
         r == terms::known_word(word@),
 )]
-fn is_known(word: &str) -> bool {
+pub(super) fn is_known(word: &str) -> bool {
     word == "earliest" || word == "latest" || word == "_index_earliest" || word == "_index_latest"
 }
 
@@ -220,20 +232,44 @@ fn run_now() -> Term {
     r
 }
 
-/// The terms that are written but for those of the time of indexing, and whether one is a word
-/// that is not read.
+/// The terms that are written but for those of the time of indexing, each its word and its value,
+/// whether one is a word that is not read, and whether one of the time of indexing has a sign
+/// that is not `=`.
 #[verus_spec(r =>
     ensures
-        by_held(r.0@) == terms::written_setters(times@, times@.len() as int),
-        r.1 == exists|k: int| 0 <= k < times@.len() && !terms::known_word((#[trigger] times@[k]).word@),
+        inside_held(r.0@) == terms::written_setters(times@, times@.len() as int),
+        r.1 == exists|k: int|
+            0 <= k < times@.len() && !terms::known_word((#[trigger] times@[k]).word@)
+                && !terms::by_index(times@[k].word@),
+        r.2 == exists|k: int|
+            0 <= k < times@.len() && terms::by_index((#[trigger] times@[k]).word@) && !(
+            times@[k].word@ == "_index_earliest"@ || times@[k].word@ == "_index_latest"@),
 )]
 fn written_by(times: &[When]) -> (Vec<String>, bool, bool) {
     let mut by: Vec<String> = Vec::new();
     let mut unknown = false;
     let mut signed = false;
     let mut i = 0;
+    proof! {
+        assert(inside_held(by@) =~= Seq::<Held>::empty());
+        lemma_no_index_words();
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= times@.len(),
+            !terms::by_index("earliest"@) && !terms::by_index("latest"@),
+            inside_held(by@) == terms::written_setters(times@, i as int),
+            unknown == exists|k: int|
+                0 <= k < i && !terms::known_word((#[trigger] times@[k]).word@)
+                    && !terms::by_index(times@[k].word@),
+            signed == exists|k: int|
+                0 <= k < i && terms::by_index((#[trigger] times@[k]).word@) && !(
+                times@[k].word@ == "_index_earliest"@ || times@[k].word@ == "_index_latest"@),
+        decreases times@.len() - i,
+    ))]
     while i < times.len() {
         let t = &times[i];
+        proof_decl! { let ghost (before, was, had) = (by@, unknown, signed); }
         if arrival(t).is_none() {
             by.push(t.word.clone());
             by.push(t.value.clone());
@@ -243,15 +279,41 @@ fn written_by(times: &[When]) -> (Vec<String>, bool, bool) {
         } else if !is_known(&t.word) {
             signed = true;
         }
+        proof! {
+            if !terms::by_index(t.word@) {
+                assert(inside_held(by@) =~= inside_held(before).push(Held::Str(t.word@)).push(
+                    Held::Str(t.value@),
+                ));
+            }
+            assert(times@[i as int] == *t);
+            if was {
+                let k = choose|k: int|
+                    0 <= k < i && !terms::known_word((#[trigger] times@[k]).word@)
+                        && !terms::by_index(times@[k].word@);
+                assert(!terms::known_word(times@[k].word@));
+            }
+            if had {
+                let k = choose|k: int|
+                    0 <= k < i && terms::by_index((#[trigger] times@[k]).word@) && !(
+                    times@[k].word@ == "_index_earliest"@ || times@[k].word@ == "_index_latest"@);
+                assert(terms::by_index(times@[k].word@));
+            }
+        }
         i += 1;
     }
     (by, unknown, signed)
 }
 
 /// Where the terms are that set a window of `_time`, from the first to the last.
+#[verus_spec]
 fn place_of(times: &[When]) -> Option<At> {
     let mut place: Option<At> = None;
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= times@.len(),
+        decreases times@.len() - i,
+    ))]
     while i < times.len() {
         let t = &times[i];
         if arrival(t).is_none() {
@@ -271,9 +333,27 @@ fn place_of(times: &[When]) -> Option<At> {
 }
 
 /// A term where the terms of the window are, so that a nested search is kept.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, sc: Scope, v: Held| #[trigger] worth(w, of, sc, v) ==> worth(w, r, sc, v),
+)]
 fn placed(of: Term, place: Option<&At>) -> Term {
     match place {
-        Some(at) => of.at(at.span, &at.via),
+        Some(at) => {
+            proof_decl! { let ghost bare = of; }
+            let r = of.at(at.span, &at.via);
+            proof! {
+                assert forall|w: World, sc: Scope, v: Held| #[trigger] worth(w, bare, sc, v) implies worth(
+                    w,
+                    r,
+                    sc,
+                    v,
+                ) by {
+                    lemma_dressed_worth(w, r, bare, sc, v);
+                }
+            }
+            r
+        }
         None => of,
     }
 }
@@ -302,7 +382,35 @@ fn run_end() -> Term {
     r
 }
 
+/// The start of the window that the run reads.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, sc: Scope| #[trigger] worth(w, r, sc, time_or_missing(w.run.start)),
+)]
+fn run_start() -> Term {
+    let r = Term::edge(true);
+    proof! {
+        assert forall|w: World, sc: Scope| #[trigger] worth(w, r, sc, time_or_missing(w.run.start)) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+                w,
+                x,
+                sc,
+                time_or_missing(w.run.start),
+            ) by {
+                assert(x == means::Term::Start);
+                reveal(gives);
+                reveal(opentide_semantics::meaning::term);
+            }
+        }
+    }
+    r
+}
+
 /// Whether an `earliest` is a start: one of `0` is none.
+#[verus_spec(r =>
+    ensures
+        r == (earliest matches Some(t) && !terms::all_time(t.value@)),
+)]
 fn starts(earliest: Option<&When>) -> bool {
     match earliest {
         Some(t) => !all_time(&t.value),
@@ -437,10 +545,11 @@ impl Lowering<'_> {
                     w,
                     r->Some_0,
                     sc,
-                    terms::end_of(on, "earliest"@, earliest->Some_0.value@),
+                    end_read(on, "earliest"@, earliest->Some_0.value@),
                 ),
     )]
     fn start_of(&mut self, earliest: Option<&When>, tstats: bool) -> Option<Term> {
+        proof! { lemma_own_names(); }
         match earliest {
             None => None,
             Some(t) => {
@@ -460,16 +569,18 @@ impl Lowering<'_> {
             earliest is Some ==> earliest->Some_0.word@ == "earliest"@,
         ensures
             final(self).stays(*old(self)),
-            latest is Some && tstats && terms::all_time(latest->Some_0.value@) ==> r is Some
+            latest is Some && tstats && terms::all_time(latest->Some_0.value@) && !(
+            earliest matches Some(t) && !terms::all_time(t.value@)) ==> r is Some
                 && forall|w: World, sc: Scope|
                 #[trigger] worth(w, r->Some_0, sc, Held::Missing),
-            latest is Some && !(tstats && terms::all_time(latest->Some_0.value@)) ==> r is Some
+            latest is Some && !(tstats && terms::all_time(latest->Some_0.value@) && !(
+            earliest matches Some(t) && !terms::all_time(t.value@))) ==> r is Some
                 && forall|on: On, w: World, sc: Scope|
                 #[trigger] asked_time(*old(self), on, w, sc, latest->Some_0.value@) ==> worth(
                     w,
                     r->Some_0,
                     sc,
-                    terms::end_of(on, "latest"@, latest->Some_0.value@),
+                    end_read(on, "latest"@, latest->Some_0.value@),
                 ),
             latest is None && earliest is None ==> r is None,
             latest is None && earliest is Some && terms::all_time(earliest->Some_0.value@)
@@ -487,6 +598,7 @@ impl Lowering<'_> {
         earliest: Option<&When>,
         tstats: bool,
     ) -> Option<Term> {
+        proof! { lemma_own_names(); }
         match latest {
             Some(t) => {
                 if tstats && all_time(&t.value) && !starts(earliest) {
@@ -510,34 +622,212 @@ impl Lowering<'_> {
         }
     }
 
-    /// The two ends of the window that the terms set, as terms: where they set none, `None`.
+    /// The ends where a word that is not read, a term within the condition, or a sign of `tstats`
+    /// sets the window: what they and the others leave of these two, only Splunk can say.
+    #[verus_spec(r =>
+        requires
+            inside_held(inside@) == inside_values(*of),
+            inside_held(by@) == terms::written_setters(of.times@, of.times@.len() as int),
+            terms::window_replaced(*of) || terms::tstats_unmeasured(*of, tstats),
+            forall|on: On, w: World|
+                #[trigger] asked_times(*self, on, w, of.times@) ==> refusal_says(
+                    refusals,
+                    w,
+                    some_refused(on, of.times@, of.times@.len() as int),
+                ),
+        ensures
+            forall|on: On, w: World|
+                #[trigger] window_asked(*self, on, w, *of) && answers_bound(on, *of, tstats)
+                    ==> ends_are(w, on, *of, tstats, r.0, r.1),
+    )]
+    fn unsaid_ends(
+        &self,
+        of: &Search,
+        inside: &[String],
+        mut by: Vec<String>,
+        refusals: Refusal,
+        tstats: bool,
+    ) -> (Option<Term>, Option<Term>) {
+        let times = of.times.as_slice();
+        proof_decl! { let ghost written = by@; }
+        proof! {
+            lemma_replaced(*of);
+            assert(times@ == of.times@);
+        }
+        let place = place_of(times);
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= inside@.len(),
+                by@ == written + inside@.take(i as int),
+            decreases inside@.len() - i,
+        ))]
+        while i < inside.len() {
+            by.push(inside[i].clone());
+            proof! {
+                assert(inside@.take(i as int + 1) =~= inside@.take(i as int).push(inside@[i as int]));
+            }
+            i += 1;
+        }
+        let start = Self::unsaid("earliest", &by);
+        let end = Self::unsaid("latest", &by);
+        proof_decl! { let ghost (start_is, end_is) = (start, end); }
+        let from = placed(start, place.as_ref());
+        let to = placed(end, place.as_ref());
+        let r = failing(refusals, Some(from), Some(to));
+        proof! {
+            assert(inside@.take(inside@.len() as int) =~= inside@);
+            assert forall|on: On, w: World|
+                #[trigger] window_asked(*self, on, w, *of) && answers_bound(on, *of, tstats)
+                    implies ends_are(w, on, *of, tstats, r.0, r.1) by {
+                lemma_args_held(written, inside@, w.run.now);
+                assert(terms::window_replaced(*of) || terms::tstats_unmeasured(*of, tstats));
+                assert(terms::window_setters(*of) =~= inside_held(written) + inside_held(inside@));
+                let fv = terms::window_from(on, *of, tstats)->0;
+                let tv = terms::window_to(on, *of, tstats)->0;
+                let said = terms::window_setters(*of).push(Held::Time(w.run.now));
+                assert(held_args(texts_of(by@), w.run.now) =~= said);
+                assert forall|sc: Scope| #[trigger] worth(w, from, sc, fv) by {
+                    assert(worth(w, start_is, sc, fv));
+                }
+                assert forall|sc: Scope| #[trigger] worth(w, to, sc, tv) by {
+                    assert(worth(w, end_is, sc, tv));
+                }
+                assert(asked_times(*self, on, w, times@));
+                let so = some_refused(on, times@, times@.len() as int);
+                lemma_fails_is(on, *of, tstats);
+                assert(refusal_says(refusals, w, so));
+                assert(starts_with(w, Some(from), Some(to), fv));
+            }
+        }
+        r
+    }
+
+    /// The ends that the two words of the window set.
+    #[verus_spec(r =>
+        requires
+            !terms::window_replaced(*of),
+            !terms::tstats_unmeasured(*of, tstats),
+            !(refusals is Always) ==> forall|i: int|
+                0 <= i < of.times@.len() && read_word(#[trigger] of.times@[i]) ==> !white_refused(
+                    of.times@[i].value@,
+                ) && !past_digits(of.times@[i].value@),
+            forall|on: On, w: World|
+                #[trigger] asked_times(*old(self), on, w, of.times@) ==> refusal_says(
+                    refusals,
+                    w,
+                    some_refused(on, of.times@, of.times@.len() as int),
+                ),
+        ensures
+            final(self).stays(*old(self)),
+            forall|on: On, w: World|
+                #[trigger] window_asked(*old(self), on, w, *of) && answers_bound(on, *of, tstats)
+                    ==> ends_are(w, on, *of, tstats, r.0, r.1),
+    )]
+    fn said_ends(
+        &mut self,
+        of: &Search,
+        refusals: Refusal,
+        tstats: bool,
+    ) -> (Option<Term>, Option<Term>) {
+        proof_decl! { let ghost mid = *self; }
+        let times = of.times.as_slice();
+        proof! { assert(times@ == of.times@); }
+        let latest = counted(times, "latest", tstats);
+        let earliest = counted(times, "earliest", tstats);
+        // A run that always fails needs no second reason.
+        let disorder = if matches!(refusals, Refusal::Always) {
+            Refusal::Never
+        } else {
+            match earliest {
+                Some(from) if starts(earliest) && !(tstats && latest.is_none()) => {
+                    proof! { lemma_known_words(); }
+                    self.disorder(from, latest)
+                }
+                _ => Refusal::Never,
+            }
+        };
+        proof_decl! { let ghost then = *self; }
+        let from = self.start_of(earliest, tstats);
+        proof_decl! { let ghost third = *self; }
+        let to = self.finish_of(latest, earliest, tstats);
+        let failed = either(refusals, disorder);
+        proof_decl! { let ghost fails = failed; }
+        let r = failing(failed, from, to);
+        proof! {
+            mid.lemma_stays_after(then, third);
+            mid.lemma_stays_after(third, *self);
+            assert forall|on: On, w: World|
+                #[trigger] window_asked(mid, on, w, *of) && answers_bound(on, *of, tstats)
+                    implies ends_are(w, on, *of, tstats, r.0, r.1) by {
+                assert(asked_times(mid, on, w, times@));
+                then.lemma_stays_timely(mid, on, w);
+                third.lemma_stays_timely(mid, on, w);
+                if let Some(t) = earliest {
+                    let k = choose|k: int| 0 <= k < times@.len() && times@[k] == *t;
+                    assert(reachable(on, times@[k].value@));
+                    assert(asked_time(then, on, w, Scope::empty(arbitrary()), t.value@));
+                }
+                if let Some(t) = latest {
+                    let k = choose|k: int| 0 <= k < times@.len() && times@[k] == *t;
+                    assert(reachable(on, times@[k].value@));
+                }
+                assert(start_is(w, on, tstats, earliest, from)) by {
+                    assert forall|sc: Scope| has_start(earliest) implies #[trigger] worth(
+                        w,
+                        from->Some_0,
+                        sc,
+                        end_read(on, "earliest"@, earliest->Some_0.value@),
+                    ) by {
+                        assert(asked_time(then, on, w, sc, earliest->Some_0.value@));
+                    }
+                }
+                assert(finish_is(w, on, tstats, earliest, latest, to)) by {
+                    assert forall|sc: Scope|
+                        latest is Some && !(tstats && terms::all_time(latest->Some_0.value@)
+                            && !has_start(earliest)) implies #[trigger] worth(
+                        w,
+                        to->Some_0,
+                        sc,
+                        end_read(on, "latest"@, latest->Some_0.value@),
+                    ) by {
+                        assert(asked_time(third, on, w, sc, latest->Some_0.value@));
+                    }
+                }
+                if !(refusals is Always) && has_start(earliest) && !(tstats && latest is None) {
+                    if !(end_value(on, earliest) is List) {
+                        assert(asked_ends(mid, on, w, *earliest->Some_0, latest));
+                    }
+                }
+                lemma_ends_made(
+                    on,
+                    w,
+                    *of,
+                    tstats,
+                    earliest,
+                    latest,
+                    refusals,
+                    disorder,
+                    fails,
+                    from,
+                    to,
+                    r,
+                );
+            }
+        }
+        r
+    }
+
+    /// The two ends of the window that the terms set, as terms: where they set none, `None`. Where
+    /// Splunk fails the search for its window, the start stops the run.
     #[verus_spec(r =>
         requires
             inside_held(inside@) == inside_values(*of),
         ensures
             final(self).stays(*old(self)),
-            forall|on: On, w: World| #[trigger] window_asked(*old(self), on, w, *of) ==> {
-                &&& (r.0 is Some) == (terms::window_from(on, *of, tstats) is Some)
-                &&& forall|sc: Scope|
-                    r.0 is Some ==> #[trigger] worth(
-                        w,
-                        r.0->Some_0,
-                        sc,
-                        terms::window_from(on, *of, tstats)->0,
-                    )
-                &&& (r.1 is Some) == (terms::window_to(on, *of, tstats) is Some)
-                &&& forall|sc: Scope|
-                    r.1 is Some ==> #[trigger] worth(
-                        w,
-                        r.1->Some_0,
-                        sc,
-                        terms::window_to(on, *of, tstats)->0,
-                    )
-            },
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "most of it is the proof of each branch"
+            forall|on: On, w: World|
+                #[trigger] window_asked(*old(self), on, w, *of) && answers_bound(on, *of, tstats)
+                    ==> ends_are(w, on, *of, tstats, r.0, r.1),
     )]
     fn window_ends(
         &mut self,
@@ -547,137 +837,80 @@ impl Lowering<'_> {
     ) -> (Option<Term>, Option<Term>) {
         proof_decl! { let ghost me = *self; }
         let times = of.times.as_slice();
-        let (mut by, unknown, signed) = written_by(times);
+        let (by, unknown, signed) = written_by(times);
         proof! {
             lemma_replaced(*of);
             assert(times@ == of.times@);
         }
-        let latest = counted(times, "latest", tstats);
-        let earliest = counted(times, "earliest", tstats);
         let replaced = unknown || !inside.is_empty();
         let unmeasured = tstats && signed;
         let refusals = self.refusals(times);
-        if replaced || unmeasured {
-            // What the others set, and those within the condition, and what they leave of these
-            // two, only Splunk can say.
-            let place = place_of(times);
-            let mut i = 0;
-            while i < inside.len() {
-                by.push(inside[i].clone());
-                i += 1;
+        proof_decl! { let ghost mid = *self; }
+        proof! {
+            assert forall|on: On, w: World| #[trigger] asked_times(mid, on, w, times@) implies refusal_says(
+                refusals,
+                w,
+                some_refused(on, times@, times@.len() as int),
+            ) by {
+                me.lemma_stays_timely(mid, on, w);
+                assert(asked_times(me, on, w, times@));
             }
-            let from = placed(Self::unsaid("earliest", &by), place.as_ref());
-            let to = placed(Self::unsaid("latest", &by), place.as_ref());
-            proof! {
-                assert forall|on: On, w: World| #[trigger] window_asked(me, on, w, *of) implies {
-                    &&& (Some(from) is Some) == (terms::window_from(on, *of, tstats) is Some)
-                    &&& forall|sc: Scope|
-                        #[trigger] worth(
-                            w,
-                            from,
-                            sc,
-                            terms::window_from(on, *of, tstats)->0,
-                        )
-                    &&& (Some(to) is Some) == (terms::window_to(on, *of, tstats) is Some)
-                    &&& forall|sc: Scope|
-                        #[trigger] worth(w, to, sc, terms::window_to(on, *of, tstats)->0)
-                } by {
-                    lemma_args_held(by@, inside@, w.run.now);
-                    assert(terms::window_replaced(*of) || terms::tstats_unmeasured(*of, tstats));
-                    assert(terms::window_setters(*of) =~= by_held(by@) + inside_held(inside@));
-                }
-            }
-            failing(refusals, Some(from), Some(to))
-        } else {
-            let disorder = match earliest {
-                Some(from) if starts(earliest) && !(tstats && latest.is_none()) => {
-                    self.disorder(from, latest)
-                }
-                _ => Refusal::Never,
-            };
-            let from = self.start_of(earliest, tstats);
-            proof_decl! { let ghost mid = *self; }
-            let to = self.finish_of(latest, earliest, tstats);
-            proof! {
-                me.lemma_stays_after(mid, *self);
-                assert forall|on: On, w: World| #[trigger] window_asked(me, on, w, *of) implies {
-                    &&& (from is Some) == (terms::window_from(on, *of, tstats) is Some)
-                    &&& forall|sc: Scope|
-                        from is Some ==> #[trigger] worth(
-                            w,
-                            from->Some_0,
-                            sc,
-                            terms::window_from(on, *of, tstats)->0,
-                        )
-                    &&& (to is Some) == (terms::window_to(on, *of, tstats) is Some)
-                    &&& forall|sc: Scope|
-                        to is Some ==> #[trigger] worth(
-                            w,
-                            to->Some_0,
-                            sc,
-                            terms::window_to(on, *of, tstats)->0,
-                        )
-                } by {
-                    lemma_from_is(on, *of, tstats);
-                    lemma_to_is(on, *of, tstats);
-                    // The times are read where the run started, whatever came between.
-                    mid.lemma_stays_timely(me, on, w);
-                    assert(times@ == of.times@);
-                    assert(on.now == w.run.now);
-                    if earliest is Some {
-                        let t = earliest->Some_0;
-                        let k = choose|k: int| 0 <= k < times@.len() && times@[k] == *t;
-                        assert(reachable(on, times@[k].value@));
-                    }
-                    if latest is Some {
-                        let t = latest->Some_0;
-                        let k = choose|k: int| 0 <= k < times@.len() && times@[k] == *t;
-                        assert(reachable(on, times@[k].value@));
-                    }
-                    assert forall|sc: Scope| from is Some implies worth(
-                        w,
-                        from->Some_0,
-                        sc,
-                        terms::window_from(on, *of, tstats)->0,
-                    ) by {
-                        let v = earliest->Some_0.value@;
-                        if !terms::all_time(v) {
-                            assert(asked_time(me, on, w, sc, v));
-                        }
-                    }
-                    assert forall|sc: Scope| to is Some implies worth(
-                        w,
-                        to->Some_0,
-                        sc,
-                        terms::window_to(on, *of, tstats)->0,
-                    ) by {
-                        if latest is Some {
-                            let v = latest->Some_0.value@;
-                            if !(tstats && terms::all_time(v)) {
-                                assert(asked_time(mid, on, w, sc, v));
-                            }
-                        }
-                    }
-                }
-            }
-            failing(either(refusals, disorder), from, to)
         }
+        let r = if replaced || unmeasured {
+            self.unsaid_ends(of, inside, by, refusals, tstats)
+        } else {
+            self.said_ends(of, refusals, tstats)
+        };
+        proof! {
+            me.lemma_stays_after(mid, *self);
+            assert forall|on: On, w: World|
+                #[trigger] window_asked(me, on, w, *of) && answers_bound(on, *of, tstats) implies ends_are(
+                w,
+                on,
+                *of,
+                tstats,
+                r.0,
+                r.1,
+            ) by {
+                mid.lemma_stays_timely(me, on, w);
+                assert(window_asked(mid, on, w, *of));
+            }
+        }
+        r
     }
 }
 
 /// The ends of a window that stop the run where Splunk refuses the search: the start stops, and
 /// where the terms set no window it is the run's.
+#[verus_spec(r =>
+    ensures
+        failing_says(refused, from, to, r),
+)]
 fn failing(refused: Refusal, from: Option<Term>, to: Option<Term>) -> (Option<Term>, Option<Term>) {
     let Some(on) = condition(refused) else {
         return (from, to);
     };
-    let (from, to) = match (from, to) {
-        (None, None) => (Term::edge(true), run_end()),
+    let (start, end) = match (from, to) {
+        (None, None) => (run_start(), run_end()),
         (Some(from), None) => (from, run_end()),
         (None, Some(to)) => (no_time(), to),
         (Some(from), Some(to)) => (from, to),
     };
-    (Some(stopped(on, from)), Some(to))
+    proof_decl! { let ghost given = start; }
+    let start = stopped(on, start);
+    proof! {
+        assert forall|w: World, v: Held|
+            #![trigger refusal_says(refused, w, false), starts_with(w, from, to, v)]
+            refusal_says(refused, w, false) && starts_with(w, from, to, v) && is_bound(v) implies all_worth(
+            w,
+            start,
+            v,
+        ) by {
+            assert(all_true(w, on, false));
+            assert(all_worth(w, given, v));
+        }
+    }
+    (Some(start), Some(end))
 }
 
 /// The terms of the time of indexing among the terms of a search.
@@ -814,6 +1047,7 @@ impl Lowering<'_> {
             _ => Op::Lt,
         };
         let bound = self.end(one);
+        proof! { lemma_one_side(one.word@); }
         let read = table.read("_indextime");
         proof_decl! { let ghost (given, reads) = (bound, read); }
         let none = Predicate::not(Predicate::present(bound.again()));
@@ -826,10 +1060,12 @@ impl Lowering<'_> {
             reveal_strlit("_indextime");
             reveal_strlit("_time");
             assert forall|on: On, w: World, at: Scope|
-                me.fits(*table, on, w, at) && asked_time(me, on, w, at, one.value@) && is_bound(
-                terms::end_of(on, one.word@, one.value@),
-            ) implies #[trigger] true_when(w, r, at, indexed_one(on, *one)) by {
-                let bv = terms::end_of(on, one.word@, one.value@);
+                me.fits(*table, on, w, at) && asked_time(me, on, w, at, one.value@) && !terms::refused(
+                on,
+                one.value@,
+            ) && is_bound(terms::end_of(on, asked_name(one.word@), one.value@)) implies #[trigger] true_when(w, r, at, indexed_one(on, *one)) by {
+                let bv = terms::end_of(on, asked_name(one.word@), one.value@);
+                lemma_end_read(on, asked_name(one.word@), one.value@);
                 assert(worth(w, given, at, bv));
                 let layout = table.layout(Map::empty());
                 assert(meaning::is_arrival(layout, "_indextime"@));
@@ -839,56 +1075,21 @@ impl Lowering<'_> {
                 assert(worth(w, reads, at, fv));
                 assert(is_time(fv) || fv is Missing);
                 lemma_indexed_hold(on, w, *one, fv, bv);
-                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
-                    w,
-                    p,
-                    at,
-                    indexed_one(on, *one),
-                ) by {
-                    lemma_dressed(r.formal(), bare.formal(), p);
-                    if let means::Predicate::Any(ps) = p {
-                        assert(ps.len() == 2);
-                        assert(says(g_none.formal(), ps[0]));
-                        assert(says(g_found.formal(), ps[1]));
-                        if let means::Predicate::Not(q) = ps[0] {
-                            if let means::Predicate::Present(x, empty) = *q {
-                                assert(says_term(given.formal(), x));
-                                assert(gives(w, x, at, bv));
-                                lemma_not_present_tells(w, x, at, bv);
-                            }
-                        }
-                        assert(true_when(w, g_found, at, compared(
-                            w.env,
-                            w.module.tokenizers,
-                            if one.word@ == "_index_earliest"@ {
-                                means::Op::Ge
-                            } else {
-                                means::Op::Lt
-                            },
-                            fv,
-                            bv,
-                        )));
-                        lemma_any_tells(
-                            w,
-                            ps,
-                            at,
-                            seq![
-                                !there(bv),
-                                compared(
-                                    w.env,
-                                    w.module.tokenizers,
-                                    if one.word@ == "_index_earliest"@ {
-                                        means::Op::Ge
-                                    } else {
-                                        means::Op::Lt
-                                    },
-                                    fv,
-                                    bv,
-                                ),
-                            ],
-                        );
-                    }
-                }
+                let so = compared(
+                    w.env,
+                    w.module.tokenizers,
+                    if terms::index_start(one.word@) {
+                        means::Op::Ge
+                    } else {
+                        means::Op::Lt
+                    },
+                    fv,
+                    bv,
+                );
+                assert(true_when(w, g_found, at, so));
+                lemma_none_when(w, g_none, given, at, bv);
+                lemma_either(w, bare, g_none, g_found, at, !there(bv), so);
+                lemma_dressed_when(w, r, bare, at, indexed_one(on, *one));
             }
         }
         r
@@ -944,6 +1145,7 @@ impl Lowering<'_> {
                         ==> tells(w, p->Filter_condition, at, terms::indexed_within(on, of.times@))
             } by {
                 assert(says(said.formal(), p->Filter_condition));
+                assert(taken_from(of.times@, indexed@)) by { reveal(taken_from); }
                 lemma_condition_tells(me, table, *of, indexed@, kept, said, p->Filter_condition);
             }
         }
@@ -973,9 +1175,13 @@ impl Lowering<'_> {
                     ==> source_alike(source_in(p), q),
             forall|on: On, w: World, p: means::Plan, q: means::Plan|
                 #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q), window_asked(*old(self), on, w, *of)]
-                window_asked(*old(self), on, w, *of) && !last_in(w.run.edges)
-                    && says_plan(r.plan.formal(), p) && says_plan(table.plan.formal(), q)
-                    ==> window_is(w, on, *of, tstats, source_in(p)->Source_window),
+                window_asked(*old(self), on, w, *of) && answers_bound(on, *of, tstats)
+                    && w.run.edges == Edges::RightOpen && says_plan(r.plan.formal(), p)
+                    && says_plan(table.plan.formal(), q) ==> if terms::window_fails(on, *of, tstats) {
+                    fails(w, p)
+                } else {
+                    window_is(w, on, *of, tstats, source_in(p)->Source_window)
+                },
             has_index(*of) ==> forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) ==> {
                 &&& p is Filter
                 &&& forall|on: On, w: World, at: Scope|
@@ -1047,16 +1253,15 @@ impl Lowering<'_> {
             // The ends of its window.
             assert forall|on: On, w: World, p: means::Plan, q: means::Plan|
                 #![trigger says_plan(r.plan.formal(), p), says_plan(table.plan.formal(), q), window_asked(me, on, w, *of)]
-                window_asked(me, on, w, *of) && !last_in(w.run.edges) && says_plan(
-                    r.plan.formal(),
-                    p,
-                ) && says_plan(table.plan.formal(), q) implies window_is(
-                w,
-                on,
-                *of,
-                tstats,
-                source_in(p)->Source_window,
-            ) by {
+                window_asked(me, on, w, *of) && answers_bound(on, *of, tstats) && w.run.edges
+                    == Edges::RightOpen && says_plan(r.plan.formal(), p) && says_plan(
+                    table.plan.formal(),
+                    q,
+                ) implies if terms::window_fails(on, *of, tstats) {
+                fails(w, p)
+            } else {
+                window_is(w, on, *of, tstats, source_in(p)->Source_window)
+            } by {
                 let s = source_in(p);
                 if has_index(*of) {
                     assert(p is Filter);
@@ -1067,9 +1272,15 @@ impl Lowering<'_> {
                 assert(source_alike(s, q));
                 assert(says_plan(reached.plan.formal(), s));
                 assert(ends_say(s->Source_window, gf, gt));
-                assert((gf is Some) == (terms::window_from(on, *of, tstats) is Some));
-                assert((gt is Some) == (terms::window_to(on, *of, tstats) is Some));
-                lemma_window_is(w, on, *of, tstats, s->Source_window, gf, gt);
+                assert(ends_are(w, on, *of, tstats, gf, gt));
+                if terms::window_fails(on, *of, tstats) {
+                    lemma_window_fails(w, on, *of, tstats, s, gf, gt);
+                    if has_index(*of) {
+                        lemma_filter_fails(w, p);
+                    }
+                } else {
+                    lemma_window_is(w, on, *of, tstats, s->Source_window, gf, gt);
+                }
             }
             // The terms of the time of indexing.
             assert forall|p: means::Plan| #[trigger] says_plan(r.plan.formal(), p) && has_index(*of)

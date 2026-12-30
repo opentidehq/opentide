@@ -24,8 +24,12 @@ pub mod meaning;
 mod place;
 mod plain;
 mod read;
+#[cfg(verus_keep_ghost)]
+mod refusals;
 mod refused;
 mod search;
+#[cfg(verus_keep_ghost)]
+mod sets;
 mod stages;
 mod statistics;
 mod table;

@@ -24,13 +24,14 @@ use super::table::{Kind, Table, own, whole};
 use super::time::{between, characters};
 #[cfg(verus_keep_ghost)]
 use super::times::{
-    asked_time, asked_word, held_args, is_valued, lemma_asked_args, lemma_dressed_worth,
+    asked_name, asked_time, asked_word, end_read, held_args, is_valued, lemma_asked_args,
+    lemma_dressed_worth, texts_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::windowed::{
-    args_of, is_marker, is_sep, keeps, lemma_inside_group, lemma_inside_leaf, lemma_inside_more,
-    lemma_last_piece, lemma_piece, noted, on_row, plain_field, plain_fields, reader_marks,
-    returns_fields_of, row_holds, rows_read,
+    is_marker, is_sep, keeps, lemma_inside_group, lemma_inside_leaf, lemma_inside_more,
+    lemma_last_piece, lemma_noted_more, lemma_piece, noted, on_row, plain_field, plain_fields,
+    reader_marks, returns_fields_of, row_holds, rows_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::words::within;
@@ -68,7 +69,20 @@ use opentide_semantics::value::Text;
 use opentide_semantics::value::Value as Held;
 use vstd::prelude::*;
 
+/// Whether a text is a sign of a comparison that is no `=`.
+#[verus_spec(r =>
+    ensures
+        r == terms::sign_text(of@),
+)]
+fn is_sign(of: &str) -> bool {
+    of == "!=" || of == "<" || of == ">" || of == "<=" || of == ">="
+}
+
 /// Whether a word is this one, with or without a sign behind it that is no `=`.
+#[verus_spec(r =>
+    ensures
+        r == terms::signed_or_not(word@, base@),
+)]
 fn signed_or_not(word: &str, base: &str) -> bool {
     let all = characters(word);
     let own = characters(base);
@@ -76,14 +90,30 @@ fn signed_or_not(word: &str, base: &str) -> bool {
         return false;
     }
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == word@,
+            own@ == base@,
+            i <= own@.len() <= all@.len(),
+            forall|k: int| 0 <= k < i ==> word@[k] == base@[k],
+        decreases own@.len() - i,
+    ))]
     while i < own.len() {
         if all[i] != own[i] {
             return false;
         }
         i += 1;
     }
+    if all.len() == own.len() {
+        proof! { assert(word@ =~= base@); }
+        return true;
+    }
     let sign = between(&all, own.len(), all.len());
-    sign.is_empty() || sign == "!=" || sign == "<" || sign == ">" || sign == "<=" || sign == ">="
+    proof! {
+        assert(word@.take(base@.len() as int) =~= base@);
+        assert(sign@ =~= word@.skip(base@.len() as int));
+    }
+    is_sign(&sign)
 }
 
 /// Whether a term of the window says from when events were indexed (`Some(true)`), or until
@@ -92,7 +122,7 @@ fn signed_or_not(word: &str, base: &str) -> bool {
 #[verus_spec(r =>
     ensures
         r is Some <==> terms::by_index(of.word@),
-        r == Some(true) <==> of.word@ == "_index_earliest"@,
+        r == Some(true) <==> terms::index_start(of.word@),
 )]
 pub(super) fn arrival(of: &When) -> Option<bool> {
     if signed_or_not(&of.word, "_index_earliest") {
@@ -209,7 +239,7 @@ impl Lowering<'_> {
                     w,
                     r,
                     sc,
-                    terms::end_of(on, of.word@, of.value@),
+                    end_read(on, asked_name(of.word@), of.value@),
                 ),
     )]
     pub(super) fn end(&mut self, of: &When) -> Term {
@@ -226,6 +256,10 @@ impl Lowering<'_> {
                     Some(false) => "_index_latest",
                     None => of.word.as_str(),
                 };
+                proof! {
+                    assert(texts_of(texts@) =~= seq![of.value@]);
+                    assert(name@ == asked_name(of.word@));
+                }
                 Self::unsaid(name, &texts)
             }
         };
@@ -237,24 +271,21 @@ impl Lowering<'_> {
                 w,
                 r,
                 sc,
-                terms::end_of(on, of.word@, of.value@),
+                end_read(on, asked_name(of.word@), of.value@),
             ) by {
                 if moved is None {
-                    assert(worth(w, bare, sc, asked_word(w, of.word@, of.value@))) by {
-                        let by = seq![of];
-                        assert(held_args(args_of(by, Seq::<String>::empty()), w.run.now)
-                            =~= seq![Held::Str(of.value@), Held::Time(w.run.now)]);
-                    }
+                    assert(held_args(seq![of.value@], w.run.now)
+                        =~= seq![Held::Str(of.value@), Held::Time(w.run.now)]);
+                    assert(worth(w, bare, sc, asked_word(w, asked_name(of.word@), of.value@)));
                 }
-                lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
+                lemma_dressed_worth(w, r, bare, sc, end_read(on, asked_name(of.word@), of.value@));
             }
         }
         r
     }
 
-    /// An end of the window that is Splunk's to say, by the terms that set it and what sets it
-    /// from within the condition. It is where those terms are, so that a nested search is kept.
-    /// Splunk is asked each of them as it is written, and the start of the run.
+    /// An end of the window that is Splunk's to say, by the texts that set it, as they are
+    /// written, and the start of the run.
     #[verus_spec(r =>
         ensures
             forall|w: World, sc: Scope|
@@ -262,12 +293,19 @@ impl Lowering<'_> {
                     w,
                     r,
                     sc,
-                    answer(w.env, name@, held_args(args_of(by@, inside@), w.run.now)),
+                    answer(w.env, name@, held_args(texts_of(texts@), w.run.now)),
                 ),
     )]
     pub(super) fn unsaid(name: &str, texts: &[String]) -> Term {
         let mut args: Vec<Argument> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= texts@.len(),
+                args@.len() == i,
+                forall|k: int| 0 <= k < i ==> is_valued(#[trigger] args@[k], texts@[k]@),
+            decreases texts@.len() - i,
+        ))]
         while i < texts.len() {
             args.push(Argument::Of(Term::text(&texts[i])));
             i += 1;
@@ -278,7 +316,26 @@ impl Lowering<'_> {
         of.reads = Some(Depends::Args);
         of.same_answer = Some(Repeats::Always);
         of.on_failure = Some(OnFailure::Missing);
-        Term::boxed(of)
+        proof_decl! { let ghost made = of; }
+        let r = Term::boxed(of);
+        proof! {
+            assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                w,
+                r,
+                sc,
+                answer(w.env, name@, held_args(texts_of(texts@), w.run.now)),
+            ) by {
+                let values = texts_of(texts@);
+                assert forall|k: int| 0 <= k < values.len() implies is_valued(
+                    made.args@[k],
+                    #[trigger] values[k],
+                ) by {
+                    assert(values[k] == texts@[k]@);
+                }
+                lemma_asked_args(w, r, made, sc, values);
+            }
+        }
+        r
     }
 }
 
@@ -397,16 +454,13 @@ impl Lowering<'_> {
                     let one = self.search_test(&all[i], table);
                     proof! {
                         if no_rows(*of) && reader_marks(*of) {
-                            lemma_inside_more(*of, i as int + 1);
-                            assert(noted(self.timed@) =~= noted(old(self).timed@) + terms::inside_first(
+                            lemma_noted_more(
                                 *of,
-                                i as int + 1,
-                            )) by {
-                                assert(noted(before.timed@) == noted(old(self).timed@)
-                                    + terms::inside_first(*of, i as int));
-                                assert(noted(self.timed@) == noted(before.timed@)
-                                    + terms::inside_setters(all@[i as int]));
-                            }
+                                i as int,
+                                noted(old(self).timed@),
+                                noted(before.timed@),
+                                noted(self.timed@),
+                            );
                         }
                         if no_rows(*of) {
                             assert(no_rows(all@[i as int]));
@@ -467,16 +521,13 @@ impl Lowering<'_> {
                     let one = self.search_test(&any[i], table);
                     proof! {
                         if no_rows(*of) && reader_marks(*of) {
-                            lemma_inside_more(*of, i as int + 1);
-                            assert(noted(self.timed@) =~= noted(old(self).timed@) + terms::inside_first(
+                            lemma_noted_more(
                                 *of,
-                                i as int + 1,
-                            )) by {
-                                assert(noted(before.timed@) == noted(old(self).timed@)
-                                    + terms::inside_first(*of, i as int));
-                                assert(noted(self.timed@) == noted(before.timed@)
-                                    + terms::inside_setters(any@[i as int]));
-                            }
+                                i as int,
+                                noted(old(self).timed@),
+                                noted(before.timed@),
+                                noted(self.timed@),
+                            );
                         }
                         if no_rows(*of) {
                             assert(no_rows(any@[i as int]));

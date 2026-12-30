@@ -16,10 +16,12 @@ use super::held::{asked_of, laid_out};
 use super::meaning::{On, terms};
 use super::meaning::{field, is_time};
 use super::plain::{Asked, Asks, Pipeline, Search, When};
+use super::refusals::{all_worth, halts};
 use super::table::Table;
 use super::times::asked_time;
 use super::times::{
-    held_args, lemma_leading, lemma_leading_is, lemma_more_digits, lemma_one_digit, reachable,
+    asked_name, held_args, lemma_leading, lemma_leading_is, lemma_more_digits, lemma_one_digit,
+    reachable, texts_of,
 };
 use crate::form::Value as _;
 use crate::indexed::compared;
@@ -56,8 +58,8 @@ pub(in crate::spl) open spec fn source_alike(p: means::Plan, q: means::Plan) -> 
 /// What a term of the time of indexing asks of an event: it came at or after a start, or before
 /// an end.
 pub(in crate::spl) open spec fn indexed_one(on: On, one: When) -> bool {
-    let bound = terms::end_of(on, one.word@, one.value@);
-    if one.word@ == "_index_earliest"@ {
+    let bound = terms::end_of(on, asked_name(one.word@), one.value@);
+    if terms::index_start(one.word@) {
         terms::at_or_after(on, "_indextime"@, bound)
     } else {
         terms::before(on, "_indextime"@, bound)
@@ -74,12 +76,13 @@ pub(in crate::spl) open spec fn has_index(of: Search) -> bool {
     exists|k: int| 0 <= k < of.times@.len() && terms::by_index((#[trigger] of.times@[k]).word@)
 }
 
-/// Whether what each term of the time of indexing is asked for is a time or none.
+/// Whether what each term of the time of indexing is asked for is a time or none, and no value
+/// that Splunk refuses, for which it fails the search.
 pub(in crate::spl) open spec fn index_bounds(on: On, of: Search) -> bool {
     forall|k: int|
         0 <= k < of.times@.len() && terms::by_index((#[trigger] of.times@[k]).word@) ==> is_bound(
-            terms::end_of(on, of.times@[k].word@, of.times@[k].value@),
-        )
+            terms::end_of(on, asked_name(of.times@[k].word@), of.times@[k].value@),
+        ) && !terms::refused(on, of.times@[k].value@)
 }
 
 /// The source that a plan reads, under a filter by what was indexed.
@@ -88,6 +91,13 @@ pub(in crate::spl) open spec fn source_in(p: means::Plan) -> means::Plan {
         means::Plan::Filter { input, .. } => *input,
         _ => p,
     }
+}
+
+/// Whether what Splunk answers for the ends of the window that only it can say is a time or
+/// nothing.
+pub(in crate::spl) open spec fn answers_bound(on: On, of: Search, last: bool) -> bool {
+    &&& terms::window_from(on, of, last) matches Some(v) ==> is_bound(v)
+    &&& terms::window_to(on, of, last) matches Some(v) ==> is_bound(v)
 }
 
 /// What the window of a source is, for a search whose run has the ends it has.
@@ -106,15 +116,33 @@ pub(in crate::spl) open spec fn window_is(
             last,
         ) is None,
         means::Reach::Between(a, b) => {
-            &&& !(terms::window_from(on, of, last) is None && terms::window_to(
-                on,
-                of,
-                last,
-            ) is None)
             &&& forall|sc: Scope| #[trigger] gives(w, a, sc, from) && gives(w, b, sc, to)
             &&& edges == opentide_semantics::words::Edges::RightOpen
         },
         _ => false,
+    }
+}
+
+/// What the two ends that the lowering makes are: where Splunk fails the search, a start that
+/// stops the run, and else the ends of the search's window.
+pub(in crate::spl) open spec fn ends_are(
+    w: World,
+    on: On,
+    of: Search,
+    last: bool,
+    from: Option<crate::form::Term>,
+    to: Option<crate::form::Term>,
+) -> bool {
+    let (fv, tv, _) = terms::time_ends(on, w.run, of, last);
+    if terms::window_fails(on, of, last) {
+        from matches Some(t) && halts(w, t)
+    } else if from is None && to is None {
+        terms::window_from(on, of, last) is None && terms::window_to(on, of, last) is None
+    } else {
+        &&& from matches Some(t) ==> all_worth(w, t, fv)
+        &&& from is None ==> fv is Missing
+        &&& to matches Some(t) ==> all_worth(w, t, tv)
+        &&& to is None ==> tv == opentide_semantics::meaning::time_or_missing(w.run.end)
     }
 }
 
@@ -127,9 +155,11 @@ pub(in crate::spl) open spec fn tested_by(
     one: When,
 ) -> bool {
     forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && asked_time(me, on, w, at, one.value@) && is_bound(
-            terms::end_of(on, one.word@, one.value@),
-        ) ==> #[trigger] true_when(w, pred, at, indexed_one(on, one))
+        me.fits(table, on, w, at) && asked_time(me, on, w, at, one.value@) && !terms::refused(
+            on,
+            one.value@,
+        ) && is_bound(terms::end_of(on, asked_name(one.word@), one.value@))
+            ==> #[trigger] true_when(w, pred, at, indexed_one(on, one))
 }
 
 /// A test of a time against a time, by `>=` or `<`, says which comes first.
@@ -253,13 +283,13 @@ pub(in crate::spl) proof fn lemma_indexed_hold(on: On, w: World, one: When, fv: 
         terms::by_index(one.word@),
         fv == field(on, "_indextime"@),
         is_time(fv) || fv is Missing,
-        bv == terms::end_of(on, one.word@, one.value@),
+        bv == terms::end_of(on, asked_name(one.word@), one.value@),
         is_bound(bv),
     ensures
         (!there(bv) || compared(
             w.env,
             w.module.tokenizers,
-            if one.word@ == "_index_earliest"@ {
+            if terms::index_start(one.word@) {
                 means::Op::Ge
             } else {
                 means::Op::Lt
@@ -275,7 +305,7 @@ pub(in crate::spl) proof fn lemma_indexed_hold(on: On, w: World, one: When, fv: 
             lemma_beside_missing(
                 w.env,
                 w.module.tokenizers,
-                if one.word@ == "_index_earliest"@ {
+                if terms::index_start(one.word@) {
                     means::Op::Ge
                 } else {
                     means::Op::Lt
@@ -302,12 +332,44 @@ pub(in crate::spl) proof fn lemma_tested_from(
 {
     mid.lemma_stays_fits(me);
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && asked_time(me, on, w, at, one.value@) && is_bound(
-            terms::end_of(on, one.word@, one.value@),
+        me.fits(table, on, w, at) && asked_time(me, on, w, at, one.value@) && !terms::refused(
+            on,
+            one.value@,
+        ) && is_bound(
+            terms::end_of(on, asked_name(one.word@), one.value@),
         ) implies #[trigger] true_when(w, pred, at, indexed_one(on, one)) by {
         mid.lemma_stays_timely(me, on, w);
         assert(mid.fits(table, on, w, at));
     }
+}
+
+/// A word is not of both sides of the time of indexing.
+pub(in crate::spl) proof fn lemma_one_side(word: Text)
+    ensures
+        !(terms::index_start(word) && terms::index_end(word)),
+{
+    reveal_strlit("_index_earliest");
+    reveal_strlit("_index_latest");
+    let (start, end) = ("_index_earliest"@, "_index_latest"@);
+    if terms::index_start(word) && terms::index_end(word) {
+        assert(word.take(start.len() as int) =~= start);
+        assert(word.take(end.len() as int) =~= end);
+        assert(word.take(start.len() as int)[7] == word[7]);
+        assert(word.take(end.len() as int)[7] == word[7]);
+        assert(start[7] == 'e' && end[7] == 'l');
+    }
+}
+
+/// The two words of a window of `_time` are asked by their own names.
+pub(in crate::spl) proof fn lemma_own_names()
+    ensures
+        asked_name("earliest"@) == "earliest"@,
+        asked_name("latest"@) == "latest"@,
+{
+    reveal_strlit("_index_earliest");
+    reveal_strlit("_index_latest");
+    reveal_strlit("earliest");
+    reveal_strlit("latest");
 }
 
 /// What every term of the time of indexing asks is what those that were collected ask.
@@ -342,23 +404,26 @@ pub(in crate::spl) proof fn lemma_indexed_within(
     }
     if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
         assert forall|i: int|
-            0 <= i < times.len() && (#[trigger] times[i]).word@
-                == "_index_earliest"@ implies terms::at_or_after(
+            0 <= i < times.len() && terms::index_start(
+                (#[trigger] times[i]).word@,
+            ) implies terms::at_or_after(
             on,
             "_indextime"@,
-            terms::end_of(on, times[i].word@, times[i].value@),
+            terms::end_of(on, "_index_earliest"@, times[i].value@),
         ) by {
             let k = choose|k: int| 0 <= k < indexed.len() && *indexed[k] == times[i];
             assert(hold[k]);
             assert(indexed_one(on, *indexed[k]));
         }
         assert forall|i: int|
-            0 <= i < times.len() && (#[trigger] times[i]).word@
-                == "_index_latest"@ implies terms::before(
+            0 <= i < times.len() && terms::index_end(
+                (#[trigger] times[i]).word@,
+            ) implies terms::before(
             on,
             "_indextime"@,
-            terms::end_of(on, times[i].word@, times[i].value@),
+            terms::end_of(on, "_index_latest"@, times[i].value@),
         ) by {
+            lemma_one_side(times[i].word@);
             let k = choose|k: int| 0 <= k < indexed.len() && *indexed[k] == times[i];
             assert(hold[k]);
             assert(indexed_one(on, *indexed[k]));
@@ -391,9 +456,22 @@ proof fn lemma_term_tells(
 {
     let pos = choose|pos: int| 0 <= pos < of.times@.len() && of.times@[pos] == one;
     assert(reachable(on, of.times@[pos].value@));
-    assert(is_bound(terms::end_of(on, one.word@, one.value@)));
+    assert(is_bound(terms::end_of(on, asked_name(one.word@), one.value@)));
     assert(asked_time(me, on, w, at, one.value@));
     assert(true_when(w, pred, at, indexed_one(on, one)));
+}
+
+/// Whether some terms are those of the time of indexing that a search has.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn taken_from(times: Seq<When>, indexed: Seq<&When>) -> bool {
+    &&& forall|k: int|
+        0 <= k < indexed.len() ==> terms::by_index((#[trigger] indexed[k]).word@) && exists|
+            pos: int,
+        |
+            0 <= pos < times.len() && times[pos] == *indexed[k]
+    &&& forall|pos: int|
+        0 <= pos < times.len() && terms::by_index((#[trigger] times[pos]).word@) ==> exists|k: int|
+            0 <= k < indexed.len() && *indexed[k] == times[pos]
 }
 
 /// What the predicates for the terms of the time of indexing tell, as one list of conditions.
@@ -416,19 +494,16 @@ pub(in crate::spl) proof fn lemma_indexed_tells(
         crate::made::each_says(kept, ps),
         forall|k: int|
             0 <= k < indexed.len() ==> tested_by(me, table, #[trigger] kept[k], *indexed[k]),
-        forall|k: int|
-            0 <= k < indexed.len() ==> terms::by_index((#[trigger] indexed[k]).word@) && exists|
-                pos: int,
-            |
-                0 <= pos < of.times@.len() && of.times@[pos] == *indexed[k],
-        forall|pos: int|
-            0 <= pos < of.times@.len() && terms::by_index((#[trigger] of.times@[pos]).word@)
-                ==> exists|k: int| 0 <= k < indexed.len() && *indexed[k] == of.times@[pos],
+        taken_from(of.times@, indexed),
     ensures
         crate::told::tells(w, means::Predicate::All(ps), at, terms::indexed_within(on, of.times@)),
 {
     let hold = Seq::new(ps.len(), |k: int| indexed_one(on, *indexed[k]));
-    lemma_indexed_within(on, of.times@, indexed, hold);
+    assert(terms::indexed_within(on, of.times@) == (forall|k: int|
+        0 <= k < hold.len() ==> #[trigger] hold[k])) by {
+        reveal(taken_from);
+        lemma_indexed_within(on, of.times@, indexed, hold);
+    }
     assert forall|k: int| 0 <= k < ps.len() implies crate::told::tells(
         w,
         #[trigger] ps[k],
@@ -436,6 +511,10 @@ pub(in crate::spl) proof fn lemma_indexed_tells(
         hold[k],
     ) by {
         assert(crate::made::says(kept[k].formal(), ps[k]));
+        assert(terms::by_index(indexed[k].word@) && exists|pos: int|
+            0 <= pos < of.times@.len() && of.times@[pos] == *indexed[k]) by {
+            reveal(taken_from);
+        }
         lemma_term_tells(me, table, on, w, at, of, *indexed[k], kept[k], ps[k]);
     }
     crate::told::lemma_all_tells(w, ps, at, hold);
@@ -459,14 +538,7 @@ pub(in crate::spl) proof fn lemma_condition_tells(
         kept.len() == indexed.len(),
         forall|k: int|
             0 <= k < indexed.len() ==> tested_by(me, table, #[trigger] kept[k], *indexed[k]),
-        forall|k: int|
-            0 <= k < indexed.len() ==> terms::by_index((#[trigger] indexed[k]).word@) && exists|
-                pos: int,
-            |
-                0 <= pos < of.times@.len() && of.times@[pos] == *indexed[k],
-        forall|pos: int|
-            0 <= pos < of.times@.len() && terms::by_index((#[trigger] of.times@[pos]).word@)
-                ==> exists|k: int| 0 <= k < indexed.len() && *indexed[k] == of.times@[pos],
+        taken_from(of.times@, indexed),
     ensures
         forall|on: On, w: World, at: Scope|
             me.fits(table, on, w, at) && window_asked(me, on, w, of) && index_bounds(on, of)
@@ -496,72 +568,104 @@ pub(in crate::spl) proof fn lemma_window_is(
 )
     requires
         ends_say(win, from, to),
-        (from is Some) == (terms::window_from(on, of, last) is Some),
-        (to is Some) == (terms::window_to(on, of, last) is Some),
-        forall|sc: Scope|
-            from is Some ==> #[trigger] crate::told::worth(
-                w,
-                from->Some_0,
-                sc,
-                terms::window_from(on, of, last)->0,
-            ),
-        forall|sc: Scope|
-            to is Some ==> #[trigger] crate::told::worth(
-                w,
-                to->Some_0,
-                sc,
-                terms::window_to(on, of, last)->0,
-            ),
-        !opentide_semantics::keys::last_in(w.run.edges),
+        ends_are(w, on, of, last, from, to),
+        !terms::window_fails(on, of, last),
+        w.run.edges == opentide_semantics::words::Edges::RightOpen,
     ensures
         window_is(w, on, of, last, win),
 {
-    let (fv, tv, edges) = terms::time_ends(on, w.run, of, last);
-    let wf = terms::window_from(on, of, last);
-    let wt = terms::window_to(on, of, last);
-    match win {
-        means::Reach::Run => {
-            assert(wf is None && wt is None);
-            assert(window_is(w, on, of, last, win));
-        },
-        means::Reach::Between(x, y) => {
-            assert(!(wf is None && wt is None));
-            assert(fv == if wf is Some {
-                wf->0
+    let (fv, tv, _) = terms::time_ends(on, w.run, of, last);
+    if let means::Reach::Between(x, y) = win {
+        assert forall|sc: Scope| #[trigger] gives(w, x, sc, fv) && gives(w, y, sc, tv) by {
+            if from is Some {
+                assert(crate::made::says_term(from->Some_0.formal(), x));
+                assert(crate::told::worth(w, from->Some_0, sc, fv));
             } else {
-                Held::Missing
-            });
-            assert(tv == if wt is Some {
-                wt->0
-            } else {
-                opentide_semantics::meaning::time_or_missing(w.run.end)
-            });
-            assert forall|sc: Scope| #[trigger] gives(w, x, sc, fv) && gives(w, y, sc, tv) by {
-                if from is Some {
-                    assert(crate::made::says_term(from->Some_0.formal(), x));
-                    assert(crate::told::worth(w, from->Some_0, sc, wf->0));
-                    assert(gives(w, x, sc, wf->0));
-                } else {
-                    assert(gives(w, x, sc, Held::Missing));
-                }
-                if to is Some {
-                    assert(crate::made::says_term(to->Some_0.formal(), y));
-                    assert(crate::told::worth(w, to->Some_0, sc, wt->0));
-                    assert(gives(w, y, sc, wt->0));
-                } else {
-                    assert(gives(
-                        w,
-                        y,
-                        sc,
-                        opentide_semantics::meaning::time_or_missing(w.run.end),
-                    ));
-                }
+                assert(gives(w, x, sc, Held::Missing));
             }
-            assert(edges == opentide_semantics::words::Edges::RightOpen);
-            assert(window_is(w, on, of, last, win));
-        },
-        _ => {},
+            if to is Some {
+                assert(crate::made::says_term(to->Some_0.formal(), y));
+                assert(crate::told::worth(w, to->Some_0, sc, tv));
+            } else {
+                assert(gives(w, y, sc, opentide_semantics::meaning::time_or_missing(w.run.end)));
+            }
+        }
     }
+}
+
+/// Where Splunk fails the search, a source with those ends stops the run.
+pub(in crate::spl) proof fn lemma_window_fails(
+    w: World,
+    on: On,
+    of: Search,
+    last: bool,
+    p: means::Plan,
+    from: Option<crate::form::Term>,
+    to: Option<crate::form::Term>,
+)
+    requires
+        p is Source,
+        ends_say(p->Source_window, from, to),
+        ends_are(w, on, of, last, from, to),
+        terms::window_fails(on, of, last),
+    ensures
+        fails(w, p),
+{
+    let win = p->Source_window;
+    assert forall|at: Scope| #[trigger] table(w, p, at) == Err::<Rows, Stop>(Stop::Run) by {
+        reveal(table);
+        reveal(opentide_semantics::meaning::reached);
+        if let means::Reach::Between(x, y) = win {
+            assert(crate::made::says_term(from->Some_0.formal(), x));
+            let own = at.part(9);
+            assert(opentide_semantics::meaning::term(w, x, own.part(0)) == Err::<Held, Stop>(
+                Stop::Run,
+            ));
+            assert(opentide_semantics::meaning::reached(
+                w,
+                p->Source_names,
+                p->Source_clock,
+                win,
+                own,
+            ) == Err::<Rows, Stop>(Stop::Run));
+        }
+    }
+}
+
+/// Whether a plan stops the run wherever it stands.
+pub(in crate::spl) open spec fn fails(w: World, p: means::Plan) -> bool {
+    forall|at: Scope| #[trigger] table(w, p, at) == Err::<Rows, Stop>(Stop::Run)
+}
+
+/// A filter over such a plan stops it too.
+pub(in crate::spl) proof fn lemma_filter_fails(w: World, p: means::Plan)
+    requires
+        p matches means::Plan::Filter { input, .. } && fails(w, *input),
+    ensures
+        fails(w, p),
+{
+    assert forall|at: Scope| #[trigger] table(w, p, at) == Err::<Rows, Stop>(Stop::Run) by {
+        reveal(table);
+        if let means::Plan::Filter { input, .. } = p {
+            assert(table(w, *input, at.part(0)) == Err::<Rows, Stop>(Stop::Run));
+        }
+    }
+}
+
+/// No time beside a bound that is none.
+pub(in crate::spl) proof fn lemma_beside_none(
+    e: opentide_semantics::env::Env,
+    own: Map<Text, Text>,
+    n: int,
+)
+    ensures
+        !compared(e, own, means::Op::Lt, Held::Time(n), Held::Missing),
+{
+    let p = plain(means::Op::Lt, Case::Exact);
+    assert(opentide_semantics::env::taken(e, p.case) == Case::Exact);
+    assert(opentide_semantics::env::taken_if(e, p.convert) is None);
+    assert(opentide_semantics::value::one(Held::Time(n)) == Held::Time(n));
+    assert(opentide_semantics::value::listed(Held::Time(n)) =~= seq![Held::Time(n)]);
 }
 
 /// What a source's window says of the ends that were given for it: none for the run's, and for
@@ -750,6 +854,83 @@ pub(in crate::spl) proof fn lemma_inside_more(of: Asked, n: int)
     }
 }
 
+/// A test that a term has no value is true where it has none.
+pub(in crate::spl) proof fn lemma_none_when(
+    w: World,
+    none: crate::form::Predicate,
+    of: crate::form::Term,
+    at: Scope,
+    v: Held,
+)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            crate::made::says(none.formal(), p) ==> (p matches means::Predicate::Not(q)
+                && *q matches means::Predicate::Present(x, empty) && empty == means::Choice::Set(
+                false,
+            ) && crate::made::says_term(of.formal(), x)),
+        crate::told::worth(w, of, at, v),
+    ensures
+        true_when(w, none, at, !crate::told::there(v)),
+{
+    assert forall|p: means::Predicate| #[trigger]
+        crate::made::says(none.formal(), p) implies crate::told::tells(
+        w,
+        p,
+        at,
+        !crate::told::there(v),
+    ) by {
+        if let means::Predicate::Not(q) = p {
+            if let means::Predicate::Present(x, _) = *q {
+                assert(gives(w, x, at, v));
+                crate::told::lemma_not_present_tells(w, x, at, v);
+            }
+        }
+    }
+}
+
+/// A predicate with its place is true where it is without.
+pub(in crate::spl) proof fn lemma_dressed_when(
+    w: World,
+    whole: crate::form::Predicate,
+    bare: crate::form::Predicate,
+    at: Scope,
+    so: bool,
+)
+    requires
+        crate::made::dressed(whole.formal(), bare.formal()),
+        true_when(w, bare, at, so),
+    ensures
+        true_when(w, whole, at, so),
+{
+    assert forall|p: means::Predicate| #[trigger]
+        crate::made::says(whole.formal(), p) implies crate::told::tells(w, p, at, so) by {
+        crate::made::lemma_dressed(whole.formal(), bare.formal(), p);
+    }
+}
+
+/// One part more of a group is noted behind those before it.
+pub(in crate::spl) proof fn lemma_noted_more(
+    of: Asked,
+    i: int,
+    first: Seq<Held>,
+    before: Seq<Held>,
+    now: Seq<Held>,
+)
+    requires
+        0 <= i < terms::count_inside(of),
+        before == first + terms::inside_first(of, i),
+        match of.asks {
+            Asks::All(parts) => now == before + terms::inside_setters(parts@[i]),
+            Asks::Any(parts) => now == before + terms::inside_setters(parts@[i]),
+            _ => false,
+        },
+    ensures
+        now == first + terms::inside_first(of, i + 1),
+{
+    lemma_inside_more(of, i + 1);
+    assert(now =~= first + terms::inside_first(of, i + 1));
+}
+
 /// Whether a subsearch ends in a `return` of plain fields alone.
 pub(in crate::spl) open spec fn returns_fields_of(of: Pipeline) -> bool {
     of.stages@.len() > 0 && ({
@@ -895,11 +1076,6 @@ pub(in crate::spl) proof fn lemma_texts_end(a: Text, b: Text)
 }
 
 // ---- The values that a box of the window is asked
-/// What a box of the window is asked of the terms written and those within the condition.
-pub(in crate::spl) open spec fn args_of(by: Seq<&When>, inside: Seq<String>) -> Seq<Text> {
-    by.map_values(|t: &When| t.value@) + inside.map_values(|s: String| s@)
-}
-
 /// What the terms that stand inside the condition of a search set of the window, as the texts
 /// they are written as.
 pub(in crate::spl) open spec fn inside_values(of: Search) -> Seq<Held> {
@@ -914,30 +1090,14 @@ pub(in crate::spl) open spec fn inside_held(inside: Seq<String>) -> Seq<Held> {
     inside.map_values(|s: String| Held::Str(s@))
 }
 
-/// The values of some terms of the window.
-pub(in crate::spl) open spec fn by_held(by: Seq<&When>) -> Seq<Held> {
-    by.map_values(|t: &When| Held::Str(t.value@))
-}
-
-/// What a box of the window is given is the values of what is written, those within the
-/// condition and the start of the run.
-pub(in crate::spl) proof fn lemma_args_held(by: Seq<&When>, inside: Seq<String>, now: int)
+/// What a box of the window is given is the texts of what is written, those within the condition
+/// and the start of the run.
+pub(in crate::spl) proof fn lemma_args_held(by: Seq<String>, inside: Seq<String>, now: int)
     ensures
-        held_args(args_of(by, inside), now) =~= (by_held(by) + inside_held(inside)).push(
+        held_args(texts_of(by + inside), now) =~= (inside_held(by) + inside_held(inside)).push(
             Held::Time(now),
         ),
 {
-    let values = args_of(by, inside);
-    let held = held_args(values, now);
-    let other = (by_held(by) + inside_held(inside)).push(Held::Time(now));
-    assert(held.len() == other.len());
-    assert forall|i: int| 0 <= i < held.len() implies held[i] == other[i] by {
-        if i < by.len() {
-            assert(values[i] == by[i].value@);
-        } else if i < values.len() {
-            assert(values[i] == inside[i - by.len()]@);
-        }
-    }
 }
 
 /// What the lowering asks of a time that a search writes: it starts at a whole second, the
@@ -1051,7 +1211,12 @@ pub(in crate::spl) proof fn lemma_to_is(on: On, of: Search, last: bool)
             last,
             of.times@.len() as int,
         ) {
-            Some(v) => if last && terms::all_time(v) {
+            Some(v) => if last && terms::all_time(v) && !(terms::counting(
+                of.times@,
+                "earliest"@,
+                last,
+                of.times@.len() as int,
+            ) matches Some(from) && !terms::all_time(from)) {
                 Some(Held::Missing)
             } else {
                 Some(terms::end_of(on, "latest"@, v))
@@ -1075,8 +1240,8 @@ pub(in crate::spl) proof fn lemma_to_is(on: On, of: Search, last: bool)
 pub(in crate::spl) proof fn lemma_replaced(of: Search)
     ensures
         terms::window_replaced(of) == ((exists|i: int|
-            0 <= i < of.times@.len() && !terms::known_word((#[trigger] of.times@[i]).word@))
-            || inside_values(of).len() > 0),
+            0 <= i < of.times@.len() && !terms::known_word((#[trigger] of.times@[i]).word@)
+                && !terms::by_index(of.times@[i].word@)) || inside_values(of).len() > 0),
 {
     if let Some(t) = of.terms {
         assert forall|so: spec_fn(Asked) -> bool|

@@ -493,6 +493,8 @@ fn a_window_stops_only_where_splunk_may_refuse_it() {
         "index=a latest=@d",
         "index=a latest=@d-5900d",
         "| tstats count where index=a earliest=1700000000",
+        // What an older word asks for is Splunk's to say, also with a number that is no time.
+        "index=a hoursago=99999999999999999999",
     ] {
         let said = module(query);
         assert!(!said.contains("\"past\":\"fail\""), "{query}: {said}");
@@ -516,6 +518,8 @@ fn a_window_stops_only_where_splunk_may_refuse_it() {
         "index=a earliest=-1d@d latest=@d",
         "index=a latest=@d-6300d",
         "index=a earliest=-18000d",
+        // Seconds are read modulo 2^32: this is 38 years, which is no length out of reach.
+        "index=a earliest=-99999999999s",
         "index=a earliest=1700000000",
         "index=a earliest=-1h latest=1700000000",
     ] {

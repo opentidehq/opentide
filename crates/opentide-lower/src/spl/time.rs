@@ -1,21 +1,21 @@
 //! Splunk's words for times: `-1d@d`, `now`, `1h`.
 
 use super::Lowering;
-use super::refused::{LAST, ends_in_offset};
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, zone_of};
+use super::refused::{LAST, ends_in_offset};
 #[cfg(verus_keep_ghost)]
 use super::times::{
-    a_unit, after_part, along, asked, asked_time, carries, counted, digits_cut, first_part,
+    a_unit, after_part, along, asked, asked_time, carries, counted, digits_alone, first_part,
     gives_up, is_mark, lemma_along_end, lemma_along_given_up, lemma_along_start, lemma_along_step,
     lemma_along_unread, lemma_bin_carries, lemma_cut_moment, lemma_cut_once, lemma_dates,
     lemma_day_carries, lemma_digits_word, lemma_fold_small, lemma_format_worth, lemma_from_now,
     lemma_gives_up, lemma_leading_is, lemma_move_carries, lemma_now_worth, lemma_one_digit,
-    lemma_parse_worth, lemma_past, lemma_read_value, lemma_seconds_off, lemma_step_parses,
-    lemma_unmarked_is, lemma_whole_digits, no_step, parses, reachable, says_step, small, start_in,
-    step_of, takes,
+    lemma_parse_worth, lemma_past, lemma_read_value, lemma_seconds_off, lemma_signed_digits,
+    lemma_step_parses, lemma_unmarked_is, lemma_whole_digits, no_step, parses, past_digits,
+    reachable, says_step, small, start_in, step_of, takes, white_refused,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -489,6 +489,8 @@ impl Lowering<'_> {
 
     /// The term after one part of a modifier. `None` for what this does not read.
     #[verus_spec(r =>
+        requires
+            part matches Step::Move { many, .. } ==> many >= 0,
         ensures
             final(self).stays(*old(self)),
             match r {
@@ -539,6 +541,8 @@ impl Lowering<'_> {
         reason = "a proof stands between the test and the return"
     )]
     #[verus_spec(r =>
+        requires
+            many >= 0,
         ensures
             final(self).stays(*old(self)),
             match r {
@@ -555,13 +559,20 @@ impl Lowering<'_> {
         proof_decl! {
             let ghost before = at;
             let ghost part = Step::Move { minus, many, by };
+            let ghost written_many = many;
         }
+        // Splunk reads an amount of seconds in 32 bits (measured).
+        let many = if let Unit::Seconds(1) = by {
+            let held = many % 4_294_967_296;
+            if held >= 2_147_483_648 {
+                proof! { lemma_gives_up(*self, before, part); }
+                return None;
+            }
+            held
+        } else {
+            many
+        };
         let seconds = match by {
-            // Splunk reads an amount of seconds in 32 bits (measured).
-            Unit::Seconds(1) => match many % 4_294_967_296 {
-                held if held < 2_147_483_648 => Some(held),
-                _ => None,
-            },
             Unit::Seconds(each) => many.checked_mul(each),
             Unit::Days(each) => {
                 let utc = match &self.zone {
@@ -619,7 +630,7 @@ impl Lowering<'_> {
         proof! { assert(args@ =~= seq![before, given]); }
         let made = Term::call(way, args);
         proof! {
-            lemma_move_carries(*old(self), before, given, made, written, minus, many, by, length);
+            lemma_move_carries(*old(self), before, given, made, written, minus, written_many, by, length, many as int);
         }
         Some(made)
     }
@@ -718,27 +729,24 @@ pub(super) fn number(of: &[char]) -> Option<i64> {
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// The time `earliest=` or `latest=` gives: `None` for every value that the meaning
-    /// does not read.
+    /// The time that a value of `earliest=` or `latest=` is written for: `None` for every value
+    /// that the meaning does not read, and for a second after the last one that Splunk has.
     #[expect(
         clippy::question_mark,
         reason = "a proof stands between the test and the return"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "most of it is the proof of each branch"
-    )]
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
-            forall|on: On| #[trigger] terms::moment(on, of@) is None ==> r is None,
+            forall|on: On| #[trigger] terms::written_at(on, of@) is None ==> r is None,
+            past_digits(of@) ==> r is None,
             forall|on: On, w: World, sc: Scope|
-                #[trigger] asked_time(*old(self), on, w, sc, of@) && terms::moment(on, of@) is Some
-                    ==> (r matches Some(term) && worth(
+                #[trigger] asked_time(*old(self), on, w, sc, of@) && terms::written_at(on, of@) is Some
+                    && !past_digits(of@) ==> (r matches Some(term) && worth(
                     w,
                     term,
                     sc,
-                    Held::Time(terms::moment(on, of@)->0),
+                    Held::Time(terms::written_at(on, of@)->0),
                 )),
     )]
     pub(super) fn moment(&mut self, of: &str) -> Option<Term> {
@@ -749,30 +757,27 @@ impl Lowering<'_> {
         let original = of;
         let cut = cut_behind(of);
         let of = cut.as_str();
-        let unchanged = of == original;
         let written = characters(of);
-        // Splunk refuses white space behind all but an offset: `earliest="1 "` is an error.
-        let whole = !ends_in_offset(&written);
         proof! {
             lemma_cut_once(raw);
             lemma_whole_digits(of@);
-            assert(digits_cut(raw) <==> (whole && !unchanged));
-        }
-        if whole && !unchanged {
-            proof! {
-                assert forall|on: On| #[trigger] terms::moment(on, raw) is None by {
-                    lemma_cut_moment(on, raw);
-                }
+            assert forall|on: On| white_refused(raw) implies #[trigger] terms::written_at(on, raw)
+                is None by {
+                lemma_cut_moment(on, raw);
             }
+        }
+        // Splunk refuses white space behind all but an offset: `earliest="1 "` is an error.
+        if of != original && !ends_in_offset(&written) {
             return None;
         }
         proof! {
-            assert forall|on: On| #[trigger] terms::moment(on, raw) == terms::moment(on, of@) by {
+            assert forall|on: On| #[trigger] terms::written_at(on, raw) == terms::written_at(on, of@) by {
                 lemma_cut_moment(on, raw);
             }
             assert forall|on: On| #[trigger] reachable(on, raw) == reachable(on, of@) by {
                 lemma_cut_moment(on, raw);
             }
+            assert(past_digits(raw) == past_digits(of@));
         }
         let signed = !written.is_empty() && (written[0] == '+' || written[0] == '-');
         // With a sign and no unit, it is so many seconds from now.
@@ -785,59 +790,50 @@ impl Lowering<'_> {
             proof! { assert(seconds@ =~= of@.push('s')); }
             let r = self.relative(now, &seconds);
             proof! {
-                lemma_read_value(of@);
+                lemma_signed_digits(of@);
+                if r is Some {
+                    lemma_read_value(of@);
+                }
                 assert forall|on: On, w: World, sc: Scope|
-                    #[trigger] asked_time(me, on, w, sc, raw) && terms::moment(on, raw) is Some
+                    #[trigger] asked_time(me, on, w, sc, raw) && terms::written_at(on, raw) is Some
                         implies (r matches Some(term) && worth(
                     w,
                     term,
                     sc,
-                    Held::Time(terms::moment(on, raw)->0),
+                    Held::Time(terms::written_at(on, raw)->0),
                 )) by {
+                    assert(asked_time(me, on, w, sc, of@));
                     lemma_now_worth(w, from, sc);
                     lemma_seconds_off(me, on, w, sc, from, of@);
                 }
             }
             return r;
         }
-        if !signed && !written.is_empty() && digits_from(&written, 0) {
-            proof! { lemma_leading_is(of@, of@.len() as int); }
+        if !written.is_empty() && digits_from(&written, 0) {
+            proof! { lemma_digits_word(of@); }
             // `earliest=1` is the usual way to write "from the start".
             let Some(seconds) = number(&written) else {
                 return None;
             };
-            {
-                if seconds > LAST {
-                    return None;
-                }
-                let Some(at) = seconds.checked_mul(1_000_000_000) else {
-                    proof! {
-                        assert forall|on: On, w: World, sc: Scope|
-                            !#[trigger] asked_time(me, on, w, sc, raw) by {
-                            lemma_digits_word(of@);
-                        }
-                        lemma_read_value(of@);
-                    }
-                    return None;
-                };
-                let constant = Constant::Time(at);
-                proof_decl! { let ghost said = constant; }
-                let term = Term::constant(constant);
-                proof! {
-                    lemma_read_value(of@);
-                    assert forall|on: On, w: World, sc: Scope|
-                        #[trigger] asked_time(me, on, w, sc, raw) implies worth(
-                        w,
-                        term,
-                        sc,
-                        Held::Time(terms::moment(on, raw)->0),
-                    ) by {
-                        lemma_digits_word(of@);
-                        lemma_constant_worth(w, said, term, sc);
-                    }
-                }
-                return Some(term);
+            if seconds > LAST {
+                return None;
             }
+            let constant = Constant::Time(seconds * 1_000_000_000);
+            proof_decl! { let ghost said = constant; }
+            let term = Term::constant(constant);
+            proof! {
+                lemma_read_value(of@);
+                assert forall|on: On, w: World, sc: Scope|
+                    #[trigger] asked_time(me, on, w, sc, raw) implies worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::written_at(on, raw)->0),
+                ) by {
+                    lemma_constant_worth(w, said, term, sc);
+                }
+            }
+            return Some(term);
         }
         if of == "now" || of == "now()" {
             let now = Term::now();
@@ -848,7 +844,7 @@ impl Lowering<'_> {
                     w,
                     now,
                     sc,
-                    Held::Time(terms::moment(on, raw)->0),
+                    Held::Time(terms::written_at(on, raw)->0),
                 ) by {
                     lemma_now_worth(w, now, sc);
                     terms::lemma_whole_run(on);
@@ -863,14 +859,18 @@ impl Lowering<'_> {
                 if r is Some {
                     lemma_read_value(of@);
                 }
+                if of@.len() > 1 && (of@[0] == '+' || of@[0] == '-') {
+                    lemma_signed_digits(of@);
+                }
                 assert forall|on: On, w: World, sc: Scope|
-                    #[trigger] asked_time(me, on, w, sc, raw) && terms::moment(on, raw) is Some
+                    #[trigger] asked_time(me, on, w, sc, raw) && terms::written_at(on, raw) is Some
                         implies (r matches Some(term) && worth(
                     w,
                     term,
                     sc,
-                    Held::Time(terms::moment(on, raw)->0),
+                    Held::Time(terms::written_at(on, raw)->0),
                 )) by {
+                    assert(asked_time(me, on, w, sc, of@));
                     lemma_now_worth(w, from, sc);
                     lemma_from_now(me, on, w, sc, from, of@);
                 }

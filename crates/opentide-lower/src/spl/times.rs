@@ -15,8 +15,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::char::{is_ascii_digit, is_white_space, to_ascii_lowercase};
 
-#[cfg(verus_keep_ghost)]
 use super::Lowering;
+#[cfg(verus_keep_ghost)]
+pub(super) use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::open_name;
 #[cfg(verus_keep_ghost)]
@@ -391,11 +392,36 @@ pub(super) open spec fn offset_held(on: On, at: int, by: terms::Unit, signed: in
     }
 }
 
+/// The amount of an offset as Splunk reads it: of seconds, in 32 bits.
+pub(super) open spec fn read_amount(by: terms::Unit, many: int) -> Option<int> {
+    if by == terms::Unit::Fixed(nanos()) {
+        terms::wrapped(many as nat)
+    } else {
+        Some(many)
+    }
+}
+
+/// How far a snap goes back at most, in seconds: to a day less than two, as the clocks may
+/// change in it, and to a month or a year less than 367 days.
+pub(super) open spec fn snap_most(by: terms::Unit) -> int {
+    match by {
+        terms::Unit::Fixed(size) => size / nanos(),
+        terms::Unit::Days(_) => 172800int,
+        terms::Unit::Months(_) => 31708800int,
+    }
+}
+
 /// A snap to a day, a month or a year reads the calendar, on clocks that are within a
-/// day of UTC.
-pub(super) open spec fn snap_held(on: On, at: int, by: Option<terms::Unit>) -> bool {
+/// day of UTC, and it goes back ("snaps always go back", page "Time modifiers"), to the start
+/// of the day, the month or the year it is in.
+pub(super) open spec fn snap_held(on: On, at: int, name: Text) -> bool {
+    let by = terms::unit(name);
     ||| by is Some && by->0 is Fixed
-    ||| within_a_day(terms::ahead_at(on, at))
+    ||| {
+        &&& within_a_day(terms::ahead_at(on, at))
+        &&& (by is Some && terms::snapped(zone_of(on), at, name) matches Some(to)) ==> at
+            - snap_most(by->0) * nanos() <= terms::snapped(zone_of(on), at, name)->0 <= at
+    }
 }
 
 /// What the offsets and snaps of a modifier are assumed to stay within, from an
@@ -418,21 +444,22 @@ pub(super) open spec fn held(on: On, s: Text, at: int) -> bool
         let length = terms::run(body.skip(digits)) as int;
         let name = body.skip(digits).take(length);
         let rest = body.skip(digits + length);
-        let signed = if s[0] == '-' {
-            -many
-        } else {
-            many
-        };
-        terms::unit(name) matches Some(by) ==> {
+        &&& many <= i64::MAX
+        &&& terms::unit(name) matches Some(by) ==> (read_amount(by, many) matches Some(amount) ==> {
+            let signed = if s[0] == '-' {
+                -amount
+            } else {
+                amount
+            };
             &&& offset_held(on, at, by, signed)
             &&& terms::moved(on, at, by, signed) matches Some(next) ==> (rest.len() < s.len()
                 ==> held(on, rest, next))
-        }
+        })
     } else if s[0] == '@' {
         let body = s.skip(1);
         let length = terms::run(body) as int;
         let rest = body.skip(length);
-        &&& snap_held(on, at, terms::unit(body.take(length)))
+        &&& snap_held(on, at, body.take(length))
         &&& terms::snapped(zone_of(on), at, body.take(length)) matches Some(next) ==> (rest.len()
             < s.len() ==> held(on, rest, next))
     } else {
@@ -451,6 +478,26 @@ pub(super) open spec fn after_part(s: Text) -> Text {
     s.skip(1 + unmarked(s.skip(1)) as int)
 }
 
+/// An amount with the sign of an offset.
+proof fn lemma_sign(minus: bool, amount: int)
+    ensures
+        ({
+            let sign: int = if minus {
+                -1
+            } else {
+                1
+            };
+            sign * amount
+        }) == if minus {
+            -amount
+        } else {
+            amount
+        },
+{
+    assert(-1 * amount == -amount) by (nonlinear_arith);
+    assert(1 * amount == amount) by (nonlinear_arith);
+}
+
 /// Where the meaning reads an offset at the start, the code's part has its number and
 /// its unit, and both go on with the same text.
 #[verifier::spinoff_prover]
@@ -463,13 +510,16 @@ pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int)
     ensures
         ({
             let part = first_part(s);
-            let signed = if s[0] == '-' {
-                -counted(part)
-            } else {
-                counted(part)
-            };
-            &&& counted(part) >= 0
-            &&& terms::unit(part.skip(leading(part) as int)) matches Some(by) && {
+            &&& 0 <= counted(part) <= i64::MAX
+            &&& terms::unit(part.skip(leading(part) as int)) matches Some(by) && read_amount(
+                by,
+                counted(part),
+            ) matches Some(amount) && {
+                let signed = if s[0] == '-' {
+                    -amount
+                } else {
+                    amount
+                };
                 &&& offset_held(on, at, by, signed)
                 &&& terms::moved(on, at, by, signed) matches Some(next) && {
                     &&& terms::relative(on, after_part(s), next) == terms::relative(on, s, at)
@@ -491,13 +541,16 @@ pub(super) proof fn lemma_offset_part(on: On, s: Text, at: int)
     } else {
         digits_value(body.take(digits)) as int
     };
-    let signed = if s[0] == '-' {
-        -many
-    } else {
-        many
-    };
     let by = terms::unit(name)->0;
     assert(terms::unit(name) is Some);
+    let amount = read_amount(by, many)->0;
+    assert(read_amount(by, many) is Some);
+    let signed = if s[0] == '-' {
+        -amount
+    } else {
+        amount
+    };
+    lemma_sign(s[0] == '-', amount);
     let next = terms::moved(on, at, by, signed)->0;
     assert(terms::moved(on, at, by, signed) is Some);
     assert(rest.len() < s.len());
@@ -539,7 +592,7 @@ pub(super) proof fn lemma_snap_part(on: On, s: Text, at: int)
     ensures
         ({
             let part = first_part(s);
-            &&& snap_held(on, at, terms::unit(part))
+            &&& snap_held(on, at, part)
             &&& terms::snapped(zone_of(on), at, part) matches Some(next) && {
                 &&& terms::relative(on, after_part(s), next) == terms::relative(on, s, at)
                 &&& held(on, after_part(s), next)
@@ -570,7 +623,10 @@ pub(super) proof fn lemma_snap_part(on: On, s: Text, at: int)
 pub(super) open spec fn takes(step: Step) -> bool {
     match step {
         Step::Snap(by) => by matches Unit::Days(days) ==> days == 1,
-        Step::Move { minus, many, by } => by is Seconds || by is Days,
+        Step::Move { minus, many, by } => (by is Seconds || by is Days) && read_amount(
+            step_of(by),
+            many as int,
+        ) is Some,
     }
 }
 
@@ -583,9 +639,15 @@ pub(super) open spec fn parses(s: Text) -> bool
     } else if s[0] == '+' || s[0] == '-' {
         let body = s.skip(1);
         let digits = leading(body) as int;
+        let many: int = if digits == 0 {
+            1
+        } else {
+            digits_value(body.take(digits)) as int
+        };
         let length = terms::run(body.skip(digits)) as int;
         let rest = body.skip(digits + length);
         &&& terms::unit(body.skip(digits).take(length)) matches Some(by) && !(by is Months)
+            && read_amount(by, many) is Some
         &&& rest.len() < s.len() && parses(rest)
     } else if s[0] == '@' {
         let body = s.skip(1);
@@ -617,12 +679,14 @@ pub(super) proof fn lemma_parses(on: On, s: Text, at: int)
             } else {
                 digits_value(body.take(digits)) as int
             };
-            let signed = if s[0] == '-' {
-                -many
-            } else {
-                many
-            };
             let by = terms::unit(body.skip(digits).take(length))->0;
+            let amount = read_amount(by, many)->0;
+            let signed = if s[0] == '-' {
+                -amount
+            } else {
+                amount
+            };
+            lemma_sign(s[0] == '-', amount);
             let next = terms::moved(on, at, by, signed)->0;
             lemma_parses(on, body.skip(digits + length), next);
         } else {
@@ -633,15 +697,33 @@ pub(super) proof fn lemma_parses(on: On, s: Text, at: int)
     }
 }
 
-/// A part that the code takes, before such a text, makes such a text.
-pub(super) proof fn lemma_step_parses(s: Text, step: Step)
+/// How the meaning cuts a part that the code read: at the same place, with the same amount and
+/// the same name.
+pub(super) proof fn lemma_step_shape(s: Text, step: Step)
     requires
         s.len() > 0,
         says_step(step, s[0], first_part(s)),
-        takes(step),
-        parses(after_part(s)),
     ensures
-        parses(s),
+        after_part(s).len() < s.len(),
+        ({
+            let body = s.skip(1);
+            let part = first_part(s);
+            match step {
+                Step::Snap(by) => {
+                    let length = terms::run(body) as int;
+                    &&& body.take(length) == part
+                    &&& body.skip(length) == after_part(s)
+                },
+                Step::Move { minus, many, by } => {
+                    let digits = leading(body) as int;
+                    let length = terms::run(body.skip(digits)) as int;
+                    &&& digits == leading(part)
+                    &&& body.take(digits) == part.take(digits)
+                    &&& body.skip(digits).take(length) == part.skip(digits)
+                    &&& body.skip(digits + length) == after_part(s)
+                },
+            }
+        }),
 {
     let body = s.skip(1);
     let end = unmarked(body) as int;
@@ -678,8 +760,142 @@ pub(super) proof fn lemma_step_parses(s: Text, step: Step)
             }
             lemma_run_is(tail, end - digits);
             assert(tail.take(end - digits) =~= name);
+            assert(part.take(digits) =~= body.take(digits));
             assert(body.skip(digits + (end - digits)) =~= after_part(s));
         },
+    }
+}
+
+/// A part that the code takes, before such a text, makes such a text.
+pub(super) proof fn lemma_step_parses(s: Text, step: Step)
+    requires
+        s.len() > 0,
+        says_step(step, s[0], first_part(s)),
+        takes(step),
+        parses(after_part(s)),
+    ensures
+        parses(s),
+{
+    lemma_step_shape(s, step);
+}
+
+/// So many seconds are one of a unit that is a fixed length.
+pub(super) open spec fn seconds_of(by: Unit) -> int {
+    match by {
+        Unit::Seconds(each) => each as int,
+        Unit::Days(days) => days * 86400,
+        _ => 0,
+    }
+}
+
+/// Where a part takes an instant: a snap back, as far as its unit goes, and an offset by its
+/// length.
+pub(super) open spec fn goes(step: Step, at: int, next: int) -> bool {
+    match step {
+        Step::Snap(by) => at - snap_most(step_of(by)) * nanos() <= next <= at,
+        Step::Move { minus, many, by } => read_amount(step_of(by), many as int) matches Some(amount)
+            && {
+            &&& amount * seconds_of(by) * nanos() <= i64::MAX
+            &&& next == if minus {
+                at - amount * seconds_of(by) * nanos()
+            } else {
+                at + amount * seconds_of(by) * nanos()
+            }
+        },
+    }
+}
+
+/// A snap goes back to an instant.
+#[verifier::spinoff_prover]
+proof fn lemma_snap_goes(on: On, s: Text, by: Unit, at: int) -> (next: int)
+    requires
+        s.len() > 0,
+        says_step(Step::Snap(by), s[0], first_part(s)),
+        takes(Step::Snap(by)),
+        held(on, s, at),
+    ensures
+        held(on, after_part(s), next),
+        terms::relative(on, after_part(s), next) == terms::relative(on, s, at),
+        goes(Step::Snap(by), at, next),
+{
+    let step = Step::Snap(by);
+    lemma_step_shape(s, step);
+    let part = first_part(s);
+    let next = terms::snapped(zone_of(on), at, part)->0;
+    assert(terms::snapped(zone_of(on), at, part) is Some);
+    if let Unit::Seconds(each) = by {
+        let size = each * nanos();
+        assert(next == at - at % size);
+        assert(0 <= at % size < size) by (nonlinear_arith)
+            requires
+                size > 0,
+        ;
+        assert(size / nanos() == each);
+    }
+    next
+}
+
+/// An offset goes to an instant.
+#[verifier::spinoff_prover]
+proof fn lemma_move_goes(on: On, s: Text, minus: bool, many: i64, by: Unit, at: int) -> (next: int)
+    requires
+        s.len() > 0,
+        says_step((Step::Move { minus, many, by }), s[0], first_part(s)),
+        takes((Step::Move { minus, many, by })),
+        held(on, s, at),
+    ensures
+        held(on, after_part(s), next),
+        terms::relative(on, after_part(s), next) == terms::relative(on, s, at),
+        goes((Step::Move { minus, many, by }), at, next),
+{
+    let step = (Step::Move { minus, many, by });
+    lemma_step_shape(s, step);
+    let amount = read_amount(step_of(by), many as int)->0;
+    let signed = if minus {
+        -amount
+    } else {
+        amount
+    };
+    lemma_sign(minus, amount);
+    let next = terms::moved(on, at, step_of(by), signed)->0;
+    assert(amount >= 0);
+    assert(offset_held(on, at, step_of(by), signed));
+    match by {
+        Unit::Seconds(each) => {
+            let size = each * nanos();
+            assert(amount * size == amount * each * nanos()) by (nonlinear_arith)
+                requires
+                    size == each * nanos(),
+            ;
+            assert(-amount * size == -(amount * size)) by (nonlinear_arith);
+        },
+        Unit::Days(days) => {
+            assert(amount * days * 86400 * nanos() == amount * (days * 86400) * nanos())
+                by (nonlinear_arith);
+            assert(-amount * days * 86400 * nanos() == -(amount * days * 86400 * nanos()))
+                by (nonlinear_arith);
+        },
+        _ => {},
+    }
+    next
+}
+
+/// A part that the code takes goes from an instant to another, from where the rest of the
+/// modifier gives what the whole gives.
+pub(super) proof fn lemma_step_goes(on: On, s: Text, step: Step, at: int) -> (next: int)
+    requires
+        s.len() > 0,
+        says_step(step, s[0], first_part(s)),
+        takes(step),
+        held(on, s, at),
+    ensures
+        held(on, after_part(s), next),
+        terms::relative(on, after_part(s), next) == terms::relative(on, s, at),
+        goes(step, at, next),
+{
+    match step {
+        Step::Snap(by) => lemma_snap_goes(on, s, by, at),
+        Step::Move { minus, many, by } => lemma_move_goes(on, s, minus, many, by, at),
     }
 }
 
@@ -949,18 +1165,19 @@ pub(super) proof fn lemma_step_read(on: On, w: World, sc: Scope, term: Term, s: 
                 first_part(s).skip(leading(first_part(s)) as int),
             ) == Some(step_of(by)) && a_unit(by) ==> {
                 &&& by != Unit::Month && by != Unit::Year
-                &&& by matches Unit::Seconds(each) ==> counted(first_part(s)) * each * nanos()
-                    <= i64::MAX
-                &&& by matches Unit::Days(each) ==> counted(first_part(s)) * each * 86400 * nanos()
-                    <= i64::MAX
+                &&& read_amount(step_of(by), counted(first_part(s))) matches Some(amount) && {
+                    &&& amount >= 0
+                    &&& by matches Unit::Seconds(each) ==> amount * each * nanos() <= i64::MAX
+                    &&& by matches Unit::Days(each) ==> amount * each * 86400 * nanos() <= i64::MAX
+                }
             },
 {
     let cur = choose|cur: int| #[trigger] stands(on, w, sc, term, s, cur, goal);
     if s[0] == '+' || s[0] == '-' {
         lemma_offset_part(on, s, cur);
         let part = first_part(s);
-        let many = counted(part);
         let unit = terms::unit(part.skip(leading(part) as int))->0;
+        let many = read_amount(unit, counted(part))->0;
         match unit {
             terms::Unit::Fixed(size) => {
                 assert(many * size >= many) by (nonlinear_arith)
@@ -1195,9 +1412,11 @@ pub(super) proof fn lemma_move_step(
     many: i64,
     by: Unit,
     length: Duration,
+    amount: int,
     goal: int,
 )
     requires
+        read_amount(step_of(by), many as int) == Some(amount),
         on_way(on, w, sc, from, s, goal),
         s.len() > 0,
         says_step(Step::Move { minus, many, by }, s[0], first_part(s)),
@@ -1208,11 +1427,11 @@ pub(super) proof fn lemma_move_step(
                 v,
             )),
         by matches Unit::Seconds(each) ==> {
-            &&& i64::MIN <= many * each * 1_000_000_000 <= i64::MAX ==> length.0 == many * each
+            &&& i64::MIN <= amount * each * 1_000_000_000 <= i64::MAX ==> length.0 == amount * each
                 * 1_000_000_000
         },
         by matches Unit::Days(each) ==> {
-            &&& i64::MIN <= many * each * 86400 * 1_000_000_000 <= i64::MAX ==> length.0 == many
+            &&& i64::MIN <= amount * each * 86400 * 1_000_000_000 <= i64::MAX ==> length.0 == amount
                 * each * 86400 * 1_000_000_000
         },
         by is Seconds || by is Days,
@@ -1238,9 +1457,9 @@ pub(super) proof fn lemma_move_step(
     lemma_offset_part(on, s, cur);
     let part = first_part(s);
     let signed = if s[0] == '-' {
-        -counted(part)
+        -amount
     } else {
-        counted(part)
+        amount
     };
     let unit = step_of(by);
     let next = terms::moved(on, cur, unit, signed)->0;
@@ -1249,31 +1468,31 @@ pub(super) proof fn lemma_move_step(
         terms::Unit::Days(days) => days * 86400 * nanos(),
         terms::Unit::Months(_) => 0,
     };
-    let long = many * size;
+    let long = amount * size;
     assert(0 <= long <= i64::MAX && length.0 == long && next == cur + signed * size) by {
         match by {
             Unit::Seconds(each) => {
-                assert(many * size == many * each * 1_000_000_000) by (nonlinear_arith)
+                assert(amount * size == amount * each * 1_000_000_000) by (nonlinear_arith)
                     requires
                         size == each * 1_000_000_000,
                 ;
                 assert(long >= 0) by (nonlinear_arith)
                     requires
-                        long == many * size,
-                        many >= 0,
+                        long == amount * size,
+                        amount >= 0,
                         size >= 0,
                 ;
             },
             Unit::Days(each) => {
-                assert(many * size == many * each * 86400 * 1_000_000_000) by (nonlinear_arith)
+                assert(amount * size == amount * each * 86400 * 1_000_000_000) by (nonlinear_arith)
                     requires
                         size == each * 86400 * 1_000_000_000,
                 ;
-                assert(many * each * 86400 * nanos() == many * size);
+                assert(amount * each * 86400 * nanos() == amount * size);
                 assert(long >= 0) by (nonlinear_arith)
                     requires
-                        long == many * size,
-                        many >= 0,
+                        long == amount * size,
+                        amount >= 0,
                         size >= 0,
                 ;
                 assert(signed * each * 86400 * nanos() == signed * size) by (nonlinear_arith)
@@ -1291,11 +1510,11 @@ pub(super) proof fn lemma_move_step(
     }) by (nonlinear_arith)
         requires
             signed == if minus {
-                -(many as int)
+                -amount
             } else {
-                many as int
+                amount
             },
-            long == many * size,
+            long == amount * size,
     ;
     assert(held(on, after_part(s), next));
     lemma_constant_worth(w, written, span, sc);
@@ -1393,9 +1612,10 @@ proof fn lemma_sum_worth(
 pub(super) open spec fn holds_part(part: Step) -> bool {
     match part {
         Step::Snap(by) => takes(part),
-        Step::Move { minus, many, by } => match by {
-            Unit::Seconds(each) => many * each * nanos() <= i64::MAX,
-            Unit::Days(each) => many * each * 86400 * nanos() <= i64::MAX,
+        Step::Move { minus, many, by } => read_amount(step_of(by), many as int) matches Some(amount)
+            && match by {
+            Unit::Seconds(each) => amount * each * nanos() <= i64::MAX,
+            Unit::Days(each) => amount * each * 86400 * nanos() <= i64::MAX,
             _ => false,
         },
     }
@@ -1497,8 +1717,10 @@ pub(super) proof fn lemma_move_carries(
     many: i64,
     by: Unit,
     length: Duration,
+    amount: int,
 )
     requires
+        read_amount(step_of(by), many as int) == Some(amount),
         written == Constant::Duration(length),
         forall|x: means::Term| #[trigger]
             says_term(span.formal(), x) ==> (x matches means::Term::Const(v) && constant_says(
@@ -1506,11 +1728,11 @@ pub(super) proof fn lemma_move_carries(
                 v,
             )),
         by matches Unit::Seconds(each) ==> {
-            &&& i64::MIN <= many * each * 1_000_000_000 <= i64::MAX ==> length.0 == many * each
+            &&& i64::MIN <= amount * each * 1_000_000_000 <= i64::MAX ==> length.0 == amount * each
                 * 1_000_000_000
         },
         by matches Unit::Days(each) ==> {
-            &&& i64::MIN <= many * each * 86400 * 1_000_000_000 <= i64::MAX ==> length.0 == many
+            &&& i64::MIN <= amount * each * 86400 * 1_000_000_000 <= i64::MAX ==> length.0 == amount
                 * each * 86400 * 1_000_000_000
         },
         by is Seconds || by is Days,
@@ -1541,7 +1763,22 @@ pub(super) proof fn lemma_move_carries(
             part,
         ) implies on_way(on, w, sc, r, after_part(rest), goal) by {
         lemma_step_read(on, w, sc, from, rest, goal);
-        lemma_move_step(on, w, sc, from, span, r, rest, written, minus, many, by, length, goal);
+        lemma_move_step(
+            on,
+            w,
+            sc,
+            from,
+            span,
+            r,
+            rest,
+            written,
+            minus,
+            many,
+            by,
+            length,
+            amount,
+            goal,
+        );
     }
 }
 
@@ -2235,25 +2472,13 @@ pub(super) proof fn lemma_parse_worth(
 }
 
 // ---- A word of the window
-/// Whether the number of seconds a signed number moves by, and where it lands, fit 64
-/// bits of nanoseconds.
-pub(super) open spec fn seconds_held(now: int, seconds: int) -> bool {
-    let length = if seconds < 0 {
-        -seconds
-    } else {
-        seconds
-    };
-    &&& fits(now)
-    &&& length * nanos() <= i64::MAX
-    &&& fits(now + seconds * nanos())
-}
-
-/// White space behind a text is left out once.
+/// White space behind a text is left out once, and none is left out where the text is as long.
 pub(super) proof fn lemma_cut_once(s: Text)
     ensures
         terms::without_white_behind(terms::without_white_behind(s)) == terms::without_white_behind(
             s,
         ),
+        terms::without_white_behind(s).len() < s.len() || terms::without_white_behind(s) == s,
     decreases s.len(),
 {
     if s.len() > 0 && is_white_space(s.last()) {
@@ -2261,17 +2486,28 @@ pub(super) proof fn lemma_cut_once(s: Text)
     }
 }
 
-/// A value that is digits with white space behind them: Splunk refuses it
-/// (`earliest="1 "`), so it is no moment.
-pub(super) open spec fn digits_cut(raw: Text) -> bool {
+/// A value with white space behind it that ends in no offset: Splunk refuses it
+/// (`earliest="1 "`), so it is written for no instant.
+pub(super) open spec fn white_refused(raw: Text) -> bool {
     let s = terms::without_white_behind(raw);
-    s.len() > 0 && leading(s) == s.len() && s != raw
+    s != raw && !terms::ends_in_offset(s)
+}
+
+/// Whether a text is digits alone.
+pub(super) open spec fn digits_alone(s: Text) -> bool {
+    s.len() > 0 && leading(s) == s.len()
+}
+
+/// Whether a value is digits alone that write a second after the last one of Splunk's times.
+pub(super) open spec fn past_digits(value: Text) -> bool {
+    let s = terms::without_white_behind(value);
+    digits_alone(s) && digits_value(s) > 2147483647
 }
 
 /// A text is digits alone where it has a first character and each is a digit.
 pub(super) proof fn lemma_whole_digits(s: Text)
     ensures
-        (s.len() > 0 && leading(s) == s.len()) <==> (s.len() > 0 && forall|i: int|
+        digits_alone(s) <==> (s.len() > 0 && forall|i: int|
             0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])),
 {
     lemma_leading(s);
@@ -2280,47 +2516,40 @@ pub(super) proof fn lemma_whole_digits(s: Text)
     }
 }
 
-/// White space behind a value changes nothing but for digits alone, which it makes no
-/// moment: what the meaning of the value is, is that of the value without it.
+/// White space behind a value that ends in an offset changes nothing: what the meaning of the
+/// value is, is that of the value without it.
 pub(super) proof fn lemma_cut_moment(on: On, raw: Text)
     ensures
-        digits_cut(raw) ==> terms::moment(on, raw) is None,
-        !digits_cut(raw) ==> terms::moment(on, raw) == terms::moment(
+        white_refused(raw) ==> terms::written_at(on, raw) is None,
+        !white_refused(raw) ==> terms::written_at(on, raw) == terms::written_at(
             on,
             terms::without_white_behind(raw),
         ),
-        !digits_cut(raw) ==> reachable(on, raw) == reachable(on, terms::without_white_behind(raw)),
+        !white_refused(raw) ==> reachable(on, raw) == reachable(
+            on,
+            terms::without_white_behind(raw),
+        ),
+        past_digits(raw) == past_digits(terms::without_white_behind(raw)),
 {
-    reveal_strlit("now");
-    reveal_strlit("now()");
-    let cut = terms::without_white_behind(raw);
     lemma_cut_once(raw);
-    lemma_leading(raw);
-    lemma_leading(cut);
-    // Digits alone have no white space behind them.
-    if raw.len() > 0 && leading(raw) == raw.len() {
-        assert(is_ascii_digit(raw[raw.len() - 1]));
-        assert(!is_white_space(raw.last()));
-        assert(cut == raw);
-    }
-    if digits_cut(raw) {
-        assert(is_ascii_digit(cut[0]));
-        assert(cut != "now"@ && cut != "now()"@) by {
-            assert(cut[0] != 'n');
-        }
-        assert(!(raw.len() > 0 && leading(raw) == raw.len()));
-    }
 }
 
-/// What the value of a word of the window is assumed to stay within, by what it is.
+/// A run starts at a time that Splunk has: from 2^30 seconds after the epoch, in January 2004,
+/// to its last one, in January 2038.
+pub(super) open spec fn run_held(on: On) -> bool {
+    1073741824 * nanos() <= on.now <= 2147483647 * nanos()
+}
+
+/// What the value of a word of the window is assumed to stay within, by what it is. An offset
+/// does not come to the epoch itself, which is Splunk's to say.
 pub(super) open spec fn reachable(on: On, value: Text) -> bool {
     let s = terms::without_white_behind(value);
-    if s == "now"@ || s == "now()"@ {
+    &&& run_held(on)
+    &&& terms::written_at(on, value) == Some(0int) ==> digits_alone(s)
+    &&& if s == "now"@ || s == "now()"@ || digits_alone(s) {
         true
-    } else if value.len() > 0 && leading(value) == value.len() {
-        fits(digits_value(value) * nanos())
     } else if terms::seconds_off(s) is Some {
-        seconds_held(on.now, terms::seconds_off(s)->0)
+        digits_value(s.skip(1)) <= i64::MAX
     } else {
         held(on, s, on.now)
     }
@@ -2340,30 +2569,106 @@ pub(super) proof fn lemma_read_value(s: Text)
         terms::without_white_behind(s) == s,
         ({
             ||| s == "now"@ || s == "now()"@
-            ||| s.len() > 0 && forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])
-            ||| s.len() > 1 && (s[0] == '+' || s[0] == '-') && forall|i: int|
-                1 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])
+            ||| digits_alone(s)
+            ||| s.len() > 1 && (s[0] == '+' || s[0] == '-') && digits_alone(s.skip(1)) && parses(
+                s.push('s'),
+            )
             ||| s.len() > 0 && is_mark(s[0]) && parses(s)
         }),
     ensures
-        forall|on: On| #[trigger] terms::moment(on, s) is Some,
+        forall|on: On| #[trigger] terms::written_at(on, s) is Some,
 {
-    assert forall|on: On| #[trigger] terms::moment(on, s) is Some by {
-        if s.len() > 0 && forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i]) {
-            lemma_leading_is(s, s.len() as int);
-        } else if s.len() > 1 && (s[0] == '+' || s[0] == '-') && forall|i: int|
-            1 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i]) {
-            let tail = s.skip(1);
-            assert forall|i: int| 0 <= i < s.len() - 1 implies is_ascii_digit(
-                #[trigger] tail[i],
-            ) by {
-                assert(tail[i] == s[i + 1]);
+    assert forall|on: On| #[trigger] terms::written_at(on, s) is Some by {
+        if digits_alone(s) {
+        } else if s.len() > 1 && (s[0] == '+' || s[0] == '-') && digits_alone(s.skip(1)) {
+            lemma_with_unit(s);
+            lemma_leading(s.skip(1));
+            let many = s.len() - 1;
+            reveal_strlit("now");
+            reveal_strlit("now()");
+            assert(s != "now"@ && s != "now()"@);
+            if parses(s) {
+                let body = s.skip(1);
+                assert(body.skip(many) =~= Seq::empty());
+                assert(body.skip(many).take(0) =~= Seq::empty());
+                assert(terms::run(body.skip(many)) == 0);
+                lemma_no_unit();
+                assert(false);
             }
-            lemma_leading_is(tail, s.len() - 1);
+            let text = s.push('s');
+            let body = text.skip(1);
+            assert(parses(text));
+            assert(text.len() > 0 && (text[0] == '+' || text[0] == '-'));
+            assert(leading(body) as int == many);
+            assert(digits_value(body.take(many)) == digits_value(s.skip(1)));
+            assert(read_amount(
+                terms::Unit::Fixed(nanos()),
+                digits_value(s.skip(1)) as int,
+            ) is Some);
+            assert(terms::wrapped(digits_value(s.skip(1))) is Some);
+            assert(terms::seconds_off(s) is Some);
         } else if s.len() > 0 && is_mark(s[0]) && parses(s) {
             lemma_parses(on, s, terms::to_second(on.now));
         }
     }
+}
+
+/// Behind a sign, the rest is digits alone where each character after it is a digit.
+pub(super) proof fn lemma_signed_digits(s: Text)
+    requires
+        s.len() > 1,
+    ensures
+        digits_alone(s.skip(1)) <==> forall|i: int|
+            1 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i]),
+{
+    let tail = s.skip(1);
+    lemma_whole_digits(tail);
+    if digits_alone(tail) {
+        assert forall|i: int| 1 <= i < s.len() implies is_ascii_digit(#[trigger] s[i]) by {
+            assert(tail[i - 1] == s[i]);
+        }
+    }
+}
+
+/// A sign and digits with an `s` behind them: its parts, as a modifier has them.
+proof fn lemma_with_unit(value: Text)
+    requires
+        value.len() > 1,
+        value[0] == '+' || value[0] == '-',
+        digits_alone(value.skip(1)),
+    ensures
+        ({
+            let body = value.push('s').skip(1);
+            let many = value.len() - 1;
+            &&& value.push('s')[0] == value[0]
+            &&& leading(body) == many
+            &&& body.take(many) == value.skip(1)
+            &&& terms::run(body.skip(many)) == 1
+            &&& terms::unit(body.skip(many).take(1)) == Some(terms::Unit::Fixed(nanos()))
+            &&& body.skip(many + 1) == Seq::<char>::empty()
+        }),
+{
+    reveal_strlit("s");
+    let many = value.len() - 1;
+    let tail = value.skip(1);
+    lemma_leading(tail);
+    let body = value.push('s').skip(1);
+    assert(body =~= tail.push('s'));
+    assert forall|i: int| 0 <= i < many implies is_ascii_digit(#[trigger] body[i]) by {
+        assert(body[i] == tail[i]);
+    }
+    assert(!is_ascii_digit(body[many]));
+    lemma_leading_is(body, many);
+    assert(body.take(many) =~= tail);
+    let left = body.skip(many);
+    assert(left =~= seq!['s']);
+    assert(left.skip(1) =~= Seq::empty());
+    assert(terms::run(left) == 1) by {
+        assert(terms::run(left.skip(1)) == 0);
+    }
+    assert(left.take(1) =~= "s"@);
+    assert(body.skip(many + 1) =~= Seq::empty());
+    assert(fold(Case::Ascii, "s"@) =~= "s"@);
 }
 
 /// The run's time.
@@ -2401,6 +2706,53 @@ pub(super) proof fn lemma_digits_word(s: Text)
 }
 
 /// A sign and digits alone are so many seconds, which is what they are with an `s`.
+pub(super) proof fn lemma_seconds_same(on: On, value: Text)
+    requires
+        terms::whole_run(on),
+        reachable(on, value),
+        terms::without_white_behind(value) == value,
+        value.len() > 1,
+        value[0] == '+' || value[0] == '-',
+        digits_alone(value.skip(1)),
+    ensures
+        held(on, value.push('s'), on.now),
+        terms::relative(on, value.push('s'), on.now) == terms::written_at(on, value),
+{
+    reveal_strlit("now");
+    reveal_strlit("now()");
+    terms::lemma_whole_run(on);
+    lemma_with_unit(value);
+    lemma_leading(value);
+    let many = value.len() - 1;
+    let tail = value.skip(1);
+    let text = value.push('s');
+    assert(value[0] != 'n');
+    assert(leading(value) == 0);
+    let unit = terms::Unit::Fixed(nanos());
+    if terms::seconds_off(value) is None {
+        // The tail is digits up to its end, so no unit is there to be read.
+        assert(tail.skip(many) =~= Seq::empty());
+        assert(tail.skip(many).take(0) =~= Seq::empty());
+        assert(tail.take(many) =~= tail);
+        lemma_no_unit();
+        assert(terms::relative(on, value, on.now) is None);
+        assert(terms::wrapped(digits_value(tail)) is None);
+        assert(terms::relative(on, text, on.now) is None);
+        assert(held(on, text, on.now));
+    } else {
+        lemma_sign(value[0] == '-', terms::wrapped(digits_value(tail))->0);
+        let seconds = terms::seconds_off(value)->0;
+        let next = on.now + seconds * nanos();
+        assert(terms::moved(on, on.now, unit, seconds) == Some(next));
+        assert(terms::relative(on, Seq::empty(), next) == Some(next));
+        assert(terms::relative(on, text, on.now) == Some(next));
+        assert(held(on, Seq::empty(), next));
+        assert(offset_held(on, on.now, unit, seconds));
+        assert(held(on, text, on.now));
+    }
+}
+
+/// The same, as the theorem of [`Lowering::relative`](super::Lowering) asks it.
 pub(super) proof fn lemma_seconds_off(
     of: Lowering,
     on: On,
@@ -2412,56 +2764,29 @@ pub(super) proof fn lemma_seconds_off(
     requires
         asked_time(of, on, w, sc, value),
         terms::without_white_behind(value) == value,
+        terms::written_at(on, value) is Some,
         value.len() > 1,
         value[0] == '+' || value[0] == '-',
-        forall|i: int| 1 <= i < value.len() ==> is_ascii_digit(#[trigger] value[i]),
+        digits_alone(value.skip(1)),
         worth(w, from, sc, Held::Time(w.run.now)),
     ensures
         asked(of, on, w, sc, from, value.push('s'), on.now),
-        terms::relative(on, value.push('s'), on.now) == terms::moment(on, value),
+        terms::relative(on, value.push('s'), on.now) == terms::written_at(on, value),
 {
-    reveal_strlit("now");
-    reveal_strlit("now()");
-    reveal_strlit("s");
-    terms::lemma_whole_run(on);
-    let many = value.len() - 1;
-    let tail = value.skip(1);
-    assert forall|i: int| 0 <= i < many implies is_ascii_digit(#[trigger] tail[i]) by {
-        assert(tail[i] == value[i + 1]);
-    }
-    lemma_leading_is(tail, many);
-    assert(value != "now"@ && value != "now()"@) by {
-        assert(value[0] != 'n');
-    }
-    assert(leading(value) == 0);
-    let seconds = terms::seconds_off(value)->0;
-    assert(terms::seconds_off(value) is Some);
+    lemma_seconds_same(on, value);
+}
 
-    let text = value.push('s');
-    let body = text.skip(1);
-    assert(body =~= tail.push('s'));
-    assert forall|i: int| 0 <= i < many implies is_ascii_digit(#[trigger] body[i]) by {
-        assert(body[i] == value[i + 1]);
-    }
-    assert(!is_ascii_digit(body[many]));
-    lemma_leading_is(body, many);
-    assert(body.take(many) =~= tail);
-    let left = body.skip(many);
-    assert(left =~= seq!['s']);
-    assert(left.skip(1) =~= Seq::empty());
-    assert(terms::run(left) == 1) by {
-        assert(terms::run(left.skip(1)) == 0);
-    }
-    assert(left.take(1) =~= "s"@);
-    assert(body.skip(many + 1) =~= Seq::empty());
-    let next = on.now + seconds * nanos();
-    assert(terms::moved(on, on.now, terms::Unit::Fixed(nanos()), seconds) == Some(next));
-    assert(fold(Case::Ascii, "s"@) =~= "s"@);
-    assert(terms::unit("s"@) == Some(terms::Unit::Fixed(nanos())));
-    assert(terms::relative(on, Seq::empty(), next) == Some(next));
-    assert(terms::relative(on, text, on.now) == Some(next));
-    assert(held(on, Seq::empty(), next));
-    assert(held(on, text, on.now));
+/// No unit has no name.
+pub(super) proof fn lemma_no_unit()
+    ensures
+        terms::unit(Seq::empty()) is None,
+{
+    let none = Seq::<char>::empty();
+    assert(fold(Case::Ascii, none) =~= none);
+    letters![
+        "s" "sec" "secs" "second" "seconds" "m" "min" "mins" "minute" "minutes" "h" "hr" "hrs"
+        "hour" "hours" "d" "day" "days" "w" "week" "weeks" "mon" "month" "months" "y" "yr"
+        "yrs" "year" "years"];
 }
 
 /// Another value that the meaning reads is offsets and a snap from now.
@@ -2476,35 +2801,17 @@ pub(super) proof fn lemma_from_now(
     requires
         asked_time(of, on, w, sc, value),
         terms::without_white_behind(value) == value,
-        terms::moment(on, value) is Some,
+        terms::written_at(on, value) is Some,
         value != "now"@,
         value != "now()"@,
-        !(value.len() > 1 && (value[0] == '+' || value[0] == '-') && forall|i: int|
-            1 <= i < value.len() ==> is_ascii_digit(#[trigger] value[i])),
-        !(value.len() > 0 && !(value[0] == '+' || value[0] == '-') && (forall|i: int|
-            0 <= i < value.len() ==> is_ascii_digit(#[trigger] value[i])) && digits_value(value)
-            <= i64::MAX),
+        !(value.len() > 1 && (value[0] == '+' || value[0] == '-') && digits_alone(value.skip(1))),
+        !digits_alone(value),
         worth(w, from, sc, Held::Time(w.run.now)),
     ensures
         asked(of, on, w, sc, from, value, on.now),
-        terms::relative(on, value, on.now) == terms::moment(on, value),
+        terms::relative(on, value, on.now) == terms::written_at(on, value),
 {
     terms::lemma_whole_run(on);
-    // Digits alone are a number, which fits where the meaning's time of it does.
-    if value.len() > 0 && leading(value) == value.len() {
-        lemma_leading(value);
-        assert(is_ascii_digit(value[0]));
-        assert(digits_value(value) * nanos() >= digits_value(value));
-    }
-    // So is a sign with them.
-
-    if terms::seconds_off(value) is Some {
-        let tail = value.skip(1);
-        lemma_leading(tail);
-        assert forall|i: int| 1 <= i < value.len() implies is_ascii_digit(#[trigger] value[i]) by {
-            assert(tail[i - 1] == value[i]);
-        }
-    }
 }
 
 /// A term at its place in the query is worth what it was.
@@ -2556,6 +2863,44 @@ pub(super) open spec fn is_start(of: Argument) -> bool {
 /// What Splunk makes of a value of a word of the window, for a run that starts then.
 pub(super) open spec fn asked_word(w: World, word: Text, value: Text) -> Held {
     answer(w.env, word, seq![Held::Str(value), Held::Time(w.run.now)])
+}
+
+/// The word that Splunk is asked a value by: that of the time of indexing without its sign.
+pub(super) open spec fn asked_name(word: Text) -> Text {
+    if terms::index_start(word) {
+        "_index_earliest"@
+    } else if terms::index_end(word) {
+        "_index_latest"@
+    } else {
+        word
+    }
+}
+
+/// What the lowering reads of a value, also of one that Splunk refuses: the time it is written
+/// for, and for every other value, and for digits past Splunk's last second, what Splunk says.
+pub(super) open spec fn end_read(on: On, name: Text, value: Text) -> Held {
+    match terms::written_at(on, value) {
+        Some(at) if !past_digits(value) => Held::Time(at),
+        _ => answer(on.env, name, seq![Held::Str(value), Held::Time(on.now)]),
+    }
+}
+
+/// Of a value that Splunk does not refuse, that is the end it sets.
+pub(super) proof fn lemma_end_read(on: On, name: Text, value: Text)
+    requires
+        reachable(on, value),
+        !terms::refused(on, value),
+    ensures
+        end_read(on, name, value) == terms::end_of(on, name, value),
+{
+    reveal_strlit("now");
+    reveal_strlit("now()");
+    let s = terms::without_white_behind(value);
+    if past_digits(value) {
+        lemma_whole_digits(s);
+        assert(is_ascii_digit(s[0]));
+        assert(s != "now"@ && s != "now()"@);
+    }
 }
 
 /// What a box of the window is given: the values as texts, and the start of the run.
