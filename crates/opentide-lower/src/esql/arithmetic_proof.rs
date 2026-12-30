@@ -27,10 +27,10 @@ use super::expr::open_name;
 use super::expr::{Lower, Stands};
 use super::expr_proof::{chain_so_far, lemma_same_chain};
 use super::fits::{
-    agrees_chain, agrees_chain_types, agrees_range, agrees_read, calendar, calls,
-    chain_step, cols_of, column_in, const_of, covered, everywhere, filled_row, fits, gives_chain,
-    gives_expr, holds_values, int_of, keeps, lowered_sum, of_32_bits, proved, rest_row, rows_hold,
-    shaped, spans, steady, step_at, typed, uncomputed, unnarrowed, waits, whole_or_none, worth_of,
+    agrees_chain, agrees_chain_types, agrees_range, agrees_read, calendar, calls, chain_step,
+    cols_of, column_in, const_of, covered, everywhere, filled_row, fits, gives_chain, gives_expr,
+    holds_values, int_of, keeps, lowered_sum, of_32_bits, proved, rest_row, rows_hold, shaped,
+    spans, steady, step_at, typed, uncomputed, unnarrowed, waits, whole_or_none, worth_of,
     written_only,
 };
 use super::meaning::{self, Asked};
