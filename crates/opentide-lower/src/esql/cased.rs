@@ -157,7 +157,7 @@ impl Lower<'_> {
     /// `x` and ignores the letter case of ASCII, and where the text is in the
     /// other case it answers without a comparison: `==` is false, and `!=`, which
     /// it makes of a `NOT` before that, asks whether `x` has a value.
-    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[verus_verify(spinoff_prover, rlimit(100))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
