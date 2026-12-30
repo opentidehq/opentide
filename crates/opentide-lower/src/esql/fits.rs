@@ -7,13 +7,15 @@
 //! scope that [`fits`] the state, and for an expression that is [`covered`].
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
-//! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE` as
-//! `like_proof::like_waits` says, `IN` of values and of a query, a list that holds
-//! more than plain values, casts, chains of operators, and `-x` but before a
-//! number that the lowering reads. `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR`
-//! are proved but beside a column of a type that only the mapping says, which
-//! `matched_proof::agrees_matched` leaves out. An expression beside the
-//! aggregates of a `STATS` is not covered, nor is `*` or a map of options.
+//! [`covered`]. Waiting are calls, the orders (`<`, `<=`, `>`, `>=`), `LIKE` and
+//! `RLIKE` as `like_proof::like_waits` says, `IN` of values and of a query, a list
+//! that holds more than plain values, casts, chains of operators, `-x` but before a
+//! number that the lowering reads, and an `AND`, an `OR` or a `NOT` with a
+//! comparison in it (what `contradict` and `shares` find of the comparisons is not
+//! proved yet). `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR` are proved but beside
+//! a column of a type that only the mapping says, which
+//! `matched_proof::agrees_matched` leaves out. An expression beside the aggregates
+//! of a `STATS` is not covered, nor is `*` or a map of options.
 //!
 //! [`covered`] leaves out each part where the meaning and the lowering are known
 //! to differ. Each `agrees_…` here is one of those, and a proof that finds
@@ -49,7 +51,8 @@
 //! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, `CASE` of two arguments or more
 //! (`case_proof`), the comparisons of a
 //! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`), of two
-//! values (`equal`) and the `IN` of values (`one_of`).
+//! values (`equal`) and the `IN` of values (`one_of`). `comparison` is proved for
+//! `==` and `!=`: the order of two values is not (`ordered`).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -76,6 +79,7 @@ use super::among_proof::agrees_among;
 use super::array_proof::{agrees_array, plain_list};
 use super::cased_proof::{agrees_cased, casing_of};
 use super::compared_proof::plain_address;
+use super::compared_said::{agrees_compared, negated_asked, reads_alike};
 use super::condition::Written;
 use super::dates_proof::quoted;
 use super::expr;
@@ -1274,6 +1278,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_casing(q, e)
                 &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
+                &&& agrees_compared(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
@@ -1295,7 +1300,9 @@ pub(super) open spec fn agrees_casing(q: Asked, e: Expr) -> bool {
 ///   the comparison as the query writes it, and the engine answers as `meaning`
 ///   does, also under a `NOT` (`WHERE TO_LOWER(s) == CONCAT("", "k")`). The box
 ///   takes the row, so the comparison has to name a column: it does not in
-///   `WHERE TO_LOWER("A") == CONCAT("a", "")`.
+///   `WHERE TO_LOWER("A") == CONCAT("a", "")`. Under a `NOT` the engine reads the
+///   `NOT` first, and the lowering asks it of `NOT` and the comparison
+///   (`NOT TO_LOWER(s) == CONCAT("", "K")` keeps the rows with a value of `s`).
 pub(super) open spec fn agrees_compared_casing(
     q: Asked,
     e: Expr,
@@ -1308,7 +1315,7 @@ pub(super) open spec fn agrees_compared_casing(
         None => !(other.says is Null) && !other.has_name ==> {
             &&& takes_row(e)
             &&& meaning::as_truth(meaning::opaque(q, e)) == meaning::holds(q, e)
-            &&& not(meaning::negation_truth(q, e)) == meaning::holds(q, e)
+            &&& meaning::as_truth(negated_asked(q, e)) == meaning::negation_truth(q, e)
         },
     }
 }
@@ -1319,7 +1326,9 @@ pub(super) open spec fn agrees_compared_casing(
 /// expression that has such a part ([`proved`]).
 ///
 /// - A call: `call`, `function`, `filled` and `boxed` are not proved.
-/// - A comparison: `comparison` is not proved.
+/// - An order: `ordered` is not proved. `==` and `!=` are, by `comparison`.
+/// - An `AND`, `OR` or `NOT` with a comparison in it: what `contradict`,
+///   `shares` and `lone` find of it is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
 /// - `IN`, with values or a query: `one_of` keeps `truth_of` of an `IN` of values only where
 ///   `reads_proved_in` holds: its operands are `proved` (`operands_proved`), or, of an `IN` of
@@ -1341,13 +1350,32 @@ pub(super) open spec fn agrees_compared_casing(
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(_) => true,
-        Says::Compare(..) => true,
+        Says::Compare(op, ..) => !(op is Eq || op is Ne),
+        // What an `AND` says of a column and what one `OR` shares are read of the
+        // comparisons in it, which no proof here follows yet.
+        Says::All(_) | Says::Any(_) | Says::Not(_) => holds_comparison(of),
         Says::Like(l) => super::like_proof::like_waits(l),
         Says::In(..) | Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
         Says::Cast(..) => true,
         Says::Chain(..) => true,
         Says::Minus(x) => !(x.says matches Says::Number(s) && !refused(seq!['-'] + s@)),
+        _ => false,
+    }
+}
+
+/// Whether an `AND`, an `OR` or a `NOT` has a comparison among its parts, through
+/// the connectives.
+pub(super) open spec fn holds_comparison(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Compare(..) => true,
+        Says::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && holds_comparison(#[trigger] parts@[i]),
+        Says::Any(parts) => exists|i: int|
+            0 <= i < parts@.len() && holds_comparison(#[trigger] parts@[i]),
+        Says::Not(x) => holds_comparison(*x),
         _ => false,
     }
 }
@@ -1427,7 +1455,8 @@ pub(super) open spec fn steady_under(q: Asked, stands: Stands, of: Expr) -> bool
         Says::Any(parts) => forall|i: int|
             0 <= i < parts@.len() ==> steady_under(q, stands, #[trigger] parts@[i]),
         Says::Not(x) => steady_under(q, stands, *x),
-        Says::Compare(_, left, right) => steady(q, stands, *left) && steady(q, stands, *right),
+        Says::Compare(op, left, right) => steady(q, stands, *left) && steady(q, stands, *right) && (
+        stands.several ==> reads_alike(q, of, op, *left, *right)),
         Says::In(x, _, values) => steady(q, stands, *x) && forall|i: int|
             0 <= i < values@.len() ==> steady(q, stands, #[trigger] values@[i]),
         Says::InQuery(x, _, _) => steady(q, stands, *x),

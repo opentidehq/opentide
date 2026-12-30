@@ -22,6 +22,8 @@ mod coded;
 mod compared;
 #[cfg(verus_keep_ghost)]
 mod compared_proof;
+#[cfg(verus_keep_ghost)]
+mod compared_said;
 mod condition;
 #[cfg(verus_keep_ghost)]
 mod condition_proof;
