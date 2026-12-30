@@ -1310,7 +1310,14 @@ impl Lower<'_> {
     )]
     #[expect(clippy::collapsible_if, reason = "the form the proof reads")]
     fn part(&mut self, expr: &Expr, stands: Stands) -> Predicate {
-        if matches!(expr.says, Says::In(..) | Says::Compare(..)) && !stands.several {
+        let has_in = match &expr.says {
+            Says::In(..) => true,
+            Says::Compare(_, left, right) => {
+                matches!(left.says, Says::In(..)) || matches!(right.says, Says::In(..))
+            }
+            _ => false,
+        };
+        if has_in && !stands.several {
             if let Some(of) = self.open_in(expr, stands) {
                 proof! { lemma_in_waits(*expr); }
                 return of;

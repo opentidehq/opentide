@@ -2,6 +2,10 @@
 //! give.
 
 #[cfg(verus_keep_ghost)]
+use crate::esql::compared_said::negated_asked;
+#[cfg(verus_keep_ghost)]
+use crate::esql::condition_proof::lemma_stays_not;
+#[cfg(verus_keep_ghost)]
 use crate::form::{Choice, Chosen as _, Op, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::plainly;
@@ -712,7 +716,7 @@ pub(super) proof fn lemma_recased_text(
         op is Eq || op is Ne,
         differ == (op is Ne),
         (casing == left && beside == right) || (casing == right && beside == left),
-        !stands.several,
+        !stands.several || under_not || !(op is Eq),
         !meaning::is_casing(beside) || !beside.has_name,
         meaning::is_casing(casing),
         casing_of(casing, lower),
@@ -784,6 +788,84 @@ pub(super) proof fn lemma_recased_text(
     }
 }
 
+/// The same under a `NOT`: the lowering asks the engine of `NOT` and the
+/// comparison, and takes the `not` of the answer, which the `not` that stands
+/// over the part takes back.
+pub(super) proof fn lemma_recased_asked_not(
+    before: Lower<'_>,
+    of: Predicate,
+    there: Predicate,
+    boxed: Term,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    casing: Expr,
+    beside: Expr,
+    stands: Stands,
+)
+    requires
+        op is Eq || op is Ne,
+        (casing == left && beside == right) || (casing == right && beside == left),
+        meaning::is_casing(casing),
+        meaning::text_literal(beside) is None,
+        !(beside.says is Null),
+        !beside.has_name,
+        forall|p: means::Predicate| #[trigger]
+            says(there.formal(), p) ==> (p matches means::Predicate::Truth(x) && says_term(
+                boxed.formal(),
+                x,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(of.formal(), p) ==> (p matches means::Predicate::Not(q) && says(
+                there.formal(),
+                *q,
+            )),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, boxed, at, negated_asked(q, expr))]
+            fits(before, q, w, at) && takes_row(expr) ==> stays_worth(
+                w,
+                boxed,
+                at,
+                negated_asked(q, expr),
+            ),
+    ensures
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_truth(w, of, at, said_of(q, expr, Stands { under_not: true, ..stands }))]
+            compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+                q,
+                stands.choosing,
+                expr,
+            ) && steady_under(q, Stands { under_not: true, ..stands }, expr) ==> stays_truth(
+                w,
+                of,
+                at,
+                said_of(q, expr, Stands { under_not: true, ..stands }),
+            ),
+{
+    let whole = Stands { under_not: true, ..stands };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, of, at, said_of(q, expr, whole))]
+        compare_of(expr, op, left, right) && fits(before, q, w, at) && covered(
+            q,
+            whole.choosing,
+            expr,
+        ) && steady_under(q, whole, expr) implies stays_truth(
+        w,
+        of,
+        at,
+        said_of(q, expr, whole),
+    ) by {
+        lemma_casing_premise(q, whole.choosing, expr, op, left, right, casing, beside);
+        let v = negated_asked(q, expr);
+        assert(stays_worth(w, boxed, at, v));
+        lemma_stays_truth_of(w, there, boxed, at, v);
+        lemma_stays_not(w, of, there, at, meaning::as_truth(v));
+        assert(said_of(q, expr, whole) == not(meaning::negation_truth(q, expr)));
+        assert(meaning::as_truth(v) == meaning::negation_truth(q, expr));
+    }
+}
+
 /// The box of the comparison as the query writes it says what the comparison
 /// does, where the other side is no text and names no column.
 pub(super) proof fn lemma_recased_asked(
@@ -800,6 +882,7 @@ pub(super) proof fn lemma_recased_asked(
     stands: Stands,
 )
     requires
+        !under_not,
         op is Eq || op is Ne,
         (casing == left && beside == right) || (casing == right && beside == left),
         meaning::is_casing(casing),
