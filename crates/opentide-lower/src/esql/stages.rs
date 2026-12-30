@@ -3804,6 +3804,23 @@ proof fn lemma_read_one(v: Value)
     assert(seq![v].drop_last() =~= Seq::<Value>::empty());
 }
 
+/// The sum of a 5 alone is 5.
+proof fn lemma_total_five()
+    ensures
+        total(seq![Value::Int(5)]) == Value::Int(5),
+{
+    let own = seq![Value::Int(5)];
+    let none = own.drop_last();
+    assert(none.len() == 0);
+    assert(own.last() == Value::Int(5));
+    assert(opentide_semantics::aggregate::sum(none) == (0int, 1int));
+    assert(opentide_semantics::number::fraction(own.last()) == (5int, 1int));
+    assert(opentide_semantics::aggregate::sum(own) == (5int, 1int)) by {
+        assert(0int * 1int + 5int * 1int == 5) by (nonlinear_arith);
+    }
+    assert(opentide_semantics::aggregate::sort_of(own) is Ints);
+}
+
 /// An aggregate of a written number is folded, whatever the rows: over no rows
 /// `COUNT_DISTINCT(5)` is only 1 and `SUM(5)` only 0, and over 4 rows `SUM(5)` is
 /// only 20 (measured: `FROM t | WHERE id > 100 | STATS c = COUNT_DISTINCT(5), s =
@@ -3834,10 +3851,7 @@ proof fn case_folded_number(t: Told, cols: Columns, c: Call, rows: Seq<Record>, 
     }
     if c.name@ == "sum"@ {
         assert(!folds(t, c.name@, c));
-        reveal_with_fuel(opentide_semantics::aggregate::sum, 2);
-        assert(own.drop_last() =~= Seq::<Value>::empty());
-        assert(opentide_semantics::aggregate::sort_of(own) is Ints);
-        assert(total(own) == Value::Int(5));
+        lemma_total_five();
     }
 }
 
