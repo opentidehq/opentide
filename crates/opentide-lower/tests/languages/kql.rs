@@ -250,6 +250,15 @@ fn a_text_that_is_no_guid_is_no_box_beside_one() {
 }
 
 #[test]
+fn round_is_a_box_only_where_its_digits_are_no_written_number() {
+    for (digits, count) in [("2", 0), ("-2", 0), ("n", 1), ("n + 1", 1)] {
+        let query = format!("datatable(x:real, n:long)[1.5, 2] | extend y = round(x, {digits})");
+        assert_eq!(boxes(&query), count, "{digits}");
+    }
+    assert_eq!(boxes("datatable(x:real)[1.5] | extend y = round(x)"), 0);
+}
+
+#[test]
 fn the_two_thousandth_use_of_a_let_is_a_box() {
     let uses = |n: usize| {
         let columns: Vec<String> = (0..n).map(|i| format!("x{i} = c")).collect();
