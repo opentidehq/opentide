@@ -18,7 +18,7 @@ use super::expr::{Lower, Stands};
 use super::fits::{
     asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
     read_at, said_of, seen_gather_parts, seen_gather_upto, seen_read, seen_within, steady,
-    steady_under, truth_match, truth_of,
+    steady_under, truth_of,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -883,13 +883,13 @@ proof fn lemma_truth_twice_at(
 
 // A condition with no part that waits -----------------------------------------------
 /// The kinds such a condition is of: none is a comparison, a call or one of the
-/// others that [`super::fits::waits`] lists.
+/// others that [`super::fits::waits`] lists. A `:` is not one.
 proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
         !(of.says is Compare || of.says is In || of.says is InQuery),
-        !(of.says is Match || of.says is Call),
+        !(of.says is Call),
         !(of.says is Cast || of.says is Chain),
         of.says matches Says::Minus(x) ==> x.says is Number,
         of.says matches Says::Like(l) ==> {
@@ -2041,7 +2041,7 @@ pub(super) proof fn lemma_truth_matched(
         stands.choosing == whole.choosing,
         stands.several == whole.several,
         !stands.under_not,
-        truth_match(l, r, field, asked, false, stands),
+        super::matched_proof::truth_matched(l, r, field, asked, false, stands),
     ensures
         truth_of(l, r, expr, whole),
 {
@@ -2059,6 +2059,7 @@ pub(super) proof fn lemma_truth_matched(
         assert(covered(q, whole.choosing, asked));
         lemma_steady(q, whole, stands, field);
         lemma_steady(q, whole, stands, asked);
+        assert(super::matched_proof::agrees_matches(q, expr));
         let t = meaning::said(meaning::matched(q, field, meaning::value(q, asked), false));
         assert(stays_truth(w, r, at, t));
         lemma_said_match(q, expr, field, asked, whole);
