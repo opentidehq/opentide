@@ -51,7 +51,7 @@ impl Lowerer<'_> {
 
     /// Whether reading a part has changed nothing that another part depends on.
     pub(in crate::cql) open spec fn as_before(self, was: Self) -> bool {
-        self.query == was.query && self.depth == was.depth
+        self.query == was.query && self.depth == was.depth && self.plans() == was.plans()
     }
 }
 
