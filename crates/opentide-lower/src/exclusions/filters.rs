@@ -590,6 +590,7 @@ pub fn filtered(
         mended: lowered.mended,
         as_drafted: false,
         unread: lowered.unread,
+        large: lowered.large,
     })
 }
 
@@ -788,6 +789,7 @@ pub fn excepted(
         mended: lowered.mended,
         as_drafted: false,
         unread: lowered.unread,
+        large: lowered.large,
     })
 }
 

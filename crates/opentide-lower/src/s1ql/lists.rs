@@ -1997,6 +1997,10 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && all_worth(w, terms@, here, vs)
                     ==> gave(w, r, here, meaning::of_array(q, Function::Split(exact), args@, vs)),
     )]
+    // Near the solver's limit on CI's Linux runner after #5765 (twenty units
+    // were not enough there; it passed at the default in a whole-crate run on
+    // arm64 macOS).
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(60))]
     fn split(&self, exact: bool, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
         #[expect(
             clippy::question_mark,

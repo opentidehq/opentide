@@ -76,6 +76,10 @@ pub struct Lowered {
     /// Regular expressions of the query that a module does not read: the first of
     /// each part that has one, which is a box.
     pub unread: Vec<String>,
+    /// Where the lowering made a box of an expression or a table for its size:
+    /// what a module has no room for. What is proved of a module is said of one
+    /// with none.
+    pub large: Vec<ByteSpan>,
 }
 
 #[verus_verify]
@@ -158,6 +162,7 @@ pub struct Session<'q> {
     via: Vec<Via>,
     outside: Vec<Option<ByteSpan>>,
     parts: usize,
+    large: Vec<ByteSpan>,
 }
 
 /// The expansions a [`Session::step_out`] set aside.
@@ -184,6 +189,7 @@ impl<'q> Session<'q> {
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
             final(self).speaks() == old(self).speaks(),
+            final(self).large() == old(self).large(),
     )]
     pub fn tokenizer(&mut self, name: &str, pattern: &str) {
         if !declares(&self.tokenizers, name) {
@@ -242,6 +248,10 @@ impl Session<'_> {
     }
 
     /// The query has a stage. Said from the tree too.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
     pub fn stage(&mut self, at: ByteSpan) {
         self.outline.stages.push((at.start, at.end));
     }
@@ -249,6 +259,24 @@ impl Session<'_> {
 
 #[verus_verify]
 impl Session<'_> {
+    /// An expression or a table that a module has no room for is a box: its place.
+    /// What is proved of a module is said of one that has none.
+    #[verus_spec(
+        ensures
+            final(self).large() == old(self).large().push(at),
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
+            final(self).speaks() == old(self).speaks(),
+    )]
+    pub fn too_large(&mut self, at: ByteSpan) {
+        self.large.push(at);
+        proof! { assert(self.large@.drop_last() =~= old(self).large@); }
+    }
+
     /// A part of the query that its module does not have, and why.
     #[verus_spec(
         ensures
@@ -257,6 +285,7 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).call() == old(self).call(),
             final(self).follows() == old(self).follows(),
+            final(self).large() == old(self).large(),
     )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
@@ -287,6 +316,7 @@ impl Session<'_> {
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
             final(self).speaks() == old(self).speaks(),
+            final(self).large() == old(self).large(),
     )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
@@ -311,6 +341,7 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).large() == old(self).large(),
     )]
     pub fn plan(&mut self, name: &str, plan: Plan, once: bool) -> Plan {
         self.plans.push((name.to_owned(), plan.json()));
@@ -362,6 +393,7 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).large() == old(self).large(),
     )]
     pub fn eased(&mut self, plan: Plan) -> Plan {
         if inputs(plan.draft()) < DEEP {
@@ -394,6 +426,7 @@ impl<'q> Session<'q> {
             r.set_aside().len() == 0,
             r.cuts() == Map::<Seq<char>, Seq<char>>::empty(),
             r.call() is None,
+            r.large().len() == 0,
     )]
     pub fn new(profile: &'static Profile, text: &'q str) -> Self {
         Self {
@@ -413,6 +446,7 @@ impl<'q> Session<'q> {
             via: Vec::new(),
             outside: Vec::new(),
             parts: 0,
+            large: Vec::new(),
         }
     }
 
@@ -584,6 +618,11 @@ pub closed spec fn call(self) -> Option<ByteSpan> {
     }
 }
 
+/// Where it made a box of something for its size so far.
+pub closed spec fn large(self) -> Seq<ByteSpan> {
+    self.large@
+}
+
 /// The words it has names for so far, as a module's tokenizers.
 pub closed spec fn cuts(self) -> Map<Seq<char>, Seq<char>> {
     cuts_of(self.tokenizers@)
@@ -611,6 +650,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     &&& self.alone() == of.alone()
     &&& self.cuts() == of.cuts()
     &&& self.set_aside() == of.set_aside()
+    &&& self.large() == of.large()
 }
 
 } // verus!
@@ -636,6 +676,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
             r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.alert is None,
+            r matches Ok(it) ==> it.as_drafted ==> it.large@ == self.large(),
     )]
     pub fn finish_boxing(self, main: Plan) -> Result<Lowered, Refused> {
         let mut unread = Vec::new();
@@ -693,6 +734,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
             r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.alert is None,
+            r matches Ok(it) ==> it.as_drafted ==> it.large@ == self.large(),
     )]
     pub fn finish(self, main: Plan) -> Result<Lowered, Refused> {
         let mut plans = self.plans;
@@ -752,6 +794,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
                     mended: Vec::new(),
                     as_drafted: true,
                     unread: Vec::new(),
+                    large: self.large,
                 })
             }
             Err(broken) => match redrawn(&broken, &kept, self.profile, self.text, &self.outline) {
@@ -762,6 +805,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
                     mended,
                     as_drafted: false,
                     unread: Vec::new(),
+                    large: self.large,
                 }),
                 None => whole(self.profile, self.text, said(&broken, self.text)),
             },
@@ -1035,6 +1079,7 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             mended: Vec::new(),
             as_drafted: false,
             unread: Vec::new(),
+            large: Vec::new(),
         }),
         None => Err(Refused::Long),
     }
