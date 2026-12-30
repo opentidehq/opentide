@@ -63,7 +63,7 @@ pub(super) use written::{each_once, given, names_written, switched, text_written
 verus! {
 
 /// Whether what this crate still says without a proof holds: the contracts of
-/// `steps/pending`, and those of the values, conditions and boxes that a stage asks for.
+/// `steps/calls/pending`, and those of the values, conditions and boxes that a stage asks for.
 ///
 /// Nothing defines it, and nothing proves it. A function that asks for it is proved only as
 /// far as those contracts are true, and one that does not is proved outright. It goes, with
