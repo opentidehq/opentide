@@ -5,9 +5,9 @@
 
 #[cfg(verus_keep_ghost)]
 use super::script::{
-    lemma_length_out, lemma_operator_made, lemma_operator_out, lemma_plain_with,
-    lemma_two_to_positive, length_value, operated, sides_sought, sought, text_written,
-    utf16_length,
+    lemma_length_out, lemma_operator_made, lemma_operator_out, lemma_operator_worth,
+    lemma_plain_with, lemma_two_to_positive, length_value, operated, sides_sought, sought,
+    text_written, utf16_length,
 };
 use super::script::{place, utf16, whole};
 use super::scripted::in_lower_case;
@@ -1480,7 +1480,7 @@ fn found_from_start(of: Term, what: &str) -> Term {
                 },
             ),
 )]
-#[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn found_past(of: Term, what: &str, from: i64) -> Term {
     proof_decl! { let ghost said = of; }
     let rest = cut(&of, from, None);
@@ -1523,9 +1523,8 @@ fn found_past(of: Term, what: &str, from: i64) -> Term {
             let a = length_value(v);
             let b = length_value(cut_is);
             let d = operated(w.env, means::Function::Subtract, a, b);
-            lemma_operator_out(w.env, means::Function::Subtract, a, b);
-            assert(given.len() == 2 && given[0] == long && given[1] == short);
-            lemma_call_worth(w, before, means::Function::Subtract, given, at, seq![a, b], d);
+            assert(given =~= seq![long, short]);
+            lemma_operator_worth(w, before, means::Function::Subtract, long, short, at, a, b);
             let f = match as_text(cut_is) {
                 Some(s) => match find(s, what@, 0) {
                     Some(k) => int_value(units(s, k as int)),
@@ -1535,9 +1534,8 @@ fn found_past(of: Term, what: &str, from: i64) -> Term {
             };
             assert(worth(w, after, at, f));
             let sum = operated(w.env, means::Function::Add, f, d);
-            lemma_operator_out(w.env, means::Function::Add, f, d);
-            assert(both.len() == 2 && both[0] == after && both[1] == before);
-            lemma_call_worth(w, r, means::Function::Add, both, at, seq![f, d], sum);
+            assert(both =~= seq![after, before]);
+            lemma_operator_worth(w, r, means::Function::Add, after, before, at, f, d);
             lemma_past_sum(w.env, v, what@, from as int);
         }
     }
