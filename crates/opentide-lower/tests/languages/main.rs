@@ -6,6 +6,7 @@ mod common;
 mod cql;
 mod datadog;
 mod eql;
+mod eql_pipes;
 mod esql;
 mod exabeam;
 mod falco;
