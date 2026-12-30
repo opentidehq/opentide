@@ -254,10 +254,11 @@ fn month_pattern(java: &str) -> Option<(String, String, bool)> {
 /// names none (`timezoneField`): each `time:` function but `time:dayOfMonth()`. It looks at the
 /// text alone, so another `time:` counts as one too.
 fn reads_zone_field(query: &str) -> bool {
-    let query = query.to_ascii_lowercase();
     query
-        .match_indices("time:")
-        .any(|(at, _)| !query[at..].starts_with("time:dayofmonth"))
+        .to_ascii_lowercase()
+        .split("time:")
+        .skip(1)
+        .any(|after| !after.starts_with("dayofmonth"))
 }
 
 /// The short English names of the months, as `MMM` writes them.
