@@ -3,6 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 
+use super::condition::Written;
 use opentide_esql::reading::{Compare, Expr, Says};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
@@ -15,7 +16,8 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    bare, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved, said_of, steady,
+    asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
+    read_at, said_of, seen_gather_parts, seen_gather_upto, seen_read, seen_within, steady,
     steady_under, truth_match, truth_of,
 };
 use super::meaning::{self, Asked};
@@ -486,6 +488,128 @@ pub(super) proof fn lemma_truth_negated(
             }
         }
     }
+}
+
+/// A part that is asked stands for the part of the query it is.
+pub(super) proof fn lemma_asked_at(held: Seq<(&Expr, Compare, Written)>, i: int)
+    requires
+        0 <= i < held.len(),
+    ensures
+        asked_parts(held).len() == held.len(),
+        asked_parts(held)[i] == (*held[i].0, held[i].1, held[i].2),
+{
+}
+
+/// One more of what is asked is one more of the parts of the query it stands for.
+pub(super) proof fn lemma_asked_push(
+    held: Seq<(&Expr, Compare, Written)>,
+    x: (&Expr, Compare, Written),
+)
+    ensures
+        asked_parts(held.push(x)) == asked_parts(held) + seq![(*x.0, x.1, x.2)],
+{
+    assert(asked_parts(held.push(x)) =~= asked_parts(held) + seq![(*x.0, x.1, x.2)]);
+}
+
+/// What the first `n` parts of an `AND` ask is what `gather` asks of them.
+pub(super) proof fn lemma_gather_all(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+    within: Seq<Expr>,
+    n: nat,
+)
+    requires
+        of.says matches Says::All(list) && list@ == within,
+        n <= within.len(),
+    ensures
+        seen_gather_upto(text, cols, of, n) == seen_gather_parts(text, cols, within, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_gather_all(text, cols, of, within, (n - 1) as nat);
+    }
+}
+
+/// The first part that can be read is the only one there is.
+pub(super) proof fn lemma_read_unique(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    parts: Seq<Expr>,
+    i: int,
+    j: int,
+)
+    requires
+        read_at(text, cols, choosing, and, parts, i),
+        read_at(text, cols, choosing, and, parts, j),
+    ensures
+        i == j,
+{
+    if i < j {
+        assert(!can_read(text, cols, choosing, and, parts, i));
+    } else if j < i {
+        assert(!can_read(text, cols, choosing, and, parts, j));
+    }
+}
+
+/// What `read_index` finds of the parts of an `AND` or an `OR` is what
+/// [`seen_within`] says.
+pub(super) proof fn lemma_within_parts(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+    and: bool,
+    parts: Seq<Expr>,
+    r: Option<usize>,
+)
+    requires
+        match of.says {
+            Says::All(list) => list@ == parts && and,
+            Says::Any(list) => list@ == parts && !and,
+            _ => false,
+        },
+        match r {
+            Some(k) => k < parts.len() && read_at(text, cols, choosing, and, parts, k as int),
+            None => !exists|k: int| read_at(text, cols, choosing, and, parts, k),
+        },
+    ensures
+        seen_within(text, cols, choosing, of) == match r {
+            Some(k) => Some(parts[k as int]),
+            None => None,
+        },
+{
+    if r is Some {
+        let k = r->0 as int;
+        let c = choose|i: int| read_at(text, cols, choosing, and, parts, i);
+        lemma_read_unique(text, cols, choosing, and, parts, k, c);
+    }
+}
+
+/// A condition `lone` reads one part of is read as that part.
+pub(super) proof fn lemma_read_step(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+    part: Expr,
+)
+    requires
+        seen_within(text, cols, choosing, of) == Some(part),
+    ensures
+        seen_read(text, cols, choosing, of) == seen_read(text, cols, choosing, part),
+{
+}
+
+/// Where `lone` finds no part to read, the condition is what it reads.
+pub(super) proof fn lemma_read_stops(text: Text, cols: meaning::Columns, choosing: bool, of: Expr)
+    requires
+        seen_within(text, cols, choosing, of) is None,
+    ensures
+        seen_read(text, cols, choosing, of) == of,
+{
 }
 
 /// Nothing is said of a `NOT` over a condition that `lone` finds, which
