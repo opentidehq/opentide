@@ -3,6 +3,14 @@
 //!
 //! Verus: pending #5246
 
+#[cfg(verus_keep_ghost)]
+use super::expr::gives_truth;
+#[cfg(verus_keep_ghost)]
+use super::expr::gives_value;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::{final_, nat, old};
+use vstd::prelude::{verus, verus_spec, verus_verify};
+
 use opentide_yaral::reading::{Call, Kind, Part};
 
 use super::aggs::AGGREGATES;
@@ -10,6 +18,7 @@ use super::expr::is_literal;
 use super::fields::Source;
 use super::kinds::put_case;
 use super::numbers::Half;
+use super::parts::takes_list;
 use super::patterns::{groups, patterns_of, replacement};
 use super::times::zone_of;
 use super::{Ctx, Lowering, NEST};
@@ -20,11 +29,6 @@ use crate::words::Truth;
 /// The most arguments of a call that is lowered. One with more is a box as a
 /// whole, with its text: never a call of the first of them.
 pub(super) const ARGUMENTS: usize = 32;
-
-/// Whether the first argument of a function is a whole list.
-pub(super) fn takes_list(name: &str) -> bool {
-    name.starts_with("arrays.")
-}
 
 /// The arguments of a call that have a value, with the names of the named ones.
 // unproved(pending #5246)
@@ -56,6 +60,18 @@ pub(super) fn string_of(part: &Part) -> Option<String> {
 impl Lowering<'_, '_> {
     /// A call as a value.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            covered(*expr, depth as nat) ==> gives_value(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
         let name = call.name.as_str();
         let at = expr.at;
@@ -574,3 +590,21 @@ impl Lowering<'_, '_> {
 pub(super) fn duration(seconds: i64) -> Duration {
     Duration::seconds(seconds)
 }
+
+verus! {
+
+/// Whether [`Lowering::call_value`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!
+
+verus! {
+
+/// Whether [`Lowering::call_truth`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!
