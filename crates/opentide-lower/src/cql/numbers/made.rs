@@ -116,8 +116,8 @@ pub open spec fn plain_one(name: Text) -> Option<means::Function> {
 
 /// Whether a function is one of one number, with the base of a logarithm as its option.
 pub open spec fn of_one_number(f: means::Function) -> bool {
-    f is Abs || f is Floor || f is Ceil || f is Sqrt || f is Exp || f is Sin || f is Cos || f
-        is Tan || f is Asin || f is Acos || f is Atan || f is Log
+    f is Abs || f is Floor || f is Ceil || f is Sqrt || f is Exp || f is Sin || f is Cos || f is Tan
+        || f is Asin || f is Acos || f is Atan || f is Log
 }
 
 /// What such a function gives of a value that is a number as it is.

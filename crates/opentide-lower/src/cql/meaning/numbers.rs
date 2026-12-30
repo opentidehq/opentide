@@ -123,8 +123,8 @@ pub open spec fn pow_of(v: Value, by: Value) -> Value {
 /// the answer is no number: "no page says what a function gives past what a double or 64 bits
 /// hold" (profile, "conversion"). A number that is no number has no value.
 pub open spec fn unless_past(inputs: Seq<Value>, r: Value) -> Option<Value> {
-    if (forall|i: int| 0 <= i < inputs.len() ==> !((#[trigger] inputs[i]) is Missing)) && r
-        is Missing {
+    if (forall|i: int| 0 <= i < inputs.len() ==> !((#[trigger] inputs[i]) is Missing))
+        && r is Missing {
         None
     } else {
         Some(r)
