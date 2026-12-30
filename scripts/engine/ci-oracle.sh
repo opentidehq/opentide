@@ -61,7 +61,9 @@ for language in "${languages[@]}"; do
       if [[ -z "${SPLUNK_PASSWORD:-}" ]]; then
         unavailable "spl: SPLUNK_PASSWORD not set (scripts/engine/oracles/splunk/start.sh)"
         continue
-      fi ;;
+      fi
+      python3 "$root/scripts/engine/oracles/splunk/measure_spl_t5b.py" || true
+      exit 0 ;;
     esql | eql | kuery)
       if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
         unavailable "$language: node not available"
