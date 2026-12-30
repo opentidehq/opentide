@@ -80,7 +80,7 @@ impl Lowerer<'_> {
         let zone = match call.get("timezone") {
             None => None,
             Some(zone) => {
-                let zone = super::values::zone_of(&zone.literal()?)?;
+                let zone = super::times::zone_of(&zone.literal()?)?;
                 Some(crate::zone::ahead(&zone))
             }
         };

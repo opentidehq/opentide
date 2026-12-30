@@ -75,9 +75,13 @@ use crate::made::{
 };
 
 #[cfg(verus_keep_ghost)]
+pub mod algebra;
+#[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
 pub mod exact;
+#[cfg(verus_keep_ghost)]
+pub mod expanded;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 pub mod filled;
@@ -95,6 +99,8 @@ pub mod pending;
 pub mod rows;
 #[cfg(verus_keep_ghost)]
 pub mod sequences;
+#[cfg(verus_keep_ghost)]
+pub mod unordered;
 #[cfg(verus_keep_ghost)]
 pub mod windowed;
 

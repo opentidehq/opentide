@@ -29,7 +29,9 @@ use crate::index::Order;
 use crate::made::plainly;
 use crate::told::{one_meets, says_so, worth};
 
-pub use crate::texts::address::{has_every_ipv4_in, is_address, odd, odd_address, own_address};
+pub use crate::texts::address::{
+    has_every_ipv4_in, is_address, mapped_to, odd, odd_address, own_address,
+};
 pub use crate::texts::number::{is_version, number_in};
 pub use crate::texts::time::{date_in, is_dated, moves_in};
 
@@ -365,14 +367,26 @@ pub open spec fn index_asked(e: Env, sign: Text, v: Value, ty: Ty, literal: Valu
     }
 }
 
-/// The networks a module names for some: each "as such, and not as the IPv6
-/// address it maps to".
+/// The networks a module names for some: each as it is written plainly, an IPv4
+/// one also as the IPv6 one it maps to, which Elasticsearch takes for the same, and
+/// every IPv4 address where an IPv6 network has every one it maps to.
 pub open spec fn networks(of: Seq<Text>) -> Seq<Text> {
-    let own = of.map_values(|one: Text| own_address(one));
+    let own = with_mapped(of.map_values(|one: Text| own_address(one)));
     if exists|i: int| 0 <= i < own.len() && has_every_ipv4_in(#[trigger] own[i]) {
         own.push("0.0.0.0/0"@)
     } else {
         own
+    }
+}
+
+/// Some networks, each followed by the one of IPv6 it maps to where it is of IPv4.
+pub open spec fn with_mapped(of: Seq<Text>) -> Seq<Text>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        with_mapped(of.drop_last()).push(of.last()) + some(mapped_to(of.last()))
     }
 }
 
