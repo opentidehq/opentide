@@ -9,12 +9,18 @@
 //! Verus: pending #5243
 
 #[cfg(verus_keep_ghost)]
+pub(super) mod dates;
+#[cfg(verus_keep_ghost)]
 pub(super) mod reads;
+#[cfg(verus_keep_ghost)]
+pub(super) mod regexes;
 
 use opentide_core::ByteSpan;
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::filled;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
     between, call, captured as captured_of, function, group_text, numbered_group, swapped,
@@ -32,9 +38,14 @@ use opentide_semantics::module::CaptureGroup;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::whole;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text as means_text;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, read_pattern, regex_matches, split as split_at_each};
+use opentide_semantics::text::{
+    Asks, digits_value, find, leading, read_pattern, regex_matches, second, split as split_at_each,
+    starts,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
@@ -45,9 +56,14 @@ use vstd::prelude::*;
 
 use super::convert::{converted, is_exact, member, nth, text_of, whole_of, without_flag};
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::{cut_text, extracted, extracted_all, split_text, steps_of};
+use super::meaning::calls::{
+    cut_text, dollars, extracted, extracted_all, next_step, odd_rewrite, path_steps,
+    replaced_pattern, split_text, steps_of, trimmed,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
+#[cfg(verus_keep_ghost)]
+use super::meaning::times::{delimiter, stamp};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{anything, bind, mapped, of_all};
 use super::rows::{given, made};
@@ -60,6 +76,8 @@ use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term, int, list, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, plainly, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::pattern::views;
 use crate::profile::Profile;
 use crate::session::is_among;
 #[cfg(verus_keep_ghost)]
@@ -74,13 +92,24 @@ use crate::told::outcomes::{
 };
 use crate::words::{Case, Dialect, Truth};
 #[cfg(verus_keep_ghost)]
+use dates::{lemma_run_is, lemma_stamped, letters_of, strf};
+#[cfg(verus_keep_ghost)]
 use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::anchors::has_quote_escape;
 #[cfg(verus_keep_ghost)]
 use reads::{
     constant_int, constant_text, lemma_between, lemma_comes_all, lemma_comes_through,
     lemma_int_worth, lemma_made_capture, lemma_made_capture_all, lemma_made_coalesce,
-    lemma_made_replace_text, lemma_made_split, lemma_made_substring, lemma_of_values, lemma_single,
-    lemma_text_worth, lemma_three, lemma_two, texts,
+    lemma_made_format_time, lemma_made_replace_first, lemma_made_replace_regex,
+    lemma_made_replace_text, lemma_made_split, lemma_made_substring, lemma_of_nothing,
+    lemma_of_values, lemma_single, lemma_text_worth, lemma_three, lemma_two, texts,
+};
+#[cfg(verus_keep_ghost)]
+use regexes::{
+    at_end, at_start, composed, lemma_flag_alike, lemma_regex_step, lemma_replace_comes,
+    lemma_replaced_strs, lemma_trim_comes, plain_pattern, replaced_by, stage_end, stage_start,
+    strs, trim_name,
 };
 
 /// The most points of a `range` that are written out.
@@ -114,9 +143,11 @@ pub(super) fn or_empty(of: Term) -> Term {
 }
 
 /// `substring(of, start, count)`; `None` for a start below 0.
-// unproved(pending #5243): a start or a count that is no constant: a start that
-// may be below 0 is boxed where `cut_text` counts from the end, and what
-// `greatest` makes of a count is not shown.
+// For a start that is no constant (below), `unproved(pending #5243)`: the guard
+// `start >= 0` and the cut both read `start`, and `worth_any` draws each reading
+// of a term apart, so a start that may have several values gives a cut for one
+// and a guard for another. The contract below holds of a start that is one value;
+// the walk's proof (K7) brings a term's one value to it.
 #[verus_spec(r =>
     requires
         plainly(of.formal()),
@@ -256,7 +287,9 @@ fn not_below_0(count: Term) -> Term {
 
 /// `array_slice(of, from, to)`: the end is in the slice, -1 is the last, and of
 /// a value that is no list there is none, where that can be told.
-// unproved(pending #5243): the meaning is being updated
+// unproved(pending #5243): `of` is read by the test of a list and by the slice,
+// which `worth_any` draws apart (as for `substring`); and the meaning's `sliced`
+// reads `of` through `readings`, which is K2's to settle.
 pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
     let (first, last) = (whole_of(&from)?, whole_of(to)?);
     let count = slice_length(first, last)?;
@@ -292,7 +325,7 @@ pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
 
 /// Whether a term is a list whatever the data: a constant one, or what `split`
 /// gives.
-// unproved(pending #5243): part of [`array_slice`].
+// unproved(pending #5243): proved with `array_slice`.
 fn surely_list(of: &Term) -> bool {
     if let Some((value, None)) = of.as_constant() {
         return matches!(value.kind, Is::List(_));
@@ -304,7 +337,14 @@ fn surely_list(of: &Term) -> bool {
 }
 
 /// How many elements a slice has, where both its ends count from one side.
-// unproved(pending #5243): proved with `array_slice`.
+#[verus_spec(r =>
+    ensures
+        to == -1 ==> r == Some(i32::MAX as i64),
+        r matches Some(n) ==> (to == -1 && n == i32::MAX) || (to != -1 && (from < 0) == (to < 0)
+            && n == to - from + 1),
+        to != -1 && (from < 0) == (to < 0) && i64::MIN <= to - from <= i64::MAX
+            && i64::MIN <= to - from + 1 <= i64::MAX ==> r == Some((to - from + 1) as i64),
+)]
 fn slice_length(from: i64, to: i64) -> Option<i64> {
     if to == -1 {
         Some(i64::from(i32::MAX))
@@ -347,8 +387,8 @@ pub(super) fn split(of: Term, by: Term) -> Option<Term> {
 }
 
 /// `split(of, by, which)`: one of the parts, as a list.
-// unproved(pending #5243): that the part is read from the same parts that are
-// tested is not shown.
+// unproved(pending #5243): the parts are read by the test of the place and by the
+// list of it, which `worth_any` draws apart (as for `substring`).
 pub(super) fn split_part(parts: Term, which: Term) -> Option<Term> {
     if whole_of(&which)? < 0 {
         // All parts, as in rows. (Of a `print` below -1, Kusto gives null.)
@@ -404,61 +444,283 @@ pub(super) fn replace_string(of: Term, what: Term, by: Term) -> Term {
 }
 
 /// `replace_regex(of, what, new)` and `replace(what, new, of)`.
-// unproved(pending #5243): the rewrite is written as `${1}` where the meaning has
-// `$1`, and a pattern's `(?i)` is read as a letter case.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*what) matches Some(p)
+            && constant_text(*new) matches Some(n) && forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                x,
+                at,
+                replaced_pattern(s, p, n),
+            )),
+)]
 pub(super) fn replace_regex(of: Term, what: &Term, new: &Term) -> Option<Term> {
-    let new = rewritten(text_of(new)?)?;
-    Some(replaced(of, text_of(what)?, &new))
+    let written = text_of(what)?;
+    let rewrite = text_of(new)?;
+    let braced_as = rewritten(rewrite)?;
+    let r = replaced(of, written, &braced_as);
+    proof! {
+        assert forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, of, at, s)
+                implies worth_any(w, r, at, replaced_pattern(s, written@, rewrite@)) by {
+            assert forall|out: Fate<Value>|
+                #[trigger] replaced_by(s, Case::Exact, false, written@, braced_as@)(out)
+                    implies replaced_pattern(s, written@, rewrite@)(out) by {
+                lemma_replace_comes(
+                    s,
+                    Case::Exact,
+                    written@,
+                    written@,
+                    rewrite@,
+                    braced_as@,
+                    out,
+                );
+            }
+            lemma_wider_worth_any(
+                w,
+                r,
+                at,
+                replaced_by(s, Case::Exact, false, written@, braced_as@),
+                replaced_pattern(s, written@, rewrite@),
+            );
+        }
+    }
+    Some(r)
 }
 
 /// `trim`, `trim_start` and `trim_end`: one match at each end, not as many as
-/// there are.
-// unproved(pending #5243): the patterns are written with `\A(?:…)` and `(?:…)$`
-// and replace every match, the meaning's with `^(?:…)` and takes the first.
-pub(super) fn trim(what: &Term, mut of: Term, start: bool, end: bool) -> Option<Term> {
+/// there are, of a pattern that has no `)`.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+        start || end,
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*what) matches Some(p)
+            && forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                x,
+                at,
+                trimmed(trim_name(start, end), p, s),
+            )),
+)]
+pub(super) fn trim(what: &Term, of: Term, start: bool, end: bool) -> Option<Term> {
     let what = text_of(what)?;
-    let (flags, what) = match without_flag(what) {
-        Some(rest) => ("(?i)", rest),
-        None => ("", what),
+    if !is_plain_pattern(what) {
+        return None;
+    }
+    proof_decl! { let ghost first_of = of; }
+    let x1 = if start {
+        replaced_first(of, at_the_start(what).as_str())
+    } else {
+        of
     };
-    if start {
-        of = replaced(of, &at_the_start(flags, what), "");
+    let x2 = if end {
+        replaced_first(x1, at_the_end(what).as_str())
+    } else {
+        x1
+    };
+    proof! {
+        assert forall|w: World, at: Scope, s: Comes|
+            texts(s) && #[trigger] worth_any(w, first_of, at, s) implies worth_any(
+                w,
+                x2,
+                at,
+                trimmed(trim_name(start, end), what@, s),
+            ) by {
+            assert(strs(s));
+            let one = if start { stage_start(s, what@) } else { s };
+            if start {
+                lemma_replaced_strs(s, Case::Exact, true, at_start(what@), ""@);
+            }
+            assert(strs(one));
+            let two = composed(s, what@, start, end);
+            if start {
+                assert(worth_any(w, x1, at, one));
+            }
+            if end {
+                assert(worth_any(w, x2, at, stage_end(one, what@)));
+            }
+            assert(worth_any(w, x2, at, two));
+            assert forall|out: Fate<Value>| #[trigger] two(out) implies trimmed(
+                trim_name(start, end),
+                what@,
+                s,
+            )(out) by {
+                lemma_trim_comes(s, what@, start, end, out);
+            }
+            lemma_wider_worth_any(w, x2, at, two, trimmed(trim_name(start, end), what@, s));
+        }
     }
-    if end {
-        of = replaced(of, &at_the_end(flags, what), "");
-    }
-    Some(of)
+    Some(x2)
 }
 
 /// The pattern that matches at the start of a text only.
-// unproved(pending #5243): proved with `trim`.
-fn at_the_start(flags: &str, what: &str) -> String {
+#[verus_spec(r =>
+    ensures
+        r@ == at_start(what@),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::single_char_add_str,
+        reason = "the proof reads the text that is pushed, a string"
+    )
+)]
+fn at_the_start(what: &str) -> String {
+    proof! {
+        reveal_strlit("^(?:");
+        reveal_strlit(")");
+    }
     let mut out = String::new();
-    out.push_str(flags);
-    out.push_str("\\A(?:");
+    out.push_str("^(?:");
     out.push_str(what);
-    out.push(')');
+    out.push_str(")");
     out
 }
 
 /// The pattern that matches at the end of a text only.
-// unproved(pending #5243): proved with `trim`.
-fn at_the_end(flags: &str, what: &str) -> String {
+#[verus_spec(r =>
+    ensures
+        r@ == at_end(what@),
+)]
+fn at_the_end(what: &str) -> String {
+    proof! {
+        reveal_strlit("(?:");
+        reveal_strlit(")$");
+    }
     let mut out = String::new();
-    out.push_str(flags);
     out.push_str("(?:");
     out.push_str(what);
     out.push_str(")$");
     out
 }
 
+/// Whether a pattern has no `)` and no `\Q` or `\E`, which the anchored lemmas ask.
+#[verus_spec(r =>
+    ensures
+        r == plain_pattern(what@),
+)]
+fn is_plain_pattern(what: &str) -> bool {
+    let chars = characters(what);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == what@,
+            forall|k: int| 0 <= k < i ==> chars@[k] != ')',
+            forall|k: int|
+                0 <= k < i && k + 1 < chars@.len() ==> !(#[trigger] chars@[k] == '\\' && (chars@[k + 1] == 'Q'
+                    || chars@[k + 1] == 'E')),
+        decreases chars@.len() - i,
+    ))]
+    while i < chars.len() {
+        if chars[i] == ')' {
+            return false;
+        }
+        if chars[i] == '\\' && i + 1 < chars.len() && (chars[i + 1] == 'Q' || chars[i + 1] == 'E') {
+            proof! { assert(has_quote_escape(what@)); }
+            return false;
+        }
+        i += 1;
+    }
+    proof! {
+        assert(!has_quote_escape(what@));
+    }
+    true
+}
+
+/// A pattern's first match replaced by nothing, the pattern as it is.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                r,
+                at,
+                replaced_by(s, Case::Exact, true, pattern@, ""@),
+            ),
+)]
+fn replaced_first(of: Term, pattern: &str) -> Term {
+    proof_decl! { let ghost a = of; }
+    let by_pattern = Term::text(pattern);
+    proof_decl! { let ghost b = by_pattern; }
+    let nothing = Term::text("");
+    proof_decl! { let ghost c = nothing; }
+    let given = vec![of, by_pattern, nothing];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("replace", given);
+    proof_decl! { let ghost m0 = first; }
+    let next = first.with("dialect", Dialect::Re2);
+    proof_decl! { let ghost m1 = next; }
+    let next = next.with("case", Case::Exact);
+    proof_decl! { let ghost m2 = next; }
+    let r = next.with("first", true);
+    proof! {
+        reveal_strlit("first");
+        reveal_strlit("");
+        assert(args =~= seq![a, b, c]);
+        lemma_made_replace_first(m0, m1, m2, r, args, Case::Exact);
+        assert forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, a, at, s)
+                implies worth_any(w, r, at, replaced_by(s, Case::Exact, true, pattern@, ""@)) by {
+            lemma_text_worth(w, b, at, pattern@);
+            lemma_text_worth(w, c, at, ""@);
+            lemma_regex_step(w, r, args, at, s, Case::Exact, true, pattern@, ""@);
+        }
+    }
+    r
+}
+
 /// Every match of a pattern replaced; `new` as a module writes it.
-// unproved(pending #5243): proved with `replace_regex`.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, of, at, s) ==> worth_any(
+                w,
+                r,
+                at,
+                replaced_by(s, Case::Exact, false, pattern@, new@),
+            ),
+)]
 fn replaced(of: Term, pattern: &str, new: &str) -> Term {
-    let (case, pattern) = split_flag(pattern);
-    Term::call("replace", vec![of, Term::text(pattern), Term::text(new)])
-        .with("dialect", Dialect::Re2)
-        .with("case", case)
+    let (case, rest) = split_flag(pattern);
+    proof_decl! { let ghost a = of; }
+    let by_pattern = Term::text(rest);
+    proof_decl! { let ghost b = by_pattern; }
+    let by_new = Term::text(new);
+    proof_decl! { let ghost c = by_new; }
+    let given = vec![of, by_pattern, by_new];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("replace", given);
+    proof_decl! { let ghost m0 = first; }
+    let next = first.with("dialect", Dialect::Re2);
+    proof_decl! { let ghost m1 = next; }
+    let r = next.with("case", case);
+    proof! {
+        assert(args =~= seq![a, b, c]);
+        lemma_made_replace_regex(m0, m1, r, args, case);
+        assert forall|w: World, at: Scope, s: Comes|
+            strs(s) && #[trigger] worth_any(w, a, at, s)
+                implies worth_any(w, r, at, replaced_by(s, Case::Exact, false, pattern@, new@)) by {
+            lemma_text_worth(w, b, at, rest@);
+            lemma_text_worth(w, c, at, new@);
+            lemma_regex_step(w, r, args, at, s, case, false, rest@, new@);
+            if case == Case::Simple {
+                lemma_flag_alike(s, rest@, new@);
+            }
+        }
+    }
+    r
 }
 
 /// The letter case that a pattern's flag asks for, and the pattern without it.
@@ -544,14 +806,24 @@ pub(super) fn captured_by(pattern: &str, case: Case, group: i64, text: Term) -> 
 }
 
 /// Whether a pattern has no group of a number.
-// unproved(pending #5243): its count is `groups`'.
+#[verus_spec(r =>
+    ensures
+        r == (group as int > re2_groups(pattern@) as int),
+)]
 pub(super) fn past_groups(pattern: &str, group: i64) -> bool {
     let count = groups(pattern);
     i128::from(group) > i128::from(count)
 }
 
 /// What a group that no pattern has gives, as a type.
-// unproved(pending #5243): what an absent group gives is not stated.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        to == Type::Str ==> forall|x: means::Term| #[trigger] says_term(r.formal(), x)
+            ==> x == means::Term::Const(Value::Str(""@)),
+        to != Type::Str ==> forall|x: means::Term| #[trigger] says_term(r.formal(), x)
+            ==> (x matches means::Term::Const(v) && constant_says(Constant::Missing.says(), v)),
+)]
 pub(super) fn nothing_of(to: Type) -> Term {
     if matches!(to, Type::Str) {
         Term::text("")
@@ -620,7 +892,8 @@ fn may_skip_the_group(pattern: &str) -> bool {
 }
 
 /// `extract_json(path, of)`.
-// unproved(pending #5243): `at_path` over `member` and `nth` is not shown.
+// unproved(pending #5243): the path's steps are proved (`steps`); `at_path` over
+// `member` and `nth` needs their contracts, which are `convert.rs`'s (K5a).
 pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<Term> {
     let steps = steps(text_of(path)?)?;
     // Each step is one call inside the next: a longer path is deeper than a module
@@ -640,33 +913,81 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
 }
 
 /// `format_datetime(of, format)`.
-// unproved(pending #5243): that the letters of `strftime` give what `stamp`
-// does is not shown.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*format) matches Some(f)
+            && forall|w: World, at: Scope, t: Comes|
+            times_only(t) && #[trigger] worth_any(w, of, at, t) ==> worth_any(
+                w,
+                x,
+                at,
+                formatted(t, f),
+            )),
+)]
 pub(super) fn format_datetime(of: Term, format: &Term) -> Option<Term> {
-    let format = strftime(text_of(format)?)?;
-    Some(Term::call("format_time", vec![of]).with("format", format.as_str()))
+    let written = text_of(format)?;
+    let letters = strftime(written)?;
+    proof_decl! { let ghost (a, f, f2) = (of, written@, letters@); }
+    let given = vec![of];
+    proof_decl! { let ghost args = given@; }
+    let first = Term::call("format_time", given);
+    proof_decl! { let ghost called_as = first; }
+    let r = first.with("format", letters.as_str());
+    proof! {
+        reveal_strlit("format");
+        reveal_strlit("row");
+        assert(args =~= seq![a]);
+        lemma_made_format_time(called_as, r, f2, args);
+        assert forall|w: World, at: Scope, t: Comes|
+            times_only(t) && #[trigger] worth_any(w, a, at, t)
+                implies worth_any(w, r, at, formatted(t, f)) by {
+            lemma_format_worth(w, r, a, at, t, f, f2);
+        }
+    }
+    Some(r)
 }
 
 /// The next name of a bag, as JSON writes it before its value; `None` for one
 /// that the bag has already, or one that is not written.
-// unproved(pending #5243): that the parts write the JSON of `bag` is not shown.
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> constant_text(*key) matches Some(k) && plainly(x.formal())
+            && (forall|y: means::Term| #[trigger] says_term(x.formal(), y)
+                ==> y == means::Term::Const(Value::Str(bag_part(old(names)@.len() > 0, k))))
+            && !views(old(names)@).contains(k) && final(names)@.len() == old(names)@.len() + 1
+            && final(names)@.last()@ == k && final(names)@.drop_last() == old(names)@,
+        r is None ==> final(names)@ == old(names)@,
+)]
 pub(super) fn bag_key(names: &mut Vec<String>, key: &Term) -> Option<Term> {
-    let key = text_of(key)?.to_owned();
-    if is_among(names, &key) {
+    let key = text_of(key)?;
+    if is_among(names.as_slice(), key) {
         return None;
     }
     let mut part = String::new();
     if !names.is_empty() {
         part.push(',');
     }
-    part.push_str(&quoted(&key));
+    let written = quoted(key);
+    proof_decl! { let ghost put = names@.len() > 0; }
+    part.push_str(written.as_str());
     part.push(':');
-    names.push(key);
-    Some(Term::text(&part))
+    proof! {
+        assert(part@ =~= bag_part(put, key@));
+    }
+    let r = Term::text(&part);
+    names.push(key.to_owned());
+    proof! {
+        assert(names@.drop_last() =~= old(names)@);
+    }
+    Some(r)
 }
 
 /// A value as the JSON a bag has of it: a time is a text.
-// unproved(pending #5243): proved with `bag_key`.
+// unproved(pending #5243): `to_json` of the converted value is `json_text(shown(v))`
+// of the text a time or a span is converted to, which is the profile's row; the
+// walk's proof of `bag_pack` (K7) needs it with `parse_json` of the parts.
 pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
     let value = if matches!(ty, Type::Time | Type::Span) {
         let there = Predicate::present(value.again());
@@ -682,7 +1003,9 @@ pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
 }
 
 /// The value that the parts of a JSON text write.
-// unproved(pending #5243): proved with `bag_key`.
+// That `parse_json` of the parts is the bag is the walk's (K7): it reads the
+// grammar of `opentide_semantics::grammar` over parts that `bag_key` and `as_json`
+// write.
 pub(super) fn from_parts(parts: Vec<Term>) -> Term {
     Term::call("parse_json", vec![Term::call("concat", parts)])
 }
@@ -1340,6 +1663,400 @@ proof fn lemma_extracted_all(w: World, x: Term, of: Term, at: Scope, s: Comes, p
     lemma_comes_through(w, x, f, args, at, parts, more);
 }
 
+/// What the JSON of a bag has before a value: a comma after the first, the name, and a colon.
+pub(in crate::kql) open spec fn bag_part(comma: bool, key: Text) -> Text {
+    (if comma {
+        seq![',']
+    } else {
+        Seq::empty()
+    }) + formal::quoted(key) + seq![':']
+}
+
+/// How many groups RE2's parser counts in a pattern.
+pub uninterp spec fn re2_groups(pattern: Text) -> nat;
+
+/// A rewrite of `replace_regex` as the code writes it: `\1` is `${1}`.
+pub(in crate::kql) open spec fn braced(rewrite: Text) -> Text
+    decreases rewrite.len(),
+{
+    if rewrite.len() == 0 {
+        rewrite
+    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && '0' <= rewrite[1] <= '9' {
+        seq!['$', '{', rewrite[1], '}'] + braced(rewrite.skip(2))
+    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] == '\\' {
+        seq!['\\'] + braced(rewrite.skip(2))
+    } else if rewrite[0] == '$' {
+        seq!['$', '$'] + braced(rewrite.skip(1))
+    } else {
+        seq![rewrite[0]] + braced(rewrite.skip(1))
+    }
+}
+
+/// A group written as `${1}` is the group that `$1` is, at its place.
+proof fn lemma_braced_digit(rewrite: Text, m: means_text::Match)
+    requires
+        rewrite.len() >= 2,
+        rewrite[0] == '\\',
+        '0' <= rewrite[1] <= '9',
+    ensures
+        filled(braced(rewrite), m) == group_text(numbered_group(m, (rewrite[1] as int - 48) as nat))
+            + filled(braced(rewrite.skip(2)), m),
+        filled(dollars(rewrite), m) == group_text(
+            numbered_group(m, (rewrite[1] as int - 48) as nat),
+        ) + filled(dollars(rewrite.skip(2)), m),
+{
+    let rest = rewrite.skip(2);
+    let new = braced(rewrite);
+    let d = rewrite[1];
+    assert(new[0] == '$' && new[1] == '{' && new[2] == d && new[3] == '}');
+    lemma_find_close(new, '}', 2, 3);
+    let name = new.subrange(2, 3);
+    assert(name =~= seq![d]);
+    reveal_with_fuel(leading, 2);
+    reveal_with_fuel(digits_value, 2);
+    assert(name.skip(1) =~= Seq::<char>::empty());
+    assert(name.drop_last() =~= Seq::<char>::empty());
+    assert(leading(name) == 1);
+    assert(digits_value(name) == (d as int - 48) as nat);
+    assert(new.skip(4) =~= braced(rest));
+    let old = dollars(rewrite);
+    assert(old[0] == '$' && old[1] == d);
+    assert(old.skip(2) =~= dollars(rest));
+}
+
+/// What `$$`, a `\\` and any other character come to, each with the same rest.
+proof fn lemma_braced_plain(rewrite: Text, m: means_text::Match)
+    requires
+        rewrite.len() >= 1,
+        !(rewrite.len() >= 2 && rewrite[0] == '\\' && '0' <= rewrite[1] <= '9'),
+    ensures
+        filled(braced(rewrite), m) == (if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1]
+            == '\\' {
+            seq!['\\'] + filled(braced(rewrite.skip(2)), m)
+        } else if rewrite[0] == '$' {
+            seq!['$'] + filled(braced(rewrite.skip(1)), m)
+        } else {
+            seq![rewrite[0]] + filled(braced(rewrite.skip(1)), m)
+        }),
+        filled(dollars(rewrite), m) == (if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1]
+            == '\\' {
+            seq!['\\'] + filled(dollars(rewrite.skip(2)), m)
+        } else if rewrite[0] == '$' {
+            seq!['$'] + filled(dollars(rewrite.skip(1)), m)
+        } else {
+            seq![rewrite[0]] + filled(dollars(rewrite.skip(1)), m)
+        }),
+{
+    let a = braced(rewrite);
+    let b = dollars(rewrite);
+    if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] == '\\' {
+        assert(a.skip(1) =~= braced(rewrite.skip(2)));
+        assert(b.skip(1) =~= dollars(rewrite.skip(2)));
+    } else if rewrite[0] == '$' {
+        assert(a.skip(2) =~= braced(rewrite.skip(1)));
+        assert(b.skip(2) =~= dollars(rewrite.skip(1)));
+    } else {
+        assert(a.skip(1) =~= braced(rewrite.skip(1)));
+        assert(b.skip(1) =~= dollars(rewrite.skip(1)));
+    }
+}
+
+/// A group written as `${1}` is the group that `$1` is.
+proof fn lemma_braced_filled(rewrite: Text, m: means_text::Match)
+    ensures
+        filled(braced(rewrite), m) == filled(dollars(rewrite), m),
+    decreases rewrite.len(),
+{
+    if rewrite.len() == 0 {
+    } else if rewrite.len() >= 2 && rewrite[0] == '\\' && '0' <= rewrite[1] <= '9' {
+        lemma_braced_digit(rewrite, m);
+        lemma_braced_filled(rewrite.skip(2), m);
+    } else {
+        lemma_braced_plain(rewrite, m);
+        if rewrite.len() >= 2 && rewrite[0] == '\\' && rewrite[1] == '\\' {
+            lemma_braced_filled(rewrite.skip(2), m);
+        } else {
+            lemma_braced_filled(rewrite.skip(1), m);
+        }
+    }
+}
+
+/// The characters of a string, each as JSON writes it, one more.
+proof fn lemma_escaped_push(s: Text, c: char)
+    ensures
+        s.push(c).map_values(|c: char| formal::escaped(c)).flatten() =~= s.map_values(
+            |c: char| formal::escaped(c),
+        ).flatten() + formal::escaped(c),
+{
+    s.lemma_push_map_commute(|c: char| formal::escaped(c), c);
+    s.map_values(|c: char| formal::escaped(c)).lemma_flatten_push(formal::escaped(c));
+}
+
+/// What a step of a path is, as the meaning has it.
+pub(in crate::kql) open spec fn step_value(c: Constant) -> Value {
+    match c {
+        Constant::Text(s) => Value::Str(s@),
+        Constant::Int(n) => Value::Int(n as int),
+        _ => Value::Missing,
+    }
+}
+
+/// Whether each value that may come is a time or nothing.
+pub(in crate::kql) open spec fn times_only(may: Comes) -> bool {
+    forall|f: Fate<Value>| #[trigger]
+        may(f) ==> (f matches Ok(v) ==> (one(v) is Time || one(v) is Missing))
+}
+
+/// What `format_datetime` of a format that is a constant gives of times: the text
+/// the meaning's `stamp` writes, and nothing of what is no time.
+pub(in crate::kql) open spec fn formatted(t: Comes, f: Text) -> Comes {
+    bind(
+        t,
+        |v: Value|
+            match one(v) {
+                Value::Time(at) => match stamp(f, at) {
+                    Some(s) => just(Value::Str(s)),
+                    None => anything(),
+                },
+                _ => just(Value::Missing),
+            },
+    )
+}
+
+/// A call of `format_time` in `strftime`'s letters comes to what `format_datetime` of
+/// the format that those letters are says.
+proof fn lemma_format_worth(w: World, x: Term, of: Term, at: Scope, t: Comes, f: Text, f2: Text)
+    requires
+        made_call(
+            x,
+            means::Function::FormatTime { format: f2, zone: means::Choice::Set("UTC"@) },
+            seq![of],
+        ),
+        worth_any(w, of, at, t),
+        times_only(t),
+        strf(f) == Some(f2),
+    ensures
+        worth_any(w, x, at, formatted(t, f)),
+{
+    let fun = means::Function::FormatTime { format: f2, zone: means::Choice::Set("UTC"@) };
+    let parts = seq![t];
+    let more = formatted(t, f);
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, fun, false))(out) implies more(out) by {
+        let module = called(w.env, fun, false);
+        let fates = choose|fates: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates) && out == match in_order(fates) {
+                Ok(values) => module(values),
+                Err(stop) => Err(stop),
+            };
+        assert(parts[0](fates[0]));
+        lemma_single(fates);
+        assert(t(fates[0]));
+        if let Ok(v) = fates[0] {
+            let values = seq![v];
+            assert(values.map_values(|v: Value| one(v))[0] == one(v));
+            if one(v) is Missing {
+                lemma_of_nothing(w.env, fun, values, nothing_own(), 0);
+                assert(just(Value::Missing)(out));
+            } else {
+                lemma_of_values(w.env, fun, values, nothing_own());
+                reveal(function);
+                if let Value::Time(a) = one(v) {
+                    if let Some(s) = stamp(f, a) {
+                        lemma_stamped(f, f2, s, a);
+                        reveal(opentide_semantics::dated::format_time);
+                        reveal_strlit("UTC");
+                        assert(opentide_semantics::zone::ahead("UTC"@, a / second()) == 0);
+                        assert(opentide_semantics::dated::format_time(f2, "UTC"@, a) == s);
+                    }
+                }
+            }
+        }
+    }
+    let given = seq![of];
+    assert forall|i: int| 0 <= i < given.len() implies worth_any(
+        w,
+        #[trigger] given[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, fun, given, at, parts, more);
+}
+
+/// Whether a step is what stands between the brackets `from` and `to` (the `]`):
+/// a name in `'`, or digits.
+pub(in crate::kql) open spec fn is_bracketed(c: Constant, s: Text, from: int, to: int) -> bool {
+    (from + 1 < to && s[from] == '\'' && s[to - 1] == '\'' && is_name(
+        c,
+        s.subrange(from + 1, to - 1),
+    )) || (from < to && (forall|k: int| from <= k < to ==> '0' <= #[trigger] s[k] <= '9')
+        && is_number(c, digits_value(s.subrange(from, to)) as int))
+}
+
+/// Whether a step is this name.
+pub(in crate::kql) open spec fn is_name(c: Constant, t: Text) -> bool {
+    match c {
+        Constant::Text(x) => x@ == t,
+        _ => false,
+    }
+}
+
+/// Whether a step is this number, which is not below 0.
+pub(in crate::kql) open spec fn is_number(c: Constant, n: int) -> bool {
+    match c {
+        Constant::Int(k) => k >= 0 && k as int == n,
+        _ => false,
+    }
+}
+
+/// What the steps of a path are, as the meaning has them.
+pub(in crate::kql) open spec fn step_values(v: Seq<Constant>) -> Seq<Value> {
+    v.map_values(|c: Constant| step_value(c))
+}
+
+/// Where a step ends, counted from a place further on.
+proof fn lemma_next_shift(s: Text, i: nat, k: nat)
+    requires
+        i <= s.len(),
+    ensures
+        next_step(s.skip(i as int), k) + i == next_step(s, k + i),
+    decreases s.len() - i - k,
+{
+    let p = s.skip(i as int);
+    if k >= p.len() || p[k as int] == '.' || p[k as int] == '[' {
+    } else {
+        assert(p[k as int] == s[k as int + i as int]);
+        lemma_next_shift(s, i, k + 1);
+    }
+}
+
+/// A pair of characters is found where it first stands.
+proof fn lemma_find_pair(p: Text, a: char, b: char, from: nat, at: nat)
+    requires
+        from <= at,
+        at + 1 < p.len(),
+        p[at as int] == a,
+        p[at as int + 1] == b,
+        forall|k: int| from <= k < at ==> !(#[trigger] p[k] == a && p[k + 1] == b),
+    ensures
+        find(p, seq![a, b], from) == Some(at),
+    decreases at - from,
+{
+    if from == at {
+        assert(p.skip(at as int).take(2) =~= seq![a, b]);
+    } else {
+        assert(!starts(p.skip(from as int), seq![a, b])) by {
+            if starts(p.skip(from as int), seq![a, b]) {
+                let t = p.skip(from as int).take(2);
+                assert(t[0] == a && t[1] == b);
+                assert(p[from as int] == a && p[from as int + 1] == b);
+            }
+        }
+        lemma_find_pair(p, a, b, from + 1, at);
+    }
+}
+
+/// A character is found where it first stands.
+proof fn lemma_find_close(p: Text, c: char, from: nat, close: nat)
+    requires
+        from <= close < p.len(),
+        p[close as int] == c,
+        forall|k: int| from <= k < close ==> p[k] != c,
+    ensures
+        find(p, seq![c], from) == Some(close),
+{
+    crate::called::lemma_find(p, c, from);
+    let f = find(p, seq![c], from);
+    if f is Some {
+        let n = f->0;
+        if n < close {
+            assert(p[n as int] != c);
+        } else if n > close {
+            assert(p[close as int] != c);
+        }
+    } else {
+        assert(p[close as int] != c);
+    }
+}
+
+/// A name after a dot is what the meaning reads there: of a path that the
+/// meaning reads, a step and the rest.
+proof fn lemma_name_step(s: Text, i: nat, end: nat, name: Text)
+    requires
+        i + 1 < end <= s.len(),
+        s[i as int] == '.',
+        end == next_step(s, i + 1),
+        name == s.subrange(i as int + 1, end as int),
+        path_steps(s.skip(i as int)) is Some,
+    ensures
+        path_steps(s.skip(end as int)) is Some,
+        path_steps(s.skip(i as int)) == Some(
+            seq![Value::Str(name)] + path_steps(s.skip(end as int))->0,
+        ),
+{
+    let p = s.skip(i as int);
+    reveal_with_fuel(path_steps, 2);
+    assert(p[0] == '.');
+    lemma_next_shift(s, i, 1);
+    assert(next_step(p, 1) == end as int - i as int);
+    assert(p.subrange(1, end as int - i as int) =~= name);
+    assert(p.skip(end as int - i as int) =~= s.skip(end as int));
+}
+
+/// A step between brackets is what the meaning reads there: of a path that
+/// the meaning reads, a step and the rest.
+proof fn lemma_bracket_step(s: Text, i: nat, close: nat, c: Constant)
+    requires
+        i < s.len(),
+        s[i as int] == '[',
+        i + 1 <= close < s.len(),
+        s[close as int] == ']',
+        forall|k: int| i + 1 <= k < close ==> s[k] != ']',
+        is_bracketed(c, s, i as int + 1, close as int),
+        path_steps(s.skip(i as int)) is Some,
+    ensures
+        path_steps(s.skip(close as int + 1)) is Some,
+        path_steps(s.skip(i as int)) == Some(
+            seq![step_value(c)] + path_steps(s.skip(close as int + 1))->0,
+        ),
+{
+    let p = s.skip(i as int);
+    reveal_with_fuel(path_steps, 2);
+    assert(p[0] == '[');
+    let end = close as int - i as int + 1;
+    assert(p.skip(end) =~= s.skip(close as int + 1));
+    if i + 2 < close && s[i as int + 1] == '\'' && s[close as int - 1] == '\'' && is_name(
+        c,
+        s.subrange(i as int + 2, close as int - 1),
+    ) {
+        assert(p.len() > 2);
+        assert(p[1] == '\'');
+        let at = (close - 1 - i) as nat;
+        assert(p[at as int] == '\'' && p[at as int + 1] == ']');
+        assert forall|k: int| 2 <= k < at implies !(#[trigger] p[k] == '\'' && p[k + 1] == ']') by {
+            if p[k + 1] == ']' {
+                assert(s[i as int + k + 1] == ']');
+            }
+        }
+        lemma_find_pair(p, '\'', ']', 2, at);
+        assert(p.subrange(2, at as int) =~= s.subrange(i as int + 2, close as int - 1));
+    } else {
+        assert(p[1] == s[i as int + 1]);
+        assert(p[1] != '\'' && p[1] != '"');
+        let at = (close - i) as nat;
+        assert(p[at as int] == ']');
+        assert forall|k: int| 1 <= k < at implies p[k] != ']' by {
+            assert(p[k] == s[i as int + k]);
+        }
+        lemma_find_close(p, ']', 1, at);
+        let digits = p.subrange(1, at as int);
+        assert(digits =~= s.subrange(i as int + 1, close as int));
+        assert forall|k: int| 0 <= k < digits.len() implies '0' <= #[trigger] digits[k] <= '9' by {
+            assert(digits[k] == s[i as int + 1 + k]);
+        }
+    }
+}
+
 } // verus!
 
 /// The characters of a text.
@@ -1361,12 +2078,28 @@ fn characters(text: &str) -> Vec<char> {
 }
 
 /// The text of the characters from one place to another.
-// unproved(pending #5243): proved with its callers.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r@ == of@.subrange(from as int, to as int),
+)]
 fn text_between(of: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
-    while i < to && i < of.len() {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to,
+            to <= of@.len(),
+            out@ == of@.subrange(from as int, i as int),
+        decreases to - i,
+    ))]
+    while i < to {
         out.push(of[i]);
+        proof! {
+            assert(of@.subrange(from as int, i as int + 1)
+                =~= of@.subrange(from as int, i as int).push(of@[i as int]));
+        }
         i += 1;
     }
     out
@@ -1381,54 +2114,106 @@ fn is_at(of: &[char], at: usize, c: char) -> bool {
     at < of.len() && of[at] == c
 }
 
-/// What replaces a match, `\1` being a group, as a module writes it.
-// unproved(pending #5243): proved with `replace_regex`.
+/// What replaces a match, `\1` being a group, as a module writes it. It reads
+/// each group as the meaning's `$1` does, and is none for a `\` that no number
+/// or `\` follows, which the meaning lets a module decline.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> t@ == braced(of@) && forall|m: means_text::Match|
+            filled(t@, m) == filled(dollars(of@), m),
+        r is None ==> odd_rewrite(of@),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_range_contains,
+        reason = "Verus reads the comparisons, not `RangeInclusive::contains`"
+    )
+)]
 fn rewritten(of: &str) -> Option<String> {
     let chars = characters(of);
     let mut out = String::new();
     let mut i = 0;
+    proof! { assert(of@.skip(0) =~= of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == of@,
+            braced(of@) == out@ + braced(of@.skip(i as int)),
+        decreases chars@.len() - i,
+    ))]
     while i < chars.len() {
         let c = chars[i];
-        i += 1;
+        proof_decl! { let ghost before = out@; }
+        proof! { reveal_with_fuel(braced, 2); }
         if c == '$' {
-            out.push_str("$$");
+            out.push('$');
+            out.push('$');
+            proof! {
+                assert(out@ =~= before + seq!['$', '$']);
+                assert(of@.skip(i as int).skip(1) =~= of@.skip(i as int + 1));
+            }
+            i += 1;
         } else if c == '\\' {
-            if i >= chars.len() {
+            if i + 1 >= chars.len() {
+                proof! { assert(of@[i as int] == '\\' && !(i + 1 < of@.len())); }
                 return None;
             }
-            let n = chars[i];
-            i += 1;
-            if n.is_ascii_digit() {
-                out.push_str("${");
+            let n = chars[i + 1];
+            if n >= '0' && n <= '9' {
+                out.push('$');
+                out.push('{');
                 out.push(n);
                 out.push('}');
+                proof! {
+                    assert(out@ =~= before + seq!['$', '{', n, '}']);
+                    assert(of@.skip(i as int).skip(2) =~= of@.skip(i as int + 2));
+                }
+                i += 2;
             } else if n == '\\' {
                 out.push('\\');
+                proof! {
+                    assert(out@ =~= before + seq!['\\']);
+                    assert(of@.skip(i as int).skip(2) =~= of@.skip(i as int + 2));
+                }
+                i += 2;
             } else {
+                proof! { assert(of@[i as int] == '\\' && !('0' <= of@[i as int + 1] <= '9')); }
                 return None;
             }
         } else {
             out.push(c);
+            proof! {
+                assert(out@ =~= before + seq![c]);
+                assert(of@.skip(i as int).skip(1) =~= of@.skip(i as int + 1));
+            }
+            i += 1;
+        }
+    }
+    proof! {
+        assert(of@.skip(i as int) =~= Seq::<char>::empty());
+        reveal_with_fuel(braced, 1);
+        assert(out@ =~= braced(of@));
+        assert forall|m: means_text::Match| filled(out@, m) == filled(dollars(of@), m) by {
+            lemma_braced_filled(of@, m);
         }
     }
     Some(out)
 }
 
 /// How many groups of a pattern take a part of the text.
-// unproved(pending #5243): that it counts what a module's reader of RE2 counts;
-// it is proved to end and not to overflow.
-#[verus_spec]
+// unproved(library): that this scan counts the groups that RE2's parser counts is
+// RE2's own rule; `re2_groups` stands for it, and the unit test below holds it.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r as nat == re2_groups(pattern@),
+)]
 fn groups(pattern: &str) -> u64 {
     let chars = characters(pattern);
     let mut count: u64 = 0;
     let mut in_class = false;
     let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= chars@.len() + 2,
-            count <= i,
-        decreases chars@.len() + 2 - i,
-    ))]
     while i < chars.len() {
         let c = chars[i];
         i += 1;
@@ -1466,48 +2251,117 @@ fn groups(pattern: &str) -> u64 {
 }
 
 /// The steps of a plain path: `$.a[0]['b']`.
-// unproved(pending #5243): that the steps are `path_steps`' is not shown.
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> path@.len() > 0 && path@[0] == '$' && (path_steps(
+            path@.drop_first(),
+        ) is Some ==> step_values(v@) == path_steps(path@.drop_first())->0),
+)]
 fn steps(path: &str) -> Option<Vec<Constant>> {
     let chars = characters(path);
     if !is_at(&chars, 0, '$') {
         return None;
     }
-    let mut out = Vec::new();
+    let mut out: Vec<Constant> = Vec::new();
     let mut i = 1;
+    proof_decl! { let ghost whole = chars@.skip(1); }
+    proof! { assert(whole =~= path@.drop_first()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= chars@.len(),
+            whole == chars@.skip(1),
+            path_steps(whole) is Some ==> path_steps(chars@.skip(i as int)) is Some
+                && step_values(out@) + path_steps(chars@.skip(i as int))->0
+                == path_steps(whole)->0,
+        decreases chars@.len() - i,
+    ))]
     while i < chars.len() {
         if chars[i] == '.' {
             let end = name_end(&chars, i + 1);
             if end == i + 1 || !is_plain_name(&chars, i + 1, end) {
                 return None;
             }
-            out.push(Constant::Text(text_between(&chars, i + 1, end)));
+            let name = text_between(&chars, i + 1, end);
+            proof! {
+                if path_steps(whole) is Some {
+                    lemma_name_step(chars@, i as nat, end as nat, name@);
+                    assert(step_values(out@.push(Constant::Text(name))) =~= step_values(out@)
+                        + seq![Value::Str(name@)]);
+                }
+            }
+            out.push(Constant::Text(name));
             i = end;
         } else if chars[i] == '[' {
             let end = bracket_end(&chars, i + 1)?;
-            out.push(in_brackets(&chars, i + 1, end)?);
+            let step = in_brackets(&chars, i + 1, end)?;
+            proof! {
+                if path_steps(whole) is Some {
+                    lemma_bracket_step(chars@, i as nat, end as nat, step);
+                    assert(step_values(out@.push(step)) =~= step_values(out@)
+                        + seq![step_value(step)]);
+                }
+            }
+            out.push(step);
             i = end + 1;
         } else {
             return None;
+        }
+    }
+    proof! {
+        reveal_with_fuel(path_steps, 2);
+        assert(chars@.skip(i as int) =~= Seq::<char>::empty());
+        assert(path@.drop_first() =~= whole);
+        if path_steps(whole) is Some {
+            assert(step_values(out@) =~= path_steps(whole)->0);
         }
     }
     Some(out)
 }
 
 /// Where a name after a `.` ends: before the next `.` or `[`.
-// unproved(pending #5243): proved with `steps`.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        r == next_step(of@, from as nat),
+        from <= r <= of@.len(),
+)]
 fn name_end(of: &[char], from: usize) -> usize {
     let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            next_step(of@, from as nat) == next_step(of@, i as nat),
+        decreases of@.len() - i,
+    ))]
     while i < of.len() && of[i] != '.' && of[i] != '[' {
+        proof! { reveal_with_fuel(next_step, 2); }
         i += 1;
     }
     i
 }
 
 /// Whether a name has none of the characters that a path reads.
-// unproved(pending #5243): proved with `steps`.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r == forall|k: int|
+            from <= k < to ==> !(#[trigger] of@[k] == '*' || of@[k] == '?' || of@[k] == '@'
+                || of@[k] == ' '),
+)]
 fn is_plain_name(of: &[char], from: usize, to: usize) -> bool {
     let mut i = from;
-    while i < to && i < of.len() {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to,
+            to <= of@.len(),
+            forall|k: int|
+                from <= k < i ==> !(#[trigger] of@[k] == '*' || of@[k] == '?' || of@[k] == '@'
+                    || of@[k] == ' '),
+        decreases to - i,
+    ))]
+    while i < to {
         let c = of[i];
         if c == '*' || c == '?' || c == '@' || c == ' ' {
             return false;
@@ -1518,9 +2372,22 @@ fn is_plain_name(of: &[char], from: usize, to: usize) -> bool {
 }
 
 /// Where the `]` that closes a step is.
-// unproved(pending #5243): proved with `steps`.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        r matches Some(at) ==> from <= at < of@.len() && of@[at as int] == ']' && forall|k: int|
+            from <= k < at ==> of@[k] != ']',
+        r is None ==> forall|k: int| from <= k < of@.len() ==> of@[k] != ']',
+)]
 fn bracket_end(of: &[char], from: usize) -> Option<usize> {
     let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            forall|k: int| from <= k < i ==> of@[k] != ']',
+        decreases of@.len() - i,
+    ))]
     while i < of.len() {
         if of[i] == ']' {
             return Some(i);
@@ -1530,94 +2397,342 @@ fn bracket_end(of: &[char], from: usize) -> Option<usize> {
     None
 }
 
-/// The step between brackets: a name in `'`, or a number that is 0 at least.
-// unproved(pending #5243): proved with `steps`.
+/// The step between brackets: a name in `'`, or a number that is 0 at least,
+/// written with digits alone.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r matches Some(c) ==> is_bracketed(c, of@, from as int, to as int),
+)]
 fn in_brackets(of: &[char], from: usize, to: usize) -> Option<Constant> {
-    if from + 1 < to && is_at(of, from, '\'') && is_at(of, to - 1, '\'') {
+    if to - from > 1 && is_at(of, from, '\'') && is_at(of, to - 1, '\'') {
         return Some(Constant::Text(text_between(of, from + 1, to - 1)));
     }
-    let n = element_number(&text_between(of, from, to))?;
-    if n >= 0 { Some(Constant::Int(n)) } else { None }
+    let n = digits_of(of, from, to)?;
+    Some(Constant::Int(n))
 }
 
-/// The number that a text writes.
-// unproved(pending #5243): proved with `steps`.
-fn element_number(text: &str) -> Option<i64> {
-    text.parse().ok()
+/// The number that digits write, and none for what has any other character.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r matches Some(n) ==> n >= 0 && from < to && (forall|k: int|
+            from <= k < to ==> '0' <= #[trigger] of@[k] <= '9') && n as int
+            == digits_value(of@.subrange(from as int, to as int)),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::manual_range_contains,
+        reason = "Verus reads the comparisons, not `RangeInclusive::contains`"
+    )
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::cast_lossless,
+        reason = "Verus reads `as`, and the digit is below 10"
+    )
+)]
+fn digits_of(of: &[char], from: usize, to: usize) -> Option<i64> {
+    if from >= to {
+        return None;
+    }
+    let mut n: i64 = 0;
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to,
+            to <= of@.len(),
+            n >= 0,
+            forall|k: int| from <= k < i ==> '0' <= #[trigger] of@[k] <= '9',
+            n as int == digits_value(of@.subrange(from as int, i as int)),
+        decreases to - i,
+    ))]
+    while i < to {
+        let c = of[i];
+        if c < '0' || c > '9' {
+            return None;
+        }
+        let digit = (c as u32 - '0' as u32) as i64;
+        proof! {
+            let sub = of@.subrange(from as int, i as int + 1);
+            assert(sub.drop_last() =~= of@.subrange(from as int, i as int));
+            assert(sub.last() == c);
+        }
+        n = n.checked_mul(10)?.checked_add(digit)?;
+        i += 1;
+    }
+    Some(n)
 }
 
 /// A format of `format_datetime` in strftime's letters; `None` for one with a
 /// specifier those do not have.
-// unproved(pending #5243): proved with `format_datetime`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> strf(format@) == Some(t@),
+)]
 fn strftime(format: &str) -> Option<String> {
     let chars = characters(format);
     let mut out = String::new();
     let mut i = 0;
+    proof! { assert(chars@.skip(0) =~= chars@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == format@,
+            strf(chars@.skip(i as int)) is Some ==> strf(chars@) == Some(
+                out@ + strf(chars@.skip(i as int))->0,
+            ),
+        decreases chars@.len() - i,
+    ))]
     while i < chars.len() {
         let c = chars[i];
-        let mut end = i + 1;
-        while end < chars.len() && chars[end] == c {
-            end += 1;
-        }
-        if let Some(letters) = specifier(c, end - i) {
-            out.push_str(letters);
-        } else if stands_for_itself(c) {
-            out.push_str(&text_between(&chars, i, end));
+        proof_decl! { let ghost before = out@; }
+        proof! { reveal_with_fuel(strf, 2); }
+        if stands_for_itself(c) {
+            out.push(c);
+            proof! {
+                assert(out@ =~= before + seq![c]);
+                assert(chars@.skip(i as int).skip(1) =~= chars@.skip(i as int + 1));
+                if strf(chars@.skip(i as int + 1)) is Some {
+                    assert(strf(chars@.skip(i as int)) == Some(
+                        seq![c] + strf(chars@.skip(i as int + 1))->0,
+                    ));
+                    assert(out@ + strf(chars@.skip(i as int + 1))->0 =~= before + (seq![c]
+                        + strf(chars@.skip(i as int + 1))->0));
+                }
+            }
+            i += 1;
         } else {
-            return None;
+            let mut end = i + 1;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i < end <= chars@.len(),
+                    forall|k: int| i <= k < end ==> chars@[k] == c,
+                decreases chars@.len() - end,
+            ))]
+            while end < chars.len() && chars[end] == c {
+                end += 1;
+            }
+            proof! {
+                let sk = chars@.skip(i as int);
+                assert forall|k: int| 0 <= k < (end - i) implies sk[k] == c by {
+                    assert(sk[k] == chars@[i as int + k]);
+                }
+                if end < chars@.len() {
+                    assert(sk[(end - i) as int] == chars@[end as int]);
+                }
+                lemma_run_is(sk, c, (end - i) as nat);
+            }
+            let letters = specifier(c, end - i)?;
+            out.push_str(letters);
+            proof! {
+                let sk = chars@.skip(i as int);
+                assert(sk.skip((end - i) as int) =~= chars@.skip(end as int));
+                if strf(chars@.skip(end as int)) is Some {
+                    assert(strf(sk) == Some(letters@ + strf(chars@.skip(end as int))->0));
+                    assert(out@ + strf(chars@.skip(end as int))->0 =~= before + (letters@
+                        + strf(chars@.skip(end as int))->0));
+                }
+            }
+            i = end;
         }
-        i = end;
+    }
+    proof! {
+        assert(chars@.skip(i as int) =~= Seq::<char>::empty());
+        reveal_with_fuel(strf, 2);
+        assert(strf(chars@.skip(i as int)) == Some(Seq::<char>::empty()));
+        assert(out@ + Seq::<char>::empty() =~= out@);
     }
     if out.is_empty() { None } else { Some(out) }
 }
 
 /// The letters of strftime for a run of one letter.
-// unproved(pending #5243): proved with `format_datetime`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(l) ==> letters_of(letter, run as nat) == Some(l@),
+        r is None ==> letters_of(letter, run as nat) is None,
+)]
 fn specifier(letter: char, run: usize) -> Option<&'static str> {
-    Some(match (letter, run) {
-        ('y', 4) => "%Y",
-        ('y', 2) => "%y",
-        ('M', 2) => "%m",
-        ('d', 2) => "%d",
-        ('H', 2) => "%H",
-        ('h', 2) => "%I",
-        ('m', 2) => "%M",
-        ('s', 2) => "%S",
-        ('t', 2) => "%p",
-        ('f', 3) => "%3f",
-        ('f', 6) => "%6f",
-        _ => return None,
-    })
+    proof! {
+        reveal_strlit("%Y");
+        reveal_strlit("%y");
+        reveal_strlit("%m");
+        reveal_strlit("%d");
+        reveal_strlit("%H");
+        reveal_strlit("%I");
+        reveal_strlit("%M");
+        reveal_strlit("%S");
+        reveal_strlit("%p");
+        reveal_strlit("%3f");
+        reveal_strlit("%6f");
+    }
+    if letter == 'y' && run == 4 {
+        Some("%Y")
+    } else if letter == 'y' && run == 2 {
+        Some("%y")
+    } else if letter == 'M' && run == 2 {
+        Some("%m")
+    } else if letter == 'd' && run == 2 {
+        Some("%d")
+    } else if letter == 'H' && run == 2 {
+        Some("%H")
+    } else if letter == 'h' && run == 2 {
+        Some("%I")
+    } else if letter == 'm' && run == 2 {
+        Some("%M")
+    } else if letter == 's' && run == 2 {
+        Some("%S")
+    } else if letter == 't' && run == 2 {
+        Some("%p")
+    } else if letter == 'f' && run == 3 {
+        Some("%3f")
+    } else if letter == 'f' && run == 6 {
+        Some("%6f")
+    } else {
+        None
+    }
 }
 
 /// Whether a format gives a character as it is.
-// unproved(pending #5243): proved with `format_datetime`.
+#[verus_spec(r =>
+    ensures
+        r == delimiter(c),
+)]
 fn stands_for_itself(c: char) -> bool {
-    matches!(c, ' ' | '/' | '-' | ':' | ',' | '.' | '_' | '[' | ']')
+    c == ' '
+        || c == '/'
+        || c == '-'
+        || c == ':'
+        || c == ','
+        || c == '.'
+        || c == '_'
+        || c == '['
+        || c == ']'
 }
 
 /// A text as JSON writes it.
-// unproved(pending #5243): proved with `bag_key`.
+#[verus_spec(r =>
+    ensures
+        r@ == formal::quoted(of@),
+)]
 fn quoted(of: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::from("\"");
-    for c in of.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
+    let chars = characters(of);
+    let mut out = String::new();
+    out.push('"');
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= chars@.len(),
+            chars@ == of@,
+            out@ == seq!['"'] + chars@.take(i as int).map_values(|c: char| formal::escaped(c)).flatten(),
+        decreases chars@.len() - i,
+    ))]
+    while i < chars.len() {
+        let c = chars[i];
+        escape_into(&mut out, c);
+        proof! {
+            lemma_escaped_push(chars@.take(i as int), c);
+            assert(chars@.take(i as int + 1) =~= chars@.take(i as int).push(c));
         }
+        i += 1;
     }
     out.push('"');
+    proof! {
+        assert(chars@.take(i as int) =~= of@);
+        assert(out@ =~= formal::quoted(of@));
+    }
     out
+}
+
+/// A character inside a string, as JSON writes it.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + formal::escaped(c),
+)]
+fn escape_into(out: &mut String, c: char) {
+    if c == '"' {
+        out.push('\\');
+        out.push('"');
+    } else if c == '\\' {
+        out.push('\\');
+        out.push('\\');
+    } else if c == '\u{8}' {
+        out.push('\\');
+        out.push('b');
+    } else if c == '\t' {
+        out.push('\\');
+        out.push('t');
+    } else if c == '\n' {
+        out.push('\\');
+        out.push('n');
+    } else if c == '\u{c}' {
+        out.push('\\');
+        out.push('f');
+    } else if c == '\r' {
+        out.push('\\');
+        out.push('r');
+    } else if (c as u32) < 0x20 {
+        let n = c as u32;
+        out.push('\\');
+        out.push('u');
+        out.push('0');
+        out.push('0');
+        out.push(hex_digit(n / 16));
+        out.push(hex_digit(n % 16));
+    } else {
+        out.push(c);
+    }
+}
+
+/// The character that writes a number below 16.
+#[verus_spec(r =>
+    requires
+        n < 16,
+    ensures
+        r == formal::hex(n as int),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::cast_possible_truncation, reason = "`n` is below 16")
+)]
+fn hex_digit(n: u32) -> char {
+    if n < 10 {
+        (48 + n) as u8 as char
+    } else {
+        (87 + n) as u8 as char
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bag_name_is_written_as_json_writes_it() {
+        assert_eq!(
+            quoted("a\u{8}\t\n\u{c}\r\"\\\u{1}\u{1f}é"),
+            "\"a\\b\\t\\n\\f\\r\\\"\\\\\\u0001\\u001fé\""
+        );
+    }
+
+    #[test]
+    fn a_path_takes_names_and_numbers_and_nothing_else() {
+        let step = |path: &str| steps(path).map(|v| v.len());
+        assert_eq!(step("$"), Some(0));
+        assert_eq!(step("$.a[0]['b'].c"), Some(4));
+        assert_eq!(step("$.a[+5]"), None);
+        assert_eq!(step("$.a[-1]"), None);
+        assert_eq!(step("$.a[]"), None);
+        assert_eq!(step("$.a['b"), None);
+        assert_eq!(step("$..a"), None);
+        assert_eq!(step("$.a b"), None);
+        assert_eq!(step("a"), None);
+        assert_eq!(step("$.a[99999999999999999999]"), None);
+    }
 
     #[test]
     fn groups_are_counted_as_re2_counts_them() {
@@ -1638,6 +2753,31 @@ mod tests {
             Some("%Y-%m-%d %H:%M:%S.%3f")
         );
         assert_eq!(strftime("y-M-d"), None);
+    }
+
+    #[test]
+    fn a_format_writes_each_run_as_its_letters_and_a_delimiter_as_itself() {
+        assert_eq!(
+            strftime("hh:mm tt, [yy]//ffffff.fff--").as_deref(),
+            Some("%I:%M %p, [%y]//%6f.%3f--")
+        );
+        assert_eq!(strftime(""), None);
+        assert_eq!(strftime("yyy"), None);
+        assert_eq!(strftime("yyyyy"), None);
+        assert_eq!(strftime("ff"), None);
+        assert_eq!(strftime("dd%"), None);
+    }
+
+    #[test]
+    fn a_trim_takes_a_pattern_that_has_no_parenthesis_to_close() {
+        assert!(is_plain_pattern("[ \\t]+|x"));
+        assert!(is_plain_pattern("a\\"));
+        assert!(!is_plain_pattern("(a|b)"));
+        assert!(!is_plain_pattern("a)|(?:b"));
+        assert!(!is_plain_pattern("\\Qa"));
+        assert!(!is_plain_pattern("a\\E"));
+        assert_eq!(at_the_start("x"), "^(?:x)");
+        assert_eq!(at_the_end("x"), "(?:x)$");
     }
 
     #[test]
