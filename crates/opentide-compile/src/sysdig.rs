@@ -23,9 +23,10 @@ use crate::elastic::rule_techniques;
 use crate::json::{Json, Object};
 #[cfg(verus_keep_ghost)]
 use crate::request::{
-    as_set, filled_or, members_at, only, text_at, text_set, texts_at, value_of, views, whole_at,
+    added, as_set, filled_or, lemma_added_twice, members_at, only, text_at, text_set, texts_at,
+    value_of, views, whole_at,
 };
-use crate::request::{copies, put, put_members, put_text, put_texts, put_whole};
+use crate::request::{add_once, copies, put, put_members, put_text, put_texts, put_whole};
 use crate::rule::{CompileCode, CompileError, Rule};
 use crate::strategy::StatusStrategy;
 use crate::typed::set;
@@ -743,25 +744,34 @@ fn falco_rule(block: &SysdigConfig, facts: &Facts<'_>) -> FalcoRule {
     // written even when the block sets `tags` (sysdig-1.1, Tags).
     let marker = marker_tag(facts.uuid);
     let mut unique: Vec<String> = Vec::new();
-    proof! { assert(views(unique@) =~= once(but(Seq::empty(), marker@))); }
+    proof_decl! { let ghost skip = Some(marker@); }
     proof_decl! { let ghost mut done: Seq<Seq<char>> = Seq::empty(); }
+    proof! { assert(views(unique@) =~= added(Seq::empty(), done, skip)); }
     if let Some(tags) = tags {
-        proof_with! { Ghost(done) }
-        add_once(&mut unique, tags, &marker);
-        proof! { done = done + views(tags@); }
+        add_once(&mut unique, tags, Some(&marker));
+        proof! {
+            lemma_added_twice(Seq::empty(), done, views(tags@), skip);
+            done = done + views(tags@);
+        }
     }
     proof! { assert(done =~= listed(*tags)); }
-    proof_with! { Ghost(done) }
-    add_once(&mut unique, &facts.attack, &marker);
-    proof! { done = done + views(facts.attack@); }
+    add_once(&mut unique, &facts.attack, Some(&marker));
+    proof! {
+        lemma_added_twice(Seq::empty(), done, views(facts.attack@), skip);
+        done = done + views(facts.attack@);
+    }
     let maturity = vec![maturity_tag(facts.strategy).to_owned()];
     proof! { assert(views(maturity@) =~= seq![maturity_of(facts.strategy)]); }
-    proof_with! { Ghost(done) }
-    add_once(&mut unique, &maturity, &marker);
-    proof! { done = done + views(maturity@); }
-    proof_with! { Ghost(done) }
-    add_once(&mut unique, facts.tenant_tags, &marker);
-    proof! { done = done + views(facts.tenant_tags@); }
+    add_once(&mut unique, &maturity, Some(&marker));
+    proof! {
+        lemma_added_twice(Seq::empty(), done, views(maturity@), skip);
+        done = done + views(maturity@);
+    }
+    add_once(&mut unique, facts.tenant_tags, Some(&marker));
+    proof! {
+        lemma_added_twice(Seq::empty(), done, views(facts.tenant_tags@), skip);
+        done = done + views(facts.tenant_tags@);
+    }
     proof_decl! { let ghost held = unique@; }
     unique.push(marker);
     proof! { assert(views(unique@) =~= views(held).push(marker_of(facts.uuid@))); }
@@ -778,61 +788,6 @@ fn falco_rule(block: &SysdigConfig, facts: &Facts<'_>) -> FalcoRule {
         tags: unique,
         minimum_engine_version: *minimum_engine_version,
     }
-}
-
-/// Each of `tags` added to `unique`, but `marker` and any it holds already.
-#[verus_spec(
-    with Ghost(done): Ghost<Seq<Seq<char>>>
-    requires
-        views(old(unique)@) == once(but(done, marker@)),
-    ensures
-        views(final(unique)@) == once(but(done + views(tags@), marker@)),
-)]
-fn add_once(unique: &mut Vec<String>, tags: &[String], marker: &str) {
-    let mut at = 0;
-    proof! { assert(done + views(tags@).take(0) =~= done); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            at <= tags@.len(),
-            views(unique@) == once(but(done + views(tags@).take(at as int), marker@)),
-        decreases tags@.len() - at,
-    ))]
-    while at < tags.len() {
-        let tag = tags[at].as_str();
-        proof! {
-            let next = done + views(tags@).take(at + 1);
-            assert(next.drop_last() =~= done + views(tags@).take(at as int));
-            assert(next.last() == tag@);
-            lemma_once_next(next, marker@);
-        }
-        if tag != marker && !holds(unique, tag) {
-            proof_decl! { let ghost held = unique@; }
-            unique.push(tag.to_owned());
-            proof! { assert(views(unique@) =~= views(held).push(tag@)); }
-        }
-        at += 1;
-    }
-    proof! { assert(views(tags@).take(at as int) =~= views(tags@)); }
-}
-
-/// Whether `list` holds `text`.
-#[verus_spec(r => ensures r == views(list@).contains(text@))]
-fn holds(list: &[String], text: &str) -> bool {
-    let mut at = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            at <= list@.len(),
-            forall|i: int| 0 <= i < at ==> #[trigger] list@[i]@ != text@,
-        decreases list@.len() - at,
-    ))]
-    while at < list.len() {
-        if list[at].as_str() == text {
-            proof! { assert(views(list@)[at as int] == text@); }
-            return true;
-        }
-        at += 1;
-    }
-    false
 }
 
 /// The prefix of the marker tag a rule carries (`opentide_uuid:<uuid>`).
@@ -1485,55 +1440,6 @@ pub open spec fn listed(tags: Option<Vec<String>>) -> Seq<Seq<char>> {
     }
 }
 
-/// `tags` without `marker`.
-pub open spec fn but(tags: Seq<Seq<char>>, marker: Seq<char>) -> Seq<Seq<char>>
-    decreases tags.len(),
-{
-    if tags.len() == 0 {
-        Seq::empty()
-    } else if tags.last() == marker {
-        but(tags.drop_last(), marker)
-    } else {
-        but(tags.drop_last(), marker).push(tags.last())
-    }
-}
-
-/// `tags`, each once, where it first stands.
-pub open spec fn once(tags: Seq<Seq<char>>) -> Seq<Seq<char>>
-    decreases tags.len(),
-{
-    if tags.len() == 0 {
-        Seq::empty()
-    } else {
-        let before = once(tags.drop_last());
-        if before.contains(tags.last()) {
-            before
-        } else {
-            before.push(tags.last())
-        }
-    }
-}
-
-/// What one more tag does to [`once`] of [`but`].
-proof fn lemma_once_next(tags: Seq<Seq<char>>, marker: Seq<char>)
-    requires
-        tags.len() > 0,
-    ensures
-        ({
-            let before = once(but(tags.drop_last(), marker));
-            once(but(tags, marker)) == if tags.last() == marker || before.contains(tags.last()) {
-                before
-            } else {
-                before.push(tags.last())
-            }
-        }),
-{
-    if tags.last() != marker {
-        let kept = but(tags.drop_last(), marker);
-        assert(kept.push(tags.last()).drop_last() =~= kept);
-    }
-}
-
 /// The name of the rule a block tunes, or of the rule it is.
 spec fn name_of(block: SysdigConfig, facts: Facts<'_>) -> Seq<char> {
     match text_set(block.append_to_rule) {
@@ -1559,14 +1465,10 @@ spec fn output_of(block: SysdigConfig, facts: Facts<'_>) -> Seq<char> {
 /// the tenant's, each once, and the marker last.
 spec fn tags_of(block: SysdigConfig, facts: Facts<'_>) -> Seq<Seq<char>> {
     let marker = marker_of(facts.uuid@);
-    once(
-        but(
-            listed(block.tags) + views(facts.attack@) + seq![maturity_of(facts.strategy)] + views(
-                facts.tenant_tags@,
-            ),
-            marker,
-        ),
-    ).push(marker)
+    let tags = listed(block.tags) + views(facts.attack@) + seq![maturity_of(facts.strategy)] + views(
+        facts.tenant_tags@,
+    );
+    added(Seq::empty(), tags, Some(marker)).push(marker)
 }
 
 /// `rule` is the Falco rule of `block`.

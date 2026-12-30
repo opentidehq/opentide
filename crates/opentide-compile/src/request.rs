@@ -246,6 +246,105 @@ pub(crate) fn put_texts(body: &mut Object, key: &str, texts: &[String]) {
     }
 }
 
+/// Each of `tags` added to `unique`, but `skip` and any it holds already.
+#[verus_spec(
+    ensures
+        views(final(unique)@) == added(views(old(unique)@), views(tags@), skipped(skip)),
+)]
+pub(crate) fn add_once(unique: &mut Vec<String>, tags: &[String], skip: Option<&str>) {
+    let mut at = 0;
+    proof! { assert(views(tags@).take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= tags@.len(),
+            views(unique@) == added(
+                views(old(unique)@),
+                views(tags@).take(at as int),
+                skipped(skip),
+            ),
+        decreases tags@.len() - at,
+    ))]
+    while at < tags.len() {
+        let tag = tags[at].as_str();
+        proof! {
+            assert(views(tags@).take(at + 1).drop_last() =~= views(tags@).take(at as int));
+            assert(views(tags@).take(at + 1).last() == tag@);
+        }
+        let is_skipped = match skip {
+            Some(skip) => tag == skip,
+            None => false,
+        };
+        if !is_skipped && !holds(unique, tag) {
+            proof_decl! { let ghost held = unique@; }
+            unique.push(tag.to_owned());
+            proof! { assert(views(unique@) =~= views(held).push(tag@)); }
+        }
+        at += 1;
+    }
+    proof! { assert(views(tags@).take(at as int) =~= views(tags@)); }
+}
+
+/// Whether `list` holds `text`.
+#[verus_spec(r => ensures r == views(list@).contains(text@))]
+pub(crate) fn holds(list: &[String], text: &str) -> bool {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= list@.len(),
+            forall|i: int| 0 <= i < at ==> #[trigger] list@[i]@ != text@,
+        decreases list@.len() - at,
+    ))]
+    while at < list.len() {
+        if list[at].as_str() == text {
+            proof! { assert(views(list@)[at as int] == text@); }
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// What `made` makes of each of `items`, in order.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < items@.len() ==> call_requires(made, (&#[trigger] items@[i],)),
+    ensures
+        r@.len() == items@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> call_ensures(made, (&items@[i],), #[trigger] r@[i]),
+)]
+pub(crate) fn each<T, F: Fn(&T) -> Json>(items: &[T], made: F) -> Vec<Json> {
+    let mut all = Vec::new();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= items@.len(),
+            all@.len() == at,
+            forall|i: int| 0 <= i < items@.len() ==> call_requires(made, (&#[trigger] items@[i],)),
+            forall|i: int| 0 <= i < at ==> call_ensures(made, (&items@[i],), #[trigger] all@[i]),
+        decreases items@.len() - at,
+    ))]
+    while at < items.len() {
+        all.push(made(&items[at]));
+        at += 1;
+    }
+    all
+}
+
+/// The value of `key`, if `json` is an object that has it.
+#[verus_spec(r =>
+    ensures
+        r matches Some(value) ==> got_of(*json, key@) == Some(*value),
+        r is None ==> got_of(*json, key@) is None,
+)]
+pub(crate) fn got<'a>(json: &'a Json, key: &str) -> Option<&'a Json> {
+    proof! {
+        if let Json::Object(members) = json {
+            lemma_index_of(members@, key@);
+        }
+    }
+    json.get(key)
+}
+
 verus! {
 
 /// The characters of each text.
@@ -272,6 +371,109 @@ pub open spec fn texts_at(members: Seq<(String, Json)>, key: Seq<char>) -> Optio
         },
         _ => None,
     }
+}
+
+/// The text to skip.
+pub open spec fn skipped(skip: Option<&str>) -> Option<Seq<char>> {
+    match skip {
+        Some(skip) => Some(skip@),
+        None => None,
+    }
+}
+
+/// `held` and then each of `tags` in turn, unless it is `skip` or held already.
+pub open spec fn added(
+    held: Seq<Seq<char>>,
+    tags: Seq<Seq<char>>,
+    skip: Option<Seq<char>>,
+) -> Seq<Seq<char>>
+    decreases tags.len(),
+{
+    if tags.len() == 0 {
+        held
+    } else {
+        let before = added(held, tags.drop_last(), skip);
+        if Some(tags.last()) == skip || before.contains(tags.last()) {
+            before
+        } else {
+            before.push(tags.last())
+        }
+    }
+}
+
+/// Adding `first` and then `second` is adding them as one list.
+pub(crate) proof fn lemma_added_twice(
+    held: Seq<Seq<char>>,
+    first: Seq<Seq<char>>,
+    second: Seq<Seq<char>>,
+    skip: Option<Seq<char>>,
+)
+    ensures
+        added(added(held, first, skip), second, skip) == added(held, first + second, skip),
+    decreases second.len(),
+{
+    if second.len() == 0 {
+        assert(first + second =~= first);
+    } else {
+        lemma_added_twice(held, first, second.drop_last(), skip);
+        assert((first + second).drop_last() =~= first + second.drop_last());
+        assert((first + second).last() == second.last());
+    }
+}
+
+/// The value of `key`, if `json` is an object that has it.
+pub open spec fn got_of(json: Json, key: Seq<char>) -> Option<Json> {
+    match json {
+        Json::Object(members) => value_of(members@, key),
+        _ => None,
+    }
+}
+
+/// The elements of the array under `key`, if that is what `members` has there.
+pub open spec fn array_at(members: Seq<(String, Json)>, key: Seq<char>) -> Option<Seq<Json>> {
+    match value_of(members, key) {
+        Some(Json::Array(items)) => Some(items@),
+        _ => None,
+    }
+}
+
+/// `text` is under `key`; with no text, the key is absent.
+pub open spec fn text_or_absent(
+    members: Seq<(String, Json)>,
+    key: Seq<char>,
+    text: Option<Seq<char>>,
+) -> bool {
+    match text {
+        Some(text) => text_at(members, key) == Some(text),
+        None => value_of(members, key) is None,
+    }
+}
+
+/// The texts are under `key`, as an array; with none, the key is absent.
+pub open spec fn texts_or_absent(
+    members: Seq<(String, Json)>,
+    key: Seq<char>,
+    texts: Option<Seq<Seq<char>>>,
+) -> bool {
+    match texts {
+        Some(texts) => texts_at(members, key) == Some(texts),
+        None => value_of(members, key) is None,
+    }
+}
+
+/// Every key outside `keys` has the value it had, or is still absent.
+pub open spec fn same_outside(
+    before: Seq<(String, Json)>,
+    after: Seq<(String, Json)>,
+    keys: Set<Seq<char>>,
+) -> bool {
+    forall|other: Seq<char>|
+        !keys.contains(other) ==> #[trigger] value_of(after, other) == value_of(before, other)
+}
+
+/// None of `keys` is in `members`.
+pub open spec fn none_of(members: Seq<(String, Json)>, keys: Set<Seq<char>>) -> bool {
+    forall|key: Seq<char>| keys.contains(key) ==> #[trigger] value_of(members, key) is None
 }
 
 } // verus!
