@@ -3,6 +3,8 @@
 //! Verus: pending #5246
 
 #[cfg(verus_keep_ghost)]
+use super::expr::gives_truth;
+#[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, written_as};
 use std::slice;
 use vstd::prelude::*;
@@ -57,6 +59,18 @@ impl Compare {
 
 impl Lowering<'_, '_> {
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            covered(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -68,6 +82,18 @@ impl Lowering<'_, '_> {
     }
 
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            super::funcs::covered_truth(*expr, depth as nat) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+    )]
     pub(super) fn call_truth(&mut self, expr: &Part, of: &Call, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -175,3 +201,12 @@ pub(super) fn one_of_reference(path: &fields::Path) -> String {
     }
     r
 }
+
+verus! {
+
+/// Whether [`Lowering::comparison`] is proved of a part. It is not yet: no part is covered.
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    false
+}
+
+} // verus!

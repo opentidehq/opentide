@@ -1595,6 +1595,7 @@ proof fn lemma_bag_has_no_element(q: Asked, e: Expr, c: Constant, bag: Value)
 proof fn lemma_chain(q: Asked, e: Expr, x: Expr, sign: Sign, y: Expr)
     requires
         chains(e, x, sign, y),
+        !super::adds_whole(e),
     ensures
         value(q, e) == super::values::sum(
             q,
@@ -1614,6 +1615,80 @@ proof fn lemma_chain(q: Asked, e: Expr, x: Expr, sign: Sign, y: Expr)
         assert(chain(q, e, 0) == value(q, *first));
         assert(chain_type(q, e, 0) == type_of(q, *first));
         assert(type_of(q, e) == chain_type(q, e, 1));
+    }
+}
+
+/// Whether a value has no room problem in a sum of two: no whole number, or
+/// one far from 64 bits.
+spec fn small(v: Value) -> bool {
+    v is Int ==> -0x4000_0000_0000_0000 < v->Int_0 < 0x4000_0000_0000_0000
+}
+
+/// `x + y`: the sum, or what [`long_sum`](super::long_sum) allows.
+proof fn lemma_sum_of_two(q: Asked, e: Expr, x: Expr, y: Expr)
+    requires
+        chains(e, x, Sign::Plus, y),
+    ensures
+        value(q, e) == super::values::either(
+            super::values::sum(
+                q,
+                Sign::Plus,
+                value(q, x),
+                type_of(q, x),
+                value(q, y),
+                type_of(q, y),
+                constant(q, y),
+            ),
+            super::long_sum(q, e),
+        ),
+        type_of(q, e) == super::result_type(Sign::Plus, type_of(q, x), type_of(q, y)),
+{
+    assert(!super::is_test(e));
+    assert(value(q, e) == plain(q, e));
+    if let Says::Chain(first, rest) = e.says {
+        assert(super::adds_whole(e));
+        assert(plain(q, e) == super::values::either(chain(q, e, 1), super::long_sum(q, e)));
+        assert(chain(q, e, 0) == value(q, *first));
+        assert(chain_type(q, e, 0) == type_of(q, *first));
+        assert(type_of(q, e) == chain_type(q, e, 1));
+    }
+}
+
+/// Of two values that are no whole numbers, or far from 64 bits, no run of
+/// terms leaves 64 bits: the sum has no other outcome.
+proof fn lemma_no_long_sum(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, b: Value, f: Fate<Value>)
+    requires
+        chains(e, x, Sign::Plus, y),
+        value(q, x) == just(a),
+        value(q, y) == just(b),
+        small(a),
+        small(b),
+    ensures
+        !super::long_sum(q, e)(f),
+{
+    reveal_with_fuel(super::run_sum, 3);
+    if super::long_sum(q, e)(f) {
+        let vs = choose|vs: Seq<int>| #[trigger]
+            super::overflows(q, e, vs) && (f == Ok::<Value, Stop>(Value::Missing) || f == Ok::<
+                Value,
+                Stop,
+            >(
+                Value::Int(
+                    super::wrapped_long(super::run_sum(super::signed(e, vs), 0, vs.len() as int)),
+                ),
+            ));
+        if let Says::Chain(first, rest) = e.says {
+            assert(value(q, *first)(Ok(Value::Int(vs[0]))));
+            assert(a == Value::Int(vs[0]));
+            assert(value(q, rest@[0].1)(Ok(Value::Int(vs[1]))));
+            assert(b == Value::Int(vs[1]));
+            let terms = super::signed(e, vs);
+            assert(terms =~= seq![vs[0], vs[1]]);
+            let (i, j) = choose|i: int, j: int|
+                0 <= i < j <= vs.len() && #[trigger] super::past_64_bits(
+                    super::run_sum(super::signed(e, vs), i, j),
+                );
+        }
     }
 }
 
@@ -1640,13 +1715,17 @@ proof fn lemma_adds(
         (ta == Type::Long && tb == Type::Long) || (ta == Type::Span && tb == Type::Span) || (ta
             == Type::Time && tb == Type::Span),
         by_row(q, "arithmetic"@, "add"@, seq![just(a), just(b)]) == just(v),
+        small(a),
+        small(b),
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
         type_of(q, e) == ta,
 {
-    lemma_chain(q, e, x, Sign::Plus, y);
-    assert(value(q, e) == just(v));
+    lemma_sum_of_two(q, e, x, y);
+    assert forall|f: Fate<Value>| !#[trigger] super::long_sum(q, e)(f) by {
+        lemma_no_long_sum(q, e, x, y, a, b, f);
+    }
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
 
@@ -1669,12 +1748,16 @@ proof fn lemma_loose_side_is_converted(
         type_of(q, y) == Type::Long,
         by_row(q, "conversion"@, "dynamic::long"@, seq![just(held)]) == just(n),
         by_row(q, "arithmetic"@, "add"@, seq![just(n), just(Value::Int(1))]) == just(v),
+        small(held),
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
         type_of(q, e) == Type::Long,
 {
-    lemma_chain(q, e, x, Sign::Plus, y);
+    lemma_sum_of_two(q, e, x, y);
+    assert forall|f: Fate<Value>| !#[trigger] super::long_sum(q, e)(f) by {
+        lemma_no_long_sum(q, e, x, y, held, Value::Int(1), f);
+    }
     reveal_strlit("dynamic");
     reveal_strlit("long");
     reveal_strlit("::");
@@ -1682,7 +1765,6 @@ proof fn lemma_loose_side_is_converted(
     assert(super::values::type_name(Type::Dyn) + "::"@ + super::values::type_name(Type::Long)
         =~= "dynamic::long"@);
     assert(super::values::converted(q, just(held), Type::Dyn, Type::Long) == just(n));
-    assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
 
@@ -1720,6 +1802,7 @@ proof fn lemma_divides(
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
         type_of(q, e) == ta,
 {
+    assert(!super::adds_whole(e));
     lemma_chain(q, e, x, Sign::Over, y);
     lemma_literal(q, y, c, Type::Long, Value::Int(2));
     assert(value(q, e) == just(v));
@@ -1735,6 +1818,86 @@ spec fn args_of(e: Expr) -> Seq<Argument> {
     }
 }
 
+/// The functions these lemmas call are no aggregate and read no other row.
+proof fn lemma_not_special(name: Text)
+    requires
+        name == "tostring"@ || name == "tolong"@ || name == "isnull"@ || name == "isnotnull"@
+            || name == "isempty"@ || name == "iff"@ || name == "coalesce"@,
+    ensures
+        !super::calls::is_window(name),
+        !super::tables::grouped::is_aggregate(name),
+{
+    reveal(super::tables::grouped::is_aggregate);
+    reveal_strlit("any");
+    reveal_strlit("anyif");
+    reveal_strlit("arg_max");
+    reveal_strlit("arg_min");
+    reveal_strlit("argmax");
+    reveal_strlit("argmin");
+    reveal_strlit("avg");
+    reveal_strlit("avgif");
+    reveal_strlit("binary_all_and");
+    reveal_strlit("binary_all_or");
+    reveal_strlit("binary_all_xor");
+    reveal_strlit("buildschema");
+    reveal_strlit("coalesce");
+    reveal_strlit("count");
+    reveal_strlit("count_distinct");
+    reveal_strlit("count_distinctif");
+    reveal_strlit("countif");
+    reveal_strlit("covariance");
+    reveal_strlit("covarianceif");
+    reveal_strlit("covariancep");
+    reveal_strlit("covariancepif");
+    reveal_strlit("dcount");
+    reveal_strlit("dcountif");
+    reveal_strlit("hll");
+    reveal_strlit("hll_if");
+    reveal_strlit("hll_merge");
+    reveal_strlit("iff");
+    reveal_strlit("isempty");
+    reveal_strlit("isnotnull");
+    reveal_strlit("isnull");
+    reveal_strlit("make_bag");
+    reveal_strlit("make_bag_if");
+    reveal_strlit("make_list");
+    reveal_strlit("make_list_if");
+    reveal_strlit("make_list_with_nulls");
+    reveal_strlit("make_set");
+    reveal_strlit("make_set_if");
+    reveal_strlit("makelist");
+    reveal_strlit("makeset");
+    reveal_strlit("max");
+    reveal_strlit("maxif");
+    reveal_strlit("min");
+    reveal_strlit("minif");
+    reveal_strlit("next");
+    reveal_strlit("percentile");
+    reveal_strlit("percentiles");
+    reveal_strlit("percentiles_array");
+    reveal_strlit("percentilesw");
+    reveal_strlit("percentilesw_array");
+    reveal_strlit("percentilew");
+    reveal_strlit("prev");
+    reveal_strlit("row_cumsum");
+    reveal_strlit("row_number");
+    reveal_strlit("stdev");
+    reveal_strlit("stdevif");
+    reveal_strlit("stdevp");
+    reveal_strlit("sum");
+    reveal_strlit("sumif");
+    reveal_strlit("take_any");
+    reveal_strlit("take_anyif");
+    reveal_strlit("tdigest");
+    reveal_strlit("tdigest_merge");
+    reveal_strlit("tolong");
+    reveal_strlit("tostring");
+    reveal_strlit("variance");
+    reveal_strlit("varianceif");
+    reveal_strlit("variancep");
+    reveal_strlit("variancepif");
+}
+
 /// A call of a function of KQL is that function of what its arguments come to.
 #[verifier::spinoff_prover]
 proof fn lemma_builtin(
@@ -1748,6 +1911,8 @@ proof fn lemma_builtin(
     requires
         calls_of(e, name, of),
         !super::calls::is_parse_json(name),
+        !super::calls::is_window(name),
+        !super::tables::grouped::is_aggregate(name),
         name != "tostring"@ || of.len() != 1 || !(of[0].says is Call),
         values.len() == of.len(),
         types.len() == of.len(),
@@ -2024,6 +2189,7 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
         "tostring"@
     };
     let ty = type_of(q, of);
+    lemma_not_special(name);
     lemma_builtin(q, e, name, seq![of], seq![just(held)], seq![ty]);
     lemma_to_built(q, name, just(held), ty, super::written_here(q, of), typed_by(args_of(e)));
     assert(Seq::new(1, |i: int| constant(q, seq![of][i])) =~= seq![None::<Value>]);
@@ -2058,6 +2224,7 @@ proof fn lemma_isnull_by_type(q: Asked, e: Expr, of: Expr, held: Value, ty: Type
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
 {
     lemma_names();
+    lemma_not_special("isnull"@);
     lemma_builtin(q, e, "isnull"@, seq![of], seq![just(held)], seq![ty]);
     assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
@@ -2075,6 +2242,7 @@ proof fn lemma_isnotnull_denies(q: Asked, e: Expr, of: Expr, held: Value, null: 
         !value(q, e)(Ok(Value::Bool(null))),
 {
     lemma_names();
+    lemma_not_special("isnotnull"@);
     lemma_builtin(q, e, "isnotnull"@, seq![of], seq![just(held)], seq![Type::Time]);
     lemma_mapped(Value::Bool(null), |v: Value| super::calls::denied(v));
     assert(value(q, e) == just(Value::Bool(!null)));
@@ -2093,6 +2261,7 @@ proof fn lemma_isempty_of_dynamic(q: Asked, e: Expr, of: Expr, held: Value, v: V
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
 {
     lemma_names();
+    lemma_not_special("isempty"@);
     lemma_builtin(q, e, "isempty"@, seq![of], seq![just(held)], seq![Type::Dyn]);
     assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
@@ -2147,9 +2316,13 @@ proof fn lemma_iff(
         held != Value::Bool(true) ==> value(q, e)(Ok(b)) && !value(q, e)(Ok(a)),
 {
     hide(builtin);
+    hide(value);
+    hide(test);
+    hide(type_of);
     lemma_names();
     let values = seq![just(held), just(a), just(b)];
     let types = seq![Type::Bool, ty, ty];
+    lemma_not_special("iff"@);
     lemma_builtin(q, e, "iff"@, seq![c, x, y], values, types);
     lemma_iff_built(
         q,
@@ -2338,6 +2511,7 @@ proof fn lemma_coalesce_of_longs(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, 
     assert(of[0] == x && of[1] == y);
     assert forall|i: int| 0 <= i < of.len() implies #[trigger] value(q, of[i]) == values[i] by {}
     assert forall|i: int| 0 <= i < of.len() implies #[trigger] type_of(q, of[i]) == types[i] by {}
+    lemma_not_special("coalesce"@);
     lemma_builtin(q, e, "coalesce"@, of, values, types);
     lemma_coalesce_builtin(
         q,
