@@ -704,6 +704,12 @@ pub(super) fn range(from: i64, to: i64, step: i64) -> Option<Term> {
     }
     let mut points = Vec::new();
     let mut n = from;
+    proof! {
+        assert(points@.len() * step == 0) by (nonlinear_arith)
+            requires
+                points@.len() == 0,
+        ;
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 < step,
