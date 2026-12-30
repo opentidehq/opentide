@@ -40,8 +40,6 @@ use super::super::{Columns, Flow, Lowerer};
 use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::chain::staged;
-#[cfg(verus_keep_ghost)]
-use super::drops::lemma_columns_of_list;
 use super::written::{given, items_in, text_written};
 
 verus! {
@@ -80,8 +78,7 @@ pub(in crate::cql) fn all_free(cols: &Columns, names: &[String]) -> bool {
     ))]
     while next < names.len() {
         let name = &names[next];
-        proof! { lemma_columns_of_list(*cols, name@); }
-        if name.is_empty() || cols.lists.contains(name) || cols.within(name) {
+        if name.is_empty() || cols.within(name) {
             return false;
         }
         next += 1;

@@ -33,24 +33,27 @@ use crate::told::{lemma_constant_worth, lemma_get_named, lemma_plain_gives, wort
 use crate::words::{Fraction, Kind};
 
 #[cfg(verus_keep_ghost)]
-use super::columns::{lemma_columns_apart, lemma_lists, lemma_own_columns, lemma_reads};
-#[cfg(verus_keep_ghost)]
-use super::lemma_columns_of;
+use super::columns::{
+    lemma_columns_apart, lemma_list_columns, lemma_lists, lemma_own_columns, lemma_reads,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    Asked, Layout, column_of, field, index_of, is_number, item, last_open, millis, read,
+    Asked, Layout, column_of, field, index_of, is_number, item, last_open, list_column, millis,
+    read,
 };
-use super::names::{before_open, index_of as element_index};
+use super::names::{before_open, index_of as element_index, listed};
 #[cfg(verus_keep_ghost)]
 use super::seen::{flat, lemma_element, lemma_seen};
 use super::{Columns, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::{lemma_columns_of, lemma_list_columns_of, lemma_no_field_of_a_list};
 
 verus! {
 
 /// Whether a name is that of a list or of one of its elements.
 pub closed spec fn of_a_list(cols: Layout, name: Text) -> bool {
     let at = last_open(name);
-    (0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
+    (0 <= at && name.last() == ']' && cols.lists.contains(list_column(name.take(at))))
         || cols.lists.contains(column_of(name))
 }
 
@@ -132,19 +135,19 @@ proof fn lemma_list_item(q: Asked, name: Text, base: Text, n: int)
         last_open(name) >= 0,
         name.last() == ']',
         base == name.take(last_open(name)),
-        q.cols.lists.contains(column_of(base)),
+        q.cols.lists.contains(list_column(base)),
         index_of(name) == Some(n as nat),
         0 <= n,
     ensures
-        field(q, name) == get(read(q, column_of(base)), Value::Int(n)),
-        read(q, column_of(base)) is Missing ==> field(q, name) is Missing,
+        field(q, name) == get(read(q, list_column(base)), Value::Int(n)),
+        read(q, list_column(base)) is Missing ==> field(q, name) is Missing,
 {
-    lemma_columns_apart(base, base);
+    lemma_list_columns(base, base);
     lemma_own_columns();
     lemma_lists(q, base);
-    lemma_reads(q, column_of(base));
-    let held = column(Value::Map(q.row), column_of(base));
-    assert(flat(value_at(q.row, column_of(base))));
+    lemma_reads(q, list_column(base));
+    let held = column(Value::Map(q.row), list_column(base));
+    assert(flat(value_at(q.row, list_column(base))));
     lemma_get_of_one(held, n);
 }
 
@@ -216,7 +219,6 @@ impl Lowerer<'_> {
             lemma_names_of_the_event();
             lemma_columns_of(cols.made.of(), name@);
             lemma_columns_of(cols.numbers.of(), name@);
-            lemma_columns_of(cols.lists.of(), name@);
         }
         if let Some(element) = cols.element(name) {
             let r = plain_term(&self.s, Term::element(element), at);
@@ -274,18 +276,14 @@ impl Lowerer<'_> {
     fn of_list(&self, name: &str, cols: &Columns, at: ByteSpan) -> Option<Term> {
         proof! {
             lemma_names_of_the_event();
-            lemma_columns_of(cols.lists.of(), name@);
+            lemma_no_field_of_a_list(*cols, name@);
         }
         // An array's name is what stands before the last `[`: it may have one in it.
         if let Some(base) = before_open(name) {
-            proof! { lemma_columns_of(cols.lists.of(), base@); }
+            proof! { lemma_list_columns_of(cols.lists.of(), base@); }
             if cols.lists.contains(&base) {
                 return Some(self.element_of(name, &base, cols, at));
             }
-        }
-        if cols.lists.contains(name) {
-            // The vendor has no field of the name, only its elements.
-            return Some(self.no_value(name, cols, at));
         }
         None
     }
@@ -429,7 +427,7 @@ impl Lowerer<'_> {
             last_open(name@) >= 0,
             name@.len() > 0 && name@.last() == ']',
             base@ == name@.take(last_open(name@)),
-            cols.layout().lists.contains(column_of(base@)),
+            cols.layout().lists.contains(list_column(base@)),
             !cols.layout().elements.contains_key(name@),
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r, s, field(q, name@)),
@@ -438,7 +436,7 @@ impl Lowerer<'_> {
         let Some(index) = element_index(name) else {
             return self.no_value(name, cols, at);
         };
-        let stored = stored(base);
+        let stored = listed(base);
         let list = self.column_of_row(&stored, at);
         let number = self.number_value(index, at);
         let made = get_of(list, number);
@@ -450,9 +448,9 @@ impl Lowerer<'_> {
                 implies worth(w, r, s, field(q, name@)) by {
                 lemma_seen(self.place(*cols), q, w, s);
                 lemma_list_item(q, name@, base@, n);
-                assert(worth(w, list, s, read(q, column_of(base@))));
+                assert(worth(w, list, s, read(q, list_column(base@))));
                 assert(worth(w, number, s, Value::Int(n)));
-                lemma_get_worth(w, called, seq![list, number], s, read(q, column_of(base@)), n, field(q, name@));
+                lemma_get_worth(w, called, seq![list, number], s, read(q, list_column(base@)), n, field(q, name@));
             }
         }
         r
