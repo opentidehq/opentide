@@ -685,10 +685,13 @@ proof fn lemma_plain_lone(q: Asked, x: Expr, v: Expr)
 }
 
 /// What an `IN` of one value or of several says, where `meaning` does not read
-/// it as a comparison of a casing with a text: the values of its parts say.
+/// it as a comparison of a casing with a text: the values of its parts say. One
+/// text of a casing said twice is open under a `NOT` (`lone_in`), and the lowering
+/// asks the engine of it there (`Lower::part`).
 #[verifier::spinoff_prover]
 proof fn lemma_in_long(q: Asked, of: Expr)
     requires
+        !meaning::lone_in(of),
         of.says matches Says::In(_, _, values) && values@.len() != 1,
     ensures
         meaning::holds(q, of) == in_truth(q, of),
@@ -916,6 +919,7 @@ proof fn lemma_holds_in(q: Asked, of: Expr)
     requires
         agrees_among(q, of),
         of.says is In,
+        !meaning::lone_in(of),
         !in_handled(of, Stands { choosing: false, several: false, under_not: false }),
     ensures
         meaning::holds(q, of) == in_truth(q, of),
@@ -940,6 +944,7 @@ proof fn lemma_said_in(q: Asked, of: Expr, whole: Stands)
     requires
         agrees_among(q, of),
         of.says is In,
+        !meaning::lone_in(of),
         among_stands(of, whole),
         !in_handled(of, whole),
     ensures
@@ -1305,6 +1310,11 @@ pub(super) proof fn lemma_truth_listed_plain(
         assert(stays_truth(w, rq, at, equal_truth(q, l, vals, v, vs)));
         assert(equal_truth(q, l, vals, v, vs) == in_plain(q, x, values));
         assert(in_truth(q, expr) == meaning::negate_if(negated, in_plain(q, x, values)));
+        assert(!meaning::lone_in(expr)) by {
+            // A casing is a call, and a call waits.
+            reveal_with_fuel(everywhere, 2);
+            assert(!(x.says is Call));
+        }
         lemma_said_in(q, expr, whole);
     }
 }
