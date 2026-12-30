@@ -6,7 +6,12 @@
 //!
 //! Verus: pending #5242
 
+mod among;
+#[cfg(verus_keep_ghost)]
+mod among_proof;
 mod arithmetic;
+#[cfg(verus_keep_ghost)]
+mod array_proof;
 mod call;
 #[cfg(verus_keep_ghost)]
 mod case_proof;
@@ -28,6 +33,8 @@ mod expr;
 mod expr_proof;
 #[cfg(verus_keep_ghost)]
 mod fits;
+#[cfg(verus_keep_ghost)]
+mod like_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;
@@ -41,6 +48,8 @@ mod once;
 mod once_proof;
 mod outline;
 mod same;
+#[cfg(verus_keep_ghost)]
+mod stages;
 mod stats;
 mod texts;
 #[cfg(verus_keep_ghost)]

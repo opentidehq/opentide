@@ -17,6 +17,7 @@ schemas and definitions are given to it, never fetched.
 | `form` | a builder for every node, term, test and aggregate; a constructor asks for each key the specification requires |
 | `made` | ghost only: what the JSON that `form` writes is read as, in the words a language's proof uses |
 | `told` | ghost only: what a predicate tells of a row, the lemmas a language's proof is made of |
+| `told::algebra` | ghost only: the bridge from `opentide_semantics::algebra` to `tells`, `comes_to`, `gives` and `kept`: predicates that give the same tell the same, one part through `all_of`/`any_of`/`in_order`, the rows kept (none, equal tests, either order, some, a row more, the two halves of a `case`), and a `Choose` of n cases |
 | `told::exact` | ghost only: which outcomes a predicate may have, for a bare `not` and for a box that can stop its row |
 | `told::many` | ghost only: what is one of several nobody chooses between, every match in a text, and a box that reads the whole event |
 | `told::outcomes` | ghost only: the values a term may have, where a box or the vendor leaves more than one open |

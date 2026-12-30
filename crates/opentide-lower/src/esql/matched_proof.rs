@@ -460,14 +460,17 @@ pub(super) open spec fn only_numbers(raw: Value) -> bool {
 /// Every value of a column is an address or null.
 pub(super) open spec fn only_ips(raw: Value) -> bool {
     forall|i: int|
-        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Ip || listed(raw)[i] is Missing
+        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Ip || listed(
+            raw,
+        )[i] is Missing
 }
 
 /// Every value of a column is a time or null.
 pub(super) open spec fn only_times(raw: Value) -> bool {
     forall|i: int|
-        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Time
-            || listed(raw)[i] is Missing
+        0 <= i < listed(raw).len() ==> (#[trigger] listed(raw)[i]) is Time || listed(
+            raw,
+        )[i] is Missing
 }
 
 /// No value of a column is an address.
@@ -1163,7 +1166,6 @@ proof fn lemma_worth_at(
 {
 }
 
-
 // Columns of numbers, addresses and times ------------------------------------------
 /// A match of a number beside a column of numbers.
 proof fn lemma_found_number(q: Asked, raw: Value, t: Ty, id: Text, s: Text, n: Value, phrase: bool)
@@ -1244,8 +1246,10 @@ proof fn lemma_found_cidr(q: Asked, raw: Value, id: Text, s: Text, phrase: bool)
     let met = one_meets(q.env, q.own, means::Op::Cidr, Case::Exact, one(raw), seq![a]);
     if found {
         let i = choose|i: int|
-            0 <= i < items.len() && !((#[trigger] items[i]) is Missing)
-                && in_network(items[i], a) is True;
+            0 <= i < items.len() && !((#[trigger] items[i]) is Missing) && in_network(
+                items[i],
+                a,
+            ) is True;
         assert(compare(
             q.env,
             q.own,
@@ -1271,6 +1275,26 @@ proof fn lemma_found_cidr(q: Asked, raw: Value, id: Text, s: Text, phrase: bool)
     }
 }
 
+/// An address is in the network that the text of an address names exactly when it
+/// is that address.
+#[verifier::spinoff_prover]
+proof fn lemma_address_item(q: Asked, item: Value, s: Text, n: Value)
+    requires
+        item is Ip,
+        meaning::addressed(s) == Some(n),
+        n is Ip,
+    ensures
+        (in_network(item, Value::Str(s)) is True) == (compare(
+            q.env,
+            q.own,
+            plain(means::Op::Eq, Case::Exact),
+            item,
+            n,
+        ) is True),
+{
+    reveal_with_fuel(opentide_semantics::value::two_to, 1);
+}
+
 /// A match of the text of an address beside a column of addresses.
 proof fn lemma_found_address(q: Asked, raw: Value, id: Text, s: Text, n: Value, phrase: bool)
     requires
@@ -1288,17 +1312,21 @@ proof fn lemma_found_address(q: Asked, raw: Value, id: Text, s: Text, n: Value, 
             seq![n],
         ),
 {
+    hide(compare);
+    hide(in_network);
     lemma_listed_one(raw);
     let items = listed(raw);
     let a = Value::Str(s);
     let found = meaning::found(q, raw, Ty::Ip, id, a, phrase);
     let met = one_meets(q.env, q.own, means::Op::Eq, Case::Exact, one(raw), seq![n]);
-    reveal_with_fuel(opentide_semantics::value::two_to, 1);
     if found {
         let i = choose|i: int|
-            0 <= i < items.len() && !((#[trigger] items[i]) is Missing)
-                && in_network(items[i], a) is True;
+            0 <= i < items.len() && !((#[trigger] items[i]) is Missing) && in_network(
+                items[i],
+                a,
+            ) is True;
         assert(items[i] is Ip);
+        lemma_address_item(q, items[i], s, n);
         assert(compare(
             q.env,
             q.own,
@@ -1318,8 +1346,10 @@ proof fn lemma_found_address(q: Asked, raw: Value, id: Text, s: Text, n: Value, 
                 seq![n][j],
             ) is True;
         assert(j == 0);
-        assert(!(items[i] is Missing));
-        assert(items[i] is Ip);
+        assert(items[i] is Ip) by {
+            reveal(compare);
+        }
+        lemma_address_item(q, items[i], s, n);
         assert(in_network(items[i], a) is True);
         assert(found);
     }

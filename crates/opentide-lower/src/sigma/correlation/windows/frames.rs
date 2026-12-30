@@ -2661,6 +2661,7 @@ proof fn lemma_marked_times(
 }
 
 /// The map over them gives the times of the first and the last event.
+#[verifier::spinoff_prover]
 pub proof fn lemma_marked_rows(
     e: Env,
     rules: Rules,

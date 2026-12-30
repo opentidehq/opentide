@@ -385,18 +385,33 @@ pub(super) proof fn lemma_union_value(a: Value, b: Value)
     lemma_absent(b);
     lemma_present(a);
     lemma_present(b);
+    // What `meaning` unites is what the module does, a value that is not there
+    // given no value.
+    let kept = meaning::values_there(a) + meaning::values_there(b);
     if there(a) && there(b) {
         assert(all == joined);
-        assert(listed(a).len() > 0);
-        assert(all.len() > 0);
     } else if !there(a) && !there(b) {
         assert(all =~= Seq::empty());
+        assert(kept =~= Seq::<Value>::empty());
     } else if there(a) {
         assert(all =~= listed(a));
-        assert(listed(a).len() > 0);
+        assert(kept =~= listed(a));
     } else {
         assert(all =~= listed(b));
-        assert(listed(b).len() > 0);
+        assert(kept =~= listed(b));
+    }
+    assert(all =~= kept);
+    let d = different(kept);
+    if there(a) || there(b) {
+        // The one that is there leaves a value at least, and not one only.
+        assert(kept.len() > 0);
+        lemma_different_len(kept);
+        assert(d.len() != 1);
+        assert(meaning::held(Value::List(d)) == Value::List(d)) by {
+            assert(opentide_semantics::value::one(Value::List(d)) == Value::List(d));
+        }
+    } else {
+        assert(d.len() == 0);
     }
 }
 
@@ -561,6 +576,8 @@ proof fn lemma_mv_union_at(
     ensures
         stays_worth(w, r.term, at, meaning::value(q, e)),
 {
+    hide(agrees_union);
+    hide(meaning::union_of);
     hide(agrees_slice);
     hide(agrees_sort);
     hide(agrees_furthest);
@@ -1929,6 +1946,7 @@ proof fn lemma_some_unknown(types: Seq<Ty>, i: int) -> (k: int)
 
 /// [`lemma_extreme`] where the call is asked.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_extreme_at(
     l: Lower<'_>,
     name: Text,
