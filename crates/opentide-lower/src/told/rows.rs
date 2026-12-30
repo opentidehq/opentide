@@ -125,6 +125,64 @@ pub proof fn lemma_filter_within(
     lemma_filter_on(w, p, at, holds, |row: Record| true);
 }
 
+/// "The rows whose predicate is true", where the predicate is told of the rows that the input
+/// gives, and of no other: those are all that it is read of.
+pub proof fn lemma_filter_rows(w: World, p: means::Plan, at: Scope, holds: spec_fn(Record) -> bool)
+    requires
+        p matches means::Plan::Filter { input, condition } && (table(
+            w,
+            *input,
+            at.part(0),
+        ) matches Ok(rows) ==> forall|k: int|
+            0 <= k < rows.len() ==> #[trigger] tells(
+                w,
+                condition,
+                at.part(9).on(k as nat, rows[k].row),
+                holds(rows[k].row),
+            )),
+    ensures
+        p matches means::Plan::Filter { input, .. } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(kept(rows, holds)),
+        },
+{
+    filter_is(w, p, at);
+    if let means::Plan::Filter { input, condition } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let (all, says) = (all_rows(rows), saying(w, condition));
+            let f = |k: int|
+                match says(at.part(9).on(all[k] as nat, rows[all[k]].row)) {
+                    Ok(Truth::True) => Ok(seq![all[k]]),
+                    Ok(_) => Ok(Seq::empty()),
+                    Err(stop) => Err(stop),
+                };
+            assert forall|k: int| 0 <= k < rows.len() implies #[trigger] f(k) == Ok::<
+                Seq<int>,
+                Stop,
+            >(
+                if holds(rows[k].row) {
+                    seq![k]
+                } else {
+                    Seq::empty()
+                },
+            ) by {
+                let here = at.part(9).on(k as nat, rows[k].row);
+                assert(tells(w, condition, here, holds(here.row)));
+                reveal(tells);
+                assert(alike(here, here));
+            }
+            lemma_kept(rows, holds, f, rows.len());
+            assert(rows.take(rows.len() as int) =~= rows);
+            assert(passing(says, rows, all, at.part(9)) == each_row(rows.len(), f));
+            reveal(opentide_semantics::nodes::filter);
+        }
+    }
+}
+
 /// A row with these columns more, of those it had only what stays.
 pub open spec fn set_on(
     row: Record,
