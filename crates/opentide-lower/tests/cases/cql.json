@@ -17086,6 +17086,60 @@
   ]
  },
  {
+  "name": "splitString keeps the field it names its array after",
+  "query": "splitString(field=m, by=\",\", as=m) | m=*",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "an array is several fields named m[0], m[1] and so on, and m is another field; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "m": "a,b"
+    }
+   },
+   {
+    "fields": {
+     "m": "c"
+    }
+   },
+   {
+    "fields": {
+     "n": "d"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "splitString of a field into the array of its name gives both",
+  "query": "splitString(field=a, by=\",\", as=a) | x := a | y := a[1] | a := \"z\" | w := a[0] | select([x, y, a, w])",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "an array is several fields named a[0], a[1] and so on, and a is another field; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "a": "p,q"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "p,q",
+    "y": "q",
+    "a": "z",
+    "w": "p"
+   }
+  ]
+ },
+ {
   "name": "drop of the name of an array leaves its elements",
   "query": "splitString(field=m, by=\",\", as=p) | drop([p]) | x := p[1] | select([x])",
   "covers": [

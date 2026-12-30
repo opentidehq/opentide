@@ -74,6 +74,88 @@ use crate::placed;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::has_all;
 
+/// The columns behind a `group`, before those of its keys and aggregates.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r.layout() == gathered(),
+        r.kept().0 == Set::<Text>::empty(),
+        r.kept().1.len() == 0,
+)]
+fn grouped_columns() -> Columns {
+    let cols = Columns {
+        made: Names::new(),
+        numbers: Names::new(),
+        lists: Names::new(),
+        changed: true,
+        no_time: true,
+        event: Event::Lost,
+        present: Names::new(),
+        elements: Vec::new(),
+        sorted: Vec::new(),
+        lost: false,
+        open: Vec::new(),
+    };
+    proof! {
+        let layout = cols.layout();
+        assert(columns_of(Set::<Text>::empty()) =~= Set::empty());
+        assert(layout.made =~= Set::empty() && layout.numbers =~= Set::empty());
+        assert(layout.lists =~= Set::empty());
+        assert(layout.elements =~= Map::empty()) by {
+            reveal_with_fuel(super::super::elements_of, 1);
+        }
+        assert(layout.around =~= Seq::empty());
+        assert(layout == gathered());
+    }
+    cols
+}
+
+verus! {
+
+/// The node of a `group` of all rows with one aggregate, from the parts it was made of.
+proof fn lemma_group_node(
+    node: formal::Json,
+    under: formal::Json,
+    counted: formal::Json,
+    on: formal::Json,
+)
+    requires
+        ({
+            let pairs = crate::made::each_pair(Seq::<(String, Term)>::empty());
+            crate::made::nodes::is_node(
+                node,
+                "group"@,
+                seq![("input"@, under), ("keys"@, pairs)] + Seq::empty() + seq![
+                    ("aggs"@, formal::Json::List(seq![counted])),
+                ] + seq![("on_empty"@, on)],
+            )
+        }),
+    ensures
+        crate::made::nodes::is_node(
+            node,
+            "group"@,
+            seq![
+                ("input"@, under),
+                ("keys"@, formal::Json::List(Seq::empty())),
+                ("aggs"@, formal::Json::List(seq![counted])),
+                ("on_empty"@, on),
+            ],
+        ),
+{
+    let pairs = crate::made::each_pair(Seq::<(String, Term)>::empty());
+    assert(pairs->List_0 =~= Seq::empty());
+    assert(seq![("input"@, under), ("keys"@, pairs)] + Seq::empty() + seq![
+        ("aggs"@, formal::Json::List(seq![counted])),
+    ] + seq![("on_empty"@, on)] =~= seq![
+        ("input"@, under),
+        ("keys"@, formal::Json::List(Seq::empty())),
+        ("aggs"@, formal::Json::List(seq![counted])),
+        ("on_empty"@, on),
+    ]);
+}
+
+} // verus!
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// `count()` as a stage: a `group` of all rows with one aggregate. Where the
@@ -197,52 +279,10 @@ impl Lowerer<'_> {
             assert(Keys::<(String, Term)>::None.of() =~= Seq::empty());
             assert(crate::made::each_pair(Seq::<(String, Term)>::empty())->List_0 =~= Seq::empty());
             assert(listed =~= seq![counted]);
-            assert(crate::made::nodes::is_node(
-                node,
-                "group"@,
-                seq![
-                    ("input"@, under),
-                    ("keys"@, formal::Json::List(Seq::empty())),
-                    ("aggs"@, formal::Json::List(seq![counted])),
-                    ("on_empty"@, on),
-                ],
-            )) by {
-                let pairs = crate::made::each_pair(Seq::<(String, Term)>::empty());
-                assert(seq![("input"@, under), ("keys"@, pairs)] + Seq::empty() + seq![
-                    ("aggs"@, formal::Json::List(listed)),
-                ] + seq![("on_empty"@, on)] =~= seq![
-                    ("input"@, under),
-                    ("keys"@, formal::Json::List(Seq::empty())),
-                    ("aggs"@, formal::Json::List(seq![counted])),
-                    ("on_empty"@, on),
-                ]);
-            }
+            lemma_group_node(node, under, counted, on);
         }
         flow.plan = placed::plan(&self.s, group, at);
-        let mut cols = Columns {
-            made: Names::new(),
-            numbers: Names::new(),
-            lists: Names::new(),
-            changed: true,
-            no_time: true,
-            event: Event::Lost,
-            present: Names::new(),
-            elements: Vec::new(),
-            sorted: Vec::new(),
-            lost: false,
-            open: Vec::new(),
-        };
-        proof! {
-            let layout = cols.layout();
-            assert(columns_of(Set::<Text>::empty()) =~= Set::empty());
-            assert(layout.made =~= Set::empty() && layout.numbers =~= Set::empty());
-            assert(layout.lists =~= Set::empty());
-            assert(layout.elements =~= Map::empty()) by {
-                reveal_with_fuel(super::super::elements_of, 1);
-            }
-            assert(layout.around =~= Seq::empty());
-            assert(layout == gathered());
-        }
+        let mut cols = grouped_columns();
         cols.set(name.as_str(), true);
         proof_decl! { let ghost name_of = name@; }
         let present = vec![name];
@@ -440,52 +480,10 @@ impl Lowerer<'_> {
             assert(Keys::<(String, Term)>::None.of() =~= Seq::empty());
             assert(crate::made::each_pair(Seq::<(String, Term)>::empty())->List_0 =~= Seq::empty());
             assert(listed =~= seq![counted]);
-            assert(crate::made::nodes::is_node(
-                node,
-                "group"@,
-                seq![
-                    ("input"@, under),
-                    ("keys"@, formal::Json::List(Seq::empty())),
-                    ("aggs"@, formal::Json::List(seq![counted])),
-                    ("on_empty"@, on),
-                ],
-            )) by {
-                let pairs = crate::made::each_pair(Seq::<(String, Term)>::empty());
-                assert(seq![("input"@, under), ("keys"@, pairs)] + Seq::empty() + seq![
-                    ("aggs"@, formal::Json::List(listed)),
-                ] + seq![("on_empty"@, on)] =~= seq![
-                    ("input"@, under),
-                    ("keys"@, formal::Json::List(Seq::empty())),
-                    ("aggs"@, formal::Json::List(seq![counted])),
-                    ("on_empty"@, on),
-                ]);
-            }
+            lemma_group_node(node, under, counted, on);
         }
         flow.plan = placed::plan(&self.s, group, at);
-        let mut cols = Columns {
-            made: Names::new(),
-            numbers: Names::new(),
-            lists: Names::new(),
-            changed: true,
-            no_time: true,
-            event: Event::Lost,
-            present: Names::new(),
-            elements: Vec::new(),
-            sorted: Vec::new(),
-            lost: false,
-            open: Vec::new(),
-        };
-        proof! {
-            let layout = cols.layout();
-            assert(columns_of(Set::<Text>::empty()) =~= Set::empty());
-            assert(layout.made =~= Set::empty() && layout.numbers =~= Set::empty());
-            assert(layout.lists =~= Set::empty());
-            assert(layout.elements =~= Map::empty()) by {
-                reveal_with_fuel(super::super::elements_of, 1);
-            }
-            assert(layout.around =~= Seq::empty());
-            assert(layout == gathered());
-        }
+        let mut cols = grouped_columns();
         cols.set(name.as_str(), true);
         proof_decl! { let ghost name_of = name@; }
         flow.cols = cols;

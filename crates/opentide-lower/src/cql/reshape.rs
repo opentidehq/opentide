@@ -12,6 +12,7 @@ use crate::form::{
 use crate::words::{Dir, DropKeep, Maps, MissingKey, OnEmpty, Place};
 
 use super::array::{ELEMENTS, flat};
+use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
@@ -114,9 +115,8 @@ impl Lowerer<'_> {
         let values = self.elements(&name, &flow.cols, (0, None), at);
         let sorted = self.sorted(values, order, number, at);
         if out == name {
-            flow.cols.set(&out, false);
-            flow.cols.lists.insert(out.clone());
-            self.node(flow, at, |plan| plan.map(vec![(out, sorted)]));
+            flow.cols.set_list(&out);
+            self.node(flow, at, |plan| plan.map(vec![(listed(&out), sorted)]));
             return;
         }
         self.write_over(flow, &out, sorted, None, at);
@@ -160,9 +160,8 @@ impl Lowerer<'_> {
             let either = Term::open(&self.profile.unknown(name), merged, written);
             merged = self.at(either, at);
         }
-        flow.cols.set(out, false);
-        flow.cols.lists.insert(out.to_owned());
-        let out = out.to_owned();
+        flow.cols.set_list(out);
+        let out = listed(out);
         self.node(flow, at, |plan| plan.map(vec![(out, merged)]));
         self.node(flow, at, |plan| plan.without(vec![WRITTEN.to_owned()]));
     }
@@ -297,7 +296,7 @@ impl Lowerer<'_> {
         let kept = self.at(Predicate::all(vec![present, before]), at);
         self.node(flow, at, |plan| plan.filter(kept));
         let order = Order(vec![(index(self), Dir::Asc.into(), Place::Last.into())]);
-        let all = Aggregate::new(&out, Agg::List(value))
+        let all = Aggregate::new(&listed(&out), Agg::List(value))
             .with("order", order)
             .with("empty", "missing");
         let all = self.at(all, at);

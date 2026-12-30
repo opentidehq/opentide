@@ -323,15 +323,11 @@ fn what_would_be_ignored_is_a_box() {
         (after(r#"replace("2", with="x", field=b[0])"#), "replace"),
         (after(r#"lower(c, as="b[0]")"#), "lower"),
         (after("round(b[0])"), "round"),
-        // The elements of the array would be lost.
-        (after("b := 5"), ":="),
-        (after("eval(b=5)"), "eval"),
-        (after("default(field=b, value=1)"), "default"),
+        // Whether the elements past those written stay is not said.
         (
             after(r#"splitString(field=m, by=",", as=b)"#),
             "splitString",
         ),
-        (after("rename(b, as=c)"), "rename"),
         // An event may go by either of two times.
         (
             "drop([@timestamp]) | @timestamp := x | head(1)".to_owned(),
@@ -548,8 +544,9 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
 }
 
 /// Where a stage would not be what the query says, it is a box: a turned `regex()`
-/// that keeps every event, a column or a named group written over an array that is one
-/// column, and an array given to `eval()`.
+/// that keeps every event, a column or a named group written over an element of an array
+/// that is one column, and an array given to `eval()`. A field of the array's own name is
+/// another field.
 #[test]
 fn a_stage_that_would_be_wrong_is_a_box() {
     boxes(
@@ -563,8 +560,12 @@ fn a_stage_that_would_be_wrong_is_a_box() {
         "regex",
         &[
             (
-                r#"splitString(x, by=",", as=l) | regex("(?<l>.)", field=y)"#,
+                r#"splitString(x, by=",", as=l) | regex("(?<l[0]>.)", field=y)"#,
                 true,
+            ),
+            (
+                r#"splitString(x, by=",", as=l) | regex("(?<l>.)", field=y)"#,
+                false,
             ),
             (r#"regex("(?<l>.)", field=y)"#, false),
         ],
@@ -573,8 +574,12 @@ fn a_stage_that_would_be_wrong_is_a_box() {
         "concat",
         &[
             (
-                r#"splitString(x, by=",", as=_concat) | concat([a, b])"#,
+                r#"splitString(x, by=",", as=c) | concat([a, b], as="c[0]")"#,
                 true,
+            ),
+            (
+                r#"splitString(x, by=",", as=_concat) | concat([a, b])"#,
+                false,
             ),
             ("concat([a, b])", false),
         ],
@@ -740,8 +745,13 @@ fn append_aggregation_is_a_box_where_the_two_sides_cannot_be_one() {
             ("appendAggregation(array:union(v))", true),
             (&format!("{union} | appendAggregation(count())"), false),
             (
-                &format!("{union} | appendAggregation(count(as=_union))"),
+                &format!("{union} | appendAggregation(count(as=\"_union[0]\"))"),
                 true,
+            ),
+            // The field `_union` is none of the array's.
+            (
+                &format!("{union} | appendAggregation(count(as=_union))"),
+                false,
             ),
         ],
     );
@@ -977,15 +987,16 @@ fn a_free_search_after_the_event_is_gone_asks_nothing_of_it_where_it_asks_nothin
 /// Writing over the name of an array that is one column is a box for now: the stage that does
 /// it is not proved (#5245). An element of it is never written, and a name beside it is.
 #[test]
-fn writing_over_an_array_that_is_one_column_is_a_box() {
+fn writing_over_an_element_of_an_array_that_is_one_column_is_a_box() {
     boxes(
         ":=",
         &[
-            (r#"p := splitString(field=x, by=",") | p := 1"#, true),
+            (r#"p := splitString(field=x, by=",") | p[0] := 1"#, true),
             (
-                r#"p := splitString(field=x, by=",") | case { x=abc | p := 1 ; * | p := 2 } | p=1"#,
+                r#"p := splitString(field=x, by=",") | case { x=abc | p[0] := 1 ; * | p[0] := 2 } | p[0]=1"#,
                 true,
             ),
+            (r#"p := splitString(field=x, by=",") | p := 1"#, false),
             (r#"p := splitString(field=x, by=",") | q := 1"#, false),
             (r#"p := splitString(field=x, by=",") | p[0].x := 1"#, false),
         ],
