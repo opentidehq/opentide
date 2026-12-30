@@ -279,3 +279,31 @@ fn a_macro_stage_is_a_command_nobody_knows() {
         assert_eq!(codes(query), ["spl_command_arguments"], "{query}");
     }
 }
+
+/// An empty stage is one error on the pipe that ends it, with no node of its own:
+/// nothing in the tree stands for what is not written.
+#[test]
+fn an_empty_stage_is_an_error_without_an_error_node() {
+    for query in [
+        "index=a | | stats count",
+        "index=a [search b | | head]",
+        "index=a | stats count | |",
+    ] {
+        let (root, parsed) = parse(query);
+        let messages: Vec<&str> = parsed.errors.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(messages, ["expected a command"], "{query}");
+        let kinds: Vec<String> = root
+            .descendants()
+            .map(|n| format!("{:?}", n.kind()))
+            .collect();
+        assert!(!kinds.contains(&"ERROR".to_owned()), "{query}: {kinds:?}");
+    }
+    // A token that is no command is an error node over what it skips.
+    let (root, parsed) = parse("index=a | 5 b | stats count");
+    assert_eq!(parsed.errors.len(), 1);
+    let error = root
+        .descendants()
+        .find(|n| format!("{:?}", n.kind()) == "ERROR")
+        .expect("an error node");
+    assert_eq!(error.text().to_string().trim(), "5 b");
+}

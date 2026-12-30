@@ -1002,6 +1002,24 @@ mod tests {
     }
 
     #[test]
+    fn any_of_a_path_through_two_repeated_fields_is_a_box_told_the_outermost_list() {
+        let made = whole("any $e.about.ip = \"1.1.1.1\"");
+        assert_eq!(made["args"].as_array().map(Vec::len), Some(2), "{made}");
+        assert_eq!(made["args"][0]["field"], "about", "{made}");
+    }
+
+    #[test]
+    fn each_column_of_a_data_table_has_a_type_of_its_own() {
+        let module = super::super::lower(
+            "rule r { events: $e.principal.ip in %t.a and $e.principal.ip in %t.b condition: $e }",
+        )
+        .expect("lowered");
+        let made = module.module.write();
+        assert!(made.contains("yaral:column_type:t.a"), "{made}");
+        assert!(made.contains("yaral:column_type:t.b"), "{made}");
+    }
+
+    #[test]
     fn a_box_with_no_element_to_stand_for_a_path_is_told_its_outermost_list() {
         // A sum that stands alone is no test that `any` reads.
         let part = long("any $e.principal.ip");

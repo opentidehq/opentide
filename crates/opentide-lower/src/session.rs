@@ -1083,6 +1083,29 @@ fn said(broken: &Broken, query: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A module that does not hold a rule is refused with its first problem, and the name it
+    /// is about.
+    #[test]
+    fn a_module_that_does_not_hold_a_rule_says_its_first_problem() {
+        let problem = |says, name: Option<&str>| Problem {
+            at: 3,
+            says,
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(unsaid(&[]), "it is not well formed");
+        assert_eq!(
+            unsaid(&[problem("a test is missing", None)]),
+            "a test is missing"
+        );
+        assert_eq!(
+            unsaid(&[
+                problem("a plan is not named", Some("main")),
+                problem("a test is missing", None),
+            ]),
+            "a plan is not named: main"
+        );
+    }
+
     /// A name is declared once, with the pattern that it was first given.
     #[test]
     fn the_first_pattern_of_a_name_stays() {
