@@ -25,11 +25,11 @@ use crate::told::plans::{
 #[cfg(verus_keep_ghost)]
 use super::super::held::numeral;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, Layout, column_of};
+use super::super::meaning::{Asked, Layout, column_of, list_column};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, rows};
 #[cfg(verus_keep_ghost)]
-use super::columns::{lemma_columns_apart, lemma_own_columns};
+use super::columns::{lemma_columns_apart, lemma_list_columns, lemma_own_columns};
 #[cfg(verus_keep_ghost)]
 use super::layouts::*;
 #[cfg(verus_keep_ghost)]
@@ -218,12 +218,11 @@ pub proof fn lemma_fields_dropped(
                 }
             }
             if array_of(cols, n) is Some {
-                let list = array_of(cols, n)->0;
-                lemma_columns_apart(list, list);
-                assert(!gone.contains(column_of(list))) by {
-                    if gone.contains(column_of(list)) {
-                        let i = choose|i: int| 0 <= i < gone.len() && gone[i] == column_of(list);
-                        lemma_columns_apart(names[i], list);
+                let l = list_column(array_of(cols, n)->0);
+                lemma_list_columns(array_of(cols, n)->0);
+                assert(!gone.contains(l)) by {
+                    if gone.contains(l) {
+                        let i = choose|i: int| 0 <= i < gone.len() && gone[i] == l;
                         assert(droppable(cols, names[i]));
                     }
                 }

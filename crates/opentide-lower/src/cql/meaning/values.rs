@@ -38,7 +38,8 @@ use super::times::{format_time_given, parse_timestamp_given, time_given, time_pa
 use super::{
     Asked, DEPTH, ELEMENTS, Ty, arg_truth, arg_value, args_of, argument, array_name, column_of,
     dialect, element, element_field, expr_arg, field, field_named, field_of, flag, form_args,
-    items_of, literal, literal_of, millis, module_flags, open_name, room, ticked, unsaid_value,
+    items_of, list_column, literal, literal_of, millis, module_flags, open_name, room, ticked,
+    unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, there};
@@ -619,7 +620,7 @@ pub open spec fn concat_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value>
 /// `from`: an element of a list the query made, or one of the event's fields
 /// `a[0]`, of which the first [`ELEMENTS`] are read.
 pub open spec fn indexed(q: Asked, array: Text, at: int) -> Option<Value> {
-    if q.cols.lists.contains(column_of(array)) {
+    if q.cols.lists.contains(list_column(array)) {
         element(q, array, at)
     } else if 0 <= at < ELEMENTS && there(field(q, element_field(array, at))) {
         Some(field(q, element_field(array, at)))
@@ -645,8 +646,8 @@ pub open spec fn run_from(q: Asked, array: Text, at: int, last: int) -> Seq<Valu
 
 /// The last index there can be.
 pub open spec fn last_index(q: Asked, array: Text) -> int {
-    if q.cols.lists.contains(column_of(array)) {
-        listed(column(Value::Map(q.row), column_of(array))).len() - 1
+    if q.cols.lists.contains(list_column(array)) {
+        listed(column(Value::Map(q.row), list_column(array))).len() - 1
     } else {
         ELEMENTS - 1
     }
@@ -969,7 +970,7 @@ proof fn fact_concat_array_wraps_the_run(values: Seq<Value>)
 /// "array:length stops at a gap": one element where the second is missing.
 proof fn fact_a_run_ends_at_a_gap(q: Asked)
     requires
-        !q.cols.lists.contains(column_of(seq!['x'])),
+        !q.cols.lists.contains(list_column(seq!['x'])),
         there(field(q, element_field(seq!['x'], 0))),
         !there(field(q, element_field(seq!['x'], 1))),
     ensures
