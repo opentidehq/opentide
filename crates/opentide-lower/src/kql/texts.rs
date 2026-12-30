@@ -1979,6 +1979,30 @@ proof fn lemma_find_close(p: Text, c: char, from: nat, close: nat)
     }
 }
 
+/// A name after a dot is what the meaning reads there: of a path that the
+/// meaning reads, a step and the rest.
+proof fn lemma_name_step(s: Text, i: nat, end: nat, name: Text)
+    requires
+        i + 1 < end <= s.len(),
+        s[i as int] == '.',
+        end == next_step(s, i + 1),
+        name == s.subrange(i as int + 1, end as int),
+        path_steps(s.skip(i as int)) is Some,
+    ensures
+        path_steps(s.skip(end as int)) is Some,
+        path_steps(s.skip(i as int)) == Some(
+            seq![Value::Str(name)] + path_steps(s.skip(end as int))->0,
+        ),
+{
+    let p = s.skip(i as int);
+    reveal_with_fuel(path_steps, 2);
+    assert(p[0] == '.');
+    lemma_next_shift(s, i, 1);
+    assert(next_step(p, 1) == end as int - i as int);
+    assert(p.subrange(1, end as int - i as int) =~= name);
+    assert(p.skip(end as int - i as int) =~= s.skip(end as int));
+}
+
 /// A step between brackets is what the meaning reads there: of a path that
 /// the meaning reads, a step and the rest.
 proof fn lemma_bracket_step(s: Text, i: nat, close: nat, c: Constant)
@@ -2259,13 +2283,8 @@ fn steps(path: &str) -> Option<Vec<Constant>> {
             }
             let name = text_between(&chars, i + 1, end);
             proof! {
-                let p = chars@.skip(i as int);
                 if path_steps(whole) is Some {
-                    reveal_with_fuel(path_steps, 2);
-                    lemma_next_shift(chars@, i as nat, 1);
-                    assert(next_step(p, 1) == end as int - i as int);
-                    assert(p.subrange(1, end as int - i as int) =~= name@);
-                    assert(p.skip(end as int - i as int) =~= chars@.skip(end as int));
+                    lemma_name_step(chars@, i as nat, end as nat, name@);
                     assert(step_values(out@.push(Constant::Text(name))) =~= step_values(out@)
                         + seq![Value::Str(name@)]);
                 }
