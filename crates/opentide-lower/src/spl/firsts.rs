@@ -4,7 +4,8 @@
 //! some keys ([`keeps`]). What is proved of it: how it is read ([`lemma_reads_keep`]); and that,
 //! with no `per`, its rows in any order that the keys allow are the first of all the rows in one
 //! that they allow ([`lemma_first_rows`]), and with a `per` those that going through such an order
-//! keeps ([`lemma_first_each_told`]). So a stage that reads the first rows of a table whose
+//! keeps ([`lemma_first_each_told`]); and that a table may be read in another order
+//! ([`lemma_reordered`]). So a stage that reads the first rows of a table whose
 //! order was cut before reads those of the table itself.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -19,7 +20,9 @@ use opentide_semantics::words::{Dir, KeepTies, ListKey, MissingKey, PastKeep, Pl
 use vstd::prelude::*;
 
 use super::cells::is_plain_row;
-use super::flows::{as_told, flow_in, flowing, is_row, keys_known, may_run, order_known, ways};
+use super::flows::{
+    as_told, flow_in, flowing, is_row, keys_known, lemma_a_flow, may_run, order_known, ways,
+};
 use super::held::Whole;
 use super::meaning::Layout;
 use super::meaning::stages::Flow;
@@ -33,7 +36,9 @@ use crate::told::first_in;
 use crate::told::gives;
 use crate::told::groups::{keys_by, keys_in};
 use crate::told::parts::lemma_keep_first_of_each_on;
-use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of, table_of};
+use crate::told::plans::{
+    Ground, Names, ground, has_plans, lemma_table_less, lemma_table_of, table_of,
+};
 use crate::told::rows::{directions, is_sorted, lemma_keep_sorted_on, within};
 use crate::told::windowed::{lemma_one_key, lemma_one_present, lemma_whole_ways, ones};
 use crate::told::worth;
@@ -407,6 +412,52 @@ pub(in crate::spl) proof fn lemma_first_told(
             assert(may(g, f));
         }
     }
+}
+
+// ---- Another order
+/// The table of a plan in the order of other keys: `more` holds of the rows in each order that
+/// they allow, whatever order the rows had.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_reordered(
+    all: Names,
+    of: Whole,
+    cols: Layout,
+    j: formal::Json,
+    order: Running,
+    values: spec_fn(Ground, Record) -> Seq<Value>,
+    may: spec_fn(Ground, Flow) -> bool,
+    then: Running,
+    next: spec_fn(Ground, Record) -> Seq<Value>,
+    more: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        table_of(j, all, as_told(of, cols, order, values, may)),
+        then is By,
+        forall|g: Ground, rows: Tuples, was: Seq<int>, found: Seq<int>|
+            #![trigger may(g, flow_in(cols, rows, was)), may_run(g, then, next, rows, found)]
+            (forall|i: int| 0 <= i < rows.len() ==> is_row(g, of, cols, (#[trigger] rows[i]).row))
+                && is_order(was, rows.len()) && may(g, flow_in(cols, rows, was)) && may_run(
+                g,
+                then,
+                next,
+                rows,
+                found,
+            ) ==> more(g, flow_in(cols, rows, found)),
+    ensures
+        table_of(j, all, as_told(of, cols, then, next, more)),
+{
+    let (a, b) = (as_told(of, cols, order, values, may), as_told(of, cols, then, next, more));
+    assert forall|g: Ground, rows: Tuples| #[trigger] a(g, rows) implies b(g, rows) by {
+        assert(flowing(g, of, cols, order, values, may, rows));
+        let was = lemma_a_flow(g, of, cols, order, values, may, rows);
+        assert forall|found: Seq<int>| #[trigger] may_run(g, then, next, rows, found) implies more(
+            g,
+            flow_in(cols, rows, found),
+        ) by {
+            assert(may(g, flow_in(cols, rows, was)));
+        }
+    }
+    lemma_table_less(j, all, a, b);
 }
 
 // ---- The first rows of each key

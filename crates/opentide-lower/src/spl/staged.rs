@@ -56,6 +56,7 @@ use super::plain::{Columns, Does, Expr, Stage};
 use super::regexed::told_regex;
 use super::renamed::told_rename;
 use super::searched::{search_in_reach, told_search};
+use super::sorted::{keys_in_reach, told_sort};
 use super::table::{Running, Table};
 use crate::form::{Predicate, Value as _};
 use crate::made::{dressed, says, says_plan};
@@ -79,6 +80,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Rex(Some(pattern)) => told_rex(cols, of, pattern@),
         Does::Head(cut) => of.name@ == "head"@ && told_cut(of, cut),
         Does::Dedup(dedup) => told_dedup(of, dedup),
+        Does::Sort(sort) => told_sort(cols, of, sort),
         _ => false,
     }
 }
@@ -105,6 +107,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Eval(Some(parts)) => eval_in_reach(s, cols, parts@, row),
         Does::Rex(Some(pattern)) => rex_in_reach(s, cols, of, pattern@, row),
         Does::Dedup(dedup) => dedup_in_reach(s, cols, dedup, row),
+        Does::Sort(sort) => keys_in_reach(s, cols, sort.keys@, row),
         _ => true,
     }
 }
