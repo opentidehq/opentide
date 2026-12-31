@@ -199,9 +199,9 @@ pub(super) open spec fn format_text(said: Text) -> Text {
 }
 
 /// Whether what `timestamp.get_timestamp` is told to write is `WEEK`, or a format each of whose
-/// elements is known here.
+/// elements is known here. The module takes no empty format.
 pub(super) open spec fn is_written(said: Text) -> bool {
-    said == "WEEK"@ || is_shown(format_text(said))
+    said == "WEEK"@ || (said.len() > 0 && is_shown(format_text(said)))
 }
 
 /// Whether such a function is asked of what its page speaks of: a number of seconds that is a
@@ -1314,7 +1314,7 @@ pub(super) fn format_of(said: &str) -> Option<String> {
         "%Y-%m"
     } else if said == "YEAR" {
         "%Y"
-    } else if said != "WEEK" && !is_plain(said) {
+    } else if said.is_empty() || (said != "WEEK" && !is_plain(said)) {
         return None;
     } else {
         said
@@ -1526,3 +1526,31 @@ proof fn lemma_whole_or(
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::{format_of, holds_still};
+
+    #[test]
+    fn a_format_is_one_that_the_module_reads() {
+        for (said, format) in [
+            ("SECOND", "%F %T"),
+            ("WEEK", "WEEK"),
+            ("%Y/%j %%", "%Y/%j %%"),
+            ("at", "at"),
+        ] {
+            assert_eq!(format_of(said).as_deref(), Some(format), "{said}");
+        }
+        for said in ["", "%", "%F %", "%G", "%z"] {
+            assert_eq!(format_of(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_zone_with_a_name_may_change_its_clocks() {
+        for zone in ["UTC", "GMT", "+02:00", "-11:30"] {
+            assert!(holds_still(zone), "{zone}");
+        }
+        assert!(!holds_still("America/New_York"));
+    }
+}
