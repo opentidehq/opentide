@@ -56,6 +56,7 @@
 pub mod ast;
 pub mod conformance;
 
+mod comment;
 mod debug;
 mod fuel;
 mod green;
@@ -72,6 +73,9 @@ mod toy;
 mod tree;
 pub mod walk;
 
+pub use comment::{Closes, nested_comment_end};
+#[cfg(verus_keep_ghost)]
+pub use comment::{end_of, slash_star, star_slash, stars_left};
 pub use debug::{debug_error_kinds, debug_errors, debug_kinds, debug_tree, describe_expected};
 pub use input::{
     Grammar, Input, Lexeme, StrToken, TokenStream, lex, lex_bom, lex_tokens, lexeme_bounds,

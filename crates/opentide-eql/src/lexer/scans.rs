@@ -8,28 +8,21 @@
 //! it reads at most [`WORK_K`] bytes for each byte of the token it cuts, and otherwise only
 //! bytes beyond a *front* it moves forward, which no scan reads again. A front is the
 //! furthest byte a kind of scan has read to; the proof that a later scan starts at or beyond
-//! it is the memo's invariant (`q_ok`, `tick_ok`, `bracket_ok`, the fuel's `spent`). So the
-//! reads of a run over `n` bytes are at most `(WORK_K + WORK_F) * n + WORK_D`
-//! ([`lex_reads_linear`]): the fronts add up to at most `WORK_F` times the source and the
-//! fuel of the nested comments' simulation, `WORK_D` for any source.
+//! it is the memo's invariant (`q_ok`, `tick_ok`, `bracket_ok`, the count of `*/`). So the
+//! reads of a run over `n` bytes are at most `(WORK_K + WORK_F) * n`
+//! ([`lex_reads_linear`]): the fronts add up to at most `WORK_F` times the source.
 //!
 //! logos calls each callback with the token's start at or after the last token's end, so each
 //! kernel `requires` that (`last`), and `ensures` where the token ends. That the callbacks
 //! pass the lexer's own source and `extras` and extend the token by what the kernel returns is
 //! the edge (docs/internal/proofs.md).
 
+use super::Memo;
 #[cfg(verus_keep_ghost)]
-use super::{_VERUS_VERIFIED_comment_scan, _VERUS_VERIFIED_find_block_end};
+use super::{DOUBLE, SINGLE, double_ref, line_break, opt, quoted_ref, triple_ok};
+use opentide_parse::nested_comment_end;
 #[cfg(verus_keep_ghost)]
-use super::{
-    DOUBLE, SINGLE, closes_at, double_ref, ends, first_end, line_break, opt, quoted_ref, triple_ok,
-};
-use super::{Memo, comment_scan, find_block_end};
-#[cfg(verus_keep_ghost)]
-use opentide_spec::{
-    CommentReading, Work, chain_paid_slack, comment_end, comment_run, comment_step,
-    lemma_chain_bound_slack, paid, push_reading,
-};
+use opentide_spec::{Work, chain_paid_slack, comment_end, lemma_chain_bound_slack, paid};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -48,16 +41,6 @@ pub(super) fn count_reads(n: usize) {
     READS.with(|reads| reads.set(reads.get().saturating_add(n)));
     #[cfg(not(test))]
     let _ = n;
-}
-
-/// The fuel [`super::es_comment_end`] has for a whole source of `len` bytes.
-#[verus_spec(r => ensures r == fuel_spec(len as int))]
-pub(crate) fn comment_fuel(len: usize) -> usize {
-    if len <= (usize::MAX - 4096) / 6 {
-        6 * len + 4096
-    } else {
-        usize::MAX
-    }
 }
 
 /// A token a `/` starts: the division, a line comment, a block comment.
@@ -492,43 +475,6 @@ fn line_end(b: &[u8], i: usize) -> usize {
     j
 }
 
-/// Whether `b[from..to]` holds a `/*`, counting the bytes read.
-#[verus_spec(r =>
-    with
-        Tracked(rd): Tracked<&mut Ghost<int>>
-    requires
-        from <= to <= b@.len(),
-    ensures
-        r <==> exists|j: int| from <= j < to - 1 && #[trigger] opens_at(b@, j),
-        old(rd)@ <= final(rd)@ <= old(rd)@ + (to - from),
-)]
-fn find_open(b: &[u8], from: usize, to: usize) -> bool {
-    let _len = b.len();
-    let mut i = from;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            from <= i <= to,
-            to <= b@.len(),
-            rd@ == old(rd)@,
-            forall|j: int| from <= j < i ==> !#[trigger] opens_at(b@, j),
-        decreases to - i,
-    ))]
-    while to - i >= 2 {
-        if b[i] == b'/' && b[i + 1] == b'*' {
-            proof! {
-                assert(opens_at(b@, i as int));
-            }
-            count_reads(i + 2 - from);
-            proof! { *rd = Ghost(rd@ + (i + 2 - from)); }
-            return true;
-        }
-        i += 1;
-    }
-    count_reads(to - from);
-    proof! { *rd = Ghost(rd@ + (to - from)); }
-    false
-}
-
 // ---- `?` strings ---------------------------------------------------------------------------
 /// The end of the raw string a `?` at `start` opens, or none for the optional-field marker
 /// (the token is then the `?`, so `start + 1`). The scan reads to the first quote not after a
@@ -942,11 +888,8 @@ pub(super) fn bracket_end(s: &str, start: usize, memo: &mut Memo) -> Option<usiz
 
 // ---- Comments ------------------------------------------------------------------------------
 /// What the `/` at `start` starts: the token's end and its kind. `//` to the end of the line;
-/// `/*` to where Elasticsearch ends the comment (`slash`'s account in the parent module); a
-/// division otherwise. A `/*` with no `*/` after it reads the rest of the source once, and
-/// every later `/*` is not scanned (`no_block_end`); a comment's reads are the first `*/`'s
-/// search, the search for an inner `/*`, and the simulation's, which spends the source's fuel
-/// (`spent`).
+/// `/*` to where Elasticsearch ends the comment ([`nested_comment_end`]); a division otherwise,
+/// a `/*` that no `*/` follows too.
 #[verus_spec(r =>
     requires
         memo_wf(*old(memo), s.spec_bytes()),
@@ -993,81 +936,32 @@ pub(super) fn slash_end(s: &str, start: usize, memo: &mut Memo) -> (usize, u8) {
         }
         return (le, SLASH_LINE);
     }
-    if b[start + 1] != b'*' || memo.no_block_end {
-        proof! {
-            if before.no_block_end {
-                lemma_first_none(bs, start + 2);
-            }
-        }
-        proof! { memo.scan_reads = rd; }
-        proof! { memo.last = Ghost(start as int + 1); }
-        proof! {
-            lemma_mono(before, bs, start as int + 1);
-        }
-        return (start + 1, SLASH_PLAIN);
-    }
-    proof_decl! { let ghost rd1 = rd@; }
-    proof_with! { Tracked(&mut rd) }
-    let call_1 = find_block_end(b, start + 2);
-    let Some(first) = call_1 else {
-        // No `*/` follows: the rest of the source was read, once.
-        memo.no_block_end = true;
-        proof! { memo.scan_reads = rd; }
-        proof! { memo.last = Ghost(start as int + 1); }
-        proof! {
-            lemma_mono(before, bs, start as int + 1);
-        }
-        return (start + 1, SLASH_PLAIN);
+    let end = if b[start + 1] == b'*' {
+        nested_comment_end(b, start, &mut memo.closes)
+    } else {
+        None
     };
-    proof_decl! { let ghost rd2 = rd@; }
-    proof_with! { Tracked(&mut rd) }
-    let inner = find_open(b, start + 2, first - 1);
-    if !inner {
-        proof! {
-            lemma_plain_comment(bs, start as int, first as int);
-        }
-        proof! { memo.scan_reads = rd; }
-        proof! { memo.last = Ghost(first as int); }
-        proof! {
-            lemma_mono(before, bs, first as int);
-        }
-        return (first, SLASH_BLOCK);
-    }
-    let mut fuel = match memo.fuel {
-        Some(f) => f,
-        None => comment_fuel(len),
-    };
-    proof_decl! { let ghost fuel0 = fuel; }
-    proof_decl! { let tracked mut steps: Ghost<nat> = Ghost(0); }
-    proof_decl! { let ghost rd3 = rd@; }
-    proof_with! { Tracked(&mut steps), Tracked(&mut rd) }
-    let (end, _) = comment_scan(b, start, &mut fuel);
-    let end = match end {
-        Some(e) => e,
-        None => first,
-    };
-    memo.fuel = Some(fuel);
-    proof! { memo.spent = Ghost(fuel_spec(len as int) - fuel as int); }
     proof! { memo.scan_reads = rd; }
-    proof! { memo.last = Ghost(end as int); }
-    proof! {
-        lemma_mono(before, bs, end as int);
+    match end {
+        Some(e) => {
+            proof! { memo.last = Ghost(e as int); }
+            proof! {
+                lemma_mono(before, bs, e as int);
+            }
+            (e, SLASH_BLOCK)
+        }
+        None => {
+            proof! { memo.last = Ghost(start as int + 1); }
+            proof! {
+                lemma_mono(before, bs, start as int + 1);
+            }
+            (start + 1, SLASH_PLAIN)
+        }
     }
-    (end, SLASH_BLOCK)
 }
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
-
-/// The fuel a source of `n` bytes gives the simulation of nested comments, whatever the
-/// comments: 6 steps for each byte and 4096 more, saturating.
-pub(crate) open spec fn fuel_spec(n: int) -> int {
-    if 6 * n + 4096 <= usize::MAX {
-        6 * n + 4096
-    } else {
-        usize::MAX as int
-    }
-}
 
 // ---- The bound -----------------------------------------------------------------------------
 /// The bytes a scan reads for each byte of its token.
@@ -1077,12 +971,7 @@ pub(super) open spec fn work_k() -> int {
 
 /// The fronts add up to at most this many times the source.
 pub(super) open spec fn work_f() -> int {
-    17
-}
-
-/// The fronts add up to this much more, whatever the source: the simulation's fuel.
-pub(super) open spec fn work_d() -> int {
-    4096
+    12
 }
 
 /// A digit.
@@ -1097,21 +986,18 @@ pub(super) open spec fn is_ws(c: u8) -> bool {
 }
 
 /// What `m`'s scans have read of a source of `n` bytes, and the fronts they have moved: the
-/// strings' memos, each `?` quote's, the names' tail, the indexes', the comments' (a `/*`
-/// with no `*/` after it, once; the fuel spent).
+/// strings' memos, each `?` quote's, the names' tail, the indexes', the count of `*/` the
+/// comments' scan takes (`opentide_parse::Closes`).
 pub(super) open spec fn work(m: Memo, n: int) -> Work {
     Work {
-        reads: m.double.work().reads + m.triple.bytes_read@ + m.single.work().reads + m.scan_reads@,
+        reads: m.double.work().reads + m.triple.bytes_read@ + m.single.work().reads + m.scan_reads@
+            + m.closes.work(n).reads,
         front: m.double.work().front + m.triple.front@ + m.single.work().front + m.qd@ + m.qs@ + 2
             * (if m.tail is Some {
             n
         } else {
             0
-        }) + 3 * m.bracket@ + (if m.no_block_end {
-            n
-        } else {
-            0
-        }) + m.spent@,
+        }) + 3 * m.bracket@ + m.closes.work(n).front,
     }
 }
 
@@ -1138,15 +1024,6 @@ pub(super) open spec fn bracket_ok(front: int, b: Seq<u8>, last: int) -> bool {
     &&& forall|k: int| last <= k < front ==> #[trigger] b[k] != 0x5Bu8
 }
 
-/// The fuel spent and what is left of it make the source's fuel, once taken.
-pub(super) open spec fn fuel_ok(fuel: Option<usize>, spent: int, n: int) -> bool {
-    &&& 0 <= spent
-    &&& match fuel {
-        None => spent == 0,
-        Some(f) => spent + f == fuel_spec(n),
-    }
-}
-
 /// The memo holds for the source `b`: the strings' memos are true of it, and the fronts of
 /// the scans below are where they say, behind the last token's end `last`.
 pub(super) open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
@@ -1161,8 +1038,8 @@ pub(super) open spec fn memo_wf(m: Memo, b: Seq<u8>) -> bool {
     &&& q_ok(m.qs@, 0x27u8, b, m.last@)
     &&& tick_ok(m.tail, b, m.last@)
     &&& bracket_ok(m.bracket@, b, m.last@)
-    &&& block_ok(m.no_block_end, b, m.last@)
-    &&& fuel_ok(m.fuel, m.spent@, b.len() as int)
+    &&& m.closes.wf(b)
+    &&& m.closes.at() <= m.last@ + 2
 }
 
 /// The fronts a memo holds are within the bound's share of the source.
@@ -1171,12 +1048,11 @@ pub(super) proof fn lemma_work_front(m: Memo, b: Seq<u8>)
         memo_wf(m, b),
     ensures
         0 <= work(m, b.len() as int).reads,
-        0 <= work(m, b.len() as int).front <= work_f() * b.len() + work_d(),
+        0 <= work(m, b.len() as int).front <= work_f() * b.len(),
 {
     m.double.lemma_wf(b, DOUBLE);
     m.single.lemma_wf(b, SINGLE);
-    assert(m.spent@ <= fuel_spec(b.len() as int));
-    assert(fuel_spec(b.len() as int) <= 6 * b.len() + 4096);
+    m.closes.lemma_front(b);
 }
 
 /// The last token's end moving on keeps the fronts of the scans below true.
@@ -1189,7 +1065,6 @@ pub(super) proof fn lemma_mono(m: Memo, b: Seq<u8>, last: int)
         q_ok(m.qs@, 0x27u8, b, last),
         tick_ok(m.tail, b, last),
         bracket_ok(m.bracket@, b, last),
-        block_ok(m.no_block_end, b, last),
 {
 }
 
@@ -1412,130 +1287,20 @@ proof fn lemma_index_run(b: Seq<u8>, i: int, r: int, any: bool)
     }
 }
 
-/// Whether a `/*` stands at `j`.
-pub(super) open spec fn opens_at(b: Seq<u8>, j: int) -> bool {
-    0 <= j && j + 1 < b.len() && b[j] == 0x2Fu8 && b[j + 1] == 0x2Au8
-}
-
-/// No `*/` can end a comment that opens at or after the last token's end, once a scan has read
-/// to the end of the source and found none.
-pub(super) open spec fn block_ok(none: bool, b: Seq<u8>, last: int) -> bool {
-    none ==> forall|j: int| last + 1 <= j ==> !#[trigger] closes_at(b, j)
-}
-
-/// With no `*/` left, [`first_end`] finds none.
-proof fn lemma_first_none(b: Seq<u8>, i: int)
-    requires
-        forall|j: int| i <= j ==> !#[trigger] closes_at(b, j),
-    ensures
-        first_end(b, i) is None,
-    decreases b.len() - i,
-{
-    if 0 <= i && i + 1 < b.len() {
-        lemma_first_none(b, i + 1);
-    }
-}
-
 /// The token the `/` at `start` starts. `//` runs to the end of the line. `/*` is a comment when a
-/// `*/` follows: up to where Elasticsearch ends it (`comment_end`), or, when the comments inside
-/// it cost more than the source's fuel or need too many paths, to the first `*/`. Anything else is
-/// the division.
+/// `*/` follows, up to where Elasticsearch ends it (`comment_end`). Anything else is the
+/// division.
 pub(super) open spec fn slash_ok(b: Seq<u8>, start: int, end: int, kind: u8) -> bool {
     if start + 1 < b.len() && b[start + 1] == 0x2Fu8 {
         kind == SLASH_LINE && end == run_end(b, start, in_line())
-    } else if start + 1 < b.len() && b[start + 1] == 0x2Au8 && first_end(b, start + 2) is Some {
-        let first = first_end(b, start + 2)->Some_0;
-        &&& kind == SLASH_BLOCK
-        &&& comment_end(b, start) == Some(end) || (end == first && exists|j: int|
-            start + 2 <= j < first - 2 && #[trigger] opens_at(b, j))
+    } else if start + 1 < b.len() && b[start + 1] == 0x2Au8 && comment_end(b, start) is Some {
+        kind == SLASH_BLOCK && comment_end(b, start) == Some(end)
     } else {
         kind == SLASH_PLAIN && end == start + 1
     }
 }
 
-/// The readings of a comment with no `/*` inside, after the byte before `pos`: plain text, and
-/// half of a delimiter when that byte is one.
-spec fn plain_readings(b: Seq<u8>, start: int, pos: int) -> Seq<CommentReading> {
-    if pos > start + 2 && b[pos - 1] == 0x2Au8 {
-        seq![(1int, 1u8), (1int, 0u8)]
-    } else if pos > start + 2 && b[pos - 1] == 0x2Fu8 {
-        seq![(1int, 2u8), (1int, 0u8)]
-    } else {
-        seq![(1int, 0u8)]
-    }
-}
-
-/// One byte of such a comment: the readings after it, or the close.
-proof fn lemma_plain_step(b: Seq<u8>, start: int, pos: int)
-    requires
-        0 <= start,
-        start + 2 <= pos < b.len(),
-        pos > start + 2 ==> !opens_at(b, pos - 1),
-    ensures
-        comment_step(plain_readings(b, start, pos), b[pos], 0, Seq::empty()) == if pos > start + 2
-            && closes_at(b, pos - 1) {
-            (Seq::empty(), true)
-        } else {
-            (plain_readings(b, start, pos + 1), false)
-        },
-{
-    reveal_with_fuel(comment_step, 4);
-    let e = Seq::<CommentReading>::empty();
-    let c = b[pos];
-    let rs = plain_readings(b, start, pos);
-    let half = if c == 0x2Au8 {
-        push_reading(e, (1int, 1u8))
-    } else if c == 0x2Fu8 {
-        push_reading(e, (1int, 2u8))
-    } else {
-        e
-    };
-    let next = push_reading(half, (1int, 0u8));
-    assert(!e.contains((1int, 0u8)) && !e.contains((1int, 1u8)) && !e.contains((1int, 2u8)));
-    assert(!half.contains((1int, 0u8)));
-    assert(next =~= plain_readings(b, start, pos + 1));
-    let k = rs.len() - 1;
-    assert(rs[k] == (1int, 0u8));
-    assert(comment_step(rs, c, k, e) == comment_step(rs, c, k + 1, next));
-}
-
-/// Those readings, read on from `pos` to the first `*/`, end there.
-proof fn lemma_plain_run(b: Seq<u8>, start: int, pos: int, first: int)
-    requires
-        0 <= start,
-        start + 2 <= pos < first <= b.len(),
-        closes_at(b, first - 2),
-        start + 2 <= first - 2,
-        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] closes_at(b, j),
-        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] opens_at(b, j),
-    ensures
-        comment_run(b, pos, plain_readings(b, start, pos), None) == Some(first),
-    decreases first - pos,
-{
-    assert(pos > start + 2 && pos == first - 1 ==> b[pos - 1] == 0x2Au8);
-    lemma_plain_step(b, start, pos);
-    if pos == first - 1 {
-        reveal_with_fuel(comment_run, 3);
-    } else {
-        lemma_plain_run(b, start, pos + 1, first);
-    }
-}
-
-/// A comment with no `/*` before its first `*/` ends there for Elasticsearch too.
-proof fn lemma_plain_comment(b: Seq<u8>, start: int, first: int)
-    requires
-        0 <= start,
-        start + 4 <= first <= b.len(),
-        closes_at(b, first - 2),
-        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] closes_at(b, j),
-        forall|j: int| start + 2 <= j < first - 2 ==> !#[trigger] opens_at(b, j),
-    ensures
-        comment_end(b, start) == Some(first),
-{
-    lemma_plain_run(b, start, start + 2, first);
-}
-
-/// A run of the lexer over `n` bytes reads at most `(WORK_K + WORK_F) * n + WORK_D` bytes:
+/// A run of the lexer over `n` bytes reads at most `(WORK_K + WORK_F) * n` bytes:
 /// `ends` are the ends of its tokens, `works[i]` the work before the token `i`, each token
 /// cut from where the last ended and its scan paid for (the kernels' `paid`, with the memo's
 /// fronts within bound, `lemma_work_front`). That logos runs the callbacks so, in order, once
@@ -1549,13 +1314,13 @@ proof fn lemma_plain_comment(b: Seq<u8>, start: int, first: int)
 pub(super) proof fn lex_reads_linear(n: int, ends: Seq<int>, works: Seq<Work>)
     requires
         0 <= n,
-        chain_paid_slack(work_k(), work_f(), work_d(), n, ends, works),
+        chain_paid_slack(work_k(), work_f(), 0, n, ends, works),
         ends.len() == 0 ==> n == 0,
         ends.len() > 0 ==> ends.last() == n,
     ensures
-        works.last().reads <= (work_k() + work_f()) * n + work_d(),
+        works.last().reads <= (work_k() + work_f()) * n,
 {
-    lemma_chain_bound_slack(work_k(), work_f(), work_d(), n, ends, works);
+    lemma_chain_bound_slack(work_k(), work_f(), 0, n, ends, works);
 }
 
 } // verus!
