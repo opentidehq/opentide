@@ -1,18 +1,17 @@
-//! The operators of an expression: `+`, `.`, arithmetic, comparisons, `IN` and `LIKE`.
+//! The comparisons of an expression.
 
+use super::Val;
 #[cfg(verus_keep_ghost)]
 use super::sides::told_both;
 use super::sides::{Ask, by_lists, compared_as, plainly_asked, weighed};
 #[cfg(verus_keep_ghost)]
 use super::{Meant, compare_holds, cut_free};
-use super::{Val, is};
-use crate::form::{Choice, Op, Predicate, Term};
+use crate::form::Predicate;
 use crate::spl::Lowering;
 use crate::spl::plain::Sign;
-use crate::spl::table::Kind;
 #[cfg(verus_keep_ghost)]
 use crate::told::true_when;
-use crate::words::{As, Case, Elements, Truth, Wildcards};
+use crate::words::Elements;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -66,46 +65,5 @@ impl Lowering<'_> {
             Elements::Single
         };
         compared_as(sign, ask, how, left, right)
-    }
-
-    /// `x IN (a, b)`, which is `x=a OR x=b`: one test where its values are of one
-    /// type.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
-        ensures
-            final(self).stays_but_aside(*old(self)),
-    )]
-    pub(super) fn one_of(&mut self, place: ByteSpan, tested: &Val, values: Vec<Val>) -> Predicate {
-        let texts = values.iter().all(Val::wants_text);
-        let numbers = values.iter().all(|v| v.integer().is_some());
-        if texts && tested.kind != Kind::Time {
-            let values = values.into_iter().map(|v| v.term).collect();
-            return Predicate::test(tested.plain(), Op::Eq(None), values, Truth::False)
-                .converted(As::Str);
-        }
-        if numbers {
-            let values = values.into_iter().map(|v| v.term).collect();
-            return Predicate::test(tested.plain(), Op::Eq(None), values, Truth::False)
-                .converted(As::Number)
-                .elements(Elements::Single);
-        }
-        let of = values
-            .into_iter()
-            .map(|v| self.compare(place, Sign::Eq, tested, &v))
-            .collect();
-        Predicate::some_of(of)
-    }
-
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    pub(super) fn like(&self, tested: &Val, pattern: &Val) -> Option<Predicate> {
-        // A backslash escapes nothing here, as it would in the module.
-        let written = pattern.literal()?.replace('\\', "\\\\");
-        Some(is(
-            tested.plain(),
-            Op::Glob(Choice::of(Case::Exact), Wildcards::Sql),
-            Term::text(&written),
-        ))
     }
 }
