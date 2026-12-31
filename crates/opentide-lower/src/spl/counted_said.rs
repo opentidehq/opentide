@@ -26,6 +26,7 @@ use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
 };
+use super::counted_spreads::{as_spread, is_spread, lemma_spread};
 use super::counted_sums::{is_ready, lemma_averaged, lemma_outermost, lemma_summed};
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat, laid_out};
@@ -58,13 +59,14 @@ pub(in crate::spl) open spec fn is_simple(a: Asked) -> bool {
         Function::Count => a.of is Rows || a.of is Field,
         Function::Distinct | Function::Values => a.of is Field,
         Function::Sum | Function::Mean | Function::Least | Function::Greatest => a.of is Field,
+        Function::Deviation(_) | Function::Variance(_) => a.of is Field,
         _ => false,
     }
 }
 
 /// Whether an aggregate reads the values as they are, and not their texts.
 pub(in crate::spl) open spec fn is_raw(f: Function) -> bool {
-    f is Count || f is Sum || f is Mean || f is Least || f is Greatest
+    f is Count || f is Sum || f is Mean || f is Least || f is Greatest || is_spread(f)
 }
 
 /// Whether an aggregate is proved of these columns: a time has no sum and no mean here, and the
@@ -72,7 +74,7 @@ pub(in crate::spl) open spec fn is_raw(f: Function) -> bool {
 pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
     let kind = known_read(cols, a.of).kind;
     &&& is_simple(a)
-    &&& a.function is Sum || a.function is Mean ==> !(kind is Time)
+    &&& a.function is Sum || a.function is Mean || is_spread(a.function) ==> !(kind is Time)
     &&& a.function is Least || a.function is Greatest ==> kind is Time || kind is Num
 }
 
@@ -232,6 +234,8 @@ pub(in crate::spl) open spec fn asks_so(
                 && reads_items(s, cols, ask, a.each, good, value),
             Function::Greatest => a.agg is Max && a.order is None && a.empty == Some(Value::Missing)
                 && reads_items(s, cols, ask, a.each, good, value),
+            Function::Deviation(_) | Function::Variance(_) => as_spread(ask.function, a)
+                && a.order is None && reads_items(s, cols, ask, a.each, good, value),
             Function::Distinct => a.agg is Distinct && a.order is None && forall|row: Record|
              #[trigger]
                 good(row) ==> textual(read_of(s, cols, row, ask.of), value(row)),
@@ -247,7 +251,10 @@ pub(in crate::spl) open spec fn asks_so(
 /// column is known to hold.
 pub(in crate::spl) open spec fn may_read_one(cols: Layout, ask: Asked, x: Value) -> bool {
     match ask.function {
-        Function::Sum | Function::Mean => !opentide_semantics::number::clocked(one(x)),
+        Function::Sum
+        | Function::Mean
+        | Function::Deviation(_)
+        | Function::Variance(_) => !opentide_semantics::number::clocked(one(x)),
         Function::Least | Function::Greatest => if is_timed(cols, ask) {
             is_time(x)
         } else {
@@ -493,6 +500,13 @@ pub(in crate::spl) proof fn lemma_ask_told(
         Function::Mean => {
             lemma_read_items(s, cols, ask, a.each, table, members, good, value);
             lemma_averaged(w.env, a, items, v);
+            assert(is_ready(ask, held) ==> gives_of(s, cols, rows, false, ask, one(v))) by {
+                reveal(gives_of);
+            }
+        },
+        Function::Deviation(_) | Function::Variance(_) => {
+            lemma_read_items(s, cols, ask, a.each, table, members, good, value);
+            lemma_spread(w.env, a, ask.function, items, v);
             assert(is_ready(ask, held) ==> gives_of(s, cols, rows, false, ask, one(v))) by {
                 reveal(gives_of);
             }

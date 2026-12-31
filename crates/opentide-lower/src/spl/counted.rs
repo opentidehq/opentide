@@ -1,4 +1,5 @@
-//! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min` and `max`, by the fields that it names.
+//! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min`, `max`, `stdev` and `var`, by the fields
+//! that it names.
 //!
 //! What is proved: the table has a row for each key, once, in the order of the keys' texts, and in
 //! it what the meaning's `stats` gives ([`counted`], through
@@ -10,12 +11,12 @@
 //! - a function that is not written in small letters;
 //! - one function of one text that is asked for twice;
 //! - a key that is a time, which stays one;
-//! - `sum` and `avg` of a time, and `min` and `max` of a field that may hold texts;
+//! - `sum`, `avg` and a spread of a time, and `min` and `max` of a field that may hold texts;
 //! - neither `count` nor `dc` without `by`: of no value Splunk gives no row, and a module gives
 //!   one without a field.
 //!
 //! Out of reach ([`stats_in_reach`]) is a table whose field has more texts than a list can be
-//! counted to, a sum past 64 bits or a double, and a sum or a mean of a text with a blank around
+//! counted to, a sum past 64 bits or a double, and a sum, a mean or a spread of a text with a blank around
 //! its number: Splunk reads ` 7` as 7, and the module as no number.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key, member};
@@ -49,6 +50,8 @@ use super::counted_flow::{
 };
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, columns_of, grouped_cols, key_column, told_groups};
+#[cfg(verus_keep_ghost)]
+use super::counted_spreads::{is_spread, lemma_spread_read};
 #[cfg(verus_keep_ghost)]
 use super::counted_table::{all_ready, few_texts};
 use super::expression::Val;
@@ -93,7 +96,7 @@ use crate::told::plans::Ground;
 use crate::told::repeated::by_value;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-use crate::words::{Dir, ListKey, MissingKey, OnEmpty, Place};
+use crate::words::{Dir, ListKey, MissingKey, OfOne, OnEmpty, Over, Place};
 
 /// The names, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -119,6 +122,14 @@ enum Word {
     Least,
     /// `max`.
     Greatest,
+    /// `stdev`.
+    Deviation,
+    /// `stdevp`.
+    DeviationAll,
+    /// `var`.
+    Variance,
+    /// `varp`.
+    VarianceAll,
 }
 
 #[verus_verify]
@@ -141,6 +152,10 @@ impl Word {
                 | (Self::Mean, Self::Mean)
                 | (Self::Least, Self::Least)
                 | (Self::Greatest, Self::Greatest)
+                | (Self::Deviation, Self::Deviation)
+                | (Self::DeviationAll, Self::DeviationAll)
+                | (Self::Variance, Self::Variance)
+                | (Self::VarianceAll, Self::VarianceAll)
         )
     }
 
@@ -154,13 +169,18 @@ impl Word {
     #[verus_spec(r =>
         ensures
             r == {
-                &&& self is Sum || self is Mean ==> !(kind is Time)
+                &&& self is Sum || self is Mean || self.spreads() ==> !(kind is Time)
                 &&& self is Least || self is Greatest ==> kind is Time || kind is Num
             },
     )]
     const fn reads(self, kind: Kind) -> bool {
         match self {
-            Self::Sum | Self::Mean => !matches!(kind, Kind::Time),
+            Self::Sum
+            | Self::Mean
+            | Self::Deviation
+            | Self::DeviationAll
+            | Self::Variance
+            | Self::VarianceAll => !matches!(kind, Kind::Time),
             Self::Least | Self::Greatest => matches!(kind, Kind::Time | Kind::Num),
             Self::Count | Self::Distinct | Self::Values => true,
         }
@@ -192,7 +212,16 @@ impl Word {
             Word::Mean => Function::Mean,
             Word::Least => Function::Least,
             Word::Greatest => Function::Greatest,
+            Word::Deviation => Function::Deviation(Over::Sample),
+            Word::DeviationAll => Function::Deviation(Over::Population),
+            Word::Variance => Function::Variance(Over::Sample),
+            Word::VarianceAll => Function::Variance(Over::Population),
         }
+    }
+
+    /// Whether it is a spread.
+    spec fn spreads(self) -> bool {
+        is_spread(self.function())
     }
 }
 
@@ -221,6 +250,7 @@ spec fn asked_all(asks: Seq<Ask>) -> Seq<Asked> {
 pub open spec fn is_word(w: Text) -> bool {
     ||| w == "count"@ || w == "c"@ || w == "dc"@ || w == "distinct_count"@ || w == "values"@
     ||| w == "sum"@ || w == "avg"@ || w == "mean"@ || w == "min"@ || w == "max"@
+    ||| w == "stdev"@ || w == "stdevp"@ || w == "var"@ || w == "varp"@
 }
 
 /// Whether a name is one of a field.
@@ -286,8 +316,16 @@ proof fn lemma_small()
         fold(Case::Ascii, "mean"@) == "mean"@,
         fold(Case::Ascii, "min"@) == "min"@,
         fold(Case::Ascii, "max"@) == "max"@,
+        fold(Case::Ascii, "stdev"@) == "stdev"@,
+        fold(Case::Ascii, "stdevp"@) == "stdevp"@,
+        fold(Case::Ascii, "var"@) == "var"@,
+        fold(Case::Ascii, "varp"@) == "varp"@,
 {
-    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max"];
+    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp"];
+    assert(fold(Case::Ascii, "stdev"@) =~= "stdev"@);
+    assert(fold(Case::Ascii, "stdevp"@) =~= "stdevp"@);
+    assert(fold(Case::Ascii, "var"@) =~= "var"@);
+    assert(fold(Case::Ascii, "varp"@) =~= "varp"@);
     assert(fold(Case::Ascii, "count"@) =~= "count"@);
     assert(fold(Case::Ascii, "c"@) =~= "c"@);
     assert(fold(Case::Ascii, "dc"@) =~= "dc"@);
@@ -334,6 +372,24 @@ proof fn lemma_words_summed()
     assert("mean"@.len() == 4 && "min"@.len() == 3 && "count"@.len() == 5 && "dc"@.len() == 2);
 }
 
+/// The words of a spread.
+#[verifier::spinoff_prover]
+proof fn lemma_words_spread()
+    ensures
+        function("stdev"@) == Some(Function::Deviation(Over::Sample)),
+        function("stdevp"@) == Some(Function::Deviation(Over::Population)),
+        function("var"@) == Some(Function::Variance(Over::Sample)),
+        function("varp"@) == Some(Function::Variance(Over::Population)),
+{
+    hide(fold);
+    lemma_small();
+    letters!["count" "c" "dc" "distinct_count" "estdc" "sum" "avg" "mean" "sumsq" "min" "max" "range" "stdev" "stdevp" "var" "varp"];
+    assert("stdev"@.len() == 5 && "stdev"@[0] == 's' && "stdev"@[1] == 't');
+    assert("stdevp"@.len() == 6 && "stdevp"@[0] == 's');
+    assert("var"@.len() == 3 && "var"@[0] == 'v');
+    assert("varp"@.len() == 4 && "varp"@[0] == 'v');
+}
+
 /// The words are the functions.
 pub(in crate::spl) proof fn lemma_words()
     ensures
@@ -347,9 +403,14 @@ pub(in crate::spl) proof fn lemma_words()
         function("mean"@) == Some(Function::Mean),
         function("min"@) == Some(Function::Least),
         function("max"@) == Some(Function::Greatest),
+        function("stdev"@) == Some(Function::Deviation(Over::Sample)),
+        function("stdevp"@) == Some(Function::Deviation(Over::Population)),
+        function("var"@) == Some(Function::Variance(Over::Sample)),
+        function("varp"@) == Some(Function::Variance(Over::Population)),
 {
     lemma_words_counted();
     lemma_words_summed();
+    lemma_words_spread();
 }
 
 } // verus!
@@ -365,7 +426,7 @@ pub(in crate::spl) proof fn lemma_words()
 fn word(name: &str) -> Option<Word> {
     proof! {
         lemma_words();
-        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max"];
+        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp"];
         assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "mean"@[0] == 'm' && "min"@[0] == 'm' && "max"@[0] == 'm');
         assert("dc"@[0] != "c"@[0] && "dc"@.len() != "count"@.len());
     }
@@ -383,6 +444,14 @@ fn word(name: &str) -> Option<Word> {
         Some(Word::Least)
     } else if name == "max" {
         Some(Word::Greatest)
+    } else if name == "stdev" {
+        Some(Word::Deviation)
+    } else if name == "stdevp" {
+        Some(Word::DeviationAll)
+    } else if name == "var" {
+        Some(Word::Variance)
+    } else if name == "varp" {
+        Some(Word::VarianceAll)
     } else {
         None
     }
@@ -1147,6 +1216,9 @@ fn aggregate(me: &Lowering, ask: &Ask, table: &Table) -> Aggregate {
         Word::Sum | Word::Mean | Word::Least | Word::Greatest => {
             of_numbers(me, ask, &name, field.term, table)
         }
+        Word::Deviation | Word::DeviationAll | Word::Variance | Word::VarianceAll => {
+            spread(me, ask, &name, field.term, table)
+        }
     }
 }
 
@@ -1202,7 +1274,7 @@ fn many(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Aggr
 /// `sum(f)`, `avg(f)`, `min(f)`, `max(f)`: of the values of a field, which are one of a time.
 #[verus_spec(r =>
     requires
-        super::counted_said::is_raw(ask.word.function()) && !(ask.word is Count),
+        super::counted_said::is_raw(ask.word.function()) && !(ask.word is Count) && !ask.word.spreads(),
         ask.of matches Some((_, of)) && reads_field(*me, *table, of@, term),
         name@ == column_of(ask.name@),
     ensures
@@ -1237,6 +1309,38 @@ fn of_numbers(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -
         }
         assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
             lemma_field_read(cols_of(*table), ask.asked(), word, t, r.formal(), a);
+        }
+        assert(is_made(*me, *table, ask.asked(), Some(t), r));
+    }
+    r
+}
+
+/// `stdev(f)`, `var(f)`: the spread of the values of a field, 0 of one value.
+#[verus_spec(r =>
+    requires
+        ask.word.spreads(),
+        ask.of matches Some((_, of)) && reads_field(*me, *table, of@, term),
+        name@ == column_of(ask.name@),
+    ensures
+        exists|t: Option<Term>| #[trigger] is_made(*me, *table, ask.asked(), t, r),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the proof names them")
+)]
+fn spread(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Aggregate {
+    proof_decl! { let ghost t = term; }
+    let agg = match ask.word {
+        Word::Deviation => Agg::Stdev(term, Over::Sample, OfOne::Zero),
+        Word::DeviationAll => Agg::Stdev(term, Over::Population, OfOne::Zero),
+        Word::Variance => Agg::Variance(term, Over::Sample, OfOne::Zero),
+        _ => Agg::Variance(term, Over::Population, OfOne::Zero),
+    };
+    proof_decl! { let ghost made = agg; }
+    let r = Aggregate::new(name, agg).with("elements", "each");
+    proof! {
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
+            lemma_spread_read(cols_of(*table), ask.asked(), made, t, r.formal(), a);
         }
         assert(is_made(*me, *table, ask.asked(), Some(t), r));
     }
@@ -1632,7 +1736,7 @@ proof fn lemma_word_plain(w: Text)
 {
     hide(function);
     lemma_words();
-    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max"];
+    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp"];
 }
 
 /// What a plain item asks.
