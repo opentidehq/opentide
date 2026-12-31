@@ -2,9 +2,20 @@
 //!
 //! Verus: pending #5243
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use opentide_core::ByteSpan;
+use vstd::prelude::*;
+
 use super::convert::as_text;
+#[cfg(verus_keep_ghost)]
+use super::sourced::{lemma_pipeline, walks_tabular};
+#[cfg(verus_keep_ghost)]
+use super::staged::{
+    lemma_all_stages, lemma_eased, lemma_no_stage, lemma_one_stage, lemma_past_room,
+    lemma_same_rows, lemma_where_stage, walks_first, walks_stage, walks_stages,
+};
 use super::tree::{Does, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
 use super::{Kql, copies};
@@ -47,59 +58,142 @@ pub(super) fn reads(term: &Term, name: &str) -> bool {
     field_of(term) == Some(name)
 }
 
+#[verus_verify]
 impl Kql<'_> {
     /// A pipeline.
+    #[verus_spec(r =>
+        ensures
+            old(self).level < super::MOST_LEVELS ==> walks_tabular(*old(self), *final(self), r, *of),
+    )]
     pub(super) fn tabular(&mut self, of: &Tabular) -> Table {
         let table = self.source(&of.source);
-        self.stages(&of.stages, table)
+        proof_decl! { let ghost (mid, first) = (*self, table); }
+        let r = self.stages(&of.stages, table);
+        proof! {
+            if old(self).level < super::MOST_LEVELS {
+                lemma_pipeline(*old(self), mid, first, *self, r, *of);
+            }
+        }
+        r
     }
 
     /// The stages after a table.
-    pub(super) fn stages(&mut self, of: &[Stage], mut table: Table) -> Table {
+    #[verus_spec(r =>
+        ensures
+            walks_stages(*old(self), table, *final(self), r, of@),
+    )]
+    pub(super) fn stages(&mut self, of: &[Stage], table: Table) -> Table {
         let wanted = Rc::new(copies::wanted(of));
-        for stage in of {
+        let mut made = table;
+        let mut i = 0;
+        proof! { lemma_no_stage(*self, made, of@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                walks_first(*old(self), table, *self, made, of@, i as nat),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
             if self.is_too_much() {
-                return table;
+                proof! { lemma_past_room(*old(self), table, *self, made, of@, i as nat); }
+                return made;
             }
-            let at = self.s.place(stage.at);
-            table = Self::let_go(table, false);
-            table.copies.want(&wanted);
-            if let Does::As(name, number) = &stage.is {
-                table = self.named_as(stage.at, name, *number, table);
-                table.split.clear();
-                continue;
-            }
-            table = self.stage(stage, table);
-            // A function that ends in a `union` leaves one at the end as well.
-            if !matches!(stage.is, Does::Union(_) | Does::Invoke(_)) {
-                table.split.clear();
-            }
-            table.plan = table.plan.at(at, self.s.via());
-            table.plan = self.s.eased(table.plan);
-            self.takes_plans();
+            proof_decl! { let ghost (was, before) = (*self, made); }
+            made = self.one_stage(&of[i], made, &wanted);
+            proof! { lemma_one_stage(*old(self), table, was, before, *self, made, of@, i as nat); }
+            i += 1;
         }
-        Self::let_go(table, true)
+        proof_decl! { let ghost last = made; }
+        let r = Self::let_go(made, true);
+        proof! { lemma_all_stages(*old(self), table, *self, last, r, of@); }
+        r
     }
 
+    /// A stage, with its place, and what is counted of it.
+    #[verus_spec(r =>
+        ensures
+            walks_stage(*old(self), table, *final(self), r, *of),
+    )]
+    fn one_stage(&mut self, of: &Stage, table: Table, wanted: &Rc<BTreeSet<String>>) -> Table {
+        let at = self.s.place(of.at);
+        proof_decl! { let ghost given = table; }
+        let mut table = Self::let_go(table, false);
+        table.copies.want(wanted);
+        if let Does::As(name, number) = &of.is {
+            return self.as_named(of.at, name, *number, table);
+        }
+        proof_decl! { let ghost (was, before) = (*self, table); }
+        let mut made = self.stage(of, table);
+        proof_decl! { let ghost (done, bare) = (*self, made); }
+        // A function that ends in a `union` leaves one at the end as well.
+        if !matches!(of.is, Does::Union(_) | Does::Invoke(_)) {
+            made.split.clear();
+        }
+        let placed = made.plan.at(at, self.s.via());
+        proof_decl! { let ghost set = placed; }
+        let plan = self.s.eased(placed);
+        let r = Table { plan, ..made };
+        self.takes_plans();
+        proof! { lemma_eased(was, given, before, done, bare, set, *self, r, *of); }
+        r
+    }
+
+    /// `as`, after which the next `union` is another.
+    // unproved(pending #5243): a name for rows
+    #[verus_verify(external_body)]
+    fn as_named(&mut self, at: ByteSpan, name: &str, number: Option<usize>, table: Table) -> Table {
+        let mut table = self.named_as(at, name, number, table);
+        table.split.clear();
+        table
+    }
+
+    /// A stage.
+    #[verus_spec(r =>
+        ensures
+            walks_stage(*old(self), table, *final(self), r, *of),
+    )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table) -> Table {
+        proof_decl! { let ghost was = table; }
         let at = of.at;
         match &of.is {
-            Does::Where(predicate) => self.filtered(table, predicate.as_ref()),
-            Does::Extend(items) => self.extended(table, items),
+            Does::Where(predicate) => {
+                let r = self.filtered(table, predicate.as_ref());
+                proof! { lemma_where_stage(*old(self), was, *self, r, *of); }
+                r
+            }
             Does::Serialize => {
                 self.s.leave_out(at, "it changes no row");
+                proof! { lemma_same_rows(*old(self), was, *self, *of); }
                 table
             }
+            Does::Reorder => {
+                self.s
+                    .leave_out(at, "the order of the columns changes no alert");
+                proof! { lemma_same_rows(*old(self), was, *self, *of); }
+                table
+            }
+            Does::Render => {
+                self.s.leave_out(at, "it draws the rows and changes none");
+                proof! { lemma_same_rows(*old(self), was, *self, *of); }
+                table
+            }
+            _ => self.other_stage(of, table),
+        }
+    }
+
+    /// Every stage that is not proved yet.
+    // unproved(pending #5243): the stages that add, group or join
+    #[verus_verify(external_body)]
+    fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
+        let at = of.at;
+        match &of.is {
+            Does::Where(_) | Does::Serialize | Does::Reorder | Does::Render => table,
+            Does::Extend(items) => self.extended(table, items),
             Does::Project(items) => {
                 let (table, items, _) = self.over(table, |kql, row| kql.items(items, row));
                 Self::projected(table, items)
             }
             Does::Fewer(keeps, columns) => self.fewer(table, columns, *keeps, at),
-            Does::Reorder => {
-                self.s
-                    .leave_out(at, "the order of the columns changes no alert");
-                table
-            }
             Does::Rename(pairs) => self.renamed(table, pairs, at),
             Does::Count(name) => {
                 let table = Self::unordered(table);
@@ -138,10 +232,6 @@ impl Kql<'_> {
             }
             Does::SampleDistinct(count, column) => {
                 self.sample_distinct(table, count.as_ref(), column.as_ref(), at)
-            }
-            Does::Render => {
-                self.s.leave_out(at, "it draws the rows and changes none");
-                table
             }
             Does::As(name, number) => self.named_as(at, name, *number, table),
             Does::Union(union) => self.union(union, Some(table), at),
