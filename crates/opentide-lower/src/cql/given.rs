@@ -14,7 +14,8 @@ use vstd::prelude::*;
 use super::meaning::values::{all_items, listed_fields};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, args_of, argument, field, field_named, field_of, literal, other, ticked,
+    self, Asked, args_of, argument, field, field_named, field_of, literal, other, parameter_of,
+    ticked,
 };
 
 /// What an argument names a field by.
@@ -126,6 +127,8 @@ pub(super) fn is_ticked(name: &str) -> bool {
 #[verus_spec(r =>
     ensures
         forall|q: Asked| #[trigger] field_named(q, *arg) == as_field(q, r),
+        r is Field ==> parameter_of(*arg) is None,
+        r is Default ==> parameter_of(*arg) is Some,
 )]
 pub(super) fn field_in(arg: &Arg) -> Named {
     let parameter = match &arg.is {
@@ -163,6 +166,8 @@ pub(super) fn field_in(arg: &Arg) -> Named {
 #[verus_spec(r =>
     ensures
         forall|q: Asked| #[trigger] field_of(q, args_of(*call), name@) == as_field(q, r),
+        r is Field ==> (argument(args_of(*call), name@) matches Some(a) && parameter_of(a) is None),
+        r is Default ==> (argument(args_of(*call), name@) matches Some(a) && parameter_of(a) is Some),
 )]
 pub(super) fn named(call: &Call, name: &str) -> Named {
     proof! { lemma_argument(call.args@, name@); }
