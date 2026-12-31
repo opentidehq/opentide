@@ -442,7 +442,8 @@ impl Lowerer<'_> {
                 // A value reads what the assignments before it set. On a row of
                 // this branch the columns of other branches hold what the fields
                 // held.
-                let Some((name, value, number)) = self.usual_value(assignment, &flow.cols) else {
+                let Some((name, value, number)) = self.assigned_value(assignment, &flow.cols)
+                else {
                     return false;
                 };
                 let value = self.of_branch(i, value, step.at);
