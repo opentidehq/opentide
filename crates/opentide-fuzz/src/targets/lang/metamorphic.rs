@@ -275,6 +275,18 @@ fn between(comments: &Comments, text: &str, lexemes: &[ByteSpan]) -> &'static st
     }
 }
 
+/// Whether a backtick of the SPL `text` opens no comment and no macro: a lone one, or
+/// one in the raw text of a `TERM(`. A macro call runs from a backtick to the next one,
+/// so the first backtick of a comment put after it closes it: in `` TERM(`c ``` x ``` ``
+/// the call is `` `c ` `` and no comment is left (#5773).
+fn stray_backtick(text: &str, lexemes: &[ByteSpan]) -> bool {
+    lexemes.iter().any(|l| {
+        let token = cut(text, l.start, l.end);
+        let paired = token.len() > 1 && token.starts_with('`') && token.ends_with('`');
+        token.contains('`') && !paired && !token.starts_with(['"', '\''])
+    })
+}
+
 /// Whether `open`, which starts a comment that `close` ends, stands in `text`
 /// outside a comment, a regular expression and a quoted token: one that closes nowhere. It can start inside a token, as in
 /// ES|QL's `*/*`.
@@ -352,7 +364,8 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
     // the lexer reads as text while nothing closes it (`*/*`, #4868).
     if let Some((open, close)) = comments.block.filter(|marks| {
         !(opens_nothing(text, lexemes, *marks)
-            || language == LanguageId::Eql && runs_on(text, lexemes, *marks))
+            || language == LanguageId::Eql && runs_on(text, lexemes, *marks)
+            || language == LanguageId::Spl && stray_backtick(text, lexemes))
     }) {
         let edits = gaps
             .iter()
@@ -867,6 +880,20 @@ mod tests {
                 written(LanguageId::Spl, text)[0],
                 ("block_comments", commented.to_owned())
             );
+        }
+    }
+
+    /// A lone backtick pairs with the first of a comment put after it, so an SPL text with
+    /// one gets no block comment (#5773).
+    #[test]
+    fn a_text_with_a_stray_backtick_gets_no_block_comment() {
+        for text in ["TERM(`c ", "index=a TERM(`venc b) c", "x TERM(a`) y"] {
+            let names = names(LanguageId::Spl, text);
+            assert!(!names.contains(&"block_comments"), "{text}: {names:?}");
+        }
+        for text in ["a `m` b", "a \"`\" b", "a ```c``` b"] {
+            let names = names(LanguageId::Spl, text);
+            assert!(names.contains(&"block_comments"), "{text}: {names:?}");
         }
     }
 
