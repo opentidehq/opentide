@@ -2379,7 +2379,8 @@ pub open spec fn left_whole(t: Ty, several: bool) -> bool {
 
 /// The row of the profile that says what a rounding of anything else gives, by the type
 /// of its first argument and, of `ROUND` with a second one, the decimals the query
-/// writes: `None` where it writes none, or not from 0 to 15, which is a box. Where only
+/// writes: `None` where it writes none, or below 0, or, but for a whole number, above 15,
+/// which is a box. Where only
 /// the mapping says the type, a row looks at the value: a whole number is itself, and
 /// without decimals so is a list of them. With decimals, `0` also, it is one value's
 /// function, null of several (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`).
@@ -2419,12 +2420,11 @@ pub open spec fn rounding_row(name: Text, t: Ty, several: bool, digits: Option<i
         }
     } else {
         match digits {
+            Some(d) if d >= 0 && whole_type(t) => Some(("operator"@, "round_whole"@)),
             Some(d) if 0 <= d <= 15 => Some(
                 (
                     "operator"@,
-                    if whole_type(t) {
-                        "round_whole"@
-                    } else if d == 0 {
+                    if d == 0 {
                         if open {
                             "round_one_open"@
                         } else {

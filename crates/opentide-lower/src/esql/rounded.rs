@@ -374,6 +374,56 @@ proof fn lemma_left_says(l: Lower<'_>, r: Val, of: Expr, c: Call, stands: Stands
     }
 }
 
+/// A number that the query writes, where a proved rounding is said to be it: that is never
+/// so, since no rounding of a constant is proved.
+#[verifier::spinoff_prover]
+proof fn lemma_literal(l: Lower<'_>, r: Val, name: Text, args: Seq<Expr>, stands: Stands)
+    requires
+        rounding_proved(name, args),
+        gives_expr(l, r, args[0], stands),
+        bare(l, r, args[0], stands),
+        int_of(r) is Some,
+    ensures
+        gives_scalars(l, r, name, args, stands),
+{
+    hide(covered);
+    hide(steady);
+    hide(meaning::value);
+    let x = args[0];
+    let cols = cols_of(l.env);
+    assert(!written_only(x));
+    assert(!(l.aggs is None && typed(cols, x))) by {
+        reveal_with_fuel(meaning::row_free, 2);
+    }
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) && bare(l, r, of, stands) by {
+        let c = match of.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if l.aggs is None && typed(cols, of) {
+            lemma_part_typed(cols, of, c);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger fits(l, q, w, at), covered(q, stands.choosing, of)]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(
+                q,
+                stands,
+                of,
+            ) implies false by {
+            lemma_part(q, of, c, 0, stands);
+        }
+        reveal(bare);
+        assert(!is_condition(x));
+        assert(gives_expr(l, r, of, stands));
+        assert(bare(l, r, of, stands));
+    }
+}
+
 /// The first argument of a typed call is typed.
 proof fn lemma_part_typed(cols: meaning::Columns, of: Expr, c: Call)
     requires
@@ -786,7 +836,7 @@ pub(super) fn rounding_row(
     let whole = matches!(ty, Ty::Int | Ty::Long);
     if several {
         let digits = digits?;
-        if !(0..=15).contains(&digits) {
+        if digits < 0 || digits > 15 && !whole {
             return None;
         }
         let row = if whole {
@@ -852,7 +902,7 @@ proof fn lemma_ten_grows(a: nat, b: nat)
 #[verus_verify]
 impl Lower<'_> {
     /// `CEIL`, `FLOOR` and `ROUND`. Asked of the engine where the query does not write the
-    /// decimals or they are not from 0 to 15, and where the row's expression is too large.
+    /// decimals, or writes some below 0 or, but for a whole number, above 15, and where the row's expression is too large.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
@@ -887,9 +937,8 @@ impl Lower<'_> {
         }
         let ty = of.ty;
         let one = several || of.one || matches!(ty, Ty::Double);
-        let again = of.again();
-        let mut values = vec![of];
         let mut digits = None;
+        let mut second_argument = None;
         if several {
             let power = self.value(&args[1], stands);
             proof! {
@@ -899,6 +948,21 @@ impl Lower<'_> {
                 }
             }
             digits = power.int();
+            // A number that the query writes stays one that it writes, for a function around
+            // it that needs one: `SUBSTRING(s, ROUND(2, 0))`.
+            if is_whole && of.int().is_some() && matches!(digits, Some(0..)) {
+                proof! {
+                    if said {
+                        lemma_literal(*old(self), of, function@, args@, stands);
+                    }
+                }
+                return of;
+            }
+            second_argument = Some(power);
+        }
+        let again = of.again();
+        let mut values = vec![of];
+        if let Some(power) = second_argument {
             values.push(power);
         }
         let row = rounding_row(function, ty, several, digits);

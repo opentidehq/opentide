@@ -161,7 +161,9 @@ pub open spec fn rounding_rows() -> bool {
 /// What the proof of a rounding takes of the values it is asked for, as [`agrees_rows`]
 /// does: only without decimals, and of a list, is it a list, and the engine asked for the
 /// function itself, where the row's expression is too large to be written, answers what
-/// the row gives.
+/// the row gives. An answer is one for the same values whatever their type is: two roundings
+/// of one query, of a known `double` and of a column of another type, that read the same
+/// whole number of an event are 5.0 and 5, and such an event is left out.
 #[verifier::opaque]
 pub(super) open spec fn agrees_rounding(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (rounding_proved(c.name@, c.args@) ==> {
