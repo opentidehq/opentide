@@ -55,10 +55,7 @@ use super::super::calls::texts::{read_anew, rewritten, taken};
 #[cfg(verus_keep_ghost)]
 use super::super::calls::times::{dated, instant};
 #[cfg(verus_keep_ghost)]
-use super::super::terms::{
-    at_or_after, before as ends_after, later_search_holds, name_of, search_holds, text_of,
-    window_from, window_to,
-};
+use super::super::terms::{later_search_holds, name_of, search_holds, text_of, window_fails};
 #[cfg(verus_keep_ghost)]
 use super::super::values::typing::{Checked, checked, known, refused};
 #[cfg(verus_keep_ghost)]
@@ -68,9 +65,9 @@ use super::super::{Layout, On, column_of, field, is_arrival, known_of, open_name
 #[cfg(verus_keep_ghost)]
 use super::joined::flat;
 #[cfg(verus_keep_ghost)]
-use super::{Flow, Searched, boxed, on_row, shown_only};
+use super::{Flow, Searched, boxed, of_events, on_row, shown_only};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{time_or_missing, visible};
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::fits_name;
 #[cfg(verus_keep_ghost)]
@@ -265,20 +262,16 @@ pub(in crate::spl) open spec fn option_flag(of: plain::Stage, name: Text) -> boo
 }
 
 // ---- search
-/// Where a search sets no window of its own, the run's holds: "A run selects by
-/// `_time`, from included to excluded" (profile, "time"). Both ends of the search's
-/// window are `Missing` only where it sets none ([`terms`](super::super::terms), "The
-/// window").
-pub(in crate::spl) open spec fn in_run(s: Searched, on: On, of: plain::Search) -> bool {
-    (window_from(on, of, false) is Missing && window_to(on, of, false) is Missing) ==> {
-        &&& at_or_after(on, "_time"@, time_or_missing(s.start))
-        &&& ends_after(on, "_time"@, time_or_missing(s.end))
-    }
+/// Whether Splunk fails the search for the window that a command sets, at the start of the
+/// search ([`window_fails`]): it is asked once, not of a row, and no row changes it.
+/// `last` is for `tstats`.
+pub(in crate::spl) open spec fn window_refused(s: Searched, of: plain::Search, last: bool) -> bool {
+    window_fails(on_row(s, of_events(), Seq::empty()), of, last)
 }
 
 /// Whether `search` keeps a row: at the start, an event of its source (`events`, the
-/// profile's) in its window that its terms hold of; further down, a row that its terms
-/// hold of.
+/// profile's) in its window, or the run's where it sets none, that its terms hold of;
+/// further down, a row that its terms hold of.
 pub(in crate::spl) open spec fn finds(
     s: Searched,
     cols: Layout,
@@ -288,7 +281,7 @@ pub(in crate::spl) open spec fn finds(
 ) -> bool {
     let on = on_row(s, cols, row);
     if first {
-        at(row, "$source"@) == Value::Str("events"@) && search_holds(on, of) && in_run(s, on, of)
+        at(row, "$source"@) == Value::Str("events"@) && search_holds(on, s.run, of)
     } else {
         later_search_holds(on, of)
     }
@@ -2567,7 +2560,8 @@ pub(in crate::spl) open spec fn terms_stop(s: Searched, of: plain::Asked) -> boo
 
 /// Whether Splunk may fail the search at one of these commands, where the table before
 /// it is `before`: at a form that is a box; where its check refuses an expression of
-/// `where` or `eval`; where it may fail a subsearch of a `search` ([`terms_stop`]); and at
+/// `where` or `eval`; at a `search` that begins the search with a window that Splunk refuses
+/// ([`window_refused`]); where it may fail a subsearch of one ([`terms_stop`]); and at
 /// `require` without rows ("`require` fails a search that has
 /// no rows", `commands.toml`).
 pub(in crate::spl) open spec fn stops(
@@ -2580,6 +2574,11 @@ pub(in crate::spl) open spec fn stops(
 {
     ||| boxes(s, of, first, before)
     ||| of.name@ == "require"@ && of.does is Unread && before.rows.len() == 0
+    ||| first && (of.does matches plain::Does::Search(Some(search)) && window_refused(
+        s,
+        search,
+        false,
+    ))
     ||| of.does matches plain::Does::Search(Some(search)) && (search.terms matches Some(terms)
         && terms_stop(s, terms))
 }

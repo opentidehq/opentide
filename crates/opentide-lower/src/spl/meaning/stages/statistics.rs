@@ -57,8 +57,7 @@ use super::super::super::plain;
 use super::super::super::table::{Clock, Column, Kind};
 #[cfg(verus_keep_ghost)]
 use super::super::terms::{
-    Unit, at_or_after, before as ends_after, holds, indexed_within, instant, midnight, nanos,
-    text_of, unit, window_from, window_to, written_number,
+    Unit, between_ends, holds, in_window, instant, midnight, nanos, text_of, unit, written_number,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::values::typing::{checked, known, refused};
@@ -66,13 +65,13 @@ use super::super::values::typing::{checked, known, refused};
 use super::super::values::{truth, value};
 #[cfg(verus_keep_ghost)]
 use super::super::{
-    Layout, can_hold, column_of, is_arrival, known_of, may_have, place_of, plain as as_seconds,
-    zone_of,
+    Layout, can_hold, column_of, field, is_arrival, known_of, may_have, place_of,
+    plain as as_seconds, zone_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::rows::{
     alike_but, at, boxes, field_of, number_start, option, option_flag, option_says, options_in,
-    picks, row_key, same_row, shown, starred, texts_held, texts_of, whole,
+    picks, row_key, same_row, shown, starred, texts_held, texts_of, whole, window_refused,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Flow, Searched, boxed, of_events, on_row};
@@ -2128,14 +2127,9 @@ pub open spec fn moved_clock(before: Layout, after: Layout, row: Record) -> Reco
 // ---- tstats
 /// Whether a `tstats` counts an event: one of its source, in its window, that its terms
 /// hold of. The last `earliest` and the last `latest` count (cases "tstats: the last of
-/// two starts counts"); without one of them the run's window holds.
+/// two starts counts"); where it sets no window, the run's holds, with its edges.
 pub(in crate::spl) open spec fn tstats_counts(s: Searched, of: plain::Tstats, row: Record) -> bool {
     let on = on_row(s, of_events(), row);
-    let run = at_or_after(on, "_time"@, time_or_missing(s.start)) && ends_after(
-        on,
-        "_time"@,
-        time_or_missing(s.end),
-    );
     &&& at(row, "$source"@) == Value::Str(
         match of.source {
             plain::Source::Model(name) => name@,
@@ -2144,13 +2138,15 @@ pub(in crate::spl) open spec fn tstats_counts(s: Searched, of: plain::Tstats, ro
     )
     &&& match of.terms {
         Some(search) => {
-            let (from, to) = (window_from(on, search, true), window_to(on, search, true));
-            &&& at_or_after(on, "_time"@, from) && ends_after(on, "_time"@, to)
-            &&& from is Missing && to is Missing ==> run
-            &&& indexed_within(on, search.times@)
+            &&& in_window(on, s.run, search, true)
             &&& search.terms matches Some(terms) ==> holds(on, terms)
         },
-        None => run,
+        None => between_ends(
+            instant(field(on, "_time"@)),
+            time_or_missing(s.run.start),
+            time_or_missing(s.run.end),
+            s.run.edges,
+        ),
     }
 }
 
@@ -2287,9 +2283,9 @@ pub(in crate::spl) open spec fn tstats_command(
 
 // ---- Where Splunk fails the search
 /// Whether Splunk may fail the search at one of these commands, where the table before
-/// it is `before`: at a form that is a box, among them all that it refuses, and at a
-/// `tstats` of a data model that it does not have ("Data model 'Endpoint' was not
-/// found").
+/// it is `before`: at a form that is a box, among them all that it refuses; at a `tstats`
+/// of a data model that it does not have ("Data model 'Endpoint' was not found"); and at
+/// one with a window that Splunk refuses ([`window_refused`]).
 pub(in crate::spl) open spec fn stops(
     s: Searched,
     of: plain::Stage,
@@ -2298,6 +2294,8 @@ pub(in crate::spl) open spec fn stops(
 ) -> bool {
     ||| boxes(s, of, first, before)
     ||| of.does matches plain::Does::Tstats(tstats) && tstats.source is Model
+    ||| of.does matches plain::Does::Tstats(tstats) && (tstats.terms matches Some(search)
+        && window_refused(s, search, true))
 }
 
 } // verus!

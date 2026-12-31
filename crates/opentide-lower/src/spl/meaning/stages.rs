@@ -54,7 +54,7 @@ use super::super::table::Clock;
 #[cfg(verus_keep_ghost)]
 use super::{Layout, On};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Event};
+use opentide_semantics::env::{Env, Event, Run};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -84,12 +84,11 @@ pub ghost struct Searched {
     pub zone: Option<Text>,
     /// The search with its macros expanded.
     pub read: Text,
-    /// Where the time range that the search is run over starts, from the time range
-    /// picker or the schedule; none for "All time". It holds where the search sets no
-    /// window of its own ([`terms`](super::terms), "The window").
-    pub start: Option<int>,
-    /// Where it ends; none where it has no end.
-    pub end: Option<int>,
+    /// The times of the run: the range that the search is run over, from the time range
+    /// picker or the schedule, with its edges; no start and no end for "All time". It
+    /// holds where the search sets no window of its own ([`terms`](super::terms), "The
+    /// window").
+    pub run: Run,
     /// The events the search can read, each as its row: `$time` is its `_time` and
     /// `$arrived` its `_indextime` (profile, "fields"). Their order says nothing.
     pub events: Seq<Record>,
@@ -146,8 +145,7 @@ pub(in crate::spl) open spec fn searched(w: World, of: Whole) -> Searched {
         now: w.run.now,
         zone: of.zone,
         read: of.read,
-        start: w.run.start,
-        end: w.run.end,
+        run: w.run.times(),
         events: w.run.events.map_values(|e: Event| event_row(e)),
     }
 }
@@ -630,6 +628,38 @@ pub(in crate::spl) open spec fn pipeline_stops(s: Searched, of: plain::Pipeline)
             flows.len() == 1,
             flows.last(),
         )
+}
+
+/// Whether Splunk fails a whole search for the window it sets, whatever its events are: its
+/// first stage reads them in a window that Splunk refuses
+/// ([`window_refused`](rows::window_refused)). A `search` further down sets none, and what
+/// a subsearch does to the search around it is [`stops`]' to say.
+pub(in crate::spl) open spec fn fails(s: Searched, of: plain::Pipeline) -> bool {
+    of.stages@.len() > 0 && match of.stages@[0].does {
+        plain::Does::Search(Some(search)) => rows::window_refused(s, search, false),
+        plain::Does::Tstats(tstats) => tstats.terms matches Some(search) && rows::window_refused(
+            s,
+            search,
+            true,
+        ),
+        _ => false,
+    }
+}
+
+/// Whether the search as a whole may give `after`: no row where Splunk fails it for its
+/// window, so not the 0 of a `stats count` over nothing either ("When any part fails the
+/// run, the run gives no rows"); else what its pipeline may give. Where Splunk only may
+/// fail it, [`pipeline_stops`] says so.
+pub(in crate::spl) open spec fn whole_search(
+    s: Searched,
+    of: plain::Pipeline,
+    after: Flow,
+) -> bool {
+    if fails(s, of) {
+        after.rows.len() == 0
+    } else {
+        pipeline(s, of, after)
+    }
 }
 
 /// A pipeline with no stage gives no rows.

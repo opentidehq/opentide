@@ -19,13 +19,13 @@ use super::super::super::values::typing::{checked, refused};
 #[cfg(verus_keep_ghost)]
 use super::super::super::values::{truth, value};
 #[cfg(verus_keep_ghost)]
-use super::super::super::{Layout, can_hold, column_of, place_of};
+use super::super::super::{Layout, can_hold, column_of, field, place_of};
 #[cfg(verus_keep_ghost)]
-use super::super::rows::{at, row_key, shown};
+use super::super::rows::{at, row_key, shown, window_refused};
 #[cfg(verus_keep_ghost)]
 use super::super::statistics::*;
 #[cfg(verus_keep_ghost)]
-use super::super::{Flow, Searched};
+use super::super::{Flow, Searched, of_events, on_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{mean, percentile_at, sum};
 #[cfg(verus_keep_ghost)]
@@ -1424,6 +1424,57 @@ pub(in crate::spl) proof fn check_tstats_source(
         !(tstats.source is Model) && tstats_counts(s, tstats, row) ==> at(row, "$source"@)
             == Value::Str("events"@),
 {
+}
+
+/// `tstats count` over a run of `[10, 20)` counts an event of time 10 and not one of 20,
+/// nor one of 9; without an end, or over a run that holds both its ends, it counts 20.
+pub(in crate::spl) proof fn check_tstats_in_run(s: Searched, of: plain::Tstats, row: Record, t: int)
+    requires
+        of.source is Events,
+        of.terms is None,
+        at(row, "$source"@) == Value::Str("events"@),
+        field(on_row(s, of_events(), row), "_time"@) == Value::Time(t),
+        s.run.start == Some(10int),
+    ensures
+        t == 10 && s.run.end == Some(20int) && s.run.edges is RightOpen ==> tstats_counts(
+            s,
+            of,
+            row,
+        ),
+        t == 20 && s.run.end == Some(20int) && s.run.edges is RightOpen ==> !tstats_counts(
+            s,
+            of,
+            row,
+        ),
+        t == 20 && s.run.end == Some(20int) && s.run.edges is Closed ==> tstats_counts(s, of, row),
+        t == 20 && s.run.end is None ==> tstats_counts(s, of, row),
+        t == 9 ==> !tstats_counts(s, of, row),
+{
+}
+
+/// `| tstats count where index=main earliest=-1h latest=-2h`: it counts no event, may fail
+/// the search, and the search gives no row, not even a count of 0.
+pub(in crate::spl) proof fn check_tstats_window_refused(
+    s: Searched,
+    of: plain::Pipeline,
+    tstats: plain::Tstats,
+    search: plain::Search,
+    row: Record,
+    before: Flow,
+    after: Flow,
+)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == plain::Does::Tstats(tstats),
+        tstats.terms == Some(search),
+        window_refused(s, search, true),
+    ensures
+        !tstats_counts(s, tstats, row),
+        stops(s, of.stages@[0], true, before),
+        super::super::whole_search(s, of, after) <==> after.rows.len() == 0,
+{
+    hide(super::super::super::terms::window_fails);
+    super::rows::check_window_any_row(s, search, true, of_events(), row);
 }
 
 } // verus!

@@ -15,15 +15,20 @@ use super::super::super::super::plain;
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::table::Clock;
 #[cfg(verus_keep_ghost)]
+use super::super::super::terms::{
+    Unit, ahead_at, moved, nanos, refused as refused_time, relative, run as letters_run, snapped,
+    steady, unit, window_fails, window_from, window_setters, window_to, wrapped, written_at,
+};
+#[cfg(verus_keep_ghost)]
 use super::super::super::values::{truth, value};
 #[cfg(verus_keep_ghost)]
-use super::super::super::{Layout, column_of, is_arrival, place_of};
+use super::super::super::{Layout, On, column_of, field, is_arrival, place_of, zone_of};
 #[cfg(verus_keep_ghost)]
 use super::super::rows::*;
 #[cfg(verus_keep_ghost)]
-use super::super::{Flow, Searched, boxed, is_box, on_row, shown_only};
+use super::super::{Flow, Searched, boxed, is_box, of_events, on_row, shown_only};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Match, find, read_number, split};
+use opentide_semantics::text::{Match, digits_value, find, leading, read_number, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, Text, Value, listed, one, texts};
 use vstd::prelude::*;
@@ -2077,6 +2082,190 @@ pub(in crate::spl) proof fn check_noop_said(of: plain::Stage)
 {
     reveal_strlit("noop");
     reveal_strlit("reverse");
+}
+
+// ---- The window of a search
+/// What a step of an offset comes to is the same on every row of a search.
+proof fn lemma_moved_any_row(a: On, b: On, at: int, by: Unit, many: int)
+    requires
+        a.zone == b.zone,
+        a.env == b.env,
+    ensures
+        moved(a, at, by, many) == moved(b, at, by, many),
+{
+    assert(zone_of(a) == zone_of(b));
+    if by is Days {
+        let to = at + many * by->Days_0 * 86400 * nanos();
+        assert forall|x: int| #[trigger] ahead_at(a, x) == ahead_at(b, x) by {}
+        assert forall|x: int| #[trigger] ahead_at(b, x) == ahead_at(a, x) by {}
+        assert(steady(a, at, to) == steady(b, at, to));
+    }
+}
+
+/// And so is what a whole offset comes to.
+proof fn lemma_relative_any_row(a: On, b: On, t: Text, at: int)
+    requires
+        a.zone == b.zone,
+        a.env == b.env,
+    ensures
+        relative(a, t, at) == relative(b, t, at),
+    decreases t.len(),
+{
+    hide(moved);
+    hide(snapped);
+    hide(unit);
+    assert(zone_of(a) == zone_of(b));
+    if t.len() > 0 && (t[0] == '+' || t[0] == '-') {
+        let body = t.skip(1);
+        let digits = leading(body) as int;
+        let many: int = if digits == 0 {
+            1
+        } else {
+            digits_value(body.take(digits)) as int
+        };
+        let length = letters_run(body.skip(digits)) as int;
+        let rest = body.skip(digits + length);
+        let sign: int = if t[0] == '-' {
+            -1
+        } else {
+            1
+        };
+        let named = unit(body.skip(digits).take(length));
+        if named is Some {
+            let by = named->0;
+            let amount = if by == Unit::Fixed(nanos()) {
+                wrapped(many as nat)
+            } else {
+                Some(many)
+            };
+            if amount is Some {
+                lemma_moved_any_row(a, b, at, by, sign * amount->0);
+                let next = moved(a, at, by, sign * amount->0);
+                if next is Some && rest.len() < t.len() {
+                    lemma_relative_any_row(a, b, rest, next->0);
+                }
+            }
+        }
+    } else if t.len() > 0 && t[0] == '@' {
+        let body = t.skip(1);
+        let length = letters_run(body) as int;
+        let rest = body.skip(length);
+        let next = snapped(zone_of(a), at, body.take(length));
+        if next is Some && rest.len() < t.len() {
+            lemma_relative_any_row(a, b, rest, next->0);
+        }
+    }
+}
+
+/// Whether Splunk refuses the window of a search does not depend on the row it is asked
+/// of, so [`window_refused`] may ask it of none.
+pub(in crate::spl) proof fn check_window_any_row(
+    s: Searched,
+    of: plain::Search,
+    last: bool,
+    cols: Layout,
+    row: Record,
+)
+    ensures
+        window_refused(s, of, last) == window_fails(on_row(s, cols, row), of, last),
+{
+    hide(relative);
+    hide(window_setters);
+    let (a, b) = (on_row(s, of_events(), Seq::empty()), on_row(s, cols, row));
+    assert forall|t: Text, at: int| #[trigger] relative(a, t, at) == relative(b, t, at) by {
+        lemma_relative_any_row(a, b, t, at);
+    }
+    assert forall|t: Text| #[trigger] written_at(a, t) == written_at(b, t) by {}
+    assert forall|t: Text| #[trigger] refused_time(a, t) == refused_time(b, t) by {}
+    assert(window_from(a, of, last) == window_from(b, of, last));
+    assert(window_to(a, of, last) == window_to(b, of, last));
+}
+
+/// `earliest=-1h latest=-2h | stats count`: Splunk fails a search with such a window, so it
+/// finds no event, may stop there, and gives no row at all: not the one row of a count of 0
+/// either, nor any other.
+pub(in crate::spl) proof fn check_window_refused(
+    s: Searched,
+    of: plain::Pipeline,
+    search: plain::Search,
+    cols: Layout,
+    row: Record,
+    before: Flow,
+    none: Flow,
+    one_row: Flow,
+)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == plain::Does::Search(Some(search)),
+        window_refused(s, search, false),
+        none.rows.len() == 0,
+        one_row.rows.len() == 1,
+    ensures
+        !finds(s, cols, search, true, row),
+        stops(s, of.stages@[0], true, before),
+        super::super::whole_search(s, of, none),
+        !super::super::whole_search(s, of, one_row),
+{
+    hide(window_fails);
+    check_window_any_row(s, search, false, cols, row);
+}
+
+/// A search whose window Splunk takes gives what its pipeline gives.
+pub(in crate::spl) proof fn check_window_taken(
+    s: Searched,
+    of: plain::Pipeline,
+    search: plain::Search,
+    after: Flow,
+)
+    requires
+        of.stages@.len() > 0,
+        of.stages@[0].does == plain::Does::Search(Some(search)),
+        !window_refused(s, search, false),
+    ensures
+        super::super::whole_search(s, of, after) == super::super::pipeline(s, of, after),
+{
+}
+
+/// `index=main` over a run of `[10, 20)`: an event of time 10 is found and one of 20 is not;
+/// over a run that holds both its ends, both are; without an end, 20 is.
+pub(in crate::spl) proof fn check_search_in_run(
+    s: Searched,
+    cols: Layout,
+    of: plain::Search,
+    row: Record,
+    t: int,
+)
+    requires
+        of.times@.len() == 0,
+        of.terms is None,
+        at(row, "$source"@) == Value::Str("events"@),
+        field(on_row(s, cols, row), "_time"@) == Value::Time(t),
+        s.run.start == Some(10int),
+    ensures
+        t == 10 && s.run.end == Some(20int) && s.run.edges is RightOpen ==> finds(
+            s,
+            cols,
+            of,
+            true,
+            row,
+        ),
+        t == 20 && s.run.end == Some(20int) && s.run.edges is RightOpen ==> !finds(
+            s,
+            cols,
+            of,
+            true,
+            row,
+        ),
+        t == 20 && s.run.end == Some(20int) && s.run.edges is Closed ==> finds(
+            s,
+            cols,
+            of,
+            true,
+            row,
+        ),
+        t == 20 && s.run.end is None ==> finds(s, cols, of, true, row),
+        t == 9 ==> !finds(s, cols, of, true, row),
+{
 }
 
 } // verus!
