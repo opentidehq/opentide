@@ -9,8 +9,9 @@ use opentide_mir::Kind as Is;
 use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
-    given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
-    is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_first_known_prefix,
+    calls_scalar, given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms,
+    is_call, is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_coded_box,
+    lemma_coded_called, lemma_coded_made, lemma_coded_type, lemma_first_known_prefix,
     lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call, lemma_row_called,
     lemma_same_term, lemma_scalar_box, lemma_term_over, lemma_test_over, lemma_unwraps_held,
     lemma_word_of_cut, read_ty, reads_event, row_bare, row_keys, row_unwraps, row_worth,
@@ -22,13 +23,14 @@ use super::compared::converted;
 use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    all_proved, bare, casts, covered, filled_row, fits, gives_box, gives_call, gives_expr, keeps,
-    proved, steady, written_only,
+    all_proved, bare, calls, casts, cols_of, covered, filled_row, fits, gives_box, gives_call,
+    gives_expr, keeps, proved, steady, typed, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
-    box_row, esql_says, narrows, pending_name, plain_function, plain_operator, plain_signature,
-    proved_name, rounding_rows, row_called, takes_lists, test_called,
+    always_coded, box_row, code_type, coded_called, esql_says, narrows, pending_name,
+    plain_function, plain_operator, plain_signature, proved_name, rounding_rows, row_called,
+    takes_lists, test_called,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -312,12 +314,16 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("function");
             lemma_row_called(function@, args@.len());
+            lemma_coded_called(function@, args@.len());
         }
         if is_row_called(function, args.len()) && !has_options(args) {
             return self.row_call(function, args, stands);
         }
         if is_rounding(function, args.len()) && !has_options(args) {
             return self.rounded(function, args, stands);
+        }
+        if is_coded_called(function, args.len()) && !has_options(args) {
+            return self.code_call(function, args, at, stands);
         }
         match rows().row("function", function) {
             None => self.boxed(function, args, None, stands),
@@ -387,6 +393,120 @@ impl Lower<'_> {
             }
         }
         r
+    }
+
+    /// A call of a function of [`coded_called`]: by its code, or, where the query does not
+    /// write what that needs, asked of the engine, with the type that the function gives.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            coded_called(function@, args@.len()),
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(args@) ==> gives_scalars(*old(self), r, function@, args@, stands),
+    )]
+    fn code_call(&mut self, function: &str, args: &[Expr], at: ByteSpan, stands: Stands) -> Val {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost proved_all = all_proved(args@);
+        }
+        proof! { lemma_coded_called(function@, args@.len()); }
+        let ty = match self.coded(function, args, at, stands) {
+            Some(of) => {
+                // The null of a negative length is the one constant. That no other is a
+                // constant or a truth value is what the proof reads here: a condition would
+                // take it for one.
+                if function == "substring" || function == "case" || is_plain_call(&of.term) {
+                    proof! {
+                        reveal_strlit("substring");
+                        reveal_strlit("case");
+                        reveal_strlit("field_extract");
+                        if proved_all {
+                            lemma_coded_made(before, of, function@, args@, stands);
+                        }
+                    }
+                    return of;
+                }
+                of.ty
+            }
+            None => self.asked_type(function, args, stands),
+        };
+        proof_decl! { let ghost middle = *self; }
+        let made = self.boxed(function, args, None, stands);
+        let r = Val {
+            term: made.term,
+            ty,
+            one: false,
+        };
+        proof! {
+            reveal_strlit("case");
+            if proved_all {
+                assert forall|of: Expr|
+                    #![trigger calls_scalar(of, function@, args@)]
+                    calls_scalar(of, function@, args@) && before.aggs is None
+                        && typed(cols_of(before.env), of) implies ty == meaning::type_of(
+                    cols_of(before.env),
+                    of,
+                ) by {
+                    assert(calls(of, function@, args@));
+                }
+                lemma_coded_box(before, made, r, function@, args@, stands);
+            }
+        }
+        r
+    }
+
+    /// The type of such a call that the engine is asked.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            coded_called(function@, args@.len()),
+            !always_coded(function@),
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(args@) ==> forall|of: Expr|
+                #![trigger calls_scalar(of, function@, args@)]
+                calls_scalar(of, function@, args@) && old(self).aggs is None
+                    && typed(cols_of(old(self).env), of) ==> r == meaning::type_of(cols_of(old(self).env), of),
+    )]
+    fn asked_type(&mut self, function: &str, args: &[Expr], stands: Stands) -> Ty {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost mut first: Option<Val> = None;
+        }
+        let ty = if let Some(ty) = type_of_code(function) {
+            ty
+        } else {
+            let of = if function == "date_trunc" {
+                self.value(&args[1], stands)
+            } else {
+                self.value(&args[0], stands)
+            };
+            proof! { first = Some(of); }
+            if function == "bucket" && !matches!(of.ty, Ty::Time) {
+                Ty::Unknown
+            } else {
+                of.ty
+            }
+        };
+        proof! {
+            if all_proved(args@) {
+                assert forall|of: Expr|
+                    #![trigger calls_scalar(of, function@, args@)]
+                    calls_scalar(of, function@, args@) && before.aggs is None
+                        && typed(cols_of(before.env), of) implies ty == meaning::type_of(
+                    cols_of(before.env),
+                    of,
+                ) by {
+                    let c = match of.says {
+                        Says::Call(c) => c,
+                        _ => arbitrary(),
+                    };
+                    lemma_coded_type(before, ty, first, of, c, stands);
+                }
+            }
+        }
+        ty
     }
 
     /// A function whose row is a term, a test, code or nothing.
@@ -793,6 +913,59 @@ fn clamped(args: &[Val], first: Ty) -> Ty {
     } else {
         first
     }
+}
+
+/// The type of the functions of code that have one ([`code_type`]).
+#[verus_spec(r =>
+    ensures
+        r == code_type(name@),
+)]
+fn type_of_code(name: &str) -> Option<Ty> {
+    if name == "substring"
+        || name == "replace"
+        || name == "hash"
+        || name == "date_format"
+        || name == "day_name"
+        || name == "month_name"
+    {
+        Some(Ty::Text)
+    } else if name == "locate" || name == "date_diff" {
+        Some(Ty::Int)
+    } else if name == "date_extract" {
+        Some(Ty::Long)
+    } else if name == "date_parse" {
+        Some(Ty::Time)
+    } else if name == "log" {
+        Some(Ty::Double)
+    } else {
+        None
+    }
+}
+
+/// Whether a call is one of those that `code_call` lowers ([`coded_called`]).
+#[verus_spec(r =>
+    ensures
+        r == coded_called(name@, args as nat),
+)]
+fn is_coded_called(name: &str, args: usize) -> bool {
+    args > 0
+        && (type_of_code(name).is_some()
+            || name == "case"
+            || name == "greatest"
+            || name == "least"
+            || name == "mv_union"
+            || args <= 2 && name == "mv_sort"
+            || args == 3 && name == "mv_slice"
+            || args == 2 && (name == "date_trunc" || name == "bucket"))
+}
+
+/// Whether a term is no constant and no truth value.
+#[verus_spec(r =>
+    ensures
+        r ==> get(of.formal(), "const"@) is None && get(of.formal(), "bool"@) is None,
+)]
+fn is_plain_call(of: &Term) -> bool {
+    under(of.draft(), "const").is_none() && under(of.draft(), "bool").is_none()
 }
 
 /// Whether the row of a function of [`row_called`] is a test ([`test_called`]).

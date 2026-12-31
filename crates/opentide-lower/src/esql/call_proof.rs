@@ -19,13 +19,15 @@ use super::expr::{Lower, Stands};
 use super::expr_proof::{lemma_as_value, lemma_as_value_here, lemma_bare_plain};
 use super::fits::{
     all_proved, bare, calls, cols_of, column_in, const_of, covered, everywhere, filled_row, fits,
-    gives_box, gives_each, gives_expr, holds_values, keeps, negation_row, operators_answer, proved,
-    rest_row, rows_hold, shaped, steady, typed, waits, whole_literal, written_only,
+    gives_bare, gives_box, gives_call, gives_each, gives_expr, holds_values, keeps, negation_row,
+    operators_answer, proved, rest_row, rows_hold, shaped, steady, typed, waits, whole_literal,
+    written_only,
 };
 use super::fits_call::{
-    after_row, agrees_call_types, agrees_calls, agrees_rows, box_row, boxed_gives, call_pending,
-    cast_whole, narrows, pending_name, plain_box_row, plain_function, plain_operator, proved_name,
-    row_called, row_for, row_of_operator, row_type, takes_lists, test_called, typed_as_given,
+    after_row, agrees_call_types, agrees_calls, agrees_coded, agrees_rows, always_coded, box_row,
+    boxed_gives, call_pending, cast_whole, code_type, coded_called, narrows, pending_name,
+    plain_box_row, plain_function, plain_operator, proved_name, row_called, row_for,
+    row_of_operator, row_type, takes_lists, test_called, typed_as_given,
 };
 use super::meaning::{self, Asked};
 use super::once::{held_as, holding, lemma_held, once_name, premises};
@@ -955,8 +957,193 @@ pub(super) proof fn lemma_call_not_null(cols: meaning::Columns, of: Expr, c: Cal
     reveal_with_fuel(everywhere, 1);
     assert(!waits(of));
     lemma_row_called(c.name@, c.args@.len());
+    lemma_coded_called(c.name@, c.args@.len());
     reveal_with_fuel(meaning::type_of, 2);
-    assert(c.name@ != "case"@);
+}
+
+/// What the names of [`coded_called`] are in the meaning: functions of code, of which those
+/// of [`code_type`] have a type of their own.
+pub(super) proof fn lemma_coded_called(name: Text, args: nat)
+    ensures
+        coded_called(name, args) ==> {
+            &&& pending_name(name)
+            &&& name.len() > 0 && name[0] != '?'
+            &&& !meaning::is_full_text(name)
+            &&& code_type(name) matches Some(t) ==> !(t is Null) && forall|types: Seq<Ty>|
+             #[trigger]
+                meaning::call_of(name, types) == t
+        },
+{
+    reveal_strlit("substring");
+    reveal_strlit("replace");
+    reveal_strlit("hash");
+    reveal_strlit("date_format");
+    reveal_strlit("day_name");
+    reveal_strlit("month_name");
+    reveal_strlit("locate");
+    reveal_strlit("date_diff");
+    reveal_strlit("date_extract");
+    reveal_strlit("date_parse");
+    reveal_strlit("log");
+    reveal_strlit("case");
+    reveal_strlit("greatest");
+    reveal_strlit("least");
+    reveal_strlit("mv_union");
+    reveal_strlit("mv_sort");
+    reveal_strlit("mv_slice");
+    reveal_strlit("date_trunc");
+    reveal_strlit("bucket");
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    reveal_strlit("kql");
+    reveal_strlit("qstr");
+}
+
+/// The type of a call of code that the engine is asked: its own, or that of the argument
+/// that gives it one.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_coded_type(
+    l: Lower<'_>,
+    ty: Ty,
+    first: Option<Val>,
+    of: Expr,
+    c: Call,
+    stands: Stands,
+)
+    requires
+        of.says == Says::Call(c),
+        l.aggs is None,
+        typed(cols_of(l.env), of),
+        coded_called(c.name@, c.args@.len()),
+        !always_coded(c.name@),
+        code_type(c.name@) matches Some(t) ==> ty == t,
+        code_type(c.name@) is None ==> {
+            let i = if c.name@ == "date_trunc"@ {
+                1int
+            } else {
+                0int
+            };
+            &&& first matches Some(v) && gives_expr(l, v, c.args@[i], stands)
+            &&& ty == if c.name@ == "bucket"@ && !(first->0.ty is Time) {
+                Ty::Unknown
+            } else {
+                first->0.ty
+            }
+        },
+    ensures
+        ty == meaning::type_of(cols_of(l.env), of),
+{
+    let cols = cols_of(l.env);
+    let n = c.args@.len();
+    lemma_coded_called(c.name@, n);
+    reveal_with_fuel(everywhere, 1);
+    meaning::lemma_types_to(cols, of, n);
+    let types = meaning::types_to(cols, of, n);
+    assert(meaning::type_of(cols, of) == meaning::call_of(c.name@, types));
+    if code_type(c.name@) is None {
+        let i = if c.name@ == "date_trunc"@ {
+            1int
+        } else {
+            0int
+        };
+        reveal_strlit("mv_sort");
+        reveal_strlit("mv_slice");
+        reveal_strlit("date_trunc");
+        reveal_strlit("bucket");
+        lemma_typed_part(cols, of, c, i);
+        assert(types[i] == meaning::type_at(cols, of, i));
+        assert(types[i] == first->0.ty);
+        if i == 0 && c.name@ != "bucket"@ {
+            assert(!(types[0] is Null));
+            lemma_first_is_known(types);
+            assert(types.take(1).drop_last() =~= Seq::<Ty>::empty());
+            assert(types.take(1).last() == types[0]);
+            reveal_with_fuel(first_known, 2);
+            super::call_proof::lemma_first_known_prefix(types, 1);
+        }
+    }
+}
+
+/// What a call of code gives, from what the code gives of it.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_coded_made(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+)
+    requires
+        gives_call(l, r, name, args, stands),
+        get(r.term.formal(), "const"@) is None && get(r.term.formal(), "bool"@) is None
+            || gives_bare(l, r, name, args, stands),
+    ensures
+        gives_scalars(l, r, name, args, stands),
+{
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) && bare(l, r, of, stands) by {
+        assert(calls(of, name, args));
+        if get(r.term.formal(), "const"@) is None && get(r.term.formal(), "bool"@) is None {
+            lemma_bare_plain(l, r, of, stands);
+        }
+    }
+}
+
+/// What a call of code gives, from what the engine is asked in its place.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_coded_box(
+    l: Lower<'_>,
+    made: Val,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+)
+    requires
+        coded_called(name, args.len()),
+        name != "case"@,
+        gives_box(l, made, name, args, stands),
+        plainly(made.term.formal()),
+        get(made.term.formal(), "const"@) is None,
+        get(made.term.formal(), "field"@) is None,
+        get(made.term.formal(), "bool"@) is None,
+        r.term == made.term,
+        !r.one,
+        forall|of: Expr|
+            #![trigger calls_scalar(of, name, args)]
+            calls_scalar(of, name, args) && l.aggs is None && typed(cols_of(l.env), of) ==> r.ty
+                == meaning::type_of(cols_of(l.env), of),
+    ensures
+        gives_scalars(l, r, name, args, stands),
+{
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) && bare(l, r, of, stands) by {
+        assert(calls(of, name, args));
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(
+                q,
+                stands,
+                of,
+            ) implies stays_worth(w, r.term, at, meaning::value(q, of)) by {
+            assert(agrees_coded(q, of)) by {
+                reveal_with_fuel(everywhere, 1);
+            }
+            reveal(agrees_coded);
+        }
+        if l.aggs is None && typed(cols_of(l.env), of) {
+            assert(shaped(cols_of(l.env), r, of));
+        }
+        lemma_bare_plain(l, r, of, stands);
+    }
 }
 
 /// What a call of a function whose row is a box gives, from what its box gives.

@@ -53,12 +53,10 @@
 //! and their functions (`call`, `case_types`, `substring`, `list_types`,
 //! `truncation`, `functions`) and casings in comparisons (`casing`).
 //!
-//! Some functions are proved by themselves, each for arguments none of which
-//! waits, a premise that no proof holds their callers to: `GREATEST` and
-//! `LEAST`, `SUBSTRING`, `LOCATE`, `REPLACE`, `HASH`, `MV_UNION`, `MV_SORT`,
-//! `MV_SLICE`, `DATE_DIFF`, `DATE_EXTRACT`, `DAY_NAME`, `MONTH_NAME`,
-//! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, `CASE` of two arguments or more
-//! (`case_proof`), the comparisons of a
+//! The functions of code that `fits_call::coded_called` names are each proved in their own
+//! file, for arguments none of which waits, and `call::code_call` joins them. Some are
+//! proved by themselves only, and their calls still wait: `TBUCKET`, `TO_TIMEDURATION`,
+//! `BUCKET` of four arguments. So are the comparisons of a
 //! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`), of two
 //! values (`equal`, `ordered`) and the `IN` of values (`one_of`).
 //!
@@ -93,7 +91,7 @@ use super::dates_proof::quoted;
 use super::expr;
 use super::expr::{Lower, Stands};
 use super::fits_call::{
-    agrees_call_types, agrees_calls, agrees_rounding, agrees_rows, call_pending,
+    agrees_call_types, agrees_calls, agrees_coded, agrees_rounding, agrees_rows, call_pending,
 };
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val, address_of};
@@ -1560,6 +1558,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_calls(e)
                 &&& agrees_rows(q, e)
                 &&& agrees_rounding(q, e)
+                &&& agrees_coded(q, e)
                 &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
                 &&& agrees_compared(q, e)
@@ -2010,6 +2009,17 @@ pub(super) open spec fn gives_call(
     stands: Stands,
 ) -> bool {
     forall|of: Expr| #[trigger] calls(of, name, args) ==> gives_expr(l, r, of, stands)
+}
+
+/// What [`Lower::condition`] takes of the value of a call ([`bare`]), told in the same way.
+pub(super) open spec fn gives_bare(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+) -> bool {
+    forall|of: Expr| #[trigger] calls(of, name, args) ==> bare(l, r, of, stands)
 }
 
 /// The same of each of some expressions, a value for each.

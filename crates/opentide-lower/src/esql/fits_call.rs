@@ -4,8 +4,9 @@
 //! A call is lowered by what its row says: a term or a test (`filled`), code
 //! (`coded`), or a box. What is proved is the call of a function whose row is a
 //! box, of those whose row is a term or a test that [`row_called`] names (`COALESCE` among
-//! them), and of `CEIL`,
-//! `FLOOR` and `ROUND` ([`rounding_proved`]). [`call_pending`] is every other.
+//! them), of `CEIL`, `FLOOR` and `ROUND` ([`rounding_proved`]), and of the functions of
+//! code that [`coded_called`] names, where the engine that is asked for one answers what
+//! the meaning says ([`agrees_coded`]). [`call_pending`] is every other.
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -268,6 +269,53 @@ pub open spec fn coded_name(name: Text) -> bool {
         == "earliest"@ || name == "latest"@ || name == "weighted_avg"@
 }
 
+/// The functions of code whose type is one, whatever they are given.
+pub open spec fn code_type(name: Text) -> Option<Ty> {
+    if name == "substring"@ || name == "replace"@ || name == "hash"@ || name == "date_format"@
+        || name == "day_name"@ || name == "month_name"@ {
+        Some(Ty::Text)
+    } else if name == "locate"@ || name == "date_diff"@ {
+        Some(Ty::Int)
+    } else if name == "date_extract"@ {
+        Some(Ty::Long)
+    } else if name == "date_parse"@ {
+        Some(Ty::Time)
+    } else if name == "log"@ {
+        Some(Ty::Double)
+    } else {
+        None
+    }
+}
+
+/// The functions of code that never ask the engine of a call that has an argument.
+pub open spec fn always_coded(name: Text) -> bool {
+    name == "case"@ || name == "greatest"@ || name == "least"@ || name == "mv_union"@
+}
+
+/// The functions of code whose type is that of an argument.
+pub open spec fn typed_by_one(name: Text, args: nat) -> bool {
+    ||| always_coded(name)
+    ||| args <= 2 && name == "mv_sort"@
+    ||| args == 3 && name == "mv_slice"@
+    ||| args == 2 && (name == "date_trunc"@ || name == "bucket"@)
+}
+
+/// The calls of a function of code that are proved ([`super::expr::Lower::coded`]).
+pub open spec fn coded_called(name: Text, args: nat) -> bool {
+    args > 0 && (code_type(name) is Some || typed_by_one(name, args))
+}
+
+/// What the proof of such a call takes of the engine: asked for the function itself, where
+/// the query does not write what the code needs (`SUBSTRING(s, n)`), it answers what the
+/// call gives. As for a rounding ([`agrees_rounding`]), an answer goes by the values and
+/// not by their types.
+#[verifier::opaque]
+pub(super) open spec fn agrees_coded(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (coded_called(c.name@, c.args@.len()) && c.name@ != "case"@
+        ==> answer(q.env, meaning::upper(c.name@), meaning::values_to(q, of, c.args@.len()))
+        == meaning::value(q, of))
+}
+
 /// The functions of a box whose type is the one of their first argument that has
 /// a type, which the row's `gives` cannot say.
 pub open spec fn typed_by_arguments(name: Text) -> bool {
@@ -327,6 +375,15 @@ pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
             0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
     }
     ||| rounding_proved(name, args)
+    ||| {
+        &&& coded_called(name, args.len())
+        &&& forall|i: int|
+            0 <= i < args.len() ==> !((
+            #[trigger] args[i]).says is Options)
+            // The type of a call of constants may be `null`.
+        &&& code_type(name) is None ==> exists|i: int|
+            0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
+    }
 }
 
 /// A call of a function whose row is a box (and is no [`pending_name`]) is of one

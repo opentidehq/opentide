@@ -653,6 +653,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            r@.len() == of@.len(),
             all_proved(of@) ==> gives_each(*old(self), r@, of@, stands),
     )]
     pub(super) fn values(&mut self, of: &[Expr], stands: Stands) -> Vec<Val> {
@@ -663,6 +664,7 @@ impl Lower<'_> {
             verus_spec(
                 invariant
                     i <= of@.len(),
+                    values@.len() == i,
                     keeps(*old(self), *self),
                     all_proved(of@) ==> gives_each(*old(self), values@, of@.take(i as int), stands),
                 decreases of@.len() - i,
