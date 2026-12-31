@@ -640,12 +640,12 @@ impl Frames {
         let mut source_text = |text: &str, line_number: usize| -> Text {
             // The finding's own line is cut already ([`window`]), and any
             // other long one is cut here: its colours move with it.
-            let target = line_number == number;
-            let (text, shift) = if !target && text.chars().count() > MAX_SOURCE {
+            let (text, shift) = if line_number == number {
+                (text.to_owned(), shift)
+            } else {
+                // A line that fits is its own window, unshifted.
                 let (shown, shift) = window(text, 1);
                 (shown, Some(shift))
-            } else {
-                (text.to_owned(), shift.filter(|_| target))
             };
             let text = text.trim_end();
             let mut line = Text::plain(&format!(" {text}"));

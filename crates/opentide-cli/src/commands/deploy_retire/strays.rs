@@ -393,4 +393,45 @@ mod tests {
         }
         assert_eq!(uuids_of(b"uuid: 12\nconfigurations: {}\n"), None);
     }
+
+    /// A stray is a YAML file under the rules folder: one directly in it that
+    /// deploy reads is none, and nor is any file outside it, whatever its name.
+    #[test]
+    fn only_an_unread_file_under_the_rules_folder_is_a_stray() {
+        let ws = Path::new("/none/ws");
+        let folder = opentide_compile::git::folder_in_checkout(
+            ws,
+            ws,
+            &|_| None,
+            &ws.join("objects/rules"),
+            "objects/rules",
+        );
+        for (path, stray) in [
+            ("objects/rules/a.yaml", false),
+            ("objects/rules/a.YAML", true),
+            ("objects/rules/old/a.yaml", true),
+            ("archive/a.YAML", false),
+            ("archive/a.yaml", false),
+        ] {
+            assert_eq!(is_stray(path, &folder), stray, "{path}");
+        }
+    }
+
+    /// The bound is on what is listed below the rules folder: that many
+    /// entries are all read, one more is not.
+    #[test]
+    fn a_walk_that_lists_exactly_its_bound_reads_every_entry() {
+        for (files, past) in [(MAX_ENTRIES, false), (MAX_ENTRIES + 1, true)] {
+            let tree = MemoryFs::new();
+            for file in 0..files {
+                tree.write(format!("/ws/objects/rules/sub/{file}.txt"), "");
+            }
+            let found = strays_of(tree, "/ws/none");
+            let expected: Vec<PathBuf> = past
+                .then(|| PathBuf::from("/ws/objects/rules/sub"))
+                .into_iter()
+                .collect();
+            assert_eq!(found.unread, expected, "{files} files");
+        }
+    }
 }
