@@ -939,6 +939,27 @@ pub open spec fn bare(name: Text) -> Option<means::Function> {
     } else if name == "concat"@ {
         Some(means::Function::Concat { missing: means::Choice::Set("spread"@) })
     } else {
+        bare_of_lists(name)
+    }
+}
+
+/// Those that look at the places and the order of a list.
+pub open spec fn bare_of_lists(name: Text) -> Option<means::Function> {
+    if name == "least"@ {
+        Some(means::Function::Least)
+    } else if name == "slice"@ {
+        Some(means::Function::Slice)
+    } else if name == "list_sort"@ {
+        Some(means::Function::ListSort)
+    } else if name == "list_distinct"@ {
+        Some(means::Function::ListDistinct)
+    } else if name == "list_concat"@ {
+        Some(means::Function::ListConcat)
+    } else if name == "list_zip"@ {
+        Some(means::Function::ListZip)
+    } else if name == "index_of"@ {
+        Some(means::Function::IndexOf)
+    } else {
         None
     }
 }

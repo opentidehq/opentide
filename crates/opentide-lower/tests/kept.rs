@@ -1574,6 +1574,15 @@ fn spl_cuts_calls_within_calls() {
         ("max(", ",1)"),
         ("bit_or(", ",1)"),
         ("if(isint(", "),u,\"x\")"),
+        ("mvcount(", ")"),
+        ("mvindex(", ",0)"),
+        ("mvindex(", ",0,-2)"),
+        ("mvjoin(", ",\",\")"),
+        ("mvappend(", ",b)"),
+        ("mvsort(", ")"),
+        ("mvdedup(", ")"),
+        ("mvfind(", ",\"x\")"),
+        ("strftime(", ",\"%H\")"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));
@@ -1673,4 +1682,22 @@ fn spl_keeps_the_sides_of_a_comparison_that_never_holds() {
 fn spl_keeps_a_whole_number_after_a_plus_sign_whole() {
     let module = |query: &str| lower("spl", query).module.write();
     assert!(!module("index=main | where isint(+5)").contains(r#""box""#));
+}
+
+/// Functions of lists within each other, as rules write them, are kept whole though each writes
+/// its list more than once.
+#[test]
+fn spl_keeps_functions_of_lists_within_each_other() {
+    for value in [
+        "mvjoin(mvdedup(mvsort(mvappend(a,b))),\",\")",
+        "mvindex(mvdedup(split(mvjoin(a,\";\"),\";\")),0,2)",
+        "mvcount(mvdedup(mvappend(a,mvindex(b,0,-2))))",
+        "mvjoin(mvsort(mvdedup(split(a,\",\"))),\"|\")",
+        "mvjoin(mvdedup(mvindex(split(a,\",\"),1,-2)),\"|\")",
+        "mvjoin(mvsort(mvindex(split(a,\",\"),1,-2)),\"|\")",
+    ] {
+        let lowered = lower("spl", &format!("index=main | eval x={value}"));
+        assert!(lowered.as_drafted, "{value}");
+        assert!(lowered.large.is_empty(), "{value}: {:?}", lowered.large);
+    }
 }

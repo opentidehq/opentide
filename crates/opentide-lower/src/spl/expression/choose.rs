@@ -369,7 +369,7 @@ fn terms_as(kind: Kind, of: &[Val], emptied: bool) -> Vec<Term> {
         plainly(r.formal()),
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, list, at, v) ==> worth(w, r, at, if there(v) { v } else { Value::Missing }),
 )]
-fn unless_empty(list: Term) -> Term {
+pub(super) fn unless_empty(list: Term) -> Term {
     let same = list.again();
     let asks = is_there(same, true);
     proof_decl! { let ghost test = asks; }

@@ -21,6 +21,8 @@ mod chosen_said;
 mod conditions;
 mod connected;
 mod covers;
+#[cfg(verus_keep_ghost)]
+mod covers_lists;
 mod covers_numbers;
 #[cfg(verus_keep_ghost)]
 mod covers_replace;
@@ -31,9 +33,14 @@ mod extremes;
 #[cfg(verus_keep_ghost)]
 mod extremes_said;
 mod finds;
+mod formats;
 mod included;
 mod joins;
 mod likes;
+mod listed;
+mod listed_calls;
+#[cfg(verus_keep_ghost)]
+mod listed_said;
 mod lists;
 mod number_calls;
 mod numbered;
@@ -62,6 +69,9 @@ mod texted;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_said;
+mod timed_calls;
+#[cfg(verus_keep_ghost)]
+mod timed_said;
 mod times;
 mod wholes;
 
@@ -219,8 +229,12 @@ pub(in crate::spl) open spec fn told_val(v: Val, w: World, at: Scope, a: Meant) 
     &&& worth(w, v.term, at, a.v)
     &&& has(v.types, a.ty) || (a.v is Missing && !(a.ty is Bool))
     &&& held_by(v.kind, v.list, a.v)
-    &&& typed(a)
-    &&& v.whole_of matches Some(n) ==> a.v == Value::Int(n as int)
+    &&& typed(
+        a,
+    )
+    // A text is in no column of numbers: `mvindex` of a list of numbers is a guess there.
+    &&& a.ty is Str && !(a.v is Missing) ==> v.kind is Str || v.kind is Text
+    &&& v.whole_of matches Some(n) ==> a.v == Value::Int(n as int) && !(a.ty is Str)
 }
 
 /// Whether a value is one that a column of this kind can hold: a time only in one of times,
@@ -304,7 +318,8 @@ pub(in crate::spl) open spec fn told_type(of: Expr) -> Checked {
 }
 
 /// Whether `on` is asked of this place, by an environment whose answers are Splunk's:
-/// texts, numbers and lists of them. `typing` proves that there is one.
+/// texts, numbers and lists of them, and which has a zone where the search's profile names none.
+/// `typing` proves that there is one.
 pub(in crate::spl) open spec fn asked(
     me: Lowering,
     table: Table,
@@ -313,6 +328,7 @@ pub(in crate::spl) open spec fn asked(
     at: Scope,
 ) -> bool {
     &&& me.fits(table, on, w, at)
+    &&& me.timely(on, w)
     &&& answers_as_splunk(on.env)
     &&& fields_as_splunk(on)
     &&& answers_no_span(on.env)

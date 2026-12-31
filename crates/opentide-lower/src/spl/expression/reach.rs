@@ -6,13 +6,17 @@
 #[cfg(verus_keep_ghost)]
 use super::addresses::writes_plainly;
 #[cfg(verus_keep_ghost)]
+use super::listed_said::{all_texts, values_of};
+#[cfg(verus_keep_ghost)]
 use super::numbers_said::numbers_reached;
+#[cfg(verus_keep_ghost)]
+use super::timed_said::time_held;
 #[cfg(verus_keep_ghost)]
 use super::{Meant, told_made};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::On;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::calls::lists::beyond_ascii_case;
+use crate::spl::meaning::calls::lists::{all_values, beyond_ascii_case};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::{items, text_in};
 #[cfg(verus_keep_ghost)]
@@ -146,6 +150,14 @@ pub(in crate::spl) open spec fn case_held(a: Meant, second: Expr) -> bool {
     second.says matches Says::Text(p) ==> within_ascii_case(a, p@)
 }
 
+/// Whether what a call looks at within its first argument is what a module has as Splunk has
+/// it: `mvsort` and `mvdedup` go by the texts of values, and a module's order and equality of
+/// numbers are others. What `strftime` is given is the time that a module reads of it.
+pub(in crate::spl) open spec fn call_held(name: Text, a: Meant) -> bool {
+    &&& name == "mvsort"@ || name == "mvdedup"@ ==> all_texts(a)
+    &&& name == "strftime"@ ==> time_held(a)
+}
+
 /// Whether every number that an expression computes at a row is one that the module holds.
 pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
     decreases of,
@@ -167,7 +179,8 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
                 )) && (name@ == "in"@ && i > 0 ==> are_as_many(
                     told_made(on, parts@[0]),
                     told_made(on, parts@[i]),
-                ))
+                )) && call_held(name@, told_made(on, parts@[0]))
+            &&& name@ == "mvappend"@ ==> all_values(values_of(on, parts@)).len() <= i64::MAX
             &&& numbers_reached(name@, parts@.map_values(|e: Expr| told_made(on, e)), parts@)
         },
         Says::Not(a) => in_reach(on, *a),
@@ -292,6 +305,26 @@ pub(in crate::spl) proof fn lemma_reach_numbers(on: On, of: Expr)
     hide(numbers_reached);
     reveal(told_reach);
     assert(in_reach(on, of));
+}
+
+/// And its first argument is one that a module looks into as Splunk does; what `mvappend` puts
+/// together is no more than 64 bits count.
+pub(in crate::spl) proof fn lemma_reach_list(on: On, of: Expr)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> {
+            &&& args@.len() > 0 ==> call_held(name@, told_made(on, args@[0]))
+            &&& name@ == "mvappend"@ ==> all_values(values_of(on, args@)).len() <= i64::MAX
+        },
+{
+    reveal(told_reach);
+    assert(in_reach(on, of));
+    if let Says::Call(_, args) = of.says {
+        if args@.len() > 0 {
+            assert(in_reach(on, args@[0]));
+        }
+    }
 }
 
 /// The same of the operands of `AND`, `OR`, `IN` and a chain, and of the arguments of a call.

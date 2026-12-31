@@ -2400,6 +2400,67 @@ pub(super) proof fn lemma_format_worth(
     }
 }
 
+/// The same of nothing, which has no text.
+pub(super) proof fn lemma_format_none(
+    me: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    of: Term,
+    call_of: formal::Json,
+    dressed: formal::Json,
+    zj: formal::Json,
+    r: Term,
+    format: Text,
+)
+    requires
+        me.timely(on, w),
+        me.writes_zone(zj),
+        call_of == call_json("format_time"@, each(seq![of])),
+        put_in(call_of, "format"@, formal::Json::Str(format), dressed),
+        put_in(dressed, "zone"@, zj, r.formal()),
+        worth(w, of, sc, Held::Missing),
+    ensures
+        worth(w, r, sc, Held::Missing),
+{
+    let v = Held::Missing;
+    let args = each(seq![of]);
+    lemma_calls("format_time"@, args);
+    call_names!();
+    lemma_option(call_of, "format_time"@, args, "format"@, formal::Json::Str(format), dressed);
+    lemma_option(dressed, "format_time"@, args, "zone"@, zj, r.formal());
+    assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        let deep = lemma_called(r.formal(), "format_time"@, args, x);
+        reveal(form::function_form);
+        reveal(form::format_time_form);
+        let zone = form::name_option(zj)->0;
+        let f = means::Function::FormatTime { format, zone };
+        assert(x->Call_0 == f);
+        let values = seq![Held::Missing];
+        lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
+        assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Fate::<Held>::Ok(v) by {
+            reveal(call);
+            reveal(opentide_semantics::function::function);
+            let own = values.map_values(|v: Held| one(v));
+            assert(own =~= values);
+            assert(own[0] == values[0]);
+        }
+        lemma_call_gives(w, f, x->Call_1, sc, values, v);
+    }
+}
+
 /// `parse_time` of a text that writes a time.
 pub(super) proof fn lemma_parse_worth(
     me: Lowering,

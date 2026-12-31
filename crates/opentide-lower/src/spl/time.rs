@@ -931,10 +931,10 @@ pub(super) fn format(of: &str) -> Option<String> {
         let (letters, taken) = [
             ("3N", "%3f"),
             ("6N", "%6f"),
-            ("9N", "%9f"),
+            ("9N", "%6f000"),
             ("3Q", "%3f"),
             ("6Q", "%6f"),
-            ("9Q", "%9f"),
+            ("9Q", "%6f000"),
             ("N", "%9f"),
             ("Q", "%3f"),
             ("f", "%6f"),

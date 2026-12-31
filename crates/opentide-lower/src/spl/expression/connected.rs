@@ -360,6 +360,7 @@ pub(in crate::spl) proof fn lemma_test_said_asked(
         me.elements() == was.elements(),
         forall|t: Table, on: On, w: World, at: Scope| #[trigger]
             me.fits(t, on, w, at) == was.fits(t, on, w, at),
+        forall|on: On, w: World| #[trigger] me.timely(on, w) == was.timely(on, w),
         test_said(me, table, of, r),
     ensures
         test_said(was, table, of, r),
@@ -371,6 +372,7 @@ pub(in crate::spl) proof fn lemma_test_said_asked(
             of,
         ) implies true_when(w, r, at, told_truth(on, of)) by {
         assert(me.fits(table, on, w, at) == was.fits(table, on, w, at));
+        assert(me.timely(on, w) == was.timely(on, w));
         assert(asked(me, table, on, w, at));
     }
 }

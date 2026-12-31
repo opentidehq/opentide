@@ -348,6 +348,7 @@ impl Lowering<'_> {
             self.guesses() == of.guesses(),
             forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
                 self.fits(table, on, w, at) == of.fits(table, on, w, at),
+            forall|on: meaning::On, w: World| #[trigger] self.timely(on, w) == of.timely(on, w),
     {
     }
 
