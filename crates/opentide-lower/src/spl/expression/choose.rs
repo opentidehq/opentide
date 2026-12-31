@@ -602,8 +602,8 @@ fn present_term(kind: Kind, of: &[Val], emptied: bool) -> Term {
     term
 }
 
-/// Whether each of these is a whole number, or `null()`. Nothing is proved by it: it says
-/// which numbers Splunk has as whole ones.
+/// Whether each of these is a whole number, or `null()`: which numbers Splunk has as whole ones.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
 #[verus_spec]
 pub(super) fn are_whole(of: &[Val]) -> bool {
     let mut some = false;

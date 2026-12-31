@@ -6,8 +6,9 @@ use super::called_said::{calls_it, lemma_argument_smaller, lemma_argument_taken}
 use super::numbered::{Of, angle, log_of, of_one, pi, round_of};
 #[cfg(verus_keep_ghost)]
 use super::numbers_said::{
-    is_number_call, lemma_angle_given, lemma_log_given, lemma_number_given, lemma_number_itself,
-    lemma_number_said, lemma_one_given, lemma_one_said, lemma_round_given, read_as,
+    found_apart, is_number_call, lemma_angle_given, lemma_log_given, lemma_number_given,
+    lemma_number_itself, lemma_number_said, lemma_one_given, lemma_one_said, lemma_round_given,
+    read_as,
 };
 #[cfg(verus_keep_ghost)]
 use super::reach::{in_64, lemma_reach_part, told_reach};
@@ -136,7 +137,7 @@ fn few(n: i64) -> u32 {
 #[verus_spec(r =>
     ensures
         r matches Some(how) ==> how.names(name@, args@) && args@.len() > 0,
-        r is None && is_number_call(name@, args@) ==> name@ == "atan2"@ && args@.len() == 2 || name@ == "pi"@ && args@.len() == 0 || super::numbers_said::of_bits(name@) && args@.len() == 2,
+        r is None && is_number_call(name@, args@) ==> found_apart(name@, args@),
 )]
 pub(super) fn how_of(name: &str, args: &[Expr]) -> Option<How> {
     if name == "round" && args.len() == 2 {
@@ -375,6 +376,7 @@ pub(super) fn as_number(term: Term, whole: bool) -> Val {
 }
 
 /// Whether only whole numbers come of it.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
 #[verus_verify]
 fn gives_whole(how: How, x: &Val) -> bool {
     match how {

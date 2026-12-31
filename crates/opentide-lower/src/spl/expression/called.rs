@@ -15,10 +15,14 @@ use super::called_said::{
 };
 use super::choose::{choice_of, literal, null_value};
 use super::extreme_calls::extreme_of;
+#[cfg(verus_keep_ghost)]
+use super::extremes_said::is_extreme;
 use super::finds::matches;
 #[cfg(verus_keep_ghost)]
 use super::finds::{is_match, lemma_match_said};
 use super::number_calls::{how_of as number_of, pi_value};
+#[cfg(verus_keep_ghost)]
+use super::numbers_said::{found_apart, is_number_call};
 #[cfg(verus_keep_ghost)]
 use super::reach::{in_64, lemma_reach_parts, told_reach};
 #[cfg(verus_keep_ghost)]
@@ -28,6 +32,8 @@ use super::sides::{
     lemma_no_list, lemma_side, lemma_types, may_be_number, may_be_text, side, told_both,
 };
 use super::text_calls::how_of;
+#[cfg(verus_keep_ghost)]
+use super::texts_said::is_text_call;
 use super::{Made, Val, told_text};
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -888,7 +894,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
-        decreases *of, 2int,
+        decreases *of, 3int,
     )]
     pub(super) fn call_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Call(name, args) = &of.says else {
@@ -952,14 +958,8 @@ impl Lowering<'_> {
         if args.len() >= 2 && name.as_str() == "in" {
             return Made::Test(self.in_call(of, args.as_slice(), table));
         }
-        if let Some(how) = how_of(name.as_str(), args.as_slice()) {
-            return Made::Value(self.text_call(of, how, &args[0], table));
-        }
-        if let Some(greatest) = extreme_of(name.as_str(), args.len()) {
-            return Made::Value(self.extreme_call(of, greatest, args.as_slice(), table));
-        }
-        if let Some(how) = number_of(name.as_str(), args.as_slice()) {
-            return Made::Value(self.number_call(of, how, &args[0], table));
+        if let Some(r) = self.value_call(of, table) {
+            return Made::Value(r);
         }
         proof_decl! { let ghost start = *self; }
         proof! { old(self).lemma_aside_self(); }
@@ -992,6 +992,37 @@ impl Lowering<'_> {
             }
         }
         r
+    }
+
+    /// A call of a function that gives a value and is found by its name and by what is
+    /// written: those of texts, `min` and `max`, and those of one number.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Call(..),
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            r matches Some(v) ==> cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(v)),
+            r is None ==> *final(self) == *old(self) && (of.says matches Says::Call(name, args)
+                ==> !is_text_call(name@, args@) && !is_extreme(name@, args@) && (is_number_call(name@, args@)
+                ==> found_apart(name@, args@))),
+        decreases *of, 2int,
+    )]
+    fn value_call(&mut self, of: &Expr, table: &Table) -> Option<Val> {
+        let Says::Call(name, args) = &of.says else {
+            proof! { old(self).lemma_aside_self(); }
+            return None;
+        };
+        if let Some(how) = how_of(name.as_str(), args.as_slice()) {
+            return Some(self.text_call(of, how, &args[0], table));
+        }
+        if let Some(greatest) = extreme_of(name.as_str(), args.len()) {
+            return Some(self.extreme_call(of, greatest, args.as_slice(), table));
+        }
+        if let Some(how) = number_of(name.as_str(), args.as_slice()) {
+            return Some(self.number_call(of, how, &args[0], table));
+        }
+        proof! { old(self).lemma_aside_self(); }
+        None
     }
 
     /// `isnull(x)` and the others that ask one thing of a value.
@@ -1134,7 +1165,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Test(r)),
-        decreases *x, 3int,
+        decreases *x, 4int,
     )]
     fn null_comparison(&mut self, of: &Expr, wanted: bool, x: &Expr, table: &Table) -> Predicate {
         proof_decl! { let ghost name = if wanted { "isnotnull"@ } else { "isnull"@ }; }

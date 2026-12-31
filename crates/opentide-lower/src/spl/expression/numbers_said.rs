@@ -142,6 +142,13 @@ pub(in crate::spl) open spec fn is_number_call(name: Text, args: Seq<Expr>) -> b
     ||| of_bits(name) && args.len() == 2
 }
 
+/// The functions of numbers that are found by their names alone: `atan2`, `pi` and the bits.
+pub(in crate::spl) open spec fn found_apart(name: Text, args: Seq<Expr>) -> bool {
+    ||| name == "atan2"@ && args.len() == 2
+    ||| name == "pi"@ && args.len() == 0
+    ||| of_bits(name) && args.len() == 2
+}
+
 /// The digits that `round` is asked for.
 pub(in crate::spl) open spec fn digits_of(written: Seq<Expr>) -> nat {
     if written.len() == 2 {
