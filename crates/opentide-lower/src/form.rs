@@ -1173,6 +1173,7 @@ impl Term {
             get(r.formal(), "bool"@) is None,
             get(r.formal(), "field"@) == Some(formal::Json::Str(name@)),
             get(r.formal(), "row"@) is None,
+            side is None ==> r.formal() == formal::Json::Object(seq![("field"@, formal::Json::Str(name@))]),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Field(
                 name@,
                 match side {

@@ -3,9 +3,10 @@
 
 use super::aggregates::Aggregates;
 use super::columns::Columns;
+use super::pins::put;
 use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
-use super::stages::{put, says};
+use super::stages::says;
 use super::table::{Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, plan, time};
 use crate::form::{

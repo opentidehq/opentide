@@ -9097,5 +9097,18 @@
     "rows": [
       {"b": "pzq"}
     ]
+  },
+  {
+    "name": "stage: eval reads what it wrote, and an assignment of nothing takes a field away",
+    "query": "index=main | eval a=n+1, b=a*2, n=null(), c=if(isnull(n),\"gone\",\"here\"), a=a.\"!\" | where b>4 | eval n=if(isnull(n),\"none\",n), b=b.\"\" | table a b c n",
+    "covers": ["command::search", "command::eval", "command::where", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::null"],
+    "says": "hand",
+    "source": "rows by hand, from the page of eval: each assignment reads the ones before it, and one of null() takes the field away",
+    "events": [
+      {"fields": {"index": "main", "n": "2"}},
+      {"fields": {"index": "main", "n": "1"}},
+      {"fields": {"index": "main", "k": "x"}}
+    ],
+    "rows": [{"a": "3!", "b": "6", "c": "gone", "n": "none"}]
   }
 ]

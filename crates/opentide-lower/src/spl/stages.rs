@@ -1,9 +1,15 @@
 //! The commands.
 
+use super::assigned::all_whole;
+#[cfg(verus_keep_ghost)]
+use super::assigned::{
+    evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
+};
 use super::columns::Columns;
 use super::expression::{groups, is, macro_box, matches, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
+use super::pins::put;
 use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested, Word, WordKind};
 use super::read::{flag, quoted, unescaped};
 #[cfg(verus_keep_ghost)]
@@ -59,6 +65,7 @@ impl Lowering<'_> {
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         let done = match &of.does {
             Does::Where(_) => self.where_stage(of, table),
+            Does::Eval(_) => self.eval_stage(of, table),
             _ => Err(table),
         };
         match done {
@@ -76,7 +83,7 @@ impl Lowering<'_> {
         ensures
             match r {
                 Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
-                Err(from) => !told_stage(cols_of(table), *of),
+                Err(from) => !(of.does matches Does::Where(_) && told_stage(cols_of(table), *of)),
             },
     )]
     fn where_stage(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
@@ -94,6 +101,88 @@ impl Lowering<'_> {
             }
         }
         Ok(to)
+    }
+
+    /// `eval`: each assignment writes one column, and reads what those before it wrote.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Err(from) => !(of.does matches Does::Eval(_) && told_stage(cols_of(table), *of)),
+            },
+    )]
+    fn eval_stage(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let Does::Eval(Some(all)) = &of.does else {
+            return Err(table);
+        };
+        if !all_whole(all.as_slice()) {
+            return Err(table);
+        }
+        proof_decl! { let ghost (was, from, parts) = (*self, table, all@); }
+        proof! { lemma_evaluated_none(*self, table, parts); }
+        let mut table = table;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= all@.len(),
+                all@ == parts,
+                all@.len() > 0,
+                forall|k: int| 0 <= k < all@.len() ==> (#[trigger] all@[k]).value is Some,
+                evaluated(was, from, *self, table, parts, i as nat),
+            decreases all@.len() - i,
+        ))]
+        while i < all.len() {
+            let one = &all[i];
+            let Some(of) = &one.value else {
+                return Err(table);
+            };
+            proof_decl! { let ghost (me, before) = (*self, table); }
+            let made = self.value(of, &table);
+            proof_decl! { let ghost told = made; }
+            let column = Column {
+                kind: made.kind,
+                list: made.list,
+                evaluated: true,
+            };
+            proof_decl! { let ghost column_said = column; }
+            table = put(table, &one.name, made.term, column);
+            proof! {
+                lemma_evaluated_more(
+                    was, from, me, before, *self, table, parts, i as nat, told, column_said,
+                );
+            }
+            i += 1;
+            if i < all.len() {
+                // The last map is the stage's.
+                proof_decl! { let ghost (me, bare) = (*self, table); }
+                let placed = Table {
+                    plan: table.plan.at(one.at.span, &one.at.via),
+                    columns: table.columns,
+                    closed: table.closed,
+                    clock: table.clock,
+                    arrival: table.arrival,
+                    order: table.order,
+                };
+                proof_decl! { let ghost at = placed; }
+                table = Table {
+                    plan: self.session.eased(placed.plan),
+                    columns: placed.columns,
+                    closed: placed.closed,
+                    clock: placed.clock,
+                    arrival: placed.arrival,
+                    order: placed.order,
+                };
+                proof! {
+                    lemma_evaluated_eased(was, from, me, bare, at, *self, table, parts, i as nat);
+                }
+            }
+        }
+        proof! {
+            assert forall|first: bool| stage_said(was, from, *self, table, *of, first) by {
+                lemma_eval(was, from, *self, table, *of, first, parts);
+            }
+        }
+        Ok(table)
     }
 
     /// A stage of a kind of which nothing is promised.
@@ -275,7 +364,6 @@ impl Lowering<'_> {
     ) -> Result<Made, Table> {
         let option = |name: &str| option(of, name);
         let made = match name {
-            "eval" => self.eval(of, table)?,
             "stats" | "chart" if first => return Err(table),
             "stats" | "chart" => self.stats(of, table)?,
             "eventstats" => self.eventstats(of, table)?,
@@ -419,39 +507,6 @@ impl Lowering<'_> {
             _ => return Err(table),
         };
         Ok(made.into())
-    }
-
-    // unproved(pending #5244)
-    fn eval(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Eval(Some(all)) = &of.does else {
-            return Err(table);
-        };
-        if all.is_empty()
-            || all.iter().any(|a| a.minus)
-            // `eval "a{f}"=1` sets the field that `a` and the value of `f` name.
-            || all.iter().any(|a| a.name.contains('{'))
-        {
-            return Err(table);
-        }
-        let mut table = table;
-        let last = all.len() - 1;
-        for (i, one) in all.iter().enumerate() {
-            let Some(value) = &one.value else {
-                return Err(table);
-            };
-            let made = self.value(value, &table);
-            let column = Column {
-                kind: made.kind,
-                list: made.list,
-                evaluated: true,
-            };
-            table = put(table, &one.name, made.term, column);
-            if i < last {
-                // The last map is the stage's.
-                table.plan = self.session.eased(table.plan.at(one.at.span, &one.at.via));
-            }
-        }
-        Ok(table)
     }
 
     // unproved(pending #5244)
@@ -1351,14 +1406,6 @@ fn union(tables: Vec<Table>) -> Table {
     }
 }
 
-/// One new column.
-// unproved(pending #5244)
-pub(super) fn put(table: Table, name: &str, term: Term, column: Column) -> Table {
-    let mut table = pinned(table, |read| read == own(name));
-    table.set(name, column);
-    table.with(|plan| plan.map(vec![(own(name), term)]))
-}
-
 /// The keys Splunk's `sort` compares a text by: the number it starts with, or
 /// else the text. What starts with no number stands before or after the digits.
 // unproved(pending #5244)
@@ -1388,32 +1435,18 @@ fn natural(of: &Term) -> [Term; 4] {
     [place, number, address, of.again()]
 }
 
-/// Rows that stay where they are when the columns that put them there change:
-/// their keys become columns of the module's own.
+/// Rows that stay where they are when the columns for which `lost` holds change: their keys
+/// become columns of the module's own.
 // unproved(pending #5244)
 fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
-    let Running::By(keys) = &table.order else {
-        return table;
-    };
     let mut reads = Vec::new();
-    for (term, _) in keys {
-        fields_of(term.draft(), &mut reads);
+    if let Running::By(keys) = &table.order {
+        for (term, _) in keys {
+            fields_of(term.draft(), &mut reads);
+        }
     }
-    if !reads.iter().any(|read| lost(read)) {
-        return table;
-    }
-    let mut set = Vec::new();
-    let mut held = Vec::new();
-    for (i, (term, down)) in keys.iter().enumerate() {
-        let name = format!("$order{i}");
-        set.push((name.clone(), term.again()));
-        held.push((Term::field(&name, None), *down));
-    }
-    let table = table.with(|plan| plan.map(set));
-    Table {
-        order: Running::By(held),
-        ..table
-    }
+    reads.retain(|read| lost(read));
+    super::pins::pinned(table, &reads)
 }
 
 // unproved(pending #5244)

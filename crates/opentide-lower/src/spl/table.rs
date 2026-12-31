@@ -461,8 +461,12 @@ impl Table {
 }
 
 /// The term that reads a column of the row.
-#[verus_spec(r => ensures reads(r, name@))]
-fn read_column(name: &str) -> Term {
+#[verus_spec(r =>
+    ensures
+        reads(r, name@),
+        r.formal() == super::pins::field_json(name@),
+)]
+pub(super) fn read_column(name: &str) -> Term {
     let r = Term::field(name, None);
     proof! {
         assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, alone(column_at(Value::Map(at.row), name@))) by {

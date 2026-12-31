@@ -112,6 +112,23 @@ pub(in crate::spl) closed spec fn goes_on(me: Lowering, of: Lowering) -> bool {
     &&& forall|i: int| 0 <= i < of.guesses().len() ==> me.guesses()[i] == #[trigger] of.guesses()[i]
 }
 
+/// A lowering goes on from itself.
+pub(in crate::spl) proof fn lemma_goes_on_itself(me: Lowering)
+    ensures
+        goes_on(me, me),
+{
+}
+
+/// What goes on is asked of the same search.
+pub(in crate::spl) proof fn lemma_goes_on_same(me: Lowering, of: Lowering)
+    requires
+        goes_on(me, of),
+    ensures
+        me.whole() == of.whole(),
+        me.elements() == of.elements(),
+{
+}
+
 /// What an expression leaves of a lowering goes on.
 pub(in crate::spl) proof fn lemma_aside_goes_on(me: Lowering, of: Lowering)
     requires
@@ -177,6 +194,11 @@ pub(in crate::spl) proof fn lemma_flows_on(
 pub(in crate::spl) open spec fn is_row(g: Ground, of: Whole, cols: Layout, row: Record) -> bool {
     let on = on_row(asks_of(g, of), cols, row);
     is_plain_row(row) && laid_out(on) && fields_as_splunk(on)
+}
+
+/// Whether each row of a table is one.
+pub(in crate::spl) open spec fn rows_in(g: Ground, of: Whole, f: Flow) -> bool {
+    forall|i: int| 0 <= i < f.rows.len() ==> is_row(g, of, f.cols, #[trigger] f.rows[i])
 }
 
 /// The columns of a table, where no list function looks into a row.
@@ -413,7 +435,8 @@ pub(in crate::spl) proof fn lemma_wider_flow(
 )
     requires
         flows(me, table, may),
-        forall|g: Ground, f: Flow| #[trigger] may(g, f) ==> more(g, f),
+        forall|g: Ground, f: Flow| #[trigger]
+            may(g, f) && f.cols == cols_of(table) && rows_in(g, me.whole(), f) ==> more(g, f),
     ensures
         flows(me, table, more),
 {
@@ -431,6 +454,13 @@ pub(in crate::spl) proof fn lemma_wider_flow(
     );
     assert forall|g: Ground, rows: Tuples| #[trigger] a(g, rows) implies b(g, rows) by {
         assert(flowing(g, of, cols, table.order, values, may, rows));
+        assert forall|found: Seq<int>|
+            may_run(g, table.order, values, rows, found) && may(
+                g,
+                flow_in(cols, rows, found),
+            ) implies #[trigger] more(g, flow_in(cols, rows, found)) by {
+            assert(rows_in(g, of, flow_in(cols, rows, found)));
+        }
     }
     lemma_table_less(table.plan.formal(), names(me), a, b);
 }
@@ -722,29 +752,6 @@ proof fn lemma_kept_flows(
 }
 
 // ---- A stage that changes each row by itself
-/// Whether the order of a table is that of another whose rows are changed one by one: the keys
-/// of each row have the values they had.
-pub(in crate::spl) open spec fn order_stays(
-    me: Lowering,
-    from: Table,
-    to: Table,
-    made: spec_fn(Ground, Record) -> Record,
-) -> bool {
-    match (from.order, to.order) {
-        (Running::Unknown, Running::Unknown) => true,
-        (Running::By(old), Running::By(new)) => ways(new@) == ways(old@) && forall|
-            values: spec_fn(Ground, Record) -> Seq<Value>,
-        | #[trigger]
-            keys_known(names(me), old@, values) ==> exists|
-                more: spec_fn(Ground, Record) -> Seq<Value>,
-            | #[trigger]
-                keys_known(names(me), new@, more) && forall|g: Ground, row: Record|
-                    is_row(g, me.whole(), cols_of(from), row) ==> #[trigger] more(g, made(g, row))
-                        == values(g, row),
-        _ => false,
-    }
-}
-
 /// Whether a plan is a `map` of another that makes of each row what `made` says.
 pub(in crate::spl) open spec fn is_mapped(
     me: Lowering,
@@ -779,48 +786,74 @@ pub(in crate::spl) open spec fn cells_made(
             ==> #[trigger] made(g, row) == set_on(row, set, keep, drop, cells(g, row))
 }
 
-/// A `map`: each row as `made` makes it.
+/// Whether two orders are of as many keys, each the same way.
+pub(in crate::spl) open spec fn same_ways(from: Running, to: Running) -> bool {
+    match (from, to) {
+        (Running::By(old), Running::By(new)) => ways(new@) == ways(old@),
+        (Running::Unknown, Running::Unknown) => true,
+        _ => false,
+    }
+}
+
+/// Whether a row is one of a table that is allowed, in a run of Splunk's.
+pub(in crate::spl) open spec fn is_given(
+    me: Lowering,
+    table: Table,
+    may: spec_fn(Ground, Flow) -> bool,
+    g: Ground,
+    row: Record,
+) -> bool {
+    &&& is_run(me, g)
+    &&& is_row(g, me.whole(), cols_of(table), row)
+    &&& is_among(may, g, cols_of(table), row)
+}
+
+/// Whether a run is one that has the plans with a name, and of which something is said.
+pub(in crate::spl) open spec fn is_run(me: Lowering, g: Ground) -> bool {
+    exists|w: World| #[trigger] has_plans(w, names(me)) && ground(w) == g
+}
+
+/// A `map`: each row as `made` makes it. `values` are the values of the keys that [`flows`] has
+/// of the rows before, and `new` those of the rows after.
 #[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_mapped_flow(
+pub(in crate::spl) proof fn lemma_mapped_by(
     me: Lowering,
     from: Table,
     to: Table,
     made: spec_fn(Ground, Record) -> Record,
     may: spec_fn(Ground, Flow) -> bool,
     more: spec_fn(Ground, Flow) -> bool,
+    values: spec_fn(Ground, Record) -> Seq<Value>,
+    new: spec_fn(Ground, Record) -> Seq<Value>,
 )
     requires
-        flows(me, from, may),
-        order_stays(me, from, to, made),
+        me.elements() == Map::<Text, Text>::empty(),
+        table_of(
+            from.plan.formal(),
+            names(me),
+            as_told(me.whole(), cols_of(from), from.order, values, may),
+        ),
+        order_known(names(me), to.order, new),
+        same_ways(from.order, to.order),
         forall|p: means::Plan| #[trigger]
             says_plan(to.plan.formal(), p) ==> is_mapped(me, from, to, may, made, p),
         forall|g: Ground, row: Record|
-            as_splunk(g) && is_row(g, me.whole(), cols_of(from), row) && is_among(
-                may,
+            is_given(me, from, may, g, row) ==> is_row(
                 g,
-                cols_of(from),
-                row,
-            ) ==> is_row(g, me.whole(), cols_of(to), #[trigger] made(g, row)),
+                me.whole(),
+                cols_of(to),
+                #[trigger] made(g, row),
+            ) && (from.order is By ==> new(g, made(g, row)) == values(g, row)),
         forall|g: Ground, f: Flow| #[trigger]
-            may(g, f) && f.cols == cols_of(from) ==> more(
-                g,
-                Flow { rows: f.rows.map_values(|row: Record| made(g, row)), cols: cols_of(to) },
-            ),
+            may(g, f) && f.cols == cols_of(from) && is_run(me, g) && rows_in(g, me.whole(), f)
+                ==> more(g, made_flow(g, made, cols_of(to), f)),
     ensures
         flows(me, to, more),
 {
     reveal(flows);
     let (of, cols, all) = (me.whole(), cols_of(from), names(me));
-    let values = choose|values: spec_fn(Ground, Record) -> Seq<Value>| #[trigger]
-        order_known(all, from.order, values) && table_of(
-            from.plan.formal(),
-            all,
-            as_told(of, cols, from.order, values, may),
-        );
     let told = as_told(of, cols, from.order, values, may);
-    let new = lemma_order_after(me, from, to, made, values);
     let next = as_told(of, cols_of(to), to.order, new, more);
-    assert(order_known(all, to.order, new));
     assert(table_of(to.plan.formal(), all, next)) by {
         reveal(table_of);
         assert forall|w: World, p: means::Plan, at: Scope|
@@ -836,6 +869,7 @@ pub(in crate::spl) proof fn lemma_mapped_flow(
                 lemma_table_of(w, from.plan.formal(), *input, at.part(0), all, told);
                 let rows = gives_table(w, *input, at.part(0))->Ok_0;
                 assert(flowing(g, of, cols, from.order, values, may, rows));
+                assert(is_run(me, g));
                 assert forall|i: int| 0 <= i < rows.len() implies good(#[trigger] rows[i].row) by {
                     lemma_among(g, of, cols, from.order, values, may, rows, i);
                 }
@@ -859,12 +893,12 @@ pub(in crate::spl) proof fn lemma_mapped_flow(
                         assert(good(rows[i].row));
                     }
                 }
-                assert((names(me).given)(g));
-                assert forall|i: int| 0 <= i < rows.len() implies is_row(
+                assert forall|i: int| 0 <= i < rows.len() implies is_given(
+                    me,
+                    from,
+                    may,
                     g,
-                    of,
-                    cols_of(to),
-                    made(g, #[trigger] rows[i].row),
+                    #[trigger] rows[i].row,
                 ) by {
                     assert(good(rows[i].row));
                 }
@@ -874,32 +908,14 @@ pub(in crate::spl) proof fn lemma_mapped_flow(
     }
 }
 
-/// The values of the keys after a `map`.
-proof fn lemma_order_after(
-    me: Lowering,
-    from: Table,
-    to: Table,
+/// A table with each row as `made` makes it.
+pub(in crate::spl) open spec fn made_flow(
+    g: Ground,
     made: spec_fn(Ground, Record) -> Record,
-    values: spec_fn(Ground, Record) -> Seq<Value>,
-) -> (more: spec_fn(Ground, Record) -> Seq<Value>)
-    requires
-        order_stays(me, from, to, made),
-        order_known(names(me), from.order, values),
-    ensures
-        order_known(names(me), to.order, more),
-        from.order is By ==> forall|g: Ground, row: Record|
-            is_row(g, me.whole(), cols_of(from), row) ==> #[trigger] more(g, made(g, row))
-                == values(g, row),
-{
-    match (from.order, to.order) {
-        (Running::By(old), Running::By(new)) => {
-            choose|more: spec_fn(Ground, Record) -> Seq<Value>| #[trigger]
-                keys_known(names(me), new@, more) && forall|g: Ground, row: Record|
-                    is_row(g, me.whole(), cols_of(from), row) ==> #[trigger] more(g, made(g, row))
-                        == values(g, row)
-        },
-        _ => values,
-    }
+    cols: Layout,
+    f: Flow,
+) -> Flow {
+    Flow { rows: f.rows.map_values(|row: Record| made(g, row)), cols }
 }
 
 /// The rows, each as it is made.
@@ -917,23 +933,18 @@ proof fn lemma_made_flows(
 )
     requires
         flowing(g, me.whole(), cols_of(from), from.order, values, may, rows),
-        order_stays(me, from, to, made),
-        from.order is By ==> forall|g: Ground, row: Record|
-            is_row(g, me.whole(), cols_of(from), row) ==> #[trigger] new(g, made(g, row)) == values(
-                g,
-                row,
-            ),
+        same_ways(from.order, to.order),
         forall|i: int|
             0 <= i < rows.len() ==> is_row(
                 g,
                 me.whole(),
                 cols_of(to),
                 made(g, #[trigger] rows[i].row),
-            ),
+            ) && (from.order is By ==> new(g, made(g, rows[i].row)) == values(g, rows[i].row)),
         forall|f: Flow| #[trigger]
-            may(g, f) && f.cols == cols_of(from) ==> more(
+            may(g, f) && f.cols == cols_of(from) && rows_in(g, me.whole(), f) ==> more(
                 g,
-                Flow { rows: f.rows.map_values(|row: Record| made(g, row)), cols: cols_of(to) },
+                made_flow(g, made, cols_of(to), f),
             ),
     ensures
         flowing(
@@ -947,7 +958,6 @@ proof fn lemma_made_flows(
         ),
 {
     let out = rows.map_values(|t: Tuple| Tuple { row: made(g, t.row), ..t });
-    let make = |row: Record| made(g, row);
     let (cols, next) = (cols_of(from), cols_of(to));
     assert forall|found: Seq<int>|
         is_order(found, rows.len()) && may(g, flow_in(cols, rows, found)) implies #[trigger] more(
@@ -955,8 +965,9 @@ proof fn lemma_made_flows(
         flow_in(next, out, found),
     ) by {
         let f = flow_in(cols, rows, found);
-        assert(more(g, Flow { rows: f.rows.map_values(make), cols: next }));
-        assert(f.rows.map_values(make) =~= arranged(out, found));
+        assert(rows_in(g, me.whole(), f));
+        assert(more(g, made_flow(g, made, next, f)));
+        assert(made_flow(g, made, next, f).rows =~= arranged(out, found));
     }
     if from.order is By {
         let old = match from.order {
@@ -975,8 +986,6 @@ proof fn lemma_made_flows(
                     opentide_semantics::keys::as_keys(was(rows[found[j]].row)),
                     ways(old@).len(),
                 ) is After) by {
-                    assert(is_row(g, me.whole(), cols, rows[found[i]].row));
-                    assert(is_row(g, me.whole(), cols, rows[found[j]].row));
                     assert(is(out[found[i]].row) == was(rows[found[i]].row));
                     assert(is(out[found[j]].row) == was(rows[found[j]].row));
                 }
@@ -990,52 +999,70 @@ proof fn lemma_made_flows(
     }
 }
 
-/// An order stays where no row's columns that its keys name change.
-pub(in crate::spl) proof fn lemma_order_untouched(
+/// A `map` that changes no column that the keys of the order name: the order stays.
+pub(in crate::spl) proof fn lemma_mapped_flow(
     me: Lowering,
     from: Table,
     to: Table,
     made: spec_fn(Ground, Record) -> Record,
+    may: spec_fn(Ground, Flow) -> bool,
+    more: spec_fn(Ground, Flow) -> bool,
 )
     requires
+        flows(me, from, may),
         to.order == from.order,
         from.order matches Running::By(keys) ==> forall|g: Ground, row: Record, k: int, name: Text|
-            is_row(g, me.whole(), cols_of(from), row) && 0 <= k < keys@.len() && names_field(
-                #[trigger] keys@[k].0.formal(),
+            is_given(me, from, may, g, row) && 0 <= k < keys@.len() && names_field(
+                (#[trigger] keys@[k]).0.formal(),
                 name,
-            ) ==> #[trigger] column(Value::Map(made(g, row)), name) == column(
+            ) ==> column(Value::Map(#[trigger] made(g, row)), name) == #[trigger] column(
                 Value::Map(row),
                 name,
             ),
+        forall|p: means::Plan| #[trigger]
+            says_plan(to.plan.formal(), p) ==> is_mapped(me, from, to, may, made, p),
         forall|g: Ground, row: Record|
-            is_row(g, me.whole(), cols_of(from), row) ==> is_plain_row(#[trigger] made(g, row)),
+            is_given(me, from, may, g, row) ==> is_row(
+                g,
+                me.whole(),
+                cols_of(to),
+                #[trigger] made(g, row),
+            ),
+        forall|g: Ground, f: Flow| #[trigger]
+            may(g, f) && f.cols == cols_of(from) && is_run(me, g) && rows_in(g, me.whole(), f)
+                ==> more(g, made_flow(g, made, cols_of(to), f)),
     ensures
-        order_stays(me, from, to, made),
+        flows(me, to, more),
 {
-    if let Running::By(keys) = from.order {
-        assert forall|values: spec_fn(Ground, Record) -> Seq<Value>| #[trigger]
-            keys_known(names(me), keys@, values) implies exists|
-            more: spec_fn(Ground, Record) -> Seq<Value>,
-        | #[trigger]
-            keys_known(names(me), keys@, more) && forall|g: Ground, row: Record|
-                is_row(g, me.whole(), cols_of(from), row) ==> #[trigger] more(g, made(g, row))
-                    == values(g, row) by {
-            assert forall|g: Ground, row: Record|
-                is_row(g, me.whole(), cols_of(from), row) implies #[trigger] values(g, made(g, row))
-                == values(g, row) by {
-                let after = made(g, row);
-                assert forall|k: int| 0 <= k < keys@.len() implies #[trigger] values(g, after)[k]
-                    == values(g, row)[k] by {
-                    assert forall|name: Text|
-                        names_field(keys@[k].0.formal(), name) implies #[trigger] column(
-                        Value::Map(after),
-                        name,
-                    ) == column(Value::Map(row), name) by {}
+    reveal(flows);
+    let values = choose|values: spec_fn(Ground, Record) -> Seq<Value>| #[trigger]
+        order_known(names(me), from.order, values) && table_of(
+            from.plan.formal(),
+            names(me),
+            as_told(me.whole(), cols_of(from), from.order, values, may),
+        );
+    assert forall|g: Ground, row: Record|
+        is_given(me, from, may, g, row) && from.order is By implies values(
+        g,
+        #[trigger] made(g, row),
+    ) == values(g, row) by {
+        if let Running::By(keys) = from.order {
+            let after = made(g, row);
+            assert forall|k: int| 0 <= k < keys@.len() implies #[trigger] values(g, after)[k]
+                == values(g, row)[k] by {
+                assert(keys@[k].0.formal() == keys@[k].0.formal());
+                assert forall|name: Text|
+                    names_field(keys@[k].0.formal(), name) implies #[trigger] column(
+                    Value::Map(after),
+                    name,
+                ) == column(Value::Map(row), name) by {
+                    assert(column(Value::Map(row), name) == column(Value::Map(row), name));
                 }
-                assert(values(g, after) =~= values(g, row));
             }
+            assert(values(g, after) =~= values(g, row));
         }
     }
+    lemma_mapped_by(me, from, to, made, may, more, values, values);
 }
 
 } // verus!

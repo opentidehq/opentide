@@ -65,7 +65,7 @@ mod replaced;
 mod replaced_said;
 #[cfg(verus_keep_ghost)]
 mod said;
-mod sides;
+pub(super) mod sides;
 mod sums;
 mod swaps;
 #[cfg(verus_keep_ghost)]

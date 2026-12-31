@@ -34,6 +34,7 @@ use opentide_semantics::value::{Record, Text};
 use vstd::prelude::*;
 
 use super::Lowering;
+use super::assigned::{eval_in_reach, told_eval};
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
 use super::flows::{
@@ -58,6 +59,7 @@ verus! {
 pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
     match of.does {
         Does::Where(Some(c)) => told_where(cols, c),
+        Does::Eval(Some(parts)) => told_eval(cols, parts@),
         _ => false,
     }
 }
@@ -71,6 +73,7 @@ pub(in crate::spl) open spec fn in_reach(
 ) -> bool {
     match of.does {
         Does::Where(Some(c)) => told_reach(on_row(s, cols, row), c),
+        Does::Eval(Some(parts)) => eval_in_reach(s, cols, parts@, row),
         _ => true,
     }
 }

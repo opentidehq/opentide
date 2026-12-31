@@ -11,7 +11,10 @@
 //! where it is undecided.
 
 mod aggregates;
+#[cfg(verus_keep_ghost)]
+mod alike;
 mod asked;
+mod assigned;
 #[cfg(verus_keep_ghost)]
 mod cells;
 mod columns;
@@ -26,7 +29,10 @@ mod flows;
 mod held;
 mod listed;
 #[cfg(verus_keep_ghost)]
+mod mapped;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod pins;
 mod place;
 mod plain;
 mod read;

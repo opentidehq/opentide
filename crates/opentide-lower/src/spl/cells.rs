@@ -281,6 +281,56 @@ pub proof fn lemma_put(row: Record, name: Text, v: Value)
     }
 }
 
+/// The same of any value.
+pub proof fn lemma_put_cells(row: Record, name: Text, v: Value)
+    requires
+        is_plain_row(row),
+    ensures
+        in_order(put(row, name, v)),
+        forall|n: Text| #[trigger]
+            cell(put(row, name, v), n) == if n == name {
+                v
+            } else {
+                cell(row, n)
+            },
+{
+    if v is Missing {
+        assert(is_flat(one(v)));
+        lemma_put(row, name, v);
+    } else {
+        lemma_with_in_order(row, name, v);
+        lemma_with_map(row, name, v);
+    }
+}
+
+/// Two rows that hold the same under each name that is not the module's own are given to a box
+/// as one.
+pub proof fn lemma_same_visible(a: Record, b: Record)
+    requires
+        is_plain_row(a),
+        is_plain_row(b),
+        forall|n: Text| !own(n) ==> #[trigger] cell(a, n) == cell(b, n),
+    ensures
+        visible(a) == visible(b),
+{
+    let seen = |c: (Text, Value)| !own(c.0) && !(c.1 is Missing);
+    lemma_filter_in_order(a, seen);
+    lemma_filter_in_order(b, seen);
+    let (x, y) = (visible(a), visible(b));
+    assert(x == a.filter(seen) && y == b.filter(seen));
+    assert forall|n: Text| #[trigger]
+        as_map(x).contains_key(n) == as_map(y).contains_key(n) && (as_map(x).contains_key(n)
+            ==> as_map(x)[n] == as_map(y)[n]) by {
+        lemma_seen(a, seen, n);
+        lemma_seen(b, seen, n);
+        if !own(n) {
+            assert(cell(a, n) == cell(b, n));
+        }
+    }
+    assert(as_map(x) =~= as_map(y));
+    lemma_same_columns(x, y);
+}
+
 /// What a search sees under a name.
 proof fn lemma_shown(row: Record)
     requires
