@@ -688,7 +688,8 @@ proof fn an_unknown_escape_has_two_readings(q: Asked, part: Part)
 
 // ----- Regular expressions, `in`, connectives and calls -----
 /// "a regex matches a part and keeps the case", and "a negated regex holds of an
-/// absent field": `=` is whether the pattern is found, and `!=` is `not =`.
+/// absent field": `=` is whether the pattern is found, and `!=` is `not =`. A pattern
+/// that starts with `(?i)` does not keep the case.
 proof fn a_regex_and_its_negation(
     q: Asked,
     part: Part,
@@ -702,7 +703,7 @@ proof fn a_regex_and_its_negation(
         compares(part, field, Sign::Eq, other, false),
         compares(differ, field, Sign::Ne, other, false),
         of_e(field, path),
-        other.is is Regex,
+        other.is matches Kind::Regex(pattern) && !"(?i)"@.is_prefix_of(pattern@),
         path_type(q, path) == Typing::Text,
     ensures
         other.is matches Kind::Regex(pattern) && holds(q, part, 0) == found_in(

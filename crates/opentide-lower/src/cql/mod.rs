@@ -16,6 +16,7 @@ mod asks;
 mod branch;
 mod buckets;
 mod call;
+mod captures;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;

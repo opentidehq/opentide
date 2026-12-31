@@ -6,7 +6,7 @@ use vstd::prelude::*;
 
 use super::fields::{Root, Zero};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{self, root_message};
+use super::meaning::asked::{self, Typing, root_message};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::field_typing;
 #[cfg(verus_keep_ghost)]
@@ -28,6 +28,19 @@ pub(super) uninterp spec fn message_of(at: At) -> Option<Text>;
 
 /// Whether the type is an enum.
 pub(super) uninterp spec fn enum_at(at: At) -> bool;
+
+/// Whether the type has no letters: a number, a boolean or a message.
+pub(super) uninterp spec fn plain_at(at: At) -> bool;
+
+/// Whether a type of the schema has no letters.
+pub(super) open spec fn is_plain(typing: Typing) -> bool {
+    typing is Int || typing is Real || typing is Bool || typing is Message
+}
+
+/// Whether a zero value is that of such a type.
+pub(super) open spec fn zero_is_plain(zero: Zero) -> bool {
+    zero is Int || zero is Real || zero is Bool || zero is Message
+}
 
 /// Whether a zero value is that of an enum.
 pub(super) open spec fn zero_of_enum(zero: Zero) -> bool {
@@ -69,6 +82,7 @@ pub(super) fn start_at(root: Root) -> At {
     ensures
         message_of(r) is None,
         !enum_at(r),
+        !plain_at(r),
 )]
 pub(super) fn nowhere() -> At {
     At(None)
@@ -87,6 +101,9 @@ pub(super) fn nowhere() -> At {
             message,
             name@,
         ).0 is Enum),
+        plain_at(r.1) ==> (message_of(at) matches Some(message) && is_plain(
+            field_typing(message, name@).0,
+        )),
 )]
 pub(super) fn field_of(at: At, name: &str) -> (bool, At) {
     let field = match at.0 {
@@ -115,6 +132,7 @@ pub(super) fn has_field(at: At, name: &str) -> bool {
 #[verus_spec(r =>
     ensures
         zero_of_enum(r) == (enum_at(at) && !mapped),
+        zero_is_plain(r) ==> plain_at(at) && !mapped,
 )]
 pub(super) fn zero_at(at: At, mapped: bool) -> Zero {
     match at.0 {

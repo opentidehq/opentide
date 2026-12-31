@@ -31,6 +31,8 @@ use super::super::flow::ways::columns;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, Does, Each, alike, behind, changes, event_of, fit};
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::captures::named_groups;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Asked, Layout};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::any_events;
@@ -52,8 +54,6 @@ use super::super::{Event, Flow, KEPT, Lowerer, SOURCE, deep};
 use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::calls::lemma_behind_then;
-#[cfg(verus_keep_ghost)]
-use super::named_groups;
 
 verus! {
 

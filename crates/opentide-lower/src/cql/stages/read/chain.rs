@@ -21,9 +21,9 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{May, Stage, all_alike, arranged, behind, event_of};
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{Layout, room};
+use super::super::super::meaning::captures::named_groups;
 #[cfg(verus_keep_ghost)]
-use super::super::super::steps::named_groups;
+use super::super::super::meaning::{Layout, room};
 #[cfg(verus_keep_ghost)]
 use super::super::Events;
 #[cfg(verus_keep_ghost)]
