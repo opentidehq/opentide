@@ -8,6 +8,8 @@ use super::addresses::writes_plainly;
 #[cfg(verus_keep_ghost)]
 use super::listed_said::{all_texts, values_of};
 #[cfg(verus_keep_ghost)]
+use super::looked_said::{at_value, goes_through, looks_alone};
+#[cfg(verus_keep_ghost)]
 use super::moved_said::times_held;
 #[cfg(verus_keep_ghost)]
 use super::numbers_said::numbers_reached;
@@ -24,9 +26,9 @@ use crate::spl::meaning::calls::{items, text_in};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::plain as as_splunk_has;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::as_number;
-#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::{chained, is_single, joined_by, span};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::{as_number, values_of as values_in};
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Join, Says};
 #[cfg(verus_keep_ghost)]
@@ -170,6 +172,13 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
         Says::Any(parts) => forall|i: int|
             0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
         Says::Call(name, parts) => {
+            &&& forall|list: Text| #[trigger]
+                goes_through(name@, parts@, list) ==> looks_alone(on, name@, parts@, list)
+                    && forall|i: int|
+                    0 <= i < values_in(on, list).len() ==> in_reach(
+                        at_value(on, list, #[trigger] values_in(on, list)[i]),
+                        parts@[parts@.len() - 1],
+                    )
             &&& forall|i: int|
                 0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]) && in_64(
                     told_made(on, parts@[i]),
@@ -328,6 +337,34 @@ pub(in crate::spl) proof fn lemma_reach_list(on: On, of: Expr)
             assert(in_reach(on, args@[0]));
         }
     }
+}
+
+/// And what is asked of a row by a call that goes through a list: that its body is reached for
+/// each value.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_reach_looked(on: On, of: Expr, list: Text)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> goes_through(name@, args@, list) ==> {
+            &&& looks_alone(on, name@, args@, list)
+            &&& forall|i: int|
+                0 <= i < values_in(on, list).len() ==> told_reach(
+                    at_value(on, list, #[trigger] values_in(on, list)[i]),
+                    args@[args@.len() - 1],
+                )
+        },
+{
+    hide(goes_through);
+    hide(looks_alone);
+    hide(at_value);
+    hide(values_in);
+    hide(times_held);
+    hide(call_held);
+    hide(case_held);
+    hide(in_64);
+    reveal(told_reach);
+    assert(in_reach(on, of));
 }
 
 /// And what is asked of a row by a call that gives a time.

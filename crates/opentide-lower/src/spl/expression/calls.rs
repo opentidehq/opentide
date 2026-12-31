@@ -1,14 +1,14 @@
 //! A call of a function: the profile's row, or the code of a function that has one.
 
-use super::{DEEP, Made, Types, Val, levels, reads};
+use super::{DEEP, Made, Types, Val, levels};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said, value_said};
 use crate::form::{Argument, Constant, Predicate, Term};
 use crate::profile::{Given, Lowers, Row};
 use crate::spl::Lowering;
+use crate::spl::plain::Expr;
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::Says;
-use crate::spl::plain::{Expr, Read};
 use crate::spl::table::{Kind, Table};
 use vstd::prelude::*;
 
@@ -171,32 +171,10 @@ impl Lowering<'_> {
             ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "tostring", _) => {
                 self.coded_texts(of, name, args, table)
             }
-            ("mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
-                self.coded_lists(of, name, args, table)
-            }
+            ("mvindex" | "mvjoin" | "mvzip", _) => self.coded_lists(of, name, args, table),
             ("round", _) => self.coded_numbers(of, name, args, table),
             ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
             _ => None,
         }
-    }
-}
-
-impl Lowering<'_> {
-    /// The one field that the condition of an `mvfilter` reads.
-    // unproved(pending #5244)
-    pub(super) fn only_field(&self, of: &Expr, table: &Table) -> Option<(String, Val)> {
-        let mut name: Option<String> = None;
-        for read in reads(of) {
-            let (Read::Name(here) | Read::Field(here)) = read else {
-                continue;
-            };
-            if name.as_ref().is_some_and(|n| *n != here) {
-                return None;
-            }
-            name = Some(here);
-        }
-        let name = name?;
-        let of = self.field(&name, table);
-        Some((name, of))
     }
 }

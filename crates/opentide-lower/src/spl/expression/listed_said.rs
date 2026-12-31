@@ -92,7 +92,7 @@ pub(super) open spec fn given_as(kind: Kind, made: Meant) -> Meant {
 
 /// What a call has settled is what its column has.
 #[verifier::spinoff_prover]
-proof fn lemma_settled_as(cols: Layout, of: Expr, made: Meant, kind: Kind, list: bool)
+pub(super) proof fn lemma_settled_as(cols: Layout, of: Expr, made: Meant, kind: Kind, list: bool)
     requires
         known(cols, of).kind == kind,
         can_hold(column(kind, list), as_known(kind, made.v)),

@@ -1,5 +1,5 @@
-//! The functions of several values that are not proved: `mvfilter`, `mvmap` and `mvzip`, and
-//! what `mvindex` and `mvjoin` do with what is not written plainly.
+//! The functions of several values that are not proved: `mvzip`, and what `mvindex` and
+//! `mvjoin` do with what is not written plainly.
 
 use super::listed_calls::{Of, is_in_line, made_by, one_or};
 use super::{Made, Val};
@@ -9,8 +9,7 @@ use crate::called::join;
 use crate::form::{Predicate, Term};
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
-use crate::spl::plain::Says;
-use crate::spl::table::{Kind, Table, full};
+use crate::spl::table::{Kind, Table};
 use crate::worked::only_where;
 use vstd::prelude::*;
 
@@ -35,7 +34,6 @@ impl Lowering<'_> {
         args: &[Expr],
         table: &Table,
     ) -> Option<Made> {
-        let list = |of: Term| Val::made(full(of), Kind::Text).listed(true);
         let made: Made = match (name, args) {
             // A place that is written with a sign, as `+1`.
             ("mvindex", [of, at]) => {
@@ -67,33 +65,6 @@ impl Lowering<'_> {
                     ..made
                 }
                 .into()
-            }
-            ("mvfilter", [test]) => {
-                let (name, of) = self.only_field(test, table)?;
-                let inner = self.element.replace((name, "it".to_owned()));
-                let test = self.test(test, table);
-                self.element = inner;
-                let of = Term::call("list_filter", vec![of.plain()])
-                    .with("as", "it")
-                    .with("where", test);
-                list(of).into()
-            }
-            ("mvmap", [field, each]) => {
-                // The element is read by the name, with quotes or without.
-                let (Says::Name(name) | Says::Field(name)) = &field.says else {
-                    return None;
-                };
-                let of = self.value(field, table);
-                if !of.types.only_field() {
-                    return None;
-                }
-                let inner = self.element.replace((name.clone(), "it".to_owned()));
-                let each = self.value(each, table);
-                self.element = inner;
-                let of = Term::call("list_map", vec![of.plain()])
-                    .with("as", "it")
-                    .with("do", each.plain());
-                list(of).into()
             }
             ("mvzip", [a, b, rest @ ..]) if rest.len() < 2 => {
                 let a = self.value(a, table);

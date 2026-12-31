@@ -277,7 +277,7 @@ source = 'Splunk 10.6.1: `mvjoin(split("a,b", ","), "|")` → `a|b`'
 of = "eval"
 names = ["mvfilter"]
 gives = "list"
-code = "`list_filter`, nothing where no value is left. A condition over two fields is a box"
+code = "`list_filter`, one value as itself and none as no field. A condition over two fields is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `mvfilter(l="q")` with no such value → no field'
 
@@ -285,7 +285,7 @@ source = 'Splunk 10.6.1: `mvfilter(l="q")` with no such value → no field'
 of = "eval"
 names = ["mvmap"]
 gives = "list"
-code = "`list_map` over a field"
+code = "`list_map` over a field, one value as itself and none as no field. A body that may give several values is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `mvmap(l, l."x")` → each value with an `x`'
 

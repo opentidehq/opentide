@@ -9058,5 +9058,18 @@
     "rows": [
       {"a": "2025-12-31 00:00:00.000", "b": "2026-01-01 02:04:05.000", "c": "1970-01-02", "g": "00:00:00", "h": "y", "i": "y", "j": 0.0}
     ]
+  },
+  {
+    "name": "function: mvfilter and mvmap, and one within another",
+    "query": "index=main | makemv delim=\",\" l | eval a=mvfilter(match(l,\"^[0-9]\")), b=mvfilter(l=\"a\"), c=mvfilter(l=\"z\"), d=mvfilter(n=\"5\"), e=mvmap(l,l.\"x\"), f=mvmap(l,if(l=\"a\",null(),l)), g=mvmap(n,n+1), h=mvfilter(mvcount(mvfilter(l=\"a\"))>0), i=mvmap(l,mvmap(l,l.\"y\")), j=mvfilter(_time>0)-_time, k=mvmap(gone,gone+1), m=mvfilter(isnull(gone)), o=mvmap(l,if(l=\"2\",l,null())), p=mvmap('l',mvcount(l)) | table a b c d e f g h i j k m o p",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvfilter", "eval::mvmap", "eval::match", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: inside either function the field's name is one value, what is left as one value is that value and what is left as none is no field, and one function within another has a value of its own",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "l": "1,2,a"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": ["1", "2"], "b": "a", "d": "5", "e": ["1x", "2x", "ax"], "f": ["1", "2"], "g": 6, "h": "a", "i": ["1y", "2y", "ay"], "j": 0.0, "o": "2", "p": [1, 1, 1]}
+    ]
   }
 ]

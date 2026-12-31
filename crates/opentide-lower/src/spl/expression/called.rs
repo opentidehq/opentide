@@ -1,6 +1,6 @@
 //! The calls of functions that are proved: `isnull`, `isnotnull`, `isnum`, `isstr`, `like`
 //! with a pattern that is written, and `nullif`.
-use super::addresses::{has_slash, within};
+use super::addresses::{has_sign, within};
 #[cfg(verus_keep_ghost)]
 use super::addresses::{is_cidr, lemma_cidr_said, lemma_no_network_said};
 #[cfg(verus_keep_ghost)]
@@ -23,6 +23,9 @@ use super::finds::{is_match, lemma_match_said};
 use super::listed_calls::listed_of;
 #[cfg(verus_keep_ghost)]
 use super::listed_said::{is_appended, is_list_call};
+use super::looked_calls::looked_of;
+#[cfg(verus_keep_ghost)]
+use super::looked_said::is_looked;
 use super::moved_calls::{moved_by, parsed_by};
 #[cfg(verus_keep_ghost)]
 use super::moved_said::{is_moved, is_parsed};
@@ -990,7 +993,7 @@ impl Lowering<'_> {
             }
         }
         proof! {
-            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in" "mvappend" "now"];
+            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in" "mvappend" "now" "mvfilter" "mvmap"];
             if !(name@ == "tostring"@ && args@.len() == 1) && name@ != "replace"@ {
                 lemma_uncovered(start, *table, *of);
             }
@@ -1017,7 +1020,7 @@ impl Lowering<'_> {
             r matches Some(v) ==> cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(v)),
             r is None ==> *final(self) == *old(self) && (of.says matches Says::Call(name, args)
                 ==> !is_text_call(name@, args@) && !is_extreme(name@, args@) && (is_number_call(name@, args@)
-                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@)),
+                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@) && !is_looked(name@, args@)),
         decreases *of, 2int,
     )]
     fn value_call(&mut self, of: &Expr, table: &Table) -> Option<Val> {
@@ -1048,6 +1051,9 @@ impl Lowering<'_> {
         }
         if let Some(format) = parsed_by(name.as_str(), args.as_slice()) {
             return Some(self.parsed_call(of, args.as_slice(), format, table));
+        }
+        if let Some(list) = looked_of(name.as_str(), args.as_slice()) {
+            return Some(self.looked_call(of, args.as_slice(), list, table));
         }
         proof! { old(self).lemma_aside_self(); }
         None
@@ -1314,7 +1320,7 @@ impl Lowering<'_> {
                 if is_match("match"@, seq![*x, *y]) {
                     lemma_match_said(*old(self), *table, *of, *x, *y, pattern@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }
@@ -1345,7 +1351,7 @@ impl Lowering<'_> {
             }
             return always(false);
         };
-        if !has_slash(network) {
+        if !has_sign(network, '/') {
             self.needless(y, "no address is in what is no network");
             let r = always(false);
             proof! { lemma_no_network_said(*old(self), *table, *of, *x, *y, network@, r); }
@@ -1360,7 +1366,7 @@ impl Lowering<'_> {
                 if is_cidr("cidrmatch"@, seq![*x, *y]) {
                     lemma_cidr_said(*old(self), *table, *of, *x, *y, network@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }

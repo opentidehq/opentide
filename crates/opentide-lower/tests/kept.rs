@@ -1585,6 +1585,8 @@ fn spl_cuts_calls_within_calls() {
         ("strftime(", ",\"%H\")"),
         ("relative_time(", ",\"-1h\")"),
         ("strptime(", ",\"%H\")"),
+        ("mvmap(a,", ")"),
+        ("mvfilter(isnull(", "))"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));

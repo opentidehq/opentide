@@ -5,17 +5,21 @@
 #[cfg(verus_keep_ghost)]
 use super::covers::is_two_written;
 #[cfg(verus_keep_ghost)]
+use super::looked_said::{goes_through, is_the_field, lemma_the_field, looks_alone, reads_only};
+#[cfg(verus_keep_ghost)]
 use super::moved_said::{last_time, moves_alike, reads_same};
 #[cfg(verus_keep_ghost)]
 use super::timed_said::time_held;
 #[cfg(verus_keep_ghost)]
-use super::{Meant, checked, is_covered, told_condition, told_covered};
+use super::{Meant, checked, is_covered, told_condition, told_covered, told_known};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::lists::reads;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::times::{in_module, modified, time_written};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::terms::{Unit, run, to_second, unit};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::reads as reads_field;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::{Layout, On};
 #[cfg(verus_keep_ghost)]
@@ -214,6 +218,98 @@ proof fn check_moved_time(on: On, a: Meant, modifier: Text, at: int)
     reveal(moves_alike);
     reveal(time_held);
     assert(one(a.v) == a.v);
+}
+
+/// `mvfilter(match(a,"x"))` and `mvmap(a,a)`.
+#[verifier::spinoff_prover]
+proof fn check_looked(cols: Layout, of: Expr, a: Text)
+    requires
+        of.says matches Says::Call(name, args) && {
+            ||| args@.len() == 1 && name@ == "mvfilter"@ && is_found_in(args@[0], a)
+            ||| args@.len() == 2 && name@ == "mvmap"@ && is_field(args@[0], a) && is_field(
+                args@[1],
+                a,
+            )
+        },
+    ensures
+        told_covered(cols, of),
+        !told_condition(of),
+{
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "len" "length" "lower" "upper" "md5" "sha1" "sha256" "sha512" "urldecode" "mvcount"
+        "mvdedup" "mvsort" "mvjoin" "substr" "replace" "split" "mvindex" "mvfind" "printf" "match"
+        "cidrmatch" "mvappend" "mvzip" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "exp" "pow"
+        "round" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "bit_and" "bit_or" "bit_xor" "trim"
+        "ltrim" "rtrim" "tonumber" "tostring" "strftime" "min" "max" "coalesce" "ifnull" "exact"
+        "sigfig" "isint" "isbool" "isdouble" "ismv" "strptime" "relative_time" "now" "time" "pi"
+        "random" "null" "true" "false"];
+    if let Says::Call(name, args) = of.says {
+        if name@ == "mvfilter"@ {
+            lemma_found_in(cols, args@[0], a);
+            lemma_the_field(args@[0], a);
+        }
+        assert(goes_through(name@, args@, a));
+        reveal(told_covered);
+        reveal(told_condition);
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 by {
+            assert(i == 0 || i == 1);
+        }
+    }
+}
+
+/// Whether an expression is this field.
+spec fn is_field(of: Expr, name: Text) -> bool {
+    of.says matches Says::Field(written) && written@ == name
+}
+
+/// Whether an expression is `match(a,"x")`.
+spec fn is_found_in(of: Expr, name: Text) -> bool {
+    of.says matches Says::Call(called, args) && called@ == "match"@ && args@.len() == 2 && is_field(
+        args@[0],
+        name,
+    ) && (args@[1].says matches Says::Text(p) && reads(p@))
+}
+
+/// It is a condition, and reads that field alone.
+#[verifier::spinoff_prover]
+proof fn lemma_found_in(cols: Layout, of: Expr, name: Text)
+    requires
+        is_found_in(of, name),
+    ensures
+        is_covered(of),
+        !checked(of).1,
+        checked(of).0 is Bool,
+        is_the_field(of, name),
+{
+    hide(reads);
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "len" "length" "lower" "upper" "md5" "sha1" "sha256" "sha512" "urldecode" "mvcount"
+        "mvdedup" "mvsort" "mvjoin" "substr" "replace" "split" "mvindex" "mvfind" "printf" "match"
+        "cidrmatch" "mvappend" "mvzip" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "exp" "pow"
+        "round" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "bit_and" "bit_or" "bit_xor" "trim"
+        "ltrim" "rtrim" "tonumber" "tostring" "strftime" "min" "max" "coalesce" "ifnull" "exact"
+        "sigfig" "isint" "isbool" "isdouble" "ismv" "strptime" "relative_time" "now" "time" "pi"
+        "random" "null" "true" "false"];
+    if let Says::Call(called, args) = of.says {
+        assert(reads_field(args@[0], name));
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 && reads_only(args@[i], name) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+}
+
+/// What a row must hold of `mvmap(a,a)` is what any outside of another such call does.
+proof fn check_looks_alone(on: On, args: Seq<Expr>, a: Text)
+    requires
+        on.held == Map::<Text, Value>::empty(),
+        args.len() == 2,
+        is_field(args[1], a),
+    ensures
+        looks_alone(on, "mvmap"@, args, a),
+{
+    reveal(told_known);
 }
 
 } // verus!
