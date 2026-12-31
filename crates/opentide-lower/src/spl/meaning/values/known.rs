@@ -41,10 +41,12 @@ verus! {
 /// value is that value.
 pub open spec fn as_a_field(v: Value) -> bool {
     &&& one(v) == v
+    &&& listed(v).len() <= 0x7fff_ffff_ffff_ffff
     &&& forall|i: int|
         0 <= i < listed(v).len() ==> {
             let x = #[trigger] listed(v)[i];
-            !(x is List) && !(x is Map) && !(x is Time)
+            !(x is List) && !(x is Map) && !(x is Time) && !(x is Bool) && (x is Missing
+                ==> v is Missing)
         }
 }
 

@@ -1,6 +1,9 @@
 //! The operators of an expression: `+`, `.`, arithmetic, comparisons, `IN` and `LIKE`.
 
 #[cfg(verus_keep_ghost)]
+use super::sides::told_both;
+use super::sides::{Ask, compared_as, plainly_asked, weighed};
+#[cfg(verus_keep_ghost)]
 use super::{Meant, among_holds, compare_holds, cut_free, like_holds, told_val};
 use super::{Val, constant, is, parts};
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
@@ -10,7 +13,7 @@ use crate::spl::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::{joined_by, negated};
 use crate::spl::plain::{Expr, Join, Sign};
-use crate::spl::table::{Kind, seconds, whole};
+use crate::spl::table::{Kind, seconds};
 use crate::spl::time;
 #[cfg(verus_keep_ghost)]
 use crate::told::true_when;
@@ -141,68 +144,46 @@ impl Lowering<'_> {
         self.arithmetic("subtract", constant("0"), value)
     }
 
-    /// Two values compared.
-    // TEMP(spl): proved by T4a
-    #[verus_verify(external_body)]
+    /// Two values compared, at a place of the search.
     #[verus_spec(r =>
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> forall|w: World, at: Scope, a: Meant, b: Meant|
-                told_val(*left, w, at, a) && told_val(right, w, at, b) ==> #[trigger] true_when(
+                #[trigger] told_both(*left, *right, w, at, a, b) ==> true_when(
                     w,
                     r,
                     at,
                     compare_holds(sign, a, b),
                 ),
     )]
-    pub(super) fn compare(&mut self, sign: Sign, left: &Val, right: Val) -> Predicate {
-        let not = sign == Sign::Ne;
-        let equal = not || sign == Sign::Eq;
-        let op = || match sign {
-            Sign::Lt => Op::Lt,
-            Sign::Le => Op::Le,
-            Sign::Gt => Op::Gt,
-            Sign::Ge => Op::Ge,
-            Sign::Eq | Sign::Ne => Op::Eq(None),
+    pub(super) fn compare(
+        &mut self,
+        place: ByteSpan,
+        sign: Sign,
+        left: &Val,
+        right: &Val,
+    ) -> Predicate {
+        if plainly_asked(sign, left, right) {
+            proof! { old(self).lemma_aside_self(); }
+            return weighed(sign, left, right);
+        }
+        // Splunk goes by the type that the row's value has, which a module does not keep:
+        // the sides are read as most rows have them.
+        self.guess(place);
+        let ask = if left.only_text() || right.only_text() {
+            Ask::Texts
+        } else if left.only_number() || right.only_number() {
+            Ask::Numbers
+        } else {
+            Ask::Either
         };
-        let negated = |p: Predicate| if not { p.negated() } else { p };
-        if left.kind == Kind::Time && right.kind == Kind::Time {
-            return negated(is(left.term.again(), op(), right.term));
-        }
-        let timed = left.kind == Kind::Time || right.kind == Kind::Time;
-        if left.wants_text() || right.wants_text() {
-            let how = if equal {
-                Elements::Any
-            } else {
-                Elements::Single
-            };
-            let of = is(left.plain(), op(), right.plain()).converted(As::Str);
-            return negated(of.elements(how));
-        }
-        if timed || left.wants_number() || right.wants_number() {
-            let of = is(left.plain(), op(), right.plain()).converted(As::Number);
-            return negated(of.elements(Elements::Single));
-        }
-        let of = |how: Elements| {
-            is(left.plain(), op(), right.plain())
-                .converted(As::Auto)
-                .elements(how)
+        let equality = matches!(sign, Sign::Eq | Sign::Ne);
+        let how = if equality && !matches!(ask, Ask::Numbers) {
+            Elements::Any
+        } else {
+            Elements::Single
         };
-        if !equal {
-            return of(Elements::Single);
-        }
-        if !(left.list && right.list) {
-            return negated(of(Elements::Any));
-        }
-        // One value is equal to a list that has it; two lists, when they are the
-        // same.
-        let several = |v: &Val| is(Term::call("size", vec![v.plain()]), Op::Gt, whole(1));
-        let both = Predicate::all(vec![several(left), several(&right)]);
-        let same = Term::bool(negated(
-            is(left.plain(), Op::Eq(None), right.plain()).elements(Elements::Whole),
-        ));
-        let shared = Term::bool(negated(of(Elements::Any)));
-        Predicate::truth(Term::choose(vec![(both, same)], Some(shared)))
+        compared_as(sign, ask, how, left, right)
     }
 
     /// `x IN (a, b)`, which is `x=a OR x=b`: one test where its values are of one
@@ -222,7 +203,7 @@ impl Lowering<'_> {
                     0 <= i < bs.len() ==> told_val(values@[i], w, at, #[trigger] bs[i]))
                     ==> #[trigger] true_when(w, r, at, among_holds(a, bs)),
     )]
-    pub(super) fn one_of(&mut self, tested: &Val, values: Vec<Val>) -> Predicate {
+    pub(super) fn one_of(&mut self, place: ByteSpan, tested: &Val, values: Vec<Val>) -> Predicate {
         let texts = values.iter().all(Val::wants_text);
         let numbers = values.iter().all(|v| v.integer().is_some());
         if texts && tested.kind != Kind::Time {
@@ -238,7 +219,7 @@ impl Lowering<'_> {
         }
         let of = values
             .into_iter()
-            .map(|v| self.compare(Sign::Eq, tested, v))
+            .map(|v| self.compare(place, Sign::Eq, tested, &v))
             .collect();
         Predicate::some_of(of)
     }

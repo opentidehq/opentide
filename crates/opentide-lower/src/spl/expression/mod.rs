@@ -13,6 +13,7 @@ mod numbers;
 mod operators;
 #[cfg(verus_keep_ghost)]
 mod said;
+mod sides;
 mod texts;
 mod times;
 
@@ -73,6 +74,8 @@ use said::{
     args_give, lemma_box_value, lemma_field_plain, lemma_one_more_arg, lemma_truth_said,
     lemma_value_at, lemma_xor_said, read_args,
 };
+#[cfg(verus_keep_ghost)]
+use sides::typed;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
@@ -164,6 +167,7 @@ pub(in crate::spl) open spec fn told_val(v: Val, w: World, at: Scope, a: Meant) 
     &&& worth(w, v.term, at, a.v)
     &&& has(v.types, a.ty)
     &&& held_by(v.kind, v.list, a.v)
+    &&& typed(a)
 }
 
 /// Whether a value is one that a column of this kind can hold: a time only in one of times,
@@ -207,7 +211,24 @@ pub(in crate::spl) open spec fn asked(
     w: World,
     at: Scope,
 ) -> bool {
-    me.fits(table, on, w, at) && answers_as_splunk(on.env)
+    me.fits(table, on, w, at) && answers_as_splunk(on.env) && fields_as_splunk(on)
+}
+
+/// Whether the fields hold what Splunk's do: texts and numbers, and never `true` or `false`,
+/// which are texts there. A module of a row that has one may take it for 1 or 0.
+pub(in crate::spl) open spec fn fields_as_splunk(on: meaning::On) -> bool {
+    forall|name: Seq<char>| as_splunk_holds(#[trigger] meaning::field(on, name))
+}
+
+/// Whether a value is no truth value, has none in it, and is no list that is too long to
+/// count.
+pub(in crate::spl) open spec fn as_splunk_holds(v: Value) -> bool {
+    match v {
+        Value::Bool(_) => false,
+        Value::List(items) => items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
+            0 <= i < items.len() ==> !(#[trigger] items[i] is Bool),
+        _ => true,
+    }
 }
 
 /// What the meaning asks of a call in `of`, as `name` with `args`.
@@ -215,10 +236,11 @@ pub(in crate::spl) open spec fn is_call(of: Expr, name: Seq<char>, args: Seq<Exp
     of.says matches Says::Call(n, a) && n@ == name && a@ == args
 }
 
-/// Whether the second lowering has cut what the first has not: a part too large for a
-/// module, which the meaning says nothing of.
+/// Whether nothing was cut or guessed between two states of a lowering: a part too large
+/// for a module (`Lowered::large`), or one of which only a row says how it is read
+/// (`Lowered::guessed`).
 pub(in crate::spl) open spec fn cut_free(me: Lowering, was: Lowering) -> bool {
-    me.cut_parts() == was.cut_parts()
+    me.cut_parts() == was.cut_parts() && me.guesses() == was.guesses()
 }
 
 /// Whether `a` compared with `b` by `sign` holds.
@@ -248,13 +270,14 @@ pub(in crate::spl) open spec fn like_holds(
     )
 }
 
-/// What [`Lowering::value`] ensures of its value `r`, where it cut no part. The kind and
-/// the number of values are what the search alone says of the column. Where the type check
-/// finds no condition (`eval` sets none, "Fields cannot be assigned a boolean result": a
-/// condition is asked of [`Lowering::made`]), it is what the meaning gives.
+/// What [`Lowering::value`] ensures of its value `r`, where it cut no part and guessed
+/// nothing. The kind and the number of values are what the search alone says of the column.
+/// It is no condition: one as a value is a guess, for an undecided one is not a false one, and
+/// `eval` takes none ("Fields cannot be assigned a boolean result").
 pub(in crate::spl) open spec fn value_said(me: Lowering, table: Table, of: Expr, r: Val) -> bool {
     let cols = table.layout(me.elements());
-    told_taken(cols, of) && !told_condition(of) ==> {
+    told_taken(cols, of) ==> {
+        &&& !told_condition(of)
         &&& r.kind == told_known(cols, of).kind
         &&& r.list == told_known(cols, of).list
         &&& forall|on: meaning::On, w: World, at: Scope| #[trigger]
@@ -289,7 +312,7 @@ pub(in crate::spl) open spec fn test_said(
 /// whether the type check finds a condition.
 pub(in crate::spl) open spec fn made_said(me: Lowering, table: Table, of: Expr, r: Made) -> bool {
     told_taken(table.layout(me.elements()), of) ==> match r {
-        Made::Value(v) => !told_condition(of) && value_said(me, table, of, v),
+        Made::Value(v) => value_said(me, table, of, v),
         Made::Test(t) => {
             &&& told_condition(of)
             &&& test_said(me, table, of, t)
@@ -315,6 +338,8 @@ pub(in crate::spl) proof fn lemma_cut_free_chain(a: Lowering, b: Lowering, c: Lo
     c.lemma_aside_cuts(b);
     assert(b.cut_parts() =~= a.cut_parts());
     assert(c.cut_parts() =~= b.cut_parts());
+    assert(b.guesses() =~= a.guesses());
+    assert(c.guesses() =~= b.guesses());
 }
 
 } // verus!
@@ -489,11 +514,6 @@ impl Val {
 }
 
 impl Val {
-    // unproved(pending #5244)
-    fn wants_number(&self) -> bool {
-        self.kind == Kind::Num && !self.types.field
-    }
-
     // unproved(pending #5244)
     fn wants_text(&self) -> bool {
         self.kind == Kind::Str && !self.types.field
@@ -1121,8 +1141,14 @@ impl Lowering<'_> {
                 }
                 r
             }
-            // "Fields cannot be assigned a boolean result."
-            Made::Test(test) => Val::made(Term::bool(test).at(span, via), Kind::Text),
+            // "Fields cannot be assigned a boolean result": Splunk refuses the search but for
+            // `(a=b)=(c=d)`, where a side that is undecided is not one that is false.
+            Made::Test(test) => {
+                proof_decl! { let ghost before = *self; }
+                self.guess(of.at.span);
+                proof! { self.lemma_aside_trans(before, *old(self)); before.lemma_aside_cuts(*old(self)); }
+                Val::made(Term::bool(test).at(span, via), Kind::Text)
+            }
         }
     }
 

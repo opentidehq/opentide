@@ -3,24 +3,29 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::sides::{of_a_list, told_both, typed};
+#[cfg(verus_keep_ghost)]
 use super::{
     Made, Val, asked, held_by, made_said, told_condition, told_known, told_made, told_taken,
     told_truth, told_val, value_said,
 };
 #[cfg(verus_keep_ghost)]
-use super::{Meant, as_tested, checked, known, meant, refused, test_said};
+use super::{
+    Meant, as_splunk_holds, as_tested, checked, compare_holds, fields_as_splunk, known, meant,
+    refused, test_said,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Argument, Boxed, Op, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::{argument_says, box_says, dressed, plainly, says, says_term};
+use crate::made::{argument_says, box_says, dressed, lemma_dressed, plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::spl::Lowering;
 #[cfg(verus_keep_ghost)]
-use crate::spl::held::fits;
+use crate::spl::held::{fits, is_flat};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::known::{as_a_field, lemma_answer_held, lemma_field_held};
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::operators::{holds, negated};
+use crate::spl::meaning::values::operators::{compared, holds, negated};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::typing::{answers_as_splunk, column, elements_held};
 #[cfg(verus_keep_ghost)]
@@ -29,10 +34,10 @@ use crate::spl::meaning::values::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::{
-    Layout, On, can_hold, field, is_of, known_of, place_of, plain, whole_row,
+    Layout, On, can_hold, field, is_of, known_of, place_of, plain, read, whole_row,
 };
 #[cfg(verus_keep_ghost)]
-use crate::spl::plain::{Called, Expr, Read, Says};
+use crate::spl::plain::{Called, Expr, Read, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use crate::spl::table::{Column, Kind, Table};
 #[cfg(verus_keep_ghost)]
@@ -59,7 +64,7 @@ use opentide_semantics::test::stands_for;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_number;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, listed, one as alone};
+use opentide_semantics::value::{Value, column as column_at, listed, one as alone};
 use vstd::prelude::*;
 
 verus! {
@@ -67,13 +72,7 @@ verus! {
 // ---- What stays, and what is dressed
 /// A value at its place in the query is what it was.
 #[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_value_at(
-    me: Lowering,
-    table: Table,
-    of: Expr,
-    bare: Val,
-    r: Val,
-)
+pub(in crate::spl) proof fn lemma_value_at(me: Lowering, table: Table, of: Expr, bare: Val, r: Val)
     requires
         value_said(me, table, of, bare),
         dressed(r.term.formal(), bare.term.formal()),
@@ -85,7 +84,7 @@ pub(in crate::spl) proof fn lemma_value_at(
         value_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    if told_taken(cols, of) && !told_condition(of) {
+    if told_taken(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
         told_made(on, of).ty is Bool) by {
@@ -112,7 +111,7 @@ pub(in crate::spl) proof fn lemma_value_said_stays(
 {
     let cols = table.layout(was.elements());
     me.lemma_aside_elements(was);
-    if told_taken(cols, of) && !told_condition(of) {
+    if told_taken(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(was, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
         told_made(on, of).ty is Bool) by {
@@ -169,7 +168,8 @@ pub(in crate::spl) proof fn lemma_number_said(
         r.types.num,
         plainly(r.term.formal()),
         read_number(text) matches Some(v) && (v is Int || v is Real) && forall|w: World, at: Scope|
-            #[trigger] worth(w, r.term, at, v),
+         #[trigger]
+            worth(w, r.term, at, v),
     ensures
         made_said(me, table, of, Made::Value(r)),
 {
@@ -300,6 +300,48 @@ pub(in crate::spl) proof fn lemma_field_said(
         let v = field(on, name);
         assert(can_hold(known_of(on.cols, name), v));
         lemma_one_of_one(on, name);
+        lemma_field_typed(on, w, at, name);
+    }
+}
+
+/// What a field holds has the shape of a field's value.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_field_typed(on: On, w: World, at: Scope, name: Seq<char>)
+    requires
+        fits(on, w, at),
+        answers_as_splunk(on.env),
+        fields_as_splunk(on),
+    ensures
+        typed(Meant { v: field(on, name), ty: Ty::Field }),
+{
+    let v = field(on, name);
+    assert(as_splunk_holds(v));
+    lemma_field_held(on, name);
+    if on.cols.elements.contains_key(name) {
+        assert(alone(on.held[on.cols.elements[name]]) == v);
+    } else {
+        let held = read(on, place_of(on.cols, name));
+        assert(is_flat(held));
+        opentide_semantics::value::lemma_one_is_settled(
+            column_at(Value::Map(on.row), place_of(on.cols, name)),
+        );
+        assert(alone(held) == held);
+        assert(v == alone(held));
+        if let Value::List(items) = held {
+            if items.len() == 1 {
+                assert(listed(held)[0] == items[0]);
+                assert(alone(items[0]) == items[0]);
+            }
+        } else {
+            assert(listed(held)[0] == held);
+        }
+        if let Value::List(items) = v {
+            assert(held == v);
+            assert forall|i: int| 0 <= i < items.len() implies of_a_list(#[trigger] items[i]) by {
+                assert(listed(held)[i] == items[i]);
+                assert(is_of(known_of(on.cols, name).kind, listed(v)[i]));
+            }
+        }
     }
 }
 
@@ -314,10 +356,7 @@ proof fn lemma_one_of_one(on: On, name: Seq<char>)
     let held = if on.cols.elements.contains_key(name) {
         on.held[on.cols.elements[name]]
     } else {
-        opentide_semantics::value::column(
-            Value::Map(on.row),
-            place_of(on.cols, name),
-        )
+        opentide_semantics::value::column(Value::Map(on.row), place_of(on.cols, name))
     };
     lemma_alone_twice(held);
 }
@@ -569,6 +608,7 @@ proof fn lemma_answer_is(e: Env, name: Seq<char>, args: Seq<Value>)
         answers_as_splunk(e),
     ensures
         held_by(Kind::Text, true, answer(e, name, args)),
+        typed(Meant { v: answer(e, name, args), ty: Ty::Field }),
 {
     let v = answer(e, name, args);
     lemma_answer_held(e, name, args);
@@ -588,6 +628,13 @@ proof fn lemma_answer_is(e: Env, name: Seq<char>, args: Seq<Value>)
         let ask = opentide_semantics::env::Ask { call, args, inputs: Seq::empty(), site };
         assert((e.boxes)(ask) is Gives);
         assert(as_a_field(v));
+        if let Value::List(items) = v {
+            assert forall|i: int| 0 <= i < items.len() implies of_a_list(#[trigger] items[i]) by {
+                assert(listed(v)[i] == items[i]);
+            }
+        } else {
+            assert(listed(v)[0] == v);
+        }
     }
 }
 
@@ -646,10 +693,7 @@ pub(in crate::spl) proof fn lemma_field_plain(
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_plain_is(kind: Kind, list: bool, v: Value)
     requires
-        can_hold(column(kind, list), v) || can_hold(
-            Column { kind, list, evaluated: false },
-            v,
-        ),
+        can_hold(column(kind, list), v) || can_hold(Column { kind, list, evaluated: false }, v),
     ensures
         as_tested(kind, v) == plain(v),
 {
@@ -712,9 +756,9 @@ pub(in crate::spl) open spec fn macro_asks(
         0int
     }
     &&& forall|k: int| 0 <= k < first.len() ==> #[trigger] of.args@[k] == first[k]
-    &&& called.given matches Some(given) ==> (of.args@.last() matches Argument::Of(t)
-        && plainly(t.formal()) && forall|w: World, s: Scope| #[trigger]
-        worth(w, t, s, Value::Str(given@)))
+    &&& called.given matches Some(given) ==> (of.args@.last() matches Argument::Of(t) && plainly(
+        t.formal(),
+    ) && forall|w: World, s: Scope| #[trigger] worth(w, t, s, Value::Str(given@)))
 }
 
 /// A macro nobody gave, as its box.
@@ -905,15 +949,8 @@ proof fn lemma_differ(
     y: bool,
 )
     ensures
-        passes(
-            e,
-            own,
-            means::Op::Eq,
-            case,
-            differ(),
-            Value::Bool(x),
-            seq![Value::Bool(y)],
-        ) == (x != y),
+        passes(e, own, means::Op::Eq, case, differ(), Value::Bool(x), seq![Value::Bool(y)]) == (x
+            != y),
 {
     let values = seq![Value::Bool(y)];
     assert(values.map_values(|v: Value| stands_for(v)) =~= seq![values]);
@@ -987,6 +1024,103 @@ pub(in crate::spl) proof fn lemma_xor_said(
                     x,
                     y,
                 );
+            }
+        }
+    }
+}
+
+// ---- Comparisons
+/// What a comparison gives.
+#[verifier::spinoff_prover]
+proof fn lemma_compare_made(on: On, of: Expr, sign: Sign, a: Expr, b: Expr)
+    requires
+        of.says matches Says::Compare(s, _, x, y) && s == sign && *x == a && *y == b,
+    ensures
+        told_made(on, of) == (Meant {
+            v: compared(sign, told_made(on, a), told_made(on, b)),
+            ty: Ty::Bool,
+        }),
+{
+    reveal(told_made);
+}
+
+/// Splunk's check finds a condition in a comparison.
+#[verifier::spinoff_prover]
+proof fn lemma_compare_type(cols: Layout, of: Expr, sign: Sign, a: Expr, b: Expr)
+    requires
+        of.says matches Says::Compare(s, _, x, y) && s == sign && *x == a && *y == b,
+    ensures
+        told_condition(of),
+{
+    reveal(told_condition);
+}
+
+/// It takes a comparison only where it takes both sides.
+#[verifier::spinoff_prover]
+proof fn lemma_compare_taken(cols: Layout, of: Expr, sign: Sign, a: Expr, b: Expr)
+    requires
+        of.says matches Says::Compare(s, _, x, y) && s == sign && *x == a && *y == b,
+    ensures
+        told_taken(cols, of) ==> told_taken(cols, a) && told_taken(cols, b),
+{
+    reveal(told_taken);
+}
+
+/// What a condition holds for is whether what it gives is true.
+#[verifier::spinoff_prover]
+proof fn lemma_truth_is(on: On, of: Expr)
+    ensures
+        told_truth(on, of) == holds(told_made(on, of)),
+{
+    reveal(told_made);
+    reveal(told_truth);
+}
+
+/// `a = b`, by the test of its two values.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_compare_said(
+    me: Lowering,
+    table: Table,
+    of: Expr,
+    sign: Sign,
+    parts: (Expr, Expr),
+    made: (Val, Val),
+    bare: Predicate,
+    r: Predicate,
+)
+    requires
+        of.says matches Says::Compare(s, _, x, y) && s == sign && *x == parts.0 && *y == parts.1,
+        value_said(me, table, parts.0, made.0),
+        value_said(me, table, parts.1, made.1),
+        dressed(r.formal(), bare.formal()),
+        forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger]
+            told_both(made.0, made.1, w, at, a, b) ==> true_when(
+                w,
+                bare,
+                at,
+                compare_holds(sign, a, b),
+            ),
+    ensures
+        made_said(me, table, of, Made::Test(r)),
+{
+    let cols = table.layout(me.elements());
+    lemma_compare_type(cols, of, sign, parts.0, parts.1);
+    lemma_compare_taken(cols, of, sign, parts.0, parts.1);
+    if told_taken(cols, of) {
+        assert forall|on: On, w: World, at: Scope| #[trigger]
+            asked(me, table, on, w, at) implies true_when(w, r, at, told_truth(on, of))
+            && told_made(on, of).ty is Bool by {
+            lemma_compare_made(on, of, sign, parts.0, parts.1);
+            lemma_truth_is(on, of);
+            let (a, b) = (told_made(on, parts.0), told_made(on, parts.1));
+            assert(told_both(made.0, made.1, w, at, a, b));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                w,
+                p,
+                at,
+                told_truth(on, of),
+            ) by {
+                lemma_dressed(r.formal(), bare.formal(), p);
             }
         }
     }

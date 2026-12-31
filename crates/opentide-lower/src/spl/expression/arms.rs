@@ -5,12 +5,12 @@
 
 #[cfg(verus_keep_ghost)]
 use super::said::{
-    lemma_field_said, lemma_macro_said, lemma_number_said, lemma_plus_said, lemma_text_said,
-    lemma_unread_said, lemma_value_at,
+    lemma_compare_said, lemma_field_said, lemma_macro_said, lemma_number_said, lemma_plus_said,
+    lemma_text_said, lemma_unread_said, lemma_value_at, lemma_value_said_stays,
 };
 use super::{Made, Val, any_value, constant, macro_box, written};
 #[cfg(verus_keep_ghost)]
-use super::{cut_free, made_said};
+use super::{cut_free, lemma_cut_free_chain, made_said};
 use crate::form::{Argument, Term};
 use crate::spl::plain::{Expr, Says};
 use crate::spl::table::{Kind, Table, whole};
@@ -300,7 +300,7 @@ impl Lowering<'_> {
         };
         let tested = self.value(tested, table);
         let values = values.iter().map(|v| self.value(v, table)).collect();
-        Made::Test(self.one_of(&tested, values))
+        Made::Test(self.one_of(of.at.span, &tested, values))
     }
 
     /// `a IN `m``, a macro nobody gave.
@@ -343,21 +343,40 @@ impl Lowering<'_> {
     }
 
     /// `a = b` and the other comparisons.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Compare(..),
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn compare_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Compare(sign, written, left, right) = &of.says else {
-            return self.unknown(of, table).into();
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(Val::whole(0));
         };
+        proof_decl! { let ghost start = *self; }
         let tested = self.value(left, table);
+        proof_decl! { let ghost first = *self; }
         let value = self.value(right, table);
-        Made::Test(self.compare(*sign, &tested, value).written(written))
+        proof_decl! { let ghost second = *self; }
+        let bare = self.compare(of.at.span, *sign, &tested, &value);
+        proof_decl! { let ghost made = bare; }
+        let r = bare.written(written);
+        proof! {
+            second.lemma_aside_trans(first, start);
+            self.lemma_aside_trans(second, start);
+            if cut_free(*self, start) {
+                lemma_cut_free_chain(start, second, *self);
+                lemma_cut_free_chain(start, first, second);
+                lemma_value_said_stays(first, start, *table, **right, value);
+                lemma_compare_said(start, *table, *of, *sign, (**left, **right), (tested, value), made, r);
+            }
+        }
+        Made::Test(r)
     }
 }

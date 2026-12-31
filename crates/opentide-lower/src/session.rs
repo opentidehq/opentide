@@ -82,6 +82,10 @@ pub struct Lowered {
     /// what a module has no room for. What is proved of a module is said of one
     /// with none.
     pub large: Vec<ByteSpan>,
+    /// Where the module has what holds for most rows alone: the language goes by the type
+    /// that a value has in a row, and a module does not keep it (SPL's
+    /// `coalesce(a, "5") = b`). What is proved of a module is said of one with none.
+    pub guessed: Vec<ByteSpan>,
 }
 
 #[verus_verify]
@@ -675,8 +679,7 @@ pub open spec fn keeps_but_aside(self, of: Self) -> bool {
     &&& self.alone() == of.alone()
     &&& self.cuts() == of.cuts()
     &&& self.large().len() >= of.large().len()
-    &&& forall|i: int|
-        0 <= i < of.large().len() ==> self.large()[i] == #[trigger] of.large()[i]
+    &&& forall|i: int| 0 <= i < of.large().len() ==> self.large()[i] == #[trigger] of.large()[i]
 }
 
 } // verus!
@@ -821,6 +824,7 @@ pub open spec fn keeps_but_aside(self, of: Self) -> bool {
                     as_drafted: true,
                     unread: Vec::new(),
                     large: self.large,
+                    guessed: Vec::new(),
                 })
             }
             Err(broken) => match redrawn(&broken, &kept, self.profile, self.text, &self.outline) {
@@ -832,6 +836,7 @@ pub open spec fn keeps_but_aside(self, of: Self) -> bool {
                     as_drafted: false,
                     unread: Vec::new(),
                     large: self.large,
+                    guessed: Vec::new(),
                 }),
                 None => whole(self.profile, self.text, said(&broken, self.text)),
             },
@@ -1106,6 +1111,7 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             as_drafted: false,
             unread: Vec::new(),
             large: Vec::new(),
+            guessed: Vec::new(),
         }),
         None => Err(Refused::Long),
     }

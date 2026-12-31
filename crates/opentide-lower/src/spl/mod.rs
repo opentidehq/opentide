@@ -167,9 +167,12 @@ fn whole<'q>(
         negated: false,
         loose: false,
         timed: Vec::new(),
+        guessed: Vec::new(),
     };
     let table = lowering.pipeline(&pipeline);
-    lowering.session.finish_boxing(table.plan)
+    let guessed = lowering.guessed;
+    let lowered = lowering.session.finish_boxing(table.plan)?;
+    Ok(Lowered { guessed, ..lowered })
 }
 
 /// One search at work.
@@ -193,6 +196,9 @@ pub struct Lowering<'q> {
     /// group or a branch, or a subsearch that gives one. Whether it surely does: a subsearch
     /// whose columns are not all known only may, which matters beside a window that is written.
     timed: Vec<(String, bool)>,
+    /// Where only a row says of which type a value is, and that changes what is asked of it
+    /// (`Lowered::guessed`).
+    guessed: Vec<opentide_core::ByteSpan>,
 }
 
 verus! {
@@ -230,6 +236,12 @@ impl Lowering<'_> {
     /// The parts that the lowering has cut, because a module is too small for them.
     pub closed spec fn cut_parts(self) -> Seq<opentide_core::ByteSpan> {
         self.session.large()
+    }
+
+    /// The parts of which the module says what holds for most rows alone: Splunk goes by the
+    /// type a value has in a row.
+    pub closed spec fn guesses(self) -> Seq<opentide_core::ByteSpan> {
+        self.guessed@
     }
 
     /// Whether what a function of a value is asked of is what the lowering has at hand,
@@ -294,6 +306,7 @@ impl Lowering<'_> {
         &&& self.elements() == of.elements()
         &&& self.session.keeps(of.session)
         &&& self.spoken() == of.spoken()
+        &&& self.guesses() == of.guesses()
     }
 
     /// [`Self::stays`], but for what the lowering leaves out of the module: a part of
@@ -303,6 +316,9 @@ impl Lowering<'_> {
         &&& self.elements() == of.elements()
         &&& self.session.keeps_but_aside(of.session)
         &&& self.spoken() == of.spoken()
+        &&& self.guesses().len() >= of.guesses().len()
+        &&& forall|i: int|
+            0 <= i < of.guesses().len() ==> self.guesses()[i] == #[trigger] of.guesses()[i]
     }
 
     /// What stays but for what is left out twice stays but for what is left out.
@@ -352,6 +368,9 @@ impl Lowering<'_> {
             forall|i: int|
                 0 <= i < of.cut_parts().len() ==> self.cut_parts()[i]
                     == #[trigger] of.cut_parts()[i],
+            self.guesses().len() >= of.guesses().len(),
+            forall|i: int|
+                0 <= i < of.guesses().len() ==> self.guesses()[i] == #[trigger] of.guesses()[i],
     {
     }
 
@@ -359,8 +378,8 @@ impl Lowering<'_> {
     pub(in crate::spl) proof fn lemma_aside_large(self, of: Self)
         requires
             self == (Self { session: self.session, ..of }),
-            exists|at: opentide_core::ByteSpan| #[trigger] of.session.large().push(at)
-                == self.session.large(),
+            exists|at: opentide_core::ByteSpan| #[trigger]
+                of.session.large().push(at) == self.session.large(),
             self.session.named() == of.session.named(),
             self.session.alone() == of.session.alone(),
             self.session.cuts() == of.session.cuts(),
@@ -593,6 +612,16 @@ impl Lowering<'_> {
 
 #[verus_verify]
 impl Lowering<'_> {
+    /// A part of which only a row says what it asks: the module has what holds for most.
+    #[verus_spec(
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            final(self).guesses().len() == old(self).guesses().len() + 1,
+    )]
+    fn guess(&mut self, at: opentide_core::ByteSpan) {
+        self.guessed.push(at);
+    }
+
     /// What is told once of a whole module.
     #[verus_spec(
         ensures

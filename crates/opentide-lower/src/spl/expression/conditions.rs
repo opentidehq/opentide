@@ -22,10 +22,6 @@ impl Lowering<'_> {
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
     )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "the contract names the expression")
-    )]
     pub(super) fn coded_conditions(
         &mut self,
         of: &Expr,
@@ -37,7 +33,7 @@ impl Lowering<'_> {
             ("nullif", [a, b]) => {
                 let a = self.value(a, table);
                 let b = self.value(b, table);
-                let same = self.compare(Sign::Eq, &a, b);
+                let same = self.compare(of.at.span, Sign::Eq, &a, &b);
                 let none = Term::constant(Constant::Missing);
                 let of = Term::choose(vec![(same, none)], Some(a.plain()));
                 Val::made(of, plain_kind(a.kind)).listed(a.list).into()
@@ -62,10 +58,10 @@ impl Lowering<'_> {
                 let pattern = self.value(right, table);
                 Made::Test(self.like(&tested, &pattern, left, right)?)
             }
-            ("in", [of, values @ ..]) if !values.is_empty() => {
-                let of = self.value(of, table);
+            ("in", [tested, values @ ..]) if !values.is_empty() => {
+                let tested = self.value(tested, table);
                 let values = values.iter().map(|v| self.value(v, table)).collect();
-                Made::Test(self.one_of(&of, values))
+                Made::Test(self.one_of(of.at.span, &tested, values))
             }
             ("isnum" | "isstr" | "isint", [of]) => {
                 let made = self.value(of, table);

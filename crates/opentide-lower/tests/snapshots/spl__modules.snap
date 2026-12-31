@@ -940,7 +940,7 @@ index=main | mvexpand "t{}" | stats count by "t{}"
 
 ## eval: now is when the search started
 index=main | where _time>relative_time(now(), "-1d")
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,52],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"at":[19,52],"missing":false,"op":"gt","test":{"at":[19,24],"field":"$time"},"values":[{"args":[{"at":[39,44],"run":"now"},{"const":"1d","type":"duration"}],"at":[25,52],"call":"subtract"}],"written":">"}}},"profile":"spl/1"}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,52],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"as":"number","at":[19,52],"elements":"single","missing":false,"op":"gt","test":{"args":[{"at":[19,24],"field":"$time"}],"call":"cast","to":"real","unit":"1s"},"values":[{"args":[{"args":[{"at":[39,44],"run":"now"},{"const":"1d","type":"duration"}],"at":[25,52],"call":"subtract"}],"call":"cast","to":"real","unit":"1s"}],"written":">"}}},"profile":"spl/1"}
 
 ## tstats: a data model
 | tstats prestats=f append=f summariesonly=f count min(_time) as f from datamodel=Endpoint.Processes where Processes.process_name="CMD.exe" by Processes.dest | rename Processes.* as *

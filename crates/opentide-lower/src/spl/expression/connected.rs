@@ -186,8 +186,8 @@ pub(in crate::spl) proof fn lemma_all_test(
         test_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    assert forall|on: On, w: World, at: Scope|
-        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+    assert forall|on: On, w: World, at: Scope| #[trigger]
+        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
@@ -242,8 +242,8 @@ pub(in crate::spl) proof fn lemma_any_test(
         test_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    assert forall|on: On, w: World, at: Scope|
-        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+    assert forall|on: On, w: World, at: Scope| #[trigger]
+        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
@@ -306,8 +306,8 @@ pub(in crate::spl) proof fn lemma_not_test(
         test_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    assert forall|on: On, w: World, at: Scope|
-        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+    assert forall|on: On, w: World, at: Scope| #[trigger]
+        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
@@ -349,8 +349,8 @@ pub(in crate::spl) proof fn lemma_test_said_stays(
         test_said(was, table, of, r),
 {
     let cols = table.layout(was.elements());
-    assert forall|on: On, w: World, at: Scope|
-        #[trigger] asked(was, table, on, w, at) && told_taken(cols, of) implies true_when(
+    assert forall|on: On, w: World, at: Scope| #[trigger]
+        asked(was, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
@@ -378,8 +378,8 @@ pub(in crate::spl) proof fn lemma_test_said_at(
         test_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    assert forall|on: On, w: World, at: Scope|
-        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+    assert forall|on: On, w: World, at: Scope| #[trigger]
+        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
