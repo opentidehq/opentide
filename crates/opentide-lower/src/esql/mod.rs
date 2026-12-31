@@ -61,6 +61,8 @@ mod meaning;
 mod once;
 #[cfg(verus_keep_ghost)]
 mod once_proof;
+#[cfg(verus_keep_ghost)]
+mod ordered_proof;
 mod others;
 mod outline;
 mod same;
