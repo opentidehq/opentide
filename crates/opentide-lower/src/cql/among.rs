@@ -545,27 +545,24 @@ impl Lowerer<'_> {
 
     /// The value that `array:contains()` looks for: a text, or that of a parameter.
     #[verus_spec(r =>
-        requires
-            crate::cql::steps::pending_holds(),
-            old(self).depth < super::DEPTH,
         ensures
-            final(self).as_before(*old(self)),
             r is None ==> forall|q: Asked| (#[trigger] literal(q, *arg)) is None,
-            r matches Some(of) ==> forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
+            r matches Some(of) ==> forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                 ==> (literal(q, *arg) matches Some(text) && worth(w, of, s, Value::Str(text))),
     )]
-    fn sought(&mut self, arg: &Arg, cols: &Columns) -> Option<Term> {
+    fn sought(&self, arg: &Arg, cols: &Columns) -> Option<Term> {
         let parameter = match &arg.is {
-            Given::Expr(expr) => matches!(expr.is, Kind::Parameter(_)),
-            _ => false,
+            Given::Expr(expr) => match &expr.is {
+                Kind::Parameter(of) => Some(of),
+                _ => None,
+            },
+            _ => None,
         };
-        if parameter {
-            let of = self.arg_value(arg, cols).0;
+        if let Some(of) = parameter {
+            let of = self.parameter(of, cols, arg.at);
             proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
-                    implies (literal(q, *arg) matches Some(text) && worth(w, of, s, Value::Str(text))) by {
-                    assert(worth(w, of, s, meaning::expr_arg(q, *arg, old(self).depth as nat)));
-                }
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies (literal(q, *arg) matches Some(text) && worth(w, of, s, Value::Str(text))) by {}
             }
             return Some(of);
         }
@@ -576,7 +573,7 @@ impl Lowerer<'_> {
         }
         let of = self.text_value(&written, arg.at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                 implies (literal(q, *arg) matches Some(text) && worth(w, of, s, Value::Str(text))) by {
                 assert(literal(q, *arg) == Some(written@));
             }
