@@ -43,6 +43,8 @@ mod said;
 mod sides;
 mod sums;
 mod swaps;
+#[cfg(verus_keep_ghost)]
+mod taking;
 mod text_calls;
 mod texted;
 mod texts;

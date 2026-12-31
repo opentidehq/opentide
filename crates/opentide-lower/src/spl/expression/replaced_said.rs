@@ -68,7 +68,8 @@ pub(in crate::spl) open spec fn takes_one(pattern: Text) -> bool {
 
 /// Whether Splunk replaces each match that the module finds: no text has an empty one at its
 /// end, close behind another, which Splunk no longer looks for (`x*` in abc). A pattern that
-/// takes a character is one, and so are `^a*` and `$`.
+/// takes a character is one, and so is `^a*`. `$` is none: it is found before a last line feed
+/// and again behind it.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn takes_each(pattern: Text) -> bool {
     &&& forall|s: Text|

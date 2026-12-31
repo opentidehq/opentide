@@ -8,13 +8,17 @@ use super::included::is_in;
 #[cfg(verus_keep_ghost)]
 use super::parted::is_split;
 #[cfg(verus_keep_ghost)]
-use super::replaced_said::is_replace;
+use super::replaced_said::{is_replace, takes_each};
+#[cfg(verus_keep_ghost)]
+use super::taking::lemma_word_taken;
 #[cfg(verus_keep_ghost)]
 use super::{checked, is_covered, told_condition, told_covered};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::pattern::among;
 use vstd::prelude::*;
 
 /// The names of functions, letter by letter.
@@ -40,7 +44,8 @@ macro_rules! names {
 
 verus! {
 
-/// `replace(a, "b", "")` is covered, and takes a text whatever `a` holds.
+/// `replace(a, "b", "")` and `replace(a, "b", "x")` are covered, and take a text whatever `a`
+/// holds.
 #[verifier::spinoff_prover]
 proof fn check_replace(cols: Layout, of: Expr, args: Seq<Expr>)
     requires
@@ -48,7 +53,7 @@ proof fn check_replace(cols: Layout, of: Expr, args: Seq<Expr>)
         args.len() == 3,
         args[0].says is Field,
         args[1].says matches Says::Text(p) && p@ == "b"@,
-        args[2].says matches Says::Text(q) && q@ == ""@,
+        args[2].says matches Says::Text(q) && (q@ == ""@ || q@ == "x"@),
     ensures
         is_replace("replace"@, args),
         told_covered(cols, of),
@@ -114,16 +119,27 @@ proof fn check_in(cols: Layout, of: Expr, args: Seq<Expr>)
     }
 }
 
+/// `b` takes a character in each match.
+proof fn check_taken()
+    ensures
+        takes_each("b"@),
+{
+    letters!["b"];
+    reveal(among);
+    lemma_word_taken("b"@);
+}
+
 /// What it writes is what is proved.
 #[verifier::spinoff_prover]
 proof fn check_written(args: Seq<Expr>)
     requires
         args.len() == 3,
         args[1].says matches Says::Text(p) && p@ == "b"@,
-        args[2].says matches Says::Text(q) && q@ == ""@,
+        args[2].says matches Says::Text(q) && (q@ == ""@ || q@ == "x"@),
     ensures
         is_replace("replace"@, args),
 {
+    check_taken();
     letters!["b" "" "(?<=" "(?<!" "\\b" "\\B" "\\A" "\\G" "\\K" "*?" "??" "}?" "(?!$" "(|" "(?:|" "||" "|"
         "(?=" "(?!"];
 }
