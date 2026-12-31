@@ -554,8 +554,8 @@ impl Lowerer<'_> {
         true
     }
 
-    /// An aggregate function as a stage: `count()` is proved, whatever else is one of the
-    /// functions that `aggregate_rest` has until its proof.
+    /// An aggregate function as a stage: each form that a step here proves, and whatever
+    /// else is one of the functions that `aggregate_rest` has until its proof.
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
