@@ -296,7 +296,7 @@ proof fn lemma_sum(s: Text)
 
 /// A text reads as an `int` where it is a sign and digits that fit, as
 /// `rows::whole` has a sign and digits.
-proof fn lemma_read(s: Text)
+pub(super) proof fn lemma_read(s: Text)
     ensures
         read_number(s) matches Some(Value::Int(x)) ==> rows::whole(s) == Some(x as int),
         (rows::whole(s) matches Some(n) && fits(n)) ==> (read_number(s) matches Some(Value::Int(x))
@@ -385,7 +385,7 @@ pub(in crate::cql) proof fn lemma_bit(x: i64, at: u32)
 }
 
 /// The powers of two of the semantics are those of `vstd`.
-proof fn lemma_two_to(n: nat)
+pub(super) proof fn lemma_two_to(n: nat)
     ensures
         two_to(n) == vstd::arithmetic::power2::pow2(n),
         two_to(n) > 0,

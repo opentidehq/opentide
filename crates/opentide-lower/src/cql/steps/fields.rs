@@ -168,7 +168,7 @@ pub(in crate::cql) fn own_names_all(names: &[String]) -> bool {
     ensures
         r matches Some(n) ==> whole(text@) == Some(n as int),
 )]
-fn bit_number(text: &str) -> Option<u32> {
+pub(in crate::cql) fn bit_number(text: &str) -> Option<u32> {
     text.parse().ok()
 }
 
