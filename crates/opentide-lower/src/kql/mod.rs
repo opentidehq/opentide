@@ -22,6 +22,8 @@ mod calls;
 mod compared;
 mod convert;
 mod copies;
+#[cfg(verus_keep_ghost)]
+mod frame;
 mod kinds;
 mod literal;
 #[cfg(verus_keep_ghost)]
@@ -41,6 +43,8 @@ mod types;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::OnceLock;
+
+use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
 use opentide_kql::{Catalog, CatalogRef, Dialect};
@@ -65,6 +69,7 @@ const MOST_CALLS: usize = 2_000;
 
 /// The most expressions and tables inside one another. Each of them takes stack,
 /// of which a host may give little, and a module has no room for more.
+#[verus_verify]
 const MOST_LEVELS: usize = 40;
 
 /// The profile's texts.
@@ -136,6 +141,7 @@ const LARGEST: usize = 20_000;
 /// that each read the one before twice are a thousand million parts. What goes
 /// through several functions counts in each. Past this the query is one box. The
 /// largest of the corpora makes 8,080.
+#[verus_verify]
 const MOST_WORK: usize = 2_000_000;
 
 /// How many parts something has, a long text counted as several.
@@ -188,7 +194,15 @@ fn reads_order(names: &BTreeSet<String>) -> bool {
     })
 }
 
+/// The catalogue that a query is read against, opaque to the proof: it only answers
+/// whether a name is a table, a function or a column, which no contract reads.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExCatalogRef(CatalogRef);
+
 /// A lowering of one query.
+#[verus_verify]
 struct Kql<'q> {
     s: Session<'q>,
     source: &'q str,
@@ -224,6 +238,7 @@ struct Kql<'q> {
 
 /// A value that an answer does not depend on. Another call of the function it
 /// is in may read it, which only the whole module says.
+#[verus_verify]
 struct Ignored {
     /// The place that its part of a module has.
     at: ByteSpan,
@@ -233,6 +248,7 @@ struct Ignored {
 }
 
 /// What a parameter of a function, or a name that `as` gives, stands for.
+#[verus_verify]
 enum Held {
     /// An argument.
     Value(Term, Type),
@@ -241,6 +257,7 @@ enum Held {
 }
 
 /// What a `let` of a table became.
+#[verus_verify]
 struct Made {
     plan: String,
     columns: Columns,
@@ -349,73 +366,6 @@ impl<'q> Kql<'q> {
         self.used.insert(at.start);
     }
 
-    /// The arguments of a box for a part that is not lowered: its text, the
-    /// `let`s it reads, of which its text has the names alone, and in the body of
-    /// a function the calls, which say what its parameters are.
-    fn whole_text(&mut self, at: ByteSpan) -> Vec<BoxArgument> {
-        let text = self.source.get(at.start..at.end);
-        let text = text.unwrap_or_default();
-        let mut of = vec![BoxArgument::Of(Term::text(text))];
-        of.extend(self.definitions(text, at.start));
-        for call in self.s.via() {
-            let Some(at) = call.at else { continue };
-            let text = self.called(at);
-            if !text.is_empty() {
-                let call = Term::boxed(Boxed::new("call", Why::Unsupported, text));
-                of.push(BoxArgument::Of(call.at(at, &[])));
-            }
-        }
-        of
-    }
-
-    /// The text of a call, for a box that has the function's name alone. A name
-    /// that is no call says no more.
-    fn called(&self, at: ByteSpan) -> Vec<BoxArgument> {
-        let text = self.source.get(at.start..at.end).unwrap_or_default();
-        let call = text
-            .ends_with(')')
-            .then(|| BoxArgument::Of(Term::text(text)));
-        call.into_iter().collect()
-    }
-
-    /// The `let`s that a text reads, of those that end before a place, and the
-    /// ones that these read: each a box with its text.
-    fn definitions(&mut self, text: &str, before: usize) -> Vec<BoxArgument> {
-        if self.is_too_much() {
-            return Vec::new();
-        }
-        let source = self.source;
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let mut found: Vec<ByteSpan> = Vec::new();
-        let mut parts = vec![(text, before)];
-        while let Some((text, before)) = parts.pop() {
-            let words: BTreeSet<&str> = text.split(|c| !word(c)).collect();
-            for (name, at) in &self.lets {
-                let named = words.contains(name.as_str())
-                    || (!name.chars().all(word) && text.contains(name.as_str()));
-                if named && at.end <= before && !found.contains(at) {
-                    found.push(*at);
-                    parts.push((source.get(at.start..at.end).unwrap_or_default(), at.start));
-                }
-            }
-        }
-        found.sort_by_key(|at| at.start);
-        // Each is a box of nine parts and one of six for each expansion it is in,
-        // and all `let`s were looked through for its text.
-        let each = 9 + 6 * self.s.expansions() + self.lets.len() / 8;
-        self.takes(found.len() * each);
-        let long: usize = found.iter().map(|at| (at.end - at.start) / 64).sum();
-        self.takes(long);
-        let of = found.into_iter().map(|at| {
-            self.uses(at);
-            let text = source.get(at.start..at.end).unwrap_or_default();
-            let text = vec![BoxArgument::Of(Term::text(text))];
-            let of = Term::boxed(Boxed::new("let", Why::Unsupported, text));
-            BoxArgument::Of(of.at(self.s.place(at), self.s.via()))
-        });
-        of.collect()
-    }
-
     /// Says which `let`s nothing uses.
     fn unused(&mut self) {
         for (_, at) in std::mem::take(&mut self.lets) {
@@ -458,11 +408,6 @@ impl<'q> Kql<'q> {
         }
     }
 
-    /// Counts what is made for a name.
-    fn takes(&mut self, parts: usize) {
-        self.work = self.work.saturating_add(parts);
-    }
-
     /// Counts the columns of a table that are looked for, one after another,
     /// among those found before it and its own.
     fn takes_looked_up(&mut self, columns: usize, found: usize) {
@@ -483,12 +428,6 @@ impl<'q> Kql<'q> {
         let parts: Vec<usize> = self.s.drafts().skip(self.counted).map(parts_in).collect();
         self.counted += parts.len();
         self.takes(parts.into_iter().sum());
-    }
-
-    /// Whether too much was made. Nothing of the module is kept then, so what is
-    /// left of the query is not lowered.
-    const fn is_too_much(&self) -> bool {
-        self.work >= MOST_WORK
     }
 
     /// Whether one more expansion fits.
@@ -512,6 +451,153 @@ impl<'q> Kql<'q> {
     fn nowhere(plan: Plan) -> Table {
         Table::new(plan, Vec::new(), true)
     }
+}
+
+#[verus_verify]
+impl Kql<'_> {
+    /// Counts what is made for a name.
+    #[verus_spec(
+        ensures
+            final(self).work >= old(self).work,
+            final(self).s == old(self).s,
+    )]
+    fn takes(&mut self, parts: usize) {
+        self.work = self.work.saturating_add(parts);
+    }
+
+    /// Whether too much was made. Nothing of the module is kept then, so what is
+    /// left of the query is not lowered.
+    #[verus_spec(r =>
+        ensures
+            r == (self.work >= MOST_WORK),
+    )]
+    const fn is_too_much(&self) -> bool {
+        self.work >= MOST_WORK
+    }
+
+    /// The arguments of a box for a part that is not lowered: its text, the
+    /// `let`s it reads, of which its text has the names alone, and in the body of
+    /// a function the calls, which say what its parameters are.
+    #[verus_spec(
+        ensures
+            final(self).work >= old(self).work,
+            final(self).s == old(self).s,
+    )]
+    fn whole_text(&mut self, at: ByteSpan) -> Vec<BoxArgument> {
+        let text = text_in(self.source, at);
+        let mut of = vec![BoxArgument::Of(Term::text(text))];
+        let mut definitions = self.definitions(text, at.start);
+        of.append(&mut definitions);
+        let mut calls = self.calls_around();
+        of.append(&mut calls);
+        of
+    }
+
+    /// The calls that a part of a function's body is in, each with its text.
+    // unproved(no-promise): what a box says of itself is for a person
+    #[verus_verify(external_body)]
+    fn calls_around(&self) -> Vec<BoxArgument> {
+        let mut of = Vec::new();
+        for call in self.s.via() {
+            let Some(at) = call.at else { continue };
+            let text = self.called(at);
+            if !text.is_empty() {
+                let call = Term::boxed(Boxed::new("call", Why::Unsupported, text));
+                of.push(BoxArgument::Of(call.at(at, &[])));
+            }
+        }
+        of
+    }
+
+    /// The text of a call, for a box that has the function's name alone. A name
+    /// that is no call says no more.
+    // unproved(no-promise): what a box says of itself is for a person
+    #[verus_verify(external_body)]
+    fn called(&self, at: ByteSpan) -> Vec<BoxArgument> {
+        let text = text_in(self.source, at);
+        let call = text
+            .ends_with(')')
+            .then(|| BoxArgument::Of(Term::text(text)));
+        call.into_iter().collect()
+    }
+
+    /// The `let`s that a text reads, of those that end before a place, and the
+    /// ones that these read: each a box with its text.
+    #[verus_spec(
+        ensures
+            final(self).work >= old(self).work,
+            final(self).s == old(self).s,
+    )]
+    fn definitions(&mut self, text: &str, before: usize) -> Vec<BoxArgument> {
+        if self.is_too_much() {
+            return Vec::new();
+        }
+        let found = self.lets_in(text, before);
+        let (boxes, long) = self.parts_of_lets(&found);
+        self.takes(boxes);
+        self.takes(long);
+        use_all(&mut self.used, &found);
+        self.boxes_of_lets(found)
+    }
+
+    /// Where the `let`s are that a text reads, and those that these read.
+    // unproved(no-promise): what a box says of itself is for a person
+    #[verus_verify(external_body)]
+    fn lets_in(&self, text: &str, before: usize) -> Vec<ByteSpan> {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut found: Vec<ByteSpan> = Vec::new();
+        let mut parts = vec![(text, before)];
+        while let Some((text, before)) = parts.pop() {
+            let words: BTreeSet<&str> = text.split(|c| !word(c)).collect();
+            for (name, at) in &self.lets {
+                let named = words.contains(name.as_str())
+                    || (!name.chars().all(word) && text.contains(name.as_str()));
+                if named && at.end <= before && !found.contains(at) {
+                    found.push(*at);
+                    parts.push((text_in(self.source, *at), at.start));
+                }
+            }
+        }
+        found.sort_by_key(|at| at.start);
+        found
+    }
+
+    /// How much the boxes of some `let`s are, and how much their texts.
+    // unproved(no-promise): a count that a limit reads
+    #[verus_verify(external_body)]
+    fn parts_of_lets(&self, found: &[ByteSpan]) -> (usize, usize) {
+        // Each is a box of nine parts and one of six for each expansion it is in,
+        // and all `let`s were looked through for its text.
+        let each = 9 + 6 * self.s.expansions() + self.lets.len() / 8;
+        let long = found.iter().map(|at| (at.end - at.start) / 64).sum();
+        (found.len() * each, long)
+    }
+
+    /// A box of each of some `let`s, with its text.
+    // unproved(no-promise): what a box says of itself is for a person
+    #[verus_verify(external_body)]
+    fn boxes_of_lets(&self, found: Vec<ByteSpan>) -> Vec<BoxArgument> {
+        let of = found.into_iter().map(|at| {
+            let text = vec![BoxArgument::Of(Term::text(text_in(self.source, at)))];
+            let of = Term::boxed(Boxed::new("let", Why::Unsupported, text));
+            BoxArgument::Of(of.at(self.s.place(at), self.s.via()))
+        });
+        of.collect()
+    }
+}
+
+/// The text of a part of a query.
+// unproved(no-promise): what a box says of itself is for a person
+#[verus_verify(external_body)]
+fn text_in(source: &str, at: ByteSpan) -> &str {
+    source.get(at.start..at.end).unwrap_or_default()
+}
+
+/// Says that some `let`s are used.
+// unproved(no-promise): what is left out is said for a person
+#[verus_verify(external_body)]
+fn use_all(used: &mut BTreeSet<usize>, found: &[ByteSpan]) {
+    used.extend(found.iter().map(|at| at.start));
 }
 
 /// The parts of a part of a module: neither the value of a constant nor the
