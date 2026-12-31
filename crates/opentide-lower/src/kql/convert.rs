@@ -52,6 +52,8 @@ use super::meaning::values::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{loose, number_type, whole_type};
 #[cfg(verus_keep_ghost)]
+use super::member::{is_member, lemma_get_made, lemma_looked, looked};
+#[cfg(verus_keep_ghost)]
 use super::minus::{has_minus, is_negated, lemma_minus_one, lemma_product_made};
 use super::own::is_kept;
 #[cfg(verus_keep_ghost)]
@@ -1540,8 +1542,23 @@ pub(super) fn on_row(term: &Term) -> bool {
 /// What a value has under a name, and nothing for a list: `get` alone would look
 /// in each of its elements, and `least` of one value is that value, but for a list
 /// of several, which it has none for.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        is_member(of, name, r),
+)]
 pub(super) fn member(of: Term, name: Term) -> Term {
-    Term::call("get", vec![Term::call("least", vec![of]), name])
+    let alone = vec![of];
+    proof! { assert(alone@ =~= seq![of]); }
+    let least = Term::call("least", alone);
+    let r = Term::call("get", vec![least, name]);
+    proof! {
+        lemma_get_made(r, seq![least, name]);
+        assert forall|w: World, at: Scope, a: Comes, s: Text| #![trigger worth_any(w, of, at, a), just(Value::Str(s))] worth_any(w, of, at, a) && worth_any(w, name, at, just(Value::Str(s))) implies worth_any(w, r, at, looked(a, s)) by {
+            lemma_looked(w, of, least, name, r, at, a, s);
+        }
+    }
+    r
 }
 
 // unproved(pending #5243): a row of the profile reads it, which the
