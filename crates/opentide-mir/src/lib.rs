@@ -291,7 +291,7 @@ pub use module::*;
 pub use moment::{duration, time};
 pub use numeral::read_number;
 pub use part::{Own, Part, parts, parts_of_alert};
-pub use pattern::is_pattern_read;
+pub use pattern::{is_pattern_read, pattern_groups};
 pub use position::{MOST_POSITIONS, TooMany, position};
 pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};

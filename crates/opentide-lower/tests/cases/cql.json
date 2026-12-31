@@ -22144,5 +22144,166 @@
     "cql:parameter_default": 0
    }
   }
+ },
+ {
+  "name": "array:exists with in(), as the page's example",
+  "query": "array:exists(array=\"a[]\", var=a, condition=in(a, values=[3, 4]))",
+  "covers": [
+   "function::array:exists"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "2"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "3"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "4"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "array:exists of an element that is greater, as the page's example",
+  "query": "array:exists(array=\"a[]\", var=a, condition={a>2})",
+  "covers": [
+   "function::array:exists"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "2"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "3"
+    }
+   },
+   {
+    "fields": {
+     "a[0]": "1",
+     "a[1]": "4"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "array:exists inside array:exists compares two arrays",
+  "query": "array:exists(array=\"x[]\", var=v, condition={array:exists(array=\"y[]\", var=w, condition={test(v == w)})})",
+  "covers": [
+   "function::array:exists"
+  ],
+  "says": "hand",
+  "source": "the condition is a pipeline of filters, and array:exists() is one: https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b",
+     "y[0]": "c",
+     "y[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "a",
+     "y[0]": "c"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "array:exists of an element that differs needs an element",
+  "query": "array:exists(array=\"x[]\", var=v, condition={v != \"5\"})",
+  "covers": [
+   "function::array:exists"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "5",
+     "x[1]": "6"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "5"
+    }
+   },
+   {
+    "fields": {
+     "y": "5"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a named group in the condition of array:exists is the vendor's",
+  "query": "array:exists(array=\"x[]\", var=v, condition={v=/n(?<g>\\d)/ | g=1})",
+  "covers": [
+   "function::array:exists"
+  ],
+  "says": "hand",
+  "source": "no page says whether a filter of the condition adds a field: https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "n1"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "n2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "array:exists": {
+     "else": {}
+    }
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]

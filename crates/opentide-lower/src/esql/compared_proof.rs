@@ -326,6 +326,15 @@ pub(super) proof fn lemma_readings_worth(
     }
 }
 
+/// Whether two numbers compare as two `double`s do: Elasticsearch reads a whole number
+/// beside a fraction as one, and `9007199254740993 == 9007199254740992.0` is true to it.
+pub(super) open spec fn alike_as_doubles(a: Value, b: Value) -> bool {
+    let small = |v: Value, w: Value|
+        one(v) matches Value::Int(n) ==> one(w) is Real ==> -0x20_0000_0000_0000 <= n
+            <= 0x20_0000_0000_0000;
+    small(a, b) && small(b, a)
+}
+
 /// What the two sides of an `==` have to be for the lowering to read them as
 /// `meaning` does: each with the type it has, the text the query writes and its
 /// value. Elasticsearch refuses what the last lines leave out: an `IN` whose
@@ -338,7 +347,7 @@ pub(super) open spec fn agrees_pair(
     b_text: Option<Text>,
     b: Value,
 ) -> bool {
-    &&& plain_address(a) && plain_address(b)
+    &&& plain_address(a) && plain_address(b) && alike_as_doubles(a, b)
     &&& a_text matches Some(s) ==> a == Value::Str(s) && read_as_meant(s)
     &&& b_text matches Some(s) ==> b == Value::Str(s) && read_as_meant(s) && (ta is Time
         ==> meaning::dated(s) is Some) && (ta is Ip ==> meaning::addressed(

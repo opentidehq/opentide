@@ -4,7 +4,7 @@
 //! rests on [`lemma_known_holds`].
 //!
 //! It is proved of the expressions [`done`] names; the others are left to the proof of
-//! the expressions (#5244, T4e of the SPL plan), which states the same of each.
+//! the expressions (#5244), which states the same of each.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -36,13 +36,17 @@ use vstd::prelude::*;
 verus! {
 
 // ---- What the proof takes of the row and of Splunk
-/// What Splunk's own answer can be: texts, numbers and conditions' values, one or
-/// several, and never a time, which Splunk has as its seconds, nor a map.
+/// What Splunk's own answer can be: texts and numbers, one or several, and never a time,
+/// which Splunk has as its seconds, nor a map or a truth value. A list of one value is that
+/// value.
 pub open spec fn as_a_field(v: Value) -> bool {
-    forall|i: int|
+    &&& one(v) == v
+    &&& listed(v).len() <= 0x7fff_ffff_ffff_ffff
+    &&& forall|i: int|
         0 <= i < listed(v).len() ==> {
             let x = #[trigger] listed(v)[i];
-            !(x is List) && !(x is Map) && !(x is Time)
+            !(x is List) && !(x is Map) && !(x is Time) && !(x is Bool) && (x is Missing
+                ==> v is Missing)
         }
 }
 
@@ -68,8 +72,8 @@ pub open spec fn elements_held(on: On) -> bool {
 }
 
 /// The expressions of which this is proved here: comparisons, `-a`, fields, what is
-/// written and boxes, and `+a` of one of them. Left to T4e of the SPL plan, which
-/// proves the same of each: chains, calls, names with points, `AND`, `OR`, `XOR`,
+/// written and boxes, and `+a` of one of them. Left to the proof of the
+/// expressions (#5244), which states the same of each: chains, calls, names with points, `AND`, `OR`, `XOR`,
 /// `NOT`, `IN` and `LIKE` (a condition's value, which the proof here could not unfold
 /// within the solver's limits).
 pub(in crate::spl) open spec fn done(of: plain::Expr) -> bool
@@ -105,7 +109,7 @@ proof fn lemma_bool_held(v: Value)
 /// What a field holds is what is known of it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_field_held(on: On, name: Text)
+pub(in crate::spl) proof fn lemma_field_held(on: On, name: Text)
     requires
         laid_out(on),
         elements_held(on),
@@ -133,7 +137,7 @@ proof fn lemma_field_held(on: On, name: Text)
 /// known.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_answer_held(e: Env, name: Text, args: Seq<Value>)
+pub(in crate::spl) proof fn lemma_answer_held(e: Env, name: Text, args: Seq<Value>)
     requires
         answers_as_splunk(e),
     ensures

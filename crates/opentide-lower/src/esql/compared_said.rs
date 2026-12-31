@@ -158,6 +158,7 @@ pub(super) open spec fn named_free(of: Expr) -> bool {
 ///   an expression reads;
 /// - a comparison of a test with `true` or `false` is the engine's rewrite of
 ///   that test, which the lowering reads as the comparison it is;
+/// - a whole number beside a fraction is one that a `double` holds (`alike_as_doubles`);
 /// - an address is held as Elasticsearch holds it, and a text is read as it is
 ///   meant (`read_as_meant`: `"::ffff:1.2.3.4"` is not);
 /// - a text beside a `date` or an `ip` is one of them, where Elasticsearch does
@@ -176,7 +177,7 @@ pub(super) open spec fn agrees_compared(q: Asked, e: Expr) -> bool {
         &&& !written_only(l) && !written_only(r)
         &&& named_free(l) && named_free(r)
         &&& !bool_quirk(q, op, l, r)
-        &&& plain_address(a) && plain_address(b)
+        &&& plain_address(a) && plain_address(b) && super::compared_proof::alike_as_doubles(a, b)
         &&& at matches Some(s) ==> read_as_meant(s) && text_agrees(tb, b, s)
         &&& bt matches Some(s) ==> read_as_meant(s) && text_agrees(
             ta,
@@ -1044,18 +1045,6 @@ pub(super) proof fn lemma_sides_proved(e: Expr, op: Compare, left: Expr, right: 
     reveal_with_fuel(everywhere, 2);
 }
 
-/// A comparison that is proved has no `IN` on a side, so it is none of those the
-/// engine may read in two ways under `AND`, `OR` and `NOT`.
-pub(super) proof fn lemma_no_lone(e: Expr)
-    requires
-        e.says is Compare,
-        proved(e),
-    ensures
-        !meaning::lone_in(e),
-{
-    reveal_with_fuel(everywhere, 2);
-}
-
 /// Whether a text is an IPv4 address: one that std reads so (`ipv4_of`).
 pub(super) uninterp spec fn ipv4_text(text: Text) -> bool;
 
@@ -1210,7 +1199,7 @@ proof fn lemma_truth_equal_at(
     ensures
         stays_truth(w, r, at, said_of(q, expr, whole)),
 {
-    lemma_no_lone(expr);
+    super::condition_proof::lemma_no_lone(expr);
     lemma_sides_held(before, l1, l2, expr, op, left, right, lv, rv, stands, whole, q, w, at);
     reveal(reads_no_casing);
     reveal(equal_made);

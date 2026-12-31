@@ -765,6 +765,57 @@ impl Columns {
         false
     }
 
+    /// Whether another name of the query stands for the element of this name.
+    #[verus_spec(r =>
+        ensures
+            !r ==> forall|other: Text| #[trigger] self.layout().elements.contains_key(other) && other != name@
+                ==> self.layout().elements[other] != name@,
+    )]
+    fn taken(&self, name: &str) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.elements@.len(),
+                forall|other: Text| #[trigger] elements_of(self.elements@.take(i as int)).contains_key(other) && other != name@
+                    ==> elements_of(self.elements@.take(i as int))[other] != name@,
+            decreases self.elements@.len() - i
+        ))]
+        while i < self.elements.len() {
+            if self.elements[i].element.as_str() == name && self.elements[i].name.as_str() != name {
+                return true;
+            }
+            proof! {
+                let to = self.elements@.take(i + 1);
+                assert(to.drop_last() =~= self.elements@.take(i as int));
+                assert(to.last() == self.elements@[i as int]);
+                assert(elements_of(to) == elements_of(to.drop_last()).insert(to.last().name@, to.last().element@));
+            }
+            i += 1;
+        }
+        proof! { assert(self.elements@.take(i as int) =~= self.elements@); }
+        false
+    }
+
+    /// The columns as the condition of an element sees them: the element goes by the
+    /// name that the query gives it, and the event is out of reach.
+    #[verus_spec(r =>
+        ensures
+            r.layout() == (meaning::Layout {
+                elements: self.layout().elements.insert(name@, name@),
+                around: self.layout().around.push(name@),
+                event: meaning::Event::Lost,
+                ..self.layout()
+            }),
+    )]
+    fn around_element(&self, name: &str) -> Self {
+        let mut r = self.clone();
+        r.stands(name.to_owned(), name.to_owned());
+        proof_decl! { let ghost was = r.layout(); }
+        r.event = Event::Lost;
+        proof! { assert(r.layout() == (meaning::Layout { event: meaning::Event::Lost, ..was })); }
+        r
+    }
+
     /// Inside a list function, a name stands for the element it looks at.
     #[verus_spec(
         ensures

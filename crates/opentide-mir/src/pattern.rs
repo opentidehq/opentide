@@ -496,3 +496,26 @@ pub fn is_pattern_read(
     let (of, with) = (characters(pattern), characters(flags));
     matches!(read(dialect, &of, &with, case, asks, &budget), Ok(Some(_)))
 }
+
+/// How many groups a regular expression has that is read; `None` for one that is not,
+/// or that takes more steps than an evaluation has.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        r matches Some(many) ==> (read_pattern(dialect, pattern@, flags@, case, asks) matches Some(of)
+            && of.groups == many),
+)]
+pub fn pattern_groups(
+    dialect: Dialect,
+    pattern: &str,
+    flags: &str,
+    case: Case,
+    asks: Asks,
+) -> Option<usize> {
+    let budget = Budget::new(DEFAULT_BUDGET);
+    let (of, with) = (characters(pattern), characters(flags));
+    match read(dialect, &of, &with, case, asks, &budget) {
+        Ok(Some(of)) => Some(of.groups),
+        _ => None,
+    }
+}
