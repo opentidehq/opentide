@@ -5,7 +5,8 @@
 //! with the aggregates (`summed`), and the columns of `outcome` and the filters of `condition`
 //! stand over it, or over the joined rows, in their order (`over_rows`); the counts that
 //! `condition` reads are behind the aggregates of `outcome` (`gathered`), and an absent event reads
-//! its zeros (`zeros_above`). `found_groups` says what the rows of those are. The rest of the file
+//! its zeros (`zeros_above`). Behind them stand the steps that come after, in their order
+//! (`steps_behind`, `behind`). `found_groups` says what the rows of those are. The rest of the file
 //! is pending #5246, `materialize` with it, which calls these.
 
 use std::collections::HashSet;
@@ -43,6 +44,8 @@ use super::found::{lemma_sifted_alike, sets_of, stands_over};
 use super::funcs::duration;
 #[cfg(verus_keep_ghost)]
 use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
+#[cfg(verus_keep_ghost)]
+use super::keyed::are_ids;
 use super::query::{
     Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
@@ -51,11 +54,11 @@ use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
 use super::sifted::sets_turned;
 use super::sliding::far_end;
 #[cfg(verus_keep_ghost)]
-use super::steps::{is_step, set_members};
-use super::tail::{has_column, is_true};
+use super::steps::{is_over, is_step, same_keys, set_members};
+use super::tail::{After, has_column, is_true};
 use super::{Ctx, Lowering};
 use crate::form::{
-    Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why,
+    Aggregate, Argument, Boxed, Choice, From, Keys, Op, Order, Plan, Predicate, Term, Why,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Value as _};
@@ -288,29 +291,12 @@ impl Lowering<'_, '_> {
         plan = self.gathered(plan, by, outcomes, condition, none, group_at);
         // Copies of an event, or several rows of a table that match it, are
         // one detection of the event.
-        if !grouped
+        let once = !grouped
             && !self.search
-            && (self.inputs.len() > 1 || self.inputs.iter().any(fields::Input::unnests))
-        {
-            let ids = (0..self.inputs.len())
-                .filter(|i| !self.has_no_id(*i))
-                .map(|i| self.named(i, "$id", Ctx::Above).at(at, &[]))
-                .collect();
-            plan = plan
-                .keep(
-                    Limit::stated(1),
-                    Keys::by(ids, MissingKey::Same),
-                    Order::default(),
-                )
-                .at(at, &[]);
-        }
-        for (step, at) in tail {
-            plan = step.over(plan, at);
-        }
+            && (self.inputs.len() > 1 || self.inputs.iter().any(fields::Input::unnests));
         // A count that is no outcome is not a column of the result.
-        if grouped && !counted.is_empty() {
-            plan = plan.without(counted).at(at, &[]);
-        }
+        let counted = if grouped { counted } else { Vec::new() };
+        plan = behind(plan, self.steps_behind(once, tail, counted, at));
         if height(plan.draft()) > TALL {
             return too_tall(at);
         }
@@ -489,6 +475,61 @@ pub(super) open spec fn zeros_set(j: formal::Json, from: formal::Json, one: Inpu
         }
 }
 
+/// Whether a step keeps one row for each choice of events: the first of each combination of the
+/// ids of the inputs whose rows have one, where a missing id is one of its own.
+pub(super) open spec fn keeps_once(l: Lowering, step: After) -> bool {
+    step matches After::Keep(n, per, _) && n == 1 && same_keys(per) && exists|
+        keys: Seq<(String, Term)>,
+        of: Seq<int>,
+    | #[trigger]
+        are_ids(l, keys, of, l.inputs@.len()) && per.of() == keys.map_values(
+            |key: (String, Term)| key.1,
+        )
+}
+
+/// Whether these are the steps that stand over the rows of a query, the first below the others:
+/// one row for each choice of events where `once` says so, what the query says after its
+/// `condition`, and the columns of the counts taken away where there are any.
+pub(super) open spec fn are_steps(
+    l: Lowering,
+    steps: Seq<(After, ByteSpan)>,
+    once: bool,
+    tail: Seq<(After, ByteSpan)>,
+    counted: Seq<String>,
+) -> bool {
+    exists|kept: Seq<(After, ByteSpan)>, dropped: Seq<(After, ByteSpan)>|
+        {
+            &&& steps == #[trigger] (kept + tail + dropped)
+            &&& if once {
+                kept.len() == 1 && keeps_once(l, kept[0].0)
+            } else {
+                kept.len() == 0
+            }
+            &&& if counted.len() > 0 {
+                dropped.len() == 1 && (dropped[0].0 matches After::Unselect(names) && names@
+                    == counted)
+            } else {
+                dropped.len() == 0
+            }
+        }
+}
+
+/// Whether some rows are others with these steps over them, the first below the others.
+pub(super) open spec fn are_behind(
+    j: formal::Json,
+    from: formal::Json,
+    steps: Seq<(After, ByteSpan)>,
+) -> bool
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        j == from
+    } else {
+        exists|m: formal::Json| #[trigger]
+            is_over(j, steps.last().0, m) && are_behind(m, from, steps.drop_last())
+    }
+}
+
 } // verus!
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -600,6 +641,41 @@ impl Lowering<'_, '_> {
         }
         proof! { assert(counts@ =~= all.map_values(|one: (String, Aggregate)| one.1)); }
         (counted, counts)
+    }
+
+    /// The steps over the rows for which the condition is met: `tail` between the `keep` that
+    /// leaves one row for each choice of events, where `once` says so, and the columns of
+    /// `counted` taken away.
+    #[verus_spec(r =>
+        ensures
+            are_steps(*self, r@, once, tail@, counted@),
+    )]
+    fn steps_behind(
+        &self,
+        once: bool,
+        tail: Vec<(After, ByteSpan)>,
+        counted: Vec<String>,
+        at: ByteSpan,
+    ) -> Vec<(After, ByteSpan)> {
+        proof_decl! { let ghost (between, names) = (tail@, counted@); }
+        let mut steps: Vec<(After, ByteSpan)> = Vec::new();
+        if once {
+            let ids = terms_in(self.event_ids(at));
+            let per = Keys::by(ids, MissingKey::Same);
+            proof! { assert(same_keys(per)); }
+            steps.push((After::Keep(1, per, Order::default()), at));
+            proof! { assert(keeps_once(*self, steps@[0].0)); }
+        }
+        proof_decl! { let ghost kept = steps@; }
+        let mut tail = tail;
+        steps.append(&mut tail);
+        proof_decl! { let ghost mut dropped: Seq<(After, ByteSpan)> = Seq::empty(); }
+        if !counted.is_empty() {
+            steps.push((After::Unselect(counted), at));
+            proof! { dropped = seq![steps@.last()]; }
+        }
+        proof! { assert(steps@ =~= kept + between + dropped); }
+        steps
     }
 
     /// What stands over the joined rows: the `group` where the query makes one, the columns of
@@ -866,6 +942,69 @@ impl Lowering<'_, '_> {
         proof! { assert(tests_of(filters@) =~= tests_of(all)); }
         filters
     }
+}
+
+/// The terms of some keys.
+#[verus_spec(r =>
+    ensures
+        r@ == keys@.map_values(|key: (String, Term)| key.1),
+)]
+fn terms_in(keys: Vec<(String, Term)>) -> Vec<Term> {
+    proof_decl! { let ghost all = keys@; }
+    let mut keys = keys;
+    let mut out: Vec<Term> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out@.len() + keys@.len() == all.len(),
+            keys@ == all.skip(out@.len() as int),
+            forall|k: int| 0 <= k < out@.len() ==> #[trigger] out@[k] == all[k].1,
+        decreases keys@.len(),
+    ))]
+    while !keys.is_empty() {
+        let (_, term) = keys.remove(0);
+        out.push(term);
+        proof! { assert(keys@ =~= all.skip(out@.len() as int)); }
+    }
+    proof! { assert(out@ =~= all.map_values(|key: (String, Term)| key.1)); }
+    out
+}
+
+/// The rows of a plan after some steps, each over the one before it.
+#[verus_spec(r =>
+    ensures
+        are_behind(r.formal(), plan.formal(), steps@),
+)]
+fn behind(plan: Plan, steps: Vec<(After, ByteSpan)>) -> Plan {
+    proof_decl! {
+        let ghost (from, all) = (plan.formal(), steps@);
+        let ghost mut done: int = 0;
+    }
+    let mut plan = plan;
+    let mut steps = steps;
+    proof! { assert(all.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= done <= all.len(),
+            done + steps@.len() == all.len(),
+            steps@ == all.skip(done),
+            are_behind(plan.formal(), from, all.take(done)),
+        decreases steps@.len(),
+    ))]
+    while !steps.is_empty() {
+        proof_decl! { let ghost below = plan.formal(); }
+        let (step, at) = steps.remove(0);
+        plan = step.over(plan, at);
+        proof! {
+            let now = all.take(done + 1);
+            assert(now.drop_last() =~= all.take(done));
+            assert(now.last() == all[done]);
+            assert(is_over(plan.formal(), now.last().0, below));
+            done = done + 1;
+            assert(steps@ =~= all.skip(done));
+        }
+    }
+    proof! { assert(all.take(done) =~= all); }
+    plan
 }
 
 /// A row for each combination of keys, a missing one being like any other.
