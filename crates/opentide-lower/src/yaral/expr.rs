@@ -30,6 +30,10 @@ use super::fits::{
     read_term, result_column,
 };
 #[cfg(verus_keep_ghost)]
+use super::gathering::{call_of, group_call, group_ready, lemma_same_group};
+#[cfg(verus_keep_ghost)]
+use super::listed::{ITEMS, array_ready, lemma_same_array};
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -37,6 +41,8 @@ use super::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, preorder};
+#[cfg(verus_keep_ghost)]
+use super::words::{lemma_same_word, of_word, word_ready};
 use super::{Ctx, Lowering, NEST};
 #[cfg(verus_keep_ghost)]
 use super::{compare, each, exists, funcs, lists, math};
@@ -57,9 +63,6 @@ use crate::told::{
     second, tells, true_when, value_in, worth,
 };
 use crate::words::Truth;
-
-/// The most items of an array that is lowered.
-const ITEMS: usize = 1000;
 
 /// The parts of a chain of `and`, or the part itself where it is none.
 // unproved(pending #5246)
@@ -518,7 +521,8 @@ impl Lowering<'_, '_> {
             Kind::Math(first, rest) => self.arithmetic(expr, first, rest.as_slice(), ctx, depth),
             Kind::If(parts) => self.conditional(expr, parts.as_slice(), ctx, depth),
             Kind::Minus(of) => self.negated(expr, of, ctx, depth),
-            Kind::Bound(_) | Kind::Array(_) => self.composed_value(expr, ctx, depth),
+            Kind::Array(items) => self.array(expr, items.as_slice(), ctx, depth),
+            Kind::Bound(start) => self.bound(expr, *start),
             _ => {
                 let r = self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
                 proof! {
@@ -802,28 +806,12 @@ impl Lowering<'_, '_> {
         self.session.written(at).starts_with('!')
     }
 
-    /// The value of a part that is a window's bound or an array.
+    /// The value of a window's bound.
     // unproved(pending #5246)
     #[verus_verify(external_body)]
-    fn composed_value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
-        let at = expr.at;
-        let made = match &expr.is {
-            Kind::Bound(start) => {
-                let name = if *start { "window_start" } else { "window_end" };
-                Term::field(name, None)
-            }
-            // One of more items is a box as a whole, with its text: never a
-            // list of the first of them.
-            Kind::Array(items) if items.len() <= ITEMS => {
-                let items = items
-                    .iter()
-                    .map(|i| self.value(i, ctx, depth + 1))
-                    .collect();
-                Term::call("list", items)
-            }
-            _ => return self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
-        };
-        made.at(self.session.place(at), self.session.via())
+    fn bound(&self, expr: &Part, start: bool) -> Term {
+        let name = if start { "window_start" } else { "window_end" };
+        Term::field(name, None).at(self.session.place(expr.at), self.session.via())
     }
 }
 
@@ -1222,7 +1210,8 @@ pub(super) open spec fn value_measure(part: Part) -> nat {
 /// query writes `!`. Of the others the part is simple (no `any`, `all`,
 /// `group`, list that a function reads whole), and past the limit it is a box,
 /// else a literal, a read, a box by its kind, or one that a proof of its kind
-/// says: arithmetic and `if` ([`math::covered`]), a call ([`funcs::covered`]).
+/// says: arithmetic and `if` ([`math::covered`]), a call ([`funcs::covered`]), and an array
+/// of parts that are covered ([`super::listed`]).
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 5nat,
 {
@@ -1237,10 +1226,17 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 pub(super) open spec fn covered_plain(part: Part, depth: nat) -> bool
     decreases part, 3nat,
 {
-    &&& simple(part)
-    &&& depth >= depth_limit() || plain_literal(part) || part.is is Field || part.is is Column
-        || part.is is Variable || part.is is Count || boxy(part) || (math::is_math(part)
-        && math::covered(part, depth)) || (part.is is Call && funcs::covered(part, depth))
+    ||| group_call(part) && depth < depth_limit()
+    ||| simple(part) && (depth >= depth_limit() || plain_literal(part) || part.is is Field
+        || part.is is Column || part.is is Variable || part.is is Count || boxy(part) || (
+    math::is_math(part) && math::covered(part, depth)) || (part.is is Call && funcs::covered(
+        part,
+        depth,
+    )) || (part.is is Array && (children(part).len() > ITEMS || forall|i: int|
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> covered(
+            #[trigger] children(part)[i],
+            depth + 1,
+        ))))
 }
 
 /// The same of [`Lowering::truth`]: past the limit any simple part is a box;
@@ -1254,6 +1250,8 @@ pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool
     decreases part, 4nat,
 {
     ||| compare::of_each(part) && depth + 1 < depth_limit()
+    ||| depth < depth_limit() && part.is is Compare && compare::covered(part, depth)
+    ||| depth < depth_limit() && part.is is In && lists::covered(part, depth)
     ||| connective(part) && depth < depth_limit() && forall|i: int|
         0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> covered_truth(
             #[trigger] children(part)[i],
@@ -1305,6 +1303,10 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
             ),
             _ => if compare::of_each(part) {
                 each::list_ready(l, ctx, q, part, depth)
+            } else if of_word(part) {
+                word_ready(l, ctx, q, part)
+            } else if group_call(part) {
+                group_ready(l, ctx, q, call_of(part))
             } else if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
@@ -1314,12 +1316,13 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
                     q,
                     part,
                     depth,
-                ) && funcs::call_ready(l, ctx, q, part, depth) && exists::list_ready(
+                ) && funcs::call_ready(l, ctx, q, part, depth) && array_ready(
                     l,
                     ctx,
                     q,
                     part,
-                ) && forall|i: int|
+                    depth,
+                ) && exists::list_ready(l, ctx, q, part) && forall|i: int|
                     0 <= i < children(part).len() && is_smaller_than(children(part)[i], part)
                         ==> if tests_at(part, i) {
                         test_ready(l, ctx, q, #[trigger] children(part)[i], depth + 1)
@@ -1383,9 +1386,17 @@ pub(super) proof fn lemma_same_ready(
         ready(is, ctx, q, part, depth) == ready(was, ctx, q, part, depth),
     decreases part, 0nat,
 {
+    hide(funcs::call_ready);
+    hide(array_ready);
+    lemma_same_array(was, is, ctx, q, part, depth);
+    if group_call(part) {
+        lemma_same_group(was, is, ctx, q, call_of(part));
+    }
+    lemma_same_word(was, is, ctx, q, part);
     lemma_same_readable(was, is, ctx, q, part);
     compare::lemma_same_sides(was, is, ctx, q, part, depth);
     each::lemma_same_list(was, is, ctx, q, part, depth);
+    funcs::lemma_same_call_ready(was, is, ctx, q, part, depth);
     if let Kind::In(left, _, _, _) = part.is {
         lemma_same_ready(was, is, ctx, q, *left, depth + 1);
         compare::lemma_same_known(was, is, q, *left);

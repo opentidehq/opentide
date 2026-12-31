@@ -28,8 +28,8 @@ use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::{
-    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, lemma_simple_has_no_each,
-    readable, readable_one, simple,
+    box_value, eachless, lemma_box_value, lemma_eachless, lemma_grows_on, lemma_same_readable,
+    lemma_simple_has_no_each, readable, readable_one, simple,
 };
 #[cfg(verus_keep_ghost)]
 use super::catalogue::is_plain;
@@ -37,6 +37,8 @@ use super::each::is_of_each;
 #[cfg(verus_keep_ghost)]
 use super::exists::counts_rows;
 use super::expr::is_literal;
+#[cfg(verus_keep_ghost)]
+use super::expr::test_ready;
 #[cfg(verus_keep_ghost)]
 use super::expr::{
     covered_plain, gives_truth, lemma_same_ready, lemma_still, plain_literal, ready,
@@ -50,6 +52,8 @@ use super::fits::{
     lemma_same_input, lemma_same_located, located, proved_in, read_typing, unstripped, widens,
 };
 use super::funcs::string_of;
+#[cfg(verus_keep_ghost)]
+use super::gathering::side;
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{
@@ -62,6 +66,10 @@ use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{grouped_names, path_type, rootless, seen, step_of, steps_of};
 #[cfg(verus_keep_ghost)]
+use super::meaning::functions::letter_case;
+#[cfg(verus_keep_ghost)]
+use super::meaning::grouped_holds;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{
     atom, boxed_as_at, case_of_sides, depth_limit, eaches_of, equal, holds, leaf, ordered, same,
     tested, told, typing, value_in as meant,
@@ -73,6 +81,8 @@ use super::patterns;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, below_root, written_as};
 pub(super) use super::words::grouped_fields;
+#[cfg(verus_keep_ghost)]
+use super::words::{of_word, word_ready};
 use super::{Ctx, Lowering, NEST};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -158,6 +168,11 @@ impl Lowering<'_, '_> {
         if is_of_each(expr) && depth + 1 < NEST && self.quantified.is_none() {
             return self.over_each(expr, ctx, depth);
         }
+        proof! {
+            if covered(*expr, depth as nat) && !of_each(*expr) {
+                lemma_no_each(*expr, depth as nat);
+            }
+        }
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
                 return made;
@@ -184,6 +199,11 @@ impl Lowering<'_, '_> {
         decreases *expr, 7nat,
     )]
     pub(super) fn call_truth(&mut self, expr: &Part, of: &Call, ctx: Ctx, depth: u32) -> Predicate {
+        proof! {
+            if simple(*expr) {
+                lemma_eachless(*expr);
+            }
+        }
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
                 return made;
@@ -227,10 +247,21 @@ impl Lowering<'_, '_> {
         if matches!(first.is, Kind::Regex(_)) || matches!(second.is, Kind::Regex(_)) {
             return self.compared_to_pattern(expr, ctx, depth);
         }
-        proof! { assert(covered(*expr, depth as nat) && !of_each(*expr) ==> of_values(*expr, depth as nat)); }
+        proof! { assert(covered(*expr, depth as nat) && !of_each(*expr) ==> of_values(*expr, depth as nat) || of_word(*expr) && depth + 1 < depth_limit()); }
         // Only a search has grouped fields, each a word.
         if self.search && matches!(first.is, Kind::Word(_)) {
             if let Some(found) = self.grouped(first, second, op, nocase, ctx, expr.at) {
+                proof! {
+                    if of_word(*expr) && depth + 1 < depth_limit() {
+                        assert forall|q: Asked, w: World, s: Scope|
+                            #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                            fits(*self, ctx, q, w, s) && ready(*old(self), ctx, q, *expr, depth as nat)
+                                implies true_when(w, found, s, holds(q, *expr, depth as nat)) by {
+                            assert(word_ready(*old(self), ctx, q, *expr));
+                            lemma_word_holds(q, *expr, depth as nat);
+                        }
+                    }
+                }
                 return found;
             }
         }
@@ -316,6 +347,10 @@ impl Lowering<'_, '_> {
                     );
                     lemma_holds_atom(q, *expr, depth as nat);
                 }
+            }
+            if of_word(*expr) && depth + 1 < depth_limit() && proved_in(*old(self)) {
+                lemma_grows_on(*old(self), between, *self);
+                lemma_word_not_ready(*old(self), ctx, *expr, depth as nat);
             }
             if let Some((at, element)) = old(self).quantified {
                 if of_each(*expr) && at == each_side(*expr).at && depth + 1 < depth_limit() {
@@ -405,7 +440,7 @@ impl Lowering<'_, '_> {
     ensures
         !timed ==> tests_sides(r.formal(), left, right, sign_of(op), case, both),
 )]
-fn test_of(
+pub(super) fn test_of(
     left: Term,
     op: Compare,
     right: Term,
@@ -534,12 +569,27 @@ pub(super) open spec fn sided(part: Part) -> bool {
 
 /// Whether [`Lowering::comparison`] is proved of a part: a comparison of two
 /// values ([`of_values`]), or of a value with a regular expression
-/// ([`patterns::covered`]).
+/// ([`patterns::covered`]), or a word for some fields with a text ([`of_word`]).
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 3nat,
 {
-    of_values(part, depth) || patterns::covered(part, depth) || of_each(part) && depth + 1
-        < depth_limit()
+    of_values(part, depth) || patterns::covered(part, depth) || (of_each(part) || of_word(part))
+        && depth + 1 < depth_limit()
+}
+
+/// No `any` or `all` is in a comparison that is proved, unless it is of one.
+proof fn lemma_no_each(part: Part, depth: nat)
+    requires
+        covered(part, depth),
+        !of_each(part),
+    ensures
+        eachless(part),
+{
+    if let Kind::Compare(left, _, right, _) = part.is {
+        lemma_eachless(*left);
+        lemma_eachless(*right);
+        assert(children(part) =~= seq![*left, *right]);
+    }
 }
 
 /// Whether a part is a comparison of two sides that [`sided`]
@@ -548,8 +598,9 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 pub(super) open spec fn of_values(part: Part, depth: nat) -> bool
     decreases part, 2nat,
 {
-    part.is matches Kind::Compare(left, _, right, _) && {
-        &&& simple(part)
+    part.is matches Kind::Compare(left, sign, right, _) && {
+        &&& simple(part) || (sign is Eq || sign is Ne)
+        &&& side(*left) && side(*right)
         &&& sided(*left) && covered_plain(*left, depth + 1)
         &&& sided(*right) && covered_plain(*right, depth + 1)
     }
@@ -850,7 +901,7 @@ pub(super) open spec fn compared(enums: bool, v: Value, u: Value, sign: Sign, ca
 /// A comparison of two sides without `any` and `all` is one test.
 proof fn lemma_holds_atom(q: Asked, part: Part, depth: nat)
     requires
-        part.is matches Kind::Compare(left, _, right, _) && simple(*left) && simple(*right),
+        part.is matches Kind::Compare(left, _, right, _) && side(*left) && side(*right),
         depth < depth_limit(),
     ensures
         holds(q, part, depth) == atom(q, part, depth, None),
@@ -885,6 +936,43 @@ proof fn lemma_atom_compared(q: Asked, part: Part, depth: nat, bound: Option<Val
         },
 {
     reveal_with_fuel(atom, 3);
+}
+
+/// A word that stands for some fields is the text where one of them has it.
+proof fn lemma_word_holds(q: Asked, part: Part, depth: nat)
+    requires
+        of_word(part),
+        depth + 1 < depth_limit(),
+        q.search,
+        part.is matches Kind::Compare(_, _, right, _) && !q.totals.dom().contains(right.at),
+    ensures
+        part.is matches Kind::Compare(left, sign, right, nocase) && (left.is matches Kind::Word(
+            name,
+        ) && holds(q, part, depth) == (grouped_holds(
+            q,
+            grouped_names(name@)->0,
+            Value::Str(text_written(*right)->0),
+            false,
+            letter_case(q, nocase),
+        ) == (sign is Eq))),
+{
+    lemma_holds_atom(q, part, depth);
+    reveal_with_fuel(atom, 3);
+    reveal_with_fuel(meant, 2);
+}
+
+/// Where the lowering has no bare fields of an event, nothing is said of a word.
+proof fn lemma_word_not_ready(l: Lowering, ctx: Ctx, part: Part, depth: nat)
+    requires
+        of_word(part),
+        depth < depth_limit(),
+        !super::words::bare_ready(l, ctx),
+    ensures
+        forall|q: Asked| !#[trigger] test_ready(l, ctx, q, part, depth),
+{
+    assert forall|q: Asked| !#[trigger] test_ready(l, ctx, q, part, depth) by {
+        assert(ready(l, ctx, q, part, depth) ==> word_ready(l, ctx, q, part));
+    }
 }
 
 /// Whether a part puts an enum in an order.
@@ -1357,7 +1445,7 @@ proof fn lemma_one_with_one(
 
 /// The test that a comparison makes tells what the comparison of its sides'
 /// values says.
-proof fn lemma_compared_tells(
+pub(super) proof fn lemma_compared_tells(
     w: World,
     made: Seq<formal::Json>,
     left: Term,

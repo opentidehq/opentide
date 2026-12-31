@@ -14,6 +14,7 @@ mod absent;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
+mod arrays;
 mod boxed;
 mod boxes;
 mod captures;
@@ -32,16 +33,20 @@ mod fields;
 #[cfg(verus_keep_ghost)]
 mod fits;
 mod funcs;
+mod gathering;
 #[cfg(verus_keep_ghost)]
 mod grouped;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod laid;
+mod letters;
+mod listed;
 mod lists;
 mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod named;
+mod nested;
 #[cfg(verus_keep_ghost)]
 mod node_rows;
 mod numbers;
@@ -58,6 +63,7 @@ mod patterns;
 mod plans;
 mod quantify;
 mod query;
+mod readings;
 mod setup;
 mod several;
 mod shape;
