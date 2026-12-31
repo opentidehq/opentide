@@ -31,6 +31,7 @@ use crate::eql::value::written as number;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
 pub(super) use opentide_yaral::reading::Step as Raw;
 
+use super::columns::epoch_seconds;
 use crate::cast::{as_a, count};
 use crate::form::{Constant, Duration, Plan, Predicate, Term};
 use crate::profile::Profile;
@@ -118,7 +119,8 @@ impl Path {
     #[verus_spec]
     pub(super) fn time(&self) -> Option<String> {
         let n = self.steps.len();
-        if self.timed && n > 0 {
+        // Behind a place or a key a reference is asked for what is before it.
+        if self.timed && n > 0 && all_names(self.steps.as_slice()) {
             Some(written(slice_subrange(self.steps.as_slice(), 0, n - 1)))
         } else {
             None
@@ -132,6 +134,24 @@ impl Path {
         let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
         self.steps.iter().any(repeated)
     }
+}
+
+/// Whether each step is a field.
+#[verus_verify]
+fn all_names(steps: &[Step]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        if !matches!(steps[i], Step::Field { .. }) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The data source a path starts with, if it names one.
@@ -679,10 +699,11 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
     value
 }
 
-/// A value, or where there is none the whole seconds of the time that it is of.
+/// A value, or where there is none the whole seconds of the time that it is of. A time
+/// that is a number is taken as seconds.
 #[verus_verify]
 fn or_seconds(value: Term, time: Term, at: ByteSpan) -> Term {
-    let time = as_a(time, Kind::Time, None).at(at, &[]);
+    let time = as_a(time, Kind::Time, Some(Duration::seconds(1))).at(at, &[]);
     let seconds = count(time, Duration::seconds(1), Fraction::Floor).at(at, &[]);
     call("coalesce", vec![value, seconds]).at(at, &[])
 }
@@ -724,6 +745,28 @@ pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) 
         i += 1;
     }
     value
+}
+
+/// What the event itself has of a path, before anything is unnested: of a field below a
+/// repeated one, the value of each element that has it.
+// unproved(pending #5246)
+fn of_event(path: &Path, at: ByteSpan) -> Term {
+    let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+    let split = path
+        .steps
+        .iter()
+        .rposition(repeated)
+        .filter(|_| path.timed)
+        .and_then(|last| path.steps.split_at_checked(last + 1));
+    let Some((lists, rest)) = split else {
+        return value_behind(None, &path.steps, path.timed, at);
+    };
+    let all = call("coalesce", vec![value_of(None, lists, at), empty_list()]).at(at, &[]);
+    let element = Term::element("$value").at(at, &[]);
+    call("list_map", vec![all])
+        .with("as", "$value")
+        .with("do", steps_into(element, rest, true, at))
+        .at(at, &[])
 }
 
 /// The text of one that is there.
@@ -1054,7 +1097,7 @@ impl Input {
     /// A map that is not there is left as it is.
     pub(super) fn whole(&mut self, path: &Path, at: ByteSpan) -> String {
         let name = format!("$whole.{}", written(&path.steps));
-        let mut value = value_of(None, &path.steps, at);
+        let mut value = of_event(path, at);
         if path.repeats() {
             value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
         }
@@ -1180,10 +1223,18 @@ impl Input {
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
+        let named = matches!(self.source, Source::Events);
         let lists = of
             .iter()
             .map(|path| {
-                let value = value_behind(None, &path.steps, path.timed, at);
+                // The id and the time of an event have the source's own names.
+                let own = Term::field("$time", None).at(at, &[]);
+                let value = match written(&path.steps).as_str() {
+                    "metadata.id" if named => Term::field("$id", None).at(at, &[]),
+                    "metadata.event_timestamp" if named => own,
+                    "metadata.event_timestamp.seconds" if named => epoch_seconds(own).at(at, &[]),
+                    _ => of_event(path, at),
+                };
                 if path.repeats() {
                     return call("coalesce", vec![value, empty_list()]).at(at, &[]);
                 }

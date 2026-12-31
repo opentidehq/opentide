@@ -45,13 +45,15 @@ use super::spelled::{
     Said, all_said, ends_repeated, own_name, read_name, without_graph, written_as,
 };
 use super::{Ctx, Lowering};
+use crate::cast::count;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Constant, Term, Why};
+use crate::form::{Argument, Boxed, Constant, Duration, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, worth};
+use crate::words::Fraction;
 
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -519,15 +521,13 @@ fn str_is(a: &str, b: &str) -> bool {
     a == b
 }
 
-/// A time as whole seconds since the epoch.
+/// A time as whole seconds since the epoch, before which they are the ones below it.
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
 )]
-fn epoch_seconds(time: Term) -> Term {
-    Term::call("cast", vec![time])
-        .with("to", "int")
-        .with("unit", "1s")
+pub(super) fn epoch_seconds(time: Term) -> Term {
+    count(time, Duration::seconds(1), Fraction::Floor)
 }
 
 verus! {
