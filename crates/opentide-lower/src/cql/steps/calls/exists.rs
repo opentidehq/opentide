@@ -7,6 +7,8 @@
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::form::Term;
 
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Expr, misfits};
