@@ -1328,3 +1328,70 @@ impl<'q> Lowerer<'q> {
         flow.plan
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::{list, object, text};
+
+    /// A plan is deep from the 21st plan that nests in one, through whichever member
+    /// a node holds what is under it.
+    #[test]
+    fn a_plan_is_deep_past_twenty_plans_in_one_another() {
+        for member in ["input", "left", "right", "plan", "inputs"] {
+            let over = |below: Json| {
+                let below = if member == "inputs" {
+                    list(vec![below])
+                } else {
+                    below
+                };
+                object(vec![(member, below)])
+            };
+            let nested = |plans: usize| (1..plans).fold(text("events"), |under, _| over(under));
+            assert!(!deep(&nested(PLANS)), "{member}");
+            assert!(deep(&nested(PLANS + 1)), "{member}");
+        }
+    }
+
+    /// What a module of no stages says it lost of this query's outline.
+    fn lost(query: &str) -> String {
+        let profile = profile().unwrap_or_else(|e| panic!("{e}"));
+        let (tree, _) = opentide_cql::parser::parse(query);
+        let mut session = Session::new(profile, query);
+        outline(&mut session, &tree);
+        let lowered = session
+            .finish(Plan::source(&[SOURCE.to_owned()]))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        lowered.gave_up.unwrap_or_default()
+    }
+
+    /// The outline is what a module is held to: a lowering that lost a part of one of
+    /// these would give up and say which.
+    #[test]
+    fn the_outline_has_each_stage_and_connective() {
+        for (query, says) in [
+            ("a=1", "the draft has no `a=1`"),
+            ("[count()]", "the draft has no `[count()]`"),
+            ("a=1 b=2", "the draft does not keep `a=1 b=2`"),
+            ("a=1 or b=2", "the draft does not keep `a=1 or b=2`"),
+            ("not a=1", "the draft does not keep `not a=1`"),
+            (
+                "!in(a, values=[1])",
+                "the draft does not keep `!in(a, values=[1])`",
+            ),
+        ] {
+            assert_eq!(lost(query), says);
+        }
+    }
+
+    /// In a subquery, `[...]` is the list of an aggregation and no stage of its own.
+    #[test]
+    fn a_list_of_functions_in_a_subquery_is_no_stage() {
+        let profile = profile().unwrap_or_else(|e| panic!("{e}"));
+        let query = "groupBy(a, function={[count(), sum(b)]})";
+        let (tree, _) = opentide_cql::parser::parse(query);
+        let mut session = Session::new(profile, query);
+        outline(&mut session, &tree);
+        assert_eq!(session.outline().stages, [(0, query.len())]);
+    }
+}

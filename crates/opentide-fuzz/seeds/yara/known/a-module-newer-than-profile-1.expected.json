@@ -1,0 +1,63 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "harfanglab",
+      "profile": "file"
+    },
+    "text": "import \"dotnet\"\nimport \"lnk\"\nimport \"console\"\nimport \"string\"\nimport \"time\"\nrule r {\n    strings:\n        $a = \"text\"\n    condition:\n        $a\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_module_unconfirmed",
+        "severity": "warning",
+        "range": "1:0-1:12",
+        "message": "`lnk` is not confirmed on HarfangLab agents, which load pe, elf, math, hash, time, dotnet, string, macho"
+      },
+      {
+        "code": "yara_module_unconfirmed",
+        "severity": "warning",
+        "range": "2:0-2:16",
+        "message": "`console` is not confirmed on HarfangLab agents, which load pe, elf, math, hash, time, dotnet, string, macho"
+      },
+      {
+        "code": "yara_engine_version",
+        "severity": "warning",
+        "range": "3:0-3:15",
+        "message": "The `string` module needs YARA 4.3: HarfangLab agents older than 3.7 that run YARA 4.2 do not load the rule"
+      },
+      {
+        "code": "yara_meta_missing",
+        "severity": "warning",
+        "range": "5:5-5:6",
+        "message": "HarfangLab recommends meta `context` on every non-private rule"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 keyword",
+      "0:7-0:15 string",
+      "1:0-1:6 keyword",
+      "1:7-1:12 string",
+      "2:0-2:6 keyword",
+      "2:7-2:16 string",
+      "3:0-3:6 keyword",
+      "3:7-3:15 string",
+      "4:0-4:6 keyword",
+      "4:7-4:13 string",
+      "5:0-5:4 keyword",
+      "5:5-5:6 type",
+      "5:7-5:8 punctuation.bracket",
+      "6:4-6:11 keyword",
+      "6:11-6:12 punctuation.delimiter",
+      "7:8-7:10 variable",
+      "7:11-7:12 operator",
+      "7:13-7:19 string",
+      "8:4-8:13 keyword",
+      "8:13-8:14 punctuation.delimiter",
+      "9:8-9:10 variable",
+      "10:0-10:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

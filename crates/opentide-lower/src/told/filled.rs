@@ -68,10 +68,12 @@ mod walk;
 
 #[cfg(verus_keep_ghost)]
 pub use tidy::{
-    Shape, Spot, binds, fits_shape, inside, item_is_tidy, may_bind, pred_shape, spot_of,
+    Shape, Spot, binds, fits_shape, held_name, inside, item_is_tidy, may_bind, pred_shape, spot_of,
     term_shape, texts, tidy, tidy_at, tidy_test,
 };
 pub use tidy::{is_tidy, is_tidy_test};
+#[cfg(verus_keep_ghost)]
+pub use walk::kept;
 
 verus! {
 
@@ -223,6 +225,24 @@ pub proof fn lemma_row_plainly(t: formal::Json, given: Seq<Given>, r: Term)
         assert(has(t, hole));
     }
     node::lemma_tidy_plainly(t, formals(given));
+}
+
+/// A row that is a term and no hole, filled, has the shape of a term whatever it is
+/// filled with, and no key that the row has not.
+pub proof fn lemma_row_keys(t: formal::Json, given: Seq<Given>, r: Term)
+    requires
+        tidy(t),
+        t is Object,
+        hole_of(t) is None,
+        get(t, "row"@) is None,
+        r.formal() == filling(t, given),
+    ensures
+        plainly(r.formal()),
+        forall|key: Seq<char>| get(t, key) is None ==> #[trigger] get(r.formal(), key) is None,
+{
+    shape::lemma_filling(t, Spot::Term, Seq::empty(), given);
+    node::lemma_tidy_plainly(t, formals(given));
+    shape::lemma_filled_object(t, formals(given));
 }
 
 /// The same read as a predicate.
@@ -443,6 +463,86 @@ pub proof fn lemma_row_truth(
             assert forall|there: Scope| #[trigger] crate::told::alike(there, here) implies only(
                 truth,
             )(pred(w, q, there)) by {
+                lemma_row_paired(h, there);
+                walk::lemma_pred_filled(h, t, deep, row_scope(args), there, Seq::empty(), q);
+                let some = (readers(deep).predicate)(named)->0;
+                assert(says(named, some));
+                let asked = row_pred(t, args.len());
+                assert(says(named, asked));
+                let d = choose|d: nat| (#[trigger] readers(d).predicate)(named) == Some(asked);
+                assert((readers(d).predicate)(named) == Some(asked));
+            }
+        }
+    }
+}
+
+/// What [`lemma_row_worth_kept`] says of a tidy row, of one that is a test.
+pub proof fn lemma_row_truth_kept(
+    w: World,
+    t: formal::Json,
+    given: Seq<Given>,
+    at: Scope,
+    keep: spec_fn(Scope) -> bool,
+    args: Seq<Value>,
+    p: Predicate,
+)
+    requires
+        admits(w.module, w.env),
+        tidy_test(t),
+        given.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> plainly((#[trigger] given[i]).term.formal()) && forall|
+                here: Scope,
+            | #[trigger]
+                walk::kept(here, at, keep) ==> worth(w, given[i].term, here, args[i]),
+        forall|b: Scope, n: nat| keep(b) ==> #[trigger] keep(b.part(n)),
+        forall|a: Scope, b: Scope|
+            #![trigger keep(a), keep(b)]
+            keep(a) && crate::told::alike(a, b) ==> keep(b),
+        forall|b: Scope, name: Text, i: nat, v: Value|
+            keep(b) && may_bind(name) ==> #[trigger] keep(b.element(i, name, v)),
+        p.formal() == filling(t, given),
+    ensures
+        forall|here: Scope| #[trigger]
+            walk::kept(here, at, keep) ==> may_be(
+                w,
+                p,
+                here,
+                only(row_truth(w.env, w.module.tokenizers, w.run.now, t, args)),
+            ),
+{
+    let h = walk::Case {
+        w,
+        row: row_world(w.env, w.module.tokenizers, w.run.now),
+        of: formals(given),
+        at,
+        keep,
+        args,
+    };
+    lemma_held(w, given, at, keep, args, h);
+    shape::lemma_filling(t, Spot::Pred, Seq::empty(), given);
+    let truth = row_truth(w.env, w.module.tokenizers, w.run.now, t, args);
+    let named = filled_with(t, references(args.len()));
+    assert forall|here: Scope| #[trigger] walk::kept(here, at, keep) implies may_be(
+        w,
+        p,
+        here,
+        only(truth),
+    ) by {
+        assert forall|q: means::Predicate| #[trigger] says(p.formal(), q) implies comes_to(
+            w,
+            q,
+            here,
+            only(truth),
+        ) by {
+            reveal(says);
+            let deep = choose|deep: nat|
+                (#[trigger] readers(deep).predicate)(p.formal()) == Some(q);
+            reveal(comes_to);
+            assert forall|there: Scope| #[trigger] crate::told::alike(there, here) implies only(
+                truth,
+            )(pred(w, q, there)) by {
+                assert(keep(there));
                 lemma_row_paired(h, there);
                 walk::lemma_pred_filled(h, t, deep, row_scope(args), there, Seq::empty(), q);
                 let some = (readers(deep).predicate)(named)->0;

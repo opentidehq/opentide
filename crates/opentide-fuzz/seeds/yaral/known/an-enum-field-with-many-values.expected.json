@@ -1,0 +1,75 @@
+{
+  "at": [
+    62
+  ],
+  "complete": [
+    60
+  ],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  meta:\n    author = \"a\"\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n  condition:\n    $e\n}\n",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:6 keyword",
+      "1:6-1:7 punctuation.delimiter",
+      "2:4-2:10 property",
+      "2:11-2:12 operator",
+      "2:13-2:16 string",
+      "3:2-3:8 keyword",
+      "3:8-3:9 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:15 property",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:26 property",
+      "4:27-4:28 operator",
+      "4:29-4:41 string",
+      "5:2-5:11 keyword",
+      "5:11-5:12 punctuation.delimiter",
+      "6:4-6:6 variable",
+      "7:0-7:1 punctuation.bracket"
+    ],
+    "at": [
+      {
+        "offset": 62,
+        "hover": "**metadata.event_type**: `enum Metadata.EventType`\n\nThe event type.\n\nValues: `EVENTTYPE_UNSPECIFIED`, `PROCESS_UNCATEGORIZED`, `PROCESS_LAUNCH`, `PROCESS_INJECTION`, `PROCESS_PRIVILEGE_ESCALATION`, `PROCESS_TERMINATION`, `PROCESS_OPEN`, `PROCESS_MODULE_LOAD`, `REGISTRY_UNCATEGORIZED`, `REGISTRY_CREATION`, `REGISTRY_MODIFICATION`, `REGISTRY_DELETION`, and 93 more."
+      }
+    ],
+    "complete": [
+      {
+        "offset": 60,
+        "items": [
+          "id (field)",
+          "product_log_id (field)",
+          "event_timestamp (field)",
+          "event_timestamp_attributes (field)",
+          "collected_timestamp (field)",
+          "ingested_timestamp (field)",
+          "event_type (field)",
+          "vendor_name (field)",
+          "product_name (field)",
+          "product_version (field)",
+          "product_event_type (field)",
+          "product_deployment_id (field)",
+          "description (field)",
+          "url_back_to_product (field)",
+          "ingestion_labels (field)",
+          "tags (field)",
+          "enrichment_state (field)",
+          "log_type (field)",
+          "base_labels (field)",
+          "enrichment_labels (field)",
+          "structured_fields (field)",
+          "parser_version (field)",
+          "product_log_level (field)"
+        ]
+      }
+    ]
+  }
+}

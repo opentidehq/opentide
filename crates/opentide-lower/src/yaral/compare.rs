@@ -27,33 +27,35 @@ use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
-use super::NEST;
-#[cfg(verus_keep_ghost)]
 use super::boxes::{
     box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, lemma_simple_has_no_each,
     readable, readable_one, simple,
 };
 #[cfg(verus_keep_ghost)]
 use super::catalogue::is_plain;
+use super::each::is_of_each;
 #[cfg(verus_keep_ghost)]
 use super::exists::counts_rows;
 use super::expr::is_literal;
 #[cfg(verus_keep_ghost)]
-use super::expr::{covered_plain, gives_truth, lemma_same_ready, ready};
+use super::expr::{
+    covered_plain, gives_truth, lemma_same_ready, lemma_still, plain_literal, ready,
+};
 use super::fields;
 #[cfg(verus_keep_ghost)]
 use super::fields::{Raw, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     comes_from, fits, grows, input_grows, input_of, lemma_fits_fewer, lemma_input_named,
-    lemma_same_input, lemma_same_located, located, proved_in, read_typing, unstripped,
+    lemma_same_input, lemma_same_located, located, proved_in, read_typing, unstripped, widens,
 };
 use super::funcs::string_of;
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{
-    case_in, case_taken, folded_alike, goes_between, goes_by, holds_enum, holds_plain, is_read,
-    of_stage, plain_as, text_written, typed_as,
+    case_in, case_taken, caseless, folded_alike, gives_no_letters, goes_between, goes_by,
+    holds_enum, holds_plain, is_aggregate, is_read, of_stage, plain_as, source_of, text_written,
+    typed_as,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
@@ -61,7 +63,7 @@ use super::meaning::asked::Asked;
 use super::meaning::fields::{grouped_names, path_type, rootless, seen, step_of, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    atom, boxed_as, case_of_sides, depth_limit, eaches_of, equal, holds, leaf, ordered, same,
+    atom, boxed_as_at, case_of_sides, depth_limit, eaches_of, equal, holds, leaf, ordered, same,
     tested, told, typing, value_in as meant,
 };
 #[cfg(verus_keep_ghost)]
@@ -71,7 +73,7 @@ use super::patterns;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, below_root, written_as};
 pub(super) use super::words::grouped_fields;
-use super::{Ctx, Lowering};
+use super::{Ctx, Lowering, NEST};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
@@ -153,6 +155,9 @@ impl Lowering<'_, '_> {
         decreases *expr, 7nat,
     )]
     pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        if is_of_each(expr) && depth + 1 < NEST && self.quantified.is_none() {
+            return self.over_each(expr, ctx, depth);
+        }
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
                 return made;
@@ -193,7 +198,7 @@ impl Lowering<'_, '_> {
         requires
             depth < NEST,
         ensures
-            covered(*expr, depth as nat) ==> gives_truth(
+            covered(*expr, depth as nat) && !of_each(*expr) ==> gives_truth(
                 *old(self),
                 *final(self),
                 r,
@@ -201,11 +206,16 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
-        decreases *expr, 6nat,
+            gives_each(*old(self), *final(self), r, *expr, ctx, depth as nat),
+        decreases *expr, 5nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+        expect(
+            clippy::collapsible_if,
+            clippy::too_many_lines,
+            reason = "Verus does not read let chains, and most of it is the proof"
+        )
     )]
     pub(super) fn comparison_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let Kind::Compare(first, sign, second, nocase) = &expr.is else {
@@ -217,7 +227,7 @@ impl Lowering<'_, '_> {
         if matches!(first.is, Kind::Regex(_)) || matches!(second.is, Kind::Regex(_)) {
             return self.compared_to_pattern(expr, ctx, depth);
         }
-        proof! { assert(covered(*expr, depth as nat) ==> of_values(*expr, depth as nat)); }
+        proof! { assert(covered(*expr, depth as nat) && !of_each(*expr) ==> of_values(*expr, depth as nat)); }
         // Only a search has grouped fields, each a word.
         if self.search && matches!(first.is, Kind::Word(_)) {
             if let Some(found) = self.grouped(first, second, op, nocase, ctx, expr.at) {
@@ -302,7 +312,39 @@ impl Lowering<'_, '_> {
                         (left_enum, right_enum),
                         letters,
                         r,
+                        None,
                     );
+                    lemma_holds_atom(q, *expr, depth as nat);
+                }
+            }
+            if let Some((at, element)) = old(self).quantified {
+                if of_each(*expr) && at == each_side(*expr).at && depth + 1 < depth_limit() {
+                let below = depth as nat + 1;
+                lemma_still(*old(self));
+                assert(between == *old(self) && *self == *old(self));
+                assert forall|q: Asked, w: World, s: Scope, v: Value|
+                    #![trigger fits(*self, ctx, q, w, s), worth(w, element, s, v)]
+                    fits(*self, ctx, q, w, s) && worth(w, element, s, v)
+                        && each_ready(*old(self), ctx, q, *expr, depth as nat, v)
+                        implies true_when(w, r, s, atom(q, *expr, depth as nat, Some(v))) by {
+                    assert(worth(w, left_value, s, meant(q, *left, below, Some(v))));
+                    assert(worth(w, right_value, s, meant(q, *right, below, Some(v))));
+                    lemma_comparison_holds(
+                        *old(self),
+                        ctx,
+                        q,
+                        w,
+                        s,
+                        *expr,
+                        depth as nat,
+                        turned,
+                        (left_value, right_value),
+                        (left_enum, right_enum),
+                        letters,
+                        r,
+                        Some(v),
+                    );
+                }
                 }
             }
         }
@@ -345,7 +387,8 @@ impl Lowering<'_, '_> {
                         *expr,
                         depth as nat,
                     ) implies true_when(w, r, s, holds(q, *expr, depth as nat)) by {
-                    lemma_holds_compared(q, *expr, depth as nat);
+                    lemma_holds_atom(q, *expr, depth as nat);
+                    lemma_atom_compared(q, *expr, depth as nat, None);
                     lemma_box_value(q, "yaral.enum_order"@, *expr, false);
                     let v = box_value(q, "yaral.enum_order"@, *expr, false);
                     assert(true_when(w, r, s, one(v) == Value::Bool(true)));
@@ -465,7 +508,8 @@ pub(super) open spec fn swapped(sign: Sign) -> Sign {
 
 /// Whether a part is one that a proved comparison has on a side: a field, a
 /// column of a data table, a variable, a count, a literal that is no regular
-/// expression, a list, a part the reader does not know, arithmetic or `-a`.
+/// expression, a list, a part the reader does not know, arithmetic, `-a`, `if`, a call,
+/// or the `any` or `all` of a field, whose element stands for it.
 pub(super) open spec fn sided(part: Part) -> bool {
     match part.is {
         Kind::Field(_)
@@ -480,7 +524,10 @@ pub(super) open spec fn sided(part: Part) -> bool {
         | Kind::List(_)
         | Kind::Broken(_)
         | Kind::Math(..)
-        | Kind::Minus(_) => true,
+        | Kind::Minus(_)
+        | Kind::If(_)
+        | Kind::Call(_) => true,
+        Kind::Each(_, of) => of.is is Field,
         _ => false,
     }
 }
@@ -491,11 +538,12 @@ pub(super) open spec fn sided(part: Part) -> bool {
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 3nat,
 {
-    of_values(part, depth) || patterns::covered(part, depth)
+    of_values(part, depth) || patterns::covered(part, depth) || of_each(part) && depth + 1
+        < depth_limit()
 }
 
 /// Whether a part is a comparison of two sides that [`sided`]
-/// has and whose values are proved. One with a word, a call, `if`,
+/// has and whose values are proved. One with a word,
 /// a bound of a window, a test or `any` on a side is not proved yet.
 pub(super) open spec fn of_values(part: Part, depth: nat) -> bool
     decreases part, 2nat,
@@ -507,6 +555,75 @@ pub(super) open spec fn of_values(part: Part, depth: nat) -> bool
     }
 }
 
+/// Whether a part is `=` or `!=` of the `any` or `all` of a field and a literal that is
+/// no regular expression. An order is not proved yet.
+pub(super) open spec fn of_each(part: Part) -> bool {
+    part.is matches Kind::Compare(left, sign, right, _) && (sign is Eq || sign is Ne) && left.at
+        != right.at && (is_each(*left) && written(*right) || is_each(*right) && written(*left))
+}
+
+/// Whether a part is the `any` or `all` of a field.
+pub(super) open spec fn is_each(part: Part) -> bool {
+    part.is matches Kind::Each(_, of) && of.is is Field
+}
+
+/// Whether a part is a literal that a comparison takes as a value.
+pub(super) open spec fn written(part: Part) -> bool {
+    plain_literal(part) && !(part.is is Regex) && sided(part)
+}
+
+/// The side of [`of_each`] that is the `any` or `all`.
+pub(super) open spec fn each_side(part: Part) -> Part {
+    match part.is {
+        Kind::Compare(left, _, right, _) => if is_each(*left) {
+            *left
+        } else {
+            *right
+        },
+        _ => part,
+    }
+}
+
+/// What a comparison is that is made with an element standing for its `any` or `all`:
+/// true exactly where the meaning is at that element.
+pub(super) open spec fn gives_each(
+    was: Lowering,
+    is: Lowering,
+    r: Predicate,
+    part: Part,
+    ctx: Ctx,
+    depth: nat,
+) -> bool {
+    was.quantified matches Some((at, element)) ==> (at == each_side(part).at && of_each(part)
+        && depth + 1 < depth_limit() ==> {
+        &&& grows(was, is)
+        &&& forall|q: Asked, w: World, s: Scope, v: Value|
+            #![trigger fits(is, ctx, q, w, s), worth(w, element, s, v)]
+            fits(is, ctx, q, w, s) && worth(w, element, s, v) && each_ready(
+                was,
+                ctx,
+                q,
+                part,
+                depth,
+                v,
+            ) ==> true_when(w, r, s, atom(q, part, depth, Some(v)))
+    })
+}
+
+/// What such a comparison needs at one element: what any needs of its sides.
+pub(super) open spec fn each_ready(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    depth: nat,
+    v: Value,
+) -> bool {
+    &&& sides_ready_at(l, ctx, q, part, depth, Some(v))
+    &&& part.is matches Kind::Compare(left, _, right, _) && !q.totals.dom().contains(left.at)
+        && !q.totals.dom().contains(right.at)
+}
+
 /// Whether a value is one that a comparison compares as it stands: no list, of
 /// which a test takes each element, and no whole message.
 pub(super) open spec fn single(value: Value) -> bool {
@@ -515,15 +632,19 @@ pub(super) open spec fn single(value: Value) -> bool {
 
 /// Whether the lowering knows a side as an enum exactly where the meaning
 /// does: no column of a stage, no path with a key that the schema makes an
-/// enum, and a variable of whose type both say the same.
+/// enum, a variable of whose type both say the same, and no aggregate. An `if` is
+/// what it gives, which is itself one of [`sided`] and no enum: no page says whether
+/// an enum that an `if` gives stays one.
 pub(super) open spec fn known_alike(l: Lowering, q: Asked, part: Part) -> bool {
-    match part.is {
+    &&& part.is is If ==> !(typing(q, part) is Enum)
+    &&& match source_of(part).is {
         Kind::Field(path) => located(l, path) is Some && !of_stage(l, path) && unstripped(l, path)
             && (keyed(path.steps@) ==> !(typing(q, part) is Enum)),
         Kind::Column(table, _) => !(input_of(l, "%"@ + table@) matches Some(i)
             && l.inputs@[i].source is Stage),
         Kind::Variable(name) => holds_enum(l, name@) == (typing(q, part) is Enum),
-        _ => true,
+        Kind::Call(call) => !is_aggregate(call.name@),
+        _ => sided(source_of(part)),
     }
 }
 
@@ -532,7 +653,7 @@ pub(super) open spec fn known_alike(l: Lowering, q: Asked, part: Part) -> bool {
 /// `strings.length` gives), a literal of one, a count, a duration, or a number that
 /// no page has.
 pub(super) open spec fn unlettered(l: Lowering, q: Asked, part: Part) -> bool {
-    is_plain(typing(q, part)) || match part.is {
+    is_plain(typing(q, part)) || match source_of(part).is {
         Kind::Variable(name) => holds_plain(l, name@),
         Kind::Int(_)
         | Kind::Real(_)
@@ -542,8 +663,15 @@ pub(super) open spec fn unlettered(l: Lowering, q: Asked, part: Part) -> bool {
         | Kind::Math(..)
         | Kind::Minus(_) => true,
         Kind::Broken(parts) => parts@.len() == 0,
+        Kind::Call(call) => gives_no_letters(call.name@),
         _ => false,
     }
+}
+
+/// Whether a value has no letter that has another case: it is no text, or one such as
+/// a date.
+pub(super) open spec fn letterless(v: Value) -> bool {
+    v matches Value::Str(text) ==> caseless(text)
 }
 
 /// What an equality, a pattern or `in` needs where `nocase` is written or it is in a
@@ -559,12 +687,13 @@ pub(super) open spec fn letters_ready(
     right: Part,
     depth: nat,
     nocase: bool,
+    bound: Option<Value>,
 ) -> bool {
     l.search || nocase ==> {
         &&& l.search ==> !q.grouped
         &&& depth + 1 < depth_limit()
-        &&& unlettered(l, q, left) ==> !(one(meant(q, left, depth + 1, None)) is Str)
-        &&& unlettered(l, q, right) ==> !(one(meant(q, right, depth + 1, None)) is Str)
+        &&& unlettered(l, q, left) ==> letterless(one(meant(q, left, depth + 1, bound)))
+        &&& unlettered(l, q, right) ==> letterless(one(meant(q, right, depth + 1, bound)))
     }
 }
 
@@ -574,6 +703,25 @@ pub(super) open spec fn letters_ready(
 /// one value, and a type that both know; above the joins no side counts rows that
 /// have no id; and an order of enums is a box that is asked of what the meaning tells
 /// it.
+pub(super) open spec fn sides_ready_at(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    depth: nat,
+    bound: Option<Value>,
+) -> bool {
+    part.is matches Kind::Compare(left, sign, right, nocase) ==> {
+        &&& sign is Eq || sign is Ne ==> letters_ready(l, q, *left, *right, depth, nocase, bound)
+            && (l.search || nocase ==> patterns::pattern_ready(*left, *right))
+        &&& single(meant(q, *left, depth + 1, bound)) && single(meant(q, *right, depth + 1, bound))
+        &&& known_alike(l, q, *left) && known_alike(l, q, *right)
+        &&& ctx is Below || ctx is Where || !counts_rows(l, *left) && !counts_rows(l, *right)
+        &&& orders_enums(q, part) ==> readable(l, ctx, q, part, false)
+    }
+}
+
+/// The same where no `any` or `all` is around it.
 pub(super) open spec fn sides_ready(
     l: Lowering,
     ctx: Ctx,
@@ -581,14 +729,7 @@ pub(super) open spec fn sides_ready(
     part: Part,
     depth: nat,
 ) -> bool {
-    part.is matches Kind::Compare(left, sign, right, nocase) ==> {
-        &&& sign is Eq || sign is Ne ==> letters_ready(l, q, *left, *right, depth, nocase) && (
-        l.search || nocase ==> patterns::pattern_ready(*left, *right))
-        &&& single(meant(q, *left, depth + 1, None)) && single(meant(q, *right, depth + 1, None))
-        &&& known_alike(l, q, *left) && known_alike(l, q, *right)
-        &&& ctx is Below || ctx is Where || !counts_rows(l, *left) && !counts_rows(l, *right)
-        &&& orders_enums(q, part) ==> readable(l, ctx, q, part, false)
-    }
+    sides_ready_at(l, ctx, q, part, depth, None)
 }
 
 /// What a lowering that has grown knows of the sides is what it knew.
@@ -601,9 +742,17 @@ pub(super) proof fn lemma_same_sides(
     depth: nat,
 )
     requires
-        grows(was, is),
+        widens(was, is),
     ensures
-        sides_ready(is, ctx, q, part, depth) == sides_ready(was, ctx, q, part, depth),
+        forall|bound: Option<Value>| #[trigger]
+            sides_ready_at(is, ctx, q, part, depth, bound) == sides_ready_at(
+                was,
+                ctx,
+                q,
+                part,
+                depth,
+                bound,
+            ),
 {
     if let Kind::Compare(left, _, right, _) = part.is {
         lemma_same_known(was, is, q, *left);
@@ -622,7 +771,7 @@ pub(super) proof fn lemma_same_sides(
 /// The same of one side.
 pub(super) proof fn lemma_same_known(was: Lowering, is: Lowering, q: Asked, part: Part)
     requires
-        grows(was, is),
+        widens(was, is),
     ensures
         known_alike(is, q, part) == known_alike(was, q, part),
         counts_rows(is, part) == counts_rows(was, part),
@@ -631,7 +780,8 @@ pub(super) proof fn lemma_same_known(was: Lowering, is: Lowering, q: Asked, part
         == was.inputs@[i].var && is.inputs@[i].source == was.inputs@[i].source by {
         assert(input_grows(was.inputs@[i], is.inputs@[i]));
     }
-    match part.is {
+    lemma_typing_of_source(q, part);
+    match source_of(part).is {
         Kind::Field(path) => {
             lemma_same_located(was, is, path);
             lemma_same_input(was.inputs@, is.inputs@, path.of@, 0);
@@ -647,6 +797,21 @@ pub(super) proof fn lemma_same_known(was: Lowering, is: Lowering, q: Asked, part
     }
 }
 
+/// The meaning's type of a part is that of the part it has its type of.
+proof fn lemma_typing_of_source(q: Asked, part: Part)
+    ensures
+        typing(q, part) == typing(q, source_of(part)),
+        source_of(part).is matches Kind::If(parts) ==> parts@.len() <= 1,
+        source_of(part).is matches Kind::Each(_, of) ==> !(of.is is Field),
+    decreases part,
+{
+    if let Kind::If(parts) = part.is {
+        if parts@.len() > 1 {
+            lemma_typing_of_source(q, parts@[1]);
+        }
+    }
+}
+
 /// The lowering says of a side that it is an enum exactly where the meaning
 /// does.
 pub(super) proof fn lemma_same_enum(l: Lowering, ctx: Ctx, q: Asked, w: World, s: Scope, part: Part)
@@ -658,7 +823,8 @@ pub(super) proof fn lemma_same_enum(l: Lowering, ctx: Ctx, q: Asked, w: World, s
         forall|found: bool| #[trigger]
             typed_as(l, part, found) ==> found == (typing(q, part) is Enum),
 {
-    if let Kind::Field(path) = part.is {
+    lemma_typing_of_source(q, part);
+    if let Kind::Field(path) = source_of(part).is {
         lemma_same_input(l.inputs@, l.inputs@, path.of@, 0);
         let i = input_of(l, path.of@)->0;
         let source = l.inputs@[i].source;
@@ -681,16 +847,6 @@ pub(super) open spec fn compared(enums: bool, v: Value, u: Value, sign: Sign, ca
     }
 }
 
-/// The sides of a proved comparison are simple.
-proof fn lemma_simple_sides(part: Part, depth: nat)
-    requires
-        of_values(part, depth),
-    ensures
-        part.is matches Kind::Compare(left, _, right, _) && simple(*left) && simple(*right)
-            && sided(*left) && sided(*right),
-{
-}
-
 /// A comparison of two sides without `any` and `all` is one test.
 proof fn lemma_holds_atom(q: Asked, part: Part, depth: nat)
     requires
@@ -710,28 +866,24 @@ proof fn lemma_holds_atom(q: Asked, part: Part, depth: nat)
 
 /// The meaning of a comparison of two sides.
 #[verifier::spinoff_prover]
-proof fn lemma_holds_compared(q: Asked, part: Part, depth: nat)
+proof fn lemma_atom_compared(q: Asked, part: Part, depth: nat, bound: Option<Value>)
     requires
-        part.is matches Kind::Compare(left, _, right, _) && sided(*left) && sided(*right) && simple(
-            *left,
-        ) && simple(*right),
+        part.is matches Kind::Compare(left, _, right, _) && sided(*left) && sided(*right),
         depth < depth_limit(),
     ensures
-        part.is matches Kind::Compare(left, sign, right, nocase) && holds(q, part, depth)
+        part.is matches Kind::Compare(left, sign, right, nocase) && atom(q, part, depth, bound)
             == if orders_enums(q, part) {
-            one(boxed_as(q, "yaral.enum_order"@, part)) == Value::Bool(true)
+            one(boxed_as_at(q, "yaral.enum_order"@, part, bound)) == Value::Bool(true)
         } else {
             compared(
                 typing(q, *left) is Enum && typing(q, *right) is Enum,
-                meant(q, *left, depth + 1, None),
-                meant(q, *right, depth + 1, None),
+                meant(q, *left, depth + 1, bound),
+                meant(q, *right, depth + 1, bound),
                 sign,
                 case_of_sides(q, nocase, typing(q, *left), typing(q, *right)),
             )
         },
 {
-    hide(simple);
-    lemma_holds_atom(q, part, depth);
     reveal_with_fuel(atom, 3);
 }
 
@@ -757,13 +909,15 @@ proof fn lemma_comparison_holds(
     enums: (bool, bool),
     letters: Option<Choice<Case>>,
     r: Predicate,
+    bound: Option<Value>,
 )
     requires
-        of_values(expr, depth),
         depth < depth_limit(),
         fits(l, ctx, q, w, s),
-        sides_ready(l, ctx, q, expr, depth),
-        expr.is matches Kind::Compare(first, written, second, nocase) && {
+        sides_ready_at(l, ctx, q, expr, depth, bound),
+        expr.is matches Kind::Compare(first, written, second, nocase) && sided(*first) && sided(
+            *second,
+        ) && {
             let (left, right, sign) = if turned {
                 (*second, *first, swapped(written))
             } else {
@@ -773,19 +927,17 @@ proof fn lemma_comparison_holds(
             &&& typed_as(l, right, enums.1)
             &&& enums.0 || enums.1 ==> sign is Eq || sign is Ne
             &&& !q.totals.dom().contains(right.at)
-            &&& worth(w, sides.0, s, meant(q, left, depth + 1, None))
-            &&& worth(w, sides.1, s, meant(q, right, depth + 1, None))
+            &&& worth(w, sides.0, s, meant(q, left, depth + 1, bound))
+            &&& worth(w, sides.1, s, meant(q, right, depth + 1, bound))
             &&& goes_between(l, letters, left, right, nocase)
             &&& tests_sides(r.formal(), sides.0, sides.1, sign, letters, enums.0 && enums.1)
         },
     ensures
-        true_when(w, r, s, holds(q, expr, depth)),
+        true_when(w, r, s, atom(q, expr, depth, bound)),
 {
     hide(fits);
     hide(meant);
     hide(typing);
-    hide(simple);
-    hide(covered_plain);
     hide(known_alike);
     hide(typed_as);
     hide(made_as);
@@ -794,9 +946,8 @@ proof fn lemma_comparison_holds(
     if let Kind::Compare(first, written, second, nocase) = expr.is {
         lemma_same_enum(l, ctx, q, w, s, *first);
         lemma_same_enum(l, ctx, q, w, s, *second);
-        lemma_simple_sides(expr, depth);
-        lemma_holds_compared(q, expr, depth);
-        let (a, b) = (meant(q, *first, depth + 1, None), meant(q, *second, depth + 1, None));
+        lemma_atom_compared(q, expr, depth, bound);
+        let (a, b) = (meant(q, *first, depth + 1, bound), meant(q, *second, depth + 1, bound));
         lemma_turned(a, b, written);
         let both = enums.0 && enums.1;
         let (v, u, sign) = if turned {
@@ -813,7 +964,7 @@ proof fn lemma_comparison_holds(
         assert(!orders_enums(q, expr)) by {
             reveal(orders_enums);
         }
-        assert(compared(both, v, u, sign, asked) == holds(q, expr, depth));
+        assert(compared(both, v, u, sign, asked) == atom(q, expr, depth, bound));
         let made = choose|made: Seq<formal::Json>| #[trigger]
             made_as(made, sides.0, sides.1, sign, letters, both) && made.len() == 3 && made[2]
                 == r.formal();
@@ -821,11 +972,11 @@ proof fn lemma_comparison_holds(
             w,
             p,
             s,
-            holds(q, expr, depth),
+            atom(q, expr, depth, bound),
         ) by {
             lemma_compared_tells(w, made, sides.0, sides.1, sign, letters, both, p, s, v, u);
             if is_read(letters) && (written is Eq || written is Ne) {
-                lemma_same_case(l, ctx, q, w, s, left, right, depth, nocase, letters, both);
+                lemma_same_case(l, ctx, q, w, s, left, right, depth, nocase, letters, both, bound);
             }
         }
     }
@@ -847,6 +998,7 @@ proof fn lemma_same_case(
     nocase: bool,
     letters: Option<Choice<Case>>,
     both: bool,
+    bound: Option<Value>,
 )
     requires
         fits(l, ctx, q, w, s),
@@ -854,13 +1006,13 @@ proof fn lemma_same_case(
         sided(right),
         known_alike(l, q, left),
         known_alike(l, q, right),
-        letters_ready(l, q, left, right, depth, nocase),
+        letters_ready(l, q, left, right, depth, nocase, bound),
         is_read(letters),
         goes_between(l, letters, left, right, nocase),
         !q.totals.dom().contains(right.at),
     ensures
         ({
-            let (v, u) = (meant(q, left, depth + 1, None), meant(q, right, depth + 1, None));
+            let (v, u) = (meant(q, left, depth + 1, bound), meant(q, right, depth + 1, bound));
             let asked = case_of_sides(q, nocase, typing(q, left), typing(q, right));
             same(both, v, u, case_taken(letters, w.env)) == same(both, v, u, asked)
         }),
@@ -870,11 +1022,11 @@ proof fn lemma_same_case(
     lemma_same_enum(l, ctx, q, w, s, right);
     lemma_no_letters(l, ctx, q, w, s, left);
     lemma_no_letters(l, ctx, q, w, s, right);
-    let (v, u) = (one(meant(q, left, depth + 1, None)), one(meant(q, right, depth + 1, None)));
+    let (v, u) = (one(meant(q, left, depth + 1, bound)), one(meant(q, right, depth + 1, bound)));
     let (c, d) = (case_taken(letters, w.env), case_in(w.env, l.search, nocase));
     let asked = case_of_sides(q, nocase, typing(q, left), typing(q, right));
-    lemma_one_is_settled(meant(q, left, depth + 1, None));
-    lemma_one_is_settled(meant(q, right, depth + 1, None));
+    lemma_one_is_settled(meant(q, left, depth + 1, bound));
+    lemma_one_is_settled(meant(q, right, depth + 1, bound));
     assert(l.search || nocase || d is Exact);
     assert(typing(q, left) is Enum || typing(q, right) is Enum || asked == d);
     if !l.search && !nocase {
@@ -883,14 +1035,18 @@ proof fn lemma_same_case(
         assert(letters is None);
         assert(asked is Exact);
     } else if letters is None && (plain_as(l, left) || plain_as(l, right)) {
-        assert(!(v is Str) || !(u is Str));
+        assert(letterless(v) || letterless(u));
+        if v is Str && u is Str {
+            assert(folded_alike(v->Str_0, c, d) || folded_alike(u->Str_0, c, d));
+            reveal(folded_alike);
+        }
     } else {
         assert(goes_by(letters, text_written(right), l.search, nocase));
         assert(c == d || (text_written(right) matches Some(text) && folded_alike(text, c, d)));
     }
     if let Some(text) = text_written(right) {
         if l.search || nocase {
-            assert(meant(q, right, depth + 1, None) == Value::Str(text)) by {
+            assert(meant(q, right, depth + 1, bound) == Value::Str(text)) by {
                 reveal_with_fuel(meant, 2);
             }
         }
@@ -917,7 +1073,8 @@ pub(super) proof fn lemma_no_letters(
     ensures
         plain_as(l, part) ==> unlettered(l, q, part),
 {
-    if let Kind::Field(path) = part.is {
+    lemma_typing_of_source(q, part);
+    if let Kind::Field(path) = source_of(part).is {
         lemma_same_input(l.inputs@, l.inputs@, path.of@, 0);
         let i = input_of(l, path.of@)->0;
         assert(comes_from(l.inputs@[i].source, seen(q, l.inputs@[i].var@).from));

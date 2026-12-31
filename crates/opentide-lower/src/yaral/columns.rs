@@ -31,8 +31,8 @@ use super::fields::{enum_as, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
-    is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, located, names_itself,
-    path_fits, plain, read_term, read_typing, stage_fits, steps_at,
+    is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, listing, located,
+    names_itself, path_fits, plain, read_term, read_typing, stage_fits, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -45,13 +45,15 @@ use super::spelled::{
     Said, all_said, ends_repeated, own_name, read_name, without_graph, written_as,
 };
 use super::{Ctx, Lowering};
+use crate::cast::count;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Constant, Term, Why};
+use crate::form::{Argument, Boxed, Constant, Duration, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, worth};
+use crate::words::Fraction;
 
 #[verus_verify]
 impl Lowering<'_, '_> {
@@ -73,7 +75,7 @@ impl Lowering<'_, '_> {
                     r,
                     s,
                     if whole && ends_repeated(steps_at(*old(self), path)) {
-                        Value::List(meaning_whole(q, path))
+                        listing(meaning_whole(q, path))
                     } else {
                         field_value(q, path)
                     },
@@ -126,7 +128,7 @@ impl Lowering<'_, '_> {
                         r,
                         s,
                         if whole && ends_repeated(steps_at(was, p)) {
-                            Value::List(meaning_whole(q, p))
+                            listing(meaning_whole(q, p))
                         } else {
                             field_value(q, p)
                         },
@@ -175,7 +177,8 @@ impl Lowering<'_, '_> {
                     zero_of_enum(typed.zero),
                     read_typing(*old(self), path),
                     keyed(path.steps@),
-                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path))),
+                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path)))
+                    && typed.list == ends_repeated(all_said(typed.steps@)),
                 None => located(*old(self), path) is None,
             },
             expr.is matches Kind::Column(table, name) ==> match r {
@@ -234,6 +237,7 @@ impl Lowering<'_, '_> {
                         zero: Zero::Open,
                         list: false,
                         open: vec![false],
+                        timed: false,
                     },
                 ))
             }
@@ -402,6 +406,9 @@ impl Lowering<'_, '_> {
         if matches!(self.inputs[input].source, Source::Graph | Source::Table(_)) {
             let column = one_of_reference(path);
             self.inputs[input].table.insert(column);
+            if let Some(time) = path.time() {
+                self.inputs[input].table.insert(time);
+            }
             proof! { assert(self.inputs@ =~= was.inputs@.update(input as int, self.inputs@[input as int])); }
         }
         proof_decl! {
@@ -514,15 +521,13 @@ fn str_is(a: &str, b: &str) -> bool {
     a == b
 }
 
-/// A time as whole seconds since the epoch.
+/// A time as whole seconds since the epoch, before which they are the ones below it.
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
 )]
-fn epoch_seconds(time: Term) -> Term {
-    Term::call("cast", vec![time])
-        .with("to", "int")
-        .with("unit", "1s")
+pub(super) fn epoch_seconds(time: Term) -> Term {
+    count(time, Duration::seconds(1), Fraction::Floor)
 }
 
 verus! {
@@ -560,7 +565,7 @@ proof fn lemma_keyed(all: Seq<Raw>, some: Seq<Raw>)
     }
 }
 
-proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
+pub(super) proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
     requires
         0 <= input < was.inputs@.len(),
         is.inputs@ == was.inputs@.update(input, is.inputs@[input]),
@@ -745,7 +750,7 @@ proof fn lemma_path_worth(
             r,
             s,
             if whole && ends_repeated(all_said(typed.steps@)) {
-                Value::List(meaning_whole(q, path))
+                listing(meaning_whole(q, path))
             } else {
                 field_value(q, path)
             },
@@ -760,7 +765,7 @@ proof fn lemma_path_worth(
     lemma_same_plain(was, is, path);
     assert(located(is, path) == Some((input, steps)));
     let expected = if whole && ends_repeated(steps) {
-        Value::List(meaning_whole(q, path))
+        listing(meaning_whole(q, path))
     } else {
         field_value(q, path)
     };

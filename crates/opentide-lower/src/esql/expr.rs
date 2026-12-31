@@ -473,6 +473,7 @@ fn literal(expr: &Expr) -> Option<Val> {
 /// A whole number as a term.
 #[verus_spec(r =>
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)),
 )]
 pub fn whole(n: i64) -> Term {

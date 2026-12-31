@@ -192,7 +192,6 @@ fn above_arguments(call: &Call) -> usize {
         || name == "strings.trim"
         || name == "strings.ltrim"
         || name == "strings.rtrim"
-        || name == "timestamp.get_week"
     {
         4
     } else if name == "arrays.min"
@@ -203,6 +202,8 @@ fn above_arguments(call: &Call) -> usize {
         || name == "timestamp.get_day_of_week"
     {
         5
+    } else if name == "timestamp.get_week" {
+        6
     } else if name == "timestamp.get_timestamp" {
         7
     } else {
@@ -366,4 +367,46 @@ pub(super) fn reached_under(part: &Part, depth: u32) -> usize {
         i += 1;
     }
     most
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_core::ByteSpan;
+
+    use super::{APART, height, stages};
+    use crate::form::{Json, list, object, text};
+
+    #[test]
+    fn the_height_of_a_draft_counts_the_objects_above_one_another_through_lists() {
+        let leaf = || text("x");
+        let one = || object(vec![("a", leaf())]);
+        let cases: [(Json, usize); 4] = [
+            (leaf(), 0),
+            (one(), 1),
+            (object(vec![("a", one())]), 2),
+            (
+                object(vec![("a", list(vec![leaf(), object(vec![("b", one())])]))]),
+                3,
+            ),
+        ];
+        for (draft, high) in cases {
+            assert_eq!(height(&draft), high);
+        }
+    }
+
+    #[test]
+    fn filters_are_a_stage_each_until_they_are_too_many_to_stand_apart() {
+        let written = |n: usize| {
+            (0..n)
+                .map(|i| ByteSpan::new(2 * i, 2 * i + 1))
+                .collect::<Vec<_>>()
+        };
+        for n in [1, APART] {
+            assert_eq!(stages(&written(n)), written(n));
+        }
+        assert_eq!(
+            stages(&written(APART + 1)),
+            [ByteSpan::new(0, 2 * APART + 1)]
+        );
+    }
 }

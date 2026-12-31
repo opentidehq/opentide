@@ -780,11 +780,7 @@ impl Lowerer<'_> {
             }
         }
         let filled: Json = row.fill(&given)?;
-        let ty = match call.name.as_str() {
-            "urlDecode" => Ty::Str,
-            _ => Ty::Num,
-        };
-        Some((self.at(Term::from_json(filled), call.at), ty))
+        Some((self.at(Term::from_json(filled), call.at), Ty::Num))
     }
 
     /// `geography:distance()`: the haversine formula, on a sphere of the radius

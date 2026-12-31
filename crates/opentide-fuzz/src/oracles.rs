@@ -141,9 +141,27 @@ pub fn tokens_tile(text: &str, tokens: &[ByteSpan], cover: Cover) {
     }
 }
 
-/// The length of `line` in UTF-16 units, the unit of an LSP column.
-fn utf16_len(line: &str) -> usize {
-    line.chars().map(char::len_utf16).sum()
+/// A line's columns in UTF-16 units, read once however many ranges are on it: a
+/// walk of the line for each was quadratic in a long line's ranges, seconds on
+/// a line of a few thousand tokens under the fuzzer's instrumentation (#5465).
+struct Columns {
+    width: usize,
+    /// The columns inside a surrogate pair, ascending.
+    inside: Vec<usize>,
+}
+
+impl Columns {
+    fn of(line: &str) -> Self {
+        let mut width = 0;
+        let mut inside = Vec::new();
+        for ch in line.chars() {
+            if ch.len_utf16() == 2 {
+                inside.push(width + 1);
+            }
+            width += ch.len_utf16();
+        }
+        Columns { width, inside }
+    }
 }
 
 /// The byte ranges of `text`'s lines without their breaks, by LSP 3.17: a line
@@ -199,9 +217,11 @@ pub fn lsp_lines(text: &str) -> Vec<&str> {
 /// On the first range that breaks one of these.
 pub fn ranges_valid(text: &str, ranges: &[Range]) {
     let lines = lsp_lines(text);
+    let mut columns: Vec<Option<Columns>> = lines.iter().map(|_| None).collect();
     for (index, range) in ranges.iter().enumerate() {
         for (name, position) in [("start", range.start), ("end", range.end)] {
-            let Some(line) = lines.get(position.line as usize) else {
+            let at = position.line as usize;
+            let (Some(line), Some(read)) = (lines.get(at), columns.get_mut(at)) else {
                 known::fail(
                     "ranges_valid",
                     &format!(
@@ -212,7 +232,8 @@ pub fn ranges_valid(text: &str, ranges: &[Range]) {
                 );
                 return;
             };
-            let width = utf16_len(line);
+            let read = read.get_or_insert_with(|| Columns::of(line));
+            let width = read.width;
             check!(
                 "ranges_valid",
                 position.character as usize <= width,
@@ -220,19 +241,12 @@ pub fn ranges_valid(text: &str, ranges: &[Range]) {
                 position.character,
                 line.escape_debug()
             );
-            // A column on a character boundary: the units before it add up.
-            let mut units = 0usize;
-            let mut on_boundary = false;
-            for ch in line.chars() {
-                if units == position.character as usize {
-                    on_boundary = true;
-                    break;
-                }
-                units += ch.len_utf16();
-            }
+            // A column on a character boundary.
             check!(
                 "ranges_valid",
-                on_boundary || units == position.character as usize,
+                read.inside
+                    .binary_search(&(position.character as usize))
+                    .is_err(),
                 "ranges_valid: range {index} {range:?}: its {name} is inside a surrogate pair of `{}`",
                 line.escape_debug()
             );
@@ -741,6 +755,20 @@ mod tests {
             ],
         );
         ranges_valid("", &[range(0, 0, 0, 0)]);
+    }
+
+    /// #5465: the ranges of a long line are checked without a walk of the line
+    /// for each, which took minutes here and ran the Datadog target past its
+    /// time on published rules, a few thousand tokens on a line.
+    #[test]
+    fn ranges_valid_is_linear_in_a_long_lines_ranges() {
+        let line = "a😀 ".repeat(100_000);
+        let ranges: Vec<Range> = (0..100_000)
+            .map(|i| range(0, 4 * i, 0, 4 * i + 1))
+            .collect();
+        let started = std::time::Instant::now();
+        ranges_valid(&line, &ranges);
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     }
 
     #[test]

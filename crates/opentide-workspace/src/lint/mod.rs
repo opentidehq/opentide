@@ -862,10 +862,7 @@ fn lint_with(
         .query_check
         .filter(|_| selected.contains(&LintCheck::Queries));
     let reported_files: Vec<&PathBuf> = object_files.iter().filter(|p| in_scope(p)).collect();
-    let kept_stems = usable_stems(
-        cache.filter(|_| reported.is_some() && selected.contains(&LintCheck::Filenames)),
-        &reported_files,
-    );
+    let kept_stems = usable_stems(cache.filter(|_| reported.is_some()), &reported_files);
     let candidates = if every && kept_stems.is_none() {
         object_files.iter().collect()
     } else {
@@ -2853,5 +2850,55 @@ mod retention_tests {
         let read = document.root_node().unwrap().get("metadata").unwrap();
         assert_eq!(kept, read);
         assert!(!kept.is_same(read));
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+
+    /// A few selected files are looked for in the listing one by one; more
+    /// than sixteen are looked up, with no path compared with every other
+    /// (#2122).
+    #[test]
+    fn more_than_sixteen_selected_files_are_looked_up_not_compared() {
+        let files: Vec<PathBuf> = (0..17)
+            .map(|i| PathBuf::from(format!("/ws/objects/rules/{i}.yaml")))
+            .collect();
+        let candidates: Vec<&PathBuf> = files.iter().collect();
+        for (count, compared) in [(16, true), (17, false)] {
+            let options = LintOptions {
+                selected: Some(files[..count].to_vec()),
+                ..LintOptions::default()
+            };
+            let before = crate::paths::counts::CALLS.get();
+            let found = narrow_selected(Path::new("/ws"), &[], &candidates, &options);
+            assert!(matches!(found, Some(Ok(Some(_)))), "{count} files");
+            let calls = crate::paths::counts::CALLS.get() - before;
+            assert_eq!(calls > 0, compared, "{count} files: {calls} comparisons");
+        }
+    }
+
+    /// Where `lint.toml` has file names unchecked, an object's new name
+    /// changes no expected stem, whether or not a run assigned stems.
+    #[test]
+    fn a_rename_changes_no_stem_where_file_names_are_unchecked() {
+        let fs = crate::MemoryFs::new();
+        fs.write(
+            "/ws/.opentide/configurations/lint.toml",
+            "[filenames]\nenabled = false\n",
+        );
+        fs.write("/ws/objects/rules/a.yaml", "name: a\n");
+        let root = PathBuf::from("/ws");
+        let options = crate::Options {
+            roots: crate::RootOptions {
+                repo: Some(root.clone()),
+                cwd: root,
+                ..crate::RootOptions::default()
+            },
+        };
+        let workspace = crate::Workspace::open(std::sync::Arc::new(fs), options).unwrap();
+        let path = Path::new("/ws/objects/rules/a.yaml");
+        assert_eq!(workspace.restemmed(path, None), Some(Vec::new()));
     }
 }
