@@ -92,6 +92,11 @@ pub struct Case {
     /// The issue that lists this case as a known difference: the vendor gives the `rows`,
     /// and the module something else. A case that has it and does not need it fails.
     known_difference: Option<String>,
+    /// The columns of `rows` that hold what the vendor shows of a number, six digits
+    /// after its point, where it computes with the whole number (Splunk's `percent`): the
+    /// module's number is rounded to them. A case that has it and does not need it fails.
+    #[serde(default)]
+    six_digits: Vec<String>,
     /// Whether its module is left out of the snapshot: where cases are many, a few
     /// show what the modules are like, and the rows hold the others.
     #[serde(default)]
@@ -236,6 +241,7 @@ fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<Strin
                 "rows": case.rows,
                 "any_order": case.any_order,
                 "last_digits": case.last_digits,
+                "six_digits": case.six_digits,
                 "stops": case.stops,
                 "known_difference": case.known_difference.is_some(),
             })
