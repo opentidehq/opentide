@@ -1764,7 +1764,7 @@ impl Lowerer<'_> {
             },
     )]
     #[expect(clippy::collapsible_if, reason = "Verus has no `let` in a condition")]
-    fn usual_value(
+    pub(in crate::cql) fn usual_value(
         &mut self,
         assignment: &Assignment,
         cols: &Columns,

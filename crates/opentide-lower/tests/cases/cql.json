@@ -23715,5 +23715,92 @@
     "n": "4"
    }
   ]
+ },
+ {
+  "name": "a value of a branch reads what the branch has set before it, and a field may be set twice",
+  "query": "case { x=a | y := n * 2 | z := y + 1 | y := z + 1 ; x=b | w := n ; * | y := n } | select([x, y, z, w])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "c",
+     "n": "7",
+     "y": "9"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "y": 4.0,
+    "z": 3.0
+   },
+   {
+    "x": "b",
+    "w": "5"
+   },
+   {
+    "x": "c",
+    "y": "7"
+   }
+  ]
+ },
+ {
+  "name": "a branch of match reads what it has set, and the other branches do not",
+  "query": "x match { a => n := n + 1 | y := n ; b => y := n | n := 0 } | select([x, n, y])",
+  "covers": [
+   "statement::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "c",
+     "n": "7",
+     "y": "9"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": 2.0,
+    "y": 2.0
+   },
+   {
+    "x": "b",
+    "n": 0,
+    "y": "5"
+   }
+  ]
  }
 ]
