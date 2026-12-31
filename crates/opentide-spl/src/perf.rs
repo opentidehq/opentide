@@ -76,7 +76,10 @@ fn walk_pipeline(
             {
                 scan_search(source, base_start, base_end, out);
             }
-            if seg_start >= seg_end {
+            // With no leading `|`, the first stage is search terms, as the parser reads it:
+            // `transaction=a` and `join b` there run no command. A subsearch's body starts
+            // after its `[`, and runs a command the catalog names.
+            if seg_start >= seg_end || seg_start == 0 {
                 return;
             }
             let (word, word_span) = command_word(source, seg_start, seg_end);
@@ -665,6 +668,30 @@ mod tests {
             "index=main | appendcols [ search index=other ]",
             codes::SPL_SUBSEARCH_TRUNCATION
         ));
+    }
+
+    /// With no leading `|` the first stage is search terms (`parser::first_stage`), so
+    /// a word there names no command: a field `transaction=a`, the word `join` (nightly
+    /// fuzz finding #5592, where the warning went away with parentheses round the query).
+    #[test]
+    fn the_first_stage_runs_no_command_without_a_leading_pipe() {
+        for src in [
+            "transaction=a",
+            "(transaction=a\n)",
+            "transaction user",
+            "join=1 index=main",
+            "append index=main",
+            "```c``` transaction=a",
+        ] {
+            assert!(!has(src, codes::SPL_SUBSEARCH_TRUNCATION), "{src}");
+        }
+        for src in [
+            "| transaction user",
+            "index=a | append [ search b=1 ]",
+            "index=a [ join b [ search c=1 ] ]",
+        ] {
+            assert!(has(src, codes::SPL_SUBSEARCH_TRUNCATION), "{src}");
+        }
     }
 
     #[test]
