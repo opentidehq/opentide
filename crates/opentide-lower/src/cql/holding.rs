@@ -2,8 +2,10 @@
 //! `text:contains()`, `text:startsWith()` and `text:endsWith()`.
 //!
 //! What is proved: the predicate of such a call holds of a row where `meaning` says that
-//! the call holds. Their arguments stand one deeper than the call, and are read there. A
-//! call that `meaning` says nothing of is left out: it is the vendor's.
+//! the call holds, and that a call is left to the vendor only where `meaning` says nothing
+//! of it. Their arguments stand one deeper than the call, and are read there.
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::misfits;
 use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
@@ -40,9 +42,9 @@ use super::compared::text_test;
 #[cfg(verus_keep_ghost)]
 use super::compared::{as_texts, lemma_as_it_is, lemma_one_passes, lemma_read_as};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, Asked, arg_truth, args_of, expr_arg, text_said};
+use super::meaning::{self, Asked, arg_truth, args_of, boolean, expr_arg, test_said, text_said};
 #[cfg(verus_keep_ghost)]
-use super::passing::{lemma_binds, passes_as};
+use super::passing::{leaves, lemma_binds, lemma_misfit, passes_as};
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 use super::steps::given;
@@ -174,6 +176,40 @@ proof fn lemma_parameters()
     assert("text:contains"@[5] == 'c' && "text:endsWith"@[5] == 'e');
 }
 
+/// `test()` with an argument twice, or one that is none of its page's, is the vendor's.
+proof fn lemma_test_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["expression"],
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        !meaning::binds("test"@, args_of(call)),
+{
+    if meaning::binds("test"@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "test"@, names, i);
+        assert(names[0]@ == "expression"@);
+    }
+}
+
+/// The same of `text:contains()` and the like.
+proof fn lemma_text_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["string", "substring"],
+        call.name@ == "text:contains"@ || call.name@ == "text:startsWith"@ || call.name@
+            == "text:endsWith"@,
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        !meaning::binds(call.name@, args_of(call)),
+{
+    if meaning::binds(call.name@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, call.name@, names, i);
+        assert(names[0]@ == "string"@ && names[1]@ == "substring"@);
+    }
+}
+
 } // verus!
 /// Whether an argument is a list written `[…]`, which is no text.
 #[verus_spec(r => ensures r == super::asks::is_list(*arg))]
@@ -243,34 +279,70 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
+            0 < old(self).depth < super::DEPTH,
         ensures
             final(self).as_before(*old(self)),
             r matches Some(p) ==> !call.stray && meaning::binds("test"@, args_of(*call))
-                && meaning::argument(args_of(*call), "expression"@) is Some
-                && passes_as(old(self).place(*cols), p, |q: Asked| Some(arg_truth(q, meaning::argument(args_of(*call), "expression"@)->0, old(self).depth as nat))),
+                && passes_as(old(self).place(*cols), p, |q: Asked| test_said(q, args_of(*call), (old(self).depth - 1) as nat)),
+            r is None ==> leaves(old(self).place(*cols), *call, "test"@, |q: Asked| test_said(q, args_of(*call), (old(self).depth - 1) as nat)),
     )]
     pub(super) fn test_holds(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let parameters = ["expression"];
         if !call.only(&parameters) {
+            proof! {
+                if !call.stray {
+                    lemma_test_only(*call, parameters@);
+                }
+            }
             return None;
         }
         let arg = given(call, "expression")?;
-        let Given::Expr(expression) = &arg.is else {
-            return None;
+        let inner = match &arg.is {
+            Given::Expr(expression) => self.predicate(expression, cols),
+            // "Unquoted strings are interpreted as field names."
+            Given::Word(..) => self.word_holds(arg, cols),
+            _ => return None,
         };
         // A filter passes only what is true.
-        let inner = self.predicate(expression, cols);
         proof_decl! { let ghost first = inner; }
         let r = Predicate::settle(inner);
         proof! {
             lemma_parameters();
             lemma_binds(*call, "test"@, parameters@);
             let depth = old(self).depth as nat;
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) implies true_when(w, r, s, arg_truth(q, *arg, depth)) by {
+            let said = |q: Asked| test_said(q, args_of(*call), (depth - 1) as nat);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) implies (said(q) matches Some(b) && true_when(w, r, s, b)) by {
+                assert(said(q) == Some(arg_truth(q, *arg, depth)));
                 lemma_settles(w, first, r, s, arg_truth(q, *arg, depth));
             }
         }
         Some(r)
+    }
+
+    /// Whether a bare word holds as a condition: whether its value is `true`.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            arg.is is Word,
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, arg_truth(q, *arg, old(self).depth as nat)),
+    )]
+    fn word_holds(&mut self, arg: &Arg, cols: &Columns) -> Predicate {
+        let value = self.arg_value(arg, cols).0;
+        proof_decl! { let ghost given = value; }
+        let r = self.reads_as(value, "true", arg.at);
+        proof! {
+            let depth = old(self).depth as nat;
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, arg_truth(q, *arg, depth)) by {
+                let v = expr_arg(q, *arg, depth);
+                assert(worth(w, given, s, v) && one_string(v));
+                assert((boolean(v) == Some(true)) == (as_text(v) == Some("true"@)));
+            }
+        }
+        r
     }
 
     /// `text:contains()` and the like: "tests if a specific substring is present within a
@@ -284,10 +356,16 @@ impl Lowerer<'_> {
             final(self).as_before(*old(self)),
             r matches Some(p) ==> !call.stray && meaning::binds(call.name@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| text_said(q, call.name@, args_of(*call), (old(self).depth - 1) as nat)),
+            r is None ==> leaves(old(self).place(*cols), *call, call.name@, |q: Asked| text_said(q, call.name@, args_of(*call), (old(self).depth - 1) as nat)),
     )]
     pub(super) fn text_holds(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let parameters = ["string", "substring"];
         if !call.only(&parameters) {
+            proof! {
+                if !call.stray {
+                    lemma_text_only(*call, parameters@);
+                }
+            }
             return None;
         }
         let string = given(call, "string")?;
