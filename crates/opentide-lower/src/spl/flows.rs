@@ -211,6 +211,17 @@ pub(in crate::spl) proof fn lemma_goes_on_itself(me: Lowering)
 {
 }
 
+/// Nor does it matter whether a field may now be a list of no value.
+pub(in crate::spl) proof fn lemma_emptied_goes_on(me: Lowering, of: Lowering)
+    requires
+        me == (Lowering { emptied: me.emptied, ..of }),
+    ensures
+        goes_on(me, of),
+        cut_free(me, of),
+        me.whole() == of.whole(),
+{
+}
+
 /// What goes on is asked of the same search.
 pub(in crate::spl) proof fn lemma_goes_on_same(me: Lowering, of: Lowering)
     requires

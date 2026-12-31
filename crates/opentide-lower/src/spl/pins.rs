@@ -845,7 +845,7 @@ pub(in crate::spl) proof fn lemma_set_row(
     requires
         is_row(g, of, cols, row),
         cols.elements == Map::<Text, Text>::empty(),
-        is_held(column, v),
+        is_held(column, one(v)),
     ensures
         is_row(g, of, set_layout(cols, name, column), with(row, column_of(name), v)),
         row_alike(with(row, column_of(name), v), lines::put(row, column_of(name), v)),
@@ -860,7 +860,7 @@ pub(in crate::spl) proof fn lemma_set_row(
     let (x, y) = (on_row(asks_of(g, of), cols, row), on_row(asks_of(g, of), new, r));
     assert forall|n: Text| #[trigger]
         meaning::read(y, n) == (if n == at {
-            v
+            one(v)
         } else {
             meaning::read(x, n)
         }) && is_flat(meaning::read(y, n)) by {
@@ -915,7 +915,7 @@ pub(in crate::spl) proof fn lemma_set_row(
 }
 
 /// A table with one column written has the rows of the table before, each with what the term is
-/// worth of it.
+/// worth of it. A list of one value stands for the value.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_put_flow(
     me: Lowering,
@@ -941,7 +941,10 @@ pub(in crate::spl) proof fn lemma_put_flow(
                 value(ground(w), here.row),
             ),
         forall|g: Ground, row: Record|
-            is_given(me, from, loosely(may), g, row) ==> is_held(column, #[trigger] value(g, row)),
+            is_given(me, from, loosely(may), g, row) ==> is_held(
+                column,
+                one(#[trigger] value(g, row)),
+            ),
     ensures
         flows(me, to, written(loosely(may), name, column, value)),
 {

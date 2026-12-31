@@ -78,6 +78,8 @@ impl Lowering<'_> {
             }
             Does::Head(cut) => super::headed::headed(self.session.profile(), of, cut, table),
             Does::Dedup(dedup) => super::deduped::deduped(self, of, dedup, table),
+            Does::Makemv(makemv) => super::revalued::split_field(self, of, makemv, table),
+            Does::Nomv(field) => super::revalued::one_line_field(self, of, field, table),
             Does::Sort(sort) => {
                 match super::sorted::sorted(self.session.profile(), of, sort, table) {
                     Ok((table, left_out)) => {
@@ -410,40 +412,6 @@ impl Lowering<'_> {
                     table: Table { order, ..table },
                     left_out: Some("an order is written in the stage that reads it"),
                 });
-            }
-            "makemv" => {
-                let Does::Makemv(makemv) = &of.does else {
-                    return Err(table);
-                };
-                let (Some(by), Some(field), true) =
-                    (&makemv.by, &makemv.field, of.options.is_empty())
-                else {
-                    return Err(table);
-                };
-                if by.is_empty() {
-                    return Err(table);
-                }
-                let read = self.field(field, &table).plain();
-                let cut = Term::call("split", vec![read, Term::text(by)]).with("lists", "each");
-                let some = is(Term::element("it"), Op::Eq(None), Term::text("")).negated();
-                let kept = Term::call("list_filter", vec![cut])
-                    .with("as", "it")
-                    .with("where", some);
-                // Where none is left the field stays, with no value: `mvexpand` drops such a row, and
-                // keeps one without the field (measured).
-                self.emptied = true;
-                put(table, field, kept, Column::TEXT)
-            }
-            "nomv" => {
-                let Does::Nomv(Some(field)) = &of.does else {
-                    return Err(table);
-                };
-                if !table.column(field).evaluated {
-                    return Err(table);
-                }
-                let read = self.field(field, &table).plain();
-                let one = Term::call("join", vec![read, Term::text("\n")]);
-                put(table, field, one, Column::one(Kind::Text))
             }
             "mvexpand" => {
                 let limit = option("limit");

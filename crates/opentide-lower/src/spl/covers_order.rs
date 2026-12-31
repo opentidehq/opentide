@@ -4,19 +4,26 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::cells::cell;
+#[cfg(verus_keep_ghost)]
 use super::deduped::{dedup_in_reach, told_dedup};
 #[cfg(verus_keep_ghost)]
 use super::headed::told_cut;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use super::meaning::known_of;
-#[cfg(verus_keep_ghost)]
 use super::meaning::stages::Searched;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{field_of, options_in, sort_count, whole};
+use super::meaning::stages::rows::{field_of, options_in, sort_count, starred, whole};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Sort, Stage};
+use super::meaning::{column_of, known_of};
+#[cfg(verus_keep_ghost)]
+use super::plain::{Does, Makemv, Sort, Stage};
+#[cfg(verus_keep_ghost)]
+use super::revalued::{
+    full_parts, lemma_all_kept, lemma_has_text, nomv_in_reach, split_in_reach, told_makemv,
+    told_nomv,
+};
 #[cfg(verus_keep_ghost)]
 use super::sorted::{keys_in_reach, told_key, told_sort};
 #[cfg(verus_keep_ghost)]
@@ -24,9 +31,9 @@ use super::staged::{in_reach, runs_for, stands, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{digits_value, leading};
+use opentide_semantics::text::{digits_value, find, leading, split};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Value};
+use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
 
 verus! {
@@ -119,6 +126,70 @@ proof fn check_sort(s: Searched, cols: Layout, of: Stage, sort: Sort, order: Run
     reveal_with_fuel(digits_value, 2);
     assert(t.drop_last().len() == 0);
     assert(t.skip(1).len() == 0);
+}
+
+/// `makemv delim="," user`, whatever is known of the columns; and a row with a text without a comma
+/// there is one that it is told of.
+proof fn check_makemv(s: Searched, cols: Layout, of: Stage, makemv: Makemv, row: Record)
+    requires
+        of.does == Does::Makemv(makemv),
+        makemv.by matches Some(by) && by@ == seq![','],
+        makemv.field matches Some(name) && name@ == "user"@,
+        of.options@.len() == 0,
+        !(known_of(cols, "user"@).kind is Time),
+        field_of(s, cols, row, "user"@) == Value::Str(seq!['a']),
+        cell(row, column_of("user"@)) == Value::Str(seq!['a']),
+    ensures
+        told_stage(cols, of),
+        stands(of, false),
+        in_reach(s, cols, of, row),
+{
+    reveal(told_makemv);
+    reveal(split_in_reach);
+    check_user();
+    let (t, by) = (seq!['a'], seq![',']);
+    let v = Value::Str(t);
+    lemma_has_text(super::table::any_text(), v);
+    reveal_with_fuel(find, 3);
+    assert(t.skip(0)[0] != by[0]);
+    assert(find(t, by, 0) is None);
+    assert(split(t, by) =~= seq![t]);
+    let full = |s: Text| s.len() > 0;
+    lemma_all_kept(seq![t], full);
+    assert(full_parts(t, by) == seq![t]);
+}
+
+/// `user` is the name of a field.
+proof fn check_user()
+    ensures
+        !starred("user"@),
+        "user"@.len() > 0,
+        "user"@ != "_time"@,
+        "user"@ != "_indextime"@,
+{
+    reveal_strlit("user");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+}
+
+/// `nomv user` of a column that `eval` made, and of one with one value.
+proof fn check_nomv(s: Searched, cols: Layout, of: Stage, field: Option<String>, row: Record)
+    requires
+        of.does == Does::Nomv(field),
+        field matches Some(name) && name@ == "user"@,
+        of.options@.len() == 0,
+        !(known_of(cols, "user"@).kind is Time),
+        known_of(cols, "user"@).evaluated || !known_of(cols, "user"@).list,
+        field_of(s, cols, row, "user"@) == Value::List(seq![Value::Str("a"@), Value::Str("b"@)]),
+        cell(row, column_of("user"@)) == field_of(s, cols, row, "user"@),
+    ensures
+        told_stage(cols, of),
+        stands(of, false),
+        in_reach(s, cols, of, row),
+{
+    reveal(told_nomv);
+    reveal(nomv_in_reach);
+    check_user();
 }
 
 } // verus!
