@@ -23664,5 +23664,56 @@
     "cql:empty_aggregate": 1
    }
   }
+ },
+ {
+  "name": "parseTimestamp reads an ISO time with an offset, to the millisecond below",
+  "query": "parseTimestamp(field=t, as=ms) | select([n, ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "t": "2018-09-08T17:51:04.777Z"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "t": "2017-12-18T20:39:35-04:00"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "t": "1969-12-31T23:59:59.9999Z"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "ms": 1536429064777
+   },
+   {
+    "n": "2",
+    "ms": 1513643975000
+   },
+   {
+    "n": "3",
+    "ms": -1
+   },
+   {
+    "n": "4"
+   }
+  ]
  }
 ]

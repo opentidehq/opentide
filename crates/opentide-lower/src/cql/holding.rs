@@ -54,7 +54,7 @@ verus! {
 
 /// Whether one text stands in another as the operator asks; a value without a text has
 /// none that does.
-spec fn holds_text(op: Op, of: Value, value: Value) -> bool {
+pub(super) open spec fn holds_text(op: Op, of: Value, value: Value) -> bool {
     as_text(of) matches Some(s) && as_text(value) matches Some(t) && match op {
         Op::Prefix(_) => starts(s, t),
         Op::Suffix(_) => ends(s, t),
@@ -63,7 +63,7 @@ spec fn holds_text(op: Op, of: Value, value: Value) -> bool {
 }
 
 /// Whether an operator looks for a text in another, each letter in its case.
-spec fn looks(op: Op) -> bool {
+pub(super) open spec fn looks(op: Op) -> bool {
     match op {
         Op::Prefix(c) | Op::Suffix(c) | Op::Contains(c) => c.formal() == Case::Exact.formal(),
         _ => false,
@@ -249,7 +249,7 @@ fn place_of(name: &str) -> Op {
             worth(w, of, s, u) && worth(w, value, s, v) && one_string(u) && one_string(v)
                 ==> true_when(w, r, s, holds_text(op, u, v)),
 )]
-fn text_in(of: Term, op: Op, value: Term) -> Predicate {
+pub(super) fn text_in(of: Term, op: Op, value: Term) -> Predicate {
     proof_decl! { let ghost (x, y) = (of, value); }
     let values = vec![value];
     proof_decl! { let ghost all = values@; }

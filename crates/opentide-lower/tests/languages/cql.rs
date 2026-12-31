@@ -2102,6 +2102,32 @@ fn a_specifier_that_the_page_gives_no_meaning_is_the_vendors_call() {
 }
 
 #[test]
+fn parse_timestamp_of_an_iso_time_is_computed_and_asks_about_the_rest() {
+    // functions-parsetimestamp: the default format. A text with a `T` that does not read as a time,
+    // and a time before 1677 or after 2262, are the vendor's.
+    let lowered = module("parseTimestamp(field=t, as=y)");
+    assert!(lowered.contains(r#""to":"time""#), "{lowered}");
+    assert!(lowered.contains(r#""box":"parseTimestamp""#), "{lowered}");
+    // Beside its value it writes `@timezone` and an error field, which only the vendor does.
+    for query in [
+        "parseTimestamp(field=t, as=y, addErrors=true)",
+        "parseTimestamp(field=t, as=y, timezoneAs=z)",
+        "parseTimestamp(field=t, as=y, timezoneField=z)",
+        "parseTimestamp(field=t, as=y) | z := @timezone",
+        "parseTimestamp(field=t, as=y) | z := @error",
+        "parseTimestamp(field=t, as=y) | z := time:hour(field=y, timezone=UTC)",
+    ] {
+        let lowered = module(query);
+        // The computed form looks for a small `z` at the end of the text.
+        assert!(!lowered.contains(r#""op":"suffix""#), "{query}: {lowered}");
+        assert!(
+            lowered.contains(r#""box":"parseTimestamp""#),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
 fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_one() {
     // functions-time-dayofweekname, -monthname, -millisecond and -weekofyear: of `@timestamp`, or the field
     // that is named; no page says what an event without a time gives, so that is the vendor's.

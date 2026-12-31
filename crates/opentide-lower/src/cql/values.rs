@@ -499,7 +499,10 @@ impl Lowerer<'_> {
                 Some(leaf) => self.leaf_worth(leaf, call, cols),
                 None => {
                     let proved = if !call.stray && !call.negated && as_is_a_name(call) {
-                        self.epoch_stamp(call, cols)
+                        match self.epoch_stamp(call, cols) {
+                            Some(made) => Some(made),
+                            None => self.date_stamp(call, cols),
+                        }
                     } else {
                         None
                     };
