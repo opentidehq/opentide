@@ -608,6 +608,29 @@ proof fn lemma_united_worth(w: World, t: United, here: Scope, a: Value, b: Value
     );
 }
 
+/// A covered `MV_UNION` has two arguments, which its page tells how to unite.
+#[verifier::spinoff_prover]
+proof fn lemma_two_united(q: Asked, choosing: bool, e: Expr, c: Call)
+    requires
+        e.says == Says::Call(c),
+        c.name@ == "mv_union"@,
+        covered(q, choosing, e),
+    ensures
+        has_code(c.name@),
+        !(c.kind is Aggregate),
+        c.args@.len() == 2,
+        agrees_union(meaning::value(q, c.args@[0]), meaning::value(q, c.args@[1])),
+{
+    hide(agrees_union);
+    hide(agrees_slice);
+    hide(agrees_sort);
+    hide(agrees_furthest);
+    hide(meaning::value);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_listed_call(q, choosing, e, c);
+}
+
 /// What the two arguments of a covered `MV_UNION` are, and what its call means.
 #[verifier::spinoff_prover]
 proof fn lemma_mv_union_asked(
@@ -646,13 +669,13 @@ proof fn lemma_mv_union_asked(
 {
     hide(agrees_union);
     hide(meaning::union_of);
-    hide(agrees_slice);
-    hide(agrees_sort);
-    hide(agrees_furthest);
     hide(meaning::value);
-    function_names!();
-    assert(has_code(c.name@));
-    lemma_listed_call(q, stands.choosing, e, c);
+    hide(has_code);
+    hide(covered);
+    hide(steady);
+    hide(fits);
+    hide(stays_worth);
+    lemma_two_united(q, stands.choosing, e, c);
     assert(args.len() == 2);
     assert forall|i: int| 0 <= i < 2 implies plainly((#[trigger] given[i]).term.formal())
         && stays_worth(

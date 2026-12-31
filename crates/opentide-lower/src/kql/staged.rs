@@ -1036,6 +1036,15 @@ pub(in crate::kql) proof fn lemma_expands(of: Seq<Stage>, i: int)
     reveal(expands);
 }
 
+/// Such a stage is not covered yet, whatever its table.
+proof fn lemma_no_cover(q: Asked, t: Tabled, of: Stage)
+    requires
+        of.is is Expand || of.is is Apply,
+    ensures
+        !covers_stage(q, t, of),
+{
+}
+
 /// Of such stages nothing is covered yet.
 pub(in crate::kql) proof fn lemma_not_covered(
     k: Kql,
@@ -1049,6 +1058,11 @@ pub(in crate::kql) proof fn lemma_not_covered(
     ensures
         walks_stages(k, from, after, to, of),
 {
+    hide(covers_stage);
+    hide(after_stages);
+    hide(works);
+    hide(sees);
+    hide(carries);
     reveal(expands);
     let i = choose|i: int|
         0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
@@ -1063,6 +1077,7 @@ pub(in crate::kql) proof fn lemma_not_covered(
         t,
         after_stages(q, t, of, of.len()),
     ) by {
+        lemma_no_cover(q, after_stages(q, t, of, i as nat), of[i]);
         assert(covers_stage(q, after_stages(q, t, of, i as nat), of[i]));
     }
 }
