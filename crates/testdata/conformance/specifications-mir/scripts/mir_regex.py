@@ -700,8 +700,12 @@ class LuceneReader:
                     raise NotRead("a negated escape in a negated class")
                 out.plain += items
             else:
+                escaped = self.at() == "\\"
                 low = self.character()
-                if self.take("-"):
+                # An escaped backslash starts no range, in Lucene 9 and 10.
+                if low != "\\" and self.take("-"):
+                    if escaped:
+                        raise NotRead("an escaped character before a - in a class")
                     high = self.character()
                     if high < low or low == "\0":
                         raise NotRead("a range")

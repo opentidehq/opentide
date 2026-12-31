@@ -286,7 +286,7 @@ fn piece(p: &[char], i: usize, case: Case, negated: bool) -> Option<(Part, usize
         };
     }
     let (low, j) = character(p, i)?;
-    if !stands(p, j, '-') {
+    if low == '\\' || !stands(p, j, '-') {
         return Some((
             Part {
                 of: Chars::Range(low, low),
@@ -295,6 +295,10 @@ fn piece(p: &[char], i: usize, case: Case, negated: bool) -> Option<(Part, usize
             },
             j,
         ));
+    }
+    // Lucene 9 starts a range at an escaped character, and Lucene 10 does not.
+    if stands(p, i, '\\') {
+        return None;
     }
     let (high, k) = character(p, j + 1)?;
     if low > high || low == '\0' {

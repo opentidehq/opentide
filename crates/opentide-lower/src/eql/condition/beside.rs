@@ -17,6 +17,7 @@ use super::doubles::is_followed;
 use super::kinds::{Kind, Over, factor, is_large, reads_minus_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::kinds::{is_sound, lemma_negated, unsigned_of};
+use super::known::is_unknown_side;
 #[cfg(verus_keep_ghost)]
 use super::nulls::{field_name, lemma_needed_named};
 use super::nulls::{has_named_run, is_copied, reads_places_only};
@@ -31,6 +32,8 @@ use super::{Cond, Lower, is_minus_zero, literal_of, mirrored, reads_a_field, tru
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::conditions::is_condition as is_truth;
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
     Step, anywhere, asked_beside, asks_under, bare, beside_constant, bits_of, both_constant,
     boxed_run, computed_beside, constant, copied_beside, double_typed, factor_taken_over,
@@ -38,11 +41,9 @@ use crate::eql::meaning::conditions::{
     minus_zero_unknown, moved, named_beside_null, names_on_the_way, negated_side, number_kind,
     of_other_kinds, of_values, only_places, past_doubles, past_whole, plain, planned, planned_null,
     scaled_beside, scaled_field, signed_field, solved, step_of, sure_field, text_of_sign,
-    twice_box, unordered, unsaid, unsaid_beside, unsure_order, unsure_text_order, whole_in,
-    whole_of, written_of,
+    twice_box, unknown_side, unordered, unsaid, unsaid_beside, unsure_order, unsure_text_order,
+    whole_in, whole_of, written_of,
 };
-#[cfg(verus_keep_ghost)]
-use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
     flipped, literal_in, names_a_field, needed, negated, signed, type_in, type_of_written,
@@ -77,7 +78,7 @@ use vstd::prelude::*;
 /// Whether a literal is a text with a character of U+E000 or above, where Java's order of
 /// texts and the order of code points may differ.
 #[verus_spec(r => ensures r == (literal.means() matches Written::Text(t) && high_text(t)))]
-fn is_high_text(literal: &Literal) -> bool {
+pub(super) fn is_high_text(literal: &Literal) -> bool {
     let Literal::Text(text) = literal else {
         return false;
     };
@@ -133,7 +134,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         requires
             !is_truth(*left),
-            !nulls_within(*right),
+            !planned_null(*right),
             !names_a_field(*right),
             literal is Some <==> literal_in(*right) is Some,
             literal matches Some(l) ==> is_literal_of(l, *right) && of_one_kind(*left, sign, l.means()),
@@ -141,7 +142,10 @@ impl Lower<'_> {
             !unordered(*left, sign),
             forall|q: Asked, w: World, at: Scope|
                 #![trigger old(self).fits(q, w, at)]
-                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
+                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)) && !anywhere(
+                    *right,
+                    scaled_field(q),
+                ),
         ensures
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
@@ -321,6 +325,10 @@ impl Lower<'_> {
         if reads_places_only(left) || !reads && computed && has_named_run(left) {
             return true;
         }
+        // A constant that is not known here.
+        if is_unknown_side(left) {
+            return true;
+        }
         let field = unsigned(left);
         if matches!(field.says, Says::Field { .. }) {
             // A field whose type nobody gave beside minus zero, which its mapping decides, also
@@ -402,7 +410,7 @@ impl Lower<'_> {
                 },
         decreases left,
     )]
-    fn index_side<'e>(&self, left: &'e Expr) -> Option<(&'e Expr, bool)> {
+    pub(super) fn index_side<'e>(&self, left: &'e Expr) -> Option<(&'e Expr, bool)> {
         let field = unsigned(left);
         proof! {
             lemma_signed_side(*left);
@@ -456,7 +464,13 @@ impl Lower<'_> {
                     field_answer(q, *left, sign, literal.means()),
                 ),
     )]
-    fn beside_index(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+    pub(super) fn beside_index(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        sign: Sign,
+        literal: Literal,
+    ) -> Cond {
         if !self.asks_index(left, sign, &literal) {
             return self.beside_field(left, right, sign, literal);
         }
@@ -647,6 +661,7 @@ spec fn is_said(q: Asked, left: Expr, right: Expr, literal: Written) -> bool {
     &&& !unsaid_beside(q, left, right)
     &&& !copied_beside(left, right)
     &&& !only_places(left)
+    &&& !unknown_side(q, left)
     &&& !(literal_in(left) is None && !names_a_field(left) && names_on_the_way(left))
     &&& !minus_zero_unknown(q, left, right)
     &&& !asked_beside(q, left, right)
@@ -661,7 +676,7 @@ spec fn is_unlike(q: Asked, left: Expr, literal: Written) -> bool {
 }
 
 /// Whether it is a box.
-spec fn is_box(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
+pub(super) open(super) spec fn is_box(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
     computed_beside(q, left, right) || minus_zero_unknown(q, left, right) || unsure_text_order(
         q,
         left,
@@ -671,9 +686,13 @@ spec fn is_box(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
 }
 
 /// What a side beside a literal answers.
-spec fn literal_answer(q: Asked, at: ByteSpan, left: Expr, sign: Sign, right: Expr) -> Option<
-    bool,
-> {
+pub(super) open(super) spec fn literal_answer(
+    q: Asked,
+    at: ByteSpan,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+) -> Option<bool> {
     if is_box(q, left, sign, right) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
@@ -685,7 +704,7 @@ spec fn literal_answer(q: Asked, at: ByteSpan, left: Expr, sign: Sign, right: Ex
 
 /// That is what the meaning says of the two values.
 #[verifier::spinoff_prover]
-proof fn lemma_literal_values(
+pub(super) proof fn lemma_value_beside(
     q: Asked,
     whole: Expr,
     at: ByteSpan,
@@ -694,7 +713,9 @@ proof fn lemma_literal_values(
     right: Expr,
 )
     requires
-        literal_in(right) matches Some(w) && !(w is Null),
+        !names_a_field(right),
+        !planned_null(right),
+        !anywhere(right, scaled_field(q)),
         !unordered(left, sign),
         !boxed_run(q, left, sign, right),
         !twice_box(q, whole, left, sign, right),
@@ -718,10 +739,7 @@ proof fn lemma_literal_values(
     hide(meaning::conditions::another_in_a_list);
     hide(names_on_the_way);
     reveal(scaled_beside);
-    lemma_literal_no_name(right);
-    lemma_null_written(right);
     lemma_no_field(q, right);
-    lemma_scaled_none(q, right);
 }
 
 /// What answers so is the comparison.
@@ -770,7 +788,10 @@ proof fn lemma_literal_compares(
         of_values(q, whole, old.asking, left, sign, right),
     ) by {
         assert(old.fits(q, w, at) && old.merged.is_of(whole));
-        lemma_literal_values(q, whole, old.asking, left, sign, right);
+        lemma_literal_no_name(right);
+        lemma_null_written(right);
+        lemma_scaled_none(q, right);
+        lemma_value_beside(q, whole, old.asking, left, sign, right);
     }
 }
 
@@ -813,6 +834,7 @@ proof fn lemma_not_said(q: Asked, left: Expr, sign: Sign, right: Expr, literal: 
         is_box(q, left, sign, right),
 {
     hide(only_places);
+    hide(unknown_side);
     hide(unsaid_beside);
     hide(minus_zero_unknown);
     hide(asked_beside);
@@ -841,6 +863,7 @@ proof fn lemma_said(q: Asked, left: Expr, sign: Sign, right: Expr, literal: Writ
         is_box(q, left, sign, right) == is_unlike(q, left, literal),
 {
     hide(only_places);
+    hide(unknown_side);
     hide(unsaid_beside);
     hide(minus_zero_unknown);
     hide(asked_beside);
@@ -954,7 +977,7 @@ proof fn lemma_signed_bare(q: Asked, of: Expr)
 }
 
 /// A side that the index is asked of is no more than its field.
-proof fn lemma_index_side(q: Asked, of: Expr, field: Expr, turned: bool)
+pub(super) proof fn lemma_index_side(q: Asked, of: Expr, field: Expr, turned: bool)
     requires
         signed_field(bare(q, of)) == Some((field, turned)),
     ensures
@@ -1119,7 +1142,7 @@ proof fn lemma_askable_answer(q: Asked, of: Expr, sign: Sign, literal: Written)
 
 // Factors --------------------------------------------------------------------
 /// A factor goes over from under the signs.
-proof fn lemma_asks_unsigned(q: Asked, side: Expr, other: Expr)
+pub(super) proof fn lemma_asks_unsigned(q: Asked, side: Expr, other: Expr)
     ensures
         asks_under(q, side, other) == factor_taken_over(q, unsigned_of(side), other),
     decreases side,
