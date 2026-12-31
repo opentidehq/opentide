@@ -617,7 +617,7 @@ pub(in crate::eql) proof fn lemma_cut(of: Rows, pipes: Seq<Pipe>, line: Table)
 
 // ---- What `decide` leaves
 /// There is a step for each pipe.
-proof fn lemma_states_len(of: Rows, pipes: Seq<Pipe>, k: nat)
+pub(in crate::eql) proof fn lemma_states_len(of: Rows, pipes: Seq<Pipe>, k: nat)
     ensures
         states(of, pipes, k).0.len() == k,
     decreases k,
