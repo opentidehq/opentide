@@ -395,6 +395,7 @@ fn precision_at(f: &[char], at: usize) -> (r: (usize, Option<Option<usize>>))
 
 /// The specification that the meaning reads, by the places its pieces end at.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_conversion(f: Text, at: nat, start: nat, sized: nat, pointed: nat, measured: nat)
     requires
         at <= start <= sized <= pointed <= measured <= f.len(),
@@ -1292,8 +1293,36 @@ proof fn lemma_substring_utf16(first: formal::Json, r: Term, args: Seq<Term>)
     }
 }
 
+/// One string, 0 and a length are read as they are.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_read(v: Value, most: int)
+    requires
+        one_string(v),
+        0 <= most <= 0x7fff_ffff,
+    ensures
+        ({
+            let args = seq![v, Value::Int(0), Value::Int(most)];
+            &&& args.map_values(|v: Value| one(v)) == args
+            &&& some_missing(args) == (v is Missing)
+            &&& !some_list(args, 0)
+            &&& whole(args[1]) == Some(0int)
+            &&& whole(args[2]) == Some(most)
+            &&& !(v is Missing) ==> group_text(as_text(args[0])) == as_text(v)->0
+        }),
+{
+    let args = seq![v, Value::Int(0), Value::Int(most)];
+    reveal_with_fuel(one, 2);
+    assert(args.map_values(|v: Value| one(v)) =~= args);
+    if v is Missing {
+        assert(args[0] is Missing);
+    }
+    assert(fraction(Value::Int(0)) == (0int, 1int));
+    assert(fraction(Value::Int(most)) == (most, 1int));
+}
+
 /// What a `substring` from the start gives of one string.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_cut_out(e: Env, v: Value, most: int)
     requires
         one_string(v),
@@ -1311,6 +1340,11 @@ proof fn lemma_cut_out(e: Env, v: Value, most: int)
         ),
 {
     hide(between);
+    hide(one);
+    hide(whole);
+    hide(as_text);
+    hide(some_list);
+    hide(some_missing);
     let f = substring_utf16();
     let args = seq![v, Value::Int(0), Value::Int(most)];
     let out = if v is Missing {
@@ -1318,32 +1352,13 @@ proof fn lemma_cut_out(e: Env, v: Value, most: int)
     } else {
         Value::Str(between(as_text(v)->0, TextUnit::Utf16, 0, most))
     };
+    lemma_cut_read(v, most);
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         call(e, f, args, false, inner) == Ok::<Value, Stop>(out) by {
         reveal(call);
-        let own = args.map_values(|v: Value| one(v));
-        assert(own =~= args) by {
-            reveal_with_fuel(one, 2);
-        }
-        if v is Missing {
-            assert(own[0] is Missing);
-            assert(some_missing(own));
-        } else {
-            assert(!some_missing(own));
-            assert(!some_list(own, 0));
+        if !(v is Missing) {
             reveal(function);
             assert(taken(e, means::Choice::Set(TextUnit::Utf16)) == TextUnit::Utf16);
-            assert(group_text(as_text(args[0])) == as_text(v)->0) by {
-                reveal_with_fuel(one, 2);
-            }
-            assert(whole(args[1]) == Some(0int)) by {
-                assert(fraction(Value::Int(0)) == (0int, 1int));
-                reveal_with_fuel(one, 2);
-            }
-            assert(whole(args[2]) == Some(most)) by {
-                assert(fraction(Value::Int(most)) == (most, 1int));
-                reveal_with_fuel(one, 2);
-            }
         }
     }
 }
