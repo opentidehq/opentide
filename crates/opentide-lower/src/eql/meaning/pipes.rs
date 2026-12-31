@@ -509,13 +509,29 @@ pub open spec fn kept(of: Found, pipes: Seq<Pipe>, rows: Table, order: Seq<int>)
 /// order of the pipes before it is that of what they keep, not of what they give). So the
 /// input is any arrangement of `before`, and `after` is what the box says of that one.
 pub open spec fn asked_rows(env: Env, pipe: Pipe, before: Table, after: Fate<Table>) -> bool {
+    asked_by(
+        env,
+        pipe.name@,
+        pipe.args@.map_values(|a: opentide_eql::reading::Arg| a.text@),
+        before,
+        after,
+    )
+}
+
+/// The same by any name and with any texts: a query that is left to Elasticsearch whole is
+/// asked by what it is (`sequence`), with its text, about the events.
+pub open spec fn asked_by(
+    env: Env,
+    name: Text,
+    texts: Seq<Text>,
+    before: Table,
+    after: Fate<Table>,
+) -> bool {
     exists|ask: Ask|
         #![trigger reply(env, ask)]
         {
-            &&& ask.call.name == pipe.name@
-            &&& ask.args == pipe.args@.map_values(
-                |a: opentide_eql::reading::Arg| Value::Str(a.text@),
-            )
+            &&& ask.call.name == name
+            &&& ask.args == texts.map_values(|text: Text| Value::Str(text))
             &&& ask.inputs.len() == 1
             &&& ask.inputs[0].to_multiset() == before.to_multiset()
             &&& after == said_of_all(reply(env, ask), None, ask.inputs)

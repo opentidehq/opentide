@@ -4,7 +4,7 @@
 //! Only ghost code: a normal build has none of it.
 use super::Step;
 use super::after::{gives_after, skips_toward};
-use super::asked::{asks_pipe, gives_asked};
+use super::asked::{asks_pipe, gives_by, texts_of};
 use super::kept::{gives_toward, is_kept_toward, keeps_toward};
 use super::rows::is_after_toward;
 use crate::eql::Context;
@@ -211,7 +211,7 @@ pub(in crate::eql) proof fn lemma_given_step(
             },
             Step::Box => {
                 let q = p->Opaque_inputs[0];
-                assert(gives_asked(w, q, p, at, pipe));
+                assert(gives_by(w, q, p, at, pipe.name@, texts_of(pipe)));
                 (q, at.part(0))
             },
         };

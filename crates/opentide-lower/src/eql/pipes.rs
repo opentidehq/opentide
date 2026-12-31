@@ -23,11 +23,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 mod after;
 #[cfg(verus_keep_ghost)]
-mod asked;
+pub(super) mod asked;
 #[cfg(verus_keep_ghost)]
 mod chain;
 #[cfg(verus_keep_ghost)]
-mod given;
+pub(super) mod given;
 #[cfg(verus_keep_ghost)]
 mod kept;
 #[cfg(verus_keep_ghost)]
@@ -39,7 +39,7 @@ mod multi;
 #[cfg(verus_keep_ghost)]
 mod order;
 #[cfg(verus_keep_ghost)]
-mod piped;
+pub(super) mod piped;
 #[cfg(verus_keep_ghost)]
 mod rows;
 mod said;
@@ -50,7 +50,7 @@ mod settle;
 #[cfg(verus_keep_ghost)]
 use self::after::{lemma_skips_toward, skips_toward};
 #[cfg(verus_keep_ghost)]
-use self::asked::{asks_pipe, lemma_asks_pipe, writes_text};
+use self::asked::{asks_pipe, lemma_asks_by, texts_of, writes_text};
 #[cfg(verus_keep_ghost)]
 use self::given::{
     May, chained, given, lemma_chained_more, lemma_chained_none, lemma_given_dressed,
@@ -65,6 +65,8 @@ use self::order::{by_toward, lemma_order_is, order_toward};
 #[cfg(verus_keep_ghost)]
 use self::piped::{lemma_last, lemma_piping, lemma_sequences_keep, piping, sorting};
 use self::said::settled_here;
+#[cfg(verus_keep_ghost)]
+use super::answers::are_parts_apart;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -481,6 +483,7 @@ impl Work<'_, '_> {
             final(self).lower.s.cuts() == old(self).lower.s.cuts(),
             final(self).lower.s.set_aside() == old(self).lower.s.set_aside(),
             final(self).lower.s.call() == old(self).lower.s.call(),
+            are_parts_apart(old(self).lower.s.named()) ==> are_parts_apart(final(self).lower.s.named()),
             forall|may: May| #[trigger] given(plan.formal(), old(self).lower.s.named(), may) ==> given(
                 r.formal(),
                 final(self).lower.s.named(),
@@ -519,6 +522,7 @@ impl Work<'_, '_> {
                 self.lower.s.cuts() == old(self).lower.s.cuts(),
                 self.lower.s.set_aside() == old(self).lower.s.set_aside(),
                 self.lower.s.call() == old(self).lower.s.call(),
+                are_parts_apart(old(self).lower.s.named()) ==> are_parts_apart(self.lower.s.named()),
                 forall|may: May| #[trigger] given(input, start, may) ==> given(
                     plan.formal(), self.lower.s.named(), then(may, chained(by, pipes@, steps@, n as nat))),
             decreases pipes@.len() - n,
@@ -698,7 +702,7 @@ fn boxed(plan: Plan, pipe: &Pipe) -> Plan {
     let r = Plan::boxed(of, inputs, BoxRows::Any);
     proof! {
         assert(over =~= seq![input]);
-        lemma_asks_pipe(called, input, r.formal(), *pipe);
+        lemma_asks_by(called, input, r.formal(), pipe.name@, texts_of(*pipe));
     }
     r
 }

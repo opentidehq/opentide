@@ -86,17 +86,6 @@ pub(in crate::eql) open(in crate::eql) spec fn finds_sample(
         )
 }
 
-/// Whether a draft is the box that a sample is left as: a call by the name `sample` of one
-/// argument, its text, over every event of the indices, of any rows.
-pub(in crate::eql) open(in crate::eql) spec fn is_boxed_sample(names: Seq<Text>, of: Plan) -> bool {
-    forall|p: means::Plan| #[trigger]
-        says_plan(of.formal(), p) ==> (p matches means::Plan::Opaque { call, inputs, rows, sets }
-            && call.name == "sample"@ && call.args.len() == 1 && inputs.len() == 1 && reads_all(
-            inputs[0],
-            names,
-        ) && rows == BoxRows::Any && sets is None)
-}
-
 // What the lowering says no module for.
 /// Whether the steps are as every sample that Elasticsearch takes has them: each with its
 /// brackets and an event, as many keys as any other, every key a field, and no category
