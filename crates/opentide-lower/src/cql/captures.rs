@@ -992,10 +992,13 @@ fn regex_given(call: &Call) -> Option<Searches> {
         }
         return None;
     }
-    if given(call, "regex").is_none() {
-        proof! { lemma_regex_left(*call); }
-        return None;
+    let found = given(call, "regex");
+    proof! {
+        if found is None {
+            lemma_regex_left(*call);
+        }
     }
+    found?;
     let (Some(pattern), Some(flags)) = (spelled(call, "regex", ""), spelled(call, "flags", "m"))
     else {
         proof! { lemma_regex_left(*call); }
@@ -1019,20 +1022,24 @@ fn regex_given(call: &Call) -> Option<Searches> {
         }
         return None;
     }
-    let Some(strict) = turned_on(call, "strict", true) else {
-        proof! { lemma_regex_left(*call); }
-        return None;
-    };
+    let found = turned_on(call, "strict", true);
+    proof! {
+        if found is None {
+            lemma_regex_left(*call);
+        }
+    }
+    let strict = found?;
     let Some(false) = turned_on(call, "repeat", false) else {
         proof! { lemma_regex_left(*call); }
         return None;
     };
-    let Some(re) = regexp(&pattern, &flags) else {
-        proof! {
+    let found = regexp(&pattern, &flags);
+    proof! {
+        if found is None {
             lemma_regex_unread(*call, pattern@, flags@);
         }
-        return None;
-    };
+    }
+    let re = found?;
     proof! {
         lemma_regex_parameters();
         lemma_binds(*call, "regex"@, parameters@);
@@ -1079,10 +1086,13 @@ impl Lowerer<'_> {
             r is None ==> leaves(self.place(*cols), *call, "regex"@, |q: Asked| regex_said(q, args_of(*call), false)),
     )]
     pub(super) fn regex(&self, call: &Call, cols: &Columns) -> Option<Cond> {
-        let Some(of) = regex_given(call) else {
-            proof! { reveal(regex_left); }
-            return None;
-        };
+        let found = regex_given(call);
+        proof! {
+            if found is None {
+                reveal(regex_left);
+            }
+        }
+        let of = found?;
         let read = self.read(&of.field, cols, call.at).0;
         proof_decl! { let ghost first = read; }
         let test = if of.strict {

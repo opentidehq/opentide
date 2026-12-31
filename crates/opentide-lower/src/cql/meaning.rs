@@ -1686,12 +1686,13 @@ pub open spec fn regex_said(q: Asked, args: Seq<(Text, Arg)>, negated: bool) -> 
         (Some(pattern), Some(name), Some(flags), Some(strict)) => if !captures::is_read(
             pattern,
             flags,
-        ) || (!strict && negated) || flag(q, args, "repeat"@, false) != Some(false)
-            || !written_out(q, args, "regex"@) || !written_out(q, args, "flags"@) || !written_out(
+        ) || (!strict && negated) || flag(q, args, "repeat"@, false) != Some(false) || !written_out(
             q,
             args,
-            "limit"@,
-        ) || !plain_field(args) {
+            "regex"@,
+        ) || !written_out(q, args, "flags"@) || !written_out(q, args, "limit"@) || !plain_field(
+            args,
+        ) {
             None
         } else {
             Some(!strict || found(q, field(q, name), pattern, flags))
