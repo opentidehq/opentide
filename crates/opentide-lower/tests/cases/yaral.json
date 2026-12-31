@@ -472,6 +472,100 @@
   ]
  },
  {
+  "name": "all with the literal first",
+  "query": "rule r {\n  events:\n    \"1.1.1.1\" = all $e.principal.ip\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::all"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1",
+      "1.1.1.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1.1.1.1",
+      "2.2.2.2"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "any of an enum with no element is its zero value where the list is padded",
+  "query": "rule r {\n  events:\n    any $e.security_result.severity = \"UNKNOWN_SEVERITY\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "security_result": [
+      {
+       "severity": "HIGH"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_list": 1
+   }
+  }
+ },
+ {
+  "name": "any of a field behind a list",
+  "query": "rule r {\n  events:\n    any $e.about.hostname = \"x\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "y"
+      },
+      {
+       "hostname": "x"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "hostname": "y"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "any looks for one element",
   "query": "rule r {\n  events:\n    any $e.principal.ip = \"1.1.1.1\"\n  condition:\n    $e\n}",
   "covers": [

@@ -8785,5 +8785,82 @@
       {"fields": {"index": "main", "n": "7", "s": "x"}}
     ],
     "rows": [{"n": "5", "b": 1, "c": 1, "d": 1, "e": 1, "f": 1}, {"n": "7", "d": 1}]
+  },
+  {
+    "name": "function: what is no field, no number or undecided",
+    "query": "index=main | eval a=if(isnull(n=5),1,0), b=if(isnotnull(n<5),1,0), c=if(isnull(n=5 AND s=\"q\"),1,0), d=if(isnum(n),1,0), e=if(isnum(\"5\"),1,0), f=if(isstr(n+0),1,0), g=nullif(5,\"5\"), h=nullif(n,\"5\") | table n a b c d e f g h",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::isnotnull", "eval::isnum", "eval::isstr", "eval::nullif"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: isnull(n=5) is true where n is x1 or is not there, AND is always decided, isnum(\"5\") is false, Infinity is a number to isnum, nullif(5,\"5\") is 5",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "s": "q"}},
+      {"fields": {"index": "main", "n": "x1", "s": "q"}},
+      {"fields": {"index": "main", "n": "Infinity"}},
+      {"fields": {"index": "main", "s": "q"}}
+    ],
+    "rows": [
+      {"n": "5", "a": 0, "b": 1, "c": 0, "d": 1, "e": 0, "f": 0, "g": 5},
+      {"n": "x1", "a": 1, "b": 0, "c": 0, "d": 0, "e": 0, "f": 0, "g": 5, "h": "x1"},
+      {"n": "Infinity", "a": 1, "b": 0, "c": 0, "d": 1, "e": 0, "f": 0, "g": 5, "h": "Infinity"},
+      {"a": 1, "b": 0, "c": 0, "d": 0, "e": 0, "f": 0, "g": 5}
+    ]
+  },
+  {
+    "name": "function: nullif keeps a list beside one value",
+    "query": "index=main | makemv delim=\",\" l | eval r=nullif(l,\"b\"), s=nullif(l,l) | table r s",
+    "covers": ["command::search", "command::makemv", "command::eval", "command::table", "option::eval:assignment", "eval::nullif"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: nullif(l,\"b\") with l of b, a, b keeps the list",
+    "events": [
+      {"fields": {"index": "main", "l": "b,a,b"}},
+      {"fields": {"index": "main", "l": "b"}}
+    ],
+    "rows": [{"r": ["b", "a", "b"]}, {}]
+  },
+  {
+    "name": "function: a makemv that leaves no value is nothing to coalesce",
+    "query": "index=main | makemv delim=\",\" l | eval a=coalesce(l,k), b=ifnull(l,\"none\"), c=if(isnull(l),1,0) | table a b c",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::coalesce", "eval::ifnull"],
+    "says": "hand",
+    "source": "rows by hand, from the rule that Splunk has no list without values, so a field that makemv leaves none is not there to a function: coalesce takes the next",
+    "events": [
+      {"fields": {"index": "main", "l": "", "k": "k"}},
+      {"fields": {"index": "main", "l": ",", "k": "k"}},
+      {"fields": {"index": "main", "l": "a,b", "k": "k"}},
+      {"fields": {"index": "main", "k": "k"}}
+    ],
+    "rows": [
+      {"a": "k", "b": "none", "c": 1},
+      {"a": "k", "b": "none", "c": 1},
+      {"a": ["a", "b"], "b": ["a", "b"], "c": 0},
+      {"a": "k", "b": "none", "c": 1}
+    ]
+  },
+  {
+    "name": "function: what is always decided is there",
+    "query": "index=main | eval a=if(isnull(isnum(n)),1,0), b=if(isnotnull(isnull(n)),1,0), c=if(isnotnull(false()),1,0) | table a b c",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::isnotnull", "eval::isnum", "eval::false"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 that isnum, isnull and false() are true or false for every row",
+    "events": [
+      {"fields": {"index": "main", "n": "5"}},
+      {"fields": {"index": "main"}}
+    ],
+    "rows": [{"a": 0, "b": 1, "c": 1}, {"a": 0, "b": 1, "c": 1}]
+  },
+  {
+    "name": "function: the value that a choice picks",
+    "query": "index=main | makemv delim=\",\" l | eval a=if(n>4,\"big\",\"small\"), b=case(n=1,\"one\",n=5,\"five\"), c=validate(n=5,\"not five\",s=\"x\",\"not x\"), d=coalesce(gone,l), e=coalesce(null(),n)+1, f=if(gone=\"q\",1,2), g=if(n=5,_time,_time-60)-_time, h=ifnull(gone,\"\").\"-\" | table a b c d e f g h",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::if", "eval::case", "eval::validate", "eval::coalesce", "eval::ifnull", "eval::null"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: an undecided condition picks nothing, coalesce keeps a field of several values, and an empty text is a value",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "s": "y", "l": "a,b"}, "time": "2026-01-01T00:00:00Z"},
+      {"fields": {"index": "main", "n": "1", "s": "x", "l": "a,b"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": "big", "b": "five", "c": "not x", "d": ["a", "b"], "e": 6, "f": 2, "g": 0.0, "h": "-"},
+      {"a": "small", "b": "one", "c": "not five", "d": ["a", "b"], "e": 2, "f": 2, "g": -60.0, "h": "-"}
+    ]
   }
 ]

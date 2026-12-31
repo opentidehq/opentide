@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-1702 cases: 1621 ran on both evaluators, 81 on the reference only
+1709 cases: 1627 ran on both evaluators, 82 on the reference only
      8  box !=
      5  box <
      7  box <=
@@ -9,3 +9,4 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      4  box >
      3  box >=
     12  box in
+     1  box regex

@@ -557,6 +557,83 @@ pub open spec fn second(e: Env, id: Text) -> bool {
     (e.opened)(id).nth == 1
 }
 
+/// `every` holds when all elements of the value do; of no value it is unknown.
+pub proof fn lemma_every_tells(
+    w: World,
+    x: means::Term,
+    name: Text,
+    p: means::Predicate,
+    at: Scope,
+    v: Value,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        gives(w, x, at, v),
+        forall|i: int, here: Scope|
+            0 <= i < listed(v).len() && alike(here, at) ==> tells(
+                w,
+                p,
+                #[trigger] here.element(i as nat, name, listed(v)[i]),
+                hold(listed(v)[i]),
+            ),
+    ensures
+        tells(
+            w,
+            means::Predicate::Every(x, name, Box::new(p)),
+            at,
+            !(v is Missing) && forall|i: int|
+                0 <= i < listed(v).len() ==> hold(#[trigger] listed(v)[i]),
+        ),
+{
+    reveal(tells);
+    reveal(gives);
+    let holds = !(v is Missing) && forall|i: int|
+        0 <= i < listed(v).len() ==> hold(#[trigger] listed(v)[i]);
+    let whole = means::Predicate::Every(x, name, Box::new(p));
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, whole, here) matches Ok(
+        t,
+    ) && (t is True <==> holds)) by {
+        lemma_pred(w, whole, here);
+        reveal(over_elements);
+        assert(alike(here.part(0), at));
+        let says = saying(w, p);
+        let f = |i: int| says(here.part(1).element(i as nat, name, listed(v)[i]));
+        lemma_each(listed(v).len(), f);
+        assert forall|i: int| 0 <= i < listed(v).len() implies (#[trigger] f(i)) is Ok by {
+            assert(alike(here.part(1), at));
+            let there = here.part(1).element(i as nat, name, listed(v)[i]);
+            assert(tells(w, p, there, hold(listed(v)[i])));
+            assert(alike(there, there));
+        }
+        if term(w, x, here.part(0)) is Ok && !(v is Missing) {
+            if let Ok(of) = each(listed(v).len(), f) {
+                assert(over_elements(term(w, x, here.part(0)), name, says, here) == Ok::<
+                    Option<Seq<Truth>>,
+                    opentide_semantics::env::Stop,
+                >(Some(of)));
+                assert forall|i: int| 0 <= i < of.len() implies ((#[trigger] of[i]) is True
+                    <==> hold(listed(v)[i])) by {
+                    assert(alike(here.part(1), at));
+                    let there = here.part(1).element(i as nat, name, listed(v)[i]);
+                    assert(tells(w, p, there, hold(listed(v)[i])));
+                    assert(alike(there, there));
+                    assert(f(i) == Ok::<Truth, opentide_semantics::env::Stop>(of[i]));
+                }
+                if holds {
+                    assert forall|t: Truth| of.contains(t) implies t is True by {
+                        let i = choose|i: int| 0 <= i < of.len() && of[i] == t;
+                        assert(hold(listed(v)[i]));
+                    }
+                } else {
+                    let i = choose|i: int|
+                        0 <= i < listed(v).len() && !hold(#[trigger] listed(v)[i]);
+                    assert(of.contains(of[i]));
+                }
+            }
+        }
+    }
+}
+
 /// One of two predicates tells what the one that is taken tells.
 pub proof fn lemma_open_tells(
     w: World,

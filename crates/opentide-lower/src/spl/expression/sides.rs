@@ -101,7 +101,7 @@ verus! {
 pub(in crate::spl) open spec fn typed(a: Meant) -> bool {
     match a.v {
         Value::Missing => true,
-        Value::List(items) => items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
+        Value::List(items) => 0 < items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
             0 <= i < items.len() ==> of_a_list(#[trigger] items[i]),
         Value::Map(_) | Value::Bool(_) | Value::Duration(_) => false,
         v => match a.ty {
@@ -1590,13 +1590,13 @@ proof fn lemma_says_whole(
 impl Val {
     /// Whether it may be a number that is written or computed.
     #[verus_spec(r => ensures r == may_be_number(*self))]
-    fn numeric(&self) -> bool {
+    pub(super) fn numeric(&self) -> bool {
         self.types.num && !matches!(self.kind, Kind::Str)
     }
 
     /// Whether it may be a text that is written or made.
     #[verus_spec(r => ensures r == may_be_text(*self))]
-    fn textual(&self) -> bool {
+    pub(super) fn textual(&self) -> bool {
         self.types.text && matches!(self.kind, Kind::Str | Kind::Text)
     }
 

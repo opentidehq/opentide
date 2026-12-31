@@ -767,6 +767,10 @@ fn an_any_inside_a_call_leaves_the_empty_list_open() {
     for query in [
         // An empty list padded with its zero is the empty text.
         r#"any $e.principal.ip = """#,
+        // The zero of an enum is a name.
+        r#"any $e.security_result.severity = "UNKNOWN_SEVERITY""#,
+        r#"all $e.security_result.severity != "UNKNOWN_SEVERITY""#,
+        r#"not all $e.principal.ip = "x""#,
         r#"strings.coalesce(any $e.principal.ip, "x") = "x""#,
         r#"strings.concat(any $e.principal.ip, "a") = "a""#,
         r#""x" = strings.coalesce(any $e.principal.ip, "x")"#,

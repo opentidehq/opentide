@@ -278,6 +278,7 @@ impl Lowering<'_> {
                     .with("where", some);
                 // Where none is left the field stays, with no value: `mvexpand` drops such a row, and
                 // keeps one without the field (measured).
+                self.emptied = true;
                 put(table, field, kept, Column::TEXT)
             }
             "nomv" => {

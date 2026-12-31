@@ -29,6 +29,8 @@ use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Asks, Events, Expr, Key, Query, Says, Term as Written, read};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -168,46 +170,81 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
 
 /// Tells the session of every connective of a query, in the order of the query.
 /// A `join` is one box.
-// unproved(pending #5241)
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+)]
 fn connectives(s: &mut Session<'_>, query: &Query) {
     match &query.asks {
         Asks::Events(events) => in_events(s, events),
         Asks::Sequence(sequence) => {
             in_keys(s, &sequence.by);
-            for term in sequence.terms.iter().chain(&sequence.until) {
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    s.keeps(*old(s)),
+            ))]
+            for term in &sequence.terms {
+                in_term(s, term);
+            }
+            if let Some(term) = &sequence.until {
                 in_term(s, term);
             }
         }
         Asks::Sample(sample) => {
             in_keys(s, &sample.by);
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    s.keeps(*old(s)),
+            ))]
             for term in &sample.terms {
                 in_term(s, term);
             }
         }
         Asks::Join(_) => {}
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            s.keeps(*old(s)),
+    ))]
     for pipe in &query.pipes {
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                s.keeps(*old(s)),
+        ))]
         for arg in &pipe.args {
             in_expr(s, &arg.of);
         }
     }
 }
 
-// unproved(pending #5241)
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+)]
 fn in_events(s: &mut Session<'_>, events: &Events) {
     if let Some(condition) = &events.condition {
         in_expr(s, condition);
     }
 }
 
-// unproved(pending #5241)
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+)]
 fn in_keys(s: &mut Session<'_>, keys: &[Key]) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            s.keeps(*old(s)),
+    ))]
     for key in keys {
         in_expr(s, &key.of);
     }
 }
 
-// unproved(pending #5241)
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+)]
 fn in_term(s: &mut Session<'_>, term: &Written) {
     if let Some(events) = &term.events {
         in_events(s, events);
@@ -215,7 +252,11 @@ fn in_term(s: &mut Session<'_>, term: &Written) {
     in_keys(s, &term.by);
 }
 
-// unproved(pending #5241)
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+    decreases *node,
+)]
 fn in_expr(s: &mut Session<'_>, node: &Expr) {
     match &node.says {
         Says::And(parts) => s.connective(node.at, Connective::All, &places(parts)),
@@ -223,31 +264,78 @@ fn in_expr(s: &mut Session<'_>, node: &Expr) {
         Says::Not(of) => s.connective(node.at, Connective::Not, &[of.at]),
         _ => {}
     }
-    for part in node.parts() {
+    let parts = node.parts();
+    proof! { lemma_parts_smaller(*node); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            s.keeps(*old(s)),
+            iter.seq() == parts@,
+            parts@.len() == parts_of(*node).len(),
+            forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
+            forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
+    ))]
+    for part in parts {
+        proof! {
+            let i = iter.index() as int;
+            assert(*part == parts_of(*node)[i]);
+        }
         in_expr(s, part);
     }
 }
 
 /// Where each of some expressions is.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        r@ == of@.map_values(|part: Expr| part.at),
+)]
 fn places(of: &[Expr]) -> Vec<ByteSpan> {
-    of.iter().map(|part| part.at).collect()
+    let mut all = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@.map_values(|part: Expr| &part),
+            all@ == of@.take(iter.index() as int).map_values(|part: Expr| part.at),
+    ))]
+    for part in of {
+        all.push(part.at);
+        proof! { assert(all@ =~= of@.take(iter.index() + 1).map_values(|part: Expr| part.at)); }
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    all
 }
 
 /// Tells the session of every stage: the query, its pipes and its steps.
-// unproved(pending #5241)
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+)]
 fn stages(s: &mut Session<'_>, query: &Query) {
     s.stage(query.at);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            s.keeps(*old(s)),
+    ))]
     for pipe in &query.pipes {
         s.stage(pipe.at);
     }
     match &query.asks {
         Asks::Sequence(sequence) => {
-            for term in sequence.terms.iter().chain(&sequence.until) {
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    s.keeps(*old(s)),
+            ))]
+            for term in &sequence.terms {
+                s.stage(term.at);
+            }
+            if let Some(term) = &sequence.until {
                 s.stage(term.at);
             }
         }
-        Asks::Sample(sample) => {
+        Asks::Sample(sample) =>
+        {
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    s.keeps(*old(s)),
+            ))]
             for term in &sample.terms {
                 s.stage(term.at);
             }
