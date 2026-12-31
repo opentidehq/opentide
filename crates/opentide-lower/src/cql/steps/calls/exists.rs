@@ -545,7 +545,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> !call.stray && meaning::binds("array:exists"@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| exists_said(q, args_of(*call), (old(self).depth - 1) as nat)),
             r is None ==> leaves(old(self).place(*cols), *call, "array:exists"@, |q: Asked| exists_said(q, args_of(*call), (old(self).depth - 1) as nat)),
-        decreases meaning::room(old(self).depth as nat), 6nat,
+        decreases meaning::room(old(self).depth as nat), 20nat,
     )]
     pub(in crate::cql) fn array_exists(
         &mut self,
@@ -638,7 +638,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> asks_each(old(self).place(*cols), p, var@, holding(var@, *condition, old(self).depth as nat))
                 && wherever(inside(old(self).place(*cols), var@), |q: Asked| condition_said(q, *condition, old(self).depth as nat)),
             r is None ==> nowhere(inside(old(self).place(*cols), var@), |q: Asked| condition_said(q, *condition, old(self).depth as nat)),
-        decreases meaning::room(old(self).depth as nat), 5nat,
+        decreases meaning::room(old(self).depth as nat), 19nat,
     )]
     fn element_test_of(
         &mut self,
@@ -678,7 +678,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| passes_condition(q, *of, old(self).depth as nat))
                 && wherever(old(self).place(*cols), |q: Asked| condition_said(q, *of, old(self).depth as nat)),
             r is None ==> nowhere(old(self).place(*cols), |q: Asked| condition_said(q, *of, old(self).depth as nat)),
-        decreases meaning::room(old(self).depth as nat), 4nat,
+        decreases meaning::room(old(self).depth as nat), 18nat,
     )]
     fn element_passes(&mut self, of: &Arg, cols: &Columns) -> Option<Predicate> {
         let Given::Expr(expr) = &of.is else {
@@ -708,7 +708,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| pipeline_holds(q, *pipeline, old(self).depth as nat))
                 && wherever(old(self).place(*cols), |q: Asked| all_said(q, pipeline.steps@, old(self).depth as nat)),
             r is None ==> nowhere(old(self).place(*cols), |q: Asked| all_said(q, pipeline.steps@, old(self).depth as nat)),
-        decreases meaning::room(old(self).depth as nat), 3nat,
+        decreases meaning::room(old(self).depth as nat), 17nat,
     )]
     fn all_pass(&mut self, pipeline: &Pipeline, cols: &Columns) -> Option<Predicate> {
         proof_decl! {
@@ -792,7 +792,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| step_holds(q, *step, old(self).depth as nat))
                 && step_is_said(old(self).place(*cols), *step, old(self).depth as nat),
             r is None ==> nowhere(old(self).place(*cols), |q: Asked| step_said(q, *step, old(self).depth as nat)),
-        decreases meaning::room(old(self).depth as nat), 2nat,
+        decreases meaning::room(old(self).depth as nat), 16nat,
     )]
     fn step_passes(&mut self, step: &Step, cols: &Columns) -> Option<Predicate> {
         match &step.is {

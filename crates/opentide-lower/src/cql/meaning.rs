@@ -27,7 +27,7 @@ use opentide_cql::reading::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::get;
+use opentide_semantics::function::{get, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
@@ -1052,17 +1052,7 @@ pub open spec fn value(q: Asked, expr: Expr, depth: nat) -> Value
             // "Filter functions … evaluate to … true or false"
             // (syntax-expressions).
             Kind::Call(call) => if is_filter(call.name@) {
-                Value::Bool(
-                    filtered(
-                        q,
-                        call.name@,
-                        args_of(call),
-                        call.stray,
-                        call.negated,
-                        call.at,
-                        depth,
-                    ),
-                )
+                Value::Bool(expression_holds(q, call, depth))
             } else {
                 call_value(q, call, depth)
             },
@@ -1157,8 +1147,28 @@ pub open spec fn args_of(call: Call) -> Seq<(Text, Arg)> {
     call.args@.map_values(|p: (String, Arg)| (p.0@, p.1))
 }
 
+/// The values of the items of a `[…]`.
+pub open spec fn item_values(q: Asked, of: Seq<Arg>, depth: nat) -> Seq<Value>
+    decreases room(depth), 5nat, 0nat,
+{
+    if depth >= DEPTH {
+        Seq::empty()
+    } else {
+        Seq::new(
+            of.len(),
+            |i: int|
+                if 0 <= i < of.len() {
+                    arg_value(q, of[i], depth + 1)
+                } else {
+                    Value::Missing
+                },
+        )
+    }
+}
+
 /// The value of an argument, as a box is told it: that of `[…]` is the list of
-/// its items' values.
+/// its items' values, without the items that have none. The box is told the whole
+/// event beside it, so which one has none is no secret to the vendor.
 pub open spec fn arg_value(q: Asked, arg: Arg, depth: nat) -> Value
     decreases room(depth), 6nat, 0nat,
 {
@@ -1167,17 +1177,7 @@ pub open spec fn arg_value(q: Asked, arg: Arg, depth: nat) -> Value
     } else {
         match arg.is {
             Given::Expr(x) => match x.is {
-                Kind::Array(of) => Value::List(
-                    Seq::new(
-                        of@.len(),
-                        |i: int|
-                            if 0 <= i < of@.len() {
-                                arg_value(q, of@[i], depth + 1)
-                            } else {
-                                Value::Missing
-                            },
-                    ),
-                ),
+                Kind::Array(of) => Value::List(present(item_values(q, of@, depth))),
                 _ => value(q, x, depth),
             },
             Given::With(x, _) => value(q, x, depth),
@@ -1806,6 +1806,18 @@ pub open spec fn call_said(q: Asked, call: Call, depth: nat) -> bool
     &&& !call.stray
     &&& binds(call.name@, args_of(call))
     &&& said(q, call.name@, args_of(call), false, call.at, depth) is Some
+}
+
+/// Whether a filter's call in an expression holds. No page says where in an expression
+/// the fields of a `regex()` with named groups would go: such a call is the vendor's.
+pub open spec fn expression_holds(q: Asked, call: Call, depth: nat) -> bool
+    decreases room(depth), 3nat, 0nat,
+{
+    if adds_fields(call) && depth < DEPTH {
+        boxed_call(q, call.name@, args_of(call), call.at, depth) != call.negated
+    } else {
+        filtered(q, call.name@, args_of(call), call.stray, call.negated, call.at, depth)
+    }
 }
 
 /// Whether it is said here what a stage of a condition makes of an element. One that adds
