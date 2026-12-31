@@ -348,7 +348,7 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
         }
     };
     let comments = comments(language);
-    let gaps = gaps(text, lexemes);
+    let gaps = gaps(language, text, lexemes);
     let body = between(&comments, text, lexemes);
     // A byte order mark is one at the start of the text only.
     let start = text.len() - text.trim_start_matches('\u{feff}').len();
@@ -442,10 +442,23 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
     out
 }
 
-/// The lexemes that are blanks and line ends and nothing else.
-fn gaps(text: &str, lexemes: &[ByteSpan]) -> Vec<ByteSpan> {
+/// The lexemes that are blanks and line ends and nothing else, and between
+/// tokens: the body of a CQL regular expression is text, also when it is blank
+/// (`/ /` matches a space), and nothing can be put in it (#5654).
+fn gaps(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -> Vec<ByteSpan> {
+    let regexes: BTreeSet<usize> = if language == LanguageId::Cql {
+        let body = opentide_cql::SyntaxKind::REGEX_PATTERN_TOKEN.raw();
+        opentide_cql::lexer::lex(text)
+            .iter()
+            .filter(|l| l.kind == body)
+            .map(|l| usize::from(l.range.start()))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let blank = |l: &&ByteSpan| {
         l.start < l.end
+            && !regexes.contains(&l.start)
             && cut(text, l.start, l.end)
                 .bytes()
                 .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
@@ -1163,6 +1176,21 @@ mod tests {
         for text in ["any where /* a */ true", "any where /* a /* b */ c */ true"] {
             let names = names(LanguageId::Eql, text);
             assert!(names.contains(&"block_comments"), "{text}: {names:?}");
+        }
+    }
+
+    /// #5654: the blank between the slashes of `/ /` is the regex's body, not
+    /// a place for a comment or a second blank.
+    #[test]
+    fn nothing_is_put_into_a_blank_cql_regex() {
+        for (_, written) in written(LanguageId::Cql, "/ /") {
+            assert!(written.contains("/ /"), "{written:?}");
+        }
+        // The blanks beside the regex are still gaps.
+        let names = names(LanguageId::Cql, "a = / / | count()");
+        assert!(names.contains(&"block_comments"), "{names:?}");
+        for (name, written) in written(LanguageId::Cql, "a = / / | count()") {
+            assert!(written.contains("/ /"), "{name}: {written:?}");
         }
     }
 
