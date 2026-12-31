@@ -1,15 +1,14 @@
-//! The functions of several values that are not proved: `mvzip`, and what `mvindex` and
-//! `mvjoin` do with what is not written plainly.
+//! What `mvindex` and `mvjoin` do with what is not written plainly, which is not proved.
 
 use super::listed_calls::{Of, is_in_line, made_by, one_or};
 use super::{Made, Val};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said};
 use crate::called::join;
-use crate::form::{Predicate, Term};
+use crate::form::Predicate;
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
-use crate::spl::table::{Kind, Table};
+use crate::spl::table::Table;
 use crate::worked::only_where;
 use vstd::prelude::*;
 
@@ -65,20 +64,6 @@ impl Lowering<'_> {
                     ..made
                 }
                 .into()
-            }
-            ("mvzip", [a, b, rest @ ..]) if rest.len() < 2 => {
-                let a = self.value(a, table);
-                let b = self.value(b, table);
-                let by = match rest {
-                    [by] => self.value(by, table).literal()?.to_owned(),
-                    _ => ",".to_owned(),
-                };
-                let pairs = Term::call("list_zip", vec![a.plain(), b.plain()]);
-                let one = Term::call("join", vec![Term::element("it"), Term::text(&by)]);
-                let of = Term::call("list_map", vec![pairs])
-                    .with("as", "it")
-                    .with("do", one);
-                Val::made(of, Kind::Text).listed(true).into()
             }
             _ => return None,
         };

@@ -186,6 +186,67 @@ proof fn lemma_unit_letters(s: Text)
     }
 }
 
+/// What begins with a point, and what is nothing, names no unit.
+pub(super) proof fn lemma_unit_starts(s: Text)
+    ensures
+        s.len() == 0 || s[0] == '.' ==> terms::unit(s) is None,
+{
+    if terms::unit(s) is Some {
+        lemma_unit_letters(s);
+        if s.len() == 0 {
+            letters![
+                "s" "sec" "secs" "second" "seconds" "m" "min" "mins" "minute" "minutes" "h" "hr"
+                "hrs" "hour" "hours" "d" "day" "days" "w" "week" "weeks" "mon" "month" "months"
+                "y" "yr" "yrs" "year" "years"];
+            assert(fold(Case::Ascii, s).len() == 0);
+        }
+    }
+}
+
+/// A text that is not of digits alone has something behind those it starts with.
+pub(super) proof fn lemma_not_digits(s: Text)
+    requires
+        s.len() == 0 || !(forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i])),
+    ensures
+        s.len() == 0 || leading(s) < s.len(),
+{
+    lemma_leading(s);
+}
+
+/// More of a unit than 64 bits count are more nanoseconds than they count.
+pub(super) proof fn lemma_too_many(s: Text, many: int)
+    requires
+        many > i64::MAX,
+    ensures
+        terms::unit(s) matches Some(terms::Unit::Fixed(size)) ==> many * size > i64::MAX,
+{
+    if let Some(terms::Unit::Fixed(size)) = terms::unit(s) {
+        assert(size >= 1);
+        assert(many * size >= many) by (nonlinear_arith)
+            requires
+                many > 0,
+                size >= 1,
+        ;
+    }
+}
+
+/// Seconds that are too many are too many nanoseconds.
+pub(super) proof fn lemma_wide(many: int, each: int)
+    requires
+        many > 0,
+        each > 0,
+    ensures
+        many * each > 0,
+        many * (each * nanos()) == many * each * nanos(),
+{
+    assert(many * each > 0) by (nonlinear_arith)
+        requires
+            many > 0,
+            each > 0,
+    ;
+    assert(many * (each * nanos()) == many * each * nanos()) by (nonlinear_arith);
+}
+
 /// How many an amount says: the digits at its start, one where there is none.
 pub(super) open spec fn counted(s: Text) -> int {
     if leading(s) == 0 {

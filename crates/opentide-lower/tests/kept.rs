@@ -1587,6 +1587,7 @@ fn spl_cuts_calls_within_calls() {
         ("strptime(", ",\"%H\")"),
         ("mvmap(a,", ")"),
         ("mvfilter(isnull(", "))"),
+        ("mvzip(", ",b)"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));
@@ -1703,5 +1704,19 @@ fn spl_keeps_functions_of_lists_within_each_other() {
         let lowered = lower("spl", &format!("index=main | eval x={value}"));
         assert!(lowered.as_drafted, "{value}");
         assert!(lowered.large.is_empty(), "{value}: {:?}", lowered.large);
+    }
+}
+
+/// A span of time without a number is one of its unit; one with a sign is Splunk's to refuse.
+#[test]
+fn spl_reads_a_span_as_splunk_does() {
+    let module = |span: &str| {
+        let query = format!("index=main | bin _time span={span}");
+        lower("spl", &query).module.write()
+    };
+    assert!(module("h").contains(r#""width":"1h""#));
+    assert!(!module("h").contains(r#""box""#));
+    for span in ["+5", "0", "0h", "9999999999", "3000000h"] {
+        assert!(module(span).contains(r#""box""#), "{span}");
     }
 }

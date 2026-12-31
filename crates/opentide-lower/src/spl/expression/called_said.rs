@@ -35,6 +35,8 @@ use super::timed_said::is_dated;
 #[cfg(verus_keep_ghost)]
 use super::wholes::is_whole_call;
 #[cfg(verus_keep_ghost)]
+use super::zipped_said::is_zipped;
+#[cfg(verus_keep_ghost)]
 use super::{
     Made, Meant, Val, asked, compare_holds, held_by, is_covered, made_said, told_condition,
     told_covered, told_known, told_made, told_truth, told_type, told_val, value_said,
@@ -121,6 +123,7 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_moved(name, args)
     ||| is_parsed(name, args)
     ||| is_looked(name, args)
+    ||| is_zipped(name, args)
 }
 
 /// An argument is a smaller expression.

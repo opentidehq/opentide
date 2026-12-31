@@ -16,6 +16,8 @@ use super::numbers_said::numbers_reached;
 #[cfg(verus_keep_ghost)]
 use super::timed_said::time_held;
 #[cfg(verus_keep_ghost)]
+use super::zipped_said::pairs_of;
+#[cfg(verus_keep_ghost)]
 use super::{Meant, told_made};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::On;
@@ -162,6 +164,13 @@ pub(in crate::spl) open spec fn call_held(name: Text, a: Meant) -> bool {
     &&& name == "strftime"@ ==> time_held(a)
 }
 
+/// Whether what a call makes of several lists is one that a module has: `mvappend` no more
+/// values than 64 bits count, and `mvzip` not one pair alone, which is still several to Splunk.
+pub(in crate::spl) open spec fn lists_held(name: Text, args: Seq<Meant>) -> bool {
+    &&& name == "mvappend"@ ==> all_values(args).len() <= i64::MAX
+    &&& name == "mvzip"@ && args.len() >= 2 ==> pairs_of(args[0], args[1]) != 1
+}
+
 /// Whether every number that an expression computes at a row is one that the module holds.
 pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
     decreases of,
@@ -191,7 +200,7 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
                     told_made(on, parts@[0]),
                     told_made(on, parts@[i]),
                 )) && call_held(name@, told_made(on, parts@[0]))
-            &&& name@ == "mvappend"@ ==> all_values(values_of(on, parts@)).len() <= i64::MAX
+            &&& lists_held(name@, values_of(on, parts@))
             &&& times_held(on, name@, parts@)
             &&& numbers_reached(name@, parts@.map_values(|e: Expr| told_made(on, e)), parts@)
         },
@@ -327,7 +336,7 @@ pub(in crate::spl) proof fn lemma_reach_list(on: On, of: Expr)
     ensures
         of.says matches Says::Call(name, args) ==> {
             &&& args@.len() > 0 ==> call_held(name@, told_made(on, args@[0]))
-            &&& name@ == "mvappend"@ ==> all_values(values_of(on, args@)).len() <= i64::MAX
+            &&& lists_held(name@, values_of(on, args@))
         },
 {
     reveal(told_reach);

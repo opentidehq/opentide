@@ -2,6 +2,8 @@
 
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::{Span, time_span};
+#[cfg(verus_keep_ghost)]
 use super::meaning::terms;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, zone_of};
@@ -12,10 +14,11 @@ use super::times::{
     gives_up, is_mark, lemma_along_end, lemma_along_given_up, lemma_along_start, lemma_along_step,
     lemma_along_unread, lemma_bin_carries, lemma_cut_moment, lemma_cut_once, lemma_dates,
     lemma_day_carries, lemma_digits_word, lemma_fold_small, lemma_format_worth, lemma_from_now,
-    lemma_gives_up, lemma_leading_is, lemma_move_carries, lemma_now_worth, lemma_one_digit,
-    lemma_parse_worth, lemma_past, lemma_read_value, lemma_seconds_off, lemma_signed_digits,
-    lemma_step_parses, lemma_unmarked_is, lemma_whole_digits, no_step, parses, past_digits,
-    reachable, says_step, small, start_in, step_of, takes, white_refused,
+    lemma_gives_up, lemma_leading_is, lemma_move_carries, lemma_not_digits, lemma_now_worth,
+    lemma_one_digit, lemma_parse_worth, lemma_past, lemma_read_value, lemma_seconds_off,
+    lemma_signed_digits, lemma_step_parses, lemma_too_many, lemma_unit_starts, lemma_unmarked_is,
+    lemma_whole_digits, lemma_wide, no_step, parses, past_digits, reachable, says_step, small,
+    start_in, step_of, takes, white_refused,
 };
 use crate::cast::as_a;
 #[cfg(verus_keep_ghost)]
@@ -192,24 +195,72 @@ fn amount(of: &str) -> Option<(i64, Unit)> {
     Some((many, unit(&rest)?))
 }
 
-/// A length of time: `15m`, `1d`, or a number of seconds. A day is of the
-/// calendar, which the second value says.
-// unproved(pending #5244)
+/// The length of a `span` of `_time`: `15m`, `1d`, `h`, or a number of seconds. A day is of the
+/// calendar, which the second value says. None where the meaning has none, and where 64 bits do
+/// not hold its nanoseconds.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((width, false)) => time_span(of@) == Some(Span::Fixed(width.0 as int)),
+            Some((width, true)) => time_span(of@) matches Some(Span::Days(many))
+                && width.0 == many * 86_400 * 1_000_000_000,
+            None => match time_span(of@) {
+                Some(Span::Fixed(width)) => width > i64::MAX,
+                Some(Span::Days(many)) => many * 86_400 * 1_000_000_000 > i64::MAX,
+                _ => true,
+            },
+        },
+)]
+#[expect(
+    clippy::question_mark,
+    reason = "a proof stands between the test and the return"
+)]
 pub(super) fn span(of: &str) -> Option<(Duration, bool)> {
-    if let Ok(seconds) = of.parse::<i64>() {
-        return (seconds > 0).then(|| (Duration::seconds(seconds), false));
+    let all = characters(of);
+    if !all.is_empty() && digits_from(&all, 0) {
+        proof! {
+            lemma_leading_is(of@, of@.len() as int);
+            assert(of@.skip(of@.len() as int) =~= Seq::empty());
+        }
+        let Some(seconds) = number(&all) else {
+            return None;
+        };
+        if seconds == 0 {
+            return None;
+        }
+        let Some(width) = seconds.checked_mul(1_000_000_000) else {
+            return None;
+        };
+        return Some((Duration(width), false));
     }
-    if !of.starts_with(|c: char| c.is_ascii_digit()) {
+    proof! {
+        lemma_not_digits(of@);
+        lemma_unit_starts(of@.skip(leading(of@) as int));
+    }
+    let Some((many, by)) = amount(of) else {
+        proof! {
+            if counted(of@) > i64::MAX {
+                lemma_too_many(of@.skip(leading(of@) as int), counted(of@));
+            }
+        }
+        return None;
+    };
+    if many <= 0 {
         return None;
     }
-    match amount(of)? {
-        (n @ 1.., Unit::Seconds(each)) => Some((Duration::seconds(n.checked_mul(each)?), false)),
-        (n @ 1.., Unit::Days(each)) => Some((
-            Duration::seconds(n.checked_mul(each)?.checked_mul(DAY)?),
-            true,
-        )),
-        _ => None,
-    }
+    let (each, days) = match by {
+        Unit::Seconds(each) => (each, false),
+        Unit::Days(1) => (DAY, true),
+        _ => return None,
+    };
+    proof! { lemma_wide(many as int, each as int); }
+    let Some(seconds) = many.checked_mul(each) else {
+        return None;
+    };
+    let Some(width) = seconds.checked_mul(1_000_000_000) else {
+        return None;
+    };
+    Some((Duration(width), days))
 }
 
 /// One part of a modifier: a snap to a unit, or so many of one away.
@@ -924,55 +975,4 @@ pub(super) fn lasting(of: Term) -> Term {
         crate::words::Kind::Duration,
         Some(Duration(1_000_000_000)),
     )
-}
-
-/// `strftime`'s format in the module's letters: `None` where it has a letter
-/// the module does not, or one Splunk was not asked about.
-// unproved(pending #5244)
-pub(super) fn format(of: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut rest = of;
-    while let Some(at) = rest.find('%') {
-        out.push_str(rest.get(..at)?);
-        let after = rest.get(at + 1..)?;
-        let (letters, taken) = [
-            ("3N", "%3f"),
-            ("6N", "%6f"),
-            ("9N", "%6f000"),
-            ("3Q", "%3f"),
-            ("6Q", "%6f"),
-            ("9Q", "%6f000"),
-            ("N", "%9f"),
-            ("Q", "%3f"),
-            ("f", "%6f"),
-            ("F", "%Y-%m-%d"),
-            ("T", "%H:%M:%S"),
-            ("Y", "%Y"),
-            ("m", "%m"),
-            ("d", "%d"),
-            ("H", "%H"),
-            ("I", "%I"),
-            ("M", "%M"),
-            ("S", "%S"),
-            ("p", "%p"),
-            ("y", "%y"),
-            ("j", "%j"),
-            ("a", "%a"),
-            ("A", "%A"),
-            ("b", "%b"),
-            ("B", "%B"),
-            ("z", "%z"),
-            ("%", "%%"),
-        ]
-        .into_iter()
-        .find(|(letters, _)| after.starts_with(letters))?;
-        out.push_str(taken);
-        rest = after.get(letters.len()..)?;
-    }
-    out.push_str(rest);
-    // A format of no letters has no word in a module.
-    if out.is_empty() {
-        return None;
-    }
-    Some(out)
 }

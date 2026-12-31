@@ -109,7 +109,7 @@ pub(in crate::spl) open spec fn time_held(a: Meant) -> bool {
 }
 
 /// Whether a value is one that a column of a kind holds beside no other.
-pub(super) open spec fn is_single(kind: Kind, v: Value) -> bool {
+pub(in crate::spl) open spec fn is_single(kind: Kind, v: Value) -> bool {
     v is Missing || (is_of(kind, v) && !(v is List) && !(v is Bool) && (number(v) matches Some(
         Value::Int(n),
     ) ==> fits(n)))

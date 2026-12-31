@@ -9071,5 +9071,18 @@
     "rows": [
       {"a": ["1", "2"], "b": "a", "d": "5", "e": ["1x", "2x", "ax"], "f": ["1", "2"], "g": 6, "h": "a", "i": ["1y", "2y", "ay"], "j": 0.0, "o": "2", "p": [1, 1, 1]}
     ]
+  },
+  {
+    "name": "function: mvzip pairs two lists as far as the shorter goes",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" m | eval a=mvzip(l,m), b=mvzip(l,m,\":\"), c=mvzip(l,gone), d=mvzip(gone,l,\"-\"), e=mvjoin(mvzip(l,l,\"=\"),\"&\"), f=mvcount(mvzip(m,l)) | table a b c d e f",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::mvzip", "eval::mvjoin", "eval::mvcount"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: mvzip makes a pair of each two values as far as the shorter list goes, with a comma between them where nothing else is written, and nothing where either has no value",
+    "events": [
+      {"fields": {"index": "main", "l": "1,2,a", "m": "x,y"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [
+      {"a": ["1,x", "2,y"], "b": ["1:x", "2:y"], "e": "1=1&2=2&a=a", "f": 2}
+    ]
   }
 ]

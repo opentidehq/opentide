@@ -46,6 +46,9 @@ use super::texts_said::is_text_call;
 use super::timed_calls::dated_of;
 #[cfg(verus_keep_ghost)]
 use super::timed_said::is_dated;
+use super::zipped_calls::zipped_by;
+#[cfg(verus_keep_ghost)]
+use super::zipped_said::is_zipped;
 use super::{Made, Val, told_text};
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -993,7 +996,7 @@ impl Lowering<'_> {
             }
         }
         proof! {
-            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in" "mvappend" "now" "mvfilter" "mvmap"];
+            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in" "mvappend" "now" "mvfilter" "mvmap" "mvzip"];
             if !(name@ == "tostring"@ && args@.len() == 1) && name@ != "replace"@ {
                 lemma_uncovered(start, *table, *of);
             }
@@ -1020,7 +1023,7 @@ impl Lowering<'_> {
             r matches Some(v) ==> cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(v)),
             r is None ==> *final(self) == *old(self) && (of.says matches Says::Call(name, args)
                 ==> !is_text_call(name@, args@) && !is_extreme(name@, args@) && (is_number_call(name@, args@)
-                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@) && !is_looked(name@, args@)),
+                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@) && !is_looked(name@, args@) && !is_zipped(name@, args@)),
         decreases *of, 2int,
     )]
     fn value_call(&mut self, of: &Expr, table: &Table) -> Option<Val> {
@@ -1042,6 +1045,9 @@ impl Lowering<'_> {
         }
         if name.as_str() == "mvappend" && args.len() >= 2 {
             return Some(self.append_call(of, args.as_slice(), table));
+        }
+        if let Some(by) = zipped_by(name.as_str(), args.as_slice()) {
+            return Some(self.zip_call(of, args.as_slice(), by, table));
         }
         if let Some(format) = dated_of(name.as_str(), args.as_slice()) {
             return Some(self.date_call(of, args.as_slice(), &format, table));
@@ -1320,7 +1326,7 @@ impl Lowering<'_> {
                 if is_match("match"@, seq![*x, *y]) {
                     lemma_match_said(*old(self), *table, *of, *x, *y, pattern@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap" "mvzip"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }
@@ -1366,7 +1372,7 @@ impl Lowering<'_> {
                 if is_cidr("cidrmatch"@, seq![*x, *y]) {
                     lemma_cidr_said(*old(self), *table, *of, *x, *y, network@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime" "mvfilter" "mvmap" "mvzip"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }

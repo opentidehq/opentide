@@ -171,9 +171,8 @@ impl Lowering<'_> {
             ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "tostring", _) => {
                 self.coded_texts(of, name, args, table)
             }
-            ("mvindex" | "mvjoin" | "mvzip", _) => self.coded_lists(of, name, args, table),
+            ("mvindex" | "mvjoin", _) => self.coded_lists(of, name, args, table),
             ("round", _) => self.coded_numbers(of, name, args, table),
-            ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
             _ => None,
         }
     }

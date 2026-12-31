@@ -78,12 +78,16 @@ mod texts_said;
 mod timed_calls;
 #[cfg(verus_keep_ghost)]
 mod timed_said;
-mod times;
 mod wholes;
+mod zipped_calls;
+#[cfg(verus_keep_ghost)]
+mod zipped_said;
 
+pub(super) use choose::unless_empty;
 pub(super) use finds::{matches, pattern};
+pub(super) use formats::format_of;
 pub(super) use texts::{groups, swapped};
-pub(super) use times::timed;
+pub(super) use timed_calls::timed;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning;

@@ -114,6 +114,17 @@ pub(super) fn as_time(of: Term, kind: Kind) -> Term {
     r
 }
 
+/// The time that a field's value is, as `strftime` reads one.
+#[verus_spec(r =>
+    ensures
+        plainly(of.term.formal()) ==> plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of.term, at, v) && is_single(of.kind, v)
+            ==> worth(w, r, at, time_read(v)),
+)]
+pub(in crate::spl) fn timed(of: Val) -> Term {
+    as_time(of.term, of.kind)
+}
+
 /// The format of a call of `strftime` in the module's letters, where the module has one.
 #[verus_spec(r =>
     ensures

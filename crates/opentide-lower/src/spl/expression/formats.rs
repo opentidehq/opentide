@@ -282,7 +282,7 @@ fn one_letter(of: &[char], at: usize) -> Option<(String, usize)> {
         reason = "a proof stands between the test and the return"
     )
 )]
-pub(super) fn format_of(of: &str) -> Option<String> {
+pub(in crate::spl) fn format_of(of: &str) -> Option<String> {
     proof! { reveal(is_format); }
     let all = characters(of);
     if all.is_empty() {
