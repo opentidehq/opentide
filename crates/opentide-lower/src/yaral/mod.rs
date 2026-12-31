@@ -136,6 +136,8 @@ mod spelled;
 mod stamps;
 #[cfg(verus_keep_ghost)]
 mod steps;
+#[cfg(verus_keep_ghost)]
+mod stood;
 mod tail;
 mod times;
 #[cfg(verus_keep_ghost)]
