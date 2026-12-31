@@ -1,10 +1,11 @@
 //! `dedup`: the first rows of each key in the running order.
 //!
 //! What is proved: the rows that `dedup_command` keeps, as they were, where the table before it
-//! runs in an order that is known.
+//! runs in an order that is known; with `sortby`, that of its keys, of the kinds that
+//! [`sorted`](super::sorted) covers.
 //!
 //! Left out, by name ([`told_dedup`], [`dedup_in_reach`]):
-//! - `sortby`, which sorts the rows first;
+//! - `sortby` a field that is not known to hold numbers or times, as in a `sort`;
 //! - `keepempty=t`, with which each row without a key stays;
 //! - a number that a `keep` cannot hold;
 //! - a row with a key that holds a number or a time: Splunk compares texts, so `5` is `"5"`, and
@@ -36,18 +37,24 @@ use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     dedup_count, dedup_rows, deduped as is_deduped, field_of, flag, key_of, option_flag,
-    option_says, options_in, row_key, same_rows, texts_held, texts_of,
+    option_says, options_in, row_key, same_rows, sort_keys as sort_keys_said, sorts, texts_held,
+    texts_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, Searched, command, on_row};
 #[cfg(verus_keep_ghost)]
 use super::plain::Does;
 use super::plain::{Dedup, Stage};
+use super::sorted::sort_keys;
+#[cfg(verus_keep_ghost)]
+use super::sorted::{
+    all_from, in_that_order, keys_in_reach, keys_read, lemma_sorted_flow, read_at, told_keys,
+};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, in_reach, reached, stage_said};
-use super::table::Table;
+use super::table::{Running, Table};
 #[cfg(verus_keep_ghost)]
-use super::table::{Running, keys_of, runs_by};
+use super::table::{keys_of, runs_by};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Keys, Term};
@@ -84,8 +91,9 @@ pub(in crate::spl) open spec fn plain_options(of: Stage) -> bool {
 /// Whether something is said of a `dedup`: Splunk takes it, and it is of no kind that the head of
 /// this module leaves out.
 #[verifier::opaque]
-pub(in crate::spl) open spec fn told_dedup(of: Stage, dedup: Dedup) -> bool {
-    &&& !dedup.other && dedup.names@.len() > 0 && dedup.keys@.len() == 0
+pub(in crate::spl) open spec fn told_dedup(cols: Layout, of: Stage, dedup: Dedup) -> bool {
+    &&& !dedup.other && dedup.names@.len() > 0
+    &&& dedup.keys@.len() > 0 ==> told_keys(cols, dedup.keys@)
     &&& plain_options(of)
     &&& dedup_count(dedup) matches Some(n) && n <= u32::MAX
 }
@@ -99,7 +107,8 @@ pub(in crate::spl) open spec fn holds_texts(v: Value) -> bool {
     }
 }
 
-/// Whether each field that a `dedup` names holds texts in a row, or nothing.
+/// Whether each field that a `dedup` names holds texts in a row, or nothing, and each that it sorts
+/// by a number that is told of.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn dedup_in_reach(
     s: Searched,
@@ -107,7 +116,8 @@ pub(in crate::spl) open spec fn dedup_in_reach(
     dedup: Dedup,
     row: Record,
 ) -> bool {
-    forall|i: int|
+    &&& keys_in_reach(s, cols, dedup.keys@, row)
+    &&& forall|i: int|
         0 <= i < dedup.names@.len() ==> holds_texts(
             field_of(s, cols, row, #[trigger] texts_of(dedup.names@)[i]),
         )
@@ -205,7 +215,7 @@ impl Lowering<'_> {
         match r {
             Ok(to) => forall|first: bool| #![trigger stage_said(*me, table, *me, to, *of, first)]
                 of.does == Does::Dedup(*dedup) ==> stage_said(*me, table, *me, to, *of, first),
-            Err(from) => from == table && !told_dedup(*of, *dedup),
+            Err(from) => from == table && !told_dedup(cols_of(table), *of, *dedup),
         },
 )]
 pub(super) fn deduped(
@@ -214,7 +224,7 @@ pub(super) fn deduped(
     dedup: &Dedup,
     table: Table,
 ) -> Result<Table, Table> {
-    if dedup.other || dedup.names.is_empty() || !dedup.keys.is_empty() {
+    if dedup.other || dedup.names.is_empty() {
         proof! { reveal(told_dedup); }
         return Err(table);
     }
@@ -232,11 +242,24 @@ pub(super) fn deduped(
             }
         },
     };
-    let order = table.running(me.session.profile());
     let limit = limited(n, stated);
     let keys = me.keys_named(dedup.names.as_slice(), &table);
+    proof_decl! { let ghost from = table; }
+    let table = if dedup.keys.is_empty() {
+        table
+    } else {
+        let Some(by) = sort_keys(dedup.keys.as_slice(), false, &table) else {
+            proof! { reveal(told_dedup); }
+            return Err(table);
+        };
+        Table {
+            order: Running::By(by),
+            ..table
+        }
+    };
+    let order = table.running(me.session.profile());
     let missing = if empty { Lacking::Alone } else { Lacking::Drop };
-    proof_decl! { let ghost (from, by, most, terms) = (table, order.formal(), limit.formal(), keys@); }
+    proof_decl! { let ghost (mid, by, most, terms) = (table, order.formal(), limit.formal(), keys@); }
     let to = Table {
         plan: table.plan.keep(limit, Keys::by(keys, missing), order),
         ..table
@@ -246,12 +269,12 @@ pub(super) fn deduped(
         assert forall|first: bool| #![trigger stage_said(*me, from, *me, to, *of, first)]
             of.does == Does::Dedup(*dedup) implies stage_said(*me, from, *me, to, *of, first) by {
             lemma_goes_on_itself(*me);
-            if told_dedup(*of, *dedup) && from.order is By {
+            if told_dedup(cols_of(from), *of, *dedup) && mid.order is By {
                 let start = seq![("input"@, from.plan.formal()), ("n"@, most), ("per"@, each(terms))];
-                assert(runs_by(by, keys_of(from.order)));
+                assert(runs_by(by, keys_of(mid.order)));
                 assert(counts(most, n as nat));
-                assert(keeps(to.plan.formal(), from.plan.formal(), n as nat, each(terms)->List_0, MissingKey::Drop, keys_of(from.order)));
-                lemma_deduped(*me, from, to, *of, first, *dedup, n as nat, terms);
+                assert(keeps(to.plan.formal(), from.plan.formal(), n as nat, each(terms)->List_0, MissingKey::Drop, keys_of(mid.order)));
+                lemma_deduped(*me, from, mid, to, *of, first, *dedup, n as nat, terms);
             }
         }
     }
@@ -539,10 +562,125 @@ proof fn lemma_dedup_rows(s: Searched, cols: Layout, dedup: Dedup, n: nat, rows:
     );
 }
 
+/// Whether the rows of a table are those that a `dedup` goes through: the rows before it, sorted
+/// where it has a `sortby`.
+spec fn comes_from(s: Searched, cols: Layout, dedup: Dedup, before: Flow, f: Flow) -> bool {
+    &&& all_from(before.rows, f.rows)
+    &&& if dedup.keys@.len() == 0 {
+        f == before
+    } else {
+        sorts(s, cols, sort_keys_said(dedup.keys@, false)->0, before.rows, f.rows)
+    }
+}
+
+/// The table that a `dedup` goes through, with the values of its keys.
+#[verifier::spinoff_prover]
+proof fn lemma_run(
+    me: Lowering,
+    from: Table,
+    mid: Table,
+    of: Stage,
+    dedup: Dedup,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> (r: (spec_fn(Ground, Record) -> Seq<Value>, spec_fn(Ground, Flow) -> bool))
+    requires
+        of.does == Does::Dedup(dedup),
+        told_dedup(cols_of(from), of, dedup),
+        dedup.keys@.len() == 0 ==> mid == from,
+        dedup.keys@.len() > 0 ==> mid == (Table { order: mid.order, ..from }) && keys_read(
+            cols_of(from),
+            keys_of(mid.order),
+            sort_keys_said(dedup.keys@, false)->0,
+        ),
+        mid.order is By,
+        flows(me, from, may),
+        reached(me.whole(), cols_of(from), of, may),
+    ensures
+        me.elements() == Map::<Text, Text>::empty(),
+        order_known(names(me), mid.order, r.0),
+        table_of(
+            from.plan.formal(),
+            names(me),
+            as_told(me.whole(), cols_of(from), mid.order, r.0, r.1),
+        ),
+        forall|g: Ground, f: Flow| #[trigger]
+            (r.1)(g, f) && f.cols == cols_of(from) ==> exists|before: Flow| #[trigger]
+                may(g, before) && before.cols == cols_of(from) && comes_from(
+                    asks_of(g, me.whole()),
+                    cols_of(from),
+                    dedup,
+                    before,
+                    f,
+                ),
+{
+    let (whole, cols, all) = (me.whole(), cols_of(from), names(me));
+    if dedup.keys@.len() == 0 {
+        reveal(flows);
+        let values = choose|values: spec_fn(Ground, Record) -> Seq<Value>| #[trigger]
+            order_known(all, from.order, values) && table_of(
+                from.plan.formal(),
+                all,
+                as_told(whole, cols, from.order, values, may),
+            );
+        assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies comes_from(
+            asks_of(g, whole),
+            cols,
+            dedup,
+            f,
+            f,
+        ) by {
+            assert forall|i: int| 0 <= i < f.rows.len() implies f.rows.contains(
+                #[trigger] f.rows[i],
+            ) by {}
+        }
+        (values, may)
+    } else {
+        assert(told_keys(cols, dedup.keys@)) by {
+            reveal(told_dedup);
+        }
+        let by = sort_keys_said(dedup.keys@, false)->0;
+        assert forall|g: Ground, f: Flow, i: int|
+            #![trigger may(g, f), f.rows[i]]
+            may(g, f) && f.cols == cols && 0 <= i < f.rows.len() implies keys_in_reach(
+            asks_of(g, whole),
+            cols,
+            dedup.keys@,
+            f.rows[i],
+        ) by {
+            assert(in_reach(asks_of(g, whole), cols, of, f.rows[i]));
+            reveal(dedup_in_reach);
+        }
+        lemma_sorted_flow(me, from, dedup.keys@, false, keys_of(mid.order), mid.order, may);
+        let run = in_that_order(me, cols, by, may);
+        assert forall|g: Ground, f: Flow| #[trigger] run(g, f) implies exists|before: Flow|
+         #[trigger]
+            may(g, before) && before.cols == cols && comes_from(
+                asks_of(g, whole),
+                cols,
+                dedup,
+                before,
+                f,
+            ) by {
+            let before = choose|before: Flow| #[trigger]
+                may(g, before) && before.cols == cols && sorts(
+                    asks_of(g, whole),
+                    cols,
+                    by,
+                    before.rows,
+                    f.rows,
+                ) && all_from(before.rows, f.rows);
+            assert(comes_from(asks_of(g, whole), cols, dedup, before, f));
+        }
+        (read_at(cols, by), run)
+    }
+}
+
+/// The rows after a `dedup`.
 #[verifier::spinoff_prover]
 proof fn lemma_deduped(
     me: Lowering,
     from: Table,
+    mid: Table,
     to: Table,
     of: Stage,
     first: bool,
@@ -552,10 +690,16 @@ proof fn lemma_deduped(
 )
     requires
         of.does == Does::Dedup(dedup),
-        told_dedup(of, dedup),
+        told_dedup(cols_of(from), of, dedup),
         dedup_count(dedup) == Some(n),
-        from.order is By,
-        to == (Table { plan: to.plan, ..from }),
+        dedup.keys@.len() == 0 ==> mid == from,
+        dedup.keys@.len() > 0 ==> mid == (Table { order: mid.order, ..from }) && keys_read(
+            cols_of(from),
+            keys_of(mid.order),
+            sort_keys_said(dedup.keys@, false)->0,
+        ),
+        mid.order is By,
+        to == (Table { plan: to.plan, ..mid }),
         terms.len() == dedup.names@.len(),
         forall|k: int|
             0 <= k < terms.len() ==> reads_field(me, from, dedup.names@[k]@, #[trigger] terms[k]),
@@ -565,7 +709,7 @@ proof fn lemma_deduped(
             n,
             each(terms)->List_0,
             MissingKey::Drop,
-            keys_of(from.order),
+            keys_of(mid.order),
         ),
     ensures
         stage_said(me, from, me, to, of, first),
@@ -581,33 +725,32 @@ proof fn lemma_deduped(
         given(whole, of, first, may),
     ) by {
         let more = given(whole, of, first, may);
+        let (values, run) = lemma_run(me, from, mid, of, dedup, may);
         reveal(flows);
-        let values = choose|values: spec_fn(Ground, Record) -> Seq<Value>| #[trigger]
-            order_known(all, from.order, values) && table_of(
-                from.plan.formal(),
-                all,
-                as_told(whole, cols, from.order, values, may),
-            );
         let parts = |g: Ground, row: Record| key_values(asks_of(g, whole), cols, fields, row);
-        assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies more(
+        assert forall|g: Ground, f: Flow| #[trigger] run(g, f) && f.cols == cols implies more(
             g,
             Flow { rows: first_each(f.rows, |row: Record| parts(g, row), n), cols },
         ) by {
             let s = asks_of(g, whole);
+            let before = choose|before: Flow| #[trigger]
+                may(g, before) && before.cols == cols && comes_from(s, cols, dedup, before, f);
             assert forall|i: int| 0 <= i < f.rows.len() implies dedup_in_reach(
                 s,
                 cols,
                 dedup,
                 #[trigger] f.rows[i],
             ) by {
-                assert(in_reach(s, cols, of, f.rows[i]));
+                assert(before.rows.contains(f.rows[i]));
+                let k = choose|k: int| 0 <= k < before.rows.len() && before.rows[k] == f.rows[i];
+                assert(in_reach(s, cols, of, before.rows[k]));
             }
             lemma_dedup_rows(s, cols, dedup, n, f.rows);
             let key_at = |row: Record| key_values(s, cols, fields, row);
             assert((|row: Record| parts(g, row)) =~= key_at);
             let after = Flow { rows: first_each(f.rows, key_at, n), cols };
             assert(same_rows(cols, after.rows, after.rows));
-            assert(command(s, of, first, f, after));
+            assert(command(s, of, first, before, after));
         }
         assert forall|w: World, here: Scope, k: int|
             has_plans(w, all) && is_row(ground(w), whole, cols, here.row) && 0 <= k
@@ -632,9 +775,9 @@ proof fn lemma_deduped(
             n,
             terms,
             parts,
-            from.order,
+            mid.order,
             values,
-            may,
+            run,
             more,
         );
     }

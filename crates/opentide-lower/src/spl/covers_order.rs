@@ -78,6 +78,7 @@ proof fn check_dedup(s: Searched, cols: Layout, of: Stage, order: Running, row: 
 {
     reveal(told_dedup);
     reveal(dedup_in_reach);
+    reveal(keys_in_reach);
 }
 
 /// `10000` is a whole number.

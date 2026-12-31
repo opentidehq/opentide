@@ -411,7 +411,6 @@ impl Lowering<'_> {
                     left_out: Some("an order is written in the stage that reads it"),
                 });
             }
-            "dedup" => self.dedup(of, table)?,
             "makemv" => {
                 let Does::Makemv(makemv) = &of.does else {
                     return Err(table);
@@ -677,50 +676,6 @@ impl Lowering<'_> {
             }
         }
         Ok(table)
-    }
-
-    // unproved(pending #5244)
-    fn dedup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Dedup(dedup) = &of.does else {
-            return Err(table);
-        };
-        if dedup.other {
-            return Err(table);
-        }
-        let (names, items) = (&dedup.names, &dedup.keys);
-        let mut empty = MissingKey::Drop;
-        for option in &of.options {
-            match (option.name.as_str(), flag(&option.value)) {
-                ("keepempty", Some(true)) => empty = MissingKey::Alone,
-                (_, Some(false)) => {}
-                _ => return Err(table),
-            }
-        }
-        let n = match dedup.number.as_deref().map(str::parse::<u32>) {
-            None => Limit::by(Who::Default, 1),
-            Some(Ok(n @ 1..)) => Limit::stated(n),
-            Some(_) => return Err(table),
-        };
-        if names.is_empty() {
-            return Err(table);
-        }
-        let mut table = table;
-        let keys = names.iter().map(|n| self.field(n, &table).term).collect();
-        let order = table.running(self.session.profile);
-        if !items.is_empty() {
-            // `sortby` orders what is left, and the first of each stays as it
-            // came.
-            let Some(by) = super::sorted::sort_keys(items, false, &table) else {
-                return Err(table);
-            };
-            table.order = Running::By(by);
-        }
-        let order = if items.is_empty() {
-            order
-        } else {
-            table.running(self.session.profile)
-        };
-        Ok(table.with(|plan| plan.keep(n, Keys::by(keys, empty), order)))
     }
 
     // unproved(pending #5244)
