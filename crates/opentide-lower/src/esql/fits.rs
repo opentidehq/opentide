@@ -228,6 +228,34 @@ pub(super) open spec fn rows_hold() -> bool {
         }
 }
 
+/// What the engine answers where it is asked for `-x` or `a % b` itself, which the
+/// lowering does where the row's expression is too large to be written: what the row
+/// gives.
+///
+/// This is assumed, and no test holds it. It is Elasticsearch's answer but for a few
+/// values, since a question has the values and not their types: the smallest `integer`,
+/// whose `-x` is null there (what is written around the row makes both null), `-x` of the
+/// double 0, which is -0.0 there, `%` of a whole number past 2^53 beside a double, which
+/// Elasticsearch rounds first, and types that it refuses.
+#[verifier::opaque]
+pub(super) open spec fn operators_answer(e: Env, own: Map<Text, Text>, now: int) -> bool {
+    &&& forall|v: Value|
+        crate::told::answer(e, meaning::upper("-"@), seq![v]) == #[trigger] negation_row(
+            e,
+            own,
+            now,
+            v,
+        )
+    &&& forall|a: Value, b: Value|
+        crate::told::answer(e, meaning::upper("%"@), seq![a, b]) == #[trigger] rest_row(
+            e,
+            own,
+            now,
+            a,
+            b,
+        )
+}
+
 /// Whether a question, a world and a scope are those of the lowering's state. It
 /// reads nothing of the scope but its row, so it stays in the body of a
 /// `list_map`, where the elements differ.
@@ -246,6 +274,7 @@ pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> boo
     &&& q.cols == cols_of(l.env)
     &&& singles_hold(q)
     &&& rows_hold()
+    &&& operators_answer(q.env, q.own, q.now)
 }
 
 // Walking an expression -------------------------------------------------------------
