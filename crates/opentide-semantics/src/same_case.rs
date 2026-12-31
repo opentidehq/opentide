@@ -244,6 +244,28 @@ pub proof fn lemma_read_escape_a(r: Text, f: Flags, seen: bool)
     }
 }
 
+/// (c) `(?i)` before a text, and that text where the letter case is `simple`, match
+/// alike, in every dialect but `java`.
+pub proof fn lemma_regex_flag_in(d: Dialect, p: Text, flags: Text, asks: Asks, s: Text)
+    requires
+        d is Re2 || d is Pcre || d is Rust,
+    ensures
+        regex_matches(d, "(?i)"@ + p, flags, Case::Exact, asks, s) == regex_matches(
+            d,
+            p,
+            flags,
+            Case::Simple,
+            asks,
+            s,
+        ),
+{
+    reveal(read_pattern);
+    reveal(regex_matches);
+    let f = reader_flags(flags, Case::Exact);
+    assert(reader_flags(flags, Case::Simple) == Flags { case: Case::Simple, ..f });
+    lemma_read_flag(d, p, f, asks is First || asks is Groups);
+}
+
 /// (c) For the reader, `(?i)` before a text, and that text, are read alike where
 /// the letter case of the second is `simple`.
 pub proof fn lemma_regex_flag(p: Text, flags: Text, asks: Asks, s: Text)

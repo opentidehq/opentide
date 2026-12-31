@@ -3,11 +3,23 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::addresses::is_cidr;
+#[cfg(verus_keep_ghost)]
 use super::chosen_said::{asks_none, chooses};
+#[cfg(verus_keep_ghost)]
+use super::finds::is_match;
+#[cfg(verus_keep_ghost)]
+use super::included::is_in;
+#[cfg(verus_keep_ghost)]
+use super::parted::is_split;
 #[cfg(verus_keep_ghost)]
 use super::reach::{in_64, lemma_reach_part, told_reach};
 #[cfg(verus_keep_ghost)]
+use super::replaced_said::is_replace;
+#[cfg(verus_keep_ghost)]
 use super::said::lemma_truth_is;
+#[cfg(verus_keep_ghost)]
+use super::texts_said::{is_shown, is_text_call};
 #[cfg(verus_keep_ghost)]
 use super::{
     Made, Meant, Val, asked, compare_holds, held_by, is_covered, made_said, told_condition,
@@ -78,6 +90,13 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| name == "nullif"@ && args.len() == 2
     ||| chooses(name, args.len())
     ||| asks_none(name) && args.len() == 0
+    ||| is_text_call(name, args)
+    ||| is_shown(name, args)
+    ||| is_match(name, args)
+    ||| is_cidr(name, args)
+    ||| is_replace(name, args)
+    ||| is_split(name, args)
+    ||| is_in(name, args)
 }
 
 /// An argument is a smaller expression.
@@ -160,14 +179,14 @@ pub(in crate::spl) proof fn lemma_argument_taken(
 
 /// A condition's call is one to the type check.
 #[verifier::spinoff_prover]
-proof fn lemma_condition_type(of: Expr, name: Seq<char>, args: Seq<Expr>)
+pub(super) proof fn lemma_condition_type(of: Expr, name: Seq<char>, args: Seq<Expr>)
     requires
         calls_it(of, name, args),
-        asks_one(name) || name == "like"@,
+        asks_one(name) || name == "like"@ || name == "match"@ || name == "cidrmatch"@,
     ensures
         told_condition(of),
 {
-    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "if" "case" "coalesce" "ifnull" "min" "max"
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "match" "cidrmatch" "if" "case" "coalesce" "ifnull" "min" "max"
         "nullif" "split" "mvzip" "null"];
     reveal(told_condition);
     assert(is_condition(name));
@@ -200,11 +219,12 @@ proof fn lemma_null_made(on: On, name: Seq<char>, args: Seq<Meant>, written: Seq
 #[verifier::spinoff_prover]
 proof fn lemma_chooses_none(name: Seq<char>, args: Seq<Meant>)
     requires
-        name == "isnum"@ || name == "isstr"@ || name == "like"@,
+        name == "isnum"@ || name == "isstr"@ || name == "like"@ || name == "match"@ || name
+            == "cidrmatch"@,
     ensures
         chosen(name, args) is None,
 {
-    letters!["isnum" "isstr" "like" "isnull" "isnotnull" "if" "case" "validate" "coalesce" "ifnull"
+    letters!["isnum" "isstr" "like" "match" "cidrmatch" "isnull" "isnotnull" "if" "case" "validate" "coalesce" "ifnull"
         "nullif" "null" "true" "false"];
 }
 
@@ -212,11 +232,12 @@ proof fn lemma_chooses_none(name: Seq<char>, args: Seq<Meant>)
 #[verifier::spinoff_prover]
 proof fn lemma_no_text_function(name: Seq<char>)
     requires
-        name == "isnum"@ || name == "isstr"@ || name == "like"@,
+        name == "isnum"@ || name == "isstr"@ || name == "like"@ || name == "match"@ || name
+            == "cidrmatch"@,
     ensures
         !calls::texts::is_one(name),
 {
-    letters!["isnum" "isstr" "like" "len" "length" "lower" "ltrim" "md5" "replace" "rtrim" "sha1"
+    letters!["isnum" "isstr" "like" "match" "cidrmatch" "len" "length" "lower" "ltrim" "md5" "replace" "rtrim" "sha1"
         "sha256" "sha512" "substr" "tostring" "trim" "upper" "urldecode"];
 }
 
@@ -224,11 +245,12 @@ proof fn lemma_no_text_function(name: Seq<char>)
 #[verifier::spinoff_prover]
 proof fn lemma_no_list_function(name: Seq<char>)
     requires
-        name == "isnum"@ || name == "isstr"@ || name == "like"@,
+        name == "isnum"@ || name == "isstr"@ || name == "like"@ || name == "match"@ || name
+            == "cidrmatch"@,
     ensures
         !calls::lists::is_one(name),
 {
-    letters!["isnum" "isstr" "like" "mvappend" "mvcount" "mvdedup" "mvfind" "mvindex" "mvjoin"
+    letters!["isnum" "isstr" "like" "match" "cidrmatch" "mvappend" "mvcount" "mvdedup" "mvfind" "mvindex" "mvjoin"
         "mvsort" "mvzip" "split"];
 }
 
@@ -244,6 +266,16 @@ proof fn lemma_conditions_give(name: Seq<char>, args: Seq<Meant>, written: Seq<E
             ==> calls::conditions::given(name, args, written) == Some(
             like_holds(args[0], written_text(written[1])->0),
         ),
+        name == "match"@ && args.len() == 2 && written_text(written[1]) is Some
+            ==> calls::conditions::given(name, args, written) == calls::conditions::matched(
+            args[0],
+            written_text(written[1])->0,
+        ),
+        name == "cidrmatch"@ && args.len() == 2 && written_text(written[0]) is Some
+            ==> calls::conditions::given(name, args, written) == calls::conditions::in_net(
+            written_text(written[0])->0,
+            args[1],
+        ),
 {
     hide(like_holds);
     hide(is_number);
@@ -251,7 +283,7 @@ proof fn lemma_conditions_give(name: Seq<char>, args: Seq<Meant>, written: Seq<E
     hide(calls::conditions::is_whole);
     hide(calls::conditions::matched);
     hide(calls::conditions::in_net);
-    letters!["isint" "isnum" "isstr" "like" "match"];
+    letters!["isint" "isnum" "isstr" "like" "match" "cidrmatch"];
 }
 
 /// A call of one of them is what the conditions say.
@@ -263,7 +295,8 @@ pub(in crate::spl) proof fn lemma_condition_given(
     written: Seq<Expr>,
 )
     requires
-        name == "isnum"@ || name == "isstr"@ || name == "like"@,
+        name == "isnum"@ || name == "isstr"@ || name == "like"@ || name == "match"@ || name
+            == "cidrmatch"@,
         args.len() == written.len(),
     ensures
         calls::given(on, name, args, written) == calls::conditions::given(name, args, written),
@@ -277,6 +310,50 @@ pub(in crate::spl) proof fn lemma_condition_given(
     lemma_no_text_function(name);
     lemma_no_list_function(name);
     assert(calls::conditions::is_one(name));
+}
+
+/// What `match` and `cidrmatch` give by what is written and the other value, where the
+/// meaning says it.
+pub(super) open spec fn found_by(name: Seq<char>, args: Seq<Meant>, written: Seq<Expr>) -> Option<
+    Meant,
+> {
+    if name == "match"@ {
+        calls::conditions::matched(args[0], written_text(written[1])->0)
+    } else {
+        calls::conditions::in_net(written_text(written[0])->0, args[1])
+    }
+}
+
+/// A call of them gives it.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_condition_call(
+    on: On,
+    of: Expr,
+    name: Seq<char>,
+    args: Seq<Meant>,
+    written: Seq<Expr>,
+)
+    requires
+        name == "match"@ && written_text(written[1]) is Some || name == "cidrmatch"@
+            && written_text(written[0]) is Some,
+        args.len() == 2,
+        written.len() == 2,
+        found_by(name, args, written) is Some,
+    ensures
+        settled(on.cols, of, call_made(on, name, args, written)) == found_by(
+            name,
+            args,
+            written,
+        )->0,
+{
+    hide(settled);
+    hide(chosen);
+    hide(calls::conditions::given);
+    letters!["match" "cidrmatch"];
+    lemma_chooses_none(name, args);
+    lemma_condition_given(on, name, args, written);
+    lemma_conditions_give(name, args, written);
+    lemma_condition_settled(on.cols, of, call_made(on, name, args, written));
 }
 
 /// What each says of its first argument.

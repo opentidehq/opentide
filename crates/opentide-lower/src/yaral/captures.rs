@@ -25,8 +25,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::CaptureGroup;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::pattern::{Found, Tree, Want, first_in, fresh, matches_from, outcomes_in};
 use opentide_semantics::text::Asks;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Match, read_pattern, regex_matches};
@@ -57,6 +55,8 @@ use crate::form::{Choice, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, call_json, each, plainly, put_in, says_term};
 use crate::profile::Given;
+#[cfg(verus_keep_ghost)]
+use crate::texts::groups::lemma_match_groups;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, worth};
 
@@ -128,42 +128,6 @@ spec fn takes(pattern: Text, group: nat, every: bool) -> means::Function {
     }
 }
 
-/// Whether each match has as many groups.
-spec fn have_groups(found: Seq<Found>, groups: nat) -> bool {
-    forall|i: int| 0 <= i < found.len() ==> (#[trigger] found[i]).end.groups.len() == groups
-}
-
-/// Each match of a pattern has its groups.
-#[verifier::spinoff_prover]
-proof fn lemma_grouped(dialect: Dialect, t: Tree, s: Text, groups: nat, at: nat, last: Option<nat>)
-    ensures
-        have_groups(matches_from(dialect, t, s, groups, at, last), groups),
-    decreases s.len() + 1 - at,
-{
-    if at <= s.len() {
-        let of = opentide_semantics::pattern::outcomes(t, s, fresh(at, groups));
-        outcomes_in(t, s, fresh(at, groups), groups);
-        first_in(of, Want::Any, s, at, groups);
-        first_in(of, Want::Past(at), s, at, groups);
-        let any = opentide_semantics::pattern::from_here(t, s, groups, at, Want::Any);
-        let past = opentide_semantics::pattern::from_here(t, s, groups, at, Want::Past(at));
-        assert(any matches Some(x) ==> x.groups.len() == groups);
-        assert(past matches Some(y) ==> y.groups.len() == groups);
-        if let Some(x) = any {
-            if at < x.at && x.at <= s.len() {
-                lemma_grouped(dialect, t, s, groups, x.at, Some(x.at));
-            }
-        }
-        if let Some(y) = past {
-            if at < y.at && y.at <= s.len() {
-                lemma_grouped(dialect, t, s, groups, y.at, Some(y.at));
-            }
-        }
-        lemma_grouped(dialect, t, s, groups, at + 1, Some(at));
-        lemma_grouped(dialect, t, s, groups, at + 1, last);
-    }
-}
-
 /// The matches that are found have the whole match and each group of the pattern.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_found(pattern: Text, every: bool, s: Text)
@@ -185,16 +149,7 @@ pub(super) proof fn lemma_found(pattern: Text, every: bool, s: Text)
             0 <= i < found.len() ==> (#[trigger] found[i]).groups.len() == of.groups + 1
                 && found[i].groups[0] is Some),
 {
-    reveal(regex_matches);
-    if let Some(of) = read_pattern(
-        Dialect::Re2,
-        pattern,
-        Seq::empty(),
-        Case::Exact,
-        asked_of(every),
-    ) {
-        lemma_grouped(Dialect::Re2, of.tree, s, of.groups, 0, None);
-    }
+    lemma_match_groups(Dialect::Re2, pattern, Case::Exact, asked_of(every), s);
 }
 
 /// The groups of each match are the texts that the meaning takes of it.
