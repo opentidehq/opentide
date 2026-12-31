@@ -12,16 +12,18 @@ use super::convert::{self, custom, member, on_row, unset};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
     goes_on, is_bool_of, is_column, is_converted, is_nothing, is_part, is_written_text, known,
-    lemma_a_let, lemma_a_member, lemma_as_term, lemma_as_test, lemma_chain, lemma_every,
-    lemma_first_term, lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum,
-    lemma_minus, lemma_minus_written, lemma_named, lemma_negated, lemma_no_relation,
-    lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed, lemma_ranged, lemma_searched,
-    lemma_some, lemma_two_compared, lemma_unlisted, parts_of, signs_of, tells_compared,
-    tells_listed, tells_searched, walks, walks_each, walks_let, walks_term, walks_terms,
-    walks_test,
+    lemma_a_call, lemma_a_let, lemma_a_member, lemma_as_term, lemma_as_test, lemma_chain,
+    lemma_every, lemma_first_term, lemma_kept, lemma_let_value, lemma_level, lemma_literal,
+    lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named, lemma_negated,
+    lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed,
+    lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
+    lemma_untold_call, parts_of, signs_of, tells_compared, tells_listed, tells_searched, values_of,
+    walks, walks_each, walks_let, walks_term, walks_terms, walks_test,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::found;
+use super::meaning::calls::all_values;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{found, own_function};
 #[cfg(verus_keep_ghost)]
 use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
@@ -30,7 +32,7 @@ use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type};
-use super::{Held, Kql, arithmetic, calls, compared};
+use super::{Held, Kql, arithmetic, calls, compared, told_calls};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::under;
@@ -164,6 +166,41 @@ impl Expressed {
             Self::Test(test) => super::fits(test.draft()),
         }
     }
+}
+
+/// Whether a call is of a function that the query defines.
+#[verus_spec(r =>
+    ensures
+        r == (own_function(*call) is Some),
+)]
+fn is_own(call: &Call) -> bool {
+    match &call.stands {
+        Stands::Let(one) => matches!(&one.of, Of::Function(_)),
+        _ => false,
+    }
+}
+
+/// Whether each of some arguments is a value.
+#[verus_spec(r =>
+    ensures
+        r == all_values(args@),
+)]
+fn are_values(args: &[Argument]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] args@[j] is Of,
+        decreases args@.len() - i,
+    ))]
+    while i < args.len() {
+        if !matches!(&args[i], Argument::Of(_)) {
+            proof! { assert(!(args@[i as int] is Of)); }
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// The minus of a literal whole number or span, as the constant it is.
@@ -563,6 +600,7 @@ impl Kql<'_> {
             }
             Says::Minus(..) => self.minus(of, row),
             Says::Member(..) => self.named_member(of, row),
+            Says::Call(..) => self.told_call(of, row),
             Says::Name(name) => {
                 let r = self.name(name, row);
                 proof! { assert(walks(k, row0, *self, *row, *of, r)); }
@@ -670,6 +708,84 @@ impl Kql<'_> {
         let (term, ty) = convert::negative(self.s.followed(), term, ty);
         proof! { lemma_minus(k, row0, *self, *row, *of, **operand, made, (term, ty)); }
         Expressed::Value(term, ty)
+    }
+
+    /// A call that its name and its values decide ([`told_calls`](super::told_calls)); any
+    /// other by [`Kql::elsewhere`].
+    #[verus_spec(r =>
+        requires
+            of.says is Call,
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn told_call(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Call(call) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        let name = call.name.as_str();
+        let profile = self.s.followed();
+        let way = if row.aggregates.is_some() || is_own(call) || !are_values(&call.args) {
+            None
+        } else {
+            told_calls::way_of(profile, name, call.args.len())
+        };
+        let Some(way) = way else {
+            let r = as_part(self.elsewhere(of, row));
+            proof! { lemma_untold_call(k, row0, *self, *row, *of, *call, r); }
+            return r;
+        };
+        let all = self.arguments(&call.args, row);
+        proof_decl! { let ghost made = all@; }
+        let r = told_calls::called(profile, way, name, all);
+        proof! { lemma_a_call(k, row0, *self, *row, *of, *call, made, r); }
+        Expressed::Value(r.0, r.1)
+    }
+
+    /// The values of a call as terms, in their order.
+    #[verus_spec(r =>
+        requires
+            all_values(of@),
+        ensures
+            r@.len() == of@.len(),
+            forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).0.formal()),
+            walks_terms(*old(self), *old(row), *final(self), *final(row), values_of(of@), r@),
+        decreases of@, 0nat,
+    )]
+    fn arguments(&mut self, of: &[Argument], row: &mut Row<'_>) -> Vec<(Term, Type)> {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; let ghost parts = values_of(of@); }
+        let mut all: Vec<(Term, Type)> = Vec::with_capacity(of.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                all_values(of@),
+                parts == values_of(of@),
+                all@.len() == i,
+                forall|j: int| 0 <= j < all@.len() ==> plainly((#[trigger] all@[j]).0.formal()),
+                walks_terms(k, row0, *self, *row, parts.take(i as int), all@),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            proof_decl! { let ghost (k1, row1, made) = (*self, *row, all@); }
+            proof! { assert(of@[i as int] is Of); }
+            let one = match &of[i] {
+                Argument::Of(value) => self.term(value, row),
+                // Every argument is a value.
+                _ => return all,
+            };
+            all.push(one);
+            proof! {
+                assert(of@[i as int] is Of);
+                lemma_one_more_term(k, row0, k1, row1, *self, *row, parts, i as int, made, one);
+                assert(made.push(one) =~= all@);
+            }
+            i += 1;
+        }
+        proof! { assert(parts.take(i as int) =~= parts); }
+        all
     }
 
     /// `a.b`.

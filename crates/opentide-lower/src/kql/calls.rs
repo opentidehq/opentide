@@ -61,6 +61,8 @@ use super::meaning::times::{
 use super::meaning::values::{anything, asks, bind, converted as value_converted, of_all};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, loose, number_type, type_named};
+#[cfg(verus_keep_ghost)]
+use super::rows::no_constant;
 use super::rows::{given, made};
 use super::scalar::Expressed;
 #[cfg(verus_keep_ghost)]
@@ -2826,13 +2828,12 @@ fn one_after(types: &[Type], skipped: usize) -> Type {
     ensures
         r matches Expressed::Test(test) ==> is_test && get(term.formal(), "bool"@)
             == Some(test.formal()),
-        r matches Expressed::Value(x, ty) ==> ty == gives && plainly(x.formal()) && (if get(
+        r matches Expressed::Value(x, ty) ==> ty == gives && plainly(x.formal()) && (no_constant(term.formal()) ==> no_constant(x.formal())) && (if get(
             term.formal(),
             "box"@,
         ) is Some && gives == Type::Str {
             forall|w: World, at: Scope, may: Comes| #[trigger]
-                worth_any(w, term, at, may) && (forall|f: Fate<Value>| #[trigger]
-                    may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing)) ==> worth_any(
+                worth_any(w, term, at, may) ==> worth_any(
                     w,
                     x,
                     at,
