@@ -710,6 +710,7 @@ impl Lowerer<'_> {
             ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(60))]
     fn sort_key(
         &self,
         key: &SortKey,
