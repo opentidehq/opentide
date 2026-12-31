@@ -16,7 +16,7 @@ const BROKEN: &str = "%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)";
 #[verus_verify]
 impl Lowering<'_> {
     // unproved(pending #5244): a regular expression finds the broken escapes, which the
-    // prover would have to read as the meaning reads an address.
+    // prover would have to read as `from_url` of the meaning does.
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
