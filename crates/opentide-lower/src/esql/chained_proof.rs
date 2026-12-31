@@ -352,7 +352,7 @@ proof fn lemma_all_order(all: Seq<int>, n: nat)
 }
 
 /// An order has every place.
-proof fn lemma_order_all(found: Seq<int>, n: nat)
+pub(super) proof fn lemma_order_all(found: Seq<int>, n: nat)
     requires
         is_order(found, n),
     ensures

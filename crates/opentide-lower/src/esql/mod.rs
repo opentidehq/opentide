@@ -90,6 +90,8 @@ mod stats_values;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
+#[cfg(verus_keep_ghost)]
+mod turned_proof;
 pub(crate) mod value;
 mod widened;
 
