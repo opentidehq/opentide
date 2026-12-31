@@ -11,16 +11,19 @@ use vstd::prelude::*;
 use super::convert::{self, custom, member, on_row, unset};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
-    goes_on, is_bool_of, is_column, is_converted, is_nothing, is_part, known, lemma_a_let,
-    lemma_as_term, lemma_as_test, lemma_chain, lemma_every, lemma_first_term, lemma_kept,
-    lemma_let_value, lemma_level, lemma_literal, lemma_long_sum, lemma_named, lemma_negated,
-    lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_placed, lemma_ranged,
-    lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted, parts_of, signs_of,
-    tells_compared, tells_searched, walks, walks_each, walks_let, walks_term, walks_terms,
+    goes_on, is_bool_of, is_column, is_converted, is_nothing, is_part, is_written_text, known,
+    lemma_a_let, lemma_a_member, lemma_as_term, lemma_as_test, lemma_chain, lemma_every,
+    lemma_first_term, lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum,
+    lemma_minus, lemma_minus_written, lemma_named, lemma_negated, lemma_no_relation,
+    lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed, lemma_ranged, lemma_searched,
+    lemma_some, lemma_two_compared, lemma_unlisted, parts_of, signs_of, tells_compared,
+    tells_listed, tells_searched, walks, walks_each, walks_let, walks_term, walks_terms,
     walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::found;
+#[cfg(verus_keep_ghost)]
+use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
 use super::searched::text_says;
 use super::searched::{self, TextOp};
@@ -32,10 +35,11 @@ use super::{Held, Kql, arithmetic, calls, compared};
 use crate::form::Value as _;
 use crate::form::under;
 use crate::form::{
-    Aggregate, Argument as BoxArgument, Boxed, Constant, Keys, Predicate, Term, Via, Why,
+    Aggregate, Argument as BoxArgument, Boxed, Constant, Duration, Keys, Predicate, Term, Via, Why,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::{dressed, plainly};
+use crate::made::{dressed, lemma_json, plainly};
+use crate::profile::Profile;
 use crate::session::Session;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_read, value_in};
@@ -162,6 +166,27 @@ impl Expressed {
     }
 }
 
+/// The minus of a literal whole number or span, as the constant it is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((c, ty)) => is_minus_written(*of, c, ty),
+            None => !writes_minus(*of),
+        },
+)]
+fn minus_of_literal(of: &Expr) -> Option<(Constant, Type)> {
+    let Says::Literal(literal) = &of.says else {
+        return None;
+    };
+    match &literal.value {
+        Some((Constant::Int(n), ty)) if *n != i64::MIN => Some((Constant::Int(-*n), *ty)),
+        Some((Constant::Duration(Duration(n)), ty)) if *n != i64::MIN => {
+            Some((Constant::Duration(Duration(-*n)), *ty))
+        }
+        _ => None,
+    }
+}
+
 /// An operator without the `!` before it.
 fn without_bang(written: &str) -> &str {
     written.trim_start_matches('!')
@@ -244,6 +269,124 @@ fn as_part(made: Expressed) -> Expressed {
         }
     }
     made
+}
+
+/// Whether the query writes each of these as a literal.
+#[verus_spec(r =>
+    ensures
+        r == (forall|i: int| 0 <= i < of@.len() ==> (#[trigger] of@[i]).says is Literal),
+)]
+fn are_literals(of: &[Expr]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] of@[k]).says is Literal,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if !matches!(of[i].says, Says::Literal(_)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether each of these is a constant text. A list with only such beside a text is
+/// compared as it is ([`convert::elements_as`]).
+#[verus_spec(r =>
+    ensures
+        r == (forall|i: int| 0 <= i < of@.len() ==> is_written_text(#[trigger] of@[i])),
+)]
+fn are_written_texts(of: &[(Term, Type)]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|k: int| 0 <= k < i ==> is_written_text(#[trigger] of@[k]),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        let is_text = match of[i].0.as_constant() {
+            Some((value, None)) => {
+                proof! { lemma_json(*value); }
+                matches!(value.kind, Is::Str(_))
+            }
+            _ => false,
+        };
+        if !is_text || !matches!(of[i].1, Type::Str) {
+            proof! { assert(!is_written_text(of@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The test of a list, of any values.
+// unproved(pending #5243)
+#[verus_verify(external_body)]
+fn listed_any(
+    profile: &Profile,
+    left: (Term, Type),
+    mut values: Vec<(Term, Type)>,
+    written: &str,
+) -> Predicate {
+    let how = membership_of(without_bang(written));
+    let any = matches!(how, Membership::Texts(TextOp::Listed, Quantor::Any));
+    if any && convert::has_null_among(&values) {
+        // `has_any` finds a null in every value, also in one that is null.
+        let values = values.into_iter().map(|(value, _)| value).collect();
+        return compared::settled(profile, left, values, true).written(written);
+    }
+    if let Some(to) = element_type(&how, left.1) {
+        values = convert::elements_as(profile, values, to);
+    }
+    // `in~` of what has no letter case is `in`.
+    let how = match how {
+        Membership::Texts(TextOp::Caseless, _) if is_caseless(left.1) => Membership::Among,
+        other => other,
+    };
+    match how {
+        Membership::Texts(op, Quantor::All) if compared::has_run_time_list(&values) => {
+            searched::all_found(profile, op, written, &left, values)
+        }
+        Membership::Texts(op, how) => searched::on_text(profile, op, written, left, values, how),
+        Membership::Among | Membership::Unsaid => compared::among(profile, left, values, written),
+    }
+}
+
+/// The test of a list of texts that the query writes, beside a text.
+#[verus_spec(r =>
+    requires
+        plainly(left.0.formal()),
+        forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).0.formal()),
+        written@ == "in"@ || written@ == "!in"@ || written@ == "has_any"@ || written@ == "has_all"@,
+        left.1 == Type::Str,
+        forall|i: int| 0 <= i < values@.len() ==> is_written_text(#[trigger] values@[i]),
+    ensures
+        tells_listed(profile.says().rows, written@, left, values@, r),
+)]
+fn listed_texts(
+    profile: &Profile,
+    left: (Term, Type),
+    values: Vec<(Term, Type)>,
+    written: &str,
+) -> Predicate {
+    proof! {
+        reveal_strlit("in");
+        reveal_strlit("!in");
+        reveal_strlit("has_any");
+        reveal_strlit("has_all");
+    }
+    if written == "has_any" {
+        return searched::on_text(profile, TextOp::Listed, written, left, values, Quantor::Any);
+    }
+    if written == "has_all" {
+        return searched::on_text(profile, TextOp::Listed, written, left, values, Quantor::All);
+    }
+    compared::among(profile, left, values, written)
 }
 
 /// The value that `not(…)` negates.
@@ -412,11 +555,14 @@ impl Kql<'_> {
             Says::Compare(..) => self.two_compared(of, row),
             Says::Between(..) => self.ranged(of, row),
             Says::Chain(..) => self.chain(of, row),
+            Says::Among(..) => self.one_of(of, row),
             Says::Plus(operand) => {
                 let (term, ty) = self.term(operand, row);
                 proof! { lemma_kept(k, row0, *self, *row, *of, **operand, (term, ty)); }
                 Expressed::Value(term, ty)
             }
+            Says::Minus(..) => self.minus(of, row),
+            Says::Member(..) => self.named_member(of, row),
             Says::Name(name) => {
                 let r = self.name(name, row);
                 proof! { assert(walks(k, row0, *self, *row, *of, r)); }
@@ -496,6 +642,59 @@ impl Kql<'_> {
         Expressed::Test(r)
     }
 
+    /// `-a`.
+    #[verus_spec(r =>
+        requires
+            of.says is Minus,
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn minus(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Minus(operand) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        if let Some((value, ty)) = minus_of_literal(operand) {
+            proof_decl! { let ghost c = value; }
+            let term = Term::constant(value);
+            proof! {
+                lemma_constant_read(c, term.formal());
+                lemma_minus_written(k, row0, *of, **operand, c, term, ty);
+            }
+            return Expressed::Value(term, ty);
+        }
+        let (term, ty) = self.term(operand, row);
+        proof_decl! { let ghost made = (term, ty); }
+        let (term, ty) = convert::negative(self.s.followed(), term, ty);
+        proof! { lemma_minus(k, row0, *self, *row, *of, **operand, made, (term, ty)); }
+        Expressed::Value(term, ty)
+    }
+
+    /// `a.b`.
+    #[verus_spec(r =>
+        requires
+            of.says is Member,
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn named_member(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Member(object, name) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        let (term, ty) = self.term(object, row);
+        proof_decl! { let ghost made = (term, ty); }
+        let object_as_any = self.converted(term, ty, Type::Dyn);
+        let text = Term::text(name);
+        let r = member(object_as_any, text);
+        proof! { lemma_a_member(k, row0, *self, *row, *of, **object, made, (object_as_any, text, r)); }
+        Expressed::Value(r, Type::Dyn)
+    }
+
     /// `a + b - c`, `a * b / c`, from the left.
     #[verus_spec(r =>
         requires
@@ -552,6 +751,77 @@ impl Kql<'_> {
         let r = arithmetic::from_left(profile, all, &signs);
         proof! { lemma_chain(k, row0, *self, *row, *of, made, r); }
         Expressed::Value(r.0, r.1)
+    }
+
+    /// `a in (b, c)`, `a has_any (b, c)`, where the query writes each as a literal; any other list by
+    /// [`Kql::elsewhere`].
+    #[verus_spec(r =>
+        requires
+            of.says is Among,
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn one_of(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Among(written, lhs, set) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        let written = written.as_str();
+        let listed = match set {
+            Set::Listed(values) => values,
+            Set::Table(_) => return as_part(self.elsewhere(of, row)),
+        };
+        let is_read =
+            written == "in" || written == "!in" || written == "has_any" || written == "has_all";
+        if !is_read || !are_literals(listed) {
+            return as_part(self.elsewhere(of, row));
+        }
+        let left = self.term(lhs, row);
+        proof_decl! { let ghost (k1, row1) = (*self, *row); }
+        let values = self.values(listed, row);
+        proof_decl! { let ghost (was, made) = (left, values@); }
+        let profile = self.s.followed();
+        let r = if matches!(left.1, Type::Str) && are_written_texts(&values) {
+            listed_texts(profile, left, values, written)
+        } else {
+            listed_any(profile, left, values, written)
+        };
+        proof! { lemma_one_of(k, row0, k1, row1, *self, *row, *of, was, made, r); }
+        Expressed::Test(r)
+    }
+
+    /// Several expressions as terms, in their order.
+    #[verus_spec(r =>
+        ensures
+            forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).0.formal()),
+            walks_terms(*old(self), *old(row), *final(self), *final(row), of@, r@),
+        decreases of@, 0nat,
+    )]
+    fn values(&mut self, of: &[Expr], row: &mut Row<'_>) -> Vec<(Term, Type)> {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let mut all: Vec<(Term, Type)> = Vec::with_capacity(of.len());
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                forall|j: int| 0 <= j < all@.len() ==> plainly((#[trigger] all@[j]).0.formal()),
+                walks_terms(k, row0, *self, *row, of@.take(i as int), all@),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            proof_decl! { let ghost (k1, row1, made) = (*self, *row, all@); }
+            let one = self.term(&of[i], row);
+            all.push(one);
+            proof! {
+                lemma_one_more_term(k, row0, k1, row1, *self, *row, of@, i as int, made, one);
+                assert(made.push(one) =~= all@);
+            }
+            i += 1;
+        }
+        proof! { assert(of@.take(i as int) =~= of@); }
+        all
     }
 
     /// The tests of several expressions, in their order.
@@ -803,8 +1073,6 @@ impl Kql<'_> {
     fn elsewhere(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
         match &of.says {
             Says::Among(written, lhs, set) => self.membership(of.at, written, lhs, set, row),
-            Says::Minus(operand) => self.minus(operand, row),
-            Says::Member(object, name) => self.named_member(object, name, row),
             // `$left.a` is of a join's `on`, which reads its pairs itself.
             // Anywhere else nothing has a left or a right.
             Says::Side(..) => self.lost(of.at, "."),
@@ -823,6 +1091,8 @@ impl Kql<'_> {
             | Says::Between(..)
             | Says::Chain(..)
             | Says::Plus(_)
+            | Says::Minus(_)
+            | Says::Member(..)
             | Says::Name(_) => self.lost(of.at, "an expression"),
         }
     }
@@ -859,23 +1129,10 @@ impl Kql<'_> {
         }
     }
 
-    /// `-a`.
-    fn minus(&mut self, operand: &Expr, row: &mut Row<'_>) -> Expressed {
-        let (term, ty) = self.term(operand, row);
-        let (term, ty) = convert::negative(self.s.profile, term, ty);
-        Expressed::Value(term, ty)
-    }
-
     /// An expression as the `dynamic` value that `a.b` and `a[b]` look into.
     fn typed_loosely(&mut self, of: &Expr, row: &mut Row<'_>) -> Term {
         let (object, ty) = self.term(of, row);
         self.converted(object, ty, Type::Dyn)
-    }
-
-    /// `a.b`.
-    fn named_member(&mut self, object: &Expr, name: &str, row: &mut Row<'_>) -> Expressed {
-        let object = self.typed_loosely(object, row);
-        Expressed::Value(member(object, Term::text(name)), Type::Dyn)
     }
 
     /// `a[b]`.
@@ -897,36 +1154,11 @@ impl Kql<'_> {
     ) -> Expressed {
         let left = self.term(lhs, row);
         let how = membership_of(without_bang(written));
-        let to = element_type(&how, left.1);
-        let mut values = self.set(set, to, row);
-        let profile = self.s.profile;
-        let any = matches!(how, Membership::Texts(TextOp::Listed, Quantor::Any));
-        if any && convert::has_null_among(&values) {
-            // `has_any` finds a null in every value, also in one that is null.
-            let values = values.into_iter().map(|(value, _)| value).collect();
-            let test = compared::settled(profile, left, values, true);
-            return Expressed::Test(test.written(written));
+        let values = self.set(set, element_type(&how, left.1), row);
+        if matches!(how, Membership::Unsaid) {
+            return self.lost(at, written);
         }
-        if let Some(to) = to {
-            values = convert::elements_as(profile, values, to);
-        }
-        // `in~` of what has no letter case is `in`.
-        let how = match how {
-            Membership::Texts(TextOp::Caseless, _) if is_caseless(left.1) => Membership::Among,
-            other => other,
-        };
-        match how {
-            Membership::Texts(op, Quantor::All) if compared::has_run_time_list(&values) => {
-                let test = searched::all_found(profile, op, written, &left, values);
-                Expressed::Test(test)
-            }
-            Membership::Texts(op, how) => {
-                let test = searched::on_text(profile, op, written, left, values, how);
-                Expressed::Test(test)
-            }
-            Membership::Unsaid => self.lost(at, written),
-            Membership::Among => Expressed::Test(compared::among(profile, left, values, written)),
-        }
+        Expressed::Test(listed_any(self.s.profile, left, values, written))
     }
 
     /// The values of a list: those written, or a table's first column, as a

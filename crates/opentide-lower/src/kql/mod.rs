@@ -23,11 +23,19 @@ mod compared;
 mod convert;
 mod copies;
 #[cfg(verus_keep_ghost)]
+mod found;
+#[cfg(verus_keep_ghost)]
 mod frame;
 mod kinds;
+#[cfg(verus_keep_ghost)]
+mod listed;
 mod literal;
 #[cfg(verus_keep_ghost)]
 pub(super) mod meaning;
+#[cfg(verus_keep_ghost)]
+mod member;
+#[cfg(verus_keep_ghost)]
+mod minus;
 mod outline;
 mod own;
 mod parse;

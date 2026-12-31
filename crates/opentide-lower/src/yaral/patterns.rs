@@ -33,7 +33,7 @@ use super::expr::regex_literal;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered_plain, gives_truth, ready};
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, lemma_fits_fewer};
+use super::fits::{fits, lemma_fits_fewer, proved_in};
 use super::kinds::{behind_flag, pattern_cased};
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_taken, is_read, without_letters};
@@ -213,7 +213,7 @@ impl Lowering<'_, '_> {
         let negated = matches!(op, Compare::Ne);
         let r = self.pattern(value, &written, case, at, negated);
         proof! {
-            if covered(*expr, depth as nat) && old(self).quantified is None {
+            if covered(*expr, depth as nat) && proved_in(*old(self)) {
                 let below = depth as nat + 1;
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
