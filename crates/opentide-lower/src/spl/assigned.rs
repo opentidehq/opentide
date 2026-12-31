@@ -919,6 +919,7 @@ pub(in crate::spl) proof fn lemma_evaluated_eased(
         after.session.speaks() == me.session.speaks(),
         after.session.alone() == me.session.alone(),
         after.session.large() == me.session.large(),
+        after.session.cuts() == me.session.cuts(),
     ensures
         evaluated(was, from, after, to, parts, n),
 {

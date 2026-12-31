@@ -2,7 +2,7 @@
 //!
 //! The promise is [`stage_said`]. A stage is asked of the lowering `was` and a table `from`, and
 //! leaves the lowering `me` and a table `to`. Where it is of a kind that is proved
-//! ([`told_stage`]), the lowering goes on from what it was ([`goes_on`]), and where nothing was
+//! ([`told_stage`], [`stands`]), the lowering goes on from what it was ([`goes_on`]), and where nothing was
 //! cut or guessed on the way, for every `may` with
 //! - `flows(was, from, may)`: what is said of the table before ([`flows`](super::flows)), and
 //! - `reached(.., may)`: each row that the stage asks is within what the expressions are proved
@@ -49,6 +49,7 @@ use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
 use super::meaning::stages::{Flow, Searched, command, on_row};
 use super::plain::{Columns, Does, Expr, Stage};
 use super::renamed::told_rename;
+use super::searched::{search_in_reach, told_search};
 use super::table::Table;
 use crate::form::{Predicate, Value as _};
 use crate::made::{dressed, says, says_plan};
@@ -61,6 +62,7 @@ verus! {
 /// Whether something is said of a stage, where the columns before it are `cols`.
 pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
     match of.does {
+        Does::Search(Some(search)) => told_search(search),
         Does::Where(Some(c)) => told_where(cols, c),
         Does::Eval(Some(parts)) => told_eval(cols, parts@),
         Does::Columns(Columns { minus, names: Some(names) }) => (of.name@ == "table"@ || of.name@
@@ -78,6 +80,7 @@ pub(in crate::spl) open spec fn in_reach(
     row: Record,
 ) -> bool {
     match of.does {
+        Does::Search(Some(search)) => search_in_reach(s, cols, search, row),
         Does::Where(Some(c)) => told_reach(on_row(s, cols, row), c),
         Does::Eval(Some(parts)) => eval_in_reach(s, cols, parts@, row),
         _ => true,
@@ -113,6 +116,11 @@ pub(in crate::spl) open spec fn given(
             may(g, before) && command(asks_of(g, whole), of, first, before, after)
 }
 
+/// Whether a stage stands where it is proved: a `search` that reads the index is not.
+pub(in crate::spl) open spec fn stands(of: Stage, first: bool) -> bool {
+    first ==> !(of.does is Search)
+}
+
 /// What a stage promises, as the head of this module says.
 pub(in crate::spl) open spec fn stage_said(
     was: Lowering,
@@ -122,7 +130,7 @@ pub(in crate::spl) open spec fn stage_said(
     of: Stage,
     first: bool,
 ) -> bool {
-    told_stage(cols_of(from), of) ==> {
+    told_stage(cols_of(from), of) && stands(of, first) ==> {
         &&& goes_on(me, was)
         &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(was.whole(), cols_of(from), of, may) ==> flows(

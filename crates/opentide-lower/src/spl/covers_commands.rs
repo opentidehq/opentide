@@ -19,7 +19,7 @@ use super::plain::{Assigned, Does, Expr, Says, Stage};
 #[cfg(verus_keep_ghost)]
 use super::renamed::told_rename;
 #[cfg(verus_keep_ghost)]
-use super::staged::told_stage;
+use super::staged::{stands, told_stage};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
@@ -115,6 +115,18 @@ proof fn check_rename(cols: Layout, of: Stage)
     reveal_strlit("c");
     reveal_strlit("d");
     assert("a"@[0] == 'a' && "d"@[0] == 'd');
+}
+
+/// `search a=b`, whatever is known of the columns.
+proof fn check_search(cols: Layout, of: Stage)
+    requires
+        of.does matches Does::Search(Some(search)) && search.times@.len() == 0 && (
+        search.terms matches Some(terms) && terms.asks is Compare),
+    ensures
+        told_stage(cols, of),
+        stands(of, false),
+        !stands(of, true),
+{
 }
 
 } // verus!

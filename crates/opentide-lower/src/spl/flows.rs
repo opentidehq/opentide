@@ -43,12 +43,13 @@ use super::meaning::stages::{Flow, Searched, of_events, on_row};
 use super::meaning::values::typing::answers_as_splunk;
 use super::meaning::{Layout, On, is_arrival, open_name};
 use super::table::{Running, Table};
+use super::words::{lemma_spelled_within, spelled, within as cuts_within};
 use crate::form::{Predicate, Term, Value as Formal};
 use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
 use crate::session::refers;
 use crate::told::arranged::{arranged, lemma_kept_in_order, lemma_order_of_kept};
 use crate::told::plans::{
-    Ground, Names, ground, has_all, has_plans, lemma_more_names, lemma_named_table,
+    Ground, Names, ground, has_most, has_plans, lemma_more_names, lemma_named_table,
     lemma_table_less, lemma_table_of, table_of,
 };
 use crate::told::rows::{is_sorted, lemma_filter_on, lemma_map_on, set_on, within};
@@ -73,14 +74,43 @@ pub(in crate::spl) open spec fn as_splunk(g: Ground) -> bool {
         )
 }
 
-/// The plans that a lowering has names for, for the runs of which something is said: Splunk's, and
-/// a lowering that reads SPL's profile.
+/// The plans that a lowering has names for, for the runs of which something is said: Splunk's, of
+/// a module that declares the tokenizers that the lowering asked for, where the lowering reads
+/// SPL's profile.
 pub(in crate::spl) closed spec fn names(me: Lowering) -> Names {
     let spl = me.speaks_spl();
     Names {
         plans: me.session.named(),
         once: me.session.alone(),
-        given: |g: Ground| spl && as_splunk(g),
+        given: |g: Ground| spl && as_splunk(g) && spelled(me.session.cuts(), g.own),
+    }
+}
+
+/// A module that is asked of a lowering declares its tokenizers.
+pub(in crate::spl) proof fn lemma_declared(me: Lowering, w: World)
+    requires
+        has_plans(w, names(me)),
+    ensures
+        admits(w.module, w.env),
+        spelled(me.session.cuts(), ground(w).own),
+{
+    assert((names(me).given)(ground(w)));
+}
+
+/// More tokenizers and more plans take no less for granted.
+pub(in crate::spl) proof fn lemma_grown_names(me: Lowering, of: Lowering)
+    requires
+        me.spoken() == of.spoken(),
+        cuts_within(of.session.cuts(), me.session.cuts()),
+        me.session.named().len() >= of.session.named().len(),
+        forall|i: int|
+            0 <= i < of.session.named().len() ==> #[trigger] of.session.named()[i]
+                == me.session.named()[i],
+    ensures
+        has_most(names(me), names(of)),
+{
+    assert forall|g: Ground| #[trigger] (names(me).given)(g) implies (names(of).given)(g) by {
+        lemma_spelled_within(of.session.cuts(), me.session.cuts(), g.own);
     }
 }
 
@@ -112,12 +142,66 @@ pub(in crate::spl) closed spec fn goes_on(me: Lowering, of: Lowering) -> bool {
     &&& me.elements() == of.elements()
     &&& me.negated == of.negated
     &&& me.spoken() == of.spoken()
-    &&& has_all(names(me), names(of))
+    &&& has_most(names(me), names(of))
     &&& me.cut_parts().len() >= of.cut_parts().len()
     &&& forall|i: int|
         0 <= i < of.cut_parts().len() ==> me.cut_parts()[i] == #[trigger] of.cut_parts()[i]
     &&& me.guesses().len() >= of.guesses().len()
     &&& forall|i: int| 0 <= i < of.guesses().len() ==> me.guesses()[i] == #[trigger] of.guesses()[i]
+}
+
+/// The same of a condition's part, which may turn the flags, and cuts and guesses nothing.
+pub(in crate::spl) closed spec fn grown(me: Lowering, of: Lowering) -> bool {
+    &&& me.whole() == of.whole()
+    &&& me.elements() == of.elements()
+    &&& me.spoken() == of.spoken()
+    &&& me.cut_parts() == of.cut_parts()
+    &&& me.guesses() == of.guesses()
+    &&& me.session.named() == of.session.named()
+    &&& cuts_within(of.session.cuts(), me.session.cuts())
+}
+
+/// A part that changes nothing but the flags and what sets the window has grown nothing.
+pub(in crate::spl) proof fn lemma_grown_flags(me: Lowering, of: Lowering)
+    requires
+        me.session == of.session,
+        me.stays(Lowering { loose: me.loose, negated: me.negated, ..of }),
+    ensures
+        grown(me, of),
+{
+}
+
+/// What grows twice grows.
+pub(in crate::spl) proof fn lemma_grown_on(me: Lowering, mid: Lowering, of: Lowering)
+    requires
+        grown(me, mid),
+        grown(mid, of),
+    ensures
+        grown(me, of),
+{
+}
+
+/// The tokenizers that a word asks for grow what it is read with, and nothing else.
+pub(in crate::spl) proof fn lemma_grown_cuts(me: Lowering, of: Lowering)
+    requires
+        me.same_but_cuts(of),
+        cuts_within(of.session.cuts(), me.session.cuts()),
+    ensures
+        grown(me, of),
+{
+    reveal(Lowering::same_but_cuts);
+}
+
+/// Where the flags are as they were, a lowering that has grown goes on.
+pub(in crate::spl) proof fn lemma_grown_goes_on(me: Lowering, of: Lowering)
+    requires
+        grown(me, of),
+        me.negated == of.negated,
+    ensures
+        goes_on(me, of),
+        cut_free(me, of),
+{
+    lemma_grown_names(me, of);
 }
 
 /// A lowering goes on from itself.
@@ -145,7 +229,7 @@ pub(in crate::spl) proof fn lemma_aside_goes_on(me: Lowering, of: Lowering)
         goes_on(me, of),
 {
     me.lemma_aside_cuts(of);
-    lemma_same_given(me, of);
+    lemma_grown_names(me, of);
 }
 
 /// What goes on from what goes on goes on, and where nothing was cut or guessed in all, nothing
@@ -494,7 +578,7 @@ pub(in crate::spl) proof fn lemma_placed_flow(
         flows(me, from, may),
         after.whole() == me.whole(),
         after.elements() == me.elements(),
-        has_all(names(after), names(me)),
+        has_most(names(after), names(me)),
         dressed(to.plan.formal(), from.plan.formal()) || to.plan == from.plan,
         cols_of(to) == cols_of(from),
         to.order == from.order,
@@ -549,7 +633,7 @@ proof fn lemma_more_known(
 )
     requires
         order_known(of, order, values),
-        has_all(more, of),
+        has_most(more, of),
     ensures
         order_known(more, order, values),
 {
@@ -578,6 +662,7 @@ pub(in crate::spl) proof fn lemma_named_flow(
         after.elements() == me.elements(),
         after.spoken() == me.spoken(),
         names(after).plans == names(me).plans.push((name, from.plan.formal())),
+        has_most(names(after), names(me)),
         refers(to.plan.formal(), name),
         cols_of(to) == cols_of(from),
         to.order == from.order,
@@ -592,19 +677,8 @@ pub(in crate::spl) proof fn lemma_named_flow(
             as_told(me.whole(), cols_of(from), from.order, values, may),
         );
     let told = as_told(me.whole(), cols_of(from), from.order, values, may);
-    lemma_same_given(me, after);
-    assert(has_all(names(after), names(me)));
     lemma_named_table(from.plan.formal(), to.plan.formal(), name, names(me), names(after), told);
     lemma_more_known(names(me), names(after), from.order, values);
-}
-
-/// What is asked of a run is the same for every lowering of one language.
-pub(in crate::spl) proof fn lemma_same_given(a: Lowering, b: Lowering)
-    requires
-        a.spoken() == b.spoken(),
-    ensures
-        names(a).given == names(b).given,
-{
 }
 
 /// A table whose plan has got a name (`Session::eased`) is the table, and the lowering goes on.
@@ -618,13 +692,14 @@ pub(in crate::spl) proof fn lemma_eased(was: Lowering, from: Table, me: Lowering
         me.session.speaks() == was.session.speaks(),
         me.session.alone() == was.session.alone(),
         me.session.large() == was.session.large(),
+        me.session.cuts() == was.session.cuts(),
     ensures
         goes_on(me, was),
         cut_free(me, was),
         forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) ==> flows(me, to, may),
 {
-    lemma_same_given(me, was);
+    lemma_grown_names(me, was);
     assert(goes_on(me, was)) by {}
     assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
         flows(was, from, may) implies flows(me, to, may) by {

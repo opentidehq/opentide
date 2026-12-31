@@ -953,6 +953,7 @@ proof fn lemma_renamed_more(
         after.session.speaks() == me.session.speaks(),
         after.session.alone() == me.session.alone(),
         after.session.large() == me.session.large(),
+        after.session.cuts() == me.session.cuts(),
     ensures
         renamed_so_far(was, from, after, to, items, n + 1),
 {

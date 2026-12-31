@@ -45,6 +45,7 @@ mod refusals;
 mod refused;
 mod renamed;
 mod search;
+mod searched;
 #[cfg(verus_keep_ghost)]
 mod sets;
 #[cfg(verus_keep_ghost)]
@@ -279,6 +280,8 @@ impl Lowering<'_> {
         &&& self.session.alone() == of.session.alone()
         &&& self.session.set_aside() == of.session.set_aside()
         &&& self.spoken() == of.spoken()
+        &&& self.cut_parts() == of.cut_parts()
+        &&& self.guesses() == of.guesses()
     }
 
     /// What is asked of a place is the same after it.

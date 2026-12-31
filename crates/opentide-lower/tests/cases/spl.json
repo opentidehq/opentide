@@ -9210,5 +9210,22 @@
     "rows": [
       {"m": "b", "j": 1, "s": "gone", "d": "there"}
     ]
+  },
+  {
+    "name": "stage: search over what eval wrote, with NOT, OR and a word",
+    "query": "index=main | eval k=n+1, _raw=\"x \".h | search (k>2 OR h=a*) NOT h IN (c, d) x | table h k",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the page of search: the terms are asked of the fields as the stages before left them",
+    "events": [
+      {"fields": {"index": "main", "h": "ab", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "4"}},
+      {"fields": {"index": "main", "h": "c", "n": "4"}}
+    ],
+    "rows": [
+      {"h": "ab", "k": 2},
+      {"h": "b", "k": 5}
+    ]
   }
 ]

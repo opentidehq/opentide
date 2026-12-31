@@ -63,6 +63,9 @@ impl Lowering<'_> {
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         let done = match &of.does {
+            Does::Search(Some(search)) if !first => {
+                Ok(super::searched::searched(self, search, table))
+            }
             Does::Where(_) => self.where_stage(of, table),
             Does::Eval(_) => self.eval_stage(of, table),
             Does::Columns(_) => match super::kept::kept(of, table) {
@@ -198,7 +201,14 @@ impl Lowering<'_> {
         let name = of.name.as_str();
         match &of.does {
             Does::Search(search) => {
-                return self.search_stage(search.as_ref(), table, first).into();
+                // Every other one that is not the first is lowered by now.
+                return match search {
+                    Some(search) => self.events(search),
+                    None if first => Table::events(plan(&["events".to_owned()]))
+                        .filtered(Predicate::literal(Truth::True)),
+                    None => table.filtered(Predicate::literal(Truth::True)),
+                }
+                .into();
             }
             Does::Macro(called) => {
                 let of = macro_box(called, Vec::new());
@@ -338,23 +348,12 @@ impl Lowering<'_> {
 
     /// The events, which `index=` and the other terms narrow.
     // unproved(pending #5244)
-    fn search_stage(&mut self, search: Option<&Search>, table: Table, first: bool) -> Table {
-        let table = if first {
-            Table::events(plan(&["events".to_owned()]))
-        } else {
-            table
-        };
-        let Some(search) = search else {
-            return table.with(|plan| plan.filter(Predicate::literal(Truth::True)));
-        };
-        self.loose = !first;
+    fn events(&mut self, search: &Search) -> Table {
+        let table = Table::events(plan(&["events".to_owned()]));
+        self.loose = false;
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let table = if first {
-            self.window(table, search, false)
-        } else {
-            table
-        };
+        let table = self.window(table, search, false);
         self.timed.clear();
         table.with(|plan| plan.filter(test))
     }

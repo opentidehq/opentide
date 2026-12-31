@@ -13,6 +13,8 @@ use super::compared::{by_shape, compare_said, lemma_refused, lemma_signed_said};
 use super::compared::{glob, loose_backslash, signed, value};
 use super::expression::{is, macro_box};
 #[cfg(verus_keep_ghost)]
+use super::flows::{grown, lemma_grown_cuts, lemma_grown_flags, lemma_grown_on};
+#[cfg(verus_keep_ghost)]
 use super::held;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms, whole_row};
@@ -345,6 +347,7 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             within(old(self).session.cuts(), final(self).session.cuts()),
+            grown(*final(self), *old(self)),
             asks_alike(*final(self), *old(self)),
             !of.is_time ==> *final(self) == *old(self),
             noted(final(self).timed@) == noted(old(self).timed@) + if of.is_time {
@@ -359,6 +362,7 @@ impl Lowering<'_> {
         if of.is_time {
             self.note_time(of.text.clone(), true);
         }
+        proof! { lemma_grown_flags(*self, *old(self)); }
         let field = match &of.field {
             Some(name) => self.compared_field(name, table),
             None => None,
@@ -418,12 +422,13 @@ impl Lowering<'_> {
             no_rows(*of) && reader_marks(*of) ==> noted(final(self).timed@) == noted(
                 old(self).timed@,
             ) + terms::inside_setters(*of),
+            no_rows(*of) ==> grown(*final(self), *old(self)),
             part_said(*old(self), final(self).session.cuts(), *table, r, *of),
         decreases *of,
     )]
     #[expect(clippy::too_many_lines, reason = "one arm for each kind of term")]
     pub(super) fn search_test(&mut self, of: &Asked, table: &Table) -> Predicate {
-        proof! { old(self).lemma_same_self(); }
+        proof! { old(self).lemma_same_self(); lemma_grown_flags(*old(self), *old(self)); }
         let made = match &of.asks {
             Asks::All(all) => {
                 let mut made: Vec<Predicate> = Vec::new();
@@ -439,6 +444,7 @@ impl Lowering<'_> {
                         of.asks matches Asks::All(of_all) && of_all == all,
                         no_rows(*of) ==> asks_alike(*self, *old(self)),
                         no_rows(*of) ==> within(old(self).session.cuts(), self.session.cuts()),
+                        no_rows(*of) ==> grown(*self, *old(self)),
                         no_rows(*of) && reader_marks(*of) ==> noted(self.timed@) == noted(
                             old(self).timed@,
                         ) + terms::inside_first(*of, i as int),
@@ -463,6 +469,7 @@ impl Lowering<'_> {
                         }
                         if no_rows(*of) {
                             assert(no_rows(all@[i as int]));
+                            lemma_grown_on(*self, before, *old(self));
                             lemma_said_alike(self.session.cuts(), before, *old(self), *table, one,
                                 all@[i as int]);
                             assert forall|k: int| 0 <= k < i implies part_said(*old(self),
@@ -493,6 +500,7 @@ impl Lowering<'_> {
                 proof_decl! { let ghost inner = *self; }
                 proof! {
                     inner.lemma_flags(*old(self));
+                    lemma_grown_flags(inner, *old(self));
                     assert(inner.timed == old(self).timed);
                     assert(noted(old(self).timed@) + Seq::<Held>::empty() =~= noted(old(self).timed@));
                     assert(terms::inside_first(*of, 0) =~= Seq::<Held>::empty());
@@ -506,6 +514,7 @@ impl Lowering<'_> {
                         of.asks matches Asks::Any(of_any) && of_any == any,
                         no_rows(*of) ==> asks_alike(*self, inner),
                         no_rows(*of) ==> within(old(self).session.cuts(), self.session.cuts()),
+                        no_rows(*of) ==> grown(*self, *old(self)),
                         no_rows(*of) && reader_marks(*of) ==> noted(self.timed@) == noted(
                             old(self).timed@,
                         ) + terms::inside_first(*of, i as int),
@@ -530,6 +539,7 @@ impl Lowering<'_> {
                         }
                         if no_rows(*of) {
                             assert(no_rows(any@[i as int]));
+                            lemma_grown_on(*self, before, *old(self));
                             lemma_said_alike(self.session.cuts(), before, inner, *table, one,
                                 any@[i as int]);
                             assert forall|k: int| 0 <= k < i implies part_said(inner,
@@ -546,7 +556,9 @@ impl Lowering<'_> {
                 self.loose = loose;
                 proof! {
                     self.lemma_flags(read);
+                    lemma_grown_flags(*self, read);
                     if no_rows(*of) {
+                        lemma_grown_on(*self, read, *old(self));
                         lemma_restored(*self, read, *old(self), inner);
                     }
                 }
@@ -567,7 +579,7 @@ impl Lowering<'_> {
                 self.negated = !self.negated;
                 self.loose = true;
                 proof_decl! { let ghost inner = *self; }
-                proof! { inner.lemma_flags(*old(self)); }
+                proof! { inner.lemma_flags(*old(self)); lemma_grown_flags(inner, *old(self)); }
                 let part = self.search_test(one, table);
                 proof_decl! { let ghost read = part; }
                 proof_decl! { let ghost after = *self; }
@@ -575,7 +587,10 @@ impl Lowering<'_> {
                 self.negated = !self.negated;
                 proof! {
                     self.lemma_flags(after);
+                    lemma_grown_flags(*self, after);
                     if no_rows(*of) {
+                        lemma_grown_on(after, inner, *old(self));
+                        lemma_grown_on(*self, after, *old(self));
                         lemma_turned_back(*self, after, *old(self), inner);
                     }
                     lemma_inside_group(*of);
@@ -640,6 +655,7 @@ impl Lowering<'_> {
                 let r = self.directive(directive, &of.at, table);
                 proof! {
                     self.lemma_same_but_cuts(*old(self));
+                    lemma_grown_cuts(*self, *old(self));
                     lemma_directive_part(self.session.cuts(), *old(self), *table, r, *of, *directive);
                     lemma_inside_leaf(*of);
                     assert(self.timed == old(self).timed);
@@ -672,6 +688,7 @@ impl Lowering<'_> {
                 let r = self.words(&word, table, false, Case::Ascii);
                 proof! {
                     self.lemma_same_but_cuts(*old(self));
+                    lemma_grown_cuts(*self, *old(self));
                     lemma_word_part(self.session.cuts(), *old(self), *table, r, *of, written@, word@);
                     lemma_inside_leaf(*of);
                     assert(self.timed == old(self).timed);
@@ -690,6 +707,7 @@ impl Lowering<'_> {
     #[verus_spec(
         ensures
             within(old(self).session.cuts(), final(self).session.cuts()),
+            grown(*final(self), *old(self)),
             asks_alike(*final(self), *old(self)),
             noted(final(self).timed@) == noted(old(self).timed@) + if of.field matches Some(
                 name,
@@ -707,6 +725,7 @@ impl Lowering<'_> {
         if timed {
             self.note_time(of.text.clone(), true);
         }
+        proof! { lemma_grown_flags(*self, *old(self)); }
     }
 
     /// A macro that nobody gave, as a term of a condition.
