@@ -418,6 +418,38 @@ fn as_is_a_name(call: &Call) -> bool {
     matches!(of, Named::Field(_))
 }
 
+verus! {
+
+/// Whether a term is worth what an argument is, one deeper, wherever the row is seen.
+#[verifier::opaque]
+spec fn worth_arg(of: Place, term: Term, arg: Arg, depth: nat) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger]
+        of.sees(q, w, s) ==> worth(w, term, s, expr_arg(q, arg, depth + 1)) && one_string(
+            expr_arg(q, arg, depth + 1),
+        )
+}
+
+proof fn lemma_worth_arg(
+    of: Place,
+    term: Term,
+    arg: Arg,
+    depth: nat,
+    q: Asked,
+    w: World,
+    s: Scope,
+)
+    requires
+        worth_arg(of, term, arg, depth),
+        of.sees(q, w, s),
+    ensures
+        worth(w, term, s, expr_arg(q, arg, depth + 1)),
+        one_string(expr_arg(q, arg, depth + 1)),
+{
+    reveal(worth_arg);
+}
+
+} // verus!
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// What a function gives, where that is said here; where it is not, the call is the
@@ -577,6 +609,22 @@ impl Lowerer<'_> {
         Some(r)
     }
 
+    /// What an argument is worth, one deeper.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            worth_arg(old(self).place(*cols), r, *arg, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 4nat,
+    )]
+    fn one_arg(&mut self, arg: &Arg, cols: &Columns) -> Term {
+        let r = self.part(arg, cols);
+        proof! { reveal(worth_arg); }
+        r
+    }
+
     /// `coalesce()`: the first of the values that is there and, unless told otherwise, is
     /// not empty.
     #[verus_spec(r =>
@@ -610,6 +658,9 @@ impl Lowerer<'_> {
             lemma_items(call.args@, "expressions"@);
             assert(parts@.map_values(|a: &Arg| *a) == of);
             assert(parts@.len() == of.len());
+            assert forall|j: int| 0 <= j < of.len() implies *(#[trigger] parts@[j]) == of[j] by {
+                assert(parts@.map_values(|a: &Arg| *a)[j] == *parts@[j]);
+            }
         }
         if parts.is_empty() {
             return None;
@@ -626,16 +677,14 @@ impl Lowerer<'_> {
                 was.depth < DEPTH,
                 depth == was.depth,
                 place == was.place(*cols),
-                parts@.map_values(|a: &Arg| *a) == of,
-                forall|q: Asked, w: World, s: Scope, j: int|
-                    #![trigger place.sees(q, w, s), terms@[j]]
-                    place.sees(q, w, s) && 0 <= j < i ==> worth(w, terms@[j], s, expr_arg(q, of[j], depth + 1)) && one_string(expr_arg(q, of[j], depth + 1)),
+                parts@.len() == of.len(),
+                forall|j: int| 0 <= j < of.len() ==> *(#[trigger] parts@[j]) == of[j],
+                forall|j: int| 0 <= j < i ==> worth_arg(place, #[trigger] terms@[j], of[j], depth),
             decreases parts@.len() - i
         ))]
         while i < parts.len() {
-            proof! { assert(of[i as int] == *parts@[i as int]); }
             proof_decl! { let ghost had = terms@; }
-            let one = self.part(parts[i], cols);
+            let one = self.one_arg(parts[i], cols);
             terms.push(one);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, j: int|
@@ -657,9 +706,11 @@ impl Lowerer<'_> {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
                 (coalesce_given(q, args, depth) matches Some(v) && worth(w, r, s, v) && one_string(v)) by {
                 let values = each_value(q, of, depth);
-                assert forall|j: int| 0 <= j < each.len() implies worth(w, #[trigger] each[j], s, values[j]) by {}
+                assert forall|j: int| 0 <= j < each.len() implies worth(w, #[trigger] each[j], s, values[j]) by {
+                    lemma_worth_arg(place, each[j], of[j], depth, q, w, s);
+                }
                 assert forall|j: int| 0 <= j < values.len() implies one_string(#[trigger] values[j]) by {
-                    let _ = each[j];
+                    lemma_worth_arg(place, each[j], of[j], depth, q, w, s);
                 }
                 assert(all_worth(w, each, s, values) && strings(values));
                 assert(coalesce_given(q, args, depth) == Some(first_of(values, skip)));
