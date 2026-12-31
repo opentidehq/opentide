@@ -203,7 +203,7 @@ impl Lowerer<'_> {
             .function()
             .is_some_and(|f| !f.aggregate && f.parameters.iter().any(|p| p.name == "as"));
         adds || KEEPS_ROWS.contains(&call.name.as_str())
-            || self.function_value(call, cols).is_some()
+            || self.function_worth(call, cols).is_some()
     }
 
     pub(super) fn match_step(

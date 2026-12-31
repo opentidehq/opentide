@@ -57,7 +57,7 @@ use crate::esql::value::doubled;
 use crate::told::{answer, says_so, second, there};
 
 #[cfg(verus_keep_ghost)]
-use self::values::{arg_values, call_kind, call_value};
+use self::values::{arg_values, call_kind, call_value, vendors_value};
 
 pub mod captures;
 mod facts;
@@ -1053,6 +1053,10 @@ pub open spec fn value(q: Asked, expr: Expr, depth: nat) -> Value
             // (syntax-expressions).
             Kind::Call(call) => if is_filter(call.name@) {
                 Value::Bool(expression_holds(q, call, depth))
+            } else if argument(args_of(call), "as"@) is Some {
+                // `as` names the column that a stage writes, and an expression writes none:
+                // the call has an argument too many.
+                vendors_value(q, call.name@, args_of(call), call.at, depth)
             } else {
                 call_value(q, call, depth)
             },
@@ -1147,9 +1151,26 @@ pub open spec fn args_of(call: Call) -> Seq<(Text, Arg)> {
     call.args@.map_values(|p: (String, Arg)| (p.0@, p.1))
 }
 
-/// The values of the items of a `[…]`.
-pub open spec fn item_values(q: Asked, of: Seq<Arg>, depth: nat) -> Seq<Value>
-    decreases room(depth), 5nat, 0nat,
+/// Whether a function's parameter takes the name of a field: its type is `field` in the
+/// catalogue (`data/catalogs/cql/functions.toml`).
+pub uninterp spec fn takes_field(function: Text, parameter: Text) -> bool;
+
+/// The field that an argument of such a parameter writes, as a name or a text.
+pub open spec fn field_written(arg: Arg) -> Option<Text> {
+    match arg.is {
+        Given::Expr(x) => match x.is {
+            Kind::Name(s) => Some(s@),
+            Kind::Text(s) => Some(s@),
+            _ => None,
+        },
+        Given::Word(_, s) => Some(s@),
+        _ => None,
+    }
+}
+
+/// What a box is told of the items of a `[…]`.
+pub open spec fn told_items(q: Asked, names: bool, of: Seq<Arg>, depth: nat) -> Seq<Value>
+    decreases room(depth), 7nat, 0nat,
 {
     if depth >= DEPTH {
         Seq::empty()
@@ -1158,7 +1179,7 @@ pub open spec fn item_values(q: Asked, of: Seq<Arg>, depth: nat) -> Seq<Value>
             of.len(),
             |i: int|
                 if 0 <= i < of.len() {
-                    arg_value(q, of[i], depth + 1)
+                    told_value(q, names, of[i], depth + 1)
                 } else {
                     Value::Missing
                 },
@@ -1166,9 +1187,30 @@ pub open spec fn item_values(q: Asked, of: Seq<Arg>, depth: nat) -> Seq<Value>
     }
 }
 
-/// The value of an argument, as a box is told it: that of `[…]` is the list of
-/// its items' values, without the items that have none. The box is told the whole
-/// event beside it, so which one has none is no secret to the vendor.
+/// What a box is told of an argument: the value of the field that it names, where the
+/// parameter takes a field's name (`names`), else the argument's own value. Of `[…]` it is
+/// the list of what it is told of the items, without those that have no value. The box is
+/// told the whole event beside it, so which one has none is no secret to the vendor.
+pub open spec fn told_value(q: Asked, names: bool, arg: Arg, depth: nat) -> Value
+    decreases room(depth), 8nat, 0nat,
+{
+    if depth >= DEPTH {
+        unsaid_value(q, "expression"@, arg.at)
+    } else if names && field_written(arg) is Some {
+        field(q, field_written(arg)->0)
+    } else {
+        match arg.is {
+            Given::Expr(x) => match x.is {
+                Kind::Array(of) => Value::List(present(told_items(q, names, of@, depth))),
+                _ => arg_value(q, arg, depth),
+            },
+            _ => arg_value(q, arg, depth),
+        }
+    }
+}
+
+/// The value of an argument. A `[…]` is no value of its own: a function takes its items one
+/// by one ([`items_of`]).
 pub open spec fn arg_value(q: Asked, arg: Arg, depth: nat) -> Value
     decreases room(depth), 6nat, 0nat,
 {
@@ -1176,10 +1218,7 @@ pub open spec fn arg_value(q: Asked, arg: Arg, depth: nat) -> Value
         unsaid_value(q, "expression"@, arg.at)
     } else {
         match arg.is {
-            Given::Expr(x) => match x.is {
-                Kind::Array(of) => Value::List(present(item_values(q, of@, depth))),
-                _ => value(q, x, depth),
-            },
+            Given::Expr(x) => value(q, x, depth),
             Given::With(x, _) => value(q, x, depth),
             Given::Word(_, s) => Value::Str(s@),
             Given::Assign(of) => value(q, *of.value, depth),
@@ -1995,7 +2034,7 @@ pub open spec fn boxed_call(
 ) -> bool
     decreases room(depth), 1nat, 0nat,
 {
-    says_so(q.env, name, form_args(q, at) + arg_values(q, args, depth))
+    says_so(q.env, name, form_args(q, at) + arg_values(q, name, args, depth))
 }
 
 /// Whether a call of a filter keeps the row: `!` turns it, "the inverse of the

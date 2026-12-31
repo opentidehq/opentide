@@ -78,7 +78,7 @@ use super::meaning::{
 #[cfg(verus_keep_ghost)]
 use super::patterns::found_in;
 use super::patterns::group_names;
-pub(super) use super::patterns::{literal_regexp, regexp};
+pub(super) use super::patterns::literal_regexp;
 #[cfg(verus_keep_ghost)]
 use super::seen::{Place, lemma_field_seen, lemma_seen, one_string, vendors};
 use super::text::{self, Pattern};

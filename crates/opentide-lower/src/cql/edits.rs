@@ -17,14 +17,13 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Op, Predicate, Term, Why};
+use crate::form::{Op, Predicate, Term};
 use crate::placed::term;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 use crate::words::{Case, Dialect, Span, TextUnit, Truth};
 
-use super::expr::Ty;
-use super::filter::{regexp, text_test};
+use super::filter::text_test;
 #[cfg(verus_keep_ghost)]
 use super::given::lemma_argument;
 use super::given::{Named, named};
@@ -36,7 +35,6 @@ use super::meaning::texts::{
 use super::meaning::{Asked, args_of, field, other};
 #[cfg(verus_keep_ghost)]
 use super::seen::{lemma_field_seen, lemma_seen};
-use super::values::{Claim, kind_of, plain_pattern};
 use super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
@@ -44,8 +42,11 @@ use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::coded::Coding;
 
+mod characters;
 mod coded;
 mod made;
+pub(super) mod parts;
+pub(super) mod replaced;
 #[cfg(verus_keep_ghost)]
 use coded::{decoded_as, lemma_coded_worth, lemma_failed_is_none, lemma_url_worth};
 #[cfg(verus_keep_ghost)]
@@ -270,153 +271,6 @@ impl Lowerer<'_> {
 }
 
 impl Lowerer<'_> {
-    /// The value of a call of the functions of this module. [`Claim::Other`] is a call that
-    /// is not of them, `Mine(None)` one that is and is not lowered as written.
-    pub(super) fn edited(&mut self, call: &Call, cols: &Columns) -> Claim {
-        let made = match call.name.as_str() {
-            "length" => {
-                if !call.only(&["field", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let boxed = self.box_of(call, cols);
-                let counted = self.length(call, cols, boxed);
-                return Claim::Mine(Some((self.at(counted, call.at), Ty::Num)));
-            }
-            "urlDecode" => {
-                if !call.only(&["field", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let boxed = self.box_of(call, cols);
-                let decoded = self.url_decode(call, cols, boxed);
-                Some((decoded, kind_of(&call.name)))
-            }
-            "base64Decode" | "parseHexString" => {
-                if !call.only(&["field", "charset", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let hex = call.name == "parseHexString";
-                let boxed = self.box_of(call, cols);
-                let decoded = self.coded(call, cols, boxed, hex);
-                Some((decoded, kind_of(&call.name)))
-            }
-            "replace" => self.replace(call, cols),
-            "text:substring" => self.substring(call, cols),
-            "text:trim" => self.trim(call, cols),
-            "splitString" => self.split_part(call, cols),
-            _ => return Claim::Other,
-        };
-        Claim::Mine(self.placed(made, call))
-    }
-
-    /// The box of a call, for where its value is not said.
-    fn box_of(&mut self, call: &Call, cols: &Columns) -> Term {
-        let of = self.signature_box(call, Why::Unsupported, cols);
-        self.at(Term::boxed(of), call.at)
-    }
-
-    fn replace(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "regex", "replacement", "with", "flags", "as"]) {
-            return None;
-        }
-        let pattern = call.literal("regex")?;
-        let flags = match call.get("flags") {
-            Some(flags) => flags.literal()?,
-            None => "m".to_owned(),
-        };
-        let re = regexp(&pattern, &flags)?;
-        let mut new = match call.get("replacement").or_else(|| call.get("with")) {
-            Some(with) => with.literal()?,
-            None => String::new(),
-        };
-        for (name, number) in &re.groups {
-            new = new.replace(&format!("${{{name}}}"), &format!("${number}"));
-        }
-        let field = match call.get("field") {
-            Some(field) => field.literal()?,
-            None => super::filter::RAW.to_owned(),
-        };
-        let read = self.read(&field, cols, call.at).0;
-        let what = self.at(Term::text(&re.pattern), call.at);
-        let new = self.at(Term::text(&new), call.at);
-        let term = Term::call("replace", vec![read, what, new])
-            .with("dialect", "java")
-            .with("case", self.case(re.insensitive, "regex_case"));
-        let term = if re.flags.is_empty() {
-            term
-        } else {
-            term.with("flags", re.flags)
-        };
-        Some((term, Ty::Str))
-    }
-
-    /// `text:substring()` between two written places.
-    fn substring(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["string", "begin", "end", "as"]) {
-            return None;
-        }
-        let place = |of: &str, or: i64| match call.get(of) {
-            Some(a) => a.literal()?.parse::<i64>().ok().filter(|n| *n >= 0),
-            None => Some(or),
-        };
-        let begin = place("begin", 0)?;
-        let end = place("end", i64::from(i32::MAX))?;
-        let count = end.checked_sub(begin).filter(|n| *n >= 0)?;
-        let value = self.input(call, cols, "string")?;
-        let num = |of: &Self, n: i64| of.at(Term::constant(Constant::Int(n)), call.at);
-        let (start, count) = (num(self, begin), num(self, count));
-        let part = Term::call("substring", vec![value, start, count]).with("unit", "utf16");
-        if begin == 0 {
-            return Some((part, Ty::Str));
-        }
-        // A start past the end is invalid, and then no field is added.
-        let value = self.input(call, cols, "string")?;
-        let length = self.at(
-            Term::call("length", vec![value]).with("unit", "utf16"),
-            call.at,
-        );
-        let start = num(self, begin);
-        let long = Predicate::test(length, Op::Ge, vec![start], Truth::False);
-        let long = self.at(long, call.at);
-        let part = self.at(part, call.at);
-        Some((Term::choose(vec![(long, part)], None), Ty::Str))
-    }
-
-    fn trim(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "mode", "as"]) {
-            return None;
-        }
-        let value = self.input(call, cols, "field")?;
-        let mode = match call.get("mode") {
-            Some(mode) => mode.literal()?.to_ascii_lowercase(),
-            None => "both".to_owned(),
-        };
-        let side = match mode.as_str() {
-            "both" => "both",
-            "start" => "start",
-            "end" => "end",
-            _ => return None,
-        };
-        Some((Term::call("trim", vec![value]).with("side", side), Ty::Str))
-    }
-
-    /// `splitString()` with an `index`.
-    fn split_part(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "by", "index", "as"]) {
-            return None;
-        }
-        let by = plain_pattern(&call.literal("by")?)?;
-        let index: i64 = call.literal("index")?.parse().ok()?;
-        let field = match call.get("field") {
-            Some(field) => field.literal()?,
-            None => super::filter::RAW.to_owned(),
-        };
-        let read = self.read(&field, cols, call.at).0;
-        let by = self.at(Term::text(&by), call.at);
-        let parts = self.at(Term::call("split", vec![read, by]), call.at);
-        let index = self.at(Term::constant(Constant::Int(index)), call.at);
-        Some((Term::call("get", vec![parts, index]), Ty::Str))
-    }
-
     pub(super) fn matches(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
         let test = text_test(
             value,

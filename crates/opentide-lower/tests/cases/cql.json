@@ -2210,6 +2210,33 @@
   ]
  },
  {
+  "name": "replace by a group of the match",
+  "query": "replace(\"(\\\\d+)\\\\..*\", with=\"$1\", field=a, as=b) | b=\"12\"",
+  "covers": [
+   "function::replace"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-replace.html",
+  "events": [
+   {
+    "fields": {
+     "a": "12.34"
+    }
+   },
+   {
+    "fields": {
+     "a": "13.12"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "replace in place",
   "query": "replace(\"o+\", with=\"0\", field=m) | m=\"n0ne\"",
   "covers": [
@@ -2934,6 +2961,33 @@
    {
     "fields": {
      "a": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a substring whose end is past the text is no value",
+  "query": "text:substring(a, end=3, as=y) | y=*",
+  "covers": [
+   "function::text:substring"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-substring.html",
+  "events": [
+   {
+    "fields": {
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "a": "ab"
     }
    },
    {
@@ -22452,5 +22506,44 @@
     }
    }
   }
+ },
+ {
+  "name": "lower in a locale is the vendor's, of the field it names",
+  "query": "y := lower(field=x, locale=\"tr\") | table([n, y])",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "I"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "lower": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   }
+  ]
  }
 ]
