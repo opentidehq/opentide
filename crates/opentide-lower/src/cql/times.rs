@@ -4,10 +4,10 @@
 //! Where a function's page says nothing of an input, or a module cannot
 //! compute what it says, that input gets a box and the others their value.
 //!
-//! What is proved (see [`super::meaning::times`]): `now()`, `start()`, `end()` and the
-//! functions of one part of a time (`time:year()` and its like), each worth what
-//! `meaning` says of its arguments, and what the box of the call is worth where it
-//! says nothing. The others are `// unproved(pending #5245)`.
+//! What is proved (see [`super::meaning::times`]): `now()`, `start()`, `end()`,
+//! `formatTime()` and the functions of one part of a time (`time:year()` and its
+//! like), each worth what `meaning` says of its arguments, and what the box of the
+//! call is worth where it says nothing. The others are `// unproved(pending #5245)`.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
@@ -22,11 +22,11 @@ use vstd::prelude::*;
 use crate::cast::{as_a, count, whole_number};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Duration, Op, Predicate, Term};
+use crate::form::{Choice, Duration, Term};
 use crate::placed::{present, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
-use crate::words::{DatePart, Fraction, Kind, Truth};
+use crate::words::{DatePart, Fraction, Kind};
 
 use super::expr::Ty;
 use super::given::{Named, field_in};
@@ -51,6 +51,7 @@ use opentide_cql::reading::Call;
 mod made;
 pub(super) mod shown;
 mod weeks;
+pub(super) mod written;
 #[cfg(verus_keep_ghost)]
 use made::{
     lemma_edge_worth, lemma_nanos, lemma_now_worth, lemma_part_worth, lemma_window, reads_as,
@@ -60,9 +61,6 @@ pub(super) use shown::Shown;
 use shown::{shown_part, timed_at};
 #[cfg(verus_keep_ghost)]
 use weeks::{seen, target_of, written_view};
-
-/// The column an event's time is in, as the vendor names it.
-pub(super) const TIMESTAMP: &str = "@timestamp";
 
 /// The default format of `parseTimestamp()`.
 const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
@@ -113,6 +111,7 @@ const ABBREVIATIONS: [(&str, &str); 28] = [
     ensures
         r matches Some(zone) ==> zone_named(written@) == Some(zone@),
         r is None ==> zone_named(written@) is None,
+        written@ == "UTC"@ ==> (r matches Some(zone) && zone@ == "UTC"@),
 )]
 pub(super) fn zone_of(written: &str) -> Option<String> {
     if matches!(written, "Z" | "UTC" | "GMT") {
@@ -172,9 +171,6 @@ fn strftime(java: &str) -> Option<String> {
     }
     year.then_some(out)
 }
-
-/// The greatest number that `formatTime()` takes for seconds.
-const LAST_SECONDS: i64 = 100_000_000_000;
 
 /// A Java pattern with `MMM` as an expression its texts match, the same in the
 /// letters of `strftime`, and whether a text may have two spaces for one. `None`
@@ -571,19 +567,10 @@ impl Lowerer<'_> {
     pub(super) fn timed(&mut self, call: &Call, cols: &Columns) -> Claim {
         let name = call.name.as_str();
         let made = match name {
-            "formatTime" => self.format_time(call, cols),
             "parseTimestamp" => self.parse_timestamp(call, cols),
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// Texts put one after another.
-    fn join_times(&self, mut parts: Vec<Term>, at: ByteSpan) -> Term {
-        if parts.len() == 1 {
-            return parts.remove(0);
-        }
-        self.at(Term::call("concat", parts), at)
     }
 
     /// `parseTimestamp()`, which gives milliseconds since the epoch.
@@ -647,134 +634,6 @@ impl Lowerer<'_> {
         Some((millis, Ty::Num))
     }
 
-    /// The time in the field `formatTime()` reads: seconds or milliseconds, by
-    /// `unit` or by how great the number is.
-    fn moment(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
-        let name = match call.get("field") {
-            Some(field) => field.literal()?,
-            None => TIMESTAMP.to_owned(),
-        };
-        let event = name == TIMESTAMP && !cols.made.contains(&name) && !cols.no_time;
-        let unit = match call.get("unit") {
-            Some(unit) => unit.literal()?.to_ascii_lowercase(),
-            None => "auto".to_owned(),
-        };
-        if event && unit != "seconds" {
-            return Some(self.at(Term::field("$time", None), call.at));
-        }
-        let (read, numeric) = self.read(&name, cols, call.at);
-        let ty = if numeric { Ty::Num } else { Ty::Any };
-        let number = self.numeric(read, ty, call.at);
-        let time = |of: Term, unit: &str| {
-            let time = Term::call("cast", vec![of])
-                .with("to", "time")
-                .with("unit", unit);
-            self.at(time, call.at)
-        };
-        match unit.as_str() {
-            "seconds" => Some(time(number, "1s")),
-            "milliseconds" => Some(time(number, "1ms")),
-            "auto" => {
-                let last = self.at(Term::constant(Constant::Int(LAST_SECONDS)), call.at);
-                let small = Predicate::test(number.again(), Op::Le, vec![last], Truth::False);
-                let small = self.at(small, call.at);
-                let seconds = time(number.again(), "1s");
-                let millis = time(number, "1ms");
-                let time = Term::choose(vec![(small, seconds)], Some(millis));
-                Some(self.at(time, call.at))
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn format_time(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        let english = |l: &str| l == "US" || l == "en" || l.starts_with("en_");
-        if !call.only(&["format", "field", "timezone", "locale", "as", "unit"])
-            || call
-                .get("locale")
-                .is_some_and(|l| !l.literal().is_some_and(|l| english(&l)))
-        {
-            return None;
-        }
-        let format = call.literal("format")?;
-        // The function's time zone is UTC unless it names one.
-        let written = call.literal("timezone");
-        if written.is_none() && call.get("timezone").is_some() {
-            return None;
-        }
-        let zone = zone_of(written.as_deref().unwrap_or("UTC"))?;
-        let zone = zone.as_str();
-        let time = self.moment(call, cols)?;
-        let mut parts = Vec::new();
-        let mut layout = String::new();
-        let mut chars = format.chars();
-        let laid = |of: &Self, layout: &mut String, parts: &mut Vec<Term>| {
-            if !layout.is_empty() {
-                let term = Term::call("format_time", vec![time.again()])
-                    .with("format", layout.as_str())
-                    .with("zone", zone);
-                parts.push(of.at(term, call.at));
-                layout.clear();
-            }
-        };
-        while let Some(c) = chars.next() {
-            if c != '%' {
-                layout.push(c);
-                continue;
-            }
-            let letter = chars.next()?;
-            match letter {
-                'F' => layout.push_str("%Y-%m-%d"),
-                'T' => layout.push_str("%H:%M:%S"),
-                'R' => layout.push_str("%H:%M"),
-                'D' => layout.push_str("%m/%d/%y"),
-                'r' => layout.push_str("%I:%M:%S %p"),
-                'L' => layout.push_str("%3f"),
-                'N' => layout.push_str("%9f"),
-                'h' => layout.push_str("%b"),
-                'Y' | 'm' | 'd' | 'H' | 'I' | 'M' | 'S' | 'y' | 'j' | 'B' | 'b' | 'A' | 'a'
-                | 'z' | '%' => {
-                    layout.push('%');
-                    layout.push(letter);
-                }
-                // The name of UTC; that of another zone depends on the locale.
-                'Z' if written.as_deref().is_none_or(|z| z == "UTC") => layout.push_str("UTC"),
-                'p' | 's' | 'Q' | 'e' | 'k' => {
-                    laid(self, &mut layout, &mut parts);
-                    let term = match letter {
-                        // `strftime` writes it in capitals.
-                        'p' => {
-                            let half = Term::call("format_time", vec![time.again()])
-                                .with("format", "%p")
-                                .with("zone", zone);
-                            Term::call("lower", vec![self.at(half, call.at)]).with("case", "ascii")
-                        }
-                        's' | 'Q' => {
-                            let since = Term::call("cast", vec![time.again()])
-                                .with("to", "int")
-                                .with("unit", if letter == 's' { "1s" } else { "1ms" })
-                                .with("fraction", "floor");
-                            Term::call("cast", vec![self.at(since, call.at)]).with("to", "string")
-                        }
-                        _ => {
-                            let part = Term::call("date_part", vec![time.again()])
-                                .with("part", if letter == 'e' { "day" } else { "hour" })
-                                .with("zone", zone);
-                            Term::call("cast", vec![self.at(part, call.at)]).with("to", "string")
-                        }
-                    };
-                    parts.push(self.at(term, call.at));
-                }
-                _ => return None,
-            }
-        }
-        laid(self, &mut layout, &mut parts);
-        if parts.is_empty() {
-            return None;
-        }
-        Some((self.join_times(parts, call.at), Ty::Str))
-    }
-
     /// `parseTimestamp()` with a pattern that has the name of a month, which
     /// `strftime` reads more loosely than Java: the text is held to the
     /// pattern first.
@@ -810,6 +669,7 @@ mod tests {
     fn a_zone_is_written_as_the_mir_has_it() {
         for (of, made) in [
             ("Z", "UTC"),
+            ("UTC", "UTC"),
             ("GMT", "UTC"),
             ("EST", "-05:00"),
             ("PST", "America/Los_Angeles"),
