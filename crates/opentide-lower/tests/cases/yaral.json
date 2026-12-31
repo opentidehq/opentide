@@ -12482,14 +12482,14 @@
   "quiet": true
  },
  {
-  "name": "a value of two absent events is there when both are",
+  "name": "a value of two absent events counts when one is there",
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $u = $c.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count(strings.concat($b.principal.hostname, $c.principal.hostname))\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
   "covers": [
    "operator::event absent",
    "operator::placeholder"
   ],
   "says": "hand",
-  "source": "By hand: where a count of the values of an event that is not there is 0, a value made of two events needs both; here there is no `$c`.",
+  "source": "By hand: where a count of the values of an event that is not there is 0, a value made of two events is one as long as one of them is there, and the `$c` that is not has its zero value.",
   "events": [
    {
     "fields": {
@@ -12508,7 +12508,7 @@
   "rows": [
    {
     "u": "u",
-    "n": 0,
+    "n": 1,
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T00:05:00Z"
    }
@@ -16964,6 +16964,58 @@
     "ip": "5",
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a value of two events counts where one of them is there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $h = $c.principal.hostname\n  match:\n    $h by 5m\n  outcome:\n    $n = count(strings.concat($b.target.hostname, $c.target.hostname))\n    $one = count($c.target.hostname)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; whether a row without any event of the argument counts is open (absent_values)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "x",
+     "target.hostname": "t"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "h": "x",
+    "n": 1,
+    "one": 0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   },
+   {
+    "h": "y",
+    "n": 0,
+    "one": 0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
    }
   ],
   "quiet": true

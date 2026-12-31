@@ -595,7 +595,7 @@ impl Lowering<'_, '_> {
         self.absent_left_out(args, place)
     }
 
-    /// The rows without an event that the first argument reads.
+    /// The rows without any event that the first argument reads.
     // unproved(pending #5246): it claims nothing: whether an absent event is counted is open, and
     // the proof of an aggregate is of a query that none is absent in
     #[verus_verify(external_body)]
@@ -605,10 +605,17 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
     ) -> Option<Predicate> {
         let (_, of) = args.first()?;
-        let there = self.all_there(&self.needs_of(of), place)?;
+        // A field of one that is absent is its zero value, so a row is left out only where all
+        // of them are.
+        let read: BTreeSet<usize> = self.needs_of(of).into_iter().flatten().collect();
+        if read.is_empty() {
+            return None;
+        }
         let inputs = &self.inputs;
         let table = |i: &usize| matches!(inputs.get(*i).map(|x| &x.source), Some(Source::Table(_)));
-        Some(if self.reads_of(of).iter().any(table) {
+        let tables = read.iter().all(table);
+        let there = self.all_there(&[read], place)?;
+        Some(if tables {
             there
         } else {
             Predicate::open(
