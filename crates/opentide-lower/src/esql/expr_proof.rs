@@ -209,6 +209,39 @@ pub(super) proof fn lemma_as_value(w: World, p: Predicate, r: Term, at: Scope, t
     }
 }
 
+/// A predicate that comes to a truth value at a place is worth it there as a value.
+pub(super) proof fn lemma_as_value_here(w: World, p: Predicate, r: Term, here: Scope, truth: Truth)
+    requires
+        may_be(w, p, here, only(truth)),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Bool(q) && crate::made::says(
+                p.formal(),
+                *q,
+            )),
+    ensures
+        worth(w, r, here, meaning::as_value(truth)),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        here,
+        meaning::as_value(truth),
+    ) by {
+        let q = x->Bool_0;
+        assert(comes_to(w, *q, here, only(truth)));
+        reveal(comes_to);
+        reveal(gives);
+        assert forall|there: Scope| #[trigger] alike(there, here) implies (term(
+            w,
+            x,
+            there,
+        ) matches Ok(u) && u == meaning::as_value(truth)) by {
+            assert(only(truth)(pred(w, *q, there)));
+            lemma_bool(w, q, there);
+        }
+    }
+}
+
 /// Beside aggregates a term is asked for no more than to be one.
 pub(super) proof fn lemma_beside_aggregates(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
     requires
