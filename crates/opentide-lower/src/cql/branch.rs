@@ -1,11 +1,27 @@
 //! `case { }` and `match { }`.
 //!
 //! A row takes the first branch whose pipeline gives it, and a row that none
-//! gives is dropped. Where the filters of each branch come first, `$case` holds
-//! the number of a row's branch, and each branch is a plan of its own over the
-//! rows with its number. A filter after another stage may read what that stage
-//! set, so a branch then reads the rows that no branch before it gave, which
-//! `$row` tells apart.
+//! gives is dropped. A statement of filters and assignments in their usual form is
+//! one filter and one `map` (`steps/calls/branches.rs`). Any other is lowered here.
+//!
+//! Where the filters of each branch come first, `$case` holds the number of a row's
+//! branch, the first whose filters the row meets. Each branch is a plan of its own
+//! over the rows with its number: its stages are lowered one after another, so that
+//! a value reads what the stages before it in the branch set, and no branch reads
+//! what another wrote. The result is the union of those plans.
+//!
+//! A filter after another stage may read what that stage set, and a row that it
+//! refuses falls to the next branch as it came to the statement. So the rows are
+//! numbered in `$row` before the first branch. Each branch reads the rows that are
+//! left, its plan gives those it takes, and an anti join on `$row` takes these out of
+//! the rows that the next branch reads. The result is the union again.
+//!
+//! In a union a column is one thing. A name is a number, and every row has it, only
+//! where that is so of every branch. Where one branch took `@timestamp` away and
+//! another did not, the second writes it as a column, so that its rows still have
+//! it. Each event keeps its place among the others, so the rows stay ordered by the
+//! columns they were ordered by before the statement, which are the module's own and
+//! which no stage of a branch writes.
 //!
 //! Verus: pending #5245
 
@@ -337,6 +353,7 @@ impl Lowerer<'_> {
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
         flow.plan = self.s.plan(&name, input, true);
 
+        let before = flow.cols.clone();
         let mut arms = Vec::new();
         let mut columns: Vec<Columns> = Vec::new();
         self.depth += 1;
@@ -358,8 +375,43 @@ impl Lowerer<'_> {
             arms.push(arm.plan);
         }
         self.depth -= 1;
+        self.united(flow, &before, arms, columns, at);
+    }
+
+    /// The union of the plans of the branches, and its columns. `before` holds those
+    /// that each branch started with.
+    fn united(
+        &mut self,
+        flow: &mut Flow,
+        before: &Columns,
+        arms: Vec<Plan>,
+        mut columns: Vec<Columns>,
+        at: ByteSpan,
+    ) {
+        // Where one branch took the time away, the others write it, or theirs would
+        // be read from a column that their rows do not have.
+        let taken = columns.iter().any(|cols| cols.no_time);
+        let arms = arms
+            .into_iter()
+            .zip(&mut columns)
+            .map(|(plan, cols)| {
+                if !taken || cols.no_time || cols.made.contains("@timestamp") {
+                    return plan;
+                }
+                let mut arm = Flow::new(plan);
+                arm.cols = std::mem::take(cols);
+                let (value, number) = self.read("@timestamp", &arm.cols, at);
+                self.set(&mut arm, at, "@timestamp", value, number);
+                *cols = arm.cols;
+                arm.plan
+            })
+            .collect();
         flow.plan = self.at(Plan::union(arms), at);
         self.merged(flow, &columns, at);
+        // Each event keeps its place among the others. The columns that the rows
+        // are ordered by are the module's own, which no stage of a branch writes.
+        flow.cols.sorted.clone_from(&before.sorted);
+        flow.cols.lost = before.lost;
     }
 
     /// The columns after the branches. Where a name is an array in one and not in
@@ -377,6 +429,7 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| {
             plan.window(Keys::None, Order::default(), Frame::All, vec![number])
         });
+        let before = flow.cols.clone();
         let mut arms = Vec::new();
         let mut columns: Vec<Columns> = Vec::new();
         self.depth += 1;
@@ -402,8 +455,7 @@ impl Lowerer<'_> {
             arms.push(self.at(given, branch.at));
         }
         self.depth -= 1;
-        flow.plan = self.at(Plan::union(arms), at);
-        self.merged(flow, &columns, at);
+        self.united(flow, &before, arms, columns, at);
     }
 }
 

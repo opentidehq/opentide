@@ -711,6 +711,19 @@ fn a_value_that_may_read_what_the_branch_set_is_read_branch_by_branch() {
     }
 }
 
+/// Where one branch takes `@timestamp` away, the others write it as a column: the
+/// column of the name is read after the statement, for the rows of every branch.
+#[test]
+fn a_branch_that_drops_the_time_leaves_the_other_branches_theirs() {
+    let made = module("case { x=a | drop([@timestamp]) ; * } | @timestamp > 0");
+    assert!(
+        made.contains(r#"["@timestamp",{"call":"coalesce""#),
+        "{made}"
+    );
+    let none = module("case { x=a | drop([y]) ; * } | @timestamp > 0");
+    assert!(!none.contains(r#"["@timestamp","#), "{none}");
+}
+
 /// After the branches of `case`, a column is one thing: where one branch makes an
 /// array of a name and another does not, the stage is a box, and a name is a number
 /// only where every branch makes it one.

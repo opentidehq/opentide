@@ -1,0 +1,1 @@
+- **CQL's `case { }` and `match { }` keep the time and the order of their events** ([#5245](https://github.com/opentidehq/opentide/issues/5245)): where one branch drops `@timestamp`, the events of the other branches keep theirs, and a `sort()` before a statement that is lowered branch by branch still orders the events after it.

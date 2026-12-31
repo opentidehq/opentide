@@ -11321,6 +11321,73 @@
   ]
  },
  {
+  "name": "a branch that drops @timestamp leaves the other branches theirs",
+  "query": "case { x=a | drop([@timestamp]) ; * } | @timestamp > 0",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the branches of a case leave the events in the order of the sort before them",
+  "query": "sort(n, order=asc) | case { x=a | y := n | z := y ; * } | accumulate(count(as=c)) | table([n, c], sortby=n, order=asc)",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "1",
+     "x": "b"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "c": 1
+   },
+   {
+    "n": "2",
+    "c": 2
+   },
+   {
+    "n": "3",
+    "c": 3
+   }
+  ]
+ },
+ {
   "name": "a row that every later filter refuses is dropped",
   "query": "case { x := a | x = 1; y := b | y = 1 }",
   "covers": [
