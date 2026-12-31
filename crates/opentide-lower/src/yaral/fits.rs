@@ -442,15 +442,14 @@ pub(super) open spec fn row_says(profile: Profile, name: Text) -> Option<Defined
 /// What the profile's data is taken to be: the row of each function is what the
 /// meaning names (`defined`), and one that is an expression or a test is one that
 /// [`crate::told::filled`] covers and gives nothing of its own without an argument,
-/// which a test of the profile reads of them all. The row of `math.log` has an open value
-/// of any number in it, which that module does not cover.
+/// which a test of the profile reads of them all.
 #[verifier::opaque]
 pub(super) open spec fn rows_hold(profile: Profile) -> bool {
     forall|name: Text|
         {
             &&& #[trigger] defined(name) == row_says(profile, name)
-            &&& defined(name) matches Some(Defined::Value(t)) ==> name != "math.log"@ ==> tidy(t)
-                && get(t, "row"@) is None && profile.says().rows[("function"@, name)].absent is None
+            &&& defined(name) matches Some(Defined::Value(t)) ==> tidy(t) && get(t, "row"@) is None
+                && profile.says().rows[("function"@, name)].absent is None
             &&& defined(name) matches Some(Defined::Test(t)) ==> tidy_test(t)
         }
 }

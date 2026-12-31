@@ -10,7 +10,7 @@ use opentide_semantics::function::{extreme, group_text, rewritten, trimmed_end, 
 use opentide_semantics::json::{self as formal, as_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
-    as_real, fraction, number, real_value, round, ten_to, towards_zero,
+    RealFunction, as_real, fraction, number, real_call, real_value, round, ten_to, towards_zero,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::test;
@@ -42,7 +42,7 @@ use crate::yaral::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::{elements, item, named, seen, steps_of, whole};
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::{is_boolean, source_at, told};
+use crate::yaral::meaning::{is_boolean, literal_found, source_at, told};
 
 verus! {
 
@@ -387,6 +387,17 @@ pub open spec fn half(q: Asked) -> Half {
         Half::Even
     } else {
         Half::Away
+    }
+}
+
+/// `math.log`: "Returns the natural log value of an integer or float expression". "No page
+/// says what `math.log` gives for zero or a negative number" (profile, open `log_domain`),
+/// nor of a value that is no number.
+pub open spec fn math_log(q: Asked, args: Seq<Value>) -> Value {
+    let value = argument(args, 0);
+    match real_call(RealFunction::Ln, value, value) {
+        Value::Missing => (q.env.opened)("yaral:log_domain"@).value,
+        found => found,
     }
 }
 
@@ -863,6 +874,8 @@ pub open spec fn coded_of(q: Asked, call: Call, args: Seq<Value>, unknown: Value
         as_string(args)
     } else if name == "math.round"@ {
         math_round(q, args, unknown)
+    } else if name == "math.log"@ {
+        math_log(q, args)
     } else if name == "timestamp.as_unix_seconds"@ {
         unix_seconds(q, args, unknown)
     } else if "timestamp.get_"@.is_prefix_of(name) {
@@ -989,22 +1002,16 @@ pub open spec fn call_value(q: Asked, call: Call, args: Seq<Value>, unknown: Val
 /// What a call gives, where its arguments are of the kinds its function takes.
 pub open spec fn call_value_of(q: Asked, call: Call, args: Seq<Value>, unknown: Value) -> Value {
     let name = call.name@;
-    if name == "re.regex"@ && args.len() == 2 {
-        let pattern = text_or(args, 1, Seq::empty());
-        match defined(name) {
-            Some(Defined::Test(row)) => if call.nocase || search_ignores(q) {
-                Value::Bool(found_in(pattern, argument(args, 0), letter_case(q, call.nocase)))
-            } else {
-                let subject = match argument(args, 0) {
-                    Value::Str(text) => Value::Str(text),
-                    other => other,
-                };
-                Value::Bool(
-                    row_truth(q.env, q.own, q.now, row, seq![subject, args[1]]) == Truth::True,
-                )
-            },
-            _ => unknown,
-        }
+    if name == "re.regex"@ && args.len() == 2 && (call.nocase || search_ignores(q)) && (defined(
+        name,
+    ) matches Some(Defined::Test(row)) && takes(row, 2)) {
+        Value::Bool(
+            literal_found(
+                text_or(args, 1, Seq::empty()),
+                argument(args, 0),
+                letter_case(q, call.nocase),
+            ),
+        )
     } else if call.nocase {
         unknown
     } else {

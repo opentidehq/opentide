@@ -511,6 +511,16 @@ pub open spec fn each_once(args: Seq<(String, Arg)>, names: Seq<&str>) -> bool {
             0 <= j < i ==> (#[trigger] args[j]).0@ != args[i].0@)
 }
 
+/// Whether the argument at a place has none of these names, or one that an argument
+/// before it has.
+pub open spec fn misfits(args: Seq<(String, Arg)>, names: Seq<&str>, i: int) -> bool {
+    &&& 0 <= i < args.len()
+    &&& (forall|k: int| 0 <= k < names.len() ==> (#[trigger] names[k])@ != args[i].0@) || (exists|
+        j: int,
+    |
+        0 <= j < i && (#[trigger] args[j]).0@ == args[i].0@)
+}
+
 /// What a `true` or `false` parameter says: only the two words as written.
 pub open spec fn flagged(args: Seq<(String, Arg)>, name: Seq<char>, left_out: bool) -> Option<
     bool,
@@ -781,6 +791,7 @@ impl Call {
     #[verus_spec(r =>
         ensures
             r == (!self.stray && each_once(self.args@, names@)),
+            !r && !self.stray ==> exists|i: int| #[trigger] misfits(self.args@, names@, i),
     )]
     pub fn only(&self, names: &[&str]) -> bool {
         if self.stray {
@@ -810,9 +821,12 @@ impl Call {
                 k += 1;
             }
             if !known {
-                proof! { assert(!each_once(self.args@, names@)) by {
-                    assert(self.args@[i as int].0@ == name@);
-                } }
+                proof! {
+                    assert(!each_once(self.args@, names@)) by {
+                        assert(self.args@[i as int].0@ == name@);
+                    }
+                    assert(misfits(self.args@, names@, i as int));
+                }
                 return false;
             }
             let mut j = 0;
@@ -825,10 +839,13 @@ impl Call {
             ))]
             while j < i {
                 if same(self.args[j].0.as_str(), name) {
-                    proof! { assert(!each_once(self.args@, names@)) by {
-                        assert(self.args@[i as int].0@ == name@);
-                        assert(self.args@[j as int].0@ == name@);
-                    } }
+                    proof! {
+                        assert(!each_once(self.args@, names@)) by {
+                            assert(self.args@[i as int].0@ == name@);
+                            assert(self.args@[j as int].0@ == name@);
+                        }
+                        assert(misfits(self.args@, names@, i as int));
+                    }
                     return false;
                 }
                 j += 1;

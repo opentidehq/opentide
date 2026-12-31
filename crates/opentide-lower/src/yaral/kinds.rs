@@ -486,8 +486,11 @@ impl Lowering<'_, '_> {
 
     /// The case that a search for a pattern in a text ignores: none where the pattern
     /// has no letters.
-    // unproved(pending #5246)
-    #[verus_verify(external)]
+    #[verus_spec(r =>
+        ensures
+            without_letters(pattern@) ==> r is None,
+            !without_letters(pattern@) && self.profile.says().language == "yaral"@ ==> goes_by(r, None, self.search, nocase),
+    )]
     pub(super) fn case_of_letters(&self, pattern: &str, nocase: bool) -> Option<Choice<Case>> {
         if pattern_cased(pattern) {
             self.case_of(nocase, None)
