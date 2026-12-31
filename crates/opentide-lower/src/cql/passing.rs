@@ -500,7 +500,7 @@ proof fn lemma_not_given(call: Call, name: Text, names: Seq<&str>)
 
 /// The arguments of a filter are each of a parameter it has, and none twice: one that is
 /// none of some names is of another parameter.
-proof fn lemma_misfit(call: Call, name: Text, names: Seq<&str>, i: int)
+pub(super) proof fn lemma_misfit(call: Call, name: Text, names: Seq<&str>, i: int)
     requires
         meaning::binds(name, args_of(call)),
         misfits(call.args@, names, i),

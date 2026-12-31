@@ -5,9 +5,9 @@
 //! `contains_said` and `array_regex_said` say that the call holds. A call that they say
 //! nothing of is left out: it is the vendor's.
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
-use opentide_cql::reading::arg_written;
 use opentide_cql::reading::{Arg, Call, Given, Kind};
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::{arg_written, misfits};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -31,6 +31,8 @@ use crate::told::{alike, gives, lemma_plain_gives, true_when, worth};
 use crate::words::As;
 
 #[cfg(verus_keep_ghost)]
+use super::Element;
+#[cfg(verus_keep_ghost)]
 use super::elements::{holds_elements, lemma_some_element};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -38,7 +40,7 @@ use super::meaning::{
     found_in_some, known_flags, literal, literal_of, same_text,
 };
 #[cfg(verus_keep_ghost)]
-use super::passing::{always, lemma_binds, passes_as};
+use super::passing::{always, leaves, lemma_binds, lemma_misfit, passes_as};
 #[cfg(verus_keep_ghost)]
 use super::patterns::reads;
 use super::patterns::{Regexp, regexp};
@@ -82,6 +84,11 @@ proof fn lemma_parameters()
         meaning::is_parameter("array:regex"@, "array"@),
         meaning::is_parameter("array:regex"@, "regex"@),
         meaning::is_parameter("array:regex"@, "flags"@),
+        forall|of: Text| #[trigger]
+            meaning::is_parameter("array:contains"@, of) ==> of == "array"@ || of == "value"@,
+        forall|of: Text| #[trigger]
+            meaning::is_parameter("array:regex"@, of) ==> of == "array"@ || of == "regex"@ || of
+                == "flags"@,
 {
     reveal_strlit("test");
     reveal_strlit("in");
@@ -97,6 +104,128 @@ proof fn lemma_parameters()
         && "regex"@.len() == 5 && "text:contains"@.len() == 13 && "text:startsWith"@.len() == 15
         && "text:endsWith"@.len() == 13 && "array:contains"@.len() == 14 && "array:regex"@.len()
         == 11);
+}
+
+/// `array:contains()` with an argument twice is the vendor's.
+proof fn lemma_contains_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["array", "value"],
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        !meaning::binds("array:contains"@, args_of(call)),
+{
+    if meaning::binds("array:contains"@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "array:contains"@, names, i);
+        assert(names[0]@ == "array"@ && names[1]@ == "value"@);
+    }
+}
+
+/// Whether `array:regex()` is the vendor's.
+#[verifier::opaque]
+spec fn regex_left(call: Call) -> bool {
+    ||| call.stray
+    ||| !meaning::binds("array:regex"@, args_of(call))
+    ||| forall|q: Asked| (#[trigger] array_regex_said(q, args_of(call))) is None
+}
+
+/// It is with an argument twice.
+proof fn lemma_regex_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["array", "regex", "flags"],
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        regex_left(call),
+{
+    reveal(regex_left);
+    if meaning::binds("array:regex"@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "array:regex"@, names, i);
+        assert(names[0]@ == "array"@ && names[1]@ == "regex"@ && names[2]@ == "flags"@);
+    }
+}
+
+/// It is without an expression that is written out, and with one that no module can say or
+/// that has named groups.
+proof fn lemma_regex_left(call: Call)
+    requires
+        ({
+            let args = args_of(call);
+            ||| argument(args, "regex"@) is None
+            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "regex"@)
+            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "flags"@)
+            ||| exists|pattern: Text, flags: Text| #[trigger]
+                unsaid_regex(pattern, flags) && gives_regex(call, pattern, flags)
+        }),
+    ensures
+        regex_left(call),
+{
+    reveal(regex_left);
+    let args = args_of(call);
+    assert forall|q: Asked| (#[trigger] array_regex_said(q, args)) is None by {
+        let written = meaning::written_out(q, args, "regex"@) && meaning::written_out(
+            q,
+            args,
+            "flags"@,
+        );
+        if exists|pattern: Text, flags: Text| #[trigger]
+            unsaid_regex(pattern, flags) && gives_regex(call, pattern, flags) {
+            let (pattern, flags) = choose|pattern: Text, flags: Text| #[trigger]
+                unsaid_regex(pattern, flags) && gives_regex(call, pattern, flags);
+            assert(literal_of(q, args, "regex"@) == Some(pattern));
+        }
+    }
+}
+
+/// Whether an expression is one that `array:regex()` leaves to the vendor.
+spec fn unsaid_regex(pattern: Text, flags: Text) -> bool {
+    !meaning::captures::is_read(pattern, flags) || meaning::captures::groups_named(pattern).len()
+        > 0
+}
+
+/// Whether `array:regex()` is given this expression with these flags.
+spec fn gives_regex(call: Call, pattern: Text, flags: Text) -> bool {
+    let args = args_of(call);
+    forall|q: Asked|
+        #![trigger literal_of(q, args, "regex"@)]
+        literal_of(q, args, "regex"@) == Some(pattern) && (if argument(args, "flags"@) is Some {
+            literal_of(q, args, "flags"@)
+        } else {
+            Some(Seq::empty())
+        }) == Some(flags)
+}
+
+/// How long the names of some elements are at most.
+spec fn longest(all: Seq<Element>) -> nat
+    decreases all.len(),
+{
+    if all.len() == 0 {
+        0
+    } else {
+        let rest = longest(all.drop_last());
+        let last = all.last().element@.len();
+        if last > rest {
+            last
+        } else {
+            rest
+        }
+    }
+}
+
+/// None is longer.
+proof fn lemma_longest(all: Seq<Element>, i: int)
+    requires
+        0 <= i < all.len(),
+    ensures
+        all[i].element@.len() <= longest(all),
+    decreases all.len(),
+{
+    if i < all.len() - 1 {
+        assert(all.drop_last()[i] == all[i]);
+        lemma_longest(all.drop_last(), i);
+    }
 }
 
 /// Whether a test asks each element, by its name, what `hold` says.
@@ -180,45 +309,80 @@ proof fn lemma_regex(q: Asked, array: Text, pattern: Text, flags: Text, hold: Ho
 /// Where a function has no name for the element: what its parameter writes.
 #[verus_spec(r =>
     ensures
+        r is None ==> regex_left(*call),
         r matches Some(re) ==> !call.stray && meaning::binds("array:regex"@, args_of(*call))
             && exists|pattern: Text, flags: Text| #![trigger reads(re, pattern, flags)]
-                reads(re, pattern, flags) && known_flags(flags)
-                && forall|q: Asked| #![trigger literal_of(q, args_of(*call), "regex"@)]
-                    literal_of(q, args_of(*call), "regex"@) == Some(pattern)
-                    && (if argument(args_of(*call), "flags"@) is Some {
-                        literal_of(q, args_of(*call), "flags"@)
-                    } else {
-                        Some(Seq::empty())
-                    }) == Some(flags),
+                reads(re, pattern, flags) && !unsaid_regex(pattern, flags) && gives_regex(*call, pattern, flags)
+                && (forall|q: Asked| #[trigger] meaning::written_out(q, args_of(*call), "regex"@))
+                && forall|q: Asked| #[trigger] meaning::written_out(q, args_of(*call), "flags"@),
 )]
 fn regex_of(call: &Call) -> Option<Regexp> {
     let parameters = ["array", "regex", "flags"];
     if !call.only(&parameters) {
+        proof! {
+            if call.stray {
+                reveal(regex_left);
+            } else {
+                lemma_regex_only(*call, parameters@);
+            }
+        }
         return None;
     }
     let flags = match given(call, "flags") {
         Some(arg) => {
-            let written = arg.literal()?;
+            let outcome = arg.literal();
+            proof! {
+                if outcome is None {
+                    lemma_regex_left(*call);
+                }
+            }
+            let written = outcome?;
             proof! { assert(arg_written(*arg) == Some(written@)); }
             written
         }
         None => String::new(),
     };
-    let arg = given(call, "regex")?;
-    let pattern = arg.literal()?;
+    let outcome = given(call, "regex");
+    proof! {
+        if outcome is None {
+            lemma_regex_left(*call);
+        }
+    }
+    let arg = outcome?;
+    let outcome = arg.literal();
+    proof! {
+        if outcome is None {
+            lemma_regex_left(*call);
+        }
+    }
+    let pattern = outcome?;
     proof! {
         assert(arg_written(*arg) == Some(pattern@));
         lemma_parameters();
         lemma_binds(*call, "array:regex"@, parameters@);
         assert(always(*arg, pattern@));
     }
-    let re = regexp(&pattern, &flags)?;
+    proof! {
+        assert(argument(args_of(*call), "flags"@) is None ==> flags@ =~= Seq::empty());
+        assert(gives_regex(*call, pattern@, flags@));
+    }
+    let outcome = regexp(&pattern, &flags);
+    proof! {
+        if outcome is None {
+            assert(unsaid_regex(pattern@, flags@));
+            lemma_regex_left(*call);
+        }
+    }
+    let re = outcome?;
     // The groups of an element are no fields that a page names.
     if !re.groups.is_empty() {
+        proof! {
+            assert(unsaid_regex(pattern@, flags@));
+            lemma_regex_left(*call);
+        }
         return None;
     }
     proof! {
-        assert(argument(args_of(*call), "flags"@) is None ==> flags@ =~= Seq::empty());
         assert(reads(re, pattern@, flags@));
     }
     Some(re)
@@ -236,12 +400,18 @@ impl Lowerer<'_> {
             final(self).as_before(*old(self)),
             r matches Some(p) ==> !call.stray && meaning::binds("array:contains"@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| contains_said(q, args_of(*call))),
+            r is None ==> leaves(old(self).place(*cols), *call, "array:contains"@, |q: Asked| contains_said(q, args_of(*call))),
     )]
     pub(super) fn array_contains(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let name = self.array(call, "array")?;
-        let element = self.name("element");
+        let element = self.unused_element(cols);
         let parameters = ["array", "value"];
-        if !call.only(&parameters) || cols.uses(&element) {
+        if !call.only(&parameters) {
+            proof! {
+                if !call.stray {
+                    lemma_contains_only(*call, parameters@);
+                }
+            }
             return None;
         }
         let arg = given(call, "value")?;
@@ -292,28 +462,27 @@ impl Lowerer<'_> {
             final(self).as_before(*old(self)),
             r matches Some(p) ==> !call.stray && meaning::binds("array:regex"@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| array_regex_said(q, args_of(*call))),
+            r is None ==> leaves(old(self).place(*cols), *call, "array:regex"@, |q: Asked| array_regex_said(q, args_of(*call))),
     )]
     pub(super) fn array_regex(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let name = self.array(call, "array")?;
-        let element = self.name("element");
-        let re = regex_of(call)?;
-        if cols.uses(&element) {
-            return None;
+        let element = self.unused_element(cols);
+        let outcome = regex_of(call);
+        proof! {
+            if outcome is None {
+                reveal(regex_left);
+            }
         }
+        let re = outcome?;
         let held = self.element_term(&element, call.at);
         proof_decl! { let ghost one = held; }
         let test = self.regex_test(held, &re, false);
         proof_decl! {
             let ghost place = old(self).place(*cols);
             let ghost (pattern, flags) = choose|pattern: Text, flags: Text| #![trigger reads(re, pattern, flags)]
-                reads(re, pattern, flags) && known_flags(flags)
-                && forall|q: Asked| #![trigger literal_of(q, args_of(*call), "regex"@)]
-                    literal_of(q, args_of(*call), "regex"@) == Some(pattern)
-                    && (if argument(args_of(*call), "flags"@) is Some {
-                        literal_of(q, args_of(*call), "flags"@)
-                    } else {
-                        Some(Seq::empty())
-                    }) == Some(flags);
+                reads(re, pattern, flags) && !unsaid_regex(pattern, flags) && gives_regex(*call, pattern, flags)
+                && (forall|q: Asked| #[trigger] meaning::written_out(q, args_of(*call), "regex"@))
+                && forall|q: Asked| #[trigger] meaning::written_out(q, args_of(*call), "flags"@);
             let ghost hold = |q: Asked, u: Value| found(q, u, pattern, flags);
         }
         proof! {
@@ -334,11 +503,44 @@ impl Lowerer<'_> {
                 (said(q) matches Some(b) && true_when(w, r, s, b)) by {
                 assert(array_name(q, args_of(*call)) == Some(name@));
                 assert(literal_of(q, args_of(*call), "regex"@) == Some(pattern));
+                assert(meaning::written_out(q, args_of(*call), "regex"@));
+                assert(meaning::written_out(q, args_of(*call), "flags"@));
                 assert(said(q) == Some(found_in_some(q, name@, pattern, flags)));
                 lemma_regex(q, name@, pattern, flags, hold);
             }
         }
         Some(r)
+    }
+
+    /// A name for an element that no other has, neither one that the module made nor one
+    /// that the query gives.
+    #[verus_spec(r =>
+        ensures
+            final(self).as_before(*old(self)),
+            forall|name: Text| #[trigger] cols.layout().elements.contains_key(name)
+                ==> cols.layout().elements[name] != r@,
+    )]
+    fn unused_element(&mut self, cols: &Columns) -> String {
+        let mut name = self.name("element");
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.as_before(*old(self)),
+            ensures
+                forall|other: Text| #[trigger] cols.layout().elements.contains_key(other)
+                    ==> cols.layout().elements[other] != name@,
+            decreases longest(cols.elements@) + 1 - name@.len(),
+        ))]
+        loop {
+            if !cols.uses(&name) {
+                break;
+            }
+            proof! {
+                let i = choose|i: int| 0 <= i < cols.elements@.len() && (#[trigger] cols.elements@[i]).element@ == name@;
+                lemma_longest(cols.elements@, i);
+            }
+            name.push('_');
+        }
+        name
     }
 
     /// The value that `array:contains()` looks for: a text, or that of a parameter.
@@ -348,6 +550,7 @@ impl Lowerer<'_> {
             old(self).depth < super::DEPTH,
         ensures
             final(self).as_before(*old(self)),
+            r is None ==> forall|q: Asked| (#[trigger] literal(q, *arg)) is None,
             r matches Some(of) ==> forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
                 ==> (literal(q, *arg) matches Some(text) && worth(w, of, s, Value::Str(text))),
     )]
