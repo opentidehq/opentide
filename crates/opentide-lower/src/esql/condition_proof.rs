@@ -1893,6 +1893,7 @@ proof fn lemma_constant_all(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>
 }
 
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_constant_any(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>)
     requires
         proved(of),
@@ -1906,6 +1907,7 @@ proof fn lemma_constant_any(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>
         meaning::filtered(q, of) == meaning::holds(q, of),
     decreases of, 1nat,
 {
+    hide(meaning::is_casing);
     hide(meaning::value);
     assert(super::fits::parts_of(of) == parts);
     lemma_constant_parts(q, choosing, of, parts);
@@ -3397,6 +3399,7 @@ proof fn lemma_or_said(q: Asked, of: Expr, parts: Seq<Expr>, choosing: bool)
 }
 
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_or_where(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(list) && list@ == parts,
@@ -3405,6 +3408,7 @@ proof fn lemma_or_where(q: Asked, of: Expr, parts: Seq<Expr>)
     ensures
         meaning::filtered(q, of) == joined_truth(q, of, false, true),
 {
+    hide(meaning::is_casing);
     hide(meaning::value);
     hide(meaning::holds);
     lemma_covered_whole(q, true, of);

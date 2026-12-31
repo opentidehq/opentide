@@ -122,6 +122,10 @@ impl Lower<'_> {
     )]
     fn casing<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
         proof! { reveal_strlit("to_lower"); reveal_strlit("to_upper"); assert("to_lower"@[3] != "to_upper"@[3]); }
+        // Elasticsearch works out a casing of a constant before it rewrites a test of one.
+        if !of.has_name {
+            return None;
+        }
         let Says::Call(call) = &of.says else {
             return None;
         };

@@ -1170,9 +1170,12 @@ pub open spec fn is_value_argument(of: Expr) -> bool {
     !(of.says is Star || of.says is Options)
 }
 
-/// Whether an expression is `TO_LOWER(x)` or `TO_UPPER(x)`.
+/// Whether an expression is `TO_LOWER(x)` or `TO_UPPER(x)` of an `x` that names a column.
+/// Elasticsearch works out one of a constant before it reads a row, so what a test finds
+/// there is a value like any (measured on 9.5.6).
 pub open spec fn is_casing(of: Expr) -> bool {
-    of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
+    &&& of.has_name
+    &&& of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
         && c.args@.len() == 1 && is_value_argument(c.args@[0])
 }
 
@@ -4340,6 +4343,8 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
 }
 
 /// What the part at `i` of an `AND` is to it in a `WHERE`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub open spec fn filtered_all_part(q: Asked, of: Expr, i: int) -> Truth
     decreases of, 0nat, 0nat,
 {
@@ -4359,6 +4364,8 @@ pub open spec fn filtered_all_part(q: Asked, of: Expr, i: int) -> Truth
 
 /// What the part at `i` of an `OR` is to it in a `WHERE`. A part that is null for
 /// all is gone, which `False` is to an `OR`.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub open spec fn filtered_any_part(q: Asked, of: Expr, i: int) -> Truth
     decreases of, 0nat, 0nat,
 {
