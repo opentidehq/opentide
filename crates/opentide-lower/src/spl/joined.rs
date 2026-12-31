@@ -344,7 +344,10 @@ proof fn lemma_typed(of: Val, w: World, at: Scope, a: Meant)
     let u = one_line(of, a.v);
     assert(as_text_of_one(u));
     if of.kind is Str && !of.list {
-        assert(super::meaning::can_hold(super::meaning::values::typing::column(of.kind, of.list), a.v));
+        assert(super::meaning::can_hold(
+            super::meaning::values::typing::column(of.kind, of.list),
+            a.v,
+        ));
         assert(u == a.v);
         if !(u is Missing) {
             assert(listed(u) =~= seq![u]);

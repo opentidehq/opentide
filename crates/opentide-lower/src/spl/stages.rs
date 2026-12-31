@@ -11,7 +11,7 @@ use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 use super::flows::cols_of;
 use super::pins::put;
 use super::plain::{At, Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
-use super::read::{flag, unescaped};
+use super::read::unescaped;
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
@@ -20,9 +20,7 @@ use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
-use crate::words::{
-    BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
-};
+use crate::words::{BoxRows, Case, Dialect, DropKeep, Maps, OnEmpty, Truth};
 use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
@@ -724,7 +722,8 @@ impl Lowering<'_> {
         }
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): `Lowering::partnered` is proved, and that the subsearch gives its
+    // rows is for the theorem of a whole search.
     fn join(
         &mut self,
         of: &Stage,
@@ -732,98 +731,16 @@ impl Lowering<'_> {
         names: &[String],
         table: Table,
     ) -> Result<Table, Table> {
-        let mut kind = JoinKind::Inner;
-        let mut max = Some(Limit::by(Who::Default, 1));
-        let mut right_wins = true;
-        for (i, option) in of.options.iter().enumerate() {
-            if option.joins || of.options[..i].iter().any(|o| o.name == option.name) {
-                return Err(table);
-            }
-            let value = option.value.to_ascii_lowercase();
-            match (option.name.as_str(), value.as_str()) {
-                ("type", "inner") => {}
-                ("type", "left" | "outer") => kind = JoinKind::Left,
-                ("max", "0") => max = None,
-                ("max", n) => match n.parse::<u32>() {
-                    Ok(n) => max = Some(Limit::stated(n)),
-                    Err(_) => return Err(table),
-                },
-                ("overwrite", _) => match flag(&option.value) {
-                    Some(wins) => right_wins = wins,
-                    None => return Err(table),
-                },
-                _ => return Err(table),
-            }
-        }
+        let Some(how) = super::joined::asked(of) else {
+            return Err(table);
+        };
         if !super::appended::are_keys(names) {
             // Without a name, every field that both have; Splunk refuses one that is there twice.
             return Err(table);
         }
-        let (table, inner) = (table.all_known(), self.pipeline(pipeline).all_known());
+        let inner = self.pipeline(pipeline);
         self.slow();
-        let order = || inner.running(self.session.profile);
-        let key = |table: &Table, name: &String| {
-            // A missing key is equal to a missing one, and to an empty one.
-            let of = self.field(name, table);
-            let text = if of.kind == Kind::Text {
-                of.plain()
-            } else {
-                Term::call("cast", vec![of.plain()]).with("to", "string")
-            };
-            Term::call("coalesce", vec![text, Term::text("")])
-        };
-        let right_keys = || names.iter().map(|n| key(&inner, n)).collect::<Vec<_>>();
-        let on = names
-            .iter()
-            .map(|n| (key(&table, n), key(&inner, n)))
-            .collect();
-        let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
-        let mut right = inner.plan.again().keep(most, Keys::None, order());
-        if let Some(max) = max {
-            right = right.keep(max, Keys::by(right_keys(), MissingKey::Same), order());
-        }
-        // What starts with `_` is Splunk's own, and stays the left row's.
-        let mut left_out: Vec<String> = ["$time", "$arrived", "_time", "_indextime", "_raw"]
-            .map(str::to_owned)
-            .into();
-        let internal = inner.columns.names().iter().filter(|n| n.starts_with('_'));
-        left_out.extend(internal.cloned());
-        left_out.sort();
-        left_out.dedup();
-        let right = right.without(left_out);
-        let clash = if right_wins {
-            Clash::Right
-        } else {
-            Clash::Left
-        };
-        let mut columns = table.columns.again();
-        for name in inner.columns.names().iter().filter(|n| !n.starts_with('_')) {
-            let column = inner.column(name);
-            let both = columns.get(name);
-            let same = both.is_none_or(|b| b.kind == column.kind) && table.closed;
-            columns.insert(
-                name,
-                if same {
-                    Column {
-                        kind: column.kind,
-                        list: column.list || both.is_some_and(|b| b.list),
-                        evaluated: false,
-                    }
-                } else {
-                    Column::TEXT
-                },
-            );
-        }
-        let plan = Plan::join(kind, table.plan, right, Keys::by(on, MissingKey::Same)).clash(clash);
-        Ok(Table {
-            plan,
-            columns,
-            closed: table.closed && inner.closed,
-            clock: table.clock,
-            arrival: table.arrival,
-            order: Running::Unknown,
-            listed: None,
-        })
+        Ok(self.partnered(table, inner, names, how))
     }
 
     // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown

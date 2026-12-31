@@ -214,11 +214,7 @@ pub(in crate::spl) open spec fn side_by_side(
 /// The same rows as the module gives, each as often.
 proof fn lemma_split(of: Sides, left: Seq<Record>, right: Seq<Record>)
     ensures
-        side_by_side(of, left, right).to_multiset() =~= all_with(
-            of,
-            left,
-            right,
-        ).to_multiset().add(
+        side_by_side(of, left, right).to_multiset() =~= all_with(of, left, right).to_multiset().add(
             (if of.left {
                 alone_in(of, left, right)
             } else {
@@ -359,7 +355,11 @@ proof fn lemma_left_alike(of: Sides, left: Seq<Record>, other: Seq<Record>, righ
     requires
         left.to_multiset() == other.to_multiset(),
     ensures
-        side_by_side(of, left, right).to_multiset() =~= side_by_side(of, other, right).to_multiset(),
+        side_by_side(of, left, right).to_multiset() =~= side_by_side(
+            of,
+            other,
+            right,
+        ).to_multiset(),
     decreases left.len(),
 {
     broadcast use group_to_multiset_ensures, group_multiset_axioms;
@@ -444,10 +444,7 @@ proof fn lemma_pairs_rows(
     decreases l.len(),
 {
     let of = sides(a, b, clash, left);
-    let each = Seq::new(
-        l.len(),
-        |i: int| pairs_for(MissingKey::Same, l[i], r, a, b, clash),
-    );
+    let each = Seq::new(l.len(), |i: int| pairs_for(MissingKey::Same, l[i], r, a, b, clash));
     if l.len() == 0 {
         assert(each =~= Seq::<Tuples>::empty());
     } else {
@@ -618,11 +615,7 @@ pub(in crate::spl) open spec fn before_it(
 }
 
 /// The rows that the `n`th row becomes stand behind those of the rows before it.
-pub(in crate::spl) proof fn lemma_place(
-    of: Sides,
-    left: Seq<Record>,
-    right: Seq<Record>,
-)
+pub(in crate::spl) proof fn lemma_place(of: Sides, left: Seq<Record>, right: Seq<Record>)
     ensures
         side_by_side(of, left, right).len() == before_it(of, left, right, left.len() as int),
         forall|n: int, k: int|

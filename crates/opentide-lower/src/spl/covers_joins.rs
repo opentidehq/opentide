@@ -5,9 +5,15 @@
 #[cfg(verus_keep_ghost)]
 use super::appended::{can_mix, mix_of};
 #[cfg(verus_keep_ghost)]
+use super::flattened::flat_cols;
+#[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::joined::{is_file, pair};
+use super::meaning::stages::joined::{Joining, is_file, joining, pair};
+#[cfg(verus_keep_ghost)]
+use super::paired::{is_joint, joined_column, times_apart};
+#[cfg(verus_keep_ghost)]
+use super::paired_said::can_join;
 #[cfg(verus_keep_ghost)]
 use super::plain::{Asks, Does, Given, Inputlookup, Lookup, Stage};
 #[cfg(verus_keep_ghost)]
@@ -90,6 +96,72 @@ proof fn check_append(a: Layout, b: Layout)
     reveal_strlit("_time");
     reveal_strlit("_indextime");
     assert("a"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+}
+
+/// `join h [search … ]` asks for the first partner of each row, and drops a row that has none.
+proof fn check_joining(of: Stage)
+    requires
+        of.options@.len() == 0,
+    ensures
+        joining(of) == Some(Joining { left: false, most: 1, over: true }),
+{
+    reveal_strlit("inner");
+    reveal_strlit("left");
+    reveal_strlit("outer");
+}
+
+/// The tables of `table h` and of a subsearch with numbers under `h` and lists under `v`.
+proof fn check_join(a: Layout, b: Layout, r: Layout, to: Layout)
+    requires
+        a.closed && b.closed && r.closed && to.closed,
+        a.clock is Gone && r.clock is Gone && to.clock is Gone,
+        !a.arrival && !r.arrival && !to.arrival,
+        a.elements == Map::<Text, Text>::empty(),
+        b.elements == Map::<Text, Text>::empty(),
+        r.elements == Map::<Text, Text>::empty(),
+        to.elements == Map::<Text, Text>::empty(),
+        a.known == Map::<Text, Column>::empty().insert("h"@, any_text()),
+        b.known == Map::<Text, Column>::empty().insert("h"@, one_of(Kind::Num)).insert(
+            "v"@,
+            any_text(),
+        ),
+        r.known == Map::<Text, Column>::empty().insert("h"@, one_of(Kind::Num)).insert(
+            "v"@,
+            one_of(Kind::Text),
+        ),
+        to.known == Map::<Text, Column>::empty().insert("h"@, any_text()).insert(
+            "v"@,
+            one_of(Kind::Text),
+        ),
+    ensures
+        can_join(a, b, r, to),
+{
+    reveal_strlit("h");
+    reveal_strlit("v");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("h"@[0] == 'h' && "v"@[0] == 'v');
+    assert("h"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+    assert(times_apart(a, b));
+    assert(flat_cols(a, b, r));
+    assert(joined_column(a, r, "h"@) == any_text());
+    assert(joined_column(a, r, "v"@) == one_of(Kind::Text));
+    assert(is_joint(a, r, to));
+}
+
+/// A column of times beside one of texts of the subsearch is left out.
+proof fn check_times(a: Layout, b: Layout)
+    requires
+        a.known.contains_key("t"@) && a.known["t"@].kind is Time,
+        !b.closed && !b.known.contains_key("t"@),
+        b.elements == Map::<Text, Text>::empty(),
+    ensures
+        !times_apart(a, b),
+{
+    reveal_strlit("t");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("t"@[0] == 't' && "_indextime"@[0] == '_' && "_time"@[0] == '_');
 }
 
 } // verus!

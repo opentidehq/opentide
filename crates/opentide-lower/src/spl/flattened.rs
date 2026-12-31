@@ -40,8 +40,8 @@ use super::expression::said::lemma_field_told;
 use super::expression::{as_splunk_holds, as_tested, asked, told_val};
 #[cfg(verus_keep_ghost)]
 use super::flows::{
-    asks_of, cols_of, flows, is_among, is_given, is_mapped, is_row, lemma_asked,
-    lemma_mapped_flow, made_flow, names, rows_in,
+    asks_of, cols_of, flows, is_among, is_given, is_mapped, is_row, lemma_asked, lemma_mapped_flow,
+    made_flow, names, rows_in,
 };
 #[cfg(verus_keep_ghost)]
 use super::held::{Whole, is_flat, laid_out};
@@ -49,7 +49,9 @@ use super::joined::key_text;
 #[cfg(verus_keep_ghost)]
 use super::joined::lemma_flat_text;
 #[cfg(verus_keep_ghost)]
-use super::mapped::{lemma_made_row, lemma_maps_dropping, lemma_maps_made, made_row, maps, sets, stays};
+use super::mapped::{
+    lemma_made_row, lemma_maps_dropping, lemma_maps_made, made_row, maps, sets, stays,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::joined::{flat, join_key};
 #[cfg(verus_keep_ghost)]
@@ -162,7 +164,12 @@ pub(in crate::spl) open spec fn lists_named(
 }
 
 /// The key that a row has of a field after [`Lowering::flattened`].
-pub(in crate::spl) open spec fn flat_key(s: Searched, cols: Layout, row: Record, name: Text) -> Value {
+pub(in crate::spl) open spec fn flat_key(
+    s: Searched,
+    cols: Layout,
+    row: Record,
+    name: Text,
+) -> Value {
     if internal(name) {
         at(row, key_column(name))
     } else {
@@ -242,7 +249,14 @@ spec fn place_at(lined: Seq<Text>, keys: Seq<Text>, i: int) -> Text {
 }
 
 /// What is written there.
-spec fn value_at(s: Searched, b: Layout, lined: Seq<Text>, keys: Seq<Text>, row: Record, i: int) -> Value {
+spec fn value_at(
+    s: Searched,
+    b: Layout,
+    lined: Seq<Text>,
+    keys: Seq<Text>,
+    row: Record,
+    i: int,
+) -> Value {
     if i < lined.len() {
         line_of(known_of(b, lined[i]), field_of(s, b, row, lined[i]))
     } else {
@@ -250,12 +264,21 @@ spec fn value_at(s: Searched, b: Layout, lined: Seq<Text>, keys: Seq<Text>, row:
     }
 }
 
-spec fn values_at(s: Searched, b: Layout, lined: Seq<Text>, keys: Seq<Text>, row: Record) -> Seq<Value> {
+spec fn values_at(s: Searched, b: Layout, lined: Seq<Text>, keys: Seq<Text>, row: Record) -> Seq<
+    Value,
+> {
     Seq::new(lined.len() + keys.len(), |i: int| value_at(s, b, lined, keys, row, i))
 }
 
 /// Whether a term is worth what is written there.
-spec fn is_worth(me: Lowering, right: Table, lined: Seq<Text>, keys: Seq<Text>, i: int, term: Term) -> bool {
+spec fn is_worth(
+    me: Lowering,
+    right: Table,
+    lined: Seq<Text>,
+    keys: Seq<Text>,
+    i: int,
+    term: Term,
+) -> bool {
     forall|w: World, here: Scope| #[trigger]
         asked(me, right, on_row(asks_of(ground(w), me.whole()), cols_of(right), here.row), w, here)
             ==> worth(
@@ -292,8 +315,7 @@ spec fn are_set(
 spec fn are_gone(b: Layout, drop: means::Naming) -> bool {
     &&& names_it(drop, "$time"@) && names_it(drop, "$arrived"@)
     &&& names_it(drop, column_of("_time"@)) && names_it(drop, column_of("_indextime"@))
-    &&& forall|name: Text| #[trigger]
-        names_it(drop, column_of(name)) ==> internal(name)
+    &&& forall|name: Text| #[trigger] names_it(drop, column_of(name)) ==> internal(name)
     &&& forall|name: Text|
         internal(name) && (!b.closed || b.known.contains_key(name)) ==> #[trigger] names_it(
             drop,
@@ -378,6 +400,10 @@ fn lined_names(right: &Table, left: &Table) -> Vec<String> {
 
 /// The names of a box as a slice.
 #[verus_spec(r => ensures r@ == of@)]
+#[expect(
+    clippy::borrowed_box,
+    reason = "Verus has no `Option::as_deref`, so the box is what is matched"
+)]
 fn as_slice(of: &Box<[String]>) -> &[String] {
     of
 }
@@ -419,7 +445,9 @@ fn writes_again(right: &Table, left: &Table, name: &str) -> bool {
         r == (c.kind is Time && may_have(cols_of(*left), name@) && !(known_of(cols_of(*left), name@).kind is Time)),
 )]
 fn counts(c: Column, left: &Table, name: &str) -> bool {
-    matches!(c.kind, Kind::Time) && left.may_have(name) && !matches!(left.column(name).kind, Kind::Time)
+    matches!(c.kind, Kind::Time)
+        && left.may_have(name)
+        && !matches!(left.column(name).kind, Kind::Time)
 }
 
 /// The names that begin with `_`.
@@ -586,10 +614,22 @@ fn flat_columns(right: &Table, left: &Table) -> Columns {
 )]
 fn flat_one(c: Column, left: &Table, name: &str) -> Column {
     if c.list {
-        let kind = if matches!(c.kind, Kind::Str) { Kind::Str } else { Kind::Text };
-        Column { kind, list: false, evaluated: c.evaluated }
+        let kind = if matches!(c.kind, Kind::Str) {
+            Kind::Str
+        } else {
+            Kind::Text
+        };
+        Column {
+            kind,
+            list: false,
+            evaluated: c.evaluated,
+        }
     } else if counts(c, left, name) {
-        Column { kind: Kind::Num, list: false, evaluated: c.evaluated }
+        Column {
+            kind: Kind::Num,
+            list: false,
+            evaluated: c.evaluated,
+        }
     } else {
         c
     }
@@ -601,7 +641,12 @@ impl Lowering<'_> {
         ensures
             are_set(*self, *right, texts_of(lined@), texts_of(keys@), r@, (lined@.len() + keys@.len()) as int),
     )]
-    fn lines_written(&self, right: &Table, lined: &[String], keys: &[String]) -> Vec<(String, Term)> {
+    fn lines_written(
+        &self,
+        right: &Table,
+        lined: &[String],
+        keys: &[String],
+    ) -> Vec<(String, Term)> {
         let mut r: Vec<(String, Term)> = Vec::new();
         proof_decl! { let ghost (p, q) = (texts_of(lined@), texts_of(keys@)); }
         let mut i = 0;
@@ -689,7 +734,7 @@ impl Lowering<'_> {
 verus! {
 
 /// What a sequence has with one more.
-proof fn lemma_one_more(of: Seq<Text>, more: Text)
+pub(in crate::spl) proof fn lemma_one_more(of: Seq<Text>, more: Text)
     ensures
         forall|x: Text| #[trigger] of.push(more).contains(x) <==> of.contains(x) || x == more,
         of.no_duplicates() && !of.contains(more) ==> of.push(more).no_duplicates(),
@@ -722,7 +767,14 @@ proof fn lemma_internal_column(name: Text)
 
 // ---- What the terms are worth
 /// A field that an expression may be asked of is one value, or a list as Splunk has them.
-proof fn lemma_told(me: Lowering, right: Table, name: Text, of: super::expression::Val, w: World, here: Scope)
+proof fn lemma_told(
+    me: Lowering,
+    right: Table,
+    name: Text,
+    of: super::expression::Val,
+    w: World,
+    here: Scope,
+)
     requires
         asked(me, right, on_row(asks_of(ground(w), me.whole()), cols_of(right), here.row), w, here),
         me.elements() == Map::<Text, Text>::empty(),
@@ -764,7 +816,12 @@ proof fn lemma_line_worth(
         forall|on: super::meaning::On, w: World, at: Scope| #[trigger]
             me.fits(right, on, w, at) ==> worth(w, of.term, at, field(on, name)),
         forall|w: World, at: Scope, a: Meant| #[trigger]
-            told_val(of, w, at, a) && as_splunk_holds(a.v) ==> worth(w, term, at, one_line(of, a.v)),
+            told_val(of, w, at, a) && as_splunk_holds(a.v) ==> worth(
+                w,
+                term,
+                at,
+                one_line(of, a.v),
+            ),
     ensures
         is_worth(me, right, lined, keys, i, term),
 {
@@ -934,13 +991,15 @@ proof fn lemma_places(lined: Seq<Text>, keys: Seq<Text>)
         forall|n: Text, i: int|
             lined.len() <= i < lined.len() + keys.len() ==> #[trigger] place_at(lined, keys, i)
                 != #[trigger] column_of(n),
-        forall|n: Text| #[trigger] is_own(key_column(n)) && key_column(n) != "$time"@ && key_column(n) != "$arrived"@,
+        forall|n: Text| #[trigger]
+            is_own(key_column(n)) && key_column(n) != "$time"@ && key_column(n) != "$arrived"@,
 {
     reveal_strlit("$join");
     reveal_strlit("$time");
     reveal_strlit("$arrived");
     let start = "$join"@;
-    assert forall|n: Text| #[trigger] is_own(key_column(n)) && key_column(n) != "$time"@ && key_column(n) != "$arrived"@ by {
+    assert forall|n: Text| #[trigger]
+        is_own(key_column(n)) && key_column(n) != "$time"@ && key_column(n) != "$arrived"@ by {
         let c = key_column(n);
         assert(c[0] == start[0] && c[1] == start[1] && c[1] == 'j');
         assert("$time"@[1] == 't' && "$arrived"@[1] == 'a');
@@ -1094,7 +1153,11 @@ proof fn lemma_flat_cells(
     assert(is_plain_row(row)) by {
         reveal(is_row);
     }
-    assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]).0 == place_at(lined, keys, i) by {
+    assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]).0 == place_at(
+        lined,
+        keys,
+        i,
+    ) by {
         assert(set[i].0@ == place_at(lined, keys, i));
     }
     assert forall|i: int, j: int| 0 <= i < j < of.len() implies (#[trigger] of[i]).0 != (
@@ -1129,7 +1192,10 @@ proof fn lemma_flat_cells(
         }
     }
     assert(!stays(None, drop, column_of("_time"@)) && !stays(None, drop, column_of("_indextime"@)));
-    assert(cell(made, column_of("_time"@)) is Missing && cell(made, column_of("_indextime"@)) is Missing);
+    assert(cell(made, column_of("_time"@)) is Missing && cell(
+        made,
+        column_of("_indextime"@),
+    ) is Missing);
     assert forall|name: Text| #[trigger] stands_in(s, a, b, listed, row, made, name) by {
         if is_lined(a, b, listed, name) {
             assert(lined.contains(name));
@@ -1212,10 +1278,7 @@ proof fn lemma_one_field(
         ({
             let s = asks_of(g, whole);
             let (other, v) = (field_of(s, b, row, name), at(made, column_of(name)));
-            &&& v == field_of(s, to, made, name) && v == read(
-                on_row(s, to, made),
-                column_of(name),
-            )
+            &&& v == field_of(s, to, made, name) && v == read(on_row(s, to, made), column_of(name))
             &&& as_splunk_holds(v) && is_flat(v)
             &&& to.known.contains_key(name) ==> can_hold(to.known[name], v)
             &&& can_hold(any_text(), v) || to.known.contains_key(name)
@@ -1358,8 +1421,11 @@ proof fn lemma_stands(
     lemma_flat_cells(g, whole, a, b, listed, fields, lined, keys, set, drop, row);
     lemma_time_names();
     let on = on_row(s, to, made);
-    assert forall|name: Text| #![trigger column_of(name)] #![trigger field(on, name)]
-        #![trigger may_have(to, name)] ({
+    assert forall|name: Text|
+        #![trigger column_of(name)]
+        #![trigger field(on, name)]
+        #![trigger may_have(to, name)]
+        ({
             let (other, v) = (field_of(s, b, row, name), at(made, column_of(name)));
             &&& v == field(on, name) && v == read(on, column_of(name))
             &&& as_splunk_holds(v)
@@ -1394,11 +1460,8 @@ proof fn lemma_stands(
     }
     if is_there(row) && lists_named(s, b, listed, row) {
         assert(is_there(made));
-        assert forall|name: Text| is_taken(
-            name,
-            field_of(s, b, row, name),
-            #[trigger] at(made, column_of(name)),
-        ) by {}
+        assert forall|name: Text|
+            is_taken(name, field_of(s, b, row, name), #[trigger] at(made, column_of(name))) by {}
     }
 }
 
@@ -1437,8 +1500,7 @@ proof fn lemma_flattened(
     hide(are_named);
     hide(flat_cols);
     let (whole, a, b, listed) = (me.whole(), cols_of(left), cols_of(from), listed_of(from));
-    let made = |g: Ground, row: Record|
-        flat_row(asks_of(g, whole), b, lined, keys, set, drop, row);
+    let made = |g: Ground, row: Record| flat_row(asks_of(g, whole), b, lined, keys, set, drop, row);
     let values = |g: Ground, row: Record| values_at(asks_of(g, whole), b, lined, keys, row);
     let terms = Seq::new(set.len(), |i: int| set[i].1);
     assert(me.elements() == Map::<Text, Text>::empty()) by {
