@@ -1397,6 +1397,29 @@ pub proof fn lemma_constant_is(of: Constant, v: Value)
     reveal(form::constant);
 }
 
+/// A constant under `const`, and its type under `type`, are read as its value.
+pub proof fn lemma_constant_read(of: Constant, j: formal::Json)
+    requires
+        value_in(of) is Some,
+        canonical_get(j, "const"@) == Some(of.says().0),
+        canonical_get(j, "type"@) == match of.says().1 {
+            Some(kind) => Some(formal::Json::Str(kind)),
+            None => None,
+        },
+    ensures
+        form::constant(j) == value_in(of),
+{
+    match of {
+        Constant::Time(n) => lemma_time(n as int),
+        Constant::Duration(d) => lemma_length(d.0 as int),
+        _ => {},
+    }
+    if let Some(kind) = of.says().1 {
+        lemma_typed(of.says().0, kind);
+    }
+    reveal(form::constant);
+}
+
 /// A constant is worth its value.
 pub proof fn lemma_constant_worth(w: World, of: Constant, term: Term, at: Scope)
     requires
