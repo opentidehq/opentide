@@ -715,13 +715,27 @@ pub open spec fn concat_array_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
     }
 }
 
+/// Whether a text names a field that is no array: it has no bracket, as in the page's
+/// `array:length("#kind")`.
+pub open spec fn names_no_array(s: Text) -> bool {
+    s.len() > 0 && !s.contains('[') && !s.contains(']')
+}
+
 /// `array:length()` (functions-array-length): how many elements there are before
-/// the first gap; 0 for no array. The array is named with `[]`. No number of a module's
-/// counts past 2^63, as `int_value` has it.
+/// the first gap. The array is named with `[]`; "if applied to non-array input fields,
+/// the function returns 0". No number of a module's counts past 2^63, as `int_value` has
+/// it.
 pub open spec fn array_length_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    match array_name(q, args) {
-        Some(array) => Some(int_value(run_from(q, array, 0, last_index(q, array)).len() as int)),
-        None => None,
+    match (array_name(q, args), written_of(args, "array"@)) {
+        (Some(array), _) => Some(
+            int_value(run_from(q, array, 0, last_index(q, array)).len() as int),
+        ),
+        (None, Some(s)) => if names_no_array(s) {
+            Some(Value::Int(0))
+        } else {
+            None
+        },
+        (None, None) => None,
     }
 }
 

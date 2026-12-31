@@ -575,7 +575,8 @@ fn a_function_of_an_array_is_read_where_its_page_says() {
         "array:length",
         &[
             (r#"x := array:length("a[]")"#, false),
-            (r#"x := array:length("a")"#, true),
+            (r#"x := array:length("a")"#, false),
+            (r#"x := array:length("a[0]")"#, true),
         ],
     );
     boxes(

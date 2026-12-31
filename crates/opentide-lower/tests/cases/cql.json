@@ -9831,6 +9831,37 @@
   ]
  },
  {
+  "name": "array:length of a field that is no array is 0",
+  "query": "array:length(\"y\")",
+  "covers": [
+   "function::array:length"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-length.html",
+  "events": [
+   {
+    "fields": {
+     "y": "logs"
+    }
+   },
+   {
+    "fields": {
+     "z": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "y": "logs",
+    "_length": 0
+   },
+   {
+    "z": "b",
+    "_length": 0
+   }
+  ]
+ },
+ {
   "name": "array:filter keeps the order",
   "query": "array:filter(array=\"x[]\", function={v=/^b/}, var=v, asArray=\"z[]\") | concatArray(\"z\", separator=\"-\", as=w) | w=*  | n := z[1] | select([w, n])",
   "covers": [

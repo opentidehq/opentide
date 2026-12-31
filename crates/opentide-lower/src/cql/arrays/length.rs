@@ -1,10 +1,11 @@
 //! `array:length()` (functions-array-length): how many elements an array has before its
-//! first gap, 0 for what is no array.
+//! first gap, 0 for a field that is no array.
 //!
 //! What is proved: it is worth what `array_length_given` says of the call, and the vendor's
 //! answer where that says nothing.
 
 use opentide_cql::reading::Call;
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -31,11 +32,14 @@ use super::super::expr::{counting, has_value, vendors_worth};
 #[cfg(verus_keep_ghost)]
 use super::super::lemma_list_columns_of;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::values::{array_length_given, last_index, run_from};
+use super::super::meaning::texts::written_of;
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::values::{array_length_given, last_index, names_no_array, run_from};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, args_of, list_column};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
+use super::super::steps::given;
 #[cfg(verus_keep_ghost)]
 use super::super::texts::strings;
 use super::super::{Columns, Lowerer};
@@ -63,6 +67,38 @@ proof fn lemma_counted_to_gap(q: Asked, array: Seq<char>, v: Value)
 
 } // verus!
 
+/// Whether a call names a field that is no array, whose length is 0.
+#[verus_spec(r =>
+    ensures
+        r == (written_of(args_of(*call), "array"@) matches Some(s) && names_no_array(s)),
+)]
+fn is_no_array(call: &Call) -> bool {
+    let Some(arg) = given(call, "array") else {
+        return false;
+    };
+    let Some(name) = arg.literal() else {
+        return false;
+    };
+    let letters = characters(&name);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= letters.len(),
+            letters@ == name@,
+            forall|j: int| 0 <= j < i ==> name@[j] != '[' && name@[j] != ']',
+            written_of(args_of(*call), "array"@) == Some(name@),
+        decreases letters.len() - i,
+    ))]
+    while i < letters.len() {
+        if letters[i] == '[' || letters[i] == ']' {
+            proof! { assert(name@.contains(name@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    !letters.is_empty()
+}
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// How many elements the array of a call has; its box where the call names none.
@@ -85,6 +121,9 @@ impl Lowerer<'_> {
         boxed: Term,
     ) -> (Term, Ty) {
         let Some(name) = self.array(call, "array") else {
+            if is_no_array(call) {
+                return (self.whole(0, call.at), Ty::Num);
+            }
             return (boxed, Ty::Any);
         };
         proof! { lemma_list_columns_of(cols.lists.of(), name@); }

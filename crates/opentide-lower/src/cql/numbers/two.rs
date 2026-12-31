@@ -50,7 +50,7 @@ use crate::form::Term;
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each, says_term, terms_say};
-use crate::placed::{both, present, term};
+use crate::placed::term;
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
 
@@ -142,6 +142,37 @@ spec fn pair_gives(of: Pair, a: Value, b: Value) -> Value {
 /// What a function gives of two values, or nothing where the vendor is asked.
 spec fn pair_said(of: Pair, a: Value, b: Value) -> Option<Value> {
     unless_past(seq![double(a), double(b)], pair_gives(of, double(a), double(b)))
+}
+
+/// What a function gives of two values, or the vendor's answer.
+#[verifier::opaque]
+spec fn said_or(of: Pair, a: Value, b: Value, v0: Value) -> Value {
+    match pair_said(of, a, b) {
+        Some(x) => x,
+        None => v0,
+    }
+}
+
+/// It is the vendor's answer where the two numbers are there and give nothing.
+proof fn lemma_said_or(of: Pair, a: Value, b: Value, v0: Value)
+    ensures
+        said_or(of, a, b, v0) == if there(double(a)) && there(double(b)) && !there(
+            pair_gives(of, double(a), double(b)),
+        ) {
+            v0
+        } else {
+            pair_gives(of, double(a), double(b))
+        },
+{
+    hide(double);
+    reveal(said_or);
+    let gives = pair_gives(of, double(a), double(b));
+    lemma_pair_one(of, double(a), double(b));
+    assert(there(gives) == !(gives is Missing));
+    let both = seq![double(a), double(b)];
+    assert(both[0] == double(a) && both[1] == double(b));
+    lemma_double_is_real(a);
+    lemma_double_is_real(b);
 }
 
 /// The meaning of a call is that of its two values.
@@ -491,6 +522,7 @@ impl Lowerer<'_> {
                 if !(either && other(q, "parameter_default"@)) {
                     assert(worth(w, x, s, double(one->0)));
                     assert(worth(w, y, s, double(two->0)));
+                    reveal(said_or);
                 }
             }
         }
@@ -508,10 +540,7 @@ impl Lowerer<'_> {
                     w,
                     r,
                     s,
-                    match pair_said(of, u, v) {
-                        Some(x) => x,
-                        None => v0,
-                    },
+                    said_or(of, u, v, v0),
                 ),
             forall|q: Asked, w: World, s: Scope, v0: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, boxed, s, v0)]
@@ -532,49 +561,61 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> Term {
         proof_decl! { let ghost (x, y, other_box) = (a, b, boxed); }
-        let (one, two) = (a.again(), b.again());
-        proof_decl! { let ghost (x1, y1) = (one, two); }
-        let has_one = present(&self.s, one, at);
-        proof_decl! { let ghost p = has_one; }
-        let has_two = present(&self.s, two, at);
-        proof_decl! { let ghost p2 = has_two; }
-        let inputs = both(&self.s, has_one, has_two, at);
-        proof_decl! { let ghost known = inputs; }
-        let made = self.pair_made(of, a, b, at);
-        proof_decl! { let ghost value = made; }
         let again = boxed.again();
         proof_decl! { let ghost copy = again; }
-        let chosen = self.open_past(inputs, made, again, at);
+        let chosen = self.pair_or(of, a, b, again, at);
         proof_decl! { let ghost built = chosen; }
         let r = self.hedged(chosen, hedged, boxed, cols, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope, u: Value, v: Value, v0: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, x, s, double(u)), worth(w, y, s, double(v)), worth(w, other_box, s, v0)]
                 self.place(*cols).sees(q, w, s) && !(hedged && other(q, "parameter_default"@)) && worth(w, x, s, double(u))
-                    && worth(w, y, s, double(v)) && worth(w, other_box, s, v0) implies worth(
+                    && worth(w, y, s, double(v)) && worth(w, other_box, s, v0) implies worth(w, r, s, said_or(of, u, v, v0)) by {
+                assert(worth(w, copy, s, v0));
+                assert(worth(w, built, s, said_or(of, u, v, v0)));
+            }
+        }
+        r
+    }
+
+    /// What it gives, and the other term where the two numbers are there and it gives none.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, u: Value, v: Value, v0: Value|
+                #![trigger worth(w, a, s, double(u)), worth(w, b, s, double(v)), worth(w, other, s, v0)]
+                worth(w, a, s, double(u)) && worth(w, b, s, double(v)) && worth(w, other, s, v0) ==> worth(
+                    w,
+                    r,
+                    s,
+                    said_or(of, u, v, v0),
+                ),
+    )]
+    fn pair_or(&self, of: Pair, a: Term, b: Term, other: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (x, y, z) = (a, b, other); }
+        let (one, two) = (a.again(), b.again());
+        proof_decl! { let ghost (x1, y1) = (one, two); }
+        let known = self.both_there(one, two, at);
+        proof_decl! { let ghost inputs = known; }
+        let made = self.pair_made(of, a, b, at);
+        proof_decl! { let ghost value = made; }
+        let r = self.open_past(known, made, other, at);
+        proof! {
+            assert forall|w: World, s: Scope, u: Value, v: Value, v0: Value|
+                #![trigger worth(w, x, s, double(u)), worth(w, y, s, double(v)), worth(w, z, s, v0)]
+                worth(w, x, s, double(u)) && worth(w, y, s, double(v)) && worth(w, z, s, v0) implies worth(
                 w,
                 r,
                 s,
-                match pair_said(of, u, v) {
-                    Some(x) => x,
-                    None => v0,
-                },
+                said_or(of, u, v, v0),
             ) by {
                 let (c, d) = (double(u), double(v));
                 lemma_double_is_real(u);
                 lemma_double_is_real(v);
-                assert(worth(w, x1, s, c));
-                assert(worth(w, y1, s, d));
-                assert(true_when(w, p, s, there(c)));
-                assert(true_when(w, p2, s, there(d)));
-                assert(true_when(w, known, s, there(c) && there(d)));
-                let gives = pair_gives(of, c, d);
-                assert(worth(w, value, s, gives));
-                assert(worth(w, copy, s, v0));
+                assert(worth(w, x1, s, c) && worth(w, y1, s, d));
+                assert(true_when(w, inputs, s, there(c) && there(d)));
+                assert(worth(w, value, s, pair_gives(of, c, d)));
                 lemma_pair_one(of, c, d);
-                assert(there(gives) == !(gives is Missing));
-                assert(seq![c, d][0] == c && seq![c, d][1] == d);
-                assert(worth(w, built, s, if there(c) && there(d) && !there(gives) { v0 } else { gives }));
+                lemma_said_or(of, u, v, v0);
             }
         }
         r
