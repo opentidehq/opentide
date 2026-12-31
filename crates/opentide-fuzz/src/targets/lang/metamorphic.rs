@@ -315,24 +315,27 @@ fn opens_nothing(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) 
     })
 }
 
-/// Whether a comment of the EQL or ES|QL `text` runs on to a later close, where there is one:
-/// Elasticsearch nests comments, and reads `/* a /* b */` as one that holds a `/*`, or, with
-/// another close after it, as one that holds the comment `/* b */` (#5052, #5590).
-fn runs_on(
-    language: LanguageId,
-    text: &str,
-    lexemes: &[ByteSpan],
-    (open, close): (&str, &str),
-) -> bool {
-    lexemes.iter().any(|l| {
-        let token = cut(text, l.start, l.end);
-        let inner = token.matches(open).count().saturating_sub(1);
-        if !token.starts_with(open) || inner == 0 {
-            return false;
-        }
-        let more = format!("{token}{}", format!(" {close}").repeat(inner));
-        super::lexeme_spans(language, &more)
-            .is_none_or(|read| read.first().is_none_or(|first| first.end != token.len()))
+/// Whether a later close would move the end of a comment of the EQL or ES|QL
+/// `text`: Elasticsearch nests comments, and takes a `/*` inside one as a
+/// nested opener only while enough `*/` follow to close both. So `/* a /* b */`
+/// is a comment that holds a `/*`, and with a `*/` put after it, one that goes
+/// on to there (#5052). The closes put in here are one for each `/*` of the
+/// text, on a line of their own: no comment can take more (#5655).
+fn runs_on(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -> bool {
+    let openers = text.as_bytes().windows(2).filter(|w| w == b"/*").count();
+    if openers == 0 {
+        return false;
+    }
+    let more = format!("{text}\n{}", " */".repeat(openers));
+    let comments = |text: &str, lexemes: &[ByteSpan], until: usize| -> Vec<ByteSpan> {
+        lexemes
+            .iter()
+            .filter(|l| l.start < until && cut(text, l.start, l.end).starts_with("/*"))
+            .copied()
+            .collect()
+    };
+    super::lexeme_spans(language, &more).is_none_or(|read| {
+        comments(text, lexemes, text.len()) != comments(&more, &read, text.len())
     })
 }
 
@@ -379,7 +382,7 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
     let nests = matches!(language, LanguageId::Eql | LanguageId::Esql);
     if let Some((open, close)) = comments.block.filter(|marks| {
         !(opens_nothing(text, lexemes, *marks)
-            || nests && runs_on(language, text, lexemes, *marks)
+            || nests && runs_on(language, text, lexemes)
             || language == LanguageId::Spl && stray_backtick(text, lexemes))
     }) {
         let edits = gaps
@@ -1160,6 +1163,21 @@ mod tests {
         for text in ["any where /* a */ true", "any where /* a /* b */ c */ true"] {
             let names = names(LanguageId::Eql, text);
             assert!(names.contains(&"block_comments"), "{text}: {names:?}");
+        }
+    }
+
+    /// #5655: `/*/*//**/` takes its first `*/` as the end of its `/*/*/`, the
+    /// rest a comment of its own, so the closes that show it goes on have to
+    /// come after the whole text, not after the first comment alone.
+    #[test]
+    fn a_comment_that_only_the_whole_text_shows_to_run_on_gets_no_block_comment() {
+        for language in [LanguageId::Eql, LanguageId::Esql] {
+            let names = names(language, "/*/*//**/ ");
+            assert!(
+                !names.contains(&"block_comments"),
+                "{language:?}: {names:?}"
+            );
+            assert!(names.contains(&"line_comments"), "{language:?}: {names:?}");
         }
     }
 
