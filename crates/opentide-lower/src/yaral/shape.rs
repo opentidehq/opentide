@@ -79,11 +79,13 @@ pub(super) fn height(draft: &Json) -> usize {
 
 /// The stages [`filtered`] makes of conditions written at these places: one
 /// for each, or one for all where they are too many to stand apart.
-pub(super) fn stages(written: &[ByteSpan]) -> Vec<ByteSpan> {
+// unproved(no-promise): it says where the query has a stage, which no value depends on
+#[verus_verify]
+pub(super) fn stages(written: Vec<ByteSpan>) -> Vec<ByteSpan> {
     if written.len() > APART {
-        vec![hull(written)]
+        vec![hull(written.as_slice())]
     } else {
-        written.to_vec()
+        written
     }
 }
 
@@ -610,10 +612,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         for n in [1, APART] {
-            assert_eq!(stages(&written(n)), written(n));
+            assert_eq!(stages(written(n)), written(n));
         }
         assert_eq!(
-            stages(&written(APART + 1)),
+            stages(written(APART + 1)),
             [ByteSpan::new(0, 2 * APART + 1)]
         );
     }

@@ -45,10 +45,18 @@ mod expr;
 mod fields;
 #[cfg(verus_keep_ghost)]
 mod fits;
+#[cfg(verus_keep_ghost)]
+mod found;
+#[cfg(verus_keep_ghost)]
+mod found_groups;
 mod funcs;
 mod gathering;
 #[cfg(verus_keep_ghost)]
+mod group_row;
+#[cfg(verus_keep_ghost)]
 mod grouped;
+#[cfg(verus_keep_ghost)]
+mod grouping;
 #[cfg(verus_keep_ghost)]
 mod joint;
 #[cfg(verus_keep_ghost)]
@@ -93,6 +101,8 @@ mod readings;
 mod setup;
 mod several;
 mod shape;
+#[cfg(verus_keep_ghost)]
+mod shown;
 #[cfg(verus_keep_ghost)]
 mod shows;
 #[cfg(verus_keep_ghost)]

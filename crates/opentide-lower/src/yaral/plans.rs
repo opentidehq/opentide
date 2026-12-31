@@ -1,26 +1,43 @@
 //! The plan of a query made of what was read: zero value filters, joins,
 //! windows, the group and what comes after it.
 //!
-//! Verus: pending #5246
+//! What is proved: the `group` has the keys of `match` and the bounds of its window behind them,
+//! with the aggregates (`summed`), and the columns of `outcome` and the filters of `condition`
+//! stand over it, or over the joined rows, in their order (`over_rows`). `found_groups` says what
+//! the rows of those are. The rest of the file is pending #5246.
 
 use std::collections::HashSet;
 use vstd::prelude::*;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::{json as formal, module as means, value::Text};
 use opentide_yaral::reading::{Line, Query, Says, Sign};
 
 use super::absent::Chain;
 use super::carried::carried;
+#[cfg(verus_keep_ghost)]
+use super::columns::{lemma_placed, reads};
+#[cfg(verus_keep_ghost)]
+use super::conditions::{is_sifted, tests_of};
 use super::exists::ROW;
 use super::fields::{self, Source};
+#[cfg(verus_keep_ghost)]
+use super::fits::read_term;
+#[cfg(verus_keep_ghost)]
+use super::found::{lemma_sifted_alike, sets_of, stands_over};
 use super::funcs::duration;
+#[cfg(verus_keep_ghost)]
+use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
 use super::paired::join_on;
 use super::query::{
     Blocks, Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
 use super::read_rows::over_input;
 use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
-use super::sliding::slides;
+#[cfg(verus_keep_ghost)]
+use super::sifted::sets_turned;
+use super::sliding::{far_end, slides};
 use super::tail::is_true;
 use super::windows::{hopped, tumbled};
 use super::{Ctx, Lowering, Placeholder};
@@ -28,6 +45,10 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan,
     Predicate, Term, Why,
 };
+#[cfg(verus_keep_ghost)]
+use crate::form::{Chosen as _, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_plan;
 use crate::words::{BoxRows, JoinKind, MissingKey, OnEmpty, Truth};
 
 impl Lowering<'_, '_> {
@@ -699,18 +720,6 @@ impl Lowering<'_, '_> {
         Some(Plan::boxed(of, Vec::new(), BoxRows::Any))
     }
 
-    /// The filters of `condition` where the query has them, each a stage of it.
-    fn above(&mut self, filters: Vec<(Predicate, ByteSpan)>) -> Vec<(Predicate, ByteSpan)> {
-        let written: Vec<ByteSpan> = filters.iter().map(|(_, at)| *at).collect();
-        for at in stages(&written) {
-            self.session.stage(at);
-        }
-        let placed = filters.into_iter();
-        placed
-            .map(|(filter, at)| (filter, self.session.place(at)))
-            .collect()
-    }
-
     /// Puts the whole query together.
     // unproved(pending #5246)
     pub(super) fn materialize(
@@ -741,59 +750,34 @@ impl Lowering<'_, '_> {
         } else {
             self.joined(&events, window.as_ref(), &order, joins)
         };
-        let (counted, mut counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
+        let (counted, counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
             .into_iter()
             .map(|(name, one)| (format!("$count.{name}"), one))
             .unzip();
         let group_at = self.session.place(rest.at.unwrap_or(parts.at));
-        if grouped {
-            let mut keys = rest.keys;
-            let mut aggs = outcomes.aggregates;
-            aggs.append(&mut counts);
-            if let Some(window) = &window {
-                self.window_keys(window, &mut keys);
-            }
-            if keys.is_empty() {
-                // Without a window a rule gives a row for each event.
-                if self.search {
-                    let on_empty = Choice::open(
-                        &self.profile.unknown("empty_search"),
-                        OnEmpty::Row,
-                        OnEmpty::None,
-                    );
-                    plan = plan.group(Keys::None, aggs, on_empty).at(group_at, &[]);
-                } else {
-                    keys = self.event_ids(group_at);
-                    plan = plan
-                        .group(Keys::by(keys, MissingKey::Same), aggs, OnEmpty::None)
-                        .at(group_at, &[]);
-                }
-            } else {
-                plan = plan
-                    .group(Keys::by(keys, MissingKey::Same), aggs, OnEmpty::None)
-                    .at(group_at, &[]);
-            }
-        }
-        if window
+        let blocks = window
             .as_ref()
-            .is_some_and(|w| w.kind == WindowKind::Tumbling)
-            && self.may_hold_of_none(parts)
-        {
-            // The page has a row with a count of 0 for a block without events.
-            plan = Plan::boxed(self.empty_windows(), vec![plan], BoxRows::Any).at(group_at, &[]);
-        }
-        let after = if grouped {
-            outcomes.after
+            .is_some_and(|w| w.kind == WindowKind::Tumbling);
+        // The page has a row with a count of 0 for a block without events.
+        let none = (blocks && self.may_hold_of_none(parts)).then(|| self.empty_windows());
+        plan = if grouped {
+            let mut aggs = outcomes.aggregates;
+            aggs.extend(counts);
+            let first = self.timed_first();
+            let bounded = window.as_ref().map(|window| (first, window));
+            let plan = self.summed(plan, rest.keys, bounded, aggs, group_at);
+            self.over_rows(
+                beside_none(plan, none, group_at),
+                outcomes.after,
+                condition.filters,
+            )
         } else {
-            outcomes.rows
+            self.over_rows(
+                beside_none(plan, none, group_at),
+                outcomes.rows,
+                condition.filters,
+            )
         };
-        let after = after
-            .into_iter()
-            .map(|(name, term, span)| (name, term, self.session.place(span)))
-            .collect();
-        plan = mapped(plan, after);
-        let conditions = self.above(condition.filters);
-        plan = filtered(plan, conditions);
         // Copies of an event, or several rows of a table that match it, are
         // one detection of the event.
         if !grouped
@@ -825,52 +809,287 @@ impl Lowering<'_, '_> {
         plan
     }
 
-    /// The start and end of the window, as keys.
-    pub(super) fn window_keys(&mut self, window: &Window, keys: &mut Vec<(String, Term)>) {
-        let at = self.session.place(window.at);
-        // One that is there in every row, or the one the joins gave a window.
+    /// The input whose window is that of the groups: one that is there in every row, or the one
+    /// the joins gave a window.
+    // unproved(pending #5246): which input it is; what is proved of its columns holds of any
+    fn timed_first(&self) -> usize {
         let timed: Vec<usize> = (0..self.inputs.len())
             .filter(|i| self.has_time(*i))
             .collect();
-        let first = timed
+        timed
             .iter()
             .find(|i| !self.optional.contains(i))
             .or(timed.first())
             .copied()
-            .unwrap_or(0);
-        let width = Term::constant(Constant::Duration(duration(window.seconds))).at(at, &[]);
-        match window.kind {
+            .unwrap_or(0)
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The `group` of a query: by the things of `match` and the bounds of its window, which
+    /// `window` has with the input that they are read from. Without either a rule has a row for
+    /// each choice of events, and a search one of them all.
+    #[verus_spec(r =>
+        ensures
+            is_summed(*self, r.formal(), plan.formal(), keys@, match window {
+                Some((first, window)) => Some((first as int, window.kind, window.seconds as int)),
+                None => None,
+            }, aggs@),
+    )]
+    fn summed(
+        &self,
+        plan: Plan,
+        keys: Vec<(String, Term)>,
+        window: Option<(usize, &Window)>,
+        aggs: Vec<Aggregate>,
+        at: ByteSpan,
+    ) -> Plan {
+        let mut keys = keys;
+        if let Some((first, window)) = window {
+            self.bound_keys(first, window, &mut keys);
+        }
+        if !keys.is_empty() {
+            grouped_by(plan, keys, aggs, at)
+        } else if self.search {
+            let on_empty = Choice::open(
+                &self.profile.unknown("empty_search"),
+                OnEmpty::Row,
+                OnEmpty::None,
+            );
+            let r = grouped_whole(plan, aggs, on_empty, at);
+            proof! { assert(keys@ =~= Seq::empty()); }
+            r
+        } else {
+            grouped_by(plan, self.event_ids(at), aggs, at)
+        }
+    }
+
+    /// The start and end of a window, as keys, where the rows have it from this input or from the
+    /// pivot. The pivot is a key before them.
+    #[verus_spec(
+        ensures
+            adds_bounds(*self, first as int, window.kind, window.seconds as int, old(keys)@, final(keys)@),
+    )]
+    fn bound_keys(&self, first: usize, window: &Window, keys: &mut Vec<(String, Term)>) {
+        proof_decl! { let ghost had = keys@; }
+        let at = self.session.place(window.at);
+        let width = duration(window.seconds);
+        let (start, end) = match window.kind {
             WindowKind::Tumbling => {
-                let start = self.named(first, "$ws", Ctx::Above).at(at, &[]);
-                let end = Term::call("add", vec![start.again(), width]).at(at, &[]);
-                keys.push(("window_start".to_owned(), start));
-                keys.push(("window_end".to_owned(), end));
+                let start = self.key_of(first, "$ws", at);
+                let end = far_end(&start, true, width, at);
+                (start, end)
             }
             WindowKind::Hop => {
-                let start = self.named(first, "$ws", Ctx::Above).at(at, &[]);
-                let end = self.named(first, "$we", Ctx::Above).at(at, &[]);
-                keys.push(("window_start".to_owned(), start));
-                keys.push(("window_end".to_owned(), end));
+                let start = self.key_of(first, "$ws", at);
+                let end = self.key_of(first, "$we", at);
+                (start, end)
             }
-            WindowKind::After(pivot) | WindowKind::Before(pivot) => {
-                let time = self.named(pivot, "$time", Ctx::Above).at(at, &[]);
-                let id = self.named(pivot, "$id", Ctx::Above).at(at, &[]);
-                let (start, end) = if matches!(window.kind, WindowKind::After(_)) {
-                    (
-                        time.again(),
-                        Term::call("add", vec![time, width]).at(at, &[]),
-                    )
-                } else {
-                    (
-                        Term::call("subtract", vec![time.again(), width]).at(at, &[]),
-                        time,
-                    )
-                };
+            WindowKind::After(pivot) => {
+                let time = self.key_of(pivot, "$time", at);
+                let id = self.key_of(pivot, "$id", at);
                 keys.push(("$pivot".to_owned(), id));
-                keys.push(("window_start".to_owned(), start));
-                keys.push(("window_end".to_owned(), end));
+                let end = far_end(&time, true, width, at);
+                (time, end)
+            }
+            WindowKind::Before(pivot) => {
+                let time = self.key_of(pivot, "$time", at);
+                let id = self.key_of(pivot, "$id", at);
+                keys.push(("$pivot".to_owned(), id));
+                let start = far_end(&time, false, width, at);
+                (start, time)
+            }
+        };
+        keys.push(("window_start".to_owned(), start));
+        keys.push(("window_end".to_owned(), end));
+        proof! { assert(keys@.take(had.len() as int) =~= had); }
+    }
+
+    /// A column of an input as a key.
+    #[verus_spec(r =>
+        ensures
+            reads(r, read_term(*self, input as int, name@, Ctx::Above)),
+    )]
+    fn key_of(&self, input: usize, name: &str, at: ByteSpan) -> Term {
+        let made = self.named(input, name, Ctx::Above);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(at, &[]);
+        proof! { lemma_placed(r, first, read_term(*self, input as int, name@, Ctx::Above)); }
+        r
+    }
+
+    /// The columns of `outcome` in their order, and the filters of `condition` in theirs over
+    /// them, where the query has them; each filter is a stage of it.
+    #[verus_spec(r =>
+        ensures
+            stands_over(r.formal(), plan.formal(), columns@, filters@),
+            *final(self) == (Lowering { session: final(self).session, ..*old(self) }),
+            final(self).session.keeps(*old(self).session),
+            final(self).session.source() == old(self).session.source(),
+    )]
+    fn over_rows(
+        &mut self,
+        plan: Plan,
+        columns: Vec<(String, Term, ByteSpan)>,
+        filters: Vec<(Predicate, ByteSpan)>,
+    ) -> Plan {
+        proof_decl! {
+            let ghost from = plan.formal();
+            let ghost (set, tests) = (columns@, filters@);
+        }
+        let columns = self.placed(columns);
+        let plan = mapped(plan, columns);
+        proof_decl! { let ghost under = plan.formal(); }
+        let filters = self.above(filters);
+        proof_decl! { let ghost now = filters@; }
+        let r = filtered(plan, filters);
+        proof! {
+            assert(sets_turned(under, from, sets_of(set)));
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies is_sifted(
+                under, tests, p) by {
+                lemma_sifted_alike(under, now, tests, p);
             }
         }
+        r
+    }
+
+    /// Columns with their places.
+    #[verus_spec(r =>
+        ensures
+            sets_of(r@) == sets_of(columns@),
+    )]
+    fn placed(&self, columns: Vec<(String, Term, ByteSpan)>) -> Vec<(String, Term, ByteSpan)> {
+        proof_decl! { let ghost all = columns@; }
+        let mut columns = columns;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= columns@.len(),
+                columns@.len() == all.len(),
+                forall|k: int| 0 <= k < all.len() ==> (#[trigger] columns@[k]).0 == all[k].0
+                    && columns@[k].1 == all[k].1,
+            decreases columns@.len() - i,
+        ))]
+        while i < columns.len() {
+            let at = self.session.place(columns[i].2);
+            columns[i].2 = at;
+            i += 1;
+        }
+        proof! { assert(sets_of(columns@) =~= sets_of(all)); }
+        columns
+    }
+
+    /// The filters of `condition` where the query has them, each a stage of it.
+    #[verus_spec(r =>
+        ensures
+            tests_of(r@) == tests_of(filters@),
+            *final(self) == (Lowering { session: final(self).session, ..*old(self) }),
+            final(self).session.keeps(*old(self).session),
+            final(self).session.source() == old(self).session.source(),
+    )]
+    fn above(&mut self, filters: Vec<(Predicate, ByteSpan)>) -> Vec<(Predicate, ByteSpan)> {
+        proof_decl! { let ghost all = filters@; }
+        let mut written: Vec<ByteSpan> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= filters@.len(),
+            decreases filters@.len() - i,
+        ))]
+        while i < filters.len() {
+            written.push(filters[i].1);
+            i += 1;
+        }
+        let stages = stages(written);
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= stages@.len(),
+                *self == (Lowering { session: self.session, ..*old(self) }),
+                self.session.keeps(*old(self).session),
+                self.session.source() == old(self).session.source(),
+            decreases stages@.len() - i,
+        ))]
+        while i < stages.len() {
+            self.session.stage(stages[i]);
+            i += 1;
+        }
+        let mut filters = filters;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= filters@.len(),
+                filters@.len() == all.len(),
+                forall|k: int| 0 <= k < all.len() ==> (#[trigger] filters@[k]).0 == all[k].0,
+            decreases filters@.len() - i,
+        ))]
+        while i < filters.len() {
+            let at = self.session.place(filters[i].1);
+            filters[i].1 = at;
+            i += 1;
+        }
+        proof! { assert(tests_of(filters@) =~= tests_of(all)); }
+        filters
+    }
+}
+
+/// A row for each combination of keys, a missing one being like any other.
+#[verus_spec(r =>
+    ensures
+        groups_by(r.formal(), plan.formal(), keys@, aggs@),
+)]
+fn grouped_by(plan: Plan, keys: Vec<(String, Term)>, aggs: Vec<Aggregate>, at: ByteSpan) -> Plan {
+    proof_decl! {
+        let ghost (from, by, of) = (plan.formal(), keys@, aggs@);
+        let ghost mut options: Seq<(Text, formal::Json)> = Seq::empty();
+        let ghost mut last: Seq<(Text, formal::Json)> = Seq::empty();
+    }
+    let keys = Keys::by(keys, MissingKey::Same);
+    proof! {
+        options = keys.options();
+        if keys is None {
+            last = seq![("on_empty"@, OnEmpty::None.chosen())];
+        }
+    }
+    let bare = plan.group(keys, aggs, OnEmpty::None);
+    proof_decl! { let ghost node = bare.formal(); }
+    let r = bare.at(at, &[]);
+    proof! { lemma_groups_by(r.formal(), node, from, by, of, options, last); }
+    r
+}
+
+/// One row of all there are; whether of none too, the engine says.
+#[verus_spec(r =>
+    ensures
+        groups_by(r.formal(), plan.formal(), Seq::empty(), aggs@),
+)]
+fn grouped_whole(
+    plan: Plan,
+    aggs: Vec<Aggregate>,
+    on_empty: Choice<OnEmpty>,
+    at: ByteSpan,
+) -> Plan {
+    proof_decl! {
+        let ghost (from, of) = (plan.formal(), aggs@);
+        let ghost last = seq![("on_empty"@, on_empty.formal())];
+    }
+    let bare = plan.group(Keys::None, aggs, on_empty);
+    proof_decl! { let ghost node = bare.formal(); }
+    let r = bare.at(at, &[]);
+    proof! { lemma_groups_by(r.formal(), node, from, Seq::empty(), of, Seq::empty(), last); }
+    r
+}
+
+/// The rows of a plan, and of the windows without events those that a box stands for.
+#[verus_spec(r =>
+    ensures
+        none is None ==> r == plan,
+)]
+fn beside_none(plan: Plan, none: Option<Boxed>, at: ByteSpan) -> Plan {
+    match none {
+        Some(none) => Plan::boxed(none, vec![plan], BoxRows::Any).at(at, &[]),
+        None => plan,
     }
 }
 

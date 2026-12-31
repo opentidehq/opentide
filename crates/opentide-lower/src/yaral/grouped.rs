@@ -165,7 +165,7 @@ pub open spec fn are_groups(
 }
 
 /// A row more of a new key is a group more.
-proof fn lemma_new_group(groups: Seq<Group>, key: GroupKey, values: Seq<Value>, m: Member)
+pub proof fn lemma_new_group(groups: Seq<Group>, key: GroupKey, values: Seq<Value>, m: Member)
     requires
         !has_group(groups, key),
     ensures
@@ -219,7 +219,7 @@ proof fn lemma_joins_group(groups: Seq<Group>, key: GroupKey, values: Seq<Value>
 
 /// The groups of the pages are those of the keys.
 #[verifier::spinoff_prover]
-proof fn lemma_grouped(
+pub proof fn lemma_grouped(
     ctx: Ctx,
     span: Option<Span>,
     windows: Seq<Option<Span>>,

@@ -370,6 +370,8 @@ pub(super) struct Rest {
 }
 
 /// The window of `match`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone)]
 pub(super) struct Window {
     pub(super) seconds: i64,
@@ -377,6 +379,8 @@ pub(super) struct Window {
     pub(super) at: ByteSpan,
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum WindowKind {
     Tumbling,
