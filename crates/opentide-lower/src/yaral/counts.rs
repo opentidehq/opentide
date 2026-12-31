@@ -516,6 +516,34 @@ pub proof fn lemma_ids_apart(
     ensures
         tells_apart(ctx, members, rows, name, read, None),
 {
+    lemma_ids_read(ctx, members, rows, var, read);
+}
+
+/// The id of the event of a variable is that of the row it has, or none where it has none.
+pub proof fn lemma_ids_read(
+    ctx: Ctx,
+    members: Seq<Member>,
+    rows: Table,
+    var: Text,
+    read: spec_fn(Record) -> Value,
+)
+    requires
+        members.len() == rows.len(),
+        variables(ctx.query).contains(var),
+        forall|i: int| 0 <= i < rows.len() ==> picks_one(ctx, #[trigger] members[i], var),
+        forall|i: int|
+            0 <= i < rows.len() ==> one(read((#[trigger] rows[i]).row)) == one(
+                looked(record(seen_of(asked_of(ctx, members[i]), var)), "$id"@),
+            ),
+    ensures
+        forall|i: int|
+            0 <= i < rows.len() ==> one(read((#[trigger] rows[i]).row)) == (
+            if members[i].picks.contains_key(var) {
+                id_of(ctx, var, members[i].picks[var].row as int)
+            } else {
+                Value::Missing
+            }),
+{
     reveal_strlit("$id");
     assert forall|i: int| 0 <= i < rows.len() implies one(read((#[trigger] rows[i]).row)) == (
     if members[i].picks.contains_key(var) {

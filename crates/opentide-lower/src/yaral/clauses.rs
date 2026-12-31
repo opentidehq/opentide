@@ -24,9 +24,9 @@ use super::conditions::{
 use super::expr::{lemma_still, only_told};
 use super::fields;
 #[cfg(verus_keep_ghost)]
-use super::fits::{grows, placeholder_input, proved_in, read_term};
+use super::fits::{grows, has_own, placeholder_input, proved_in, read_term};
 #[cfg(verus_keep_ghost)]
-use super::keyed::{keys_covered, lemma_placeholder_worth, names_part, names_parts};
+use super::keyed::{are_ids, keys_covered, lemma_placeholder_worth, names_part, names_parts};
 #[cfg(verus_keep_ghost)]
 use super::lines::{
     Steps, are_lines, assigned, columns_of, is_bare, is_line, lemma_one_step, lemma_total_told,
@@ -253,6 +253,63 @@ impl Lowering<'_, '_> {
             .any(|s| matches!(&s.says, Says::Part(e) if Self::aggregates_in(e)));
         aggregates || (!self.search && self.counts_in(parts))
     }
+}
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The keys of a rule without `match`: the id of the event of each input whose rows have
+    /// one.
+    #[verus_spec(r =>
+        ensures
+            exists|of: Seq<int>| #[trigger] are_ids(*self, r@, of, self.inputs@.len()),
+    )]
+    pub(super) fn event_ids(&self, at: ByteSpan) -> Vec<(String, Term)> {
+        let mut keys: Vec<(String, Term)> = Vec::new();
+        proof_decl! { let ghost mut of: Seq<int> = Seq::empty(); }
+        let mut input = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                input <= self.inputs@.len(),
+                are_ids(*self, keys@, of, input as nat),
+            decreases self.inputs@.len() - input,
+        ))]
+        while input < self.inputs.len() {
+            proof_decl! { let ghost (before, had) = (of, keys@); }
+            if !self.has_no_id(input) {
+                let made = self.named(input, "$id", Ctx::Above);
+                proof_decl! { let ghost first = made; }
+                let id = made.at(at, &[]);
+                proof! {
+                    lemma_placed(id, first, read_term(*self, input as int, "$id"@, Ctx::Above));
+                    of = of.push(input as int);
+                }
+                proof_decl! { let ghost t = id; }
+                keys.push((id_column(input), id));
+                proof! {
+                    assert(keys@.last().1 == t);
+                    assert(of[of.len() - 1] == input as int);
+                }
+            }
+            proof! {
+                assert forall|c: int| 0 <= c < before.len() implies of[c] == before[c] && keys@[c] == had[c] by {}
+                assert forall|i: int| 0 <= i < input + 1 && has_own((#[trigger] self.inputs@[i]).source) implies of.contains(i) by {
+                    if i < input {
+                        let c = choose|c: int| 0 <= c < before.len() && before[c] == i;
+                        assert(of[c] == i);
+                    }
+                }
+            }
+            input += 1;
+        }
+        keys
+    }
+}
+
+/// The name of the column of an input's id.
+// unproved(library): it claims nothing
+#[verus_verify(external_body)]
+fn id_column(input: usize) -> String {
+    format!("$id.{input}")
 }
 
 #[verus_verify]
