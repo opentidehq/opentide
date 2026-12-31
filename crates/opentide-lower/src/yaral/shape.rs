@@ -202,6 +202,10 @@ pub(super) fn filtered(plan: Plan, filters: Vec<(Predicate, ByteSpan)>) -> Plan 
     ensures
         sets_turned(r.formal(), plan.formal(), columns@.map_values(|c: (String, Term, ByteSpan)| (c.0, c.1))),
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")
+)]
 pub(super) fn mapped(plan: Plan, columns: Vec<(String, Term, ByteSpan)>) -> Plan {
     proof_decl! {
         let ghost from = plan.formal();
