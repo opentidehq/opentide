@@ -1115,6 +1115,7 @@ pub(in crate::eql) proof fn lemma_literal_shape(q: Asked, of: Expr)
 }
 
 /// A literal computes nothing.
+#[verifier::spinoff_prover]
 proof fn lemma_literal_no_run(q: Asked, of: Expr)
     requires
         literal_in(of) is Some,
@@ -1126,6 +1127,9 @@ proof fn lemma_literal_no_run(q: Asked, of: Expr)
     hide(meaning::conditions::has_null);
     hide(meaning::conditions::two_names);
     hide(literal_in);
+    hide(mapped_in);
+    hide(meaning::conditions::unmapped_in);
+    hide(meaning::conditions::is_run);
     lemma_literal_runs_none(of);
     let beside = |x: Expr|
         meaning::conditions::is_run(x) && meaning::conditions::unmapped_in(q, x) && mapped_in(q, x);
@@ -1468,6 +1472,7 @@ proof fn lemma_plain_values(
     right: Expr,
 )
     requires
+        literal_in(left) is Some,
         !unordered(left, sign),
         !names_a_field(left),
         !boxed_run(q, left, sign, right),
@@ -1500,6 +1505,7 @@ proof fn lemma_plain_values(
     hide(meaning::conditions::mapped_in);
     hide(meaning::conditions::names_on_the_way);
     hide(constant_of);
+    hide(meaning::conditions::computed_constant);
     hide(literal_in);
     lemma_fieldless_sure(q, left, sign, right);
 }

@@ -3031,16 +3031,25 @@ fn operator_sign(
         Some(of) => of.is_above_zero(),
         None => false,
     };
+    // One below 0 may come to minus zero, so its sign is written.
+    let left_not_below = match literals[0].as_ref() {
+        Some(of) => of.is_above_zero() || of.is_zero(),
+        None => false,
+    };
+    let right_not_below = match literals[1].as_ref() {
+        Some(of) => of.is_above_zero() || of.is_zero(),
+        None => false,
+    };
     match calc {
         Calc::Multiply | Calc::Divide => {
-            if by_above && (left.sign.is_some() || literals[0].is_some()) {
+            if by_above && (left.sign.is_some() || left_not_below) {
                 let of = left.sign.as_ref().map(Term::again);
                 proof! { lemma_kept_sign(*left, *right, literals@, of, true); }
                 return of;
             }
             if matches!(calc, Calc::Multiply)
                 && above_by
-                && (right.sign.is_some() || literals[1].is_some())
+                && (right.sign.is_some() || right_not_below)
             {
                 let of = right.sign.as_ref().map(Term::again);
                 proof! { lemma_kept_sign(*left, *right, literals@, of, false); }

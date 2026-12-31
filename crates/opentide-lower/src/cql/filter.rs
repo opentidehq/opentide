@@ -1173,7 +1173,7 @@ proof fn lemma_negated(w: World, of: Predicate, negated: Predicate, at: Scope, h
 }
 
 /// A list of parts that are each true when they should be.
-proof fn lemma_connected(
+pub(super) proof fn lemma_connected(
     w: World,
     made: Predicate,
     of: Seq<Predicate>,
