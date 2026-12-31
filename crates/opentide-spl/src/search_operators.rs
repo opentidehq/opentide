@@ -20,7 +20,9 @@
 //! `|`, not from grammar rule names.
 
 use super::Catalog;
-use super::scan::{HiddenRule, Order, closing_bracket, count_nested_scan, walk_pipelines};
+use super::scan::{
+    HiddenRule, Order, closing_bracket, count_nested_scan, runs_a_command, walk_pipelines,
+};
 use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, codes};
 
@@ -95,8 +97,9 @@ fn walk(
     );
 }
 
-/// The search clause of one stage, if it has one. `first` is the stage
-/// before any `|`, which Splunk runs as `search` unless it names a command.
+/// The search clause of one stage, if it has one. `first` is a pipeline's first
+/// stage: search terms with no leading `|` at the top ([`runs_a_command`]), and in a
+/// subsearch unless it names a command.
 fn clause_of(
     source: &str,
     start: usize,
@@ -106,6 +109,9 @@ fn clause_of(
 ) -> Option<(Clause, usize, usize)> {
     if let Some((word_start, word_end)) = command_word(source, start, end) {
         let word = cut(source, word_start, word_end);
+        if !runs_a_command(start) && !word.eq_ignore_ascii_case("search") {
+            return Some((Clause::Search, start, end));
+        }
         if !is_field(source, word_end, end) {
             if word.eq_ignore_ascii_case("search") || word.eq_ignore_ascii_case("metasearch") {
                 return Some((Clause::Search, word_end, end));

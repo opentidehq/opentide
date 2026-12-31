@@ -2991,6 +2991,61 @@ fn total_states(list: &[Automaton]) -> Option<usize> {
     Some(total)
 }
 
+/// For each automaton `u` of `list`, the first one after it that a follow set
+/// takes something from or ends at (the list's length when none is), with the
+/// states before that one: one that accepts the empty string and has no
+/// transition from its initial state (the empty string's) adds nothing and is
+/// passed over, or `n` copies of it would be walked once from each accepting
+/// state before them, `n * n / 2` steps that no work is counted for (#5467).
+#[verus_spec(r =>
+    requires
+        total == states(list@, list@.len() as int),
+        forall|j: int| 0 <= j < list.len() ==> (#[trigger] list@[j]).accept.len() > 0,
+    ensures
+        r.len() == list.len(),
+        forall|u: int| 0 <= u < list.len() ==> {
+            &&& u < (#[trigger] r@[u]).0 <= list.len()
+            &&& r@[u].1 == states(list@, r@[u].0 as int)
+        },
+)]
+fn follow_targets(list: &[Automaton], total: usize) -> Vec<(usize, usize)> {
+    let m = list.len();
+    let mut next: Vec<(usize, usize)> = vec![(m, total); m];
+    // The target from `u` on, itself included, and the states before `u`.
+    let mut later = (m, total);
+    let mut before = total;
+    let mut u = m;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            m == list.len(),
+            next.len() == m,
+            u <= later.0 <= m,
+            later.1 == states(list@, later.0 as int),
+            before == states(list@, u as int),
+            forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
+            forall|k: int| u <= k < m ==> {
+                &&& k < (#[trigger] next@[k]).0 <= m
+                &&& next@[k].1 == states(list@, next@[k].0 as int)
+            },
+        decreases u,
+    ))]
+    while u > 0 {
+        u -= 1;
+        next.set(u, later);
+        let a: &Automaton = &list[u];
+        proof! {
+            use_type_invariant(a);
+            lemma_states_mono(list@, 0, u as int);
+            assert(a.accept.len() > 0);
+        }
+        before -= a.len();
+        if !(a.accept[0] && a.trans[0].is_empty()) {
+            later = (u, before);
+        }
+    }
+    next
+}
+
 /// Lucene's `concatenate` on `result`, which holds `list`'s states one
 /// after another: each automaton's transitions, and from each accepting
 /// state those of the next automata's initial states, through every one
@@ -3012,6 +3067,7 @@ fn total_states(list: &[Automaton]) -> Option<usize> {
 fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
     let m = list.len();
     proof_decl! { let ghost total = result.accept.len(); }
+    let next = follow_targets(list, result.len());
     let mut offset: usize = 0;
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -3023,6 +3079,11 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
             total == old(result).accept.len(),
             m == list.len(),
             i <= m,
+            next.len() == m,
+            forall|u: int| 0 <= u < m ==> {
+                &&& u < (#[trigger] next@[u]).0 <= m
+                &&& next@[u].1 == states(list@, next@[u].0 as int)
+            },
             offset == states(list@, i as int),
             forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
         decreases m - i,
@@ -3046,6 +3107,11 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                 total == old(result).accept.len(),
                 m == list.len(),
                 i < m,
+                next.len() == m,
+                forall|u: int| 0 <= u < m ==> {
+                    &&& u < (#[trigger] next@[u]).0 <= m
+                    &&& next@[u].1 == states(list@, next@[u].0 as int)
+                },
                 *a == list@[i as int],
                 n == a.accept.len(),
                 n == a.trans.len(),
@@ -3080,8 +3146,7 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                 k += 1;
             }
             if a.accept[s] {
-                let mut upto = i + 1;
-                let mut follow_offset = offset;
+                let (mut upto, mut at) = next[i];
                 #[cfg_attr(verus_keep_ghost, verus_spec(
                     invariant
                         result.ok(),
@@ -3090,9 +3155,14 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                         total == old(result).accept.len(),
                         m == list.len(),
                         i < upto <= m,
+                        next.len() == m,
+                        forall|u: int| 0 <= u < m ==> {
+                            &&& u < (#[trigger] next@[u]).0 <= m
+                            &&& next@[u].1 == states(list@, next@[u].0 as int)
+                        },
                         s < n,
                         offset + n <= total,
-                        follow_offset + n == states(list@, upto as int),
+                        at == states(list@, upto as int),
                         forall|j: int| 0 <= j < m ==> (#[trigger] list@[j]).accept.len() > 0,
                     decreases m - upto,
                 ))]
@@ -3120,7 +3190,7 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                             offset + n <= total,
                             fs@ == f.trans[0]@,
                             edges(fs@, f.accept.len() as int),
-                            follow_offset + n + f.accept.len() <= total,
+                            at + f.accept.len() <= total,
                         decreases fs.len() - k,
                     ))]
                     while k < fs.len() {
@@ -3128,12 +3198,13 @@ fn link(list: &[Automaton], result: &mut Builder, work: &mut u64) -> bool {
                         proof! {
                             assert(edge(fs@[k as int], f.accept.len() as int));
                         }
-                        result.add(offset + s, follow_offset + n + d, min, max, work);
+                        result.add(offset + s, at + d, min, max, work);
                         k += 1;
                     }
                     if f.accept[0] {
-                        follow_offset += f.len();
-                        upto += 1;
+                        let later = next[upto];
+                        upto = later.0;
+                        at = later.1;
                     } else {
                         break;
                     }
@@ -5225,7 +5296,11 @@ fn finish_state(ts: &mut [Edge]) -> Vec<Edge> {
         k += 1;
     }
     proof_decl! { let ghost unsorted = merged@; }
-    merged.sort_unstable();
+    // The order (min, max, dest): `merged` is in `dest` order, which a stable
+    // sort keeps between equal ranges. A state after a chain of operands has
+    // thousands of transitions over a handful of ranges, sorted by those in
+    // `n` passes' worth of work where all three fields cost `n log n` (#5467).
+    merged.sort_by_key(edge_range);
     proof! {
         assert forall|k: int| 0 <= k < merged@.len() implies edge(#[trigger] merged@[k], n) by {
             assert(merged@.contains(merged@[k]));
@@ -5235,10 +5310,19 @@ fn finish_state(ts: &mut [Edge]) -> Vec<Edge> {
         assert forall|k: int, l: int|
             #![trigger merged@[k], merged@[l]]
             0 <= k < l < merged@.len() implies merged@[k].0 <= merged@[l].0 by {
-            assert(vstd::std_specs::slice::cmp_le(merged@[k], merged@[l]));
+            let (x, y) = (merged@[k], merged@[l]);
+            assert(edge_range.ensures((&x,), (x.0, x.1)));
+            assert(edge_range.ensures((&y,), (y.0, y.1)));
+            assert(vstd::std_specs::slice::key_le(edge_range, x, y));
         }
     }
     merged
+}
+
+/// [`finish_state`]'s second sort key: the transition's code points.
+#[verus_spec(k => ensures k == (t.0, t.1))]
+fn edge_range(t: &Edge) -> (u32, u32) {
+    (t.0, t.1)
 }
 
 /// [`sort_points`]' sort key: the code point.
@@ -6036,6 +6120,24 @@ mod tests {
         matches!(check(re, Stack::Es9), Verdict::Invalid { .. })
     }
 
+    /// The stable sort by the range alone keeps the `dest` order the merge
+    /// left between equal ranges: (min, max, dest), as Lucene's `finishState`.
+    #[test]
+    fn a_states_transitions_end_in_the_order_of_min_max_dest() {
+        let mut ts = vec![
+            (6, 9, 2),
+            (0, 3, 2),
+            (6, 9, 0),
+            (4, 4, 2),
+            (0, 3, 1),
+            (0, 1, 0),
+        ];
+        assert_eq!(
+            finish_state(&mut ts),
+            [(0, 1, 0), (0, 3, 1), (0, 4, 2), (6, 9, 0), (6, 9, 2)]
+        );
+    }
+
     #[test]
     fn lucene_syntax_is_its_own() {
         for ok in [
@@ -6320,6 +6422,22 @@ mod tests {
             check_counted(&format!("([{class}]|y{{0,60000}}){{0,2}}"), Stack::Es9);
         assert_eq!(verdict, Verdict::Unchecked);
         assert!(work <= 2 * WORK_BUDGET, "{work}");
+    }
+
+    /// #5467: `{n}` of the empty string is `n` automata that add nothing to a
+    /// follow set, and `link` walked all the later ones from each, `n * n / 2`
+    /// steps that no work counts: seconds at the fuzzer's `{28332}`, minutes
+    /// at the most copies built. A clock, as there is no work to hold to a
+    /// bound: the check takes milliseconds.
+    #[test]
+    fn repeating_the_empty_string_the_most_times_is_not_quadratic() {
+        let started = std::time::Instant::now();
+        for body in ["(((()){0}){199999})", "(a(((()){0}){20000})b)"] {
+            for stack in [Stack::Es9, Stack::Es8] {
+                assert_eq!(check(body, stack), Verdict::Ok, "{body}");
+            }
+        }
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     }
 
     #[test]

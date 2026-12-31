@@ -2,6 +2,7 @@
 //! nested block comments, and the expression-depth pre-scan's limit.
 
 use opentide_core::ByteSpan;
+use opentide_parse::{Closes, nested_comment_end};
 use vstd::prelude::*;
 
 /// Depth limit of `EqlParser.MAX_EXPRESSION_DEPTH`.
@@ -31,9 +32,9 @@ pub fn prepare(source: &str) -> Prepared {
     // ends on one: a char boundary.
     let bytes = source.as_bytes();
     let mut comments = Vec::new();
-    // The lexer's scanner and its budget: a run of nested openers costs the source's length
-    // times a constant, not its square (#2667).
-    let mut fuel = crate::lexer::comment_fuel(bytes.len());
+    // The lexer's scan of a comment, with one count of the `*/` as the lexer takes it: a run
+    // of nested openers is read once (#2667).
+    let mut closes = Closes::new();
     // The lexer's own string scans, memo and all (#2914).
     let mut strings = crate::lexer::StringScans::new();
     let mut i = 0;
@@ -66,8 +67,7 @@ pub fn prepare(source: &str) -> Prepared {
                     i = first;
                     continue;
                 }
-                // Past the fuel, the first `*/`'s end: no finding.
-                match crate::lexer::es_comment_end(bytes, i, &mut fuel).0 {
+                match nested_comment_end(bytes, i, &mut closes) {
                     Some(end) if end == first => i = first,
                     Some(end) => {
                         comments.push(CommentFinding::Nested(ByteSpan::new(i, end)));
@@ -85,16 +85,13 @@ pub fn prepare(source: &str) -> Prepared {
     Prepared { comments }
 }
 
-/// [`crate::lexer::es_comment_end`] with a whole source's fuel: the tests' reading of one
-/// comment.
-#[cfg(test)]
-fn es_comment_end(bytes: &[u8], start: usize) -> Option<usize> {
-    crate::lexer::es_comment_end(bytes, start, &mut crate::lexer::comment_fuel(bytes.len())).0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn es_comment_end(bytes: &[u8], start: usize) -> Option<usize> {
+        nested_comment_end(bytes, start, &mut Closes::new())
+    }
 
     fn end(src: &str) -> Option<&str> {
         let start = src.find("/*")?;
@@ -174,37 +171,30 @@ mod tests {
         assert_eq!(end("a /* never closed"), None);
     }
 
-    /// The second value says whether the end is Elasticsearch's (#2667):
-    /// `false` past the fuel, where the end is the first `*/`.
+    /// A comment is Elasticsearch's however many comments nest in it and
+    /// whatever follows it (#5466): the simulation this replaced gave up past
+    /// 47 nested openers, or past a budget that a longer source could run out
+    /// of, and then ended the comment at its first `*/`, a syntax error on the
+    /// text after it.
     #[test]
-    fn a_comment_s_end_says_whether_it_is_elasticsearch_s() {
-        let text = b"/* a /* b */ c */";
-        let end = |fuel: usize| crate::lexer::es_comment_end(text, 0, &mut { fuel });
-        assert_eq!(end(1_000), (Some(text.len()), true));
-        assert_eq!(end(0), (Some(12), false));
-        let open = b"/* a";
-        assert_eq!(
-            crate::lexer::es_comment_end(open, 0, &mut 1_000),
-            (None, true)
-        );
-    }
-
-    /// A comment is followed with 96 paths open (47 comments nested in it), and with one more
-    /// level, whose opener makes 97, it is left to the grammar: the first `*/`.
-    #[test]
-    fn a_comment_is_elasticsearch_s_up_to_the_most_paths_followed() {
-        for (nested, followed) in [(47, true), (48, false)] {
-            let text = format!("/* {}a{}", "/* ".repeat(nested), " */".repeat(nested + 1));
-            let end = if followed {
-                text.len()
-            } else {
-                text.find("*/").unwrap() + 2
-            };
-            assert_eq!(
-                crate::lexer::es_comment_end(text.as_bytes(), 0, &mut 1_000_000),
-                (Some(end), followed),
-                "{nested} nested"
-            );
+    fn a_comment_is_elasticsearch_s_at_any_depth_and_length() {
+        let fuzzed = "/*/*/*/* /* /*/*/*/*/* /* /*/*/*/*/*/* /* /* /* /* /* /* /* /* /* /* /* /* */**/* */* */*/* */*/*/* */*/*/ */ */ */";
+        let deep = format!("/* {}{}", "/* ".repeat(500), "*/ ".repeat(501));
+        for comment in [fuzzed, deep.trim_end()] {
+            for after in ["", "\n// note", " process where true", "\r\nabc"] {
+                let text = format!("{comment}{after}");
+                assert_eq!(
+                    es_comment_end(text.as_bytes(), 0),
+                    Some(comment.len()),
+                    "{after:?}"
+                );
+                let lexed = crate::lexer::lex(&text);
+                assert_eq!(
+                    lexed.first().map(|l| usize::from(l.range.end())),
+                    Some(comment.len()),
+                    "{after:?}"
+                );
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 //! Hover, completion and signature help, from the catalogs.
 
+use crate::syntax::{SyntaxKind as K, lex};
 use crate::{Catalog, CommandOption, FunctionRow, cim, declared};
 use opentide_core::{
     CompletionItem, CompletionKind, ParameterInformation, SignatureHelp, SignatureInformation,
@@ -21,8 +22,8 @@ fn complete_item(
     item
 }
 
-fn last_command(before: &str) -> Option<String> {
-    let op = open_at_end(before)
+fn last_command(open: &OpenAtEnd<'_>) -> Option<String> {
+    let op = open
         .stage
         .trim_start()
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -60,15 +61,15 @@ fn eval_command(cmd: &str) -> bool {
     matches!(cmd, "eval" | "where" | "fieldformat")
 }
 
-/// Whether the end of `before` is inside an argument of `cmd` that is an eval
+/// Whether the end of `open` is inside an argument of `cmd` that is an eval
 /// expression: `head (...)`, `transaction startswith=eval(...)`,
 /// `streamstats reset_before=(...)`.
-fn in_expression_argument(before: &str, cmd: &str) -> bool {
+fn in_expression_argument(open: &OpenAtEnd<'_>, cmd: &str) -> bool {
     if !matches!(cmd, "head" | "transaction" | "streamstats") {
         return false;
     }
-    open_at_end(before).parens.iter().any(|&(open, _)| {
-        let Some(left) = before.get(..open) else {
+    open.parens.iter().any(|&(paren, _)| {
+        let Some(left) = open.before.get(..paren) else {
             return false;
         };
         let (left, word) = split_last_word(left.trim_end());
@@ -217,8 +218,9 @@ pub fn completions(source: &str, offset: usize) -> Vec<CompletionItem> {
             })
             .collect();
     }
-    if let Some(cmd) = last_command(before)
-        && let Some(items) = command_completions(source, before, catalog, &cmd)
+    let open = open_at_end(source, before.len());
+    if let Some(cmd) = last_command(&open)
+        && let Some(items) = command_completions(source, &open, catalog, &cmd)
     {
         return items;
     }
@@ -245,11 +247,12 @@ fn function_item(f: &FunctionRow) -> CompletionItem {
 /// catalog's functions.
 fn command_completions(
     source: &str,
-    before: &str,
+    open: &OpenAtEnd<'_>,
     catalog: &Catalog,
     cmd: &str,
 ) -> Option<Vec<CompletionItem>> {
-    if in_expression_argument(before, cmd) {
+    let before = open.before;
+    if in_expression_argument(open, cmd) {
         let mut items = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         push_functions(&mut items, &mut seen, catalog, false);
@@ -420,7 +423,9 @@ pub(crate) fn spl_word_at(source: &str, offset: usize) -> Option<String> {
 pub fn hover(source: &str, offset: usize) -> Option<String> {
     let offset = offset.min(source.len());
     // An offset inside a character (a decoded escape) has nothing to show.
-    let before = source.get(..offset)?;
+    if !source.is_char_boundary(offset) {
+        return None;
+    }
     let catalog = Catalog::cached();
     let word = spl_word_at(source, offset)?;
     let macro_name = word.trim_matches('`');
@@ -435,10 +440,12 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
         }
         return Some(md);
     }
-    if let Some(cmd) = last_command(before)
-        && !in_expression_argument(before, &cmd)
+    let open = open_at_end(source, offset);
+    let cmd = last_command(&open);
+    if let Some(cmd) = &cmd
+        && !in_expression_argument(&open, cmd)
         && let Some(opt) = catalog
-            .options_for(argument_command(&cmd))
+            .options_for(argument_command(cmd))
             .into_iter()
             .find(|o| o.name.eq_ignore_ascii_case(&word))
     {
@@ -461,7 +468,7 @@ pub fn hover(source: &str, offset: usize) -> Option<String> {
             c.docs.clone().unwrap_or_default()
         ));
     }
-    let aggregate = last_command(before).is_some_and(|cmd| aggregate_command(&cmd));
+    let aggregate = cmd.as_deref().is_some_and(aggregate_command);
     if let Some(f) = catalog.function_in_context(&word, aggregate) {
         return Some(function_markdown(f));
     }
@@ -540,8 +547,9 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     // An offset inside a character (a decoded escape) has nothing to show.
     let before = source.get(..offset.min(source.len()))?;
     let catalog = Catalog::cached();
-    if let Some((name, active)) = innermost_call(before) {
-        let cmd = last_command(before);
+    let open = open_at_end(source, before.len());
+    let cmd = last_command(&open);
+    if let Some((name, active)) = call_of(&open) {
         let same_as_command = cmd.as_ref().is_some_and(|c| c.eq_ignore_ascii_case(&name));
         if !same_as_command {
             let aggregate = cmd.as_ref().is_some_and(|c| aggregate_command(c));
@@ -559,8 +567,7 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
             return Some(signature_from_label(label, m.docs.clone(), active));
         }
     }
-    let cmd = last_command(before)?;
-    command_signature(catalog, &cmd, before)
+    command_signature(catalog, &cmd?, &open)
 }
 
 fn function_signature(f: &FunctionRow, active: u32) -> Option<SignatureHelp> {
@@ -597,7 +604,7 @@ fn signature_from_label(
     }
 }
 
-fn command_signature(catalog: &Catalog, cmd: &str, before: &str) -> Option<SignatureHelp> {
+fn command_signature(catalog: &Catalog, cmd: &str, open: &OpenAtEnd<'_>) -> Option<SignatureHelp> {
     let opts = catalog.options_for(argument_command(cmd));
     if opts.is_empty() {
         return None;
@@ -632,7 +639,7 @@ fn command_signature(catalog: &Catalog, cmd: &str, before: &str) -> Option<Signa
             parameters,
         }],
         active_signature: 0,
-        active_parameter: active_option(open_at_end(before).stage, &opts),
+        active_parameter: active_option(open.stage, &opts),
     })
 }
 
@@ -680,6 +687,8 @@ fn rfind_word(haystack: &str, needle: &str) -> Option<usize> {
 
 /// What is open at the end of a text: see [`open_at_end`].
 struct OpenAtEnd<'a> {
+    /// The text up to the end.
+    before: &'a str,
     /// The stage the end is in, from after its `|` or `[`.
     stage: &'a str,
     /// The `(` of that stage the end is inside, outermost first: the byte of each, with
@@ -687,78 +696,133 @@ struct OpenAtEnd<'a> {
     parens: Vec<(usize, u32)>,
 }
 
-/// The stage and the calls the end of `before` is inside.
-///
-/// A pipe ends a stage, and a call does not span stages: a `(` left open before a `|`
-/// (`in(ex=main | lookup `) is abandoned, not the call the next stage is in. A `|` or a
-/// bracket inside a quoted string or a comment is text. A `[` opens a subsearch, whose own
-/// stages the calls of the text before it are not part of; after its `]` the text is in the
-/// outer stage again.
-fn open_at_end(before: &str) -> OpenAtEnd<'_> {
-    const COMMENT: &str = "```";
-    let bytes = before.as_bytes();
-    // The stages the open `[`s interrupted, each with its open parentheses.
-    let mut outer: Vec<(usize, Vec<(usize, u32)>)> = Vec::new();
-    let mut stage = 0;
-    let mut parens: Vec<(usize, u32)> = Vec::new();
-    let mut in_string = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_string {
-            match b {
-                b'\\' => i += 1,
-                b'"' => in_string = false,
-                _ => {}
+/// The parentheses and commas of the stages read so far.
+#[derive(Default)]
+struct Open {
+    /// The stages the open `[`s interrupted, each with its open parentheses.
+    outer: Vec<(usize, Vec<(usize, u32)>)>,
+    stage: usize,
+    parens: Vec<(usize, u32)>,
+    /// Whether a `"` that never closes came before, in this stage.
+    unclosed: bool,
+}
+
+impl Open {
+    fn paren(&mut self, byte: u8, at: usize) {
+        if self.unclosed {
+            return;
+        }
+        match byte {
+            b'(' => self.parens.push((at, 0)),
+            b')' => {
+                self.parens.pop();
             }
-        } else {
-            match b {
-                b'"' => in_string = true,
-                b'`' => {
-                    if let Some(comment) =
-                        before.get(i..).and_then(|rest| rest.strip_prefix(COMMENT))
-                    {
-                        // An unclosed comment runs to the end.
-                        let body = comment.find(COMMENT).unwrap_or(comment.len());
-                        i += COMMENT.len() + body + COMMENT.len();
-                        continue;
-                    }
+            b',' => {
+                if let Some((_, commas)) = self.parens.last_mut() {
+                    *commas += 1;
                 }
-                b'(' => parens.push((i, 0)),
-                b')' => {
-                    parens.pop();
-                }
-                b'[' => {
-                    outer.push((stage, std::mem::take(&mut parens)));
-                    stage = i + 1;
-                }
-                b']' => (stage, parens) = outer.pop().unwrap_or((stage, Vec::new())),
-                b'|' => {
-                    parens.clear();
-                    stage = i + 1;
-                }
-                b',' => {
-                    if let Some((_, commas)) = parens.last_mut() {
-                        *commas += 1;
-                    }
-                }
-                _ => {}
+            }
+            _ => {}
+        }
+    }
+
+    /// The parentheses and commas of `text`, which starts at `at`: the part before the
+    /// end of a token that holds some (a macro's arguments, `now()`), its strings and
+    /// what a backslash escapes apart.
+    fn inside(&mut self, text: &str, at: usize) {
+        let (mut quoted, mut escaped) = (false, false);
+        for (i, b) in text.bytes().enumerate() {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                quoted = !quoted;
+            } else if !quoted {
+                self.paren(b, at + i);
             }
         }
-        i += 1;
-    }
-    OpenAtEnd {
-        stage: before.get(stage..).unwrap_or(""),
-        parens,
     }
 }
 
-/// The call the end of `before` is inside (its innermost open `(`), with the number
+/// Whether the word at byte `at` of `source`, after blanks, is a command's name.
+fn names_command(source: &str, at: usize) -> bool {
+    let word = source.get(at..).unwrap_or_default().trim_start();
+    let word = word
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or_default();
+    Catalog::cached().command(word).is_some()
+}
+
+/// The stage and the calls the end of `source[..end]` is inside, over the tokens of the
+/// lexer, so a `|`, a bracket or a parenthesis is one where the parser reads one, not in a
+/// string, a comment or a word that a backslash escapes it in (`a=\"`).
+///
+/// A pipe ends a stage, and a call does not span stages: a `(` left open before a `|`
+/// (`in(ex=main | lookup `) is abandoned, not the call the next stage is in. A `[` opens a
+/// subsearch, whose own stages the calls of the text before it are not part of; after its
+/// `]` the text is in the outer stage again.
+///
+/// A `"` that never closes is most often the string the author is still typing, often a
+/// regular expression: its brackets, parentheses, commas and pipes are text. The lexer
+/// reads a pipe there all the same, so one with a command's name after it starts a stage.
+fn open_at_end(source: &str, end: usize) -> OpenAtEnd<'_> {
+    let before = source.get(..end).unwrap_or(source);
+    let mut open = Open::default();
+    for lexeme in lex(source) {
+        let (from, to) = (
+            usize::from(lexeme.range.start()),
+            usize::from(lexeme.range.end()),
+        );
+        if from >= before.len() {
+            break;
+        }
+        let kind = lexeme.kind;
+        if open.unclosed && (kind == K::L_BRACKET.raw() || kind == K::R_BRACKET.raw()) {
+        } else if kind == K::PIPE.raw() && (!open.unclosed || names_command(source, to)) {
+            open.parens.clear();
+            open.stage = to;
+            open.unclosed = false;
+        } else if kind == K::L_BRACKET.raw() {
+            let parens = std::mem::take(&mut open.parens);
+            open.outer.push((open.stage, parens));
+            open.stage = to;
+        } else if kind == K::R_BRACKET.raw() {
+            if let Some((stage, parens)) = open.outer.pop() {
+                (open.stage, open.parens) = (stage, parens);
+            } else {
+                open.parens = Vec::new();
+            }
+        } else if kind == K::L_PAREN.raw() {
+            open.paren(b'(', from);
+        } else if kind == K::R_PAREN.raw() {
+            open.paren(b')', from);
+        } else if kind == K::COMMA.raw() {
+            open.paren(b',', from);
+        } else if kind == K::ERROR_TOKEN.raw() && before.get(from..to) == Some("\"") {
+            open.unclosed = true;
+        } else if (to > before.len() && kind != K::STRING_TOKEN.raw() && kind != K::COMMENT.raw())
+            || kind == K::CALL_WORD.raw()
+        {
+            // The end is inside a macro or a `name()`.
+            let part = before.get(from..to.min(before.len())).unwrap_or_default();
+            open.inside(part, from);
+        }
+    }
+    OpenAtEnd {
+        before,
+        stage: before.get(open.stage..).unwrap_or(""),
+        parens: open.parens,
+    }
+}
+
+/// The call the end of `open` is inside (its innermost open `(`), with the number
 /// of commas it has passed.
-pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
-    let &(open, commas) = open_at_end(before).parens.last()?;
-    let bytes = before.as_bytes();
-    let mut start = open;
+fn call_of(open: &OpenAtEnd<'_>) -> Option<(String, u32)> {
+    let &(paren, commas) = open.parens.last()?;
+    let bytes = open.before.as_bytes();
+    let mut start = paren;
     while start > 0 {
         let c = bytes[start - 1];
         if c.is_ascii_alphanumeric() || c == b'_' || c == b'`' {
@@ -769,13 +833,19 @@ pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
     }
     #[expect(
         clippy::string_slice,
-        reason = "`start` and `open` index ASCII bytes (name bytes or the `(`): char boundaries"
+        reason = "`start` and `paren` index ASCII bytes (name bytes or the `(`): char boundaries"
     )]
-    let name = before[start..open].trim_matches('`').to_string();
+    let name = open.before[start..paren].trim_matches('`').to_string();
     if name.is_empty() {
         return None;
     }
     Some((name, commas))
+}
+
+/// [`call_of`] the end of `before`.
+#[cfg(test)]
+pub(crate) fn innermost_call(before: &str) -> Option<(String, u32)> {
+    call_of(&open_at_end(before, before.len()))
 }
 
 pub(crate) fn parameters_from_signature(sig: &str) -> Vec<ParameterInformation> {
