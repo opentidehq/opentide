@@ -492,7 +492,10 @@ fn a_part_proves_its_modules_alone_and_is_held_to_its_own_budget() {
         "{log}"
     );
     assert!(log.contains("--verify-only-module esql::dates"), "{log}");
-    assert!(log.contains("--verify-only-module eql::machine"), "{log}");
+    assert!(
+        !log.contains("--verify-only-module eql"),
+        "the other part's: {log}"
+    );
     assert!(
         !log.contains("--verify-only-module exabeam"),
         "the other part's: {log}"
@@ -521,7 +524,7 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     let fake = Fake::new("last-part");
     fake.report(&[(SPLIT, 1.0)]);
     fake.counts(&[(SPLIT, 1_000_000)]);
-    let output = fake.run(&["-p", SPLIT, "--part", "3"]);
+    let output = fake.run(&["-p", SPLIT, "--part", "4"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     assert!(log.contains("--verify-only-module sigma::value"), "{log}");
@@ -536,12 +539,12 @@ fn the_last_part_proves_the_modules_no_other_part_names() {
     );
     assert!(
         !log.contains("--verify-only-module eql"),
-        "the first part's: {log}"
+        "the second part's: {log}"
     );
     for named in ["cql", "kql", "spl", "yaral"] {
         assert!(
             !log.contains(&format!("--verify-only-module {named}")),
-            "the second part's: {log}"
+            "the third part's: {log}"
         );
     }
 }
@@ -551,7 +554,7 @@ fn a_part_between_the_first_and_the_last_proves_what_it_names() {
     let fake = Fake::new("middle-part");
     fake.report(&[(SPLIT, 1.0)]);
     fake.counts(&[(SPLIT, 1_000_000)]);
-    let output = fake.run(&["-p", SPLIT, "--part", "2"]);
+    let output = fake.run(&["-p", SPLIT, "--part", "3"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
     let log = fake.log("verus.log");
     for named in ["cql", "kql", "spl", "yaral"] {
@@ -635,7 +638,7 @@ fn a_part_is_refused_where_there_is_no_one_split_crate_or_no_such_part() {
             "give one -p",
         ),
         (&["-p", SPLIT, "--part", "0"], "none of them"),
-        (&["-p", SPLIT, "--part", "4"], "has 3 parts"),
+        (&["-p", SPLIT, "--part", "5"], "has 4 parts"),
         (&["-p", SPLIT, "--part", "1", "--check"], "cannot be used"),
     ] {
         let output = fake.run(args);
@@ -650,17 +653,13 @@ fn the_parts_of_the_pin_are_checked_with_the_pin() {
     let fake = Fake::new("parts-pin");
     let pin = fake.dir.join("root/xtask/verus.toml");
     let text_of = std::fs::read_to_string(&pin).unwrap();
-    assert!(text_of.contains("[\"esql\", \"eql\"]"));
-    std::fs::write(
-        &pin,
-        text_of.replace("[\"esql\", \"eql\"]", "[\"esql\", \"nowhere\"]"),
-    )
-    .unwrap();
+    assert!(text_of.contains("[\"eql\"]"));
+    std::fs::write(&pin, text_of.replace("[\"eql\"]", "[\"nowhere\"]")).unwrap();
     let output = fake.run(&["--check"]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert!(
         text(&output).contains(
-            "opentide-lower: part 1 lists `nowhere`, which src/lib.rs declares no module of"
+            "opentide-lower: part 2 lists `nowhere`, which src/lib.rs declares no module of"
         ),
         "{}",
         text(&output)
