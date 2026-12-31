@@ -314,7 +314,7 @@ proof fn lemma_same_beside(a: Groups, d: Groups, k: Seq<RowKey>, row: int)
 }
 
 /// One row of each are as many as there are, at the same places.
-proof fn lemma_ones(picked: Seq<Seq<int>>)
+pub proof fn lemma_ones(picked: Seq<Seq<int>>)
     requires
         forall|g: int| 0 <= g < picked.len() ==> (#[trigger] picked[g]).len() == 1,
     ensures

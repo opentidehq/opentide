@@ -18,7 +18,7 @@ use super::fields::{Raw, Step};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Root, Typing, root_message, schema_field};
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::{prefix, rootless, step_of};
+use super::meaning::fields::{field_typing, prefix, rootless, step_of};
 
 verus! {
 
@@ -134,9 +134,9 @@ pub(super) open spec fn message_in(of: Typing) -> Option<Text> {
 /// that it is.
 pub(super) open spec fn member(at: Option<Text>, name: Text) -> (Option<Text>, bool) {
     match at {
-        Some(message) => match schema_field(message, name) {
-            Some((of, repeated)) => (message_in(of), repeated),
-            None => (None, false),
+        Some(message) => {
+            let (of, repeated) = field_typing(message, name);
+            (message_in(of), repeated)
         },
         None => (None, false),
     }

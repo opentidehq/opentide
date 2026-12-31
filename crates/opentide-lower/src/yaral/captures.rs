@@ -447,7 +447,7 @@ proof fn lemma_made_capture(
 }
 
 /// An empty list.
-proof fn lemma_nothing(w: World, r: Term, at: Scope)
+pub(super) proof fn lemma_nothing(w: World, r: Term, at: Scope)
     requires
         made_call(r, means::Function::List, Seq::empty()),
     ensures
