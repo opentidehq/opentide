@@ -40,10 +40,10 @@ use super::coded::{cut_at, first_written, in_a_row, text_or_default};
 use super::compare::single;
 #[cfg(verus_keep_ghost)]
 use super::dates::{
-    dated, format_text, is_dated, is_second, is_written, lemma_default_setting, reads_zone,
-    zone_at, zone_text,
+    dated, format_text, is_dated, is_second, is_written, lemma_default_setting, lemma_week_said,
+    names_steady, reads_zone, takes_week, zone_at, zone_text,
 };
-use super::dates::{format_of, timed};
+use super::dates::{format_of, holds_still, timed};
 use super::expr::is_literal;
 use super::expr::regex_literal;
 #[cfg(verus_keep_ghost)]
@@ -259,6 +259,7 @@ macro_rules! name_letters {
             reveal_strlit("timestamp.get_hour");
             reveal_strlit("timestamp.get_minute");
             reveal_strlit("timestamp.get_day_of_week");
+            reveal_strlit("timestamp.get_week");
             reveal_strlit("timestamp.get_timestamp");
         }}
     };
@@ -401,9 +402,27 @@ pub(super) open spec fn of_texts(part: Part, call: Call, depth: nat) -> bool {
         || name == "math.log"@) && many == 1) || of_date(part, call, depth)
 }
 
+/// The text that a query writes at an argument, or `default` where it has none there.
+pub(super) open spec fn written_at(part: Part, at: int, default: Seq<char>) -> Seq<char> {
+    if children(part).len() > at {
+        string_text(children(part)[at])->0
+    } else {
+        default
+    }
+}
+
+/// The zone of a function of a time as the module names it.
+pub(super) open spec fn zone_of_call(part: Part, name: Seq<char>) -> Seq<char> {
+    if children(part).len() > zone_at(name) {
+        zone_text(string_text(children(part)[zone_at(name)])->0)->0
+    } else {
+        "GMT"@
+    }
+}
+
 /// Whether a call is one of the functions of a time that [`super::dates`] makes, with a
-/// format whose elements the page shows and a zone that has a name in the module. For later:
-/// `WEEK`, and a zone that the vendor does not take.
+/// format whose elements are known there and a zone that has a name in the module, whose
+/// clocks never change where it asks for `WEEK`. For later: another of these calls.
 pub(super) open spec fn of_date(part: Part, call: Call, depth: nat) -> bool {
     let (name, many) = (call.name@, call.args@.len());
     let last = zone_at(name);
@@ -416,6 +435,9 @@ pub(super) open spec fn of_date(part: Part, call: Call, depth: nat) -> bool {
     &&& many > last ==> (string_text(children(part)[last]) matches Some(zone) && (zone_text(
         zone,
     ) matches Some(by) && by.len() > 0))
+    &&& name == "timestamp.get_timestamp"@ && many > 1 && string_text(children(part)[1]) == Some(
+        "WEEK"@,
+    ) ==> names_steady(zone_of_call(part, name))
 }
 
 /// Whether a call is `re.regex` with a regular expression that the query writes.
@@ -470,6 +492,12 @@ pub(super) open spec fn call_ready(
             let values = values_at(q, part, depth + 1);
             let last = zone_at(call.name@);
             &&& is_second(values)
+            &&& takes_week(
+                call.name@,
+                written_at(part, 1, "%F %T"@),
+                values,
+                zone_of_call(part, call.name@),
+            )
             &&& !(children(part)[0].is is Int) ==> readable(l, ctx, q, part, false)
             &&& children(part)[0].is is Int ==> argument(values, 0) is Int
             &&& children(part).len() > last ==> (string_text(children(part)[last]) matches Some(
@@ -998,6 +1026,7 @@ proof fn lemma_settings_of(call: Call, name: Seq<char>)
     reveal_strlit("timestamp.get_hour");
     reveal_strlit("timestamp.get_minute");
     reveal_strlit("timestamp.get_day_of_week");
+    reveal_strlit("timestamp.get_week");
     if is_dated(name) {
         assert(name.subrange(0, 14) =~= "timestamp.get_"@);
     }
@@ -1055,6 +1084,7 @@ proof fn lemma_coded_of(call: Call, name: Seq<char>)
     reveal_strlit("timestamp.get_hour");
     reveal_strlit("timestamp.get_minute");
     reveal_strlit("timestamp.get_day_of_week");
+    reveal_strlit("timestamp.get_week");
     if is_dated(name) {
         assert(name.subrange(0, 14) =~= "timestamp.get_"@);
     }
@@ -1223,6 +1253,7 @@ proof fn lemma_dated_takes(
     hide(format_text);
     name_letters!();
     lemma_default_setting();
+    lemma_week_said(written_at(part, 1, "%F %T"@));
     let args = values_at(q, part, depth + 1);
     if args.len() >= 2 {
         lemma_one_again(args[1]);
@@ -2281,6 +2312,7 @@ fn of_time(name: &str) -> bool {
         || name == "timestamp.get_hour"
         || name == "timestamp.get_minute"
         || name == "timestamp.get_day_of_week"
+        || name == "timestamp.get_week"
         || name == "timestamp.get_timestamp"
 }
 
@@ -2302,6 +2334,7 @@ fn date_setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, S
     proof! {
         name_letters!();
         reveal_strlit("GMT");
+        reveal_strlit("WEEK");
     }
     let stamps = name == "timestamp.get_timestamp";
     let last = if stamps { 2 } else { 1 };
@@ -2344,16 +2377,25 @@ fn date_setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, S
                 part,
             ).len() == args@.len() && (forall|i: int| 0 <= i < args@.len() ==> *(#[trigger] args@[i]).1 == children(
                 part,
-            )[i]) implies by@.len() > 0 && set_to(part, name@, by@, new@) by {
+            )[i]) implies by@.len() > 0 && set_to(part, name@, by@, new@) && (new@ == "WEEK"@ ==> names_steady(by@)) by {
             if args@.len() > 1 {
                 assert(*args@[1].1 == children(part)[1]);
             }
             if args@.len() > 2 {
                 assert(*args@[2].1 == children(part)[2]);
             }
+            lemma_week_said(written_at(part, 1, "%F %T"@));
+            assert(!stamps ==> new@.len() == 0);
+            assert(stamps ==> new@ == format_text(written_at(part, 1, "%F %T"@)));
+            assert(by@ == zone_of_call(part, name@));
+            assert(new@ == "WEEK"@ ==> names_steady(by@));
         }
     }
-    if by.is_empty() { None } else { Some((by, new)) }
+    if by.is_empty() || (new.as_str() == "WEEK" && !holds_still(&by)) {
+        None
+    } else {
+        Some((by, new))
+    }
 }
 
 /// The text of a string literal with one reading, or of a regular expression.
@@ -3103,9 +3145,6 @@ impl Lowering<'_, '_> {
                         Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
                 }
                 call_of("coalesce", vec![made, number(0)])
-            }
-            "timestamp.get_week" | "timestamp.get_timestamp" => {
-                return self.of_week(expr, name, &args, ctx, depth, place);
             }
             "timestamp.as_unix_seconds" => {
                 let (of, zone) = match args.as_slice() {

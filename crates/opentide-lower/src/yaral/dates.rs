@@ -1,4 +1,4 @@
-//! `timestamp.get_date`, `get_hour`, `get_minute`, `get_day_of_week` and `get_timestamp`: what
+//! `timestamp.get_date`, `get_hour`, `get_minute`, `get_day_of_week`, `get_week` and `get_timestamp`: what
 //! a clock and a calendar show at a second.
 //!
 //! What is proved: each term is worth what `meaning::functions` says of a whole number of
@@ -23,11 +23,13 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Civil, civil, fits, last_digits, second};
+use opentide_semantics::text::{
+    Civil, civil, date, day_number, fits, fixed_offset, last_digits, second,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Case;
+use opentide_semantics::words::{Case, Quotient};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::zone::ahead;
 use opentide_yaral::reading::Operator;
@@ -39,7 +41,7 @@ use super::math::operate;
 #[cfg(verus_keep_ghost)]
 use super::meaning::functions::{
     argument, clock_text, date_text, element_text, formatted, hour_text, local, minute_text, stamp,
-    supported_zone, text_or, time_part, zone_ahead,
+    supported_zone, text_or, time_part, week, zone_ahead,
 };
 #[cfg(verus_keep_ghost)]
 use crate::called::{
@@ -92,7 +94,7 @@ macro_rules! time_letters {
     () => {
         letters![
             "timestamp.get_date" "timestamp.get_hour" "timestamp.get_minute"
-            "timestamp.get_day_of_week" "timestamp.get_timestamp"
+            "timestamp.get_day_of_week" "timestamp.get_week" "timestamp.get_timestamp"
         ]
     };
 }
@@ -103,7 +105,7 @@ verus! {
 pub(super) open spec fn is_dated(name: Text) -> bool {
     name == "timestamp.get_date"@ || name == "timestamp.get_hour"@ || name
         == "timestamp.get_minute"@ || name == "timestamp.get_day_of_week"@ || name
-        == "timestamp.get_timestamp"@
+        == "timestamp.get_week"@ || name == "timestamp.get_timestamp"@
 }
 
 /// Which argument of it is the zone.
@@ -126,19 +128,55 @@ pub(super) open spec fn reads_zone(zone: Text, by: Text) -> bool {
     &&& forall|at: int| #[trigger] ahead(by, at) == zone_ahead(zone, at)
 }
 
-/// Whether each element of a format is one that the page shows.
+/// Whether a letter after a `%` is an element that is known here.
+pub(super) open spec fn is_known(c: char) -> bool {
+    c == 'a' || c == 'A' || c == 'b' || c == 'B' || c == 'd' || c == 'e' || c == 'F' || c == 'H'
+        || c == 'I' || c == 'j' || c == 'm' || c == 'M' || c == 'p' || c == 'R' || c == 'S' || c
+        == 'T' || c == 'u' || c == 'U' || c == 'w' || c == 'W' || c == 'y' || c == 'Y' || c == '%'
+}
+
+/// Whether each element of a format is one that is known here.
 pub(super) open spec fn is_shown(format: Text) -> bool
     decreases format.len(),
 {
     if format.len() == 0 {
         true
     } else if format[0] == '%' {
-        format.len() >= 2 && (format[1] == 'Y' || format[1] == 'm' || format[1] == 'd' || format[1]
-            == 'F' || format[1] == 'H' || format[1] == 'M' || format[1] == 'S' || format[1] == 'T'
-            || format[1] == '%') && is_shown(format.skip(2))
+        format.len() >= 2 && is_known(format[1]) && is_shown(format.skip(2))
     } else {
         is_shown(format.skip(1))
     }
+}
+
+/// Whether a function of a time counts days: its answer is of a week.
+pub(super) open spec fn counts_days(name: Text, said: Text) -> bool {
+    name == "timestamp.get_week"@ || (name == "timestamp.get_timestamp"@ && said == "WEEK"@)
+}
+
+/// Whether the clocks of a zone are never more than a day from those of UTC.
+pub(super) open spec fn is_near(by: Text) -> bool {
+    forall|at: int| -86400 <= #[trigger] ahead(by, at) <= 86400
+}
+
+/// Whether the clocks of a zone never change.
+pub(super) open spec fn is_steady(by: Text) -> bool {
+    forall|at: int| #[trigger] ahead(by, at) == ahead(by, 0)
+}
+
+/// Whether the name of a zone is one whose clocks never change.
+pub(super) open spec fn names_steady(by: Text) -> bool {
+    by == "UTC"@ || by == "GMT"@ || fixed_offset(by) is Some
+}
+
+/// Whether the six days before a number of seconds are times of the module too.
+pub(super) open spec fn is_early(values: Seq<Value>) -> bool {
+    argument(values, 0) matches Value::Int(at) ==> fits(at * second() - 6 * 86400 * second())
+}
+
+/// What an answer of a week asks of the zone and the time.
+pub(super) open spec fn takes_week(name: Text, said: Text, values: Seq<Value>, by: Text) -> bool {
+    counts_days(name, said) ==> is_near(by) && (name == "timestamp.get_timestamp"@ ==> is_steady(by)
+        && is_early(values))
 }
 
 /// The format of a granularity, and any other text as it is.
@@ -160,10 +198,10 @@ pub(super) open spec fn format_text(said: Text) -> Text {
     }
 }
 
-/// Whether what `timestamp.get_timestamp` is told to write is one format, each of whose
-/// elements the page shows. `WEEK` is none.
+/// Whether what `timestamp.get_timestamp` is told to write is `WEEK`, or a format each of whose
+/// elements is known here.
 pub(super) open spec fn is_written(said: Text) -> bool {
-    said != "WEEK"@ && is_shown(format_text(said))
+    said == "WEEK"@ || is_shown(format_text(said))
 }
 
 /// Whether such a function is asked of what its page speaks of: a number of seconds that is a
@@ -180,6 +218,7 @@ pub(super) open spec fn dated(name: Text, values: Seq<Value>, zone: Text, format
     &&& reads_zone(text_or(values, zone_at(name), "GMT"@), zone)
     &&& name == "timestamp.get_timestamp"@ ==> is_written(text_or(values, 1, "%F %T"@)) && format
         == format_text(text_or(values, 1, "%F %T"@))
+    &&& takes_week(name, format, values, zone)
 }
 
 /// What two runs of parts write is one after the other.
@@ -236,6 +275,7 @@ proof fn lemma_element(rest: Text, c: Civil, far: int)
     assert(format[1] == rest[0]);
     let (made, many) = lettered(rest)->0;
     reveal_with_fuel(all_written, 7);
+    lemma_days_of_week(day_number(c.year, c.month, c.day), day_number(c.year, 1, 1));
     assert(element_text(c, rest[0])->0 =~= all_written(made, made.len(), c, far));
 }
 
@@ -414,14 +454,46 @@ proof fn lemma_granular(of: Civil)
     }
 }
 
+/// `WEEK` is a format of no other text.
+pub(super) proof fn lemma_week_said(said: Text)
+    ensures
+        format_text(said) == "WEEK"@ <==> said == "WEEK"@,
+{
+    letters!["SECOND" "MINUTE" "HOUR" "DATE" "WEEK" "MONTH" "YEAR"];
+    letters!["%F %T" "%F %H:%M" "%F %H" "%F" "%Y-%m" "%Y"];
+    assert("WEEK"@[0] == 'W');
+    assert("%F %T"@[0] == '%' && "%F %H:%M"@[0] == '%' && "%F %H"@[0] == '%' && "%F"@[0] == '%'
+        && "%Y-%m"@[0] == '%' && "%Y"@[0] == '%');
+    assert("SECOND"@[0] == 'S' && "MINUTE"@[0] == 'M' && "HOUR"@[0] == 'H' && "DATE"@[0] == 'D'
+        && "MONTH"@[0] == 'M' && "YEAR"@[0] == 'Y');
+}
+
 /// What the page says of a text to write is what its format writes.
 proof fn lemma_stamped(said: Text, of: Civil)
     requires
         is_written(said),
+        said != "WEEK"@,
     ensures
         stamp(of, said) == formatted(of, format_text(said)),
 {
     lemma_granular(of);
+}
+
+/// The day of the week and the week of the year, as the core and as the meaning count them.
+proof fn lemma_days_of_week(day: int, first: int)
+    ensures
+        ({
+            let (sunday, monday, yearday) = ((day + 4) % 7, (day + 3) % 7 + 1, day - first + 1);
+            &&& monday % 7 == sunday
+            &&& monday == if sunday == 0 {
+                7
+            } else {
+                sunday
+            }
+            &&& (yearday + 6 - monday % 7) / 7 == (day - first + 7 - sunday) / 7
+            &&& (yearday + 6 - (monday - 1)) / 7 == (day - first + 8 - monday) / 7
+        }),
+{
 }
 
 /// A second of the epoch on the clocks of a zone.
@@ -631,6 +703,237 @@ proof fn lemma_int_met(e: Env, own: Map<Text, Text>, v: Value)
     }
 }
 
+/// The division of two whole numbers, cut to a whole one.
+#[verifier::spinoff_prover]
+proof fn lemma_cut(x: int, y: int)
+    requires
+        x >= 0,
+        y > 0,
+        fits(x / y),
+    ensures
+        opentide_semantics::number::divide(Value::Int(x), Value::Int(y), Quotient::Truncate)
+            == Value::Int(x / y),
+{
+    assert(x * 1 == x && 1 * y == y);
+}
+
+/// The core's own division gives it.
+#[verifier::spinoff_prover]
+proof fn lemma_quotient_comes(e: Env, x: int, y: int)
+    requires
+        x >= 0,
+        y > 0,
+        fits(x / y),
+    ensures
+        comes_out(
+            e,
+            means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) },
+            seq![Value::Int(x), Value::Int(y)],
+            Value::Int(x / y),
+        ),
+{
+    hide(opentide_semantics::number::divide);
+    let f = means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) };
+    let values = seq![Value::Int(x), Value::Int(y)];
+    let out = Value::Int(x / y);
+    lemma_cut(x, y);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(e, f, values, false, inner) == Ok::<Value, Stop>(out) by {
+        assert(values.map_values(|v: Value| one(v)) =~= values);
+        assert(function(e, f, values, inner) == Ok::<Value, Stop>(out)) by {
+            reveal(function);
+        }
+        reveal(call);
+    }
+}
+
+/// A whole quotient of two whole numbers.
+#[verifier::spinoff_prover]
+proof fn lemma_quotient_worth(
+    first: Term,
+    r: Term,
+    args: Seq<Term>,
+    w: World,
+    s: Scope,
+    x: int,
+    y: int,
+)
+    requires
+        first.formal() == call_json("divide"@, each(args)),
+        put_in(first.formal(), "result"@, formal::Json::Str("truncate"@), r.formal()),
+        args.len() == 2,
+        x >= 0,
+        y > 0,
+        fits(x / y),
+        worth(w, args[0], s, Value::Int(x)),
+        worth(w, args[1], s, Value::Int(y)),
+    ensures
+        worth(w, r, s, Value::Int(x / y)),
+{
+    names!();
+    letters!["result"];
+    let j = formal::Json::Str("truncate"@);
+    lemma_calls("divide"@, each(args));
+    lemma_option(first.formal(), "divide"@, each(args), "result"@, j, r.formal());
+    opentide_semantics::alike::lemma_word(Quotient::Truncate, j);
+    let f = means::Function::Divide { result: means::Choice::Set(Quotient::Truncate) };
+    assert(made_call(r, f, args)) by {
+        assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies (
+        t matches means::Term::Call(g, xs, false) && g == f && terms_say(each(args), xs)) by {
+            let deep = lemma_called(r.formal(), "divide"@, each(args), t);
+            reveal(form::function_form);
+            reveal(form::divide_form);
+            assert(get(r.formal(), "result"@) == Some(j));
+        }
+    }
+    let values = seq![Value::Int(x), Value::Int(y)];
+    let out = Value::Int(x / y);
+    lemma_quotient_comes(w.env, x, y);
+    assert forall|i: int| 0 <= i < args.len() implies worth(
+        w,
+        #[trigger] args[i],
+        s,
+        values[i],
+    ) by {}
+    lemma_call_worth(w, r, f, args, s, values, out);
+}
+
+/// The days of a time of the module, and the day of the year that they are.
+proof fn lemma_day(by: Text, at: int)
+    requires
+        fits(at * second()),
+        is_near(by),
+    ensures
+        ({
+            let c = civil(by, at * second());
+            let day = (at + ahead(by, at)) / 86400;
+            &&& (c.year, c.month, c.day) == date(day)
+            &&& day_number(c.year, c.month, c.day) == day
+            &&& 1 <= day - day_number(c.year, 1, 1) + 1 <= 400
+        }),
+{
+    assert(at * second() / second() == at);
+    let day = (at + ahead(by, at)) / 86400;
+    assert(-86400 <= ahead(by, at) <= 86400);
+    assert(-719468 <= day <= 2_000_000);
+    crate::clock::lemma_date(day);
+    let (year, month, first) = date(day);
+    lemma_year_day(year, month, first);
+}
+
+/// The day of the year is not far from its first.
+proof fn lemma_year_day(year: int, month: int, day: int)
+    requires
+        0 <= year < 10000,
+        1 <= month <= 12,
+        1 <= day <= opentide_semantics::text::month_days(year, month),
+    ensures
+        1 <= day_number(year, month, day) - day_number(year, 1, 1) + 1 <= 400,
+{
+}
+
+/// The numbers that a week of the year is reckoned with.
+proof fn lemma_week_numbers(yearday: int, monday: int)
+    requires
+        1 <= yearday <= 400,
+        1 <= monday <= 7,
+    ensures
+        super::meaning::applied(Operator::Modulo, Value::Int(monday), Value::Int(7)) == Value::Int(
+            monday % 7,
+        ),
+        super::meaning::applied(Operator::Add, Value::Int(yearday), Value::Int(6)) == Value::Int(
+            yearday + 6,
+        ),
+        super::meaning::applied(Operator::Subtract, Value::Int(yearday + 6), Value::Int(monday % 7))
+            == Value::Int(yearday + 6 - monday % 7),
+        yearday + 6 - monday % 7 >= 0,
+        fits((yearday + 6 - monday % 7) / 7),
+{
+}
+
+/// A time some days earlier.
+proof fn lemma_days_before(at: int, days: int)
+    requires
+        0 <= days <= 6,
+        fits(at * second()),
+        fits(at * second() - 6 * 86400 * second()),
+    ensures
+        super::meaning::applied(
+            Operator::Multiply,
+            Value::Int(days),
+            Value::Duration(86400 * second()),
+        ) == Value::Duration(days * (86400 * second())),
+        super::meaning::applied(
+            Operator::Subtract,
+            Value::Time(at * second()),
+            Value::Duration(days * (86400 * second())),
+        ) == Value::Time((at - days * 86400) * second()),
+{
+    let one = second();
+    assert(one == 1_000_000_000);
+    let gone = days * (86400 * one);
+    let then = (at - days * 86400) * one;
+    assert(gone == 86_400_000_000_000 * days) by (nonlinear_arith)
+        requires
+            one == 1_000_000_000,
+            gone == days * (86400 * one),
+    ;
+    assert(at * one == 1_000_000_000 * at) by (nonlinear_arith)
+        requires
+            one == 1_000_000_000,
+    ;
+    assert(then == 1_000_000_000 * at - 86_400_000_000_000 * days) by (nonlinear_arith)
+        requires
+            one == 1_000_000_000,
+            then == (at - days * 86400) * one,
+    ;
+    assert(6 * 86400 * one == 518_400_000_000_000);
+    assert(fits(then) && fits(gone));
+    assert(opentide_semantics::number::rounded(gone, 1, opentide_semantics::words::Half::Even)
+        == gone);
+    let (now, back) = (Value::Time(at * one), Value::Duration(gone));
+    assert(opentide_semantics::number::operand(now) == Some(now));
+    assert(opentide_semantics::number::operand(back) == Some(back));
+    assert(super::meaning::applied(Operator::Subtract, now, back) == Value::Time(then));
+}
+
+/// The Sunday that a week begins on, in a zone whose clocks never change.
+#[verifier::spinoff_prover]
+proof fn lemma_sunday(zone: Text, by: Text, at: int)
+    requires
+        reads_zone(zone, by),
+        is_near(by),
+        is_steady(by),
+        fits(at * second()),
+        fits(at * second() - 6 * 86400 * second()),
+    ensures
+        ({
+            let days = date_part(at * second(), DatePart::Weekday, by) % 7;
+            &&& 0 <= days <= 6
+            &&& stamp(local(zone, at), "WEEK"@) == Some(
+                format_time("%F"@, by, (at - days * 86400) * second()),
+            )
+        }),
+{
+    let of = local(zone, at);
+    lemma_shown(zone, by, at);
+    lemma_day(by, at);
+    let day = (at + ahead(by, at)) / 86400;
+    lemma_days_of_week(day, day);
+    let days = (day + 4) % 7;
+    let then = at - days * 86400;
+    assert(ahead(by, then) == ahead(by, 0) && ahead(by, at) == ahead(by, 0));
+    assert((then + ahead(by, then)) / 86400 == day - days);
+    assert(then * second() / second() == then);
+    let c = civil(by, then * second());
+    assert((c.year, c.month, c.day) == date(day - days));
+    lemma_granular(c);
+    lemma_formatted("%F"@, c, ahead(by, then * second() / second()));
+    reveal(format_time);
+    letters!["SECOND" "MINUTE" "HOUR" "DATE" "WEEK"];
+    assert("WEEK"@.len() == 4 && "WEEK"@[0] == 'W');
+}
+
 /// The day of the week from Sunday, of one from Monday.
 proof fn lemma_from_sunday(day: int)
     ensures
@@ -734,6 +1037,142 @@ fn text_of(of: &Term, format: &str, zone: &str) -> Term {
     r
 }
 
+/// The day of the week from 0 for Sunday, on the clocks of a zone.
+#[verus_spec(r =>
+    requires
+        zone@.len() > 0,
+    ensures
+        plainly(r.formal()),
+        forall|w: World, s: Scope, at: int| #[trigger] worth(w, *of, s, Value::Time(at))
+            ==> worth(w, r, s, Value::Int(date_part(at, DatePart::Weekday, zone@) % 7)),
+)]
+fn since_sunday(of: &Term, zone: &str) -> Term {
+    // The core's Monday is 1, and its Sunday 7.
+    let day = part_of(of, DatePart::Weekday, zone);
+    proof_decl! { let ghost first = day; }
+    let seven = Term::constant(Constant::Int(7));
+    proof_decl! { let ghost week = seven; }
+    let r = operate(Operator::Modulo, day, seven);
+    proof! {
+        assert forall|w: World, s: Scope, at: int| #[trigger] worth(w, *of, s, Value::Time(at))
+            implies worth(w, r, s, Value::Int(date_part(at, DatePart::Weekday, zone@) % 7)) by {
+            let a = date_part(at, DatePart::Weekday, zone@);
+            lemma_constant_worth(w, Constant::Int(7), week, s);
+            assert(worth(w, first, s, Value::Int(a)));
+            assert(1 <= a <= 7);
+            lemma_left(a);
+        }
+    }
+    r
+}
+
+/// The week of the year, which begins on Sunday: 0 before the first one.
+#[verus_spec(r =>
+    requires
+        zone@.len() > 0,
+    ensures
+        plainly(r.formal()),
+        forall|w: World, s: Scope, own: Text, at: int|
+            #![trigger worth(w, *of, s, Value::Time(at * second())), local(own, at)]
+            worth(w, *of, s, Value::Time(at * second())) && fits(at * second()) && reads_zone(own, zone@)
+                && is_near(zone@) ==> worth(w, r, s, Value::Int(week(local(own, at)))),
+)]
+fn week_of(of: &Term, zone: &str) -> Term {
+    let yearday = part_of(of, DatePart::Yearday, zone);
+    proof_decl! { let ghost first = yearday; }
+    let six = Term::constant(Constant::Int(6));
+    proof_decl! { let ghost more = six; }
+    let on = operate(Operator::Add, yearday, six);
+    proof_decl! { let ghost later = on; }
+    let days = since_sunday(of, zone);
+    proof_decl! { let ghost since = days; }
+    let left = operate(Operator::Subtract, on, days);
+    let seven = Term::constant(Constant::Int(7));
+    let args = vec![left, seven];
+    proof_decl! { let ghost given = args@; }
+    let made = Term::call("divide", args);
+    proof_decl! { let ghost bare = made; }
+    let r = made.with("result", "truncate");
+    proof! {
+        letters!["row" "result" "call" "args"];
+        assert forall|w: World, s: Scope, own: Text, at: int|
+            #![trigger worth(w, *of, s, Value::Time(at * second())), local(own, at)]
+            worth(w, *of, s, Value::Time(at * second())) && fits(at * second()) && reads_zone(own, zone@)
+                && is_near(zone@) implies worth(w, r, s, Value::Int(week(local(own, at)))) by {
+            let yd = date_part(at * second(), DatePart::Yearday, zone@);
+            let monday = date_part(at * second(), DatePart::Weekday, zone@);
+            lemma_shown(own, zone@, at);
+            lemma_day(zone@, at);
+            let c = local(own, at);
+            lemma_days_of_week(day_number(c.year, c.month, c.day), day_number(c.year, 1, 1));
+            lemma_week_numbers(yd, monday);
+            lemma_constant_worth(w, Constant::Int(6), more, s);
+            lemma_constant_worth(w, Constant::Int(7), given[1], s);
+            assert(worth(w, first, s, Value::Int(yd)));
+            assert(worth(w, later, s, Value::Int(yd + 6)));
+            assert(worth(w, since, s, Value::Int(monday % 7)));
+            assert(worth(w, given[0], s, Value::Int(yd + 6 - monday % 7)));
+            lemma_quotient_worth(bare, r, given, w, s, yd + 6 - monday % 7, 7);
+        }
+    }
+    r
+}
+
+/// The Sunday that a week begins on, in a zone whose clocks never change: where they do,
+/// so many days before is not the same hour.
+#[verus_spec(r =>
+    requires
+        zone@.len() > 0,
+    ensures
+        plainly(r.formal()),
+        forall|w: World, s: Scope, own: Text, at: int|
+            #![trigger worth(w, *of, s, Value::Time(at * second())), local(own, at)]
+            worth(w, *of, s, Value::Time(at * second())) && fits(at * second())
+                && fits(at * second() - 6 * 86400 * second()) && reads_zone(own, zone@) && is_near(zone@)
+                && is_steady(zone@) ==> worth(w, r, s, Value::Str(stamp(local(own, at), "WEEK"@)->0)),
+)]
+fn week_start(of: &Term, zone: &str) -> Term {
+    let days = since_sunday(of, zone);
+    proof_decl! { let ghost since = days; }
+    let far = Duration::seconds(86_400);
+    let day = Term::constant(Constant::Duration(far));
+    proof_decl! { let ghost one_day = day; }
+    let back = operate(Operator::Multiply, days, day);
+    proof_decl! { let ghost gone = back; }
+    let own_time = of.again();
+    proof_decl! { let ghost now = own_time; }
+    let then = operate(Operator::Subtract, own_time, back);
+    let r = text_of(&then, "%F", zone);
+    proof! {
+        assert forall|w: World, s: Scope, own: Text, at: int|
+            #![trigger worth(w, *of, s, Value::Time(at * second())), local(own, at)]
+            worth(w, *of, s, Value::Time(at * second())) && fits(at * second())
+                && fits(at * second() - 6 * 86400 * second()) && reads_zone(own, zone@) && is_near(zone@)
+                && is_steady(zone@) implies worth(w, r, s, Value::Str(stamp(local(own, at), "WEEK"@)->0)) by {
+            let n = date_part(at * second(), DatePart::Weekday, zone@) % 7;
+            lemma_sunday(own, zone@, at);
+            lemma_days_before(at, n);
+            lemma_constant_worth(w, Constant::Duration(far), one_day, s);
+            assert(worth(w, since, s, Value::Int(n)));
+            assert(worth(w, one_day, s, Value::Duration(86400 * second())));
+            assert(worth(w, gone, s, Value::Duration(n * (86400 * second()))));
+            assert(now.formal() == of.formal());
+            assert(worth(w, now, s, Value::Time(at * second())));
+            assert(worth(w, then, s, Value::Time((at - n * 86400) * second())));
+        }
+    }
+    r
+}
+
+/// Whether the clocks of a zone never change.
+#[verus_spec(r =>
+    ensures
+        r == names_steady(by@),
+)]
+pub(super) fn holds_still(by: &str) -> bool {
+    by == "UTC" || by == "GMT" || opentide_mir::fixed_zone(by).is_some()
+}
+
 /// What a clock shows at a time, for a function of [`is_dated`].
 #[verus_spec(r =>
     requires
@@ -782,16 +1221,12 @@ fn shown(of: &Term, name: &str, zone: &str, format: &str) -> Term {
         }
         r
     } else if name == "timestamp.get_day_of_week" {
-        // Sunday is 1; the core's Monday is 1.
-        let day = part_of(of, DatePart::Weekday, zone);
-        proof_decl! { let ghost first = day; }
-        let seven = Term::constant(Constant::Int(7));
-        proof_decl! { let ghost week = seven; }
-        let rest = operate(Operator::Modulo, day, seven);
-        proof_decl! { let ghost left = rest; }
+        // Sunday is 1.
+        let days = since_sunday(of, zone);
+        proof_decl! { let ghost left = days; }
         let more = Term::constant(Constant::Int(1));
         proof_decl! { let ghost next = more; }
-        let r = operate(Operator::Add, rest, more);
+        let r = operate(Operator::Add, days, more);
         proof! {
             assert forall|w: World, s: Scope, values: Seq<Value>, unknown: Value, at: int|
                 #![trigger worth(w, *of, s, Value::Time(at * second())), time_part(name@, values, unknown)]
@@ -799,15 +1234,40 @@ fn shown(of: &Term, name: &str, zone: &str, format: &str) -> Term {
                     implies worth(w, r, s, time_part(name@, values, unknown)) by {
                 let own = text_or(values, 1, "GMT"@);
                 lemma_shown(own, zone@, at);
-                lemma_constant_worth(w, Constant::Int(7), week, s);
                 lemma_constant_worth(w, Constant::Int(1), next, s);
                 let n = super::meaning::functions::day_of(local(own, at));
                 let a = (n + 3) % 7 + 1;
-                assert(worth(w, first, s, Value::Int(a)));
                 lemma_left(a);
                 assert(worth(w, left, s, Value::Int(a % 7)));
                 assert(worth(w, r, s, Value::Int(a % 7 + 1)));
                 lemma_from_sunday(n);
+            }
+        }
+        r
+    } else if name == "timestamp.get_week" {
+        let r = week_of(of, zone);
+        proof! {
+            assert forall|w: World, s: Scope, values: Seq<Value>, unknown: Value, at: int|
+                #![trigger worth(w, *of, s, Value::Time(at * second())), time_part(name@, values, unknown)]
+                worth(w, *of, s, Value::Time(at * second())) && argument(values, 0) == Value::Int(at) && dated(name@, values, zone@, format@)
+                    implies worth(w, r, s, time_part(name@, values, unknown)) by {
+                let c = local(text_or(values, 1, "GMT"@), at);
+                assert(worth(w, r, s, Value::Int(week(c))));
+            }
+        }
+        r
+    } else if format == "WEEK" {
+        let r = week_start(of, zone);
+        proof! {
+            assert forall|w: World, s: Scope, values: Seq<Value>, unknown: Value, at: int|
+                #![trigger worth(w, *of, s, Value::Time(at * second())), time_part(name@, values, unknown)]
+                worth(w, *of, s, Value::Time(at * second())) && argument(values, 0) == Value::Int(at) && dated(name@, values, zone@, format@)
+                    implies worth(w, r, s, time_part(name@, values, unknown)) by {
+                let own = text_or(values, 2, "GMT"@);
+                lemma_week_said(text_or(values, 1, "%F %T"@));
+                lemma_sunday(own, zone@, at);
+                let c = local(own, at);
+                assert(worth(w, r, s, Value::Str(stamp(c, "WEEK"@)->0)));
             }
         }
         r
@@ -820,6 +1280,7 @@ fn shown(of: &Term, name: &str, zone: &str, format: &str) -> Term {
                     implies worth(w, r, s, time_part(name@, values, unknown)) by {
                 let own = text_or(values, 2, "GMT"@);
                 let said = text_or(values, 1, "%F %T"@);
+                lemma_week_said(said);
                 lemma_stamped(said, local(own, at));
                 lemma_time_written(own, zone@, format@, at);
             }
@@ -831,9 +1292,13 @@ fn shown(of: &Term, name: &str, zone: &str, format: &str) -> Term {
 /// The format that a text to write stands for: that of a granularity, or itself.
 #[verus_spec(r =>
     ensures
-        is_written(said@) ==> (r matches Some(format) && format@ == format_text(said@)),
+        match r {
+            Some(format) => is_written(said@) && format@ == format_text(said@),
+            None => !is_written(said@),
+        },
 )]
 pub(super) fn format_of(said: &str) -> Option<String> {
+    proof! { lemma_granular(civil("GMT"@, 0)); }
     proof! { letters!["SECOND" "MINUTE" "HOUR" "DATE" "WEEK" "MONTH" "YEAR"]; }
     let format = if said == "SECOND" {
         "%F %T"
@@ -847,7 +1312,7 @@ pub(super) fn format_of(said: &str) -> Option<String> {
         "%Y-%m"
     } else if said == "YEAR" {
         "%Y"
-    } else if said == "WEEK" || !is_plain(said) {
+    } else if said != "WEEK" && !is_plain(said) {
         return None;
     } else {
         said
@@ -855,10 +1320,10 @@ pub(super) fn format_of(said: &str) -> Option<String> {
     Some(format.to_owned())
 }
 
-/// Whether `strftime` reads each element of a format as Google's page has it.
+/// Whether each element of a format is one that is known here.
 #[verus_spec(r =>
     ensures
-        is_shown(format@) ==> r,
+        r == is_shown(format@),
 )]
 fn is_plain(format: &str) -> bool {
     let chars: Vec<char> = format.chars().collect();
@@ -868,7 +1333,7 @@ fn is_plain(format: &str) -> bool {
         invariant
             chars@ == format@,
             i <= chars@.len(),
-            is_shown(format@) ==> is_shown(format@.skip(i as int)),
+            is_shown(format@) == is_shown(format@.skip(i as int)),
         decreases chars@.len() - i,
     ))]
     while i < chars.len() {
@@ -887,10 +1352,10 @@ fn is_plain(format: &str) -> bool {
     true
 }
 
-/// Whether GoogleSQL and `strftime` write an element alike.
+/// Whether a letter after a `%` is an element that is known here.
 #[verus_spec(r =>
     ensures
-        c == 'Y' || c == 'm' || c == 'd' || c == 'F' || c == 'H' || c == 'M' || c == 'S' || c == 'T' || c == '%' ==> r,
+        r == is_known(c),
 )]
 fn is_element(c: char) -> bool {
     matches!(
