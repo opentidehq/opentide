@@ -43,7 +43,6 @@ use super::captures::{asked_of, each_holds, lemma_captured, lemma_found};
 use super::coded::lemma_same_worth;
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_placed_worth;
-use super::kinds::behind_flag;
 #[cfg(verus_keep_ghost)]
 use super::meaning::functions::{capture, replace, replaces, template};
 #[cfg(verus_keep_ghost)]
@@ -55,6 +54,7 @@ use crate::form::Value as _;
 use crate::form::{Choice, Term, Unknown};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, call_json, dressed, each, plainly, put_in, says_term, term_opens};
+use crate::texts::behind_flag;
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]

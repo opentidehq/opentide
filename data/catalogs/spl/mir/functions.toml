@@ -187,27 +187,24 @@ source = "Splunk 10.6.1: `typeof(z)` with z=010 → `Number`, `typeof(lower(z))`
 [[row]]
 of = "eval"
 names = ["len", "length"]
-takes = ["any"]
 gives = "count"
-term = '{"call": "length", "args": [{"arg": 0}], "unit": "char"}'
+code = "how many characters the text has, of a number the text it is written as; nothing for a list"
 status = "measured"
 source = 'Splunk 10.6.1: `len("é")` → 1, `len("")` → 0, no field for a list. `length` gave the same for each of 14 arguments'
 
 [[row]]
 of = "eval"
 names = ["lower"]
-takes = ["any"]
 gives = "each"
-term = '{"call": "lower", "args": [{"arg": 0}], "case": "simple", "lists": "each"}'
+code = "each value in small letters, letter by letter"
 status = "measured"
 source = 'Splunk 10.6.1: `lower("ÀB")` → `àb`; of each value of a list'
 
 [[row]]
 of = "eval"
 names = ["upper"]
-takes = ["any"]
 gives = "each"
-term = '{"call": "upper", "args": [{"arg": 0}], "case": "simple", "lists": "each"}'
+code = "each value in capital letters, letter by letter"
 status = "measured"
 source = 'Splunk 10.6.1: `upper("àb")` → `ÀB`; of each value of a list'
 
@@ -231,7 +228,7 @@ source = 'Splunk 10.6.1: `substr("aBc", 0, 1)` → `a`, `substr("aBc", 4)` → `
 of = "eval"
 names = ["replace"]
 gives = "text"
-code = '`replace` with a `pcre` pattern; `\1` is a group and `$0` is itself. An empty text stays, also where the pattern matches it'
+code = '`replace` with a `pcre` pattern; `\1` is a group, as written where the pattern has none, and `$0` is itself. An empty text stays, and what has no match keeps its type. A pattern that Splunk reads anew behind each match, such as `\b` or `x*`, is a box'
 status = "measured"
 source = 'Splunk 10.6.1: `replace("abc", "(b)", "[\1]")` → `a[b]c`, `replace("", "^$", "x")` → `""`, no field for a list'
 
@@ -247,7 +244,7 @@ source = 'Splunk 10.6.1: `urldecode("a+b%20c%zz")` → `a b c%zz`; `urldecode("%
 of = "eval"
 names = ["split"]
 gives = "list"
-code = "`split`; nothing for an empty text. An empty separator is a box"
+code = '`split`; a text without the separator is that text, and an empty text and a list give nothing. An empty separator is a box'
 status = "measured"
 source = 'Splunk 10.6.1: `split("", ",")` → no field, no field for a list, `split("abc", "")` → a, b, c'
 
@@ -427,36 +424,32 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Da
 [[row]]
 of = "eval"
 names = ["md5"]
-takes = ["any"]
 gives = "text"
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "md5"}'
+code = "the digest of the text's bytes, in small letters; nothing for a list"
 status = "measured"
 source = 'Splunk 10.6.1: `md5("aBc")` is the hash of its bytes, in small letters; no field for a list'
 
 [[row]]
 of = "eval"
 names = ["sha1"]
-takes = ["any"]
 gives = "text"
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha1"}'
+code = "the digest of the text's bytes, in small letters; nothing for a list"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CryptographicFunctions"
 
 [[row]]
 of = "eval"
 names = ["sha256"]
-takes = ["any"]
 gives = "text"
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha256"}'
+code = "the digest of the text's bytes, in small letters; nothing for a list"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CryptographicFunctions"
 
 [[row]]
 of = "eval"
 names = ["sha512"]
-takes = ["any"]
 gives = "text"
-term = '{"call": "hash", "args": [{"arg": 0}], "algorithm": "sha512"}'
+code = "the digest of the text's bytes, in small letters; nothing for a list"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/CryptographicFunctions"
 
