@@ -29,6 +29,7 @@ use super::table::{Clock, Column, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 
+pub mod calls;
 pub mod terms;
 pub mod values;
 
