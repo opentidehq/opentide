@@ -42,6 +42,10 @@ mod dates;
 mod depths;
 mod each;
 #[cfg(verus_keep_ghost)]
+mod ended;
+#[cfg(verus_keep_ghost)]
+mod event_row;
+#[cfg(verus_keep_ghost)]
 mod event_rows;
 mod exists;
 mod expr;
@@ -50,11 +54,21 @@ mod fed;
 mod fields;
 #[cfg(verus_keep_ghost)]
 mod fits;
+#[cfg(verus_keep_ghost)]
+mod found;
+#[cfg(verus_keep_ghost)]
+mod found_events;
+#[cfg(verus_keep_ghost)]
+mod found_groups;
 mod funcs;
 mod gathering;
 #[cfg(verus_keep_ghost)]
+mod group_row;
+#[cfg(verus_keep_ghost)]
 mod grouped;
 mod joins;
+#[cfg(verus_keep_ghost)]
+mod grouping;
 #[cfg(verus_keep_ghost)]
 mod joint;
 #[cfg(verus_keep_ghost)]
@@ -74,6 +88,8 @@ mod matched;
 mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+#[cfg(verus_keep_ghost)]
+mod medians;
 #[cfg(verus_keep_ghost)]
 mod members;
 mod named;
@@ -101,6 +117,8 @@ mod readings;
 mod setup;
 mod several;
 mod shape;
+#[cfg(verus_keep_ghost)]
+mod shown;
 #[cfg(verus_keep_ghost)]
 mod shows;
 #[cfg(verus_keep_ghost)]
