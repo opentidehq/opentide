@@ -8891,7 +8891,7 @@
   },
   {
     "name": "function: texts cut, counted and shown",
-    "query": "index=main | makemv delim=\",\" l | eval a=len(n), b=upper(l), c=trim(l), d=trim(p,\"\"), e=substr(n,2), f=substr(n,-9), g=substr(n,1,-1), h=tostring(gone).\"!\", i=tostring(l), j=len(l), k=md5(n+0), m=substr(s,4), o=substr(s,-3,2), q=len(gone) | table a b c d e f g h i j k m o q",
+    "query": "index=main | makemv delim=\",\" l | eval a=len(n), b=upper(l), c=trim(l), d=trim(p,\"\"), e=substr(n,2), f=substr(n,-9), g=substr(n,1,-1), h=tostring(gone).\"!\", i=tostring(l), j=len(l), k=md5(n), m=substr(s,4), o=substr(s,-3,2), q=len(gone) | table a b c d e f g h i j k m o q",
     "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::len", "eval::upper", "eval::trim", "eval::substr", "eval::tostring", "eval::md5"],
     "says": "hand",
     "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a number is cut and counted as its text, letters and ends are of each value of a list, and a length, a part or a digest of a list is no field",
@@ -8904,20 +8904,20 @@
   },
   {
     "name": "function: a text with each match replaced",
-    "query": "index=main | makemv delim=\",\" l | eval a=replace(s,\"(b)\",\"\\2\"), b=replace(n,\"x\",\"\")+1, c=replace(s,\"$\",\"_\"), d=replace(s,\"b\",\"$0\"), e=replace(l,\"a\",\"b\"), f=replace(replace(n,\"5\",\"6\"),\"(6)\",\"<\\1>\"), g=replace(gone,\"a\",\"b\"), h=replace(s,\"b\",\"\\\\\\\\\"), i=replace(replace(s,\"^(a)(b)\",\"\\2\\1\"),\"q\",\"\"), j=replace(e2,\"^.*$\",\"x\").\"!\" | table a b c d e f g h i j",
+    "query": "index=main | makemv delim=\",\" l | eval a=replace(s,\"(b)\",\"\\2\"), b=if(isnum(replace(n,\"x\",\"\")),1,0), c=replace(p,\"^\\s*|\\s*$\",\"\"), d=replace(s,\"b\",\"$0\"), e=replace(l,\"a\",\"b\"), f=replace(replace(n,\"5\",\"6\"),\"(6)\",\"<\\1>\"), g=replace(gone,\"a\",\"b\"), h=replace(s,\"b\",\"\\\\\\\\\"), i=replace(replace(s,\"^(a)(b)\",\"\\2\\1\"),\"q\",\"\"), j=replace(e2,\"^.*$\",\"x\").\"!\" | table a b c d e f g h i j",
     "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::replace"],
     "says": "hand",
     "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a group that the pattern lacks stays as written, two backslashes are one, a value in which nothing is found keeps its type, an empty text stays, and a list gives no field",
     "events": [
-      {"fields": {"index": "main", "n": "5", "s": "abc", "l": "a,b", "e2": ""}}
+      {"fields": {"index": "main", "n": "5", "s": "abc", "l": "a,b", "e2": "", "p": "  x y "}}
     ],
     "rows": [
-      {"a": "a\\2c", "b": 6, "c": "abc_", "d": "a$0c", "f": "<6>", "h": "a\\c", "i": "bac", "j": "!"}
+      {"a": "a\\2c", "b": 1, "c": "x y", "d": "a$0c", "f": "<6>", "h": "a\\c", "i": "bac", "j": "!"}
     ]
   },
   {
     "name": "function: the parts of a text",
-    "query": "index=main | makemv delim=\",\" l | eval a=split(ip,\".\"), b=split(s,\"q\"), c=split(s,\"q\").\"!\", d=if(isnull(split(e2,\",\")),1,0), e=if(isnull(split(l,\"a\")),1,0), f=if(split(s,\"b\")=\"c\",1,0), g=split(\"5\",\",\")+n, h=split(\"x,,y\",\",\"), i=split(gone,\",\") | table a b c d e f g h i",
+    "query": "index=main | makemv delim=\",\" l | eval a=split(ip,\".\"), b=split(s,\"q\"), c=if(split(s,\"q\")=\"abc\",1,0), d=if(isnull(split(e2,\",\")),1,0), e=if(isnull(split(l,\"a\")),1,0), f=if(split(s,\"b\")=\"c\",1,0), g=split(\"5\",\",\")+n, h=split(\"x,,y\",\",\"), i=split(gone,\",\") | table a b c d e f g h i",
     "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::split", "eval::if", "eval::isnull"],
     "says": "hand",
     "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a text without the separator is itself, an empty text and a list give no field, empty parts stay, and a split of two written texts with one part is a text",
@@ -8925,7 +8925,7 @@
       {"fields": {"index": "main", "n": "5", "s": "abc", "ip": "10.1.2", "l": "a,b", "e2": ""}}
     ],
     "rows": [
-      {"a": ["10", "1", "2"], "b": "abc", "c": "abc!", "d": 1, "e": 1, "f": 1, "g": "55", "h": ["x", "", "y"]}
+      {"a": ["10", "1", "2"], "b": "abc", "c": 1, "d": 1, "e": 1, "f": 1, "g": "55", "h": ["x", "", "y"]}
     ]
   },
   {

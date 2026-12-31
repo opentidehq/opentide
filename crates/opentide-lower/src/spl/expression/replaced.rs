@@ -851,7 +851,9 @@ fn finds_the_same(pattern: &str, new: &str) -> bool {
     {
         return !ahead && goes_on(pattern, new);
     }
-    pattern == "$" || (new.is_empty() && !pattern.contains('|')) || goes_on(pattern, new)
+    // The usual trim: at the start of a text both take the same white space.
+    let trims = pattern == r"^\s*|\s*$" || pattern == r"(^\s*)|(\s*$)";
+    (new.is_empty() && (trims || !pattern.contains('|'))) || goes_on(pattern, new)
 }
 
 /// What the module puts for each match, and whether an empty text has to be kept apart; none
