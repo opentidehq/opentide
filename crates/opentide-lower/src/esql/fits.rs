@@ -7,7 +7,7 @@
 //! scope that [`fits`] the state, and for an expression that is [`covered`].
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
-//! [`covered`]. Waiting are calls, `LIKE` and
+//! [`covered`]. Waiting are the calls of `fits_call::call_pending`, `LIKE` and
 //! `RLIKE` as `like_proof::like_waits` says, `IN` of a query, a list
 //! that holds more than plain values, casts, chains of operators with an
 //! `unsigned_long` operand, and a chain or `-x` of constants alone but `-` before a
@@ -37,6 +37,8 @@
 //!   not what the meaning does, or where the two see different parts that are
 //!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
 //!   `choosing`);
+//! - a call whose row gives a list, or that the engine answers otherwise than its row
+//!   says where the row is too large to be written (`rows`);
 //! - an `IN` that lists a null, or, beside another value, a value that is a list of
 //!   several (`among`);
 //! - a whole number past 2^53 beside a fraction, which Elasticsearch compares as two
@@ -90,7 +92,7 @@ use super::condition::Written;
 use super::dates_proof::quoted;
 use super::expr;
 use super::expr::{Lower, Stands};
-use super::fits_call::{agrees_call_types, agrees_calls, call_pending};
+use super::fits_call::{agrees_call_types, agrees_calls, agrees_rows, call_pending};
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val, address_of};
 use crate::form::{Constant, Predicate, Term, Value as _};
@@ -228,6 +230,34 @@ pub(super) open spec fn rows_hold() -> bool {
         }
 }
 
+/// What the engine answers where it is asked for `-x` or `a % b` itself, which the
+/// lowering does where the row's expression is too large to be written: what the row
+/// gives.
+///
+/// This is assumed, and no test holds it. It is Elasticsearch's answer but for a few
+/// values, since a question has the values and not their types: the smallest `integer`,
+/// whose `-x` is null there (what is written around the row makes both null), `-x` of the
+/// double 0, which is -0.0 there, `%` of a whole number past 2^53 beside a double, which
+/// Elasticsearch rounds first, and types that it refuses.
+#[verifier::opaque]
+pub(super) open spec fn operators_answer(e: Env, own: Map<Text, Text>, now: int) -> bool {
+    &&& forall|v: Value|
+        crate::told::answer(e, meaning::upper("-"@), seq![v]) == #[trigger] negation_row(
+            e,
+            own,
+            now,
+            v,
+        )
+    &&& forall|a: Value, b: Value|
+        crate::told::answer(e, meaning::upper("%"@), seq![a, b]) == #[trigger] rest_row(
+            e,
+            own,
+            now,
+            a,
+            b,
+        )
+}
+
 /// Whether a question, a world and a scope are those of the lowering's state. It
 /// reads nothing of the scope but its row, so it stays in the body of a
 /// `list_map`, where the elements differ.
@@ -246,6 +276,7 @@ pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> boo
     &&& q.cols == cols_of(l.env)
     &&& singles_hold(q)
     &&& rows_hold()
+    &&& operators_answer(q.env, q.own, q.now)
 }
 
 // Walking an expression -------------------------------------------------------------
@@ -1530,6 +1561,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
                 &&& agrees_calls(e)
+                &&& agrees_rows(q, e)
                 &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
                 &&& agrees_compared(q, e)

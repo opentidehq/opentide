@@ -11,6 +11,7 @@ use crate::form::{
     Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Limit, Plan, Term, Why,
 };
 use crate::kql::convert::{custom, text_of, whole_of};
+use crate::kql::copies::Gets;
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{lemma_filtered, walks_where};
@@ -140,7 +141,7 @@ impl Kql<'_> {
         ensures
             windows@.len() == 0 ==> r.0 == table && r.1@.len() == 0,
     )]
-    fn widened(table: Table, windows: Windows) -> (Table, Vec<String>) {
+    pub(super) fn widened(table: Table, windows: Windows) -> (Table, Vec<String>) {
         if windows.is_empty() {
             return (table, Vec::new());
         }
@@ -173,6 +174,29 @@ impl Kql<'_> {
             plan
         });
         (table, gone)
+    }
+
+    /// The rows with columns set, and without some that were there for a while: `made` says
+    /// what each is a copy of.
+    // unproved(pending #5243): no expression that is covered reads another row
+    #[verus_verify(external_body)]
+    pub(super) fn put_without(
+        mut table: Table,
+        set: Vec<(String, Term)>,
+        made: Vec<(String, Gets)>,
+        gone: Vec<String>,
+    ) -> Table {
+        table.columns.retain(|(name, _)| !gone.contains(name));
+        let held = (table.copies).after(made, |name| !gone.iter().any(|one| one == name));
+        let gone: Vec<String> = gone.into_iter().filter(|one| !held.contains(one)).collect();
+        table.with(|plan| {
+            let plan = plan.map(set);
+            if gone.is_empty() {
+                plan
+            } else {
+                plan.with("drop", list_of(&gone))
+            }
+        })
     }
 
     /// Without the columns something was put in for a while.
@@ -562,6 +586,7 @@ impl Kql<'_> {
         self.first(table, count, "sample-distinct", at)
     }
 
+    /// `extend` with an item that names no column, or may be the column itself.
     pub(super) fn extended(&mut self, table: Table, of: &[tree::Item]) -> Table {
         let (table, items, gone) = self.over(table, |kql, row| kql.items(of, row));
         Self::given(table, items, gone)
@@ -581,22 +606,7 @@ impl Kql<'_> {
             columns.push((name.clone(), item.ty));
             set.push((name, item.term));
         }
-        // What each is a copy of, of the row before all of them.
-        let made = table.copies.made(&set);
-        for (name, ty) in columns {
-            table.set(&name, ty);
-        }
-        table.columns.retain(|(name, _)| !gone.contains(name));
-        let held = (table.copies).after(made, |name| !gone.iter().any(|one| one == name));
-        let gone: Vec<String> = gone.into_iter().filter(|one| !held.contains(one)).collect();
-        table.with(|plan| {
-            let plan = plan.map(set);
-            if gone.is_empty() {
-                plan
-            } else {
-                plan.with("drop", list_of(&gone))
-            }
-        })
+        Self::put(table, set, columns, gone)
     }
 
     /// `project-away` and `project-keep`, whose names may be patterns.
