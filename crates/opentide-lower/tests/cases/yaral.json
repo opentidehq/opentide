@@ -6401,6 +6401,50 @@
   }
  },
  {
+  "name": "a cut leaves the places that are written, and a whole number as it is",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(8.7, 1) = 8.7\n    math.round(0 - 1.2567, 2) = 0 - 1.25\n    math.round(10.7, 0) = 10\n    math.round($e.target.port, 2) = 443\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 443
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:round_digits": 1
+   }
+  }
+ },
+ {
+  "name": "rounding does too",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(8.7, 1) = 8.7\n    math.round(0 - 1.2567, 2) = 0 - 1.26\n    math.round(10.7, 0) = 11\n    math.round($e.target.port, 2) = 443\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 443
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:round_digits": 0
+   }
+  }
+ },
+ {
   "name": "a timestamp to the granularities",
   "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    timestamp.get_timestamp(1708598631, \"SECOND\", \"GMT\") = \"2024-02-22 10:43:51\"\n    timestamp.get_timestamp(1708598631, \"MINUTE\", \"GMT\") = \"2024-02-22 10:43\"\n    timestamp.get_timestamp(1708598631, \"HOUR\", \"GMT\") = \"2024-02-22 10\"\n    timestamp.get_timestamp(1708598631, \"DATE\", \"GMT\") = \"2024-02-22\"\n    timestamp.get_timestamp(1708598631, \"WEEK\", \"GMT\") = \"2024-02-18\"\n    timestamp.get_timestamp(1708598631, \"MONTH\", \"GMT\") = \"2024-02\"\n    timestamp.get_timestamp(1708598631, \"YEAR\", \"GMT\") = \"2024\"\n  condition:\n    $e\n}",
   "covers": [
