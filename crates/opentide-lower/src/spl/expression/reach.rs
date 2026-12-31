@@ -16,6 +16,8 @@ use crate::spl::plain::{Expr, Join, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, one};
 use vstd::prelude::*;
 
@@ -96,6 +98,11 @@ pub(in crate::spl) open spec fn chain_reached(
     ).1
 }
 
+/// Whether a value is no whole number beyond 64 bits, which no module has and no event.
+pub(in crate::spl) open spec fn in_64(a: Meant) -> bool {
+    one(a.v) matches Value::Int(n) ==> fits(n)
+}
+
 /// Whether every number that an expression computes at a row is one that the module holds.
 pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
     decreases of,
@@ -106,7 +113,9 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
         Says::Any(parts) => forall|i: int|
             0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
         Says::Call(_, parts) => forall|i: int|
-            0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
+            0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]) && in_64(
+                told_made(on, parts@[i]),
+            ),
         Says::Not(a) => in_reach(on, *a),
         Says::Plus(a) => in_reach(on, *a),
         Says::Minus(a) => in_reach(on, *a) && negates(told_made(on, *a)),
@@ -156,7 +165,7 @@ pub(in crate::spl) proof fn lemma_reach_parts(on: On, of: Expr)
     reveal(told_reach);
 }
 
-/// The same of the operands of `AND`, `OR`, `IN` and a chain.
+/// The same of the operands of `AND`, `OR`, `IN` and a chain, and of the arguments of a call.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_reach_part(on: On, of: Expr, i: int)
     requires
@@ -166,6 +175,9 @@ pub(in crate::spl) proof fn lemma_reach_part(on: On, of: Expr, i: int)
             Says::All(parts) => 0 <= i < parts@.len() ==> told_reach(on, parts@[i]),
             Says::Any(parts) => 0 <= i < parts@.len() ==> told_reach(on, parts@[i]),
             Says::Among(_, items) => 0 <= i < items@.len() ==> told_reach(on, items@[i]),
+            Says::Call(_, args) => 0 <= i < args@.len() ==> told_reach(on, args@[i]) && in_64(
+                told_made(on, args@[i]),
+            ),
             Says::Chain(first, rest) => told_reach(on, *first) && chain_reached(on, *first, rest@)
                 && (0 <= i < rest@.len() ==> told_reach(on, rest@[i].1)),
             _ => true,
@@ -187,6 +199,11 @@ pub(in crate::spl) proof fn lemma_reach_part(on: On, of: Expr, i: int)
         Says::Among(_, items) => {
             if 0 <= i < items@.len() {
                 assert(in_reach(on, items@[i]));
+            }
+        },
+        Says::Call(_, args) => {
+            if 0 <= i < args@.len() {
+                assert(in_reach(on, args@[i]));
             }
         },
         Says::Chain(_, rest) => {

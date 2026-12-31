@@ -429,7 +429,7 @@ pub(in crate::kql) open spec fn item_row(
 }
 
 /// Whether a row is another one but for columns with no value that it does not have, and
-/// lists of one that it has as they came. To KQL a column that is null and one that a row
+/// lists of one that either has as they came where the other has the element. To KQL a column that is null and one that a row
 /// lacks are the same, and [`super::super::read`] says how such a list is read. A column with
 /// a `.` in its name has to be there: where it is not, the name reads a part of the column
 /// before the `.`.
@@ -437,7 +437,7 @@ pub(in crate::kql) open spec fn same_but_nulls(a: Record, b: Record) -> bool {
     &&& in_order(a)
     &&& forall|c: Text| #[trigger]
         as_map(a).contains_key(c) ==> as_map(b).contains_key(c) && (as_map(a)[c] == as_map(b)[c]
-            || one(as_map(a)[c]) == as_map(b)[c])
+            || one(as_map(a)[c]) == as_map(b)[c] || as_map(a)[c] == one(as_map(b)[c]))
     &&& forall|c: Text| #[trigger]
         as_map(b).contains_key(c) && !as_map(a).contains_key(c) ==> one(as_map(b)[c]) is Missing
             && !c.contains('.')
