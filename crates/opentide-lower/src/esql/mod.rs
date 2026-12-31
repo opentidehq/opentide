@@ -78,6 +78,10 @@ mod staged;
 #[cfg(verus_keep_ghost)]
 mod stages;
 mod stats;
+#[cfg(verus_keep_ghost)]
+mod stats_proof;
+#[cfg(verus_keep_ghost)]
+mod stats_values;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;
