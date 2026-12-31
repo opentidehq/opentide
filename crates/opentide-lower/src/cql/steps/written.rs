@@ -38,7 +38,7 @@ pub(in crate::cql) fn field_written(arg: &Arg) -> Option<String> {
 #[verus_spec(r =>
     ensures
         r matches Some(items) ==> items_of(*arg) == items@ && spelled(*arg) is None && is_array(*arg),
-        r is None ==> items_of(*arg) == seq![*arg],
+        r is None ==> items_of(*arg) == seq![*arg] && !is_array(*arg),
 )]
 pub(in crate::cql) fn items_in(arg: &Arg) -> Option<&Vec<Arg>> {
     match &arg.is {

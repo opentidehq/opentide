@@ -11,8 +11,6 @@ use super::connected::{
     answers, every, lemma_every_of, lemma_is, lemma_negated, lemma_settled, lemma_three,
 };
 #[cfg(verus_keep_ghost)]
-use super::planned::lemma_scaled_none;
-#[cfg(verus_keep_ghost)]
 use super::renamed;
 #[cfg(verus_keep_ghost)]
 use super::script::{
@@ -500,6 +498,23 @@ pub(super) fn has_named_run(node: &Expr) -> bool {
         n += 1;
     }
     false
+}
+
+/// Whether it is a field, also under a sign or `string()`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::conditions::copies_a_field(*node),
+    decreases node,
+)]
+pub(super) fn is_copied(node: &Expr) -> bool {
+    match &node.says {
+        Says::Field { .. } => true,
+        Says::Signed { of, .. } => is_copied(of),
+        Says::Call { name, args, .. } if name.as_str() == "string" && args.len() == 1 => {
+            is_copied(&args[0])
+        }
+        _ => false,
+    }
 }
 
 /// Whether every field it reads is an optional place: a script computes it of an event
@@ -1712,7 +1727,6 @@ proof fn lemma_null_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: E
     lemma_planned_literal(null);
     reveal(unsure_text_order);
     reveal(scaled_beside);
-    lemma_scaled_none(q, null);
 }
 
 /// What is planned as `null` is written as no other literal.
