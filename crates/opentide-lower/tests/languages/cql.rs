@@ -2050,3 +2050,34 @@ fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_
         );
     }
 }
+
+#[test]
+fn a_list_of_min_and_max_reads_numbers_as_they_do_alone() {
+    // functions-stats, functions-min and functions-max: one group of all events, which gives
+    // its row also of none, and each number read exactly.
+    for query in ["[min(n), max(n)]", "stats([min(n), max(n)])"] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(r#""fraction":"missing""#),
+            "{query}: {lowered}"
+        );
+        assert!(
+            lowered.contains(r#""on_empty":"row""#),
+            "{query}: {lowered}"
+        );
+    }
+}
+
+#[test]
+fn a_list_beside_several_rows_keeps_its_row_of_no_event() {
+    // functions-stats: "If any of the subaggregators outputs zero rows, it is taken as it
+    // is outputting a single empty row", so the one row is never open to being none.
+    for query in ["[top(h), count()]", "[groupBy(h), max(n)]"] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains(r#""on_empty":"row""#),
+            "{query}: {lowered}"
+        );
+        assert!(!lowered.contains(r#""on_empty":{"#), "{query}: {lowered}");
+    }
+}
