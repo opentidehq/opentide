@@ -7,6 +7,11 @@ use vstd::prelude::*;
 
 use crate::form::{Choice, Op, Term};
 
+use super::super::DEPTH;
+#[cfg(verus_keep_ghost)]
+use super::super::expr::vendors_worth;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::bridge::lemma_worth_there;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::chain::lemma_behind_closed;
 #[cfg(verus_keep_ghost)]
@@ -26,10 +31,14 @@ use super::super::flow::widths::part_says;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, each_by, holds_field, worth_there};
 #[cfg(verus_keep_ghost)]
+use super::super::lemma_plans_vendors;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, args_of, argument, items_of};
 use super::super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::super::names::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::super::numbers::held::{lemma_flag_holds, lemma_flag_row};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::spelled;
 #[cfg(verus_keep_ghost)]
@@ -41,11 +50,25 @@ use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::chain::staged;
 use super::written::{given, items_in, text_written};
+use crate::placed::term;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_text_worth, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 
 verus! {
 
-/// What the vendor answers for a flag of a value whose bits no module reads.
-pub(in crate::cql) uninterp spec fn flag_open(call: Call, key: Text) -> spec_fn(Asked) -> Value;
+/// What a module has for a flag of a value whose bits it does not read: what the box of
+/// the call answers under the flag's name.
+pub(in crate::cql) open spec fn flag_open(call: Call, key: Text, depth: nat) -> spec_fn(
+    Asked,
+) -> Value {
+    |q: Asked| get(vendors_worth(call, depth)(q), Value::Str(key))
+}
 
 /// Flags, as the meaning has them.
 pub(in crate::cql) open spec fn as_flags(of: Seq<(u32, String)>) -> Seq<(nat, Text)> {
@@ -368,12 +391,8 @@ pub(in crate::cql) fn by_bit(flags: &[(u32, String)]) -> Vec<(u32, String)> {
 impl Lowerer<'_> {
     /// The value of a flag's field: `"true"` or `"false"` by the bit of the number
     /// in `number`, nothing for a missing field and, with `onlyTrue`, for a bit that
-    /// is not set, and the vendor's answer, under the flag's name, for a value that
-    /// is no whole number of 64 bits.
-    ///
-    /// Stated and not proved: that comes with CQL's values.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
+    /// is not set, and what the box of the call answers under the flag's name for a value
+    /// that is no whole number of 64 bits (`held_number`).
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
@@ -383,7 +402,7 @@ impl Lowerer<'_> {
             final(self).depth == old(self).depth,
             final(self).plans() == old(self).plans(),
             r matches Some(term) ==> {
-                let says = flag_says(number@, bit as nat, only_true, flag_open(*call, key@));
+                let says = flag_says(number@, bit as nat, only_true, flag_open(*call, key@, old(self).depth as nat));
                 &&& worth_there(old(self).plans(), old(self).query@, cols.layout(), term, says)
                 &&& holds_field(old(self).plans(), old(self).query@, cols.layout(), says, false)
             },
@@ -395,17 +414,36 @@ impl Lowerer<'_> {
         number: &str,
         (bit, key, only_true): (u32, &str, bool),
     ) -> Option<Term> {
-        // Only the contract reads the name.
-        let _ = number;
+        if bit > 63 || self.depth >= DEPTH {
+            return None;
+        }
         let at = call.at;
-        let bits = self.bit_field(call, cols)?;
-        let yes = self.at(Term::text("true"), at);
-        let no = (!only_true).then(|| self.at(Term::text("false"), at));
-        let is = self.bit(&bits.number, bit, at);
-        let value = self.at(Term::choose(vec![(is, yes)], no), at);
-        // The box answers with a map of the flags by name.
-        let value = self.where_known(call, cols, bits.known, value, vec![bits.read], Some(key));
-        Some(self.at(value, at))
+        let read = self.read(number, cols, at).0;
+        let answered = self.boxed_worth(call, cols);
+        proof_decl! { let ghost boxed = answered; }
+        let name = term(&self.s, Term::text(key), at);
+        proof_decl! { let ghost named_ = name; }
+        let under = self.two("get", answered, name, at);
+        proof_decl! { let ghost found = under; }
+        let tested = read.again();
+        let numbered = read.again();
+        proof_decl! { let ghost (tested_, numbered_) = (tested, numbered); }
+        let other = self.where_there(tested, under, at);
+        proof_decl! { let ghost others = other; }
+        let r = self.by_its_bit(numbered, bit, only_true, other, at);
+        proof! {
+            let place = old(self).place(*cols);
+            let depth = old(self).depth as nat;
+            assert forall|w: World, s: Scope| #[trigger] worth(w, named_, s, Value::Str(key@)) by {
+                lemma_text_worth(w, named_, s, key@);
+            }
+            lemma_flag_row(place, r, tested_, numbered_, boxed, named_, found, others, number@, bit as nat, only_true, *call, key@, depth);
+            let says = flag_says(number@, bit as nat, only_true, flag_open(*call, key@, depth));
+            lemma_plans_vendors(*old(self));
+            lemma_worth_there(old(self).plans(), old(self).query@, cols.layout(), r, says);
+            lemma_flag_holds(old(self).plans(), old(self).query@, cols.layout(), number@, bit as nat, only_true, *call, key@, depth);
+        }
+        Some(r)
     }
 
     /// The value of a column of `parseFixedWidth()`: `width` characters of the text of

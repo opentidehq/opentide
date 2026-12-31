@@ -911,6 +911,11 @@ pub open spec fn stamp_read_at(query: Text, i: int) -> bool {
     ||| stands_at(small, i, "time:"@) && !stands_at(small, i + 5, "dayofmonth"@)
 }
 
+/// This looks at the query's text alone. A saved search that the query calls has a
+/// text of its own (`saved_search`, `stages/read/saved.rs`), but nothing says that
+/// the texts that the lowering looked at are all of them, so a meaning that named
+/// them could not be proved of the module. A query whose saved search alone reads the
+/// two fields gets the box, though a value is said here.
 pub open spec fn reads_stamps(query: Text) -> bool {
     exists|i: int| #[trigger] stamp_read_at(query, i)
 }
