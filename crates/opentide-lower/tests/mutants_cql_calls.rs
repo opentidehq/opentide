@@ -115,20 +115,17 @@ fn text_trim_takes_the_side_that_the_mode_names() {
 
 #[test]
 fn parse_int_reverses_bytes_in_base_16_only() {
-    none_boxed(
-        &[
-            "parseInt(f, radix=16, endian=little)",
-            "parseInt(f, radix=10)",
-        ],
-        "parseInt",
-    );
-    all_boxed(
-        &[
-            "parseInt(f, radix=10, endian=little)",
-            "parseInt(f, radix=10, foo=1)",
-        ],
-        "parseInt",
-    );
+    // A computed one leaves a text such as `0X1f` to the vendor, so it holds a box too:
+    // what tells it from a box alone is the open value of a sign.
+    for (query, computed) in [
+        ("parseInt(f, radix=16, endian=little)", true),
+        ("parseInt(f, radix=10)", true),
+        ("parseInt(f, radix=10, endian=little)", false),
+        ("parseInt(f, radix=10, foo=1)", false),
+    ] {
+        assert_eq!(module(query).contains("parse_int_"), computed, "{query}");
+        assert!(boxed(query, "parseInt"), "{query}");
+    }
 }
 
 #[test]

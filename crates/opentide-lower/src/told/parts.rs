@@ -1420,6 +1420,34 @@ proof fn lemma_one_way(columns: Seq<Seq<Value>>, of: Seq<Value>)
     }
 }
 
+/// One key alone is different from every other.
+proof fn lemma_one_different(key: Seq<Value>)
+    ensures
+        different_keys(seq![key]) == seq![key],
+{
+    hide(as_keys);
+    let none = Seq::<Seq<Value>>::empty();
+    assert(seq![key].drop_last() =~= none);
+    assert(different_keys(none) == none);
+    assert(none.push(key) =~= seq![key]);
+}
+
+/// One key alone stays where nothing of it is missing.
+proof fn lemma_one_key_stays(key: Seq<Value>)
+    ensures
+        seq![key].filter(|k: Seq<Value>| !lacks(k)) == if lacks(key) {
+            Seq::<Seq<Value>>::empty()
+        } else {
+            seq![key]
+        },
+{
+    hide(lacks);
+    let none = Seq::<Seq<Value>>::empty();
+    reveal_with_fuel(Seq::filter, 2);
+    assert(seq![key].drop_last() =~= none);
+    assert(none.push(key) =~= seq![key]);
+}
+
 /// The key of a row where a list is one value: the values, if the row is read.
 proof fn lemma_whole_key(by: KeyedBy, values: Seq<Value>)
     requires
@@ -1432,24 +1460,17 @@ proof fn lemma_whole_key(by: KeyedBy, values: Seq<Value>)
             Seq::<RowKey>::empty()
         },
 {
+    hide(product);
+    hide(different_keys);
+    hide(lacks);
     let ones = values.map_values(|v: Value| one(v));
     let columns = values.map_values(|v: Value| choices(v, by.list));
     assert forall|k: int| 0 <= k < ones.len() implies #[trigger] columns[k] == seq![ones[k]] by {
         assert(choices(values[k], by.list) =~= seq![one(values[k])]);
     }
     lemma_one_way(columns, ones);
-    let ways = product(columns);
-    assert(ways.drop_last() =~= Seq::<Seq<Value>>::empty());
-    reveal_with_fuel(different_keys, 2);
-    assert(different_keys(ways) =~= seq![ones]);
-    reveal_with_fuel(Seq::filter, 2);
-    assert(seq![ones].drop_last() =~= Seq::<Seq<Value>>::empty());
-    let stays = |k: Seq<Value>| !lacks(k);
-    if !lacks(ones) {
-        assert(seq![ones].filter(stays) =~= seq![ones]);
-    } else {
-        assert(seq![ones].filter(stays) =~= Seq::<Seq<Value>>::empty());
-    }
+    lemma_one_different(ones);
+    lemma_one_key_stays(ones);
     assert(keys_of(by, values) =~= if is_read(by.missing, values) {
         seq![Some(ones)]
     } else {
