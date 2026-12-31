@@ -1692,8 +1692,11 @@ pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query,
 }
 
 /// The rule of two events that share an address, one of them a login: `$e1.principal.ip = $ip`,
-/// `$e2.principal.ip = $ip` and a test of `$e1.metadata.event_type`, in this order. Each line is
-/// plain, so the theorems are of it, and [`lemma_events_sorted`] too, where the two events are inputs.
+/// `$e2.principal.ip = $ip` and a test of `$e1.metadata.event_type`, in this order. What is shown
+/// is only that it meets what is asked of the lines themselves: each is plain ([`plain_lines`])
+/// and one condition ([`one_each`]), where the two events are inputs and `$ip` is neither an input
+/// nor an outcome, and the third alone is a test. The other premises of the theorems, [`handed`]
+/// first, are not shown of it.
 proof fn lemma_ordinary(l: Lowering, query: Query, a: Path, b: Path, login: Part, ip: Text)
     requires
         query.events@.len() == 3,
