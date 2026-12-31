@@ -101,7 +101,7 @@ impl Lowerer<'_> {
     ) -> Option<()> {
         let (of, out) = self.set_of(call)?;
         let at = call.at;
-        let of = self.elements(&of, from.cols, (0, None), at);
+        let of = self.all_elements(&of, from.cols, at);
         let of = self.texts_of(of, at);
         let aggregate = Aggregate::new(&listed(&out), Agg::Set(of))
             .with("elements", "each")
@@ -120,7 +120,7 @@ impl Lowerer<'_> {
         let Some((of, out)) = self.set_of(call) else {
             return self.box_call(call, flow, at);
         };
-        let list = self.elements(&of, &flow.cols, (0, None), at);
+        let list = self.all_elements(&of, &flow.cols, at);
         let list = self.texts_of(list, at);
         let list = self.at(Term::call("list_distinct", vec![list]), at);
         self.node(flow, at, |plan| plan.map(vec![(EACH.to_owned(), list)]));

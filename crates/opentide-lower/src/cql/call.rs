@@ -9,14 +9,13 @@ use opentide_cql::reading::{Call, Kind};
 use opentide_mir::Kind as Is;
 use vstd::prelude::*;
 
-use crate::form::{Argument, Boxed, Constant, Plan, Term, Why, under};
+use crate::form::{Argument, Boxed, Plan, Term, Why, under};
 use crate::profile::{Lowers, Signature};
 use crate::words::BoxRows;
 
 use super::filter::{Cond, RAW, number};
 #[cfg(verus_keep_ghost)]
 use super::meaning::takes_field;
-use super::text::{self};
 use super::{Columns, Flow, Lowerer};
 
 /// What `parseUrl()` takes a URL apart into.
@@ -238,14 +237,5 @@ impl Lowerer<'_> {
             under(flow.plan.draft(), "node").map(|n| &n.kind),
             Some(Is::Str(node)) if node == "source"
         )
-    }
-
-    /// The value a computed column is made from, where it is lowered.
-    pub(super) fn constant_millis(&self, of: &str, at: ByteSpan) -> Option<Term> {
-        let millis = match of.strip_suffix("ms") {
-            Some(count) => count.trim().parse::<i64>().ok()?,
-            None => text::seconds(of)?.checked_mul(1000)?,
-        };
-        Some(self.at(Term::constant(Constant::Int(millis)), at))
     }
 }

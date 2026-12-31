@@ -101,7 +101,7 @@ pub(super) open spec fn before_gap(values: Seq<Value>) -> Value {
 }
 
 /// The gap is where it says, and nothing before it is missing.
-proof fn lemma_gap(values: Seq<Value>, from: int)
+pub(super) proof fn lemma_gap(values: Seq<Value>, from: int)
     requires
         0 <= from <= values.len(),
     ensures
@@ -112,6 +112,20 @@ proof fn lemma_gap(values: Seq<Value>, from: int)
 {
     if from < values.len() && !(values[from] is Missing) {
         lemma_gap(values, from + 1);
+    }
+}
+
+/// Values that were cut at their gap have none.
+pub(super) proof fn lemma_cut_has_none(values: Seq<Value>)
+    ensures
+        gap(values.take(gap(values, 0)), 0) == gap(values, 0),
+        values.take(gap(values, 0)).len() == gap(values, 0),
+{
+    lemma_gap(values, 0);
+    let cut = values.take(gap(values, 0));
+    lemma_gap(cut, 0);
+    if gap(cut, 0) < cut.len() {
+        assert(cut[gap(cut, 0)] == values[gap(cut, 0)]);
     }
 }
 
@@ -144,7 +158,7 @@ proof fn lemma_first_false(values: Seq<Value>, from: nat)
 }
 
 /// A list leaves out what is missing: before the first gap nothing is.
-proof fn lemma_present_ahead(values: Seq<Value>, n: int)
+pub(super) proof fn lemma_present_ahead(values: Seq<Value>, n: int)
     requires
         0 <= n <= values.len(),
         forall|i: int| 0 <= i < n ==> !(#[trigger] values[i] is Missing),
@@ -293,6 +307,11 @@ proof fn lemma_flag(w: World, r: Term, p: Predicate, of: Term, s: Scope, v: Valu
             lemma_pred(w, q, here);
         }
     }
+}
+
+/// The fields of the elements of an array of the event from one place to another.
+pub(super) open spec fn fields_between(q: Asked, array: Text, from: int, end: int) -> Seq<Value> {
+    Seq::new((end - from) as nat, |i: int| field(q, element_field(array, from + i)))
 }
 
 /// The fields of the elements that a module reads of an array of the event.
@@ -576,7 +595,8 @@ impl Lowerer<'_> {
         ensures
             final(self).as_before(*old(self)),
             forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
-                ==> exists|v: Value| #[trigger] worth(w, r, s, v) && holds_elements(q, name@, v),
+                ==> exists|v: Value| #[trigger] worth(w, r, s, v) && holds_elements(q, name@, v)
+                    && (q.cols.lists.contains(list_column(name@)) || gap(listed(v), 0) == listed(v).len()),
     )]
     pub(super) fn all_elements(&mut self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
         proof! { lemma_list_columns_of(cols.lists.of(), name@); }
@@ -584,20 +604,23 @@ impl Lowerer<'_> {
             return self.elements_of_column(name, cols, at);
         }
         self.bounded();
-        let values = self.element_fields(name, cols, at);
+        let values = self.element_fields(name, cols, (0, ELEMENTS), at);
         proof_decl! { let ghost fields = values@; }
         let r = self.up_to_gap(values, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
-                implies exists|v: Value| #[trigger] worth(w, r, s, v) && holds_elements(q, name@, v) by {
+                implies exists|v: Value| #[trigger] worth(w, r, s, v) && holds_elements(q, name@, v)
+                    && (q.cols.lists.contains(list_column(name@)) || gap(listed(v), 0) == listed(v).len()) by {
                 let of = first_fields(q, name@);
                 assert(self.place(*cols).sees(q, w, s));
+                assert(fields_between(q, name@, 0, ELEMENTS as int) =~= of);
                 assert(all_worth(w, fields, s, of));
                 assert forall|other: Text| one_string(#[trigger] field(q, other)) by {
                     lemma_field_seen(self.place(*cols), q, w, s, other);
                 }
                 assert(strings(of));
                 lemma_fields_are_elements(q, name@);
+                lemma_cut_has_none(of);
                 assert(worth(w, r, s, before_gap(of)));
             }
         }
@@ -659,26 +682,34 @@ impl Lowerer<'_> {
         r
     }
 
-    /// The fields of the elements that the module reads.
+    /// The fields of the elements from one place to another.
     #[verus_spec(r =>
+        requires
+            from <= end <= ELEMENTS,
         ensures
-            r@.len() == ELEMENTS,
+            r@.len() == end - from,
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                ==> all_worth(w, r@, s, first_fields(q, name@)),
+                ==> all_worth(w, r@, s, fields_between(q, name@, from as int, end as int)),
     )]
-    fn element_fields(&self, name: &str, cols: &Columns, at: ByteSpan) -> Vec<Term> {
+    pub(super) fn element_fields(
+        &self,
+        name: &str,
+        cols: &Columns,
+        (from, end): (u32, u32),
+        at: ByteSpan,
+    ) -> Vec<Term> {
         let mut values: Vec<Term> = Vec::new();
-        let mut index = 0;
+        let mut index = from;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                index <= ELEMENTS,
-                values@.len() == index,
+                from <= index <= end,
+                values@.len() == index - from,
                 forall|j: int, q: Asked, w: World, s: Scope|
                     #![trigger values@[j], self.place(*cols).sees(q, w, s)]
-                    0 <= j < index && self.place(*cols).sees(q, w, s) ==> worth(w, values@[j], s, field(q, element_field(name@, j))),
-            decreases ELEMENTS - index,
+                    0 <= j < index - from && self.place(*cols).sees(q, w, s) ==> worth(w, values@[j], s, field(q, element_field(name@, from + j))),
+            decreases end - index,
         ))]
-        while index < ELEMENTS {
+        while index < end {
             let of = self.read(&field_at(name, index), cols, at).0;
             values.push(of);
             index += 1;
@@ -757,7 +788,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Bool(false)),
     )]
-    fn falsehood(&self, at: ByteSpan) -> Term {
+    pub(super) fn falsehood(&self, at: ByteSpan) -> Term {
         let made = Term::constant(Constant::Bool(false));
         proof_decl! { let ghost constant = made; }
         let r = plain_term(&self.s, made, at);
@@ -813,7 +844,7 @@ impl Lowerer<'_> {
             forall|w: World, s: Scope, v: Value| #[trigger] worth(w, *of, s, v) && one_string(v)
                 ==> worth(w, r, s, Value::Bool(!(v is Missing))),
     )]
-    fn is_there(&self, of: &Term, at: ByteSpan) -> Term {
+    pub(super) fn is_there(&self, of: &Term, at: ByteSpan) -> Term {
         let made = Predicate::present(of.again());
         let present = crate::placed::put(&self.s, made, at);
         proof_decl! { let ghost test = present; }

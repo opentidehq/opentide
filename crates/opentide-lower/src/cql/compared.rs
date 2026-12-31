@@ -139,7 +139,14 @@ impl Lowerer<'_> {
                 worth(w, read, s, v) && worth(w, value, s, u) && one_string(v) && one_string(u) ==>
                     true_when(w, r, s, (compare(w.env, w.module.tokenizers, asking(meant(op), Case::Exact, Some(to)), v, u) is True) != negated),
     )]
-    fn one_test(&self, read: Term, op: Op, value: Term, to: As, negated: bool) -> Predicate {
+    pub(super) fn one_test(
+        &self,
+        read: Term,
+        op: Op,
+        value: Term,
+        to: As,
+        negated: bool,
+    ) -> Predicate {
         let how = How {
             all: false,
             every: None,

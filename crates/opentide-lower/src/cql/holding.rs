@@ -71,6 +71,7 @@ spec fn looks(op: Op) -> bool {
 }
 
 /// The definition compares the texts of two values, where both have one.
+#[verifier::rlimit(60)]
 proof fn lemma_texts_of(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, u: Value)
     requires
         op is Prefix || op is Suffix || op is Contains,

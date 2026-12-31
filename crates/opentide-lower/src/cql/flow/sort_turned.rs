@@ -193,7 +193,7 @@ proof fn lemma_has_key(
     let e = event_of(g, s.query, s.cols, a);
     let x = e(field);
     assert(rows::time_of(e) == super::super::stages::number_of(x));
-    assert(super::super::stages::read::orders::sortable(by, e));
+    assert(super::super::stages::read::orders::compared_by(by, e));
     let q = asked(g, s.query, s.cols, a);
     let has = sources[0](q);
     assert(in_columns(ways, a)[0] == has);
