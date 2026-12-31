@@ -2,9 +2,6 @@
 //!
 //! Verus: pending #5243
 
-use std::collections::BTreeSet;
-use std::rc::Rc;
-
 use opentide_core::ByteSpan;
 use vstd::prelude::*;
 
@@ -12,11 +9,13 @@ use super::convert::as_text;
 #[cfg(verus_keep_ghost)]
 use super::extended::walks_extend;
 #[cfg(verus_keep_ghost)]
+use super::projected::walks_project;
+#[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    lemma_all_stages, lemma_eased, lemma_marks_back, lemma_no_stage, lemma_one_stage,
-    lemma_past_room, lemma_same_rows, lemma_where_stage, walks_first, walks_stage, walks_stages,
+    lemma_begun, lemma_eased, lemma_ended, lemma_one_more, lemma_same_rows, lemma_where_stage,
+    so_far, walks_stage, walks_stages,
 };
 use super::tree::{Does, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
@@ -25,6 +24,7 @@ use crate::form::{Agg, Aggregate, Keys, Term, under};
 use crate::words::{BoxRows, OnEmpty};
 
 mod added;
+mod chosen;
 mod columns;
 mod expand;
 mod join;
@@ -87,20 +87,22 @@ impl Kql<'_> {
             final(self).s.large().len() >= old(self).s.large().len(),
     )]
     pub(super) fn stages(&mut self, of: &[Stage], table: Table) -> Table {
-        let wanted = Rc::new(copies::wanted(of));
+        let wanted = copies::wanted(of);
         let mut made = table;
         let mut i = 0;
-        proof! { lemma_no_stage(*self, made, of@); }
+        proof! { lemma_begun(*self, made, of@, wanted is Some); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= of@.len(),
                 self.s.large().len() >= old(self).s.large().len(),
-                walks_first(*old(self), table, *self, made, of@, i as nat),
+                so_far(*old(self), table, *self, made, of@, i as nat, wanted is Some),
             decreases of@.len() - i,
         ))]
         while i < of.len() {
             if self.is_too_much() {
-                proof! { lemma_past_room(*old(self), table, *self, made, of@, i as nat); }
+                proof! {
+                    lemma_ended(*old(self), table, *self, made, made, of@, i as nat, wanted is Some);
+                }
                 return made;
             }
             proof_decl! { let ghost (was, before) = (*self, made); }
@@ -110,22 +112,28 @@ impl Kql<'_> {
             made = self.one_stage(&of[i], made, &wanted);
             proof_decl! { let ghost done = *self; }
             self.s.again_large(large);
-            proof! { lemma_marks_back(was, clean, before, done, made, *self, of@[i as int]); }
-            proof! { lemma_one_stage(*old(self), table, was, before, *self, made, of@, i as nat); }
+            proof! {
+                lemma_one_more(
+                    *old(self), table, was, before, clean, done, *self, made, of@, i as nat,
+                    wanted is Some,
+                );
+            }
             i += 1;
         }
         proof_decl! { let ghost last = made; }
         let r = Self::let_go(made, true);
-        proof! { lemma_all_stages(*old(self), table, *self, last, r, of@); }
+        proof! {
+            lemma_ended(*old(self), table, *self, last, r, of@, i as nat, wanted is Some);
+        }
         r
     }
 
     /// A stage, with its place, and what is counted of it.
     #[verus_spec(r =>
         ensures
-            walks_stage(*old(self), table, *final(self), r, *of),
+            wanted is None ==> walks_stage(*old(self), table, *final(self), r, *of),
     )]
-    fn one_stage(&mut self, of: &Stage, table: Table, wanted: &Rc<BTreeSet<String>>) -> Table {
+    fn one_stage(&mut self, of: &Stage, table: Table, wanted: &copies::Wanted) -> Table {
         let at = self.s.place(of.at);
         proof_decl! { let ghost given = table; }
         let mut table = Self::let_go(table, false);
@@ -145,7 +153,11 @@ impl Kql<'_> {
         let plan = self.s.eased(placed);
         let r = Table { plan, ..made };
         self.takes_plans();
-        proof! { lemma_eased(was, given, before, done, bare, set, *self, r, *of); }
+        proof! {
+            if wanted is None {
+                lemma_eased(was, given, before, done, bare, set, *self, r, *of);
+            }
+        }
         r
     }
 
@@ -187,6 +199,11 @@ impl Kql<'_> {
                 self.s.leave_out(at, "it draws the rows and changes none");
                 proof! { lemma_same_rows(*old(self), was, *self, *of); }
                 table
+            }
+            Does::Project(items) if chosen::are_own(items) => {
+                let r = self.chosen(table, items);
+                proof! { assert(walks_project(*old(self), was, *self, r, items@)); }
+                r
             }
             Does::Extend(items) if added::are_new(items) => {
                 let r = self.added(table, items);

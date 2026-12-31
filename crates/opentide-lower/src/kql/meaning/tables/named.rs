@@ -27,9 +27,9 @@ use super::rows::{Rows, has_column, number_text, row_by_row, set_value};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Stop};
+use opentide_semantics::env::{Fate, Stop, as_map};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, in_order, one};
 use vstd::prelude::*;
 
 verus! {
@@ -428,6 +428,35 @@ pub(in crate::kql) open spec fn item_row(
     }
 }
 
+/// Whether a row is another one but for columns with no value that it does not have, and
+/// lists of one that it has as they came. To KQL a column that is null and one that a row
+/// lacks are the same, and [`super::super::read`] says how such a list is read. A column with
+/// a `.` in its name has to be there: where it is not, the name reads a part of the column
+/// before the `.`.
+pub(in crate::kql) open spec fn same_but_nulls(a: Record, b: Record) -> bool {
+    &&& in_order(a)
+    &&& forall|c: Text| #[trigger]
+        as_map(a).contains_key(c) ==> as_map(b).contains_key(c) && (as_map(a)[c] == as_map(b)[c]
+            || one(as_map(a)[c]) == as_map(b)[c])
+    &&& forall|c: Text| #[trigger]
+        as_map(b).contains_key(c) && !as_map(a).contains_key(c) ==> one(as_map(b)[c]) is Missing
+            && !c.contains('.')
+}
+
+/// Whether `g` is the row that a stage makes, `made`: of `extend` that row as it is; of the
+/// stages that make a row of their items alone, it may lack a column that is null.
+pub(in crate::kql) open spec fn is_made(
+    s: Stage,
+    g: Fate<Seq<Record>>,
+    made: Fate<Seq<Record>>,
+) -> bool {
+    ||| g == made
+    ||| !(s.is is Extend) && match (g, made) {
+        (Ok(a), Ok(b)) => a.len() == 1 && b.len() == 1 && same_but_nulls(a[0], b[0]),
+        _ => false,
+    }
+}
+
 /// Whether `g` is what the row with this number gives.
 pub(in crate::kql) open spec fn made_at(
     q: Asked,
@@ -439,7 +468,7 @@ pub(in crate::kql) open spec fn made_at(
 {
     |i: int, g: Fate<Seq<Record>>|
         exists|vs: Seq<Fate<Value>>|
-            items_at(q, t, s, rows, i, vs) && g == #[trigger] item_row(t, s, rows[i], vs)
+            items_at(q, t, s, rows, i, vs) && is_made(s, g, #[trigger] item_row(t, s, rows[i], vs))
 }
 
 /// What `extend`, `project` and the columns of `distinct` make of rows, row

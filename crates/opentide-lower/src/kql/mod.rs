@@ -45,6 +45,8 @@ mod minus;
 mod outline;
 mod own;
 mod parse;
+#[cfg(verus_keep_ghost)]
+mod projected;
 mod read;
 mod rows;
 mod scalar;
