@@ -313,7 +313,7 @@ pub(super) fn is_where(of: &Option<Search>) -> bool {
 
 /// Whether a name is that of a lookup file.
 #[verus_spec(r => ensures r == is_file(name@))]
-fn names_file(name: &str) -> bool {
+pub(super) fn names_file(name: &str) -> bool {
     let all = super::time::characters(name);
     let n = all.len();
     proof! {
@@ -1160,7 +1160,7 @@ proof fn lemma_from_file(names: Seq<String>, was: Record, row: Record, other: Re
 
 // ---- The rows that stay
 /// Filters of two lists that go together keep what goes together.
-proof fn lemma_filters_beside<A, B>(
+pub(in crate::spl) proof fn lemma_filters_beside<A, B>(
     a: Seq<A>,
     b: Seq<B>,
     p: spec_fn(A) -> bool,

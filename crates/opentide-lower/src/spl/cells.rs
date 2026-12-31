@@ -510,6 +510,46 @@ pub proof fn lemma_same_row(cols: Layout, a: Record, b: Record)
     lemma_reads_itself(b, "$arrived"@);
 }
 
+/// Two rows that hold the same under each name but some are the same but for those columns.
+pub(in crate::spl) proof fn lemma_same_but(cols: Layout, a: Record, b: Record, names: Seq<Text>)
+    requires
+        is_plain_row(a),
+        is_plain_row(b),
+        forall|n: Text|
+            !own(n) && !names.contains(n) ==> (#[trigger] cell(a, n) is Missing <==> cell(
+                b,
+                n,
+            ) is Missing) && one(cell(a, n)) == one(cell(b, n)),
+        cols.clock is Own ==> one(cell(a, "$time"@)) == one(cell(b, "$time"@)),
+        is_arrival(cols, "_indextime"@) ==> one(cell(a, "$arrived"@)) == one(cell(b, "$arrived"@)),
+    ensures
+        super::meaning::stages::rows::alike_but(cols, a, b, names),
+{
+    let keep = |c: (Text, Value)| !names.contains(c.0);
+    lemma_shown(a);
+    lemma_shown(b);
+    let (x, y) = (shown(a).filter(keep), shown(b).filter(keep));
+    lemma_filter_in_order(shown(a), keep);
+    lemma_filter_in_order(shown(b), keep);
+    assert forall|n: Text| #[trigger]
+        as_map(x).contains_key(n) == as_map(y).contains_key(n) && (as_map(x).contains_key(n)
+            ==> as_map(x)[n] == as_map(y)[n]) by {
+        lemma_seen(shown(a), keep, n);
+        lemma_seen(shown(b), keep, n);
+        assert(as_map(shown(a)).contains_key(n) == as_map(shown(a)).contains_key(n));
+        assert(as_map(shown(b)).contains_key(n) == as_map(shown(b)).contains_key(n));
+        if !own(n) && !names.contains(n) {
+            assert(cell(a, n) is Missing <==> cell(b, n) is Missing);
+        }
+    }
+    assert(as_map(x) =~= as_map(y));
+    lemma_same_columns(x, y);
+    lemma_reads_itself(a, "$time"@);
+    lemma_reads_itself(b, "$time"@);
+    lemma_reads_itself(a, "$arrived"@);
+    lemma_reads_itself(b, "$arrived"@);
+}
+
 /// A row is the same as itself.
 pub proof fn lemma_same_self(cols: Layout, rows: Seq<Record>)
     ensures

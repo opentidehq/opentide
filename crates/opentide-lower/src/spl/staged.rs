@@ -53,6 +53,7 @@ use super::flows::{
 use super::headed::{runs_known, told_cut};
 use super::held::Whole;
 use super::kept::told_columns;
+use super::looked_said::{lookup_in_reach, told_lookup};
 use super::meaning::Layout;
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
 use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
@@ -94,6 +95,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Counts(counts) => told_stats(cols, of, counts),
         Does::Bin(words) => told_bin(cols, of, words@),
         Does::Inputlookup(Some(asks)) => told_file(of, asks),
+        Does::Lookup(Some(asks)) => told_lookup(cols, of, asks),
         _ => false,
     }
 }
@@ -127,6 +129,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Nomv(field) => nomv_in_reach(s, cols, field, row),
         Does::Convert(words) => dates_in_reach(s, cols, of, words@, row),
         Does::Bin(words) => bin_in_reach(s, cols, of, words@, row),
+        Does::Lookup(Some(asks)) => lookup_in_reach(s, cols, asks, row),
         _ => true,
     }
 }

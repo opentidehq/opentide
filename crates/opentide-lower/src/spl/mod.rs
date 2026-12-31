@@ -54,11 +54,15 @@ mod filled;
 mod firsts;
 #[cfg(verus_keep_ghost)]
 mod flows;
+mod found;
 mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
 mod kept;
 mod listed;
+mod looked;
+#[cfg(verus_keep_ghost)]
+mod looked_said;
 #[cfg(verus_keep_ghost)]
 mod mapped;
 #[cfg(verus_keep_ghost)]
