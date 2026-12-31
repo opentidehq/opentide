@@ -23212,5 +23212,83 @@
     "y": 2
    }
   ]
+ },
+ {
+  "name": "a list of functions of no event, where a count of none gives no row",
+  "query": "stats([count(), sum(n), max(n)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): a count and a sum of no event may give no row",
+  "events": [],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
+ },
+ {
+  "name": "a list of functions of no event, where a count of none is zero",
+  "query": "[count(), max(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): a count of no event may be 0",
+  "events": [],
+  "rows": [
+   {
+    "_count": 0
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 0
+   }
+  }
+ },
+ {
+  "name": "a count of a field that no event has stays 0 in a list",
+  "query": "[count(x, as=x), count()]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): there are events, so each count is a row",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": 0,
+    "_count": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
+ },
+ {
+  "name": "a list of no function is one empty row",
+  "query": "stats([])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"the total output is the Cartesian product of all of the subaggregators' outputs\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): of no output it is one empty row",
+  "events": [],
+  "rows": [
+   {}
+  ]
  }
 ]

@@ -6,9 +6,10 @@
 //! lack a field are a group; a count of rows; and the limit of groups, the query's or the
 //! page's 20,000, past which a group may count fewer events than it has.
 //!
-//! Every other form goes to `aggregate_rest`, which is not proved yet: another function, a
-//! field that holds a number (its key stays a number, and that two numbers have two texts is
-//! not proved), a field named twice or named `_count`, and `groupBy([])`.
+//! `groupBy([])` that counts is `ungrouped`. Every other form goes to `aggregate_rest`, which
+//! is not proved yet: another function, a field that holds a number (its key stays a number,
+//! and that two numbers have two texts is not proved), and a field named twice or named
+//! `_count`.
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
@@ -87,7 +88,7 @@ const MOST: u32 = 1_000_000;
                 Some(1000000),
             ) == Some(n as nat),
 )]
-fn groups_written(arg: &Arg) -> Option<u32> {
+pub(super) fn groups_written(arg: &Arg) -> Option<u32> {
     proof! { reveal_strlit("max"); }
     let text = text_written(arg)?;
     if text.as_str() == "max" {

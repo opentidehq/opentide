@@ -396,8 +396,12 @@ pub(in crate::cql) proof fn lemma_count_flows(
         t.by == by_keys(Seq::empty(), false),
         forall|g: Ground, row: Record| #[trigger]
             (t.also)(g, row) == !(value_at(row, column_of(name)) is Missing),
-        forall|q: Stated, before: Events, after: Events| #[trigger]
-            (reading.gives)(q, before, after) == count(q, before, of, false, name, after),
+        forall|q: Stated, before: Events, after: Events|
+            count(q, before, of, false, name, after) ==> #[trigger] (reading.gives)(
+                q,
+                before,
+                after,
+            ),
     ensures
         flows(j, names, t, behind(may, alone(reading))),
 {

@@ -11,6 +11,7 @@ mod groups;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
+mod ungrouped;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;

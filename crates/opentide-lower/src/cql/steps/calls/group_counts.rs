@@ -132,7 +132,7 @@ broadcast proof fn lemma_columns_of_one(of: Seq<Reading>)
 }
 
 /// A list of one function has the columns of that function, and may give its rows.
-proof fn lemma_list_of_one(
+pub proof fn lemma_list_of_one(
     cols: crate::cql::meaning::Layout,
     items: Seq<Arg>,
     depth: nat,
