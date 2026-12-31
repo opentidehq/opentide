@@ -388,6 +388,7 @@ pub(super) proof fn lemma_truth_same(
 }
 
 /// A predicate at its place says what it said.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_truth_dressed(
     l: Lower<'_>,
     r: Predicate,
@@ -885,13 +886,20 @@ proof fn lemma_truth_twice_at(
 }
 
 // A condition with no part that waits -----------------------------------------------
-/// The kinds such a condition is of: none is an order, a call whose row is no box, or one of the others
+/// The kinds such a condition is of: none is an `IN` of a query or of a casing, a call whose row is no box, or one of the others
 /// that [`super::fits::waits`] lists. A `:` is not one.
 proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
-        !(of.says is In || of.says is InQuery),
+        !(of.says is InQuery),
+        of.says matches Says::In(x, _, values) ==> {
+            &&& proved(*x) && !meaning::is_casing(*x)
+            &&& forall|i: int|
+                0 <= i < values@.len() ==> proved(#[trigger] values@[i]) && !meaning::is_casing(
+                    values@[i],
+                )
+        },
         of.says matches Says::Call(c) ==> !super::fits_call::call_pending(c) && !meaning::is_casing(
             of,
         ),
@@ -986,7 +994,7 @@ proof fn lemma_no_test(q: Asked, of: Expr)
             }
             lemma_no_test_parts(q, of, parts@);
         },
-        Says::Like(_) => {
+        Says::Like(_) | Says::In(..) => {
             reveal(meaning::one_test);
         },
         Says::Compare(op, left, right) => {
@@ -1133,16 +1141,37 @@ proof fn lemma_other_test(q: Asked, of: Expr)
     reveal(meaning::one_test);
 }
 
-/// An `IN` waits, and a comparison that has one on a side: a part that is one of
-/// these is no part with none that waits.
+/// A call of `TO_LOWER` or `TO_UPPER` waits, and what has an `IN` of one: a part that is
+/// [`super::fits::in_of_casing`] is no part with none that waits.
 pub(super) proof fn lemma_in_waits(of: Expr)
     requires
-        of.says is In || (of.says matches Says::Compare(_, left, right) && (left.says is In
-            || right.says is In)),
+        super::fits::in_of_casing(of),
     ensures
         !proved(of),
 {
-    reveal_with_fuel(super::fits::everywhere, 2);
+    if proved(of) {
+        lemma_proved_kind(of);
+        match of.says {
+            Says::Compare(_, left, right) => {
+                lemma_proved_kind(*left);
+                lemma_proved_kind(*right);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// So such a part is no `IN` of a casing that says one text twice, compared with
+/// `true` or not.
+proof fn lemma_no_lone(of: Expr)
+    requires
+        proved(of),
+    ensures
+        !meaning::lone_in(of),
+{
+    if super::fits::in_of_casing(of) {
+        lemma_in_waits(of);
+    }
 }
 
 /// A part with no part that waits is joined to no other.
@@ -1156,6 +1185,7 @@ proof fn lemma_plain_part(q: Asked, parts: Seq<Expr>, i: int)
         !meaning::lone_in(parts[i]),
 {
     lemma_proved_kind(parts[i]);
+    lemma_no_lone(parts[i]);
     reveal(meaning::one_of_several);
     reveal(meaning::one_of_several_others);
 }
@@ -1396,6 +1426,9 @@ proof fn lemma_negation_plain(q: Asked, of: Expr)
     if of.says is Compare {
         lemma_negation_compare(q, of);
     }
+    if of.says is In {
+        super::among_proof::lemma_in_not(q, of);
+    }
 }
 
 /// `NOT` of a comparison that is proved is the `not` of it.
@@ -1440,7 +1473,8 @@ proof fn lemma_negation_twice(q: Asked, of: Expr, x: Expr)
     lemma_no_test(q, of);
     lemma_negation(q, x);
     lemma_not_holds(q, of, x);
-    lemma_proved_kind(x);
+    lemma_no_lone(x);
+    lemma_no_lone(of);
     lemma_negation_under(q, of, x);
 }
 
@@ -1511,6 +1545,7 @@ proof fn lemma_holds_any(q: Asked, of: Expr, parts: Seq<Expr>)
 }
 
 /// What is covered of a comparison is of its sides.
+#[verifier::spinoff_prover]
 proof fn lemma_covered_sides(q: Asked, choosing: bool, of: Expr)
     requires
         covered(q, choosing, of),
@@ -1606,6 +1641,9 @@ proof fn lemma_constant(q: Asked, choosing: bool, of: Expr)
         Says::Compare(_, left, right) => {
             lemma_constant_compare(q, choosing, of, *left, *right);
         },
+        Says::In(x, _, _) => {
+            lemma_constant_in(q, choosing, of, *x);
+        },
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
         },
@@ -1629,6 +1667,34 @@ proof fn lemma_constant(q: Asked, choosing: bool, of: Expr)
         _ => {
             assert(!(meaning::type_of(q.cols, of) is Null));
         },
+    }
+}
+
+/// The same of an `IN`.
+#[verifier::spinoff_prover]
+proof fn lemma_constant_in(q: Asked, choosing: bool, of: Expr, x: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        meaning::row_free(of),
+        of.says matches Says::In(y, _, _) && *y == x,
+    ensures
+        forall|to: bool| #[trigger]
+            meaning::decided(q, of, to) ==> meaning::holds(q, of) == meaning::said(to),
+        meaning::null_for_all(q, of) ==> meaning::holds(q, of) == Truth::Unknown && meaning::value(
+            q,
+            of,
+        ) is Missing,
+        meaning::filtered(q, of) == meaning::holds(q, of),
+    decreases of, 1nat,
+{
+    hide(covered);
+    lemma_proved_kind(of);
+    super::among_proof::lemma_covered_operand(q, choosing, of, x);
+    lemma_constant(q, choosing, x);
+    assert(meaning::type_of(q.cols, of) == Ty::Bool);
+    if meaning::value(q, x) is Missing {
+        super::among_proof::lemma_in_null(q, choosing, of);
     }
 }
 
@@ -1993,7 +2059,7 @@ proof fn lemma_part_not_lone(of: Expr, parts: Seq<Expr>, i: int)
         !meaning::lone_in(parts[i]),
 {
     lemma_proved_part(of, parts, i);
-    lemma_proved_kind(parts[i]);
+    lemma_no_lone(parts[i]);
 }
 
 /// What a part of an `AND` is to it in a `WHERE`.

@@ -79,13 +79,20 @@ pub(super) open spec fn operands_proved(of: Expr) -> bool {
 /// one that says one text of a casing and is not under a `NOT`: that is what
 /// `AND` and `OR` give a part that shares its operand ([`meaning::one_of_several`]).
 /// Of another, `meaning` says what is computed (`computed_equals`), and it
-/// differs from what the lowering gives.
+/// differs from what the lowering gives. An `IN` with no casing ([`plain_in`]) is the
+/// same wherever it stands.
 pub(super) open spec fn among_stands(of: Expr, stands: Stands) -> bool {
-    of.says is InTuples || (stands.several ==> {
+    of.says is InTuples || plain_in(of) || (stands.several ==> {
         &&& of.says matches Says::In(_, negated, values) && !negated && values@.len() == 1
         &&& meaning::cased_test(of) is Some
         &&& !stands.under_not
     })
+}
+
+/// Whether an expression is an `IN` with no casing on either side.
+pub(super) open spec fn plain_in(of: Expr) -> bool {
+    of.says matches Says::In(x, _, values) && !meaning::is_casing(*x) && forall|i: int|
+        0 <= i < values@.len() ==> !meaning::is_casing(#[trigger] values@[i])
 }
 
 /// Whether an expression is an operand of an `IN`: what stands before it, one of
@@ -258,9 +265,17 @@ pub(super) open spec fn reads_proved_in(of: Expr, stands: Stands) -> bool {
 
 /// What the lowering takes of an `IN`, and of the engine.
 ///
-/// - Neither `*` nor a map of options stands in it, which Elasticsearch refuses.
+/// - Neither `*` nor a map of options stands in it, and its list is not empty: Elasticsearch
+///   refuses those.
+/// - Of a list of two values or more, none is a list of several: Elasticsearch 9.5.6 leaves
+///   such a value out of the comparison, unless every one is so, and the lowering takes the
+///   comparison with it for null
+///   ([#5738](https://github.com/opentidehq/opentide/issues/5738)). `NOT ("a" IN (s, t))`
+///   keeps a row where `s` is `["b", "c"]` and `t` is `"d"`.
+/// - No value of a `NOT IN` is null on every row: the engine takes the whole for null, also
+///   where another value is the one asked for (#5738).
 /// - Each value is read as `==` reads it ([`agrees_pair`]), and the engine says
-///   how they compare with a boolean or a null.
+///   how they compare with a boolean or a null, and that a null compares as null.
 /// - An expression that names a column reads the row (`has_name`).
 /// - A casing beside a text is as `agrees_cased` says, on either side. Beside
 ///   what is no text of the query and names no column
@@ -276,9 +291,15 @@ pub(super) open spec fn reads_proved_in(of: Expr, stands: Stands) -> bool {
 ///   is never answered and the proof of `InTuples` claims nothing of the vendor.
 #[verifier::opaque]
 pub(super) open spec fn agrees_among(q: Asked, of: Expr) -> bool {
-    &&& of.says matches Says::In(x, _, values) ==> {
+    &&& of.says matches Says::In(x, negated, values) ==> {
+        &&& values@.len() > 0
         &&& !written_only(*x)
         &&& forall|i: int| 0 <= i < values@.len() ==> !written_only(#[trigger] values@[i])
+        &&& negated ==> !super::fits::lists_null(q, of)
+        &&& forall|i: int|
+            0 <= i < values@.len() ==> values@.len() > 1 ==> !(one(
+                meaning::value(q, #[trigger] values@[i]),
+            ) is List)
         &&& forall|i: int|
             0 <= i < values@.len() ==> agrees_pair(
                 meaning::type_of(q.cols, *x),
@@ -299,6 +320,9 @@ pub(super) open spec fn agrees_among(q: Asked, of: Expr) -> bool {
         ) is Bool || one(
             meaning::boxed(q, "=="@, seq![meaning::value(q, *x)] + in_each(q, values@)),
         ) is Missing
+        &&& meaning::value(q, *x) is Missing ==> meaning::as_truth(
+            meaning::boxed(q, "=="@, seq![meaning::value(q, *x)] + in_each(q, values@)),
+        ) == Truth::Unknown
         &&& x.has_name ==> !meaning::row_free(*x)
         &&& forall|i: int|
             0 <= i < values@.len() ==> ((#[trigger] values@[i]).has_name ==> !meaning::row_free(
@@ -386,6 +410,15 @@ pub(super) proof fn lemma_proved_among(of: Expr, stands: Stands)
         among_stands(of, stands),
 {
     reveal_with_fuel(everywhere, 2);
+    if let Says::In(x, _, values) = of.says {
+        lemma_proved_no_casing(*x);
+        assert forall|i: int| 0 <= i < values@.len() implies !meaning::is_casing(
+            #[trigger] values@[i],
+        ) by {
+            assert(proved(values@[i]));
+            lemma_proved_no_casing(values@[i]);
+        }
+    }
     if let Says::InTuples(operands, _) = of.says {
         assert forall|i: int| 0 <= i < operands@.len() implies proved(#[trigger] operands@[i]) by {
             assert(everywhere(operands@[i], |e: Expr| !super::fits::waits(e)));
@@ -960,6 +993,76 @@ proof fn lemma_holds_in(q: Asked, of: Expr)
     }
 }
 
+/// Of an `IN` with no casing on either side, a `NOT` over it is the `not` of what it
+/// holds, and it holds null where the value before it is null.
+pub(super) proof fn lemma_in_not(q: Asked, of: Expr)
+    requires
+        plain_in(of),
+    ensures
+        meaning::negation_truth(q, of) == not(meaning::holds(q, of)),
+        meaning::holds(q, of) == in_truth(q, of),
+{
+    let (x, values) = match of.says {
+        Says::In(x, _, values) => (*x, values),
+        _ => arbitrary(),
+    };
+    if values@.len() != 1 {
+        lemma_in_long(q, of);
+    } else {
+        lemma_in_lone(q, of);
+    }
+}
+
+/// A null is in no list: `null IN (1)` is null.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_in_null(q: Asked, choosing: bool, of: Expr)
+    requires
+        covered(q, choosing, of),
+        plain_in(of),
+        of.says matches Says::In(x, _, _) && meaning::value(q, *x) is Missing,
+    ensures
+        meaning::holds(q, of) == Truth::Unknown,
+{
+    hide(covered);
+    lemma_covered_among(q, choosing, of);
+    lemma_in_not(q, of);
+    reveal(agrees_among);
+    let (x, values) = match of.says {
+        Says::In(x, _, values) => (*x, values@),
+        _ => arbitrary(),
+    };
+    super::compared_proof::lemma_text_value(q, x);
+    if !(exists|i: int|
+        0 <= i < values.len() && meaning::asks_outright(
+            meaning::type_of(q.cols, x),
+            meaning::text_literal(x),
+            meaning::type_of(q.cols, #[trigger] values[i]),
+            meaning::text_literal(values[i]),
+        )) {
+        let each = Seq::new(
+            values.len(),
+            |i: int|
+                meaning::compared(
+                    q,
+                    Compare::Eq,
+                    meaning::value(q, x),
+                    meaning::type_of(q.cols, x),
+                    meaning::text_literal(x),
+                    in_each(q, values)[i],
+                    meaning::type_of(q.cols, values[i]),
+                    meaning::text_literal(values[i]),
+                    meaning::mapping_id(q, x),
+                ),
+        );
+        assert forall|i: int| 0 <= i < each.len() implies #[trigger] each[i] == Truth::Unknown by {
+            super::compared_proof::lemma_text_value(q, values[i]);
+            reveal(meaning::compared);
+        }
+        assert(each[0] == Truth::Unknown);
+        assert(in_plain(q, x, values) == meaning::among(each));
+    }
+}
+
 /// What an `IN` says where the lowering computes it, wherever it stands.
 proof fn lemma_said_in(q: Asked, of: Expr, whole: Stands)
     requires
@@ -972,9 +1075,9 @@ proof fn lemma_said_in(q: Asked, of: Expr, whole: Stands)
         said_of(q, of, whole) == in_truth(q, of),
 {
     if whole.under_not {
-        assert(!whole.several);
+        assert(plain_in(of) || !whole.several);
         lemma_holds_in(q, of);
-    } else if whole.several {
+    } else if whole.several && !plain_in(of) {
         lemma_in_computed(q, of);
     } else {
         lemma_holds_in(q, of);

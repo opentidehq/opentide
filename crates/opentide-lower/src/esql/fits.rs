@@ -1323,7 +1323,7 @@ pub(super) open spec fn spells_one(of: Expr) -> bool {
 }
 
 /// Whether a part of an `AND` is a test of one column that the engine reads as it stands:
-/// a comparison with a constant, `NOT` of `==`, `IS NOT NULL`, a pattern of more than one
+/// a comparison with a constant, `NOT` of `==`, an `IN` of constants or its `NOT`, `IS NOT NULL`, a pattern of more than one
 /// text ([`spells_one`]) or its `NOT`, or an `AND` of such.
 pub(super) open spec fn plain_test(of: Expr) -> bool
     decreases of,
@@ -1339,12 +1339,21 @@ pub(super) open spec fn plain_test(of: Expr) -> bool
             Says::Not(y) => plain_test(*y),
             Says::Compare(op, _, _) => op is Eq && plain_test(*x),
             Says::Like(_) => plain_test(*x),
+            Says::In(_, negated, _) => !negated && plain_test(*x),
             _ => false,
         },
+        Says::In(x, _, values) => meaning::column_name(*x) is Some && forall|i: int|
+            0 <= i < values@.len() ==> meaning::row_free(#[trigger] values@[i]),
         Says::All(parts) => forall|i: int|
             0 <= i < parts@.len() ==> plain_test(#[trigger] parts@[i]),
         _ => false,
     }
+}
+
+/// Whether a value that is null on every row is in the list of an `IN`.
+pub(super) open spec fn lists_null(q: Asked, of: Expr) -> bool {
+    of.says matches Says::In(_, _, values) && exists|i: int|
+        0 <= i < values@.len() && meaning::null_for_all(q, #[trigger] values@[i])
 }
 
 /// Whether nothing in an expression is an equality, a pattern that is one
@@ -1459,7 +1468,9 @@ pub(super) open spec fn asks_no_null(of: Expr) -> bool {
 /// keeps a row without `n`, and `NOT (n IS NULL AND n == 1)` none. So no other part reads
 /// a column that such a part ([`asks_null`]) does. And as the engine makes `A OR (B AND
 /// C)` of `(A OR B) AND (A OR C)`, which may leave `x IS NULL` by itself, two `OR`s that
-/// read one column do not ask for null.
+/// read one column do not ask for null. An `IN` under a `NOT` is null on every row where
+/// its list has a null ([`lists_null`]), and the engine moves a `NOT` over an `AND` or an
+/// `OR` to their parts: no part of either has such a list.
 ///
 /// This is of one condition. The engine joins two `WHERE`s in a row, and reads a column
 /// that an `EVAL` copies as the one it copies, before it looks: a contradiction across
@@ -1471,6 +1482,10 @@ pub(super) open spec fn agrees_before_rows(q: Asked, choosing: bool, of: Expr) -
     } else {
         found_as_meant(q, of)
     }
+    &&& choosing && (of.says is All || of.says is Any) ==> everywhere(
+        of,
+        |e: Expr| !lists_null(q, e),
+    )
     &&& choosing ==> (of.says matches Says::All(parts) ==> forall|i: int, j: int|
         0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && #[trigger] meet_in_a_column(
             parts@[i],
@@ -1580,7 +1595,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
         Says::Like(l) => super::like_proof::like_waits(l),
-        Says::In(..) | Says::InQuery(..) => true,
+        Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
         Says::Cast(..) => true,
         Says::Chain(..) => super::arithmetic_proof::waits_chain(of) || meaning::row_free(of),
@@ -1589,6 +1604,13 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         )),
         _ => false,
     }
+}
+
+/// Whether an expression is an `IN` of a casing, or a comparison with one on a side.
+pub(super) open spec fn in_of_casing(of: Expr) -> bool {
+    let of_casing = |e: Expr| e.says matches Says::In(x, _, _) && meaning::is_casing(*x);
+    of_casing(of) || (of.says matches Says::Compare(_, left, right) && (of_casing(*left)
+        || of_casing(*right)))
 }
 
 /// Whether no part of an expression [`waits`].
