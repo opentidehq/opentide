@@ -39,6 +39,8 @@ mod dates;
 mod depths;
 mod each;
 #[cfg(verus_keep_ghost)]
+mod event_row;
+#[cfg(verus_keep_ghost)]
 mod event_rows;
 mod exists;
 mod expr;
@@ -47,6 +49,8 @@ mod fields;
 mod fits;
 #[cfg(verus_keep_ghost)]
 mod found;
+#[cfg(verus_keep_ghost)]
+mod found_events;
 #[cfg(verus_keep_ghost)]
 mod found_groups;
 mod funcs;
