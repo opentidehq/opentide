@@ -4,15 +4,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::given::{are_open, lemma_open_both};
-#[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan, lemma_sequence_opens, lemma_step_opens};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{taken, taken_if};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, missing_key, often, sequence_of};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{Part, open_if, open_in, opens, plan, some_steps};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{self as formal, SequenceOf, Slot};
 #[cfg(verus_keep_ghost)]
@@ -39,7 +33,7 @@ use crate::module::{Choice, Plan, Step};
 #[cfg(verus_keep_ghost)]
 use crate::occurred::lemma_filtered_same;
 #[cfg(verus_keep_ghost)]
-use crate::option::{chosen_if, span_of_if};
+use crate::option::chosen_if;
 use crate::option::{limit, span, word, word_if};
 use crate::scope::Here;
 #[cfg(verus_keep_ghost)]
@@ -48,7 +42,7 @@ use crate::scope::suits;
 use crate::table::{Line, lines_of};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, module_of, plan_of, span_of, step_of, steps_of};
+use crate::view::{chosen, plan_of, span_of, step_of, steps_of};
 
 /// The options of a `sequence`, taken.
 #[verus_verify]
@@ -144,8 +138,6 @@ pub open(crate) spec fn is_told(w: Here, p: Plan, t: Told) -> bool {
 
 /// A longest time, where there is one.
 #[verus_spec(r =>
-    requires
-        are_open(*w.env, open_if(span_of_if(*c))),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> longest(f, *c) == limit_of(r),
@@ -162,8 +154,6 @@ fn within_of(w: &Here<'_>, c: &Option<Choice<i64>>) -> Result<Option<Value>, End
 
 /// The options of a step.
 #[verus_spec(r =>
-    requires
-        are_open(*w.env, opens(Part::Step(step_of(*of)))),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> are_limits(f, *of, r),
@@ -172,7 +162,6 @@ fn within_of(w: &Here<'_>, c: &Option<Choice<i64>>) -> Result<Option<Value>, End
         },
 )]
 fn limits_of(w: &Here<'_>, of: &Step) -> Result<Limits, Ended> {
-    proof! { broadcast use lemma_open_both; }
     Ok(Limits {
         within: within_of(w, &of.within)?,
         edge: word_if(w.env, &of.edge)?,
@@ -182,8 +171,6 @@ fn limits_of(w: &Here<'_>, of: &Step) -> Result<Limits, Ended> {
 
 /// How many times a step stands.
 #[verus_spec(r =>
-    requires
-        are_open(*w.env, opens(Part::Step(step_of(*of)))),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> often(f.env, step_of(*of).times) == r,
@@ -192,7 +179,6 @@ fn limits_of(w: &Here<'_>, of: &Step) -> Result<Limits, Ended> {
         },
 )]
 fn times_of(w: &Here<'_>, of: &Step) -> Result<u64, Ended> {
-    proof! { broadcast use lemma_open_both; }
     let n = limit(w.env, &of.times)?;
     Ok(if n == 0 { 1 } else { n })
 }
@@ -200,8 +186,6 @@ fn times_of(w: &Here<'_>, of: &Step) -> Result<u64, Ended> {
 /// The options of all steps, and how many times each stands.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
-    requires
-        all_held(*w, some_steps(steps_of(*steps))),
     ensures
         match r {
             Ok((limits, times)) => limits@.len() == steps@.len() && times@.len() == steps@.len()
@@ -218,7 +202,6 @@ fn all_limits(w: &Here<'_>, steps: &Vec<Step>) -> Result<(Vec<Limits>, Vec<u64>)
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            all_held(*w, some_steps(steps_of(*steps))),
             i <= steps@.len(),
             limits@.len() == i,
             times@.len() == i,
@@ -228,7 +211,6 @@ fn all_limits(w: &Here<'_>, steps: &Vec<Step>) -> Result<(Vec<Limits>, Vec<u64>)
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
-        proof! { lemma_step_opens(*w, *steps, i as int); }
         limits.push(limits_of(w, &steps[i])?);
         times.push(times_of(w, &steps[i])?);
         i += 1;
@@ -397,7 +379,6 @@ proof fn lemma_is_told(w: Here, p: Plan, t: Told)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        all_held(*w, plan(plan_of(*p))),
         p is Sequence,
     ensures
         match r {
@@ -424,10 +405,6 @@ pub(crate) fn told(w: &Here<'_>, p: &Plan) -> Result<Told, Ended> {
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! {
-        lemma_plan(module_of(*w.module), *p);
-        lemma_sequence_opens(*w, *p);
-    }
     let (limits, times) = all_limits(w, steps)?;
     let edges = match until {
         Some(until) => Some(word(w.env, &until.edges)?),

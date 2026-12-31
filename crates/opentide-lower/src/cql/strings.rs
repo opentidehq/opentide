@@ -10,6 +10,7 @@ use opentide_core::ByteSpan;
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::{Case, Dialect, Span, Truth};
 
+use super::compute::numeric::formulas;
 use super::filter::RAW;
 use super::filter::text_test;
 use super::{Columns, Flow, Lowerer};
@@ -93,36 +94,8 @@ impl Lowerer<'_> {
         let field = call.literal("field")?;
         let read = self.read(&field, cols, at).0;
         let text = self.at(Term::call("cast", vec![read]).with("to", "string"), at);
-        let characters = Term::call("capture", vec![text.again()])
-            .with("pattern", "(?s).")
-            .with("dialect", "java")
-            .with("group", 0_u32)
-            .with("case", "exact")
-            .with("all", true);
-        let characters = self.at(characters, at);
         let (one, other) = (self.name("character"), self.name("character"));
-        let element = |of: &Self, name: &str| of.at(Term::element(name), at);
-        let same = Predicate::test(
-            element(self, &other),
-            Op::Eq(Some(Case::Exact.into())),
-            vec![element(self, &one)],
-            Truth::False,
-        );
-        let same = self.at(same, at);
-        let these = Term::call("list_filter", vec![characters.again()])
-            .with("as", other.as_str())
-            .with("where", same);
-        let count = self.at(Term::call("size", vec![self.at(these, at)]), at);
-        let all = self.at(Term::call("size", vec![characters.again()]), at);
-        let share = Term::call("divide", vec![count.again(), all.again()]).with("result", "real");
-        let inverse = Term::call("divide", vec![all, count]).with("result", "real");
-        let bits = Term::call("log", vec![self.at(inverse, at)]).with("base", 2_u32);
-        let part = Term::call("multiply", vec![self.at(share, at), self.at(bits, at)]);
-        let distinct = self.at(Term::call("list_distinct", vec![characters]), at);
-        let parts = Term::call("list_map", vec![distinct])
-            .with("as", one.as_str())
-            .with("do", self.at(part, at));
-        let sum = self.at(Term::call("list_sum", vec![self.at(parts, at)]), at);
+        let sum = formulas::entropy(&self.s, &text, (&one, &other), at);
         // What a character is beyond ASCII, and what an empty text gives, no
         // page says.
         let beyond = self.found(text.again(), r"[^\x00-\x7F]", at);

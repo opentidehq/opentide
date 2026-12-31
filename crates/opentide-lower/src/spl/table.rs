@@ -1,4 +1,7 @@
 //! What is known of the rows between two stages.
+//!
+//! Verus: out of scope (rule 1): the state between two stages, and the terms that
+//! read it
 
 use std::collections::BTreeMap;
 
@@ -109,7 +112,6 @@ impl Table {
     }
 
     /// Rows with these columns.
-    // unproved(pending #5244)
     pub(super) fn of(plan: Plan, columns: BTreeMap<String, Column>, order: Running) -> Self {
         let clock = if columns.contains_key("_time") {
             Clock::Column
@@ -134,7 +136,6 @@ impl Table {
     }
 
     /// What is known of a column.
-    // unproved(pending #5244)
     pub(super) fn column(&self, name: &str) -> Column {
         match (name, self.clock) {
             ("_time", Clock::Own) => return Column::one(Kind::Time),
@@ -147,7 +148,6 @@ impl Table {
     }
 
     /// Whether rows may have it.
-    // unproved(pending #5244)
     pub(super) fn may_have(&self, name: &str) -> bool {
         !self.closed
             || self.columns.contains_key(name)
@@ -155,7 +155,6 @@ impl Table {
     }
 
     /// The term that reads a column.
-    // unproved(pending #5244)
     pub(super) fn read(&self, name: &str) -> Term {
         match name {
             "_time" if self.clock == Clock::Own => Term::field("$time", None),
@@ -167,7 +166,6 @@ impl Table {
     }
 
     /// The time a row has, for what goes by time.
-    // unproved(pending #5244)
     pub(super) fn time(&self) -> Option<Term> {
         match self.clock {
             Clock::Own => Some(Term::field("$time", None)),
@@ -180,7 +178,6 @@ impl Table {
     }
 
     /// A column a stage sets.
-    // unproved(pending #5244)
     pub(super) fn set(&mut self, name: &str, column: Column) {
         if name == "_time" {
             self.clock = Clock::Column;
@@ -189,7 +186,6 @@ impl Table {
     }
 
     /// A column a stage takes away.
-    // unproved(pending #5244)
     pub(super) fn unset(&mut self, name: &str) {
         if name == "_time" {
             self.clock = Clock::Gone;
@@ -198,7 +194,6 @@ impl Table {
     }
 
     /// The order it runs in, for the node that reads it.
-    // unproved(pending #5244)
     pub(super) fn running(&self, profile: &Profile) -> Choice<Order> {
         match &self.order {
             Running::By(keys) => Choice::of(ordered(keys.iter().map(|(t, d)| (t.again(), *d)))),
@@ -207,7 +202,6 @@ impl Table {
     }
 
     /// The other way round.
-    // unproved(pending #5244)
     pub(super) fn backwards(&self, profile: &Profile) -> Choice<Order> {
         match &self.order {
             Running::By(keys) => Choice::of(ordered(keys.iter().map(|(t, d)| (t.again(), !*d)))),
@@ -217,7 +211,6 @@ impl Table {
 }
 
 /// A field's name as a module writes it: a `$` at its start is twice there.
-// unproved(pending #5244)
 pub(super) fn own(name: &str) -> String {
     if name.starts_with('$') {
         format!("${name}")
@@ -227,7 +220,6 @@ pub(super) fn own(name: &str) -> String {
 }
 
 /// An order with what lacks a key last.
-// unproved(pending #5244)
 pub(super) fn ordered(keys: impl Iterator<Item = (Term, bool)>) -> Order {
     Order(
         keys.map(|(by, down)| {
@@ -263,7 +255,6 @@ pub(super) fn whole(of: i64) -> Term {
 }
 
 /// A list, or nothing where it has no element: Splunk has no empty list.
-// unproved(pending #5244)
 pub(super) fn full(list: Term) -> Term {
     let there = crate::form::Predicate::present(list.again());
     Term::choose(vec![(there, list)], None)

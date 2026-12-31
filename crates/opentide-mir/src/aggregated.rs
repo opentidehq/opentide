@@ -14,25 +14,19 @@ use opentide_semantics::function::{different, placed, present as formal_present,
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number as numbers;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{open_if, open_in};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value as Means;
 use opentide_semantics::words::Method;
 
 use crate::arithmetic::operand;
 use crate::deviation::{percentile, variance};
-use crate::given::{Ended, Given, Kernel, Lacks};
+use crate::given::{Ended, Environment, Kernel, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{are_open, given_by, lacking, lemma_open_both};
-#[cfg(verus_keep_ghost)]
-use crate::held::own_opens;
+use crate::given::{given_of, lacking};
 use crate::keyed::again;
 #[cfg(verus_keep_ghost)]
 use crate::lists::by_key;
 use crate::lists::{extreme, list_distinct, list_sort, present};
 use crate::module::{Agg, Aggregate, Choice};
-#[cfg(verus_keep_ghost)]
-use crate::option::limit_of_if;
 use crate::option::{limit, word};
 #[cfg(verus_keep_ghost)]
 use crate::sums::adds;
@@ -47,12 +41,12 @@ verus! {
 
 /// Whether this is what every environment at hand gives.
 pub open(crate) spec fn is_given(
-    g: Given,
+    g: Environment,
     of: spec_fn(Env) -> Means,
     r: Result<Value, Ended>,
 ) -> bool {
     match r {
-        Ok(v) => forall|e: Env| #[trigger] extends(e, given_by(g)) ==> of(e) == value_of(v),
+        Ok(v) => forall|e: Env| #[trigger] extends(e, given_of(g)) ==> of(e) == value_of(v),
         Err(Ended::Lacks(what)) => lacking(g, what),
         Err(_) => false,
     }
@@ -224,8 +218,6 @@ pub(crate) fn how_many(n: usize) -> Result<Value, Ended> {
 
 /// The first values, up to the most it holds, as a list.
 #[verus_spec(r =>
-    requires
-        are_open(*g, open_if(limit_of_if(*max))),
     ensures
         is_given(
             *g,
@@ -234,7 +226,7 @@ pub(crate) fn how_many(n: usize) -> Result<Value, Ended> {
         ),
 )]
 fn some_listed(
-    g: &Given<'_>,
+    g: &Environment,
     a: &Aggregate,
     max: &Option<Choice<u64>>,
     all: Vec<Value>,
@@ -275,7 +267,6 @@ fn root(v: Value) -> Result<Value, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        are_open(*g, own_opens(aggregate_of(*a))),
         aggregate_well(aggregate_of(*a), true),
     ensures
         is_given(
@@ -289,8 +280,11 @@ fn root(v: Value) -> Result<Value, Ended> {
             r,
         ),
 )]
-pub(crate) fn aggregated(g: &Given<'_>, a: &Aggregate, every: &Vec<Value>) -> Result<Value, Ended> {
-    proof! { broadcast use lemma_open_both; }
+pub(crate) fn aggregated(
+    g: &Environment,
+    a: &Aggregate,
+    every: &Vec<Value>,
+) -> Result<Value, Ended> {
     let read = present(every);
     let sums = to_add(&read);
     proof! {
@@ -383,7 +377,6 @@ pub(crate) fn aggregated(g: &Given<'_>, a: &Aggregate, every: &Vec<Value>) -> Re
 /// A percentile of values in any order.
 #[verus_spec(r =>
     requires
-        are_open(*g, open_in(chosen(*method))),
         of@.len() > 0,
         forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),
         is_percent(value_of(*p)),
@@ -399,7 +392,7 @@ pub(crate) fn aggregated(g: &Given<'_>, a: &Aggregate, every: &Vec<Value>) -> Re
         ),
 )]
 fn in_hundred(
-    g: &Given<'_>,
+    g: &Environment,
     of: &Vec<Value>,
     p: &Value,
     method: &Choice<Method>,
@@ -418,14 +411,14 @@ fn in_hundred(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(r) => r == v && forall|e: Env, site: Site| #[trigger] extends(e, given_by(*g)) ==> (
+            Ok(r) => r == v && forall|e: Env, site: Site| #[trigger] extends(e, given_of(*g)) ==> (
                 a.estimate is None || (a.estimate->Some_0.exact_up_to matches Some(n) && many <= n)
                 || #[trigger] (e.estimates)(site, value_of(v)) == value_of(v)),
             Err(why) => why == Ended::Lacks(Lacks::Estimate) && lacking(*g, Lacks::Estimate),
         },
 )]
 pub(crate) fn estimated(
-    g: &Given<'_>,
+    g: &Environment,
     a: &Aggregate,
     v: Value,
     many: usize,
@@ -437,7 +430,7 @@ pub(crate) fn estimated(
         Some(n) if many as u64 <= n => return Ok(v),
         _ => {}
     }
-    if g.env.exact {
+    if g.exact {
         Ok(v)
     } else {
         Err(Ended::Lacks(Lacks::Estimate))

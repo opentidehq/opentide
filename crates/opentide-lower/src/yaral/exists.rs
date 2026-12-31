@@ -6,48 +6,47 @@
 //! condition cannot hold without is joined with an inner join, and any other
 //! with an outer one, above which the condition counts its events.
 //!
-//! Verus: pending #5246
+//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
+//! of it is what `crate::seal` lets through
 
 use std::collections::BTreeSet;
 
-use opentide_yaral::reading::{Kind, Least, Part, Query, Says};
+use opentide_parse::ast::AstNode;
+use opentide_yaral::SyntaxKind as K;
+use opentide_yaral::ast::{self, Expr};
 
+use super::expr::{chain, unparen};
 use super::fields::Source;
-use super::query::{assignment, bare_variable, compared_to_none, counted, part_of, said};
-use super::{Ctx, Lowering, NEST, walk};
+use super::funcs::call_name;
+use super::query::{Parts, bare_variable, compared_to_none, counted, part_of};
+use super::{Ctx, Lowering, NEST, span};
 use crate::form::{Boxed, Constant, Op, Predicate, Term, Why};
+use crate::seal::Connective;
 use crate::words::Truth;
 
 /// The marker of a row of an input whose rows have no id.
 pub(super) const ROW: &str = "$row";
 
 /// The operand of `not x` and `!x`.
-// unproved(pending #5246)
-pub(super) fn denied(part: &Part) -> Option<&Part> {
-    match &part.is {
-        Kind::Not(of) => Some(of),
+pub(super) fn denied(expr: &Expr) -> Option<Expr> {
+    match expr {
+        Expr::NotExpr(n) => n.operand(),
+        Expr::UnaryExpr(u) if u.op().is_some_and(|t| t.text() == "!") => u.operand(),
         _ => None,
     }
 }
 
-/// The parts of `any of [..]`, and how many have to hold. A number past every
-/// list is more than it has.
-// unproved(pending #5246)
-pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
-    let Kind::Of(least, parts) = &of.is else {
-        return None;
-    };
-    let least = match *least {
-        Least::Any => 1,
-        Least::All => parts.len(),
-        Least::Number(n) => n,
-        Least::Past => usize::MAX,
+/// The parts of `any of [..]`, and how many have to hold.
+pub(super) fn some_of(of: &ast::OfExpr) -> Option<(usize, Vec<Expr>)> {
+    let parts: Vec<Expr> = of.terms()?.exprs().take(100).collect();
+    let quantifier = of.quantifier()?;
+    let least = match quantifier.text().to_ascii_lowercase().as_str() {
+        "any" => 1,
+        "all" => parts.len(),
+        n => n.parse().ok()?,
     };
     Some((least, parts))
 }
-
-/// The most parts of `any of [..]` that are lowered.
-const PARTS: usize = 100;
 
 /// Those that at least `least` of the sets have.
 fn shared(sets: &[BTreeSet<usize>], least: usize) -> BTreeSet<usize> {
@@ -75,25 +74,27 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs that have to have an event for `expr` to be `sense`.
-    // unproved(pending #5246)
-    fn needed(&self, expr: &Part, sense: bool, depth: u32) -> BTreeSet<usize> {
+    fn needed(&self, expr: &Expr, sense: bool, depth: u32) -> BTreeSet<usize> {
         if depth >= NEST {
             return BTreeSet::new();
         }
-        if let Some(inner) = denied(expr) {
-            return self.needed(inner, !sense, depth + 1);
+        let expr = unparen(expr.clone());
+        if let Some(inner) = denied(&expr) {
+            return self.needed(&inner, !sense, depth + 1);
         }
-        let (parts, least) = match &expr.is {
-            Kind::And(parts) => {
+        let (parts, least) = match &expr {
+            Expr::AndExpr(_) => {
+                let parts = chain(&expr, Connective::All);
                 let all = parts.len();
-                (parts.as_slice(), if sense { all } else { 1 })
+                (parts, if sense { all } else { 1 })
             }
-            Kind::Or(parts) => {
+            Expr::OrExpr(_) => {
+                let parts = chain(&expr, Connective::Any);
                 let all = parts.len();
-                (parts.as_slice(), if sense { 1 } else { all })
+                (parts, if sense { 1 } else { all })
             }
-            Kind::Of(..) => {
-                let Some((least, parts)) = some_of(expr) else {
+            Expr::OfExpr(of) => {
+                let Some((least, parts)) = some_of(of) else {
                     return BTreeSet::new();
                 };
                 let all = parts.len();
@@ -107,7 +108,7 @@ impl Lowering<'_, '_> {
                 )
             }
             _ => {
-                return match part_of(expr) {
+                return match part_of(&expr) {
                     // What it says where there is no event is not `sense`.
                     Some((name, of_none)) if of_none != sense => self.inputs_of(&name),
                     _ => BTreeSet::new(),
@@ -125,22 +126,18 @@ impl Lowering<'_, '_> {
     }
 
     /// Finds the inputs a detection may have no event of.
-    // unproved(pending #5246)
-    pub(super) fn find_optional(&mut self, parts: &Query) {
+    pub(super) fn find_optional(&mut self, parts: &Parts) {
         let mut named = BTreeSet::new();
         let mut needed = BTreeSet::new();
         for statement in &parts.condition {
-            let Says::Part(expr) = &statement.says else {
+            let ast::Statement::Expr(expr) = statement else {
                 continue;
             };
             needed.append(&mut self.needed(expr, true, 0));
-            for part in walk(expr) {
-                // The variable of a field's path is named too.
-                let name = match &part.is {
-                    Kind::Field(path) if !path.of.is_empty() => Some(path.of.clone()),
-                    _ => counted(part).map(|(name, _)| name),
-                };
-                if let Some(name) = name {
+            for node in expr.syntax().descendants() {
+                if matches!(node.kind(), K::VARIABLE | K::COUNT_REF)
+                    && let Some((name, _)) = Expr::cast(node).as_ref().and_then(counted)
+                {
                     named.append(&mut self.inputs_of(&name));
                 }
             }
@@ -157,21 +154,17 @@ impl Lowering<'_, '_> {
 
     /// Whether a rule without `match` has to count, which makes its detections
     /// groups.
-    // unproved(pending #5246)
-    pub(super) fn counts_in(&self, parts: &Query) -> bool {
-        let counted =
-            |v: &String| self.input_named(v).is_none() && self.placeholders.contains_key(v);
+    pub(super) fn counts_in(&self, parts: &Parts) -> bool {
         parts.condition.iter().any(|statement| {
-            if let Says::Cross(variables) = &statement.says {
-                return variables.iter().any(counted);
-            }
-            said(statement).is_some_and(|expr| {
-                walk(expr).any(|part| match &part.is {
-                    Kind::Count(_) => true,
-                    Kind::Variable(v) => counted(v),
-                    Kind::Field(path) => !path.of.is_empty() && counted(&path.of),
-                    _ => false,
-                })
+            statement.syntax().descendants().any(|n| match n.kind() {
+                K::COUNT_REF => true,
+                K::VARIABLE => Expr::cast(n)
+                    .as_ref()
+                    .and_then(bare_variable)
+                    .is_some_and(|v| {
+                        self.input_named(&v).is_none() && self.placeholders.contains_key(&v)
+                    }),
+                _ => false,
             })
         })
     }
@@ -187,14 +180,13 @@ impl Lowering<'_, '_> {
 
     /// `$e` as a test of how many there are, or nothing where a part says
     /// something else.
-    // unproved(pending #5246)
-    pub(super) fn existence(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
-        let at = part.at;
+    pub(super) fn existence(&mut self, part: &Expr, ctx: Ctx) -> Option<Predicate> {
+        let at = span(part.syntax());
         let place = self.session.place(at);
         let zero = Term::constant(Constant::Int(0)).at(place, &[]);
-        if let Kind::Compare(left, _, right, _) = &part.is {
+        if let Expr::Comparison(c) = part {
             // How many rows of a table there are is known only as none or some.
-            let sides: [&Part; 2] = [left, right];
+            let sides = [c.left()?, c.right()?].map(unparen);
             let table = sides.iter().any(|s| {
                 counted(s).is_some_and(|(name, _)| {
                     self.input_counted(&name).is_some_and(|i| self.has_no_id(i))
@@ -202,10 +194,10 @@ impl Lowering<'_, '_> {
             });
             let with_zero = sides
                 .iter()
-                .any(|s| matches!(s.is, Kind::Int(0)) && self.session.written(s.at) == "0");
+                .any(|s| matches!(s, Expr::Literal(l) if l.syntax().text() == "0"));
             return (table && !with_zero).then(|| self.boxed_as(part, "yaral.count", ctx));
         }
-        let Kind::Variable(_) = part.is else {
+        let Expr::Variable(_) = part else {
             return None;
         };
         let (name, _) = counted(part)?;
@@ -234,29 +226,29 @@ impl Lowering<'_, '_> {
     }
 
     /// `any of [..]`, `all of [..]` and `2 of [..]`.
-    // unproved(pending #5246)
-    pub(super) fn of_truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
-        let Some((least, parts)) = some_of(expr) else {
+    pub(super) fn of_truth(
+        &mut self,
+        expr: &Expr,
+        of: &ast::OfExpr,
+        ctx: Ctx,
+        depth: u32,
+    ) -> Predicate {
+        let Some((least, parts)) = some_of(of) else {
             return self.boxed_truth(expr, ctx);
         };
-        // One of more parts is a box as a whole, with its text: never a test
-        // of the first of them.
-        if parts.len() > PARTS {
-            return self.boxed_truth(expr, ctx);
-        }
-        let place = self.session.place(expr.at);
+        let place = self.session.place(span(expr.syntax()));
         let all = parts.len();
         let parts: Vec<Predicate> = parts
             .iter()
             .map(|p| self.truth(p, ctx, depth + 1))
             .collect();
-        // `all` and `any` where they say the same. Else the parts that hold are
-        // counted, which for none asked is always enough, and for more than
-        // there are never.
-        if all > 0 && least == all {
+        if all == 0 || least == 0 || least > all {
+            return self.boxed_truth(expr, ctx);
+        }
+        if least == all {
             return Predicate::all(parts);
         }
-        if all > 0 && least == 1 {
+        if least == 1 {
             return Predicate::some_of(parts);
         }
         let held = parts.into_iter().map(|p| Term::bool(p).at(place, &[]));
@@ -274,29 +266,30 @@ impl Lowering<'_, '_> {
 
     /// Whether the condition may hold of a window without events, whose counts
     /// and sums are 0. What is not known may.
-    // unproved(pending #5246)
-    pub(super) fn may_hold_of_none(&self, parts: &Query) -> bool {
+    pub(super) fn may_hold_of_none(&self, parts: &Parts) -> bool {
         let zero: BTreeSet<String> = parts
             .outcome
             .iter()
             .filter_map(|statement| {
-                let (left, _, right) = assignment(statement)?;
-                let name = bare_variable(left)?;
-                let Kind::Call(call) = &right.is else {
+                let ast::Statement::Expr(Expr::Comparison(c)) = statement else {
                     return None;
                 };
-                let zero = matches!(call.name.as_str(), "count" | "count_distinct" | "sum");
+                let name = bare_variable(&c.left()?)?;
+                let Expr::FunctionCall(call) = unparen(c.right()?) else {
+                    return None;
+                };
+                let zero = matches!(
+                    call_name(&call).as_str(),
+                    "count" | "count_distinct" | "sum"
+                );
                 zero.then_some(name)
             })
             .collect();
         !parts.condition.is_empty()
-            && parts
-                .condition
-                .iter()
-                .all(|statement| match &statement.says {
-                    Says::Part(expr) => holds_of_none(expr, &zero, 0) != Some(false),
-                    Says::Cross(_) | Says::Outer(_) => true,
-                })
+            && parts.condition.iter().all(|statement| match statement {
+                ast::Statement::Expr(expr) => holds_of_none(expr, &zero, 0) != Some(false),
+                ast::Statement::CrossJoin(_) | ast::Statement::OuterJoin(_) => true,
+            })
     }
 
     /// The box of the windows that have no event.
@@ -307,15 +300,15 @@ impl Lowering<'_, '_> {
 
 /// What a condition says of a window without events, if that is known. `zero`
 /// has the outcome variables that are 0 there.
-// unproved(pending #5246)
-fn holds_of_none(expr: &Part, zero: &BTreeSet<String>, depth: u32) -> Option<bool> {
+fn holds_of_none(expr: &Expr, zero: &BTreeSet<String>, depth: u32) -> Option<bool> {
     if depth >= NEST {
         return None;
     }
-    if let Some(inner) = denied(expr) {
-        return holds_of_none(inner, zero, depth + 1).map(|b| !b);
+    let expr = unparen(expr.clone());
+    if let Some(inner) = denied(&expr) {
+        return holds_of_none(&inner, zero, depth + 1).map(|b| !b);
     }
-    let says = |parts: &[Part], decides: bool| {
+    let says = |parts: Vec<Expr>, decides: bool| {
         let parts: Vec<Option<bool>> = parts
             .iter()
             .map(|p| holds_of_none(p, zero, depth + 1))
@@ -328,19 +321,19 @@ fn holds_of_none(expr: &Part, zero: &BTreeSet<String>, depth: u32) -> Option<boo
             Some(!decides)
         }
     };
-    match &expr.is {
-        Kind::And(parts) => says(parts, false),
-        Kind::Or(parts) => says(parts, true),
-        Kind::Variable(name) if zero.contains(name) => None,
-        Kind::Compare(left, sign, right, _) => {
-            let named = |e: &Part| {
+    match &expr {
+        Expr::AndExpr(_) => says(chain(&expr, Connective::All), false),
+        Expr::OrExpr(_) => says(chain(&expr, Connective::Any), true),
+        Expr::Variable(_) if bare_variable(&expr).is_some_and(|n| zero.contains(&n)) => None,
+        Expr::Comparison(c) => {
+            let named = |e: &Expr| {
                 let (name, count) = counted(e)?;
                 (count || zero.contains(&name)).then_some(name)
             };
-            compared_to_none(left, *sign, right, &named).map(|(_, of_none)| of_none)
+            compared_to_none(c, &named).map(|(_, of_none)| of_none)
         }
-        Kind::Of(..) => {
-            let (least, parts) = some_of(expr)?;
+        Expr::OfExpr(of) => {
+            let (least, parts) = some_of(of)?;
             let parts: Vec<Option<bool>> = parts
                 .iter()
                 .map(|p| holds_of_none(p, zero, depth + 1))
@@ -352,6 +345,6 @@ fn holds_of_none(expr: &Part, zero: &BTreeSet<String>, depth: u32) -> Option<boo
                 (count(Some(true)) + count(None) < least).then_some(false)
             }
         }
-        _ => part_of(expr).map(|(_, of_none)| of_none),
+        _ => part_of(&expr).map(|(_, of_none)| of_none),
     }
 }

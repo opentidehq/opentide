@@ -23,7 +23,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::values::{all_items, field_value, literal_or, named_value, written_int};
 #[cfg(verus_keep_ghost)]
-use super::{Asked, is_array, items_of, literal, literal_of, open_name, written_number};
+use super::{Asked, is_array, items_of, literal, literal_of, open_name, other, written_number};
 
 verus! {
 
@@ -106,9 +106,10 @@ pub open spec fn math_of(name: Text, v: Value) -> Value {
 }
 
 /// `math:mod` (functions-math-mod): "floor modulus", and "Both the field or
-/// divisor are floor rounded before the calculation".
+/// divisor are floor rounded before the calculation", as the doubles that
+/// `math:` functions read.
 pub open spec fn mod_of(v: Value, by: Value) -> Value {
-    modulo(floor_of(v), floor_of(by), Whole::Floor)
+    modulo(floor_of(double(v)), floor_of(double(by)), Whole::Floor)
 }
 
 /// The second number of `math:mod` and `math:pow`: a number that the query
@@ -139,7 +140,7 @@ pub open spec fn math_given(q: Asked, name: Text, args: Seq<(Text, Arg)>) -> Opt
                 }
             } else if name == "math:pow"@ {
                 match number_or_field(q, args, "exponent"@) {
-                    Some(by) => Some(power(v, by)),
+                    Some(by) => Some(power(double(v), double(by))),
                     None => None,
                 }
             } else {
@@ -151,27 +152,25 @@ pub open spec fn math_given(q: Asked, name: Text, args: Seq<(Text, Arg)>) -> Opt
 }
 
 /// Which way a half goes: "No page says which way round() takes a number
-/// exactly half way" (profile, `round_half`). The candidates are taken in the
-/// order of the module language's `half`: away from zero, to even, up.
+/// exactly half way" (profile, `round_half`): up, or away from zero.
 pub open spec fn half_of(q: Asked) -> Half {
-    let nth = (q.env.opened)(open_name("round_half"@)).nth;
-    if nth == 1 {
-        Half::Even
-    } else if nth == 2 {
-        Half::Up
-    } else {
+    if other(q, "round_half"@) {
         Half::Away
+    } else {
+        Half::Up
     }
 }
 
-/// `round()` (functions-round): `how` is `round`, `floor` or `ceil`.
+/// `round()` (functions-round): `how` is `round`, `floor` or `ceil`, of the
+/// value as a double.
 pub open spec fn round_of(q: Asked, how: Text, v: Value) -> Option<Value> {
+    let c = double(v);
     if how == "round"@ {
-        Some(round(v, half_of(q), 0))
+        Some(round(c, half_of(q), 0))
     } else if how == "floor"@ {
-        Some(floor_of(v))
+        Some(floor_of(c))
     } else if how == "ceil"@ {
-        Some(ceil_of(v))
+        Some(ceil_of(c))
     } else {
         None
     }
@@ -266,9 +265,10 @@ pub open spec fn number_in(q: Asked, s: Text, radix: int) -> Value {
     }
 }
 
-/// `parseInt()` (functions-parseint) of a text. What a minus gives, "the
-/// conversion is always unsigned", is open (`parse_int_sign`, and for another
-/// base `parse_int_range`); a text that is no such digits gives no value.
+/// `parseInt()` (functions-parseint) of a text. A text that is no such digits
+/// gives no value. What digits with a minus give, "the conversion is always
+/// unsigned", is open: in base 10 no value or the number (`parse_int_sign`),
+/// in another anything (`parse_int_range`).
 ///
 /// None, the vendor's answer, for a prefix the page does not settle: it names
 /// `0x` and `16#` ("other than 0x and 16#"), so `0X` is not said, nor is what
@@ -277,15 +277,21 @@ pub open spec fn parse_int_of(q: Asked, v: Value, radix: int, little: bool) -> O
     match as_text(v) {
         None => Some(Value::Missing),
         Some(s) => if s.len() > 0 && s[0] == '-' {
+            let digits = if radix == 16 {
+                unprefixed(s.skip(1))
+            } else {
+                s.skip(1)
+            };
             Some(
-                left_open(
-                    q,
-                    if radix == 10 {
-                        "parse_int_sign"@
-                    } else {
-                        "parse_int_range"@
-                    },
-                ),
+                if !all_digits(digits, radix) {
+                    Value::Missing
+                } else if radix != 10 {
+                    left_open(q, "parse_int_range"@)
+                } else if other(q, "parse_int_sign"@) {
+                    cast(v, Cast::Int, None, Fraction::Floor)
+                } else {
+                    Value::Missing
+                },
             )
         } else if unprefixed(s) != s && (radix != 16 || s[1] == 'X') {
             None
@@ -330,10 +336,6 @@ pub open spec fn parse_int_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Val
 /// (`shannonEntropy`). A double, as its bits.
 pub uninterp spec fn entropy_of(text: Text) -> u64;
 
-/// The same of a text with other characters, by what `entropy_unit` says a
-/// character is there. A double, as its bits.
-pub uninterp spec fn entropy_beyond_ascii(text: Text, unit: nat) -> u64;
-
 /// Whether every character is one of ASCII.
 pub open spec fn is_ascii(s: Text) -> bool {
     forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i] as u32) < 128
@@ -348,9 +350,7 @@ pub open spec fn entropy_value(q: Asked, v: Value) -> Value {
         } else if is_ascii(s) {
             Value::Real(entropy_of(s))
         } else {
-            Value::Real(
-                entropy_beyond_ascii(s, (q.env.opened)(open_name("entropy_unit"@)).nth as nat),
-            )
+            left_open(q, "entropy_unit"@)
         },
     }
 }
@@ -395,8 +395,10 @@ pub open spec fn unit_millis(unit: Text) -> Option<int> {
     }
 }
 
-/// "A number followed by a word", with or without a space between; none for
-/// calendar units, anchors and anything else.
+/// "A number followed by a word", with or without a space between
+/// (syntax-time-relative, whose table the units are): a month is 30 days, a
+/// quarter 90, a year 365. None for a `calendar:` time, an anchor and anything
+/// else.
 pub open spec fn duration_millis(s: Text) -> Option<int> {
     let digits = leading(s);
     let rest = s.skip(digits as int);
@@ -416,11 +418,15 @@ pub open spec fn duration_millis(s: Text) -> Option<int> {
 }
 
 /// `duration()` (functions-duration): "the number of milliseconds" of a span
-/// that the query writes.
+/// that the query writes; none where it is more than an integer holds.
 pub open spec fn duration_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match literal_of(q, args, "duration"@) {
         Some(s) => match duration_millis(s) {
-            Some(n) => Some(int_value(n)),
+            Some(n) => if n <= i64::MAX {
+                Some(int_value(n))
+            } else {
+                None
+            },
             None => None,
         },
         None => None,
@@ -947,8 +953,8 @@ proof fn fact_the_bits_of_1234()
 /// number is below it: `-7` by `2` is 1.
 proof fn fact_a_floored_remainder_is_not_negative()
     ensures
-        mod_of(Value::Int(-7), Value::Int(2)) == Value::Int(1),
-        mod_of(Value::Int(7), Value::Int(2)) == Value::Int(1),
+        modulo(floor_of(Value::Int(-7)), floor_of(Value::Int(2)), Whole::Floor) == Value::Int(1),
+        modulo(floor_of(Value::Int(7)), floor_of(Value::Int(2)), Whole::Floor) == Value::Int(1),
         mod_of(Value::Int(7), Value::Missing) == Value::Missing,
 {
     reveal_with_fuel(opentide_semantics::value::one, 2);

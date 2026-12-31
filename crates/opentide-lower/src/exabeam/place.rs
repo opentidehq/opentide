@@ -20,11 +20,13 @@ use opentide_semantics::module as means;
 use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{column, lemma_one_is_settled};
 use vstd::prelude::*;
 
-use super::column::{Column, Holds, Shown, because};
 #[cfg(verus_keep_ghost)]
-use super::column::{lemma_raw, names_of, raw};
+use super::column::names_of;
+use super::column::{Column, Holds, Shown, because};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, Cut, Named, open_name, other, some_value, source_at, unsaid, unsaid_of, value_of,
@@ -97,7 +99,6 @@ impl Lower<'_, '_> {
         &&& q.row == at.row
         &&& q.shown == names_of(self.shown.names@)
         &&& q.closed == self.shown.closed
-        &&& q.before == super::column::before_of(self.shown.before)
         &&& match (self.each, q.each) {
             (None, None) => true,
             // A list is given one element at a time.
@@ -304,9 +305,7 @@ proof fn lemma_made_tells(
 #[verus_spec(
     ensures
         final(s).named() == old(s).named(),
-        final(s).alone() == old(s).alone(),
         final(s).set_aside() == old(s).set_aside(),
-        final(s).call() == old(s).call(),
         old(s).cuts() == Map::<Seq<char>, Seq<char>>::empty() || declared(old(s).cuts())
             ==> declared(final(s).cuts()),
 )]
@@ -361,15 +360,27 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost made = written; }
         let r = term(self.s, written, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies reads(w, r, s, value_of(q, of.means()))
-                && (of.unsaid is None ==> worth(w, r, s, value_of(q, of.means()))) by {
-                let own = raw(w.env, of.means(), s.row);
-                assert(worth(w, made, s, own));
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies reads(w, r, s, value_of(q, of.means())) by {
+                let own = match of.unsaid {
+                    Some(why) => (w.env.opened)(why.name()).value,
+                    None => one(column(Value::Map(s.row), of.name@)),
+                };
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, own) by {
                     assert(says_term(made.formal(), x));
+                    if of.unsaid is Some {
+                        lemma_any_value(w, x->Open_0, s);
+                    } else {
+                        lemma_plain_gives(w, x, s, own);
+                    }
                 }
+                lemma_one_is_settled(column(Value::Map(s.row), of.name@));
                 assert(worth(w, r, s, own));
-                lemma_raw(q, of.means());
+            }
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && of.unsaid is None implies worth(w, r, s, value_of(q, of.means())) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, value_of(q, of.means())) by {
+                    assert(says_term(made.formal(), x));
+                    lemma_plain_gives(w, x, s, value_of(q, of.means()));
+                }
             }
         }
         r

@@ -29,9 +29,9 @@ use crate::cast::cast;
 use crate::constant::plain;
 use crate::converted::{decoding, formatted};
 use crate::dates::{date_diff, date_part};
-use crate::given::{Ended, Environment, Given, Kernel, Lacks, alone};
+use crate::given::{Ended, Environment, Kernel, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{are_open, given_by, is_fate, lemma_open_both};
+use crate::given::{given_of, is_fate};
 use crate::keyed::{again, all_again, one};
 use crate::lists::{first_like, list_distinct, list_sort, present, slice};
 #[cfg(verus_keep_ghost)]
@@ -62,15 +62,13 @@ use crate::wording::{
 #[cfg(verus_keep_ghost)]
 use crate::zone::is_clock;
 use crate::zone::{Clocks, clock_of};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{function_opens, open_in};
 
 verus! {
 
 /// What a function's own term gives, to the definition: for `bin`, where its
 /// bins start.
 pub open spec fn is_inner(
-    g: Given,
+    g: Environment,
     f: Function,
     origin: Option<Result<Value, Ended>>,
     inner: spec_fn(int, Means) -> Fate<Means>,
@@ -84,14 +82,14 @@ pub open spec fn is_inner(
 /// Whether this is what a function gives, in every environment that gives
 /// these answers.
 pub open spec fn is_function(
-    g: Given,
+    g: Environment,
     f: Function,
     args: Seq<Means>,
     origin: Option<Result<Value, Ended>>,
     r: Result<Value, Ended>,
 ) -> bool {
     forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-        extends(e, given_by(g)) && is_inner(g, f, origin, inner) ==> is_fate(
+        extends(e, given_of(g)) && is_inner(g, f, origin, inner) ==> is_fate(
             g,
             r,
             #[trigger] formal::function(e, function_of(f), args, inner),
@@ -119,7 +117,7 @@ pub open spec fn option_ref(of: Option<&Result<Value, Ended>>) -> Option<Result<
 
 /// The same for a whole call.
 pub open spec fn is_call(
-    g: Given,
+    g: Environment,
     f: Function,
     args: Seq<Means>,
     each_element: bool,
@@ -127,7 +125,7 @@ pub open spec fn is_call(
     r: Result<Value, Ended>,
 ) -> bool {
     forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-        extends(e, given_by(g)) && is_inner(g, f, origin, inner) ==> is_fate(
+        extends(e, given_of(g)) && is_inner(g, f, origin, inner) ==> is_fate(
             g,
             r,
             #[trigger] formal::call(e, function_of(f), args, each_element, inner),
@@ -268,11 +266,9 @@ pub open spec fn chars_of(chars: Option<&String>) -> Option<opentide_semantics::
 } // verus!
 /// A text without the characters at its ends.
 #[verus_spec(r =>
-    requires
-        are_open(*g, open_in(chosen(*side))),
     ensures
         forall|e: Env, args: Seq<Means>, inner: spec_fn(int, Means) -> Fate<Means>|
-            extends(e, given_by(*g)) && args.len() > 0 && args[0] == value_of(*v) ==> is_fate(
+            extends(e, given_of(*g)) && args.len() > 0 && args[0] == value_of(*v) ==> is_fate(
                 *g,
                 r,
                 #[trigger] formal::function(
@@ -284,7 +280,7 @@ pub open spec fn chars_of(chars: Option<&String>) -> Option<opentide_semantics::
             ),
 )]
 fn trimmed(
-    g: &Given<'_>,
+    g: &Environment,
     v: &Value,
     chars: Option<&String>,
     side: &Choice<TextSide>,
@@ -317,7 +313,7 @@ fn trimmed(
     ensures
         match (named, origin) {
             (true, Some(Ok(at))) => r matches Ok(r) && value_of(r) == value_of(*at),
-            (true, Some(Err(why))) => r matches Err(r) && forall|of: Given, f: Fate<Means>|
+            (true, Some(Err(why))) => r matches Err(r) && forall|of: Environment, f: Fate<Means>|
                 #[trigger] is_fate(of, Err(*why), f) ==> is_fate(of, Err(r), f),
             (true, None) => r is Err,
             (false, _) => r matches Ok(r) && value_of(r) == match formal_one(value_of(*v)) {
@@ -358,16 +354,13 @@ fn named(v: &Value) -> Value {
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, open_in(chosen(*dialect))),
-        are_open(*g, open_in(chosen(*case))),
-        are_open(*g, open_in(chosen(*first))),
         args@.len() == 3,
     ensures
         forall|f: Function| #[trigger] is_replace(f, *dialect, *flags, *case, *first)
             ==> is_function(*g, f, values_of(*args), None, r),
 )]
 fn replaced(
-    g: &Given<'_>,
+    g: &Environment,
     args: &Vec<Value>,
     dialect: &Choice<Dialect>,
     flags: &String,
@@ -396,13 +389,12 @@ fn replaced(
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         f is Capture,
     ensures
         forall|args: Seq<Means>| args.len() > 0 && args[0] == value_of(*v)
             ==> #[trigger] is_function(*g, *f, args, None, r),
 )]
-fn captured(g: &Given<'_>, f: &Function, v: &Value, budget: &Budget) -> Result<Value, Ended> {
+fn captured(g: &Environment, f: &Function, v: &Value, budget: &Budget) -> Result<Value, Ended> {
     let Function::Capture {
         pattern,
         dialect,
@@ -416,10 +408,7 @@ fn captured(g: &Given<'_>, f: &Function, v: &Value, budget: &Budget) -> Result<V
     else {
         return Ok(Value::Missing);
     };
-    proof! {
-        reveal(formal::function);
-        broadcast use lemma_open_both;
-    }
+    proof! { reveal(formal::function); }
     let sought = Sought {
         dialect: word(g, dialect)?,
         pattern: pattern.as_str(),
@@ -444,7 +433,6 @@ fn captured(g: &Given<'_>, f: &Function, v: &Value, budget: &Budget) -> Result<V
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         is_wording(*f),
         f matches Function::Replace { dialect, .. } ==> dialect is None,
         fits_arity(*f, args@.len()),
@@ -452,7 +440,7 @@ fn captured(g: &Given<'_>, f: &Function, v: &Value, budget: &Budget) -> Result<V
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_wording(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_wording(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -462,7 +450,6 @@ fn of_wording(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, E
         assert(values_of(*args)[0] == value_of(args@[0]));
         assert(args@.len() > 1 ==> values_of(*args)[1] == value_of(args@[1]));
         assert(args@.len() > 2 ==> values_of(*args)[2] == value_of(args@[2]));
-        broadcast use lemma_open_both;
     }
     match f {
         Function::Lower { case } => Ok(change_case(v, word(g, case)?, false)),
@@ -495,7 +482,6 @@ fn of_wording(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, E
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         is_text(*f),
         fits_arity(*f, args@.len()),
         args@.len() > 0,
@@ -503,7 +489,7 @@ fn of_wording(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, E
         is_function(*g, *f, values_of(*args), None, r),
 )]
 fn of_text(
-    g: &Given<'_>,
+    g: &Environment,
     f: &Function,
     args: &Vec<Value>,
     budget: &Budget,
@@ -599,7 +585,6 @@ fn as_json(v: &Value) -> Option<Value> {
 #[verus_verify(spinoff_prover, rlimit(60))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         is_number(*f),
         fits_arity(*f, args@.len()),
         args@.len() > 0,
@@ -607,7 +592,7 @@ fn as_json(v: &Value) -> Option<Value> {
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_number(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -665,17 +650,15 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
 
 /// The clocks of a zone.
 #[verus_spec(r =>
-    requires
-        are_open(*g, open_in(option_of(*zone))),
     ensures
         match r {
             Err(Ended::Lacks(what)) => crate::given::lacking(*g, what),
             Err(_) => false,
             Ok(clock) => (exists|zone: Text| is_clock(zone, clock)) && forall|e: Env| #[trigger]
-                extends(e, given_by(*g)) ==> is_clock(taken(e, option_of(*zone)), clock),
+                extends(e, given_of(*g)) ==> is_clock(taken(e, option_of(*zone)), clock),
         },
 )]
-pub(crate) fn zone_clock(g: &Given<'_>, zone: &Choice<String>) -> Result<Clocks, Ended> {
+pub(crate) fn zone_clock(g: &Environment, zone: &Choice<String>) -> Result<Clocks, Ended> {
     let zone = name(g, zone)?;
     match clock_of(zone.as_str()) {
         Some(clock) => Ok(clock),
@@ -763,7 +746,6 @@ broadcast proof fn lemma_date_part(
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         f is Bin,
         fits_arity(*f, args@.len()),
         args@.len() > 0,
@@ -773,7 +755,7 @@ broadcast proof fn lemma_date_part(
         is_function(*g, *f, values_of(*args), option_ref(origin), r),
 )]
 fn binned(
-    g: &Given<'_>,
+    g: &Environment,
     f: &Function,
     args: &Vec<Value>,
     origin: Option<&Result<Value, Ended>>,
@@ -802,14 +784,13 @@ fn binned(
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         f is DateDiff || f is DatePart,
         fits_arity(*f, args@.len()),
         args@.len() > 0,
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-fn dated(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn dated(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         broadcast use {lemma_date_diff, lemma_date_part};
@@ -843,7 +824,6 @@ fn dated(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended>
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         is_made(*f),
         fits_arity(*f, args@.len()),
         args@.len() > 0,
@@ -853,7 +833,7 @@ fn dated(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended>
         is_function(*g, *f, values_of(*args), option_ref(origin), r),
 )]
 fn of_made(
-    g: &Given<'_>,
+    g: &Environment,
     f: &Function,
     args: &Vec<Value>,
     origin: Option<&Result<Value, Ended>>,
@@ -865,7 +845,6 @@ fn of_made(
         assert(values_of(*args)[0] == value_of(args@[0]));
         assert(args@.len() > 1 ==> values_of(*args)[1] == value_of(args@[1]));
         assert(args@.len() > 2 ==> values_of(*args)[2] == value_of(args@[2]));
-        broadcast use lemma_open_both;
     }
     match f {
         Function::Cast {
@@ -887,7 +866,6 @@ fn of_made(
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         !is_text(*f),
         !is_wording(*f),
         !is_made(*f),
@@ -898,7 +876,7 @@ fn of_made(
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_other(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_other(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -937,7 +915,6 @@ fn of_other(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, End
 /// computed with the terms.
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         !holds_terms(*f),
         fits_arity(*f, args@.len()),
         args@.len() > 0,
@@ -947,7 +924,7 @@ fn of_other(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, End
         is_function(*g, *f, values_of(*args), option_ref(origin), r),
 )]
 fn function(
-    g: &Given<'_>,
+    g: &Environment,
     f: &Function,
     args: &Vec<Value>,
     origin: Option<&Result<Value, Ended>>,
@@ -959,10 +936,7 @@ fn function(
             case,
             first,
         } => {
-            proof! {
-                assert(is_replace(*f, *dialect, *flags, *case, *first));
-                broadcast use lemma_open_both;
-            }
+            proof! { assert(is_replace(*f, *dialect, *flags, *case, *first)); }
             let r = replaced(g, args, dialect, flags, case, first, budget);
             proof! { assert(is_function(*g, *f, values_of(*args), None, r)); }
             r
@@ -1350,13 +1324,12 @@ broadcast proof fn lemma_others(
 /// The value of a function that has rules of its own for a missing argument.
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         is_choice(function_of(*f)),
     ensures
         match r {
             Err(why) => why matches Ended::Lacks(what) && crate::given::lacking(*g, what),
             Ok(v) => forall|e: Env, each_element: bool, inner: spec_fn(int, Means) -> Fate<Means>|
-                extends(e, given_by(*g)) ==> #[trigger] formal::call(
+                extends(e, given_of(*g)) ==> #[trigger] formal::call(
                     e,
                     function_of(*f),
                     values_of(*args),
@@ -1365,7 +1338,7 @@ broadcast proof fn lemma_others(
                 ) == Ok::<Means, Stop>(value_of(v)),
         },
 )]
-fn choice(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn choice(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     proof! { broadcast use {lemma_coalesce, lemma_most, lemma_listed}; }
     match f {
         Function::Coalesce { empty } => Ok(coalesce(args, word(g, empty)?)),
@@ -1379,14 +1352,12 @@ fn choice(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended
 /// What is left to compute of a call once its arguments are looked at.
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
-    requires
-        are_open(*g, function_opens(function_of(*f))),
     ensures
         match r {
             Err(why) => why matches Ended::Lacks(what) && crate::given::lacking(*g, what),
             Ok(left) => {
                 &&& forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                    extends(e, given_by(*g)) ==> #[trigger] is_ready(
+                    extends(e, given_of(*g)) ==> #[trigger] is_ready(
                         e,
                         function_of(*f),
                         values_of(*args),
@@ -1408,7 +1379,7 @@ fn choice(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended
         },
 )]
 pub(crate) fn ready(
-    g: &Given<'_>,
+    g: &Environment,
     f: &Function,
     args: &Vec<Value>,
     each_element: bool,
@@ -1473,7 +1444,6 @@ fn args_of(f: &Function, args: &Vec<Value>) -> Vec<Value> {
 /// What a function gives for each element of its first argument.
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         !holds_terms(*f),
         fits_arity(*f, args@.len()),
         args@.len() > 0,
@@ -1482,14 +1452,14 @@ fn args_of(f: &Function, args: &Vec<Value>) -> Vec<Value> {
         has_base(*f),
     ensures
         forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-            extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> is_fate(
+            extends(e, given_of(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> is_fate(
                 *g,
                 r,
                 #[trigger] by_element(e, function_of(*f), values_of(*args), inner),
             ),
 )]
 fn on_elements(
-    g: &Given<'_>,
+    g: &Environment,
     f: &Function,
     args: &Vec<Value>,
     origin: Option<&Result<Value, Ended>>,
@@ -1518,7 +1488,6 @@ fn on_elements(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            are_open(*g, function_opens(function_of(*f))),
             !holds_terms(*f),
             fits_arity(*f, args@.len()),
             now@.len() > 0,
@@ -1532,7 +1501,7 @@ fn on_elements(
             has_base(*f),
             i <= items@.len(),
             forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> #[trigger] each(
+                extends(e, given_of(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> #[trigger] each(
                     i as nat,
                     element(e, of, whole, inner),
                 ) == Ok::<Seq<Means>, Stop>(values_of(found)),
@@ -1551,7 +1520,7 @@ fn on_elements(
         };
         proof! {
             assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies is_fate(
+                extends(e, given_of(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies is_fate(
                     *g,
                     made,
                     #[trigger] element(e, of, whole, inner)(i as int),
@@ -1564,7 +1533,7 @@ fn on_elements(
                 proof! {
                     assert(values_of(found) =~= before.push(value_of(v)));
                     assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                        extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
+                        extends(e, given_of(*g)) && is_inner(*g, *f, option_ref(origin), inner)
                         implies #[trigger] each((i + 1) as nat, element(e, of, whole, inner))
                         == Ok::<Seq<Means>, Stop>(values_of(found)) by {
                         assert(each(i as nat, element(e, of, whole, inner)) == Ok::<Seq<Means>, Stop>(before));
@@ -1575,7 +1544,7 @@ fn on_elements(
             Err(why) => {
                 proof! {
                     assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                        extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
+                        extends(e, given_of(*g)) && is_inner(*g, *f, option_ref(origin), inner)
                         implies is_fate(*g, Err(why), #[trigger] by_element(e, of, whole, inner)) by {
                         let at = element(e, of, whole, inner);
                         assert(each(i as nat, at) == Ok::<Seq<Means>, Stop>(values_of(found)));
@@ -1602,7 +1571,7 @@ fn on_elements(
     ensures
         forall|o: Option<Result<Value, Ended>>| #[trigger] is_function(*_g, *f, values_of(*args), o, r),
 )]
-fn nothing(_g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn nothing(_g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     proof! {
         reveal(formal::function);
         reveal_strlit("");
@@ -1623,7 +1592,7 @@ fn nothing(_g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, End
         has_base(*f),
         fits_arity(*f, args@.len()),
     ensures
-        is_call(Given { env: g, module: None }, *f, values_of(*args), each_element, option_ref(origin), r),
+        is_call(*g, *f, values_of(*args), each_element, option_ref(origin), r),
 )]
 pub fn call(
     g: &Environment,
@@ -1632,15 +1601,12 @@ pub fn call(
     each_element: bool,
     origin: Option<&Result<Value, Ended>>,
 ) -> Result<Value, Ended> {
-    let alone = alone(g);
-    proof! { reveal(are_open); }
-    call_within(&alone, f, args, each_element, origin, &budget::of(g))
+    call_within(g, f, args, each_element, origin, &budget::of(g))
 }
 
 /// The same, with the steps that are left.
 #[verus_spec(r =>
     requires
-        are_open(*g, function_opens(function_of(*f))),
         !holds_terms(*f),
         *f matches Function::Bin { origin: Some(_), .. } ==> origin is Some,
         has_base(*f),
@@ -1649,7 +1615,7 @@ pub fn call(
         is_call(*g, *f, values_of(*args), each_element, option_ref(origin), r),
 )]
 pub(crate) fn call_within(
-    g: &Given<'_>,
+    g: &Environment,
     f: &Function,
     args: &Vec<Value>,
     each_element: bool,
@@ -1662,7 +1628,7 @@ pub(crate) fn call_within(
     let left = ready(g, f, args, each_element)?;
     proof! {
         assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-            extends(e, given_by(*g)) implies #[trigger] formal::call(
+            extends(e, given_of(*g)) implies #[trigger] formal::call(
             e,
             function_of(*f),
             values_of(*args),

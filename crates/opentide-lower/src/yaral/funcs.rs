@@ -1,65 +1,89 @@
 //! Calls: the profile's rows for functions, and the ones made here.
 //!
-//! Verus: pending #5246
+//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
+//! of it is what `crate::seal` lets through
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{Call, Kind, Part};
+use opentide_parse::ast::AstNode;
+use opentide_yaral::ast::{self, Expr};
 
 use super::aggs::AGGREGATES;
-use super::expr::{is_literal, regex_literal};
+use super::expr::{regex_literal, unparen};
 use super::fields::Source;
-use super::kinds::put_case;
-use super::{Ctx, Lowering, NEST};
+use super::kinds::{Typed, put_case};
+use super::{Ctx, Lowering, NEST, decode, readings, span};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
 
-/// The most arguments of a call that is lowered. One with more is a box as a
-/// whole, with its text: never a call of the first of them.
-pub(super) const ARGUMENTS: usize = 32;
-
 /// Whether the first argument of a function is a whole list.
-pub(super) fn takes_list(name: &str) -> bool {
+fn takes_list(name: &str) -> bool {
     name.starts_with("arrays.")
 }
 
-/// The arguments of a call that have a value, with the names of the named ones.
-// unproved(pending #5246)
-pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
-    call.args
-        .iter()
-        .filter_map(|a| Some((a.name.as_deref(), a.value.as_ref()?)))
+/// The name of a call, as the catalogue writes it.
+pub(super) fn call_name(call: &ast::FunctionCall) -> String {
+    let Some(name) = call.function_name() else {
+        return String::new();
+    };
+    let mut out = name
+        .ident_token()
+        .map(|t| t.text().to_ascii_lowercase())
+        .unwrap_or_default();
+    if let Some(field) = name.field_name_token() {
+        out.push('.');
+        out.push_str(&field.text().to_ascii_lowercase());
+    }
+    out
+}
+
+/// The arguments of a call, with the names of the named ones.
+pub(super) fn arguments(call: &ast::FunctionCall) -> Vec<(Option<String>, Expr)> {
+    let Some(all) = call.arguments() else {
+        return Vec::new();
+    };
+    all.arguments()
+        .filter_map(|a| match a {
+            ast::Argument::Expr(e) => Some((None, e)),
+            ast::Argument::NamedArgument(n) => {
+                let name = n.name().map(|x| x.syntax().text().to_string());
+                n.value().map(|v| (name, v))
+            }
+        })
         .collect()
 }
 
 /// Whether a call names an argument, which only a metric's does.
-// unproved(pending #5246)
-pub(super) fn names_arguments(call: &Call) -> bool {
-    call.args.iter().any(|a| a.name.is_some())
+fn names_arguments(call: &ast::FunctionCall) -> bool {
+    call.arguments().is_some_and(|all| {
+        all.arguments()
+            .any(|a| matches!(a, ast::Argument::NamedArgument(_)))
+    })
 }
 
-/// The text of a string literal, where the pages say what each escape of it is.
-// unproved(pending #5246)
-pub(super) fn string_of(part: &Part) -> Option<String> {
-    let Kind::Text(readings) = &part.is else {
+/// The text of a string literal.
+pub(super) fn string_of(expr: &Expr) -> Option<String> {
+    let Expr::Literal(literal) = unparen(expr.clone()) else {
         return None;
     };
-    match readings.as_slice() {
-        [text] => Some(text.clone()),
-        _ => None,
-    }
+    let t = literal
+        .string_token()
+        .or_else(|| literal.raw_string_token())?;
+    decode(t.kind(), t.text())
 }
 
 /// The texts a pattern may be, written as a string or between slashes.
-// unproved(pending #5246)
-fn patterns_of(part: &Part) -> Option<Vec<String>> {
-    if let Some(pattern) = regex_literal(part) {
-        return Some(vec![pattern.clone()]);
+fn patterns_of(expr: &Expr) -> Option<Vec<String>> {
+    if let Some(pattern) = regex_literal(expr) {
+        return Some(vec![pattern]);
     }
-    let Kind::Text(readings) = &part.is else {
+    let Expr::Literal(literal) = unparen(expr.clone()) else {
         return None;
     };
-    Some(readings.clone()).filter(|texts| !texts.is_empty())
+    let t = literal
+        .string_token()
+        .or_else(|| literal.raw_string_token())?;
+    Some(readings(t.kind(), t.text())).filter(|texts| !texts.is_empty())
 }
 
 /// How many capture groups a RE2 pattern has.
@@ -125,60 +149,62 @@ fn replacement(text: &str) -> String {
 
 impl Lowering<'_, '_> {
     /// A call as a value.
-    // unproved(pending #5246)
-    pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
-        let name = call.name.as_str();
-        let at = expr.at;
-        if call.args.len() > ARGUMENTS {
-            return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+    pub(super) fn call_value(
+        &mut self,
+        expr: &Expr,
+        call: &ast::FunctionCall,
+        ctx: Ctx,
+        depth: u32,
+    ) -> Term {
+        let name = call_name(call);
+        let at = span(expr.syntax());
+        if AGGREGATES.contains(&name.as_str()) && !names_arguments(call) {
+            return self.aggregate(expr, &name, call, depth);
         }
-        if AGGREGATES.contains(&name) && !names_arguments(call) {
-            return self.aggregate(expr, name, call, depth);
-        }
-        let Some(row) = self.profile.row("function", name) else {
-            return self.boxed_call(expr, name, call, Why::Unresolved, ctx, depth);
+        let Some(row) = self.profile.row("function", &name) else {
+            return self.boxed_call(expr, &name, call, Why::Unresolved, ctx, depth);
         };
         match &row.lowers {
             of if names_arguments(call) && !matches!(of, Lowers::Box(_)) => {
-                self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth)
+                self.boxed_call(expr, &name, call, Why::Unsupported, ctx, depth)
             }
             Lowers::Box(signature) => {
                 let args = self.box_arguments(call, ctx, depth);
-                let of = signature.of(name, args);
+                let of = signature.of(&name, args);
                 Term::boxed(of).at(self.session.place(at), self.session.via())
             }
-            Lowers::Test(_) => match self.test_row(expr, name, call, ctx, depth) {
+            Lowers::Test(_) => match self.test_row(expr, &name, call, ctx, depth) {
                 Some(test) => Term::bool(test).at(self.session.place(at), self.session.via()),
-                None => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+                None => self.boxed_call(expr, &name, call, Why::Unsupported, ctx, depth),
             },
             Lowers::Term(template) => {
-                let given = self.givens(call, name, &asks(template).tests, ctx, depth);
+                let given = self.givens(call, &name, &asks(template).tests, ctx, depth);
                 match row.fill(&given) {
                     Some(filled) => {
                         Term::from_json(filled).at(self.session.place(at), self.session.via())
                     }
-                    None => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+                    None => self.boxed_call(expr, &name, call, Why::Unsupported, ctx, depth),
                 }
             }
-            Lowers::Code(_) => match self.coded(expr, name, call, ctx, depth) {
+            Lowers::Code(_) => match self.coded(expr, &name, call, ctx, depth) {
                 Some(term) => term.at(self.session.place(at), self.session.via()),
-                None => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+                None => self.boxed_call(expr, &name, call, Why::Unsupported, ctx, depth),
             },
-            Lowers::Nothing(_) => self.boxed_call(expr, name, call, Why::Unsupported, ctx, depth),
+            Lowers::Nothing(_) => self.boxed_call(expr, &name, call, Why::Unsupported, ctx, depth),
         }
     }
 
     /// A call as a test.
-    // unproved(pending #5246)
     pub(super) fn call_truth_of(
         &mut self,
-        expr: &Part,
-        call: &Call,
+        expr: &Expr,
+        call: &ast::FunctionCall,
         ctx: Ctx,
         depth: u32,
     ) -> Predicate {
-        let at = expr.at;
-        if let Some(test) = self.test_row(expr, &call.name, call, ctx, depth) {
+        let name = call_name(call);
+        let at = span(expr.syntax());
+        if let Some(test) = self.test_row(expr, &name, call, ctx, depth) {
             return test;
         }
         let value = self.call_value(expr, call, ctx, depth);
@@ -186,12 +212,11 @@ impl Lowering<'_, '_> {
     }
 
     /// The test a row writes for a call, where it writes one.
-    // unproved(pending #5246)
     fn test_row(
         &mut self,
-        expr: &Part,
+        expr: &Expr,
         name: &str,
-        call: &Call,
+        call: &ast::FunctionCall,
         ctx: Ctx,
         depth: u32,
     ) -> Option<Predicate> {
@@ -199,18 +224,18 @@ impl Lowering<'_, '_> {
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
-        if names_arguments(call) || call.args.len() > ARGUMENTS {
+        if names_arguments(call) {
             return None;
         }
-        let at = expr.at;
-        let nocase = call.nocase;
+        let at = span(expr.syntax());
+        let nocase = call.nocase_token().is_some();
         let args = arguments(call);
         if name == "re.regex"
             && let [(_, of), (_, pattern)] = args.as_slice()
             && let Some(patterns) = patterns_of(pattern)
         {
             let of = self.value(of, ctx, depth + 1);
-            let made = self.pattern(of, &patterns, nocase, at, Truth::False);
+            let made = self.pattern(of, &patterns, nocase, at);
             return Some(made.at(self.session.place(at), self.session.via()));
         }
         let given = self.givens(call, name, &asks(template).tests, ctx, depth);
@@ -224,10 +249,9 @@ impl Lowering<'_, '_> {
     }
 
     /// The arguments as terms, with the tests a row asks for.
-    // unproved(pending #5246)
     fn givens(
         &mut self,
-        call: &Call,
+        call: &ast::FunctionCall,
         name: &str,
         tests: &[usize],
         ctx: Ctx,
@@ -235,6 +259,7 @@ impl Lowering<'_, '_> {
     ) -> Vec<Given> {
         arguments(call)
             .iter()
+            .take(32)
             .enumerate()
             .map(|(n, (_, arg))| {
                 // Both sides of `arrays.concat` are lists; of the others
@@ -252,35 +277,36 @@ impl Lowering<'_, '_> {
     }
 
     /// A list argument: a repeated field as one value.
-    // unproved(pending #5246)
-    fn listed(&mut self, arg: &Part, ctx: Ctx, depth: u32) -> Term {
-        if matches!(arg.is, Kind::Field(_)) {
-            self.field(arg, ctx, true)
+    fn listed(&mut self, arg: &Expr, ctx: Ctx, depth: u32) -> Term {
+        let arg = unparen(arg.clone());
+        if matches!(arg, Expr::UdmField(_) | Expr::BareField(_)) {
+            self.field(&arg, ctx, true)
         } else {
-            self.value(arg, ctx, depth + 1)
+            self.value(&arg, ctx, depth + 1)
         }
     }
 
-    // unproved(pending #5246)
-    fn box_arguments(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Argument> {
+    fn box_arguments(&mut self, call: &ast::FunctionCall, ctx: Ctx, depth: u32) -> Vec<Argument> {
         let low = depth.max(NEST - 2) + 1;
-        call.args
-            .iter()
+        let written = call.arguments().into_iter().flat_map(|all| {
+            let all: Vec<ast::Argument> = all.arguments().collect();
+            all
+        });
+        written
+            .take(32)
             .map(|argument| {
-                let value = argument.value.as_ref();
-                let (name, arg) = match (&argument.name, value) {
-                    (None, Some(e)) => return Argument::Of(self.value(e, ctx, low)),
-                    // The value with where it is written, or else the whole
-                    // argument, whose value is `*`.
-                    (name, value) => (
-                        name.clone().unwrap_or_default(),
-                        value.zip(argument.value_at).ok_or(argument.at),
-                    ),
+                let (name, arg) = match argument {
+                    ast::Argument::Expr(e) => return Argument::Of(self.value(&e, ctx, low)),
+                    ast::Argument::NamedArgument(n) => {
+                        let name = n.name().map(|x| x.syntax().text().to_string());
+                        let whole = n.syntax().clone();
+                        (name.unwrap_or_default(), n.value().ok_or(whole))
+                    }
                 };
                 // These arguments of a metric are words of the language, not
                 // values of an event, and `*` is any value.
-                let term = match arg {
-                    Ok((arg, _))
+                let term = match &arg {
+                    Ok(arg)
                         if !matches!(
                             name.as_str(),
                             "period" | "window" | "metric" | "agg" | "filter"
@@ -288,49 +314,48 @@ impl Lowering<'_, '_> {
                     {
                         self.value(arg, ctx, low)
                     }
-                    Ok((_, written)) => {
-                        let at = self.session.place(written);
-                        Term::text(self.session.written(written).trim()).at(at, &[])
+                    Ok(arg) => {
+                        let at = self.session.place(span(arg.syntax()));
+                        Term::text(arg.syntax().text().to_string().trim()).at(at, &[])
                     }
-                    Err(whole) => Term::text("*").at(self.session.place(whole), &[]),
+                    Err(whole) => Term::text("*").at(self.session.place(span(whole)), &[]),
                 };
                 Argument::Named(name, term)
             })
             .collect()
     }
 
-    // unproved(pending #5246)
     pub(super) fn boxed_call(
         &mut self,
-        expr: &Part,
+        expr: &Expr,
         name: &str,
-        call: &Call,
+        call: &ast::FunctionCall,
         why: Why,
         ctx: Ctx,
         depth: u32,
     ) -> Term {
-        let at = expr.at;
+        let at = span(expr.syntax());
         let args = self.box_arguments(call, ctx, depth);
         let of = Boxed::new(name, why, args);
         Term::boxed(of).at(self.session.place(at), self.session.via())
     }
 
     /// The functions that are not one expression with holes.
-    // unproved(pending #5246)
     #[expect(clippy::too_many_lines, reason = "one arm for each function")]
     fn coded(
         &mut self,
-        expr: &Part,
+        expr: &Expr,
         name: &str,
-        call: &Call,
+        call: &ast::FunctionCall,
         ctx: Ctx,
         depth: u32,
     ) -> Option<Term> {
         let args = arguments(call);
-        let at = expr.at;
+        let at = span(expr.syntax());
         let place = self.session.place(at);
         let values = |this: &mut Self| -> Vec<Term> {
             args.iter()
+                .take(32)
                 .map(|(_, a)| this.value(a, ctx, depth + 1))
                 .collect()
         };
@@ -356,7 +381,8 @@ impl Lowering<'_, '_> {
                     .iter()
                     .map(|pattern| {
                         let count = groups(pattern);
-                        let (pattern, case) = self.case_of_pattern(pattern, call.nocase);
+                        let (pattern, case) =
+                            self.case_of_pattern(pattern, call.nocase_token().is_some());
                         let found = call_of("capture", vec![of.again()])
                             .with("pattern", pattern)
                             .with("dialect", "re2")
@@ -383,14 +409,13 @@ impl Lowering<'_, '_> {
                 let patterns = patterns_of(pattern)?;
                 let with = replacement(&string_of(with)?);
                 let of = self.value(of, ctx, depth + 1);
-                let nocase = call.nocase;
+                let nocase = call.nocase_token().is_some();
                 let (_, case) = self.case_of_pattern(patterns.first()?, nocase);
                 let texts: Vec<String> = patterns
                     .iter()
                     .map(|p| self.case_of_pattern(p, nocase).0.to_owned())
                     .collect();
-                // Where the argument is written, its parentheses too.
-                let pattern = self.text_of(&texts, call.args.get(1)?.value_at?);
+                let pattern = self.text_of(&texts, span(args.get(1)?.1.syntax()));
                 call_of("replace", vec![of, pattern, text(&with)])
                     .with("dialect", "re2")
                     .with("case", case)
@@ -399,7 +424,7 @@ impl Lowering<'_, '_> {
                 let mut of = None;
                 let mut paths = Vec::new();
                 for (named, arg) in &args {
-                    let (input, path) = self.locate(arg)?;
+                    let (input, path) = self.locate(&unparen(arg.clone()))?;
                     if named.is_some() || *of.get_or_insert(input) != input {
                         return None;
                     }
@@ -422,7 +447,7 @@ impl Lowering<'_, '_> {
                 };
                 // The page: the elements of all the levels of the path.
                 let levels = self
-                    .locate(of)
+                    .locate(&unparen(of.clone()))
                     .filter(|(_, path)| path.list)
                     .and_then(|(input, path)| self.levels(input, &path, place, ctx))
                     .map(|made| made.levels);
@@ -472,15 +497,14 @@ impl Lowering<'_, '_> {
             "strings.concat" => {
                 let parts = args
                     .iter()
+                    .take(32)
                     .map(|(_, a)| {
-                        // What is no string literal is made a text: its type
-                        // is not sure to be one.
-                        let text = matches!(a.is, Kind::Text(_));
+                        let number = self.typed(a) == Typed::Plain;
                         let value = self.value(a, ctx, depth + 1);
-                        if text {
-                            value
-                        } else {
+                        if number {
                             call_of("cast", vec![value]).with("to", "string")
+                        } else {
+                            value
                         }
                     })
                     .collect();
@@ -538,10 +562,10 @@ impl Lowering<'_, '_> {
                 let (of, ignore) = match args.as_slice() {
                     [(_, of)] => (of, false),
                     [(_, of), (_, flag)] => {
-                        if !is_literal(flag) {
+                        let Expr::Literal(l) = unparen(flag.clone()) else {
                             return None;
-                        }
-                        (of, flag.is == Kind::Bool(true))
+                        };
+                        (of, l.true_token().is_some())
                     }
                     _ => return None,
                 };
@@ -617,11 +641,10 @@ impl Lowering<'_, '_> {
     }
 
     /// The part, or the text, of a time given in seconds.
-    // unproved(pending #5246)
     fn of_time(
         &mut self,
         name: &str,
-        args: &[(Option<&str>, &Part)],
+        args: &[(Option<String>, Expr)],
         ctx: Ctx,
         depth: u32,
         place: ByteSpan,
@@ -642,7 +665,7 @@ impl Lowering<'_, '_> {
             Some(zone) => zone_of(&zone?)?,
             None => "UTC".to_owned(),
         };
-        let of = self.value(of.1, ctx, depth + 1);
+        let of = self.value(&of.1, ctx, depth + 1);
         let time = call_of("cast", vec![of])
             .with("to", "time")
             .with("unit", "1s");

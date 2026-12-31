@@ -1,11 +1,12 @@
 //! `STATS` and `INLINE STATS`.
 //!
-//! Verus: pending #5242
+//! Verus: out of scope (rule 4): it reads `rowan` trees; `crate::seal` checks what
+//! comes out
 
-use opentide_core::ByteSpan;
-use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats, Title};
+use opentide_esql::reading::name;
+use opentide_esql::{SyntaxKind as K, SyntaxNode};
 
-use super::expr::{Aggs, Column, Env, Lower, Rank, plainly, read_by, some_of_it};
+use super::expr::{Aggs, Column, Env, Lower, Rank, at, inside, plainly, read_by, some_of_it};
 use super::value::{Ty, Val, stored};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
@@ -19,10 +20,10 @@ use crate::words::{
 const PRECISION: i64 = 3000;
 
 /// A named expression, before it is read.
-struct Asked<'e> {
+struct Asked {
     name: String,
-    value: &'e Expr,
-    only: Option<&'e Expr>,
+    value: SyntaxNode,
+    only: Option<SyntaxNode>,
 }
 
 /// What a `STATS` gives: its keys, its aggregates, and what is computed of both.
@@ -39,46 +40,66 @@ struct Grouped {
 const REPLACED: &str = "another field of the same name is the column";
 
 impl Lower<'_> {
-    /// A field of `EVAL`, `STATS` or `BY`: its name, value and condition; `None`
-    /// where its name has a parameter.
-    // unproved(pending #5242)
-    fn asked<'e>(&self, field: &'e Field) -> Option<Asked<'e>> {
-        let name = match &field.name {
-            Title::Name(name) => name.clone(),
-            Title::Text => self.of(field.at),
-            Title::Parameter => return None,
+    /// A field of `EVAL`, `STATS` or `BY`: its name, value and condition.
+    fn asked(&self, field: &SyntaxNode) -> Option<Asked> {
+        let (mut names, mut value, mut only) = (None, None, None);
+        let mut after = K::EQ;
+        let assigned = field.children_with_tokens().any(|t| t.kind() == K::EQ);
+        if matches!(
+            field.kind(),
+            K::AGGREGATE_FIELD | K::FIELD_ASSIGNMENT_OR_EXPRESSION
+        ) {
+            for part in field.children_with_tokens() {
+                let Some(part) = part.as_node() else {
+                    if part.kind() == K::WHERE_KW {
+                        after = K::WHERE_KW;
+                    }
+                    continue;
+                };
+                if after == K::WHERE_KW {
+                    only.get_or_insert_with(|| part.clone());
+                } else if assigned && names.is_none() {
+                    names = Some(part.clone());
+                } else {
+                    value.get_or_insert_with(|| part.clone());
+                }
+            }
+        } else {
+            value = Some(field.clone());
+        }
+        let value = value?;
+        let name = match names {
+            Some(node) => name(&node, self.text)?,
+            // A column keeps its name, and anything else has the text of the
+            // whole field, its condition too.
+            None => name(&value, self.text)
+                .filter(|_| value.kind() == K::QUALIFIED_NAME && only.is_none())
+                .unwrap_or_else(|| self.of(field)),
         };
-        Some(Asked {
-            name,
-            value: &field.value,
-            only: field.only.as_ref(),
-        })
+        Some(Asked { name, value, only })
     }
 
     /// The name and the value of each field of an `EVAL` or a `ROW`.
-    // unproved(pending #5242)
-    pub fn assigned<'e>(&self, fields: &'e [Field]) -> Option<Vec<(String, &'e Expr)>> {
-        fields
+    pub fn assigned(&self, command: &SyntaxNode) -> Option<Vec<(String, SyntaxNode)>> {
+        fields(command, false)
             .iter()
             .map(|field| self.asked(field).map(|a| (a.name, a.value)))
             .collect()
     }
 
     /// A field of `STATS` with a condition that no aggregate of it reads.
-    // unproved(pending #5242)
     fn unfiltered(
         &mut self,
         value: &mut Val,
         only: Predicate,
-        field: &Field,
-        of: &Expr,
-        filter: &Expr,
+        field: &SyntaxNode,
+        of: &SyntaxNode,
+        filter: &SyntaxNode,
     ) {
-        // A call that stands by itself.
-        if matches!(of.says, Says::Call(_)) && of.at == of.outer && value.literal() {
+        if of.kind() == K::FUNCTION_CALL && value.literal() {
             // Measured: `MAX(5) WHERE n > 1000` is 5 where no row passes.
             self.s.leave_out(
-                filter.outer,
+                at(filter),
                 "an aggregate of a constant is worked out before the filter reads a row",
             );
             return;
@@ -89,25 +110,27 @@ impl Lower<'_> {
             Argument::Of(Term::bool(only)),
         ];
         let of = Boxed::new("WHERE", Why::Unsupported, args);
-        let place = self.s.place(field.at);
+        let place = self.s.place(at(field));
         value.term = Term::boxed(of).at(place, self.s.via());
         value.ty = Ty::Unknown;
     }
 
     /// Its keys, aggregates and outputs; `None` where a part does not read.
-    // unproved(pending #5242)
-    fn grouped(&mut self, stats: &Stats) -> Option<Grouped> {
+    fn grouped(&mut self, command: &SyntaxNode) -> Option<Grouped> {
         let mut keys: Vec<(String, Val)> = Vec::new();
         let mut repeated = Vec::new();
-        for (n, field) in stats.by.iter().enumerate() {
-            let asked = self.asked(field)?;
-            let value = self.value(asked.value);
+        for field in fields(command, true) {
+            let asked = self.asked(&field)?;
+            let value = self.value(&asked.value);
             let column = Column::made(&asked.name, value.ty, true);
-            repeated.push((plainly(&self.of(asked.value.outer)), column));
+            repeated.push((plainly(&self.of(&asked.value)), column));
             if keys.iter().any(|(name, _)| *name == asked.name) {
-                for earlier in stats.by.iter().take(n) {
-                    if self.asked(earlier).is_some_and(|a| a.name == asked.name) {
-                        self.s.leave_out(earlier.at, REPLACED);
+                for earlier in fields(command, true) {
+                    if earlier == field {
+                        break;
+                    }
+                    if self.asked(&earlier).is_some_and(|a| a.name == asked.name) {
+                        self.s.leave_out(at(&earlier), REPLACED);
                     }
                 }
             }
@@ -133,34 +156,39 @@ impl Lower<'_> {
         }));
         let mut outputs: Vec<(String, Val)> = Vec::new();
         let mut whole = true;
-        for (n, field) in stats.gives.iter().enumerate() {
-            let Some(asked) = self.asked(field) else {
+        for field in fields(command, false) {
+            let Some(asked) = self.asked(&field) else {
                 whole = false;
                 break;
             };
-            let filter = asked.only;
-            let only = asked.only.map(|only| self.with_rows(|l| l.condition(only)));
+            let filter = asked.only.clone();
+            let only = asked
+                .only
+                .map(|only| self.with_rows(|l| l.condition(&only)));
             let kept = only.as_ref().map(Predicate::again);
             if let Some(aggs) = &mut self.aggs {
                 aggs.only = only;
             }
             let before = self.aggs.as_ref().map_or(0, |aggs| aggs.made.len());
-            let mut value = self.value(asked.value);
+            let mut value = self.value(&asked.value);
             let after = self.aggs.as_ref().map_or(0, |aggs| aggs.made.len());
             if let Some((only, filter)) = kept.zip(filter).filter(|_| before == after) {
-                self.unfiltered(&mut value, only, field, asked.value, filter);
+                self.unfiltered(&mut value, only, &field, &asked.value, &filter);
             }
             if outputs.iter().any(|(name, _)| *name == asked.name) {
-                for earlier in stats.gives.iter().take(n) {
-                    if self.asked(earlier).is_some_and(|a| a.name == asked.name) {
-                        self.s.leave_out(earlier.at, REPLACED);
+                for earlier in fields(command, false) {
+                    if earlier == field {
+                        break;
+                    }
+                    if self.asked(&earlier).is_some_and(|a| a.name == asked.name) {
+                        self.s.leave_out(at(&earlier), REPLACED);
                     }
                 }
             }
             outputs.retain(|(name, _)| *name != asked.name);
             if keys.iter().any(|(name, _)| *name == asked.name) {
                 // The column is the key's.
-                self.s.leave_out(field.at, REPLACED);
+                self.s.leave_out(at(&field), REPLACED);
             } else {
                 outputs.push((asked.name, value));
             }
@@ -188,7 +216,6 @@ impl Lower<'_> {
     }
 
     /// Reads something over the rows that a `STATS` reads.
-    // unproved(pending #5242)
     fn with_rows<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         let Some(mut aggs) = self.aggs.take() else {
             return read(self);
@@ -201,7 +228,6 @@ impl Lower<'_> {
     }
 
     /// One more aggregate; the term that reads it.
-    // unproved(pending #5242)
     fn made(&mut self, agg: Agg, how: impl FnOnce(Aggregate) -> Aggregate) -> Term {
         self.named += 1;
         let name = format!("$agg.{}", self.named);
@@ -223,10 +249,9 @@ impl Lower<'_> {
     }
 
     /// A call of an aggregate function.
-    // unproved(pending #5242)
     #[expect(clippy::too_many_lines, reason = "one arm for each row")]
-    pub fn aggregated(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Val {
-        let place = self.s.place(at);
+    pub fn aggregated(&mut self, function: &str, args: &[SyntaxNode], node: &SyntaxNode) -> Val {
+        let place = self.s.place(at(node));
         let via = self.s.via().to_vec();
         let here = |of: Aggregate| of.at(place, &via);
         let each = |of: Aggregate| of.with("elements", "each").at(place, &via);
@@ -241,7 +266,7 @@ impl Lower<'_> {
         if args.len() > takes {
             return self.collected(function, args);
         }
-        let first = args.first().filter(|n| n.says != Says::Star);
+        let first = args.first().filter(|n| n.kind() != K::STAR);
         let of = first.map(|n| self.with_rows(|l| l.value(n)));
         let Some(of) = of else {
             if function == "count" {
@@ -252,9 +277,8 @@ impl Lower<'_> {
         let ty = of.ty;
         let term = of.term.again();
         // The shortcut reads the first argument only.
-        let rest_written = (args.iter().skip(1)).all(|n| {
-            n.at == n.outer && matches!(n.says, Says::Number(_) | Says::Text(_) | Says::Bool(_))
-        });
+        let rest_written =
+            (args.iter().skip(1)).all(|n| matches!(n.kind(), K::NUMBER | K::STRING | K::BOOLEAN));
         if of.literal() && ty != Ty::Null {
             // What an aggregate gives of a constant is not what it gives of a
             // column with that value: `FIRST(5, x)` is null.
@@ -434,8 +458,13 @@ impl Lower<'_> {
 
     /// An aggregate by the values' own order, or, where the field may be an
     /// address or a version, a box.
-    // unproved(pending #5242)
-    fn or_by_rank(&mut self, plain: Term, rank: &Rank, function: &str, args: &[Expr]) -> Term {
+    fn or_by_rank(
+        &mut self,
+        plain: Term,
+        rank: &Rank,
+        function: &str,
+        args: &[SyntaxNode],
+    ) -> Term {
         if matches!(rank, Rank::Own) {
             return plain;
         }
@@ -445,7 +474,6 @@ impl Lower<'_> {
 
     /// An aggregate of a constant, which the engine works out before it reads a
     /// row: it is the same over no rows. `None` where it is no such.
-    // unproved(pending #5242)
     fn of_constant(
         &mut self,
         function: &str,
@@ -472,19 +500,18 @@ impl Lower<'_> {
 
     /// An aggregate the MIR does not have: a box over the values of its
     /// arguments, collected.
-    // unproved(pending #5242)
-    fn collected(&mut self, function: &str, args: &[Expr]) -> Val {
+    fn collected(&mut self, function: &str, args: &[SyntaxNode]) -> Val {
         let mut of = Vec::new();
         for arg in args {
-            if matches!(arg.says, Says::Options | Says::Star) {
-                of.push(Argument::Of(Term::text(&self.of(arg.at))));
+            if matches!(arg.kind(), K::MAP_EXPRESSION | K::STAR) {
+                of.push(Argument::Of(Term::text(&self.of(arg))));
                 continue;
             }
             let value = self.with_rows(|l| l.value(arg));
             of.push(Argument::Of(if value.literal() {
                 value.term
             } else {
-                let place = self.s.place(arg.outer);
+                let place = self.s.place(at(arg));
                 // Each value of a list is one, but a vector is one as a whole.
                 let whole = value.ty == Ty::Vector;
                 let how = |of: Aggregate| {
@@ -507,13 +534,12 @@ impl Lower<'_> {
     }
 
     /// `STATS`.
-    // unproved(pending #5242)
-    pub fn stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
+    pub fn stats(&mut self, plan: Plan, command: &SyntaxNode) -> Option<Plan> {
         if self.env.series {
             return None;
         }
-        let mut of = self.grouped(stats)?;
-        let place = self.s.place(at);
+        let mut of = self.grouped(command)?;
+        let place = self.s.place(at(command));
         let via = self.s.via().to_vec();
         let plan = if of.first.is_empty() {
             plan
@@ -562,16 +588,15 @@ impl Lower<'_> {
     }
 
     /// `INLINE STATS`.
-    // unproved(pending #5242)
-    pub fn inline_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
+    pub fn inline_stats(&mut self, plan: Plan, command: &SyntaxNode) -> Option<Plan> {
         if self.env.series {
             return None;
         }
-        let of = self.grouped(stats)?;
+        let of = self.grouped(command)?;
         if of.aggs.is_empty() {
             return None;
         }
-        let place = self.s.place(at);
+        let place = self.s.place(at(command));
         let via = self.s.via().to_vec();
         // A key that is an expression is a column of the rows too.
         let mut set = Vec::new();
@@ -652,8 +677,7 @@ impl Lower<'_> {
     }
 
     /// `x IN (FROM …)`: whether a value is in the one column of another query.
-    // unproved(pending #5242)
-    pub fn in_subquery(&mut self, left: Val, sub: &Pipeline) -> Predicate {
+    pub fn in_subquery(&mut self, left: Val, sub: &SyntaxNode) -> Predicate {
         let aggs = self.aggs.take();
         let env = std::mem::take(&mut self.env);
         let carried = std::mem::take(&mut self.carried);
@@ -664,7 +688,7 @@ impl Lower<'_> {
         let mut columns = inner.columns.values();
         let (Some(column), None, false) = (columns.next(), columns.next(), inner.open) else {
             let of = Boxed::new("IN", Why::Unsupported, vec![Argument::Of(left.term)]);
-            let place = self.s.place(sub.at);
+            let place = self.s.place(at(sub));
             return Predicate::truth(Term::boxed(of).at(place, self.s.via()));
         };
         let read = || Term::field(&column.stored, None);
@@ -726,12 +750,25 @@ fn keyed(keys: Vec<(String, Term)>, lists: bool) -> Keys<(String, Term)> {
     }
 }
 
-// unproved(pending #5242)
-fn is_name_or_constant(of: &Expr) -> bool {
+fn is_name_or_constant(of: &SyntaxNode) -> bool {
     matches!(
-        of.says,
-        Says::Name(_) | Says::Number(_) | Says::Text(_) | Says::Bool(_) | Says::Null
+        super::expr::bare(of).kind(),
+        K::QUALIFIED_NAME | K::NUMBER | K::STRING | K::BOOLEAN | K::NULL
     )
+}
+
+/// The fields of a command: before `BY`, or after it.
+fn fields(command: &SyntaxNode, keys: bool) -> Vec<SyntaxNode> {
+    let mut by = false;
+    let mut out = Vec::new();
+    for part in command.children_with_tokens() {
+        match part.as_node() {
+            Some(node) if by == keys => out.push(node.clone()),
+            Some(_) => {}
+            None => by |= part.kind() == K::BY_KW,
+        }
+    }
+    out
 }
 
 /// The aggregates under the names the query gives them, where each output is one
@@ -761,4 +798,12 @@ fn direct(
         .zip(names)
         .map(|(agg, name)| agg.with("name", name.as_str()))
         .collect())
+}
+
+/// The nodes of a command that are expressions, for a box.
+pub fn expressions(command: &SyntaxNode) -> Vec<SyntaxNode> {
+    inside(command)
+        .into_iter()
+        .filter(|n| !matches!(n.kind(), K::NAMED_PARAMETERS | K::MAP_EXPRESSION))
+        .collect()
 }

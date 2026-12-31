@@ -4,10 +4,8 @@
 //! Every call is written out before anything is lowered: the text of the saved
 //! search, with the arguments of the call in the place of its parameters. So
 //! each call has a text and a tree of its own. The writing reads the parser's
-//! tree; what is lowered of the written text is its plain tree.
-//!
-//! `saved_step` lowers the plain tree and is to be proved; the writing is driven
-//! from `rowan` trees.
+//! tree, which no proof reads; what is lowered of the written text is its plain
+//! tree, and that is what #5245 proves.
 //!
 //! Verus: pending #5245
 

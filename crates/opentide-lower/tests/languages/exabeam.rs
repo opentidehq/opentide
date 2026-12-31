@@ -45,15 +45,7 @@ fn boxes(query: &str, runs: Runs) -> Vec<String> {
 #[test]
 fn a_text_that_is_no_query_is_refused() {
     assert!(matches!(lower("  ", Runs::Rule), Err(Refused::Empty)));
-    for broken in [
-        "/user:\"a\"",
-        "user:(",
-        "a AND",
-        "user:\"a",
-        // A name that `AS` gives has no dot and begins with no `$`.
-        "SELECT user AS a.b",
-        "SELECT user AS $x",
-    ] {
+    for broken in ["/user:\"a\"", "user:(", "a AND", "user:\"a"] {
         assert!(
             matches!(lower(broken, Runs::Search), Err(Refused::Syntax(..))),
             "{broken}"

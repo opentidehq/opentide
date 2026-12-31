@@ -1,1 +1,0 @@
-- **`validate` accepts a column with a blank in its name as a hint's value** ([#5512](https://github.com/opentidehq/opentide/issues/5512)), such as `summarize hint.shufflekey=['Account Name'] count() by ['Account Name']`. `hint.pass_filters_column`, `scan with_match_id` and `graph-mark-components with_component_id` take one too.

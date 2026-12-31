@@ -1,13 +1,18 @@
 //! The commands.
+//!
+//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
+//! makes
 
 use std::collections::BTreeMap;
 
+use opentide_spl::SyntaxKind as K;
+use opentide_spl::SyntaxNode as Node;
+
 use super::expression::{groups, is, macro_box, matches, swapped};
-use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested, Word, WordKind};
-use super::read::{flag, quoted, unescaped};
 use super::statistics::glob;
 use super::table::{Clock, Column, Kind, Running, Table, full, number, own, whole};
-use super::{Lowering, Made, plan};
+use super::tree::{self, child, flag, nodes, options, text, value};
+use super::{At, Lowering, Made, plan};
 use crate::form::{
     Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
 };
@@ -23,15 +28,46 @@ const MOST_OF_A_JOIN: u32 = 50_000;
 /// What `sort` keeps when it is given no number.
 const MOST_SORTED: u32 = 10_000;
 
+/// The words of an argument list between its options.
+pub(super) fn arguments(of: &Node) -> Vec<Node> {
+    child(of, K::ARGUMENT_LIST)
+        .map(|list| nodes(&list))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| n.kind() != K::COMMAND_OPTION)
+        .collect()
+}
+
 /// Whether a lookup names a table, keys and outputs, and no output twice. A
 /// text without a character is no name. One
 /// without them takes every column of a table that the search does not list.
-// unproved(pending #5244)
 fn fits(name: &str, keys: &[(String, String)], outputs: &[(String, String)]) -> bool {
     let twice = (outputs.iter().enumerate())
         .any(|(i, (_, alias))| outputs[..i].iter().any(|(_, other)| other == alias));
     let unnamed = (keys.iter().chain(outputs)).any(|(of, alias)| of.is_empty() || alias.is_empty());
     !name.is_empty() && !keys.is_empty() && !outputs.is_empty() && !twice && !unnamed
+}
+
+/// The names a stage lists, `None` where one is no name.
+fn listed(of: &Node) -> Option<Vec<String>> {
+    of.children()
+        .filter(|n| !matches!(n.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION))
+        .map(|n| match n.kind() {
+            K::IDENTIFIER | K::STR | K::GLOB => Some(tree::name(&n)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `a as b`: the two names of an item.
+fn pair(of: &Node) -> Option<(String, String)> {
+    match nodes(of).as_slice() {
+        // `count(x)` is a column's name. A condition is none, and would be lost.
+        [old, new] if tree::has(of, K::AS_KW) && ![old, new].into_iter().any(tree::joins) => {
+            Some((tree::name(old), tree::name(new)))
+        }
+        _ => None,
+    }
 }
 
 /// The commands that write the rows somewhere and pass them on.
@@ -47,22 +83,21 @@ const WRITES: [&str; 7] = [
 
 impl Lowering<'_> {
     /// One stage over the rows before it.
-    // unproved(pending #5244)
-    pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
-        let name = of.name.as_str();
-        match &of.does {
-            Does::Search(search) => {
-                return self.search_stage(search.as_ref(), table, first).into();
+    pub(super) fn stage(&mut self, of: &Node, table: Table, first: bool) -> Made {
+        let name = tree::command(of);
+        match of.kind() {
+            K::BARE_SEARCH | K::SEARCH_COMMAND => {
+                return self.search_stage(of, table, first).into();
             }
-            Does::Macro(called) => {
-                let of = macro_box(called, Vec::new());
+            K::MACRO_CALL => {
+                let of = macro_box(of, Vec::new());
                 let inputs = if first { Vec::new() } else { vec![table.plan] };
                 return Table::unknown(Plan::boxed(of, inputs, BoxRows::Any)).into();
             }
             _ => {}
         }
         let profile = self.session.profile;
-        match profile.row("command", name).map(|r| &r.lowers) {
+        match profile.row("command", &name).map(|r| &r.lowers) {
             Some(Lowers::Nothing(_)) => {
                 return Made {
                     table,
@@ -71,28 +106,29 @@ impl Lowering<'_> {
             }
             // What `regex` tests is written as an option is.
             Some(Lowers::Code(_))
-                if name == "regex" || WRITES.contains(&name) || self.options_known(name, of) =>
+                if name == "regex"
+                    || WRITES.contains(&name.as_str())
+                    || self.options_known(&name, of) =>
             {
-                match self.coded_stage(name, of, table, first) {
+                match self.coded_stage(&name, of, table, first) {
                     Ok(made) => return made,
-                    Err(table) => return self.box_stage(name, of, table, first).into(),
+                    Err(table) => return self.box_stage(&name, of, table, first).into(),
                 }
             }
             _ => {}
         }
-        self.box_stage(name, of, table, first).into()
+        self.box_stage(&name, of, table, first).into()
     }
 
     /// Whether the profile has every option a stage writes, as one the code
     /// reads or one that changes nothing.
-    // unproved(pending #5244)
-    fn options_known(&self, name: &str, of: &Stage) -> bool {
-        of.options.iter().all(|option| {
+    fn options_known(&self, name: &str, of: &Node) -> bool {
+        options(of).iter().all(|(option, of)| {
             // The value is one word. A condition in it would be lost.
-            if option.joins {
+            if tree::joins(of) {
                 return false;
             }
-            let row = format!("{name}:{}", option.name);
+            let row = format!("{name}:{option}");
             matches!(
                 self.session.profile.row("option", &row).map(|r| &r.lowers),
                 Some(Lowers::Code(_) | Lowers::Nothing(_))
@@ -101,9 +137,8 @@ impl Lowering<'_> {
     }
 
     /// A stage as a box, with what is known of its answer.
-    // unproved(pending #5244)
-    fn box_stage(&mut self, name: &str, of: &Stage, table: Table, first: bool) -> Table {
-        let args = Self::box_arguments(of);
+    fn box_stage(&mut self, name: &str, of: &Node, table: Table, first: bool) -> Table {
+        let args = self.box_arguments(of);
         let boxed = self.boxed("command", name, args);
         let row = self.session.profile.row("command", name);
         // The commands that add columns to each row, or leave some out, say so in
@@ -144,9 +179,14 @@ impl Lowering<'_> {
     }
 
     /// The columns a boxed stage sets, where its text says all of them.
-    // unproved(pending #5244)
-    fn sets(&self, name: &str, of: &Stage) -> Option<Vec<String>> {
-        let option = |name: &str| option(of, name).map(str::to_owned);
+    fn sets(&self, name: &str, of: &Node) -> Option<Vec<String>> {
+        let options = options(of);
+        let option = |name: &str| {
+            options
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, of)| value(of))
+        };
         match name {
             "iplocation" => {
                 if option("allfields").is_some_and(|v| v != "false" && v != "f") {
@@ -163,64 +203,78 @@ impl Lowering<'_> {
                     .collect(),
             ),
             "spath" => {
-                let path = option("path").or_else(|| match &of.does {
-                    Does::Spath(first) => first.clone(),
-                    _ => None,
+                let path = option("path").or_else(|| {
+                    of.children()
+                        .find(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+                        .map(|n| tree::name(&n))
                 });
                 option("output").or(path).map(|n| vec![n])
             }
-            "makemv" => match &of.does {
-                Does::Makemv(makemv) => makemv.field.clone().map(|n| vec![n]),
-                _ => None,
-            },
+            "makemv" => listed_field(of).map(|n| vec![n]),
             _ => None,
         }
     }
 
-    // unproved(pending #5244)
-    fn box_arguments(of: &Stage) -> Vec<Argument> {
-        of.given
+    fn box_arguments(&self, of: &Node) -> Vec<Argument> {
+        let list = child(of, K::ARGUMENT_LIST);
+        let parts = nodes(list.as_ref().unwrap_or(of));
+        if parts.len() > 100 {
+            return vec![Argument::Of(Term::text(&text(of)))];
+        }
+        parts
             .iter()
-            .map(|(name, written)| match name {
-                Some(name) => Argument::Named(name.clone(), Term::text(written)),
-                None => Argument::Of(Term::text(written)),
+            .map(|part| {
+                if matches!(
+                    part.kind(),
+                    K::COMMAND_OPTION | K::DEDUP_OPTION | K::TSTATS_OPTION
+                ) {
+                    let written = text(part);
+                    let name = written.split('=').next().unwrap_or_default().trim();
+                    Argument::Named(name.to_owned(), Term::text(&value(part)))
+                } else {
+                    Argument::Of(Term::text(&text(part)))
+                }
             })
             .collect()
     }
 
     /// The events, which `index=` and the other terms narrow.
-    // unproved(pending #5244)
-    fn search_stage(&mut self, search: Option<&Search>, table: Table, first: bool) -> Table {
+    fn search_stage(&mut self, of: &Node, table: Table, first: bool) -> Table {
+        let terms = if of.kind() == K::BARE_SEARCH {
+            Some(of.clone())
+        } else {
+            child(of, K::SEARCH_EXPRESSION)
+        };
         let table = if first {
             Table::events(plan(&["events".to_owned()]))
         } else {
             table
         };
-        let Some(search) = search else {
+        let Some(terms) = terms else {
             return table.with(|plan| plan.filter(Predicate::literal(Truth::True)));
         };
-        let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
+        let (test, times) = self.searched(&terms, &table, first);
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let plan = self.window(table.plan, &search.times).filter(test);
+        let plan = self.window(table.plan, &times).filter(test);
         Table { plan, ..table }
     }
 
-    // unproved(pending #5244)
     #[expect(clippy::too_many_lines, reason = "one arm for each command")]
     fn coded_stage(
         &mut self,
         name: &str,
-        of: &Stage,
+        of: &Node,
         table: Table,
         first: bool,
     ) -> Result<Made, Table> {
-        let option = |name: &str| option(of, name);
+        let options = options(of);
+        let option = |name: &str| options.iter().find(|(n, _)| n == name).map(|(_, of)| of);
         let made = match name {
             "where" => {
-                let Does::Where(Some(test)) = &of.does else {
+                let Some(test) = of.children().next() else {
                     return Err(table);
                 };
-                let test = self.test(test, &table);
+                let test = self.test(&test, &table);
                 table.with(|plan| plan.filter(test))
             }
             "eval" => self.eval(of, table)?,
@@ -254,63 +308,65 @@ impl Lowering<'_> {
             "sort" => return self.sort(of, table),
             "dedup" => self.dedup(of, table)?,
             "makemv" => {
-                let Does::Makemv(makemv) = &of.does else {
-                    return Err(table);
-                };
-                let (Some(by), Some(field), true) =
-                    (&makemv.by, &makemv.field, of.options.is_empty())
+                let by = value_after(of, K::DELIM_KW);
+                let (Some(by), Some(field), true) = (by, listed_field(of), options.is_empty())
                 else {
                     return Err(table);
                 };
                 if by.is_empty() {
                     return Err(table);
                 }
-                let read = self.field(field, &table).plain();
-                let cut = Term::call("split", vec![read, Term::text(by)]).with("lists", "each");
+                let read = self.field(&field, &table).plain();
+                let cut = Term::call("split", vec![read, Term::text(&by)]).with("lists", "each");
                 let some = is(Term::element("it"), Op::Eq(None), Term::text("")).negated();
                 let kept = Term::call("list_filter", vec![cut])
                     .with("as", "it")
                     .with("where", some);
-                put(table, field, full(kept), Column::TEXT)
+                put(table, &field, full(kept), Column::TEXT)
             }
             "nomv" => {
-                let Does::Nomv(Some(field)) = &of.does else {
+                let Some(field) = arguments(of).first().map(tree::name) else {
                     return Err(table);
                 };
-                if !table.column(field).evaluated {
+                if !table.column(&field).evaluated {
                     return Err(table);
                 }
-                let read = self.field(field, &table).plain();
+                let read = self.field(&field, &table).plain();
                 let one = Term::call("join", vec![read, Term::text("\n")]);
-                put(table, field, one, Column::one(Kind::Text))
+                put(table, &field, one, Column::one(Kind::Text))
             }
             "mvexpand" => {
-                let limit = option("limit");
-                let (Does::Mvexpand(Some(field)), None | Some("0")) = (&of.does, limit) else {
+                let field = of
+                    .children()
+                    .find(|n| matches!(n.kind(), K::IDENTIFIER | K::STR));
+                let limit = option("limit").map(value);
+                let (Some(field), None | Some("0")) = (field, limit.as_deref()) else {
                     return Err(table);
                 };
-                self.mvexpand(field, &of.at, table)
+                self.mvexpand(&tree::name(&field), self.place(of), table)
             }
-            "append" | "join" => self.with_subsearch(of, table)?,
+            "append" | "join" => self.with_subsearch(name, of, table)?,
             "multisearch" => {
-                let Does::Multisearch(Some(parts)) = &of.does else {
-                    return Err(table);
-                };
-                if parts.len() < 2 {
+                let parts: Vec<Node> = arguments(of);
+                if parts.len() < 2 || parts.iter().any(|p| p.kind() != K::SUBSEARCH) {
                     return Err(table);
                 }
-                let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
+                let tables: Vec<Table> = parts
+                    .iter()
+                    .filter_map(|p| child(p, K::PIPELINE))
+                    .map(|p| self.pipeline(&p))
+                    .collect();
                 union(tables)
             }
             "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
             "makeresults" if first => {
-                let count = match option("count").map(str::parse::<usize>) {
+                let count = match option("count").map(|o| value(o).parse::<usize>()) {
                     None => 1,
                     Some(Ok(n)) if n <= 1000 => n,
                     Some(_) => return Err(table),
                 };
-                if !matches!(of.does, Does::Makeresults(false)) {
+                if !arguments(of).is_empty() {
                     return Err(table);
                 }
                 let rows = (0..count).map(|_| vec![Term::now()]).collect();
@@ -319,21 +375,19 @@ impl Lowering<'_> {
                 Table::of(plan, columns, Running::Unknown)
             }
             "strcat" => {
-                let Does::Strcat(words) = &of.does else {
-                    return Err(table);
-                };
-                let Some((into, parts)) = words.split_last() else {
+                let parts = arguments(of);
+                let Some((into, parts)) = parts.split_last() else {
                     return Err(table);
                 };
                 let parts: Vec<Term> = parts
                     .iter()
-                    .map(|part| match part.kind {
-                        WordKind::Quoted => Term::text(&part.name),
-                        _ => self.field(&part.name, &table).plain(),
+                    .map(|part| match part.kind() {
+                        K::STR => Term::text(&tree::name(part)),
+                        _ => self.field(&tree::name(part), &table).plain(),
                     })
                     .collect();
-                let made = Term::call("concat", parts).with("missing", "");
-                put(table, &into.name, made, Column::one(Kind::Str))
+                let of = Term::call("concat", parts).with("missing", "");
+                put(table, &tree::name(into), of, Column::one(Kind::Str))
             }
             "convert" => self.convert(of, table)?,
             _ if WRITES.contains(&name) => {
@@ -343,17 +397,17 @@ impl Lowering<'_> {
                 }
                 // A connective is no part of where the rows go, and a `write`
                 // would leave it out.
-                let Does::Writes(writes) = &of.does else {
-                    return Err(table);
-                };
-                if writes.joins {
+                if tree::joins(of) {
                     return Err(table);
                 }
                 let target = match name {
-                    "outputlookup" => writes.table.clone(),
+                    "outputlookup" => of
+                        .children()
+                        .find(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+                        .map(|n| tree::name(&n)),
                     _ => option("index")
-                        .map(str::to_owned)
-                        .or_else(|| writes.argument.clone()),
+                        .map(value)
+                        .or_else(|| arguments(of).first().map(tree::name)),
                 };
                 let target = format!("{name}:{}", target.unwrap_or_default());
                 table.with(|plan| plan.write(target.trim_end_matches(':')))
@@ -363,48 +417,49 @@ impl Lowering<'_> {
         Ok(made.into())
     }
 
-    // unproved(pending #5244)
-    fn eval(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Eval(Some(all)) = &of.does else {
-            return Err(table);
-        };
+    fn eval(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let all: Vec<Node> = nodes(of);
         if all.is_empty()
-            || all.iter().any(|a| a.minus)
+            || all
+                .iter()
+                .any(|a| a.kind() != K::ASSIGNMENT || tree::has(a, K::MINUS))
             // `eval "a{f}"=1` sets the field that `a` and the value of `f` name.
-            || all.iter().any(|a| a.name.contains('{'))
+            || all
+                .iter()
+                .filter_map(|a| a.children().next())
+                .any(|name| tree::name(&name).contains('{'))
         {
             return Err(table);
         }
         let mut table = table;
         let last = all.len() - 1;
         for (i, one) in all.iter().enumerate() {
-            let Some(value) = &one.value else {
+            let parts = nodes(one);
+            let [name, value] = parts.as_slice() else {
                 return Err(table);
             };
+            let name = tree::name(name);
             let made = self.value(value, &table);
             let column = Column {
                 kind: made.kind,
                 list: made.list,
                 evaluated: true,
             };
-            table = put(table, &one.name, made.term, column);
+            table = put(table, &name, made.term, column);
             if i < last {
                 // The last map is the stage's.
-                table.plan = self.session.eased(table.plan.at(one.at.span, &one.at.via));
+                let (span, via) = self.place(one);
+                table.plan = self.session.eased(table.plan.at(span, &via));
             }
         }
         Ok(table)
     }
 
-    // unproved(pending #5244)
-    fn columns(&mut self, only: bool, of: &Stage, table: Table) -> Result<Made, Table> {
-        let Does::Columns(columns) = &of.does else {
+    fn columns(&mut self, only: bool, of: &Node, table: Table) -> Result<Made, Table> {
+        let Some(names) = listed(of) else {
             return Err(table);
         };
-        let Some(names) = &columns.names else {
-            return Err(table);
-        };
-        let drops = !only && columns.minus;
+        let drops = !only && tree::has(of, K::MINUS);
         let all = names.iter().any(|n| n == "*");
         if all && !drops {
             return Ok(Made {
@@ -416,7 +471,7 @@ impl Lowering<'_> {
             return Err(table);
         }
         let mut chosen: Vec<String> = Vec::new();
-        for name in names {
+        for name in &names {
             if name.contains('*') {
                 if !table.closed {
                     // What `_*` hides is Splunk's own, and no result has it.
@@ -453,7 +508,6 @@ impl Lowering<'_> {
     }
 
     /// The rows with these columns alone.
-    // unproved(pending #5244)
     pub(super) fn project(&mut self, chosen: Vec<String>, closes: bool, table: Table) -> Table {
         let table = pinned(table, |read| {
             !read.starts_with('$') && !chosen.iter().any(|n| own(n) == read)
@@ -489,7 +543,6 @@ impl Lowering<'_> {
 
     /// The module's own columns that a projection must leave, since a later
     /// stage goes by them.
-    // unproved(pending #5244)
     fn of_the_module(&self, table: &Table) -> Vec<String> {
         let mut own = Vec::new();
         if table.clock == Clock::Own {
@@ -505,13 +558,12 @@ impl Lowering<'_> {
         own
     }
 
-    // unproved(pending #5244)
-    fn rename(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Rename(Some(pairs)) = &of.does else {
+    fn rename(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let Some(pairs) = nodes(of).iter().map(pair).collect::<Option<Vec<_>>>() else {
             return Err(table);
         };
         let mut all: Vec<(String, String)> = Vec::new();
-        for (old, new) in pairs.iter().cloned() {
+        for (old, new) in pairs {
             let stars = |of: &str| of.matches('*').count();
             if stars(&old) == 0 && stars(&new) == 0 {
                 all.push((old, new));
@@ -536,17 +588,22 @@ impl Lowering<'_> {
             let read = table.read(&old);
             table = moved(table, &old, &new, read, column);
         }
-        Ok(table.with(|plan| plan.at(of.at.span, &of.at.via)))
+        let (span, via) = self.place(of);
+        Ok(table.with(|plan| plan.at(span, &via)))
     }
 
-    // unproved(pending #5244)
-    fn regex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Regex(Some(part)) = &of.does else {
+    fn regex(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let Some(list) = child(of, K::ARGUMENT_LIST) else {
             return Err(table);
         };
-        let (field, not, pattern) = match part {
-            Tested::Text(written) => ("_raw".to_owned(), false, written.as_str()),
-            Tested::Compared(written) => {
+        let parts = nodes(&list);
+        let [part] = parts.as_slice() else {
+            return Err(table);
+        };
+        let written = text(part);
+        let (field, not, pattern) = match part.kind() {
+            K::STR => ("_raw".to_owned(), false, written.as_str()),
+            K::COMMAND_OPTION | K::COMPARISON => {
                 let Some((name, rest)) = written.split_once('=') else {
                     return Err(table);
                 };
@@ -557,15 +614,16 @@ impl Lowering<'_> {
                 }
                 let not = name.ends_with('!');
                 let name = name.trim_end_matches('!').trim();
-                let name = quoted(name).map_or(name, |(inside, _)| inside);
+                let name = tree::quoted(name).map_or(name, |(inside, _)| inside);
                 (name.to_owned(), not, rest.trim())
             }
+            _ => return Err(table),
         };
-        let Some((pattern, _)) = quoted(pattern) else {
+        let Some((pattern, _)) = tree::quoted(pattern) else {
             return Err(table);
         };
         let of = self.field(&field, &table).plain();
-        let test = matches(of, &unescaped(pattern));
+        let test = matches(of, &tree::unescaped(pattern));
         let test = if not {
             // A row without the field stays.
             test.negated().with("missing", true)
@@ -575,16 +633,21 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.filter(test)))
     }
 
-    // unproved(pending #5244)
-    fn rex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let option = |name: &str| option(of, name);
-        let field = option("field").unwrap_or("_raw").to_owned();
-        let Does::Rex(Some(inside)) = &of.does else {
+    fn rex(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let options = options(of);
+        let option = |name: &str| options.iter().find(|(n, _)| n == name).map(|(_, of)| of);
+        let field = option("field").map_or_else(|| "_raw".to_owned(), value);
+        let strings: Vec<Node> = of.children().filter(|n| n.kind() == K::STR).collect();
+        let [pattern] = strings.as_slice() else {
+            return Err(table);
+        };
+        let written = text(pattern);
+        let Some((inside, _)) = tree::quoted(&written) else {
             return Err(table);
         };
         let read = self.field(&field, &table).plain();
         if let Some(mode) = option("mode") {
-            if mode != "sed" || option("max_match").is_some() {
+            if value(mode) != "sed" || option("max_match").is_some() {
                 return Err(table);
             }
             let Some((regex, new, first)) = sed(inside) else {
@@ -604,14 +667,14 @@ impl Lowering<'_> {
             };
             return Ok(put(table, &field, term, column));
         }
-        let Some(all) = option("max_match").map_or(Some(false), |v| match v {
+        let Some(all) = option("max_match").map_or(Some(false), |o| match value(o).as_str() {
             "1" => Some(false),
             "0" => Some(true),
             _ => None,
         }) else {
             return Err(table);
         };
-        let regex = unescaped(inside);
+        let regex = tree::unescaped(inside);
         let names = named_groups(&regex);
         if names.is_empty() || names.contains(&field) {
             return Err(table);
@@ -642,13 +705,15 @@ impl Lowering<'_> {
         Ok(table)
     }
 
-    // unproved(pending #5244)
-    fn fillnull(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let with = option(of, "value").unwrap_or("0").to_owned();
-        let Does::Fill(Some(names)) = &of.does else {
+    fn fillnull(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let options = options(of);
+        let with = options
+            .iter()
+            .find(|(n, _)| n == "value")
+            .map_or_else(|| "0".to_owned(), |(_, of)| value(of));
+        let Some(mut names) = listed(of) else {
             return Err(table);
         };
-        let mut names = names.clone();
         if names.is_empty() && table.closed {
             names = table.columns.keys().cloned().collect();
         }
@@ -677,23 +742,23 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.map(set)))
     }
 
-    // unproved(pending #5244)
-    fn head(&mut self, head: bool, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Head(cut) = &of.does else {
-            return Err(table);
-        };
-        let Cut {
-            other,
-            parts,
-            number,
-        } = cut;
+    fn head(&mut self, head: bool, of: &Node, table: Table) -> Result<Table, Table> {
+        let options = options(of);
         // `head (x>1)` reads up to the first row that is not so.
-        if *other {
+        if of
+            .children()
+            .any(|n| !matches!(n.kind(), K::NUMBER | K::COMMAND_OPTION))
+        {
             return Err(table);
         }
-        let number = number.as_deref().or_else(|| option(of, "limit"));
-        let limit = match number.map(str::parse::<u32>) {
-            None if *parts => return Err(table),
+        let number = child(of, K::NUMBER).map(|n| text(&n)).or_else(|| {
+            options
+                .iter()
+                .find(|(n, _)| n == "limit")
+                .map(|(_, of)| value(of))
+        });
+        let limit = match number.map(|n| n.parse::<u32>()) {
+            None if of.children().next().is_some() => return Err(table),
             None => Limit::by(Who::Default, 10),
             Some(Ok(n)) => Limit::stated(n),
             Some(Err(_)) => return Err(table),
@@ -716,35 +781,39 @@ impl Lowering<'_> {
     /// The keys of a sort. A text is a number or an address where it reads as
     /// one; `""` comes before numbers, those before addresses and those before
     /// other texts.
-    // unproved(pending #5244)
-    fn sort_keys(
-        &self,
-        items: &[Option<SortKey>],
-        turned: bool,
-        table: &Table,
-    ) -> Option<Vec<(Term, bool)>> {
+    fn sort_keys(&self, items: &[Node], turned: bool, table: &Table) -> Option<Vec<(Term, bool)>> {
         let mut keys = Vec::new();
         let mut all_down = false;
         for item in items {
-            let item = item.as_ref()?;
+            let inner = item.children().next()?;
+            let signs = tree::tokens(item);
+            let start = usize::from(item.text_range().start());
             // `- a b` is descending by both, and `-a b` by the first alone.
-            let down = match item.sign {
-                Some(true) => {
-                    all_down = item.apart;
+            let apart = usize::from(inner.text_range().start()) > start + 1;
+            let down = match signs.first() {
+                Some(K::MINUS) => {
+                    all_down = apart;
                     true
                 }
-                Some(false) => {
+                Some(K::PLUS) => {
                     all_down = false;
                     false
                 }
-                None => all_down,
+                _ => all_down,
             };
             let down = down != turned;
-            let how = item.how.as_deref().unwrap_or("auto");
-            let name = item.name.as_str();
-            let of = self.field(name, table);
+            let (how, name) = if inner.kind() == K::FUNCTION_CALL {
+                let parts = nodes(&inner);
+                let [how, name] = parts.as_slice() else {
+                    return None;
+                };
+                (tree::word(how), tree::name(name))
+            } else {
+                ("auto".to_owned(), tree::name(&inner))
+            };
+            let of = self.field(&name, table);
             let cast = |to: &str| Term::call("cast", vec![of.plain()]).with("to", to);
-            match (how, of.kind) {
+            match (how.as_str(), of.kind) {
                 (_, Kind::Time) => keys.push((of.term, down)),
                 ("auto" | "num", Kind::Num) => keys.push((of.term, down)),
                 ("num", _) => keys.push((cast("real"), down)),
@@ -760,20 +829,22 @@ impl Lowering<'_> {
         (!keys.is_empty()).then_some(keys)
     }
 
-    // unproved(pending #5244)
-    fn sort(&mut self, of: &Stage, table: Table) -> Result<Made, Table> {
-        let Does::Sort(sort) = &of.does else {
-            return Err(table);
-        };
-        let number = sort.number.as_deref();
-        let number = number.or_else(|| of.options.first().map(|o| o.value.as_str()));
-        let limit = match number.map(str::parse::<u32>) {
+    fn sort(&mut self, of: &Node, table: Table) -> Result<Made, Table> {
+        let items: Vec<Node> = of.children().filter(|n| n.kind() == K::SORT_ITEM).collect();
+        let turned = tree::tokens(of)
+            .iter()
+            .any(|k| matches!(k, K::DESC_KW | K::D_KW));
+        let options = options(of);
+        let number = child(of, K::NUMBER)
+            .map(|n| text(&n))
+            .or_else(|| options.first().map(|(_, of)| value(of)));
+        let limit = match number.map(|n| n.parse::<u32>()) {
             None => Some(Limit::by(Who::Default, MOST_SORTED)),
             Some(Ok(0)) => None,
             Some(Ok(n)) => Some(Limit::stated(n)),
             Some(Err(_)) => return Err(table),
         };
-        let Some(keys) = self.sort_keys(&sort.keys, sort.turned, &table) else {
+        let Some(keys) = self.sort_keys(&items, turned, &table) else {
             return Err(table);
         };
         let table = Table {
@@ -794,24 +865,26 @@ impl Lowering<'_> {
         }
     }
 
-    // unproved(pending #5244)
-    fn dedup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Dedup(dedup) = &of.does else {
-            return Err(table);
-        };
-        if dedup.other {
-            return Err(table);
+    fn dedup(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let mut names = Vec::new();
+        let mut items = Vec::new();
+        for part in of.children() {
+            match part.kind() {
+                K::IDENTIFIER | K::STR => names.push(tree::name(&part)),
+                K::SORT_ITEM => items.push(part),
+                K::NUMBER | K::DEDUP_OPTION => {}
+                _ => return Err(table),
+            }
         }
-        let (names, items) = (&dedup.names, &dedup.keys);
         let mut empty = MissingKey::Drop;
-        for option in &of.options {
-            match (option.name.as_str(), flag(&option.value)) {
+        for (name, option) in options(of) {
+            match (name.as_str(), flag(&option)) {
                 ("keepempty", Some(true)) => empty = MissingKey::Alone,
                 (_, Some(false)) => {}
                 _ => return Err(table),
             }
         }
-        let n = match dedup.number.as_deref().map(str::parse::<u32>) {
+        let n = match child(of, K::NUMBER).map(|n| text(&n).parse::<u32>()) {
             None => Limit::by(Who::Default, 1),
             Some(Ok(n @ 1..)) => Limit::stated(n),
             Some(_) => return Err(table),
@@ -825,7 +898,7 @@ impl Lowering<'_> {
         if !items.is_empty() {
             // `sortby` orders what is left, and the first of each stays as it
             // came.
-            let Some(by) = self.sort_keys(items, false, &table) else {
+            let Some(by) = self.sort_keys(&items, false, &table) else {
                 return Err(table);
             };
             table.order = Running::By(by);
@@ -838,8 +911,7 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.keep(n, Keys::by(keys, empty), order)))
     }
 
-    // unproved(pending #5244)
-    fn mvexpand(&mut self, name: &str, at: &At, table: Table) -> Table {
+    fn mvexpand(&mut self, name: &str, place: At, table: Table) -> Table {
         let field = own(name);
         let read = table.read(name);
         let known = table.columns.contains_key(name) && table.closed;
@@ -870,7 +942,7 @@ impl Lowering<'_> {
             500,
             "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
         );
-        let (span, via) = (at.span, &at.via);
+        let (span, via) = place;
         table.with(|plan| {
             plan.expand(
                 vec![(field.clone(), field.clone())],
@@ -879,41 +951,36 @@ impl Lowering<'_> {
                 Maps::One,
             )
             .with("index", index.as_str())
-            .at(span, via)
+            .at(span, &via)
             .map(vec![(field, filled)])
-            .at(span, via)
+            .at(span, &via)
         })
     }
 
-    // unproved(pending #5244)
-    fn with_subsearch(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        match &of.does {
-            Does::Append(Some(pipeline)) => {
-                let inner = self.pipeline(pipeline);
-                self.slow();
-                let order = inner.running(self.session.profile);
-                let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
-                let inner = inner.with(|plan| plan.keep(most, Keys::None, order));
-                Ok(union(vec![table, inner]))
-            }
-            Does::Join(Some(pipeline), names) => self.join(of, pipeline, names, table),
-            _ => Err(table),
+    fn with_subsearch(&mut self, name: &str, of: &Node, table: Table) -> Result<Table, Table> {
+        let search = child(of, K::SUBSEARCH)
+            .or_else(|| arguments(of).into_iter().find(|n| n.kind() == K::SUBSEARCH));
+        let Some(pipeline) = search.and_then(|s| child(&s, K::PIPELINE)) else {
+            return Err(table);
+        };
+        if name == "append" {
+            let inner = self.pipeline(&pipeline);
+            self.slow();
+            let order = inner.running(self.session.profile);
+            let most = Limit::by(Who::Default, MOST_OF_A_JOIN);
+            let inner = inner.with(|plan| plan.keep(most, Keys::None, order));
+            return Ok(union(vec![table, inner]));
         }
+        self.join(of, &pipeline, table)
     }
 
-    // unproved(pending #5244)
-    fn join(
-        &mut self,
-        of: &Stage,
-        pipeline: &Pipeline,
-        names: &[String],
-        table: Table,
-    ) -> Result<Table, Table> {
+    fn join(&mut self, of: &Node, pipeline: &Node, table: Table) -> Result<Table, Table> {
         let mut kind = JoinKind::Inner;
         let mut max = Some(Limit::by(Who::Default, 1));
         let mut right_wins = true;
-        for option in &of.options {
-            match (option.name.as_str(), option.value.as_str()) {
+        for (name, option) in options(of) {
+            let said = value(&option);
+            match (name.as_str(), said.as_str()) {
                 ("type", "inner") => {}
                 ("type", "left" | "outer") => kind = JoinKind::Left,
                 ("max", "0") => max = None,
@@ -921,13 +988,18 @@ impl Lowering<'_> {
                     Ok(n) => max = Some(Limit::stated(n)),
                     Err(_) => return Err(table),
                 },
-                ("overwrite", _) => match flag(&option.value) {
+                ("overwrite", _) => match flag(&option) {
                     Some(wins) => right_wins = wins,
                     None => return Err(table),
                 },
                 _ => return Err(table),
             }
         }
+        let names: Vec<String> = of
+            .children()
+            .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+            .map(|n| tree::name(&n))
+            .collect();
         if names.is_empty() || names.iter().any(|n| n.contains('*')) {
             // Every field that both have.
             return Err(table);
@@ -996,17 +1068,41 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244)
-    fn lookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Lookup(Some(lookup)) = &of.does else {
+    fn lookup(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let mut name = None;
+        let mut keys = Vec::new();
+        let mut outputs = Vec::new();
+        let mut only_new = false;
+        let mut after = false;
+        for part in of.children_with_tokens() {
+            match part.kind() {
+                K::OUTPUT_KW => after = true,
+                K::OUTPUTNEW_KW => (after, only_new) = (true, true),
+                K::LOOKUP_FIELD => {
+                    let Some(part) = part.as_node() else { continue };
+                    let Some(field) = part.children().next().map(|n| tree::name(&n)) else {
+                        return Err(table);
+                    };
+                    let alias = child(part, K::LOOKUP_ALIAS)
+                        .and_then(|a| a.children().next())
+                        .map_or_else(|| field.clone(), |n| tree::name(&n));
+                    if after {
+                        outputs.push((field, alias));
+                    } else {
+                        keys.push((field, alias));
+                    }
+                }
+                K::IDENTIFIER | K::STR if name.is_none() => {
+                    name = part.as_node().map(tree::name);
+                }
+                K::MACRO_CALL => return Err(table),
+                _ => {}
+            }
+        }
+        let Some(name) = name.filter(|name| fits(name, &keys, &outputs)) else {
             return Err(table);
         };
-        let (keys, outputs, only_new) = (&lookup.keys, &lookup.outputs, lookup.only_new);
-        let name = lookup.name.as_ref();
-        let Some(name) = name.filter(|name| fits(name, keys, outputs)) else {
-            return Err(table);
-        };
-        let mut read: Vec<String> = keys.iter().chain(outputs).map(|(c, _)| own(c)).collect();
+        let mut read: Vec<String> = keys.iter().chain(&outputs).map(|(c, _)| own(c)).collect();
         read.sort();
         read.dedup();
         let file = name.to_lowercase().ends_with(".csv");
@@ -1042,7 +1138,7 @@ impl Lowering<'_> {
                     .with("empty", "missing")
             })
             .collect();
-        let rows = Plan::reference(name, read)
+        let rows = Plan::reference(&name, read)
             .filter(test)
             .group(Keys::None, aggs, OnEmpty::Row);
         let there = Predicate::all(
@@ -1072,54 +1168,66 @@ impl Lowering<'_> {
                 crate::form::list(gone.iter().map(|n| crate::form::text(n)).collect()),
             )
         });
-        for (_, field) in outputs {
+        for (_, field) in &outputs {
             table.set(field, Column::TEXT);
         }
         Ok(table)
     }
 
-    // unproved(pending #5244)
-    fn inputlookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Inputlookup(Some(lookup)) = &of.does else {
+    fn inputlookup(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let Some(name) = of
+            .children()
+            .find(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+            .filter(|n| !tree::name(n).is_empty())
+        else {
             return Err(table);
         };
         // The table's columns are those the search names from here on: what
         // reads the others is a stage that names them.
-        let columns: std::collections::BTreeSet<String> = lookup
-            .columns
-            .iter()
-            .map(|name| own(name))
-            .filter(|column| !column.is_empty())
-            .collect();
-        let plan = Plan::reference(&lookup.name, columns.into_iter().collect());
+        let mut columns = std::collections::BTreeSet::new();
+        let after = std::iter::once(of.clone())
+            .chain(std::iter::successors(of.next_sibling(), Node::next_sibling).take(200));
+        for stage in after {
+            for node in stage.descendants() {
+                if matches!(node.kind(), K::IDENTIFIER | K::STR) && node != name {
+                    let column = own(&tree::name(&node));
+                    if !column.is_empty() {
+                        columns.insert(column);
+                    }
+                }
+            }
+        }
+        let plan = Plan::reference(&tree::name(&name), columns.into_iter().collect());
         let table = Table {
             order: Running::Unknown,
             ..Table::unknown(plan)
         };
-        Ok(self.kept(table, lookup.terms.as_ref()))
+        Ok(self.kept(table, child(of, K::SEARCH_EXPRESSION)))
     }
 
-    // unproved(pending #5244)
-    fn convert(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let format = option(of, "timeformat").unwrap_or("%m/%d/%Y %H:%M:%S");
-        let Some(format) = super::time::format(format) else {
+    fn convert(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
+        let options = options(of);
+        let format = options
+            .iter()
+            .find(|(n, _)| n == "timeformat")
+            .map_or_else(|| "%m/%d/%Y %H:%M:%S".to_owned(), |(_, of)| value(of));
+        let Some(format) = super::time::format(&format) else {
             return Err(table);
         };
-        let Does::Convert(words) = &of.does else {
-            return Err(table);
-        };
-        let mut parts = words.iter().peekable();
+        let parts = arguments(of);
+        let mut parts = parts.iter().peekable();
         let mut set = Vec::new();
         while let Some(call) = parts.next() {
-            let WordKind::Call(Some((how, field))) = &call.kind else {
+            let inner = nodes(call);
+            let (K::FUNCTION_CALL, [how, field]) = (call.kind(), inner.as_slice()) else {
                 return Err(table);
             };
-            let field = field.clone();
+            let field = tree::name(field);
             let mut into = field.clone();
-            if parts.peek().is_some_and(|p| says(p, "as")) {
+            if parts.peek().is_some_and(|p| tree::word(p) == "as") {
                 parts.next();
                 match parts.next() {
-                    Some(name) => into.clone_from(&name.name),
+                    Some(name) => into = tree::name(name),
                     None => return Err(table),
                 }
             }
@@ -1127,7 +1235,7 @@ impl Lowering<'_> {
                 return Err(table);
             }
             let read = self.field(&field, &table);
-            let made = match how.as_str() {
+            let made = match tree::word(how).as_str() {
                 "ctime" => {
                     let at = super::expression::timed(read);
                     let call = Term::call("format_time", vec![at]).with("format", format.as_str());
@@ -1151,21 +1259,7 @@ impl Lowering<'_> {
     }
 }
 
-/// An option's value, where a stage has it.
-// unproved(pending #5244)
-fn option<'a>(of: &'a Stage, name: &str) -> Option<&'a str> {
-    let found = of.options.iter().find(|o: &&Opt| o.name == name);
-    found.map(|o| o.value.as_str())
-}
-
-/// Whether a word is this one, in any letter case.
-// unproved(pending #5244)
-pub(super) fn says(of: &Word, word: &str) -> bool {
-    of.text.to_lowercase() == word
-}
-
 /// The rows of several tables.
-// unproved(pending #5244)
 fn union(tables: Vec<Table>) -> Table {
     let mut columns: BTreeMap<String, Column> = BTreeMap::new();
     let closed = tables.iter().all(|t| t.closed);
@@ -1221,7 +1315,6 @@ fn union(tables: Vec<Table>) -> Table {
 }
 
 /// One new column.
-// unproved(pending #5244)
 pub(super) fn put(table: Table, name: &str, term: Term, column: Column) -> Table {
     let mut table = pinned(table, |read| read == own(name));
     table.set(name, column);
@@ -1230,7 +1323,6 @@ pub(super) fn put(table: Table, name: &str, term: Term, column: Column) -> Table
 
 /// The keys Splunk's `sort` compares a text by: the number it starts with, or
 /// else the text. What starts with no number stands before or after the digits.
-// unproved(pending #5244)
 fn natural(of: &Term) -> [Term; 4] {
     let found = Term::call("capture", vec![of.again()])
         .with(
@@ -1259,7 +1351,6 @@ fn natural(of: &Term) -> [Term; 4] {
 
 /// Rows that stay where they are when the columns that put them there change:
 /// their keys become columns of the module's own.
-// unproved(pending #5244)
 fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
     let Running::By(keys) = &table.order else {
         return table;
@@ -1285,7 +1376,6 @@ fn pinned(table: Table, lost: impl Fn(&str) -> bool) -> Table {
     }
 }
 
-// unproved(pending #5244)
 fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Table {
     let mut table = pinned(table, |read| read == own(old) || read == own(new));
     let known = table.may_have(old);
@@ -1301,7 +1391,6 @@ fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Tabl
 }
 
 /// The columns a term reads.
-// unproved(pending #5244)
 pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
     use opentide_mir::Kind as Is;
     match &of.kind {
@@ -1318,8 +1407,27 @@ pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
     }
 }
 
+/// The field of a `makemv`: its last name, after the text of its `delim`.
+fn listed_field(of: &Node) -> Option<String> {
+    of.children()
+        .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+        .last()
+        .map(|n| tree::name(&n))
+}
+
+/// The text after a word of a stage and its `=`.
+fn value_after(of: &Node, word: K) -> Option<String> {
+    let mut parts = of
+        .children_with_tokens()
+        .skip_while(|e| e.kind() != word)
+        .skip(1);
+    parts
+        .find_map(|e| e.into_node())
+        .filter(|n| matches!(n.kind(), K::STR | K::IDENTIFIER))
+        .map(|n| tree::name(&n))
+}
+
 /// `s/a/b/g`: what is replaced, with what, and whether only once.
-// unproved(pending #5244)
 fn sed(of: &str) -> Option<(String, String, bool)> {
     let rest = of.strip_prefix('s')?;
     let by = rest.chars().next().filter(|c| !c.is_alphanumeric())?;
@@ -1353,7 +1461,6 @@ fn sed(of: &str) -> Option<(String, String, bool)> {
 }
 
 /// The names of a pattern's groups.
-// unproved(pending #5244)
 fn named_groups(of: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut rest = of;

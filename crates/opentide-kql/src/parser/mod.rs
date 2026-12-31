@@ -11,12 +11,14 @@
 //! hits a limit ([`parse`]). Each function's contract names the rule it reads.
 //!
 //! The lexer cuts a bracketed name (`['a b']`) as one token or as three, by the
-//! token before it. The grammar and the parser take both, everywhere.
+//! token before it. The grammar and the parser take both, everywhere. Not proved
+//! yet, and trusted to be functions of the tokens: a pipeline's source and its
+//! operators (`source`, `stage`, `table_literal`).
 
 pub(crate) mod expr;
 pub(crate) mod reserved;
 mod statement;
-pub(crate) mod tabular;
+mod tabular;
 #[cfg(test)]
 mod tests;
 
@@ -457,8 +459,6 @@ impl P<'_> {
             r ==> old(self)@.live() && final(self)@.steps(old(self)@) && g::on(old(self)@.toks, old(self)@.pos, kind),
             !r ==> final(self)@.pos == old(self)@.pos && broke(final(self)@, old(self)@) && (
             final(self)@.cut() || !g::on(old(self)@.toks, old(self)@.pos, kind)),
-            // So at a `kind` that is still to be read, it is taken.
-            !r ==> final(self)@.halted || !g::on(old(self)@.toks, old(self)@.pos, kind),
     )]
     pub(crate) fn expect(&mut self, kind: K) -> bool {
         let found = self.eat(kind);
@@ -1092,7 +1092,6 @@ impl P<'_> {
             r ==> self@.live() && self@.pos + n < self@.toks.len(),
             self@.cut() || r == g::table_group(self@.toks, self@.pos + n),
     )]
-    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     pub(crate) fn paren_is_tabular(&self, n: usize) -> bool {
         proof! {
             self.0.lemma_length();

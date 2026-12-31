@@ -1,1 +1,0 @@
-- **HarfangLab: a disabled rule warns about the copy a change of kind left** ([#5506](https://github.com/opentidehq/opentide/issues/5506)). A rule turned from Sigma to YARA and disabled in one merge left its Sigma rule running in production, and the deploy only said there was nothing to disable. It now also warns `harfanglab_rule_leftover`, naming the Sigma rule to delete.
