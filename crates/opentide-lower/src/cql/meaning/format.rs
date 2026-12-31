@@ -67,6 +67,7 @@ pub open spec fn flag_run(s: Text) -> nat
 }
 
 /// The specification that stands after a `%` at `at - 1`.
+#[verifier::opaque]
 pub open spec fn conversion(f: Text, at: nat) -> Option<Conversion> {
     let rest = f.skip(at as int);
     let digits = leading(rest);
@@ -453,6 +454,7 @@ proof fn fact_arguments_by_their_place(q: Asked)
             seq![Value::Str(seq!['1']), Value::Str(seq!['2'])],
         ) == Some(Value::Str(seq!['2', '/', '1'])),
 {
+    reveal(conversion);
     let f = seq!['%', '2', '$', 's', '/', '%', '1', '$', 's'];
     let values = seq![Value::Str(seq!['1']), Value::Str(seq!['2'])];
     reveal_with_fuel(leading, 3);

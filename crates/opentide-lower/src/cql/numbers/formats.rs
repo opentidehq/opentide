@@ -449,6 +449,7 @@ proof fn lemma_conversion(f: Text, at: nat, start: nat, sized: nat, pointed: nat
     hide(leading);
     hide(flag_run);
     hide(digits_value);
+    reveal(conversion);
     lemma_skipped(f, at as int, (start - at) as int);
     lemma_skipped(f, start as int, (sized - start) as int);
     lemma_skipped(f, sized as int, (pointed - sized) as int);
