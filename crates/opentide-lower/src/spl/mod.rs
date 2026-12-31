@@ -59,6 +59,7 @@ mod search;
 mod searched;
 #[cfg(verus_keep_ghost)]
 mod sets;
+mod sorted;
 #[cfg(verus_keep_ghost)]
 mod staged;
 mod stages;

@@ -10,7 +10,7 @@ use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
 use super::pins::put;
-use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Word, WordKind};
+use super::plain::{At, Cut, Does, Opt, Pipeline, Search, Stage, Word, WordKind};
 use super::read::{flag, unescaped};
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
@@ -29,8 +29,6 @@ use vstd::prelude::*;
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
 /// `limits.conf`, `[join] subsearch_maxout`, and `append`'s `maxout`.
 const MOST_OF_A_JOIN: u32 = 50_000;
-/// What `sort` keeps when it is given no number.
-const MOST_SORTED: u32 = 10_000;
 
 /// Whether a lookup names a table, keys and outputs, and no output twice. A
 /// text without a character is no name. One
@@ -80,6 +78,21 @@ impl Lowering<'_> {
             }
             Does::Head(cut) => super::headed::headed(self.session.profile(), of, cut, table),
             Does::Dedup(dedup) => super::deduped::deduped(self, of, dedup, table),
+            Does::Sort(sort) => {
+                match super::sorted::sorted(self.session.profile(), of, sort, table) {
+                    Ok((table, left_out)) => {
+                        return Made {
+                            table,
+                            left_out: if left_out {
+                                Some("an order is written in the stage that reads it")
+                            } else {
+                                None
+                            },
+                        };
+                    }
+                    Err(table) => Err(table),
+                }
+            }
             _ => Err(table),
         };
         match done {
@@ -398,7 +411,6 @@ impl Lowering<'_> {
                     left_out: Some("an order is written in the stage that reads it"),
                 });
             }
-            "sort" => return self.sort(of, table),
             "dedup" => self.dedup(of, table)?,
             "makemv" => {
                 let Does::Makemv(makemv) = &of.does else {
@@ -667,91 +679,6 @@ impl Lowering<'_> {
         Ok(table)
     }
 
-    /// The keys of a sort. A text is a number or an address where it reads as
-    /// one; `""` comes before numbers, those before addresses and those before
-    /// other texts.
-    // unproved(pending #5244)
-    fn sort_keys(
-        &self,
-        items: &[Option<SortKey>],
-        turned: bool,
-        table: &Table,
-    ) -> Option<Vec<(Term, bool)>> {
-        let mut keys = Vec::new();
-        let mut all_down = false;
-        for item in items {
-            let item = item.as_ref()?;
-            // `- a b` is descending by both, and `-a b` by the first alone.
-            let down = match item.sign {
-                Some(true) => {
-                    all_down = item.apart;
-                    true
-                }
-                Some(false) => {
-                    all_down = false;
-                    false
-                }
-                None => all_down,
-            };
-            let down = down != turned;
-            let how = item.how.as_deref().unwrap_or("auto");
-            let name = item.name.as_str();
-            let of = self.field(name, table);
-            let cast = |to: &str| Term::call("cast", vec![of.plain()]).with("to", to);
-            match (how, of.kind) {
-                (_, Kind::Time) => keys.push((of.term, down)),
-                ("auto" | "num", Kind::Num) => keys.push((of.term, down)),
-                ("num", _) => keys.push((cast("real"), down)),
-                ("str", _) => keys.push((of.plain(), down)),
-                ("ip", _) => keys.push((cast("ip"), down)),
-                ("auto", _) => {
-                    let read = of.plain();
-                    keys.extend(natural(&read).map(|key| (key, down)));
-                }
-                _ => return None,
-            }
-        }
-        (!keys.is_empty()).then_some(keys)
-    }
-
-    // unproved(pending #5244)
-    fn sort(&mut self, of: &Stage, table: Table) -> Result<Made, Table> {
-        let Does::Sort(sort) = &of.does else {
-            return Err(table);
-        };
-        // `limit` wins over a number that stands by itself, wherever they are.
-        let number = match of.options.as_slice() {
-            [] => sort.number.as_deref(),
-            [one] if one.name == "limit" => Some(one.value.as_str()),
-            _ => return Err(table),
-        };
-        let limit = match number.map(str::parse::<u32>) {
-            None => Some(Limit::by(Who::Default, MOST_SORTED)),
-            Some(Ok(0)) => None,
-            Some(Ok(n)) => Some(Limit::stated(n)),
-            Some(Err(_)) => return Err(table),
-        };
-        let Some(keys) = self.sort_keys(&sort.keys, sort.turned, &table) else {
-            return Err(table);
-        };
-        let table = Table {
-            order: Running::By(keys),
-            ..table
-        };
-        match limit {
-            Some(limit) => {
-                let order = table.running(self.session.profile);
-                Ok(table
-                    .with(|plan| plan.keep(limit, Keys::None, order))
-                    .into())
-            }
-            None => Ok(Made {
-                table,
-                left_out: Some("an order is written in the stage that reads it"),
-            }),
-        }
-    }
-
     // unproved(pending #5244)
     fn dedup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Dedup(dedup) = &of.does else {
@@ -783,7 +710,7 @@ impl Lowering<'_> {
         if !items.is_empty() {
             // `sortby` orders what is left, and the first of each stays as it
             // came.
-            let Some(by) = self.sort_keys(items, false, &table) else {
+            let Some(by) = super::sorted::sort_keys(items, false, &table) else {
                 return Err(table);
             };
             table.order = Running::By(by);
@@ -1205,7 +1132,7 @@ fn union(tables: Vec<Table>) -> Table {
 /// The keys Splunk's `sort` compares a text by: the number it starts with, or
 /// else the text. What starts with no number stands before or after the digits.
 // unproved(pending #5244)
-fn natural(of: &Term) -> [Term; 4] {
+pub(super) fn natural(of: &Term) -> [Term; 4] {
     let found = Term::call("capture", vec![of.again()])
         .with(
             "pattern",

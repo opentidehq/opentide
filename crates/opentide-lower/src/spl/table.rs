@@ -359,6 +359,7 @@ impl Table {
     #[verus_spec(r =>
         ensures
             reads(r, meaning::place_of(self.layout(Map::empty()), name@)),
+            r.formal() == super::pins::field_json(meaning::place_of(self.layout(Map::empty()), name@)),
     )]
     pub(super) fn read(&self, name: &str) -> Term {
         if name == "_time" && matches!(self.clock, Clock::Own) {
