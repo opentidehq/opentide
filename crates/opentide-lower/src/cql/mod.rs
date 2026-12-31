@@ -23,6 +23,7 @@ mod compared;
 mod correlate;
 mod edits;
 mod expr;
+mod expressed;
 mod fields;
 mod filter;
 #[cfg(verus_keep_ghost)]

@@ -21499,5 +21499,316 @@
     "m": "5,2,3"
    }
   ]
+ },
+ {
+  "name": "an order gives no value where the field is no number",
+  "query": "y := a > 3 | select([n, y])",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "5"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": true
+   },
+   {
+    "n": "2",
+    "y": false
+   },
+   {
+    "n": "3"
+   },
+   {
+    "n": "4"
+   }
+  ]
+ },
+ {
+  "name": "an equality gives no value without the field",
+  "query": "y := a == 2 | select([n, y])",
+  "covers": [
+   "operator::=="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": true
+   },
+   {
+    "n": "2",
+    "y": false
+   },
+   {
+    "n": "3",
+    "y": false
+   },
+   {
+    "n": "4"
+   }
+  ]
+ },
+ {
+  "name": "a bang gives no value for what is neither a boolean nor a number",
+  "query": "y := !a | select([n, y])",
+  "covers": [
+   "operator::!"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "true"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "0"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": "5"
+    }
+   },
+   {
+    "fields": {
+     "n": "4",
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "n": "5"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": false
+   },
+   {
+    "n": "2",
+    "y": true
+   },
+   {
+    "n": "3",
+    "y": false
+   },
+   {
+    "n": "4"
+   },
+   {
+    "n": "5"
+   }
+  ]
+ },
+ {
+  "name": "a text is unequal to a number",
+  "query": "test(a != 2)",
+  "covers": [
+   "operator::!=",
+   "function::test"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "3",
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "n": "4"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a text that the query writes is no number",
+  "query": "test(a == \"2.0\")",
+  "covers": [
+   "operator::==",
+   "function::test"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "2.0"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "true and false as bare words are no fields",
+  "query": "y := if(a == 1, then=true, else=false) | select([n, y])",
+  "covers": [
+   "function::if"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "1",
+     "true": "no"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "2",
+     "false": "yes"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": true
+   },
+   {
+    "n": "2",
+    "y": false
+   }
+  ]
+ },
+ {
+  "name": "default of a word that is also a field is the word",
+  "query": "default(field=y, value=b) | select([n, y])",
+  "covers": [
+   "function::default"
+  ],
+  "says": "hand",
+  "source": "\"value\" is a string, so a bare word is no field; https://library.humio.com/crowdstrike-query-language/functions-default.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "b": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": "b"
+   }
+  ]
+ },
+ {
+  "name": "a number beyond the greatest double is its text",
+  "query": "y := 1e999 | test(y == a)",
+  "covers": [
+   "operator::=="
+  ],
+  "says": "hand",
+  "source": "no page says how large a number may be; a module reads one beyond every double as the text it is",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "1e999"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "1e998"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

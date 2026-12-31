@@ -68,6 +68,8 @@ use super::meaning::captures::{
     compared_groups, field_groups, free_groups, groups_in, named_groups,
 };
 #[cfg(verus_keep_ghost)]
+use super::meaning::numbers::double;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, compared, counted, equals, field, found, free, holds, needed_number, open_name, ordered,
     other, parameter_text, read, sent, some_found, some_matches, text_filter, text_matches, unsaid,
@@ -450,9 +452,15 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
                 exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
-                    && counted(u) == counted(needed_number(q, *parameter)),
+                    && counted(u) == counted(needed_number(q, *parameter))
+                    && double(u) == double(needed_number(q, *parameter)),
     )]
-    fn needed_bound(&self, parameter: &reading::Parameter, cols: &Columns, at: ByteSpan) -> Term {
+    pub(super) fn needed_bound(
+        &self,
+        parameter: &reading::Parameter,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Term {
         let made = Term::any(&self.unknown("parameter_value"));
         proof_decl! { let ghost asked = made; }
         let open = term(&self.s, made, at);
@@ -467,10 +475,12 @@ impl Lowerer<'_> {
                 proof! {
                     assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                         implies exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
-                            && counted(u) == counted(needed_number(q, *parameter)) by {
+                            && counted(u) == counted(needed_number(q, *parameter))
+                                && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
                         lemma_open_number(w, asked, left, s, open_name("parameter_value"@));
                         lemma_written(default@);
+                        super::expr::lemma_double_of(default@);
                         reveal_strlit("*");
                         let x = (w.env.opened)(open_name("parameter_value"@)).value;
                         if other(q, "parameter_default"@) {
@@ -490,7 +500,8 @@ impl Lowerer<'_> {
                 proof! {
                     assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                         implies exists|u: Value| #[trigger] worth(w, open, s, u) && one_string(u)
-                            && counted(u) == counted(needed_number(q, *parameter)) by {
+                            && counted(u) == counted(needed_number(q, *parameter))
+                                && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
                         lemma_open_number(w, asked, open, s, open_name("parameter_value"@));
                         reveal_strlit("*");
@@ -1390,7 +1401,7 @@ proof fn lemma_open_number(w: World, asked: Term, of: Term, s: Scope, name: Text
 }
 
 /// What a predicate tells, it tells with the operator written beside it.
-proof fn lemma_as_dressed(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
+pub(super) proof fn lemma_as_dressed(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
     requires
         dressed(r.formal(), made.formal()),
         true_when(w, made, s, holds),

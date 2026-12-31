@@ -390,9 +390,10 @@ pub open spec fn run_says(
     }
 }
 
-/// What an argument holds.
+/// What an argument that is an expression holds: in `eval()` "identifiers always denote
+/// field values" (functions-eval).
 pub open spec fn value_of_arg(arg: Arg, depth: nat) -> Says {
-    |q: Asked| meaning::arg_value(q, arg, depth)
+    |q: Asked| meaning::expr_arg(q, arg, depth)
 }
 
 /// What one argument of `eval()` does: an assignment, or `name = value`.
