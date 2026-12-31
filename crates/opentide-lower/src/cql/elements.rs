@@ -47,8 +47,8 @@ use super::columns::{lemma_list_columns, lemma_lists};
 use super::lemma_list_columns_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, args_of, array_name, column_of, element, element_field, field, list_column, read,
-    unticked,
+    self, Asked, args_of, array_in, array_name, column_of, element, element_field, field,
+    has_brackets, list_column, read,
 };
 use super::names::{bare, chars_of, has_char, listed as list_named, text_of};
 #[cfg(verus_keep_ghost)]
@@ -436,17 +436,20 @@ pub(super) proof fn lemma_some_element(
 
 } // verus!
 /// Whether a text has `[]` in it.
-#[verus_spec()]
+#[verus_spec(r => ensures r == has_brackets(of@))]
 fn has_pair(of: &str) -> bool {
     let all = chars_of(of);
     let mut at = 1;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             1 <= at,
+            all@ == of@,
+            forall|i: int| 0 < i < at && i < all@.len() ==> !(all@[i - 1] == '[' && #[trigger] all@[i] == ']'),
         decreases all@.len() - at,
     ))]
     while at < all.len() {
         if all[at - 1] == '[' && all[at] == ']' {
+            proof! { assert(of@[at as int] == ']'); }
             return true;
         }
         at += 1;
@@ -457,8 +460,8 @@ fn has_pair(of: &str) -> bool {
 /// The name of an array written `name[]`: a flat one.
 #[verus_spec(r =>
     ensures
-        r matches Some(name) ==> written@.len() >= 2 && written@[written@.len() - 2] == '[' && written@.last() == ']'
-            && name@ == unticked(written@.take(written@.len() - 2)),
+        r matches Some(name) ==> array_in(written@) == Some(name@),
+        r is None ==> array_in(written@) is None,
 )]
 pub(super) fn flat(written: &str) -> Option<String> {
     let all = chars_of(written);
@@ -556,6 +559,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             parameter@ == "array"@ ==> (r matches Some(name) ==> forall|q: Asked| #[trigger] array_name(q, args_of(*call)) == Some(name@)),
+            parameter@ == "array"@ && r is None ==> forall|q: Asked| (#[trigger] array_name(q, args_of(*call))) is None,
     )]
     pub(super) fn array(&self, call: &Call, parameter: &str) -> Option<String> {
         let arg = given(call, parameter)?;

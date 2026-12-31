@@ -1277,6 +1277,12 @@ pub open spec fn plain_field(args: Seq<(Text, Arg)>) -> bool {
     argument(args, "field"@) matches Some(arg) ==> parameter_of(arg) is None
 }
 
+/// Whether an argument that is a text is written out where it is given: a parameter of a
+/// saved search is not, whose expression, array or limit is known when the query runs.
+pub open spec fn written_out(q: Asked, args: Seq<(Text, Arg)>, name: Text) -> bool {
+    argument(args, name) matches Some(arg) ==> parameter_of(arg) is None && literal(q, arg) is Some
+}
+
 /// The argument of a parameter.
 pub open spec fn argument(args: Seq<(Text, Arg)>, name: Text) -> Option<Arg>
     decreases args.len(),
@@ -1405,11 +1411,32 @@ pub open spec fn fields(q: Asked, of: Seq<Arg>) -> bool {
 }
 
 // ---- Arrays
-/// The array that an argument such as `"a[]"` names (syntax-array).
+/// Whether a text has `[]` in it.
+pub open spec fn has_brackets(s: Text) -> bool {
+    exists|i: int| 0 < i < s.len() && s[i - 1] == '[' && #[trigger] s[i] == ']'
+}
+
+/// The array that a text such as `a[]` names (syntax-array). Arrays in the elements of
+/// another, `a[].b[]`, are read by the functions of nested arrays, and a name with
+/// backticks around a part of it is read by no definition here ([`unticked`]).
+pub open spec fn array_in(s: Text) -> Option<Text> {
+    if s.len() >= 2 && s[s.len() - 2] == '[' && s.last() == ']' {
+        let name = unticked(s.take(s.len() - 2));
+        if name.len() == 0 || has_brackets(name) || name.contains('`') {
+            None
+        } else {
+            Some(name)
+        }
+    } else {
+        None
+    }
+}
+
+/// The array that a call's `array` names, where it is written out.
 pub open spec fn array_name(q: Asked, args: Seq<(Text, Arg)>) -> Option<Text> {
     match literal_of(q, args, "array"@) {
-        Some(s) => if s.len() >= 2 && s[s.len() - 2] == '[' && s.last() == ']' {
-            Some(unticked(s.take(s.len() - 2)))
+        Some(s) => if written_out(q, args, "array"@) {
+            array_in(s)
         } else {
             None
         },
@@ -1642,7 +1669,8 @@ pub open spec fn text_said(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: 
 /// `regex()` as a condition (functions-regex): on `@rawstring` and with the flag
 /// `m` when it says neither; with `strict=false` "events not matching … are not
 /// filtered out". No page says what `!` makes of that. With `repeat=true` "multiple
-/// matches yields multiple events", which no filter does.
+/// matches yields multiple events", which no filter does. An expression that is not
+/// written out, or that no module can say ([`read_pattern`]), is the vendor's.
 pub open spec fn regex_said(q: Asked, args: Seq<(Text, Arg)>, negated: bool) -> Option<bool> {
     let name = if argument(args, "field"@) is Some {
         field_of(q, args, "field"@)
@@ -1655,8 +1683,15 @@ pub open spec fn regex_said(q: Asked, args: Seq<(Text, Arg)>, negated: bool) -> 
         Some("m"@)
     };
     match (literal_of(q, args, "regex"@), name, flags, flag(q, args, "strict"@, true)) {
-        (Some(pattern), Some(name), Some(flags), Some(strict)) => if !known_flags(flags) || (!strict
-            && negated) || flag(q, args, "repeat"@, false) != Some(false) {
+        (Some(pattern), Some(name), Some(flags), Some(strict)) => if !captures::is_read(
+            pattern,
+            flags,
+        ) || (!strict && negated) || flag(q, args, "repeat"@, false) != Some(false)
+            || !written_out(q, args, "regex"@) || !written_out(q, args, "flags"@) || !written_out(
+            q,
+            args,
+            "limit"@,
+        ) || !plain_field(args) {
             None
         } else {
             Some(!strict || found(q, field(q, name), pattern, flags))
@@ -1677,7 +1712,9 @@ pub open spec fn contains_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool>
 }
 
 /// `array:regex()`: "the given pattern matches any of the values of the array"
-/// (functions-array-regex). It has no flag when it says none.
+/// (functions-array-regex). It has no flag when it says none. The page says nothing of the
+/// named groups of its expression, and an expression that is not written out, or that no
+/// module can say, is the vendor's.
 pub open spec fn array_regex_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     let flags = if argument(args, "flags"@) is Some {
         literal_of(q, args, "flags"@)
@@ -1685,7 +1722,9 @@ pub open spec fn array_regex_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bo
         Some(Seq::empty())
     };
     match (array_name(q, args), literal_of(q, args, "regex"@), flags) {
-        (Some(array), Some(pattern), Some(flags)) => if known_flags(flags) {
+        (Some(array), Some(pattern), Some(flags)) => if captures::is_read(pattern, flags)
+            && captures::groups_named(pattern).len() == 0 && written_out(q, args, "regex"@)
+            && written_out(q, args, "flags"@) {
             Some(found_in_some(q, array, pattern, flags))
         } else {
             None
