@@ -438,7 +438,9 @@ pub(in crate::spl) open spec fn stops(
     of: plain::Stage,
     first: bool,
     before: Flow,
-) -> bool {
+) -> bool
+    decreases of, 1nat,
+{
     if is_box(of) {
         true
     } else {
@@ -501,7 +503,9 @@ pub(in crate::spl) open spec fn pipeline(s: Searched, of: plain::Pipeline, after
 
 /// Whether Splunk may fail a pipeline: at a stage that may fail, after tables that the
 /// stages before it may give.
-pub(in crate::spl) open spec fn pipeline_stops(s: Searched, of: plain::Pipeline) -> bool {
+pub(in crate::spl) open spec fn pipeline_stops(s: Searched, of: plain::Pipeline) -> bool
+    decreases of, 2nat,
+{
     exists|flows: Seq<Flow>| #[trigger]
         chained(s, of, flows) && flows.len() <= of.stages@.len() && stops(
             s,
