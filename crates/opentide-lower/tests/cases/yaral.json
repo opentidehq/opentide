@@ -17707,5 +17707,44 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "the number of a data table's variable is that of its rows",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n    $u = %t.u\n  match:\n    $u by 1h\n  condition:\n    $e and #t > 1\n}",
+  "covers": [
+   "operator::event count"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "u": "u",
+      "x": "1"
+     },
+     {
+      "u": "u",
+      "x": "2"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

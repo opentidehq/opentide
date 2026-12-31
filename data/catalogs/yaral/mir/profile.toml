@@ -322,7 +322,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["event count"]
-code = "The number of different events of the variable in the group."
+code = "The number of different events of the variable in the group, or of rows of a data table."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 

@@ -163,9 +163,10 @@ impl Lowering<'_, '_> {
         let input = self.input_counted(name);
         let mut told = true;
         let first = if let Some(input) = input {
-            // A row that is there has a marker and no id: such rows are only
-            // ever counted as none or some.
-            told = !self.has_no_id(input);
+            // A row of a data table has a number (`numbers`). Another without an id has a
+            // marker: such rows are only ever counted as none or some.
+            let table = matches!(self.inputs[input].source, Source::Table(_));
+            told = table || !self.has_no_id(input);
             self.there(input, Ctx::Above)
         } else if let Some(found) = self.placeholders.get(name) {
             let input = if found.inputs.is_empty() {
