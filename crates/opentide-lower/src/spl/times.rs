@@ -1938,6 +1938,7 @@ pub(super) open spec fn start_in(zone: Text, format: Text, at: int) -> int {
 }
 
 /// It is what the meaning's snap gives.
+#[verifier::spinoff_prover]
 proof fn lemma_start_is_snap(zone: Text, format: Text, unit: terms::Unit, at: int, name: Text)
     requires
         terms::unit(name) == Some(unit),
