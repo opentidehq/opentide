@@ -2064,6 +2064,13 @@ fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_
             "{name}: {lowered}"
         );
         // Only the vendor reads the zone that a field names.
+        // A millisecond is the same in every zone, so the field `@timezone` is not asked.
+        let open = module(&format!("y := {name}(field=t)"));
+        assert_eq!(
+            open.contains("@timezone"),
+            name != "time:millisecond",
+            "{name}: {open}"
+        );
         let zoned = module(&format!("y := {name}(timezoneField=z)"));
         assert!(!zoned.contains(part), "{name}: {zoned}");
         assert!(

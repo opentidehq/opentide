@@ -497,7 +497,17 @@ impl Lowerer<'_> {
         if !own(name) {
             return match leaves::leaf(name) {
                 Some(leaf) => self.leaf_worth(leaf, call, cols),
-                None => self.other_worth(call, cols),
+                None => {
+                    let proved = if !call.stray && !call.negated && as_is_a_name(call) {
+                        self.epoch_stamp(call, cols)
+                    } else {
+                        None
+                    };
+                    match proved {
+                        Some(made) => Some(made),
+                        None => self.other_worth(call, cols),
+                    }
+                }
             };
         }
         // No filter's `!` and no argument that fits no parameter has a meaning here.

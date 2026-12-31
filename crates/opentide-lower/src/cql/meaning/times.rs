@@ -15,7 +15,7 @@ use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{Choice, Open};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{down, fraction, int_value, number, whole};
+use opentide_semantics::number::{cast, down, fraction, int_value, number, real_times, whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Civil, ascii_lower, civil, date, day_number, decimal, find, fits, fixed_offset, int_text,
@@ -462,11 +462,12 @@ pub open spec fn zone_written(args: Seq<(Text, Arg)>) -> Option<Option<Text>> {
 /// The zone of a `time:` function. Where the call writes none, it is the query's, but
 /// for the field `@timezone` where it is there (the default of `timezoneField`, but
 /// not for `time:dayOfMonth`, whose page gives it no such default), which only the
-/// vendor reads: none.
+/// vendor reads: none. A millisecond is the same in every zone, whose offsets are
+/// whole seconds, so `time:millisecond` does not ask that field.
 pub open spec fn zone_asked(q: Asked, part: TimePart, args: Seq<(Text, Arg)>) -> Option<Text> {
     match zone_written(args) {
         Some(Some(zone)) => Some(zone),
-        Some(None) => if !(part is Day) && there(field(q, "@timezone"@)) {
+        Some(None) => if !(part is Day) && !(part is Millisecond) && there(field(q, "@timezone"@)) {
             None
         } else {
             Some(query_zone(q))
@@ -547,24 +548,43 @@ pub open spec fn epoch_millis(at: int) -> Value {
     int_value(down(at, 1_000_000))
 }
 
-/// The milliseconds that a number is in the unit of a special format: "seconds"
-/// may have a fraction, "for the special formats that specify seconds".
+/// The nanoseconds that one of the numbers of a special format counts: a
+/// millisecond, a nanosecond, else a second.
+pub open spec fn special_unit(format: Text) -> int {
+    if format == "millis"@ || format == "milliseconds"@ || format == "unixtimemillis"@ {
+        1_000_000
+    } else if format == "nanos"@ {
+        1
+    } else {
+        1_000_000_000
+    }
+}
+
+/// The milliseconds that a number is in the unit of a special format; no value
+/// for what is no number. The number is the decimal that is written: "1690480444.589
+/// means 2023-07-27 19:54:04 and 589 milliseconds". "Seconds" may have a
+/// fraction, "for the special formats that specify seconds", and nanoseconds are
+/// cut to milliseconds. None for a number of milliseconds with a fraction, for
+/// one whose time does not fit the 64 bits of nanoseconds, and for a boolean: no
+/// page says what the vendor does with them.
 pub open spec fn special_time(format: Text, v: Value) -> Option<Value> {
-    match number(v) {
-        None => Some(Value::Missing),
-        Some(x) => {
-            let (n, d) = fraction(x);
-            if format == "millis"@ || format == "milliseconds"@ || format == "unixtimemillis"@ {
-                match whole(v) {
-                    Some(millis) => Some(int_value(millis)),
-                    None => None,
-                }
-            } else if format == "nanos"@ {
-                Some(int_value(down(n, d * 1_000_000)))
+    if double(v) is Missing {
+        Some(Value::Missing)
+    } else {
+        let unit = special_unit(format);
+        let at = match number(v) {
+            Some(Value::Int(n)) => Some(n * unit),
+            Some(Value::Real(r)) => Some(real_times(r, unit)),
+            _ => None,
+        };
+        match at {
+            Some(at) => if fits(at) && (unit != 1_000_000 || at % 1_000_000 == 0) {
+                Some(Value::Int(at / 1_000_000))
             } else {
-                Some(int_value(down(n * 1000, d)))
-            }
-        },
+                None
+            },
+            None => None,
+        }
     }
 }
 
@@ -1000,7 +1020,8 @@ proof fn fact_seconds_are_thousands()
     assert("seconds"@.len() == 7 && "milliseconds"@.len() == 12);
     assert("seconds"@.len() != "unixtimemillis"@.len());
     reveal(int_value);
-    assert(down(5000, 1) == 5000) by (nonlinear_arith);
+    reveal(cast);
+    assert(!(double(Value::Int(5)) is Missing)) by (compute);
 }
 
 /// "parseTimestamp reads the name of a month and one or two spaces": the

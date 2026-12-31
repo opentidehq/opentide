@@ -23440,5 +23440,80 @@
   "rows": [
    {}
   ]
+ },
+ {
+  "name": "parseTimestamp takes seconds with a fraction as they are written",
+  "query": "parseTimestamp(\"unixtime\", field=a, as=ms) | select([n, ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "a": "1690480444.589"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "soon"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "ms": 1690480444589
+   },
+   {
+    "n": "2"
+   }
+  ]
+ },
+ {
+  "name": "parseTimestamp cuts nanoseconds to milliseconds",
+  "query": "parseTimestamp(\"Nanos\", field=a, as=ms) | select([ms])",
+  "covers": [
+   "function::parseTimestamp"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parsetimestamp.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1451606399999998965"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ms": 1451606399999
+   }
+  ]
+ },
+ {
+  "name": "time:millisecond is computed where the event names a zone",
+  "query": "x := time:millisecond(field=a) | select([x])",
+  "covers": [
+   "function::time:millisecond"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1756284711312",
+     "@timezone": "Europe/Copenhagen"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": 312
+   }
+  ]
  }
 ]
