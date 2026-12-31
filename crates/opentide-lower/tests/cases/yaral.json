@@ -2456,6 +2456,37 @@
   }
  },
  {
+  "name": "log of a number that has none",
+  "query": "rule r {\n  events:\n    math.log($e.network.sent_bytes) = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.log"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 0
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 10
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:log_domain": {
+     "value": 1
+    }
+   }
+  }
+ },
+ {
   "name": "round to a whole number",
   "query": "rule r {\n  events:\n    math.round($e.network.sent_bytes) = 3\n  condition:\n    $e\n}",
   "covers": [
@@ -15909,6 +15940,89 @@
   ],
   "ids": [
    "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression that ignores case by itself",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, `(?i)^web`)\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression that ignores case twice",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, `(?i)^web`) nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression literal in a function",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, /^web/)\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
    "b"
   ]
  }

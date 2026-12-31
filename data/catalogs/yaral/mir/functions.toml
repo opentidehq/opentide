@@ -300,7 +300,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["math.log"]
-term = '{"call": "coalesce", "args": [{"call": "log", "args": [{"arg": 0}]}, {"open": "any", "id": "yaral:log_domain", "reason": "No page says what `math.log` gives for zero or a negative number."}]}'
+code = "A `log` of the number, and the open value `log_domain` where it has none."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
