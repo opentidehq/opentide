@@ -6295,6 +6295,59 @@
   ]
  },
  {
+  "name": "groupBy of no field is one group of all events",
+  "query": "groupBy([])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "groupBy of a field named twice",
+  "query": "groupBy([u, u])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   }
+  ]
+ },
+ {
   "name": "a search with no aggregate keeps every event for the rule",
   "query": "n=*",
   "covers": [
