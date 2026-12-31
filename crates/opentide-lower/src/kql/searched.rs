@@ -123,6 +123,67 @@ pub(super) fn text_op(plain: &str) -> Option<TextOp> {
     }
 }
 
+/// An operator without the `!` or `not` before it.
+#[verus_spec(r =>
+    ensures
+        text_operator(written@) matches Some((looked, cs, negated)) ==> {
+            &&& text_operator(r@) == Some((looked, cs, false))
+            &&& op_named(r@) is Some
+            &&& r@ != "~"@
+            &&& negated == negated_as(written@)
+        },
+)]
+fn unnegated(written: &str) -> &str {
+    proof! { lemma_unnegated(written@); }
+    if written == "!~" {
+        "=~"
+    } else if written == "!contains" || written == "notcontains" {
+        "contains"
+    } else if written == "notlike" {
+        "like"
+    } else if written == "!contains_cs" {
+        "contains_cs"
+    } else if written == "notcontainscs" {
+        "containscs"
+    } else if written == "notlikecs" {
+        "likecs"
+    } else if written == "!startswith" {
+        "startswith"
+    } else if written == "!startswith_cs" {
+        "startswith_cs"
+    } else if written == "!endswith" {
+        "endswith"
+    } else if written == "!endswith_cs" {
+        "endswith_cs"
+    } else if written == "!has" {
+        "has"
+    } else if written == "!has_cs" {
+        "has_cs"
+    } else if written == "!hasprefix" {
+        "hasprefix"
+    } else if written == "!hasprefix_cs" {
+        "hasprefix_cs"
+    } else if written == "!hassuffix" {
+        "hassuffix"
+    } else if written == "!hassuffix_cs" {
+        "hassuffix_cs"
+    } else {
+        written
+    }
+}
+
+/// The operator of texts that a written one is, without its `!` or `not`.
+#[verus_spec(r =>
+    ensures
+        text_operator(written@) matches Some((looked, cs, negated)) ==> (r matches Some(op)
+            && looks(op, looked, cs) && negated == negated_as(written@)),
+)]
+pub(super) fn written_op(written: &str) -> Option<TextOp> {
+    let plain = unnegated(written);
+    proof! { lemma_op_looks(plain@); }
+    text_op(plain)
+}
+
 /// `contains` and its other names. `like` is an old name of `contains`: `*` and
 /// `%` stand for themselves.
 #[verus_spec(r =>
@@ -1916,6 +1977,109 @@ pub(super) open spec fn is_looking(op: TextOp) -> bool {
         TextOp::Caseless | TextOp::Contains(_) | TextOp::Prefix(_) | TextOp::Suffix(_) => true,
         TextOp::Word(..) => true,
         _ => false,
+    }
+}
+
+/// Which operators of texts say no, by their first letters.
+proof fn lemma_unnegated(written: Text)
+    ensures
+        text_operator(written) matches Some((looked, cs, negated)) ==> negated == negated_as(
+            written,
+        ),
+        text_operator("!~"@) matches Some((l, c, n)) && n && text_operator("=~"@) == Some(
+            (l, c, false),
+        ),
+        text_operator("!contains"@) matches Some((l, c, n)) && n && text_operator("contains"@)
+            == Some((l, c, false)),
+        text_operator("notcontains"@) matches Some((l, c, n)) && n && text_operator("contains"@)
+            == Some((l, c, false)),
+        text_operator("notlike"@) matches Some((l, c, n)) && n && text_operator("like"@) == Some(
+            (l, c, false),
+        ),
+        text_operator("!contains_cs"@) matches Some((l, c, n)) && n && text_operator("contains_cs"@)
+            == Some((l, c, false)),
+        text_operator("notcontainscs"@) matches Some((l, c, n)) && n && text_operator("containscs"@)
+            == Some((l, c, false)),
+        text_operator("notlikecs"@) matches Some((l, c, n)) && n && text_operator("likecs"@)
+            == Some((l, c, false)),
+        text_operator("!startswith"@) matches Some((l, c, n)) && n && text_operator("startswith"@)
+            == Some((l, c, false)),
+        text_operator("!startswith_cs"@) matches Some((l, c, n)) && n && text_operator(
+            "startswith_cs"@,
+        ) == Some((l, c, false)),
+        text_operator("!endswith"@) matches Some((l, c, n)) && n && text_operator("endswith"@)
+            == Some((l, c, false)),
+        text_operator("!endswith_cs"@) matches Some((l, c, n)) && n && text_operator("endswith_cs"@)
+            == Some((l, c, false)),
+        text_operator("!has"@) matches Some((l, c, n)) && n && text_operator("has"@) == Some(
+            (l, c, false),
+        ),
+        text_operator("!has_cs"@) matches Some((l, c, n)) && n && text_operator("has_cs"@) == Some(
+            (l, c, false),
+        ),
+        text_operator("!hasprefix"@) matches Some((l, c, n)) && n && text_operator("hasprefix"@)
+            == Some((l, c, false)),
+        text_operator("!hasprefix_cs"@) matches Some((l, c, n)) && n && text_operator(
+            "hasprefix_cs"@,
+        ) == Some((l, c, false)),
+        text_operator("!hassuffix"@) matches Some((l, c, n)) && n && text_operator("hassuffix"@)
+            == Some((l, c, false)),
+        text_operator("!hassuffix_cs"@) matches Some((l, c, n)) && n && text_operator(
+            "hassuffix_cs"@,
+        ) == Some((l, c, false)),
+{
+    reveal_strlit("!");
+    reveal_strlit("!contains");
+    reveal_strlit("!contains_cs");
+    reveal_strlit("!endswith");
+    reveal_strlit("!endswith_cs");
+    reveal_strlit("!has");
+    reveal_strlit("!has_cs");
+    reveal_strlit("!hasprefix");
+    reveal_strlit("!hasprefix_cs");
+    reveal_strlit("!hassuffix");
+    reveal_strlit("!hassuffix_cs");
+    reveal_strlit("!startswith");
+    reveal_strlit("!startswith_cs");
+    reveal_strlit("!~");
+    reveal_strlit(":");
+    reveal_strlit("==");
+    reveal_strlit("=~");
+    reveal_strlit("contains");
+    reveal_strlit("contains_cs");
+    reveal_strlit("containscs");
+    reveal_strlit("endswith");
+    reveal_strlit("endswith_cs");
+    reveal_strlit("has");
+    reveal_strlit("has_all");
+    reveal_strlit("has_any");
+    reveal_strlit("has_cs");
+    reveal_strlit("hasprefix");
+    reveal_strlit("hasprefix_cs");
+    reveal_strlit("hassuffix");
+    reveal_strlit("hassuffix_cs");
+    reveal_strlit("like");
+    reveal_strlit("likecs");
+    reveal_strlit("matches regex");
+    reveal_strlit("not");
+    reveal_strlit("notcontains");
+    reveal_strlit("notcontainscs");
+    reveal_strlit("notlike");
+    reveal_strlit("notlikecs");
+    reveal_strlit("startswith");
+    reveal_strlit("startswith_cs");
+    reveal_strlit("~");
+    let (bang, not) = ("!"@, "not"@);
+    assert(bang.len() == 1 && not.len() == 3);
+    if text_operator(written) is Some {
+        assert(written.take(1)[0] == written[0]);
+        if written.len() >= 3 {
+            assert(written.take(3)[0] == written[0]);
+            assert(written.take(3) =~= seq![written[0], written[1], written[2]]);
+        }
+        assert(written.take(1) =~= seq![written[0]]);
+        assert(bang =~= seq!['!']);
+        assert(not =~= seq!['n', 'o', 't']);
     }
 }
 
