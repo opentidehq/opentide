@@ -1328,7 +1328,7 @@ pub(super) open spec fn spells_one(of: Expr) -> bool {
 
 /// Whether a part of an `AND` is a test of one column that the engine reads as it stands:
 /// a comparison with a constant, `NOT` of `==`, an `IN` of constants or its `NOT`, `IS NOT NULL`, a pattern of more than one
-/// text ([`spells_one`]) or its `NOT`, or an `AND` of such.
+/// text ([`spells_one`]) or of one plain text, or its `NOT`, or an `AND` of such.
 pub(super) open spec fn plain_test(of: Expr) -> bool
     decreases of,
 {
@@ -1338,7 +1338,8 @@ pub(super) open spec fn plain_test(of: Expr) -> bool
             ||| meaning::column_name(*right) is Some && meaning::row_free(*left)
         },
         Says::IsNull(x, not) => not && meaning::column_name(*x) is Some,
-        Says::Like(like) => meaning::column_name(*like.of) is Some && !spells_one(of),
+        Says::Like(like) => meaning::column_name(*like.of) is Some && (!spells_one(of)
+            || super::like_proof::plain_like(like)),
         Says::Not(x) => match x.says {
             Says::Not(y) => plain_test(*y),
             Says::Compare(op, _, _) => op is Eq && plain_test(*x),
