@@ -1,0 +1,797 @@
+//! What the stages of arrays mean: `split()`, `splitString()` without an `index`,
+//! `array:filter()`, `array:eval()`, `array:append()`, `array:sort()`,
+//! `array:reduceAll()` and `array:reduceColumn()`.
+//!
+//! "An array is several fields named `a[0]`, `a[1]` and so on" (profile, "lists"), and
+//! a stage reads its elements "up to the first gap" ([`rows::reads`]), however many
+//! there are: no page has a limit. The array `a` and the field `a` are two fields, so
+//! writing the one leaves the other: `splitString(by="\n", as=@rawstring) |
+//! split(@rawstring)` (functions-splitstring) splits a field into the array of its own
+//! name.
+//!
+//! Written from LogScale's pages (`library.humio.com/crowdstrike-query-language/`, by
+//! their names), without reading the lowering.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::Stage as Written;
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::{Arg, Asks, Call, Called, Filter, Given, Kind, Step};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+
+#[cfg(verus_keep_ghost)]
+use super::super::flow::{Stage, each_by};
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::values::split_string_given;
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::{
+    self, DEPTH, Layout, args_of, argument, bound, is_filter, passes_condition, room, step_holds,
+};
+#[cfg(verus_keep_ghost)]
+use super::parsed::{but_for_array, each_zero_or_one, row_asked};
+#[cfg(verus_keep_ghost)]
+use super::read::calls::{Kinds, aggregate_means, family, stats_means, then, with_output};
+#[cfg(verus_keep_ghost)]
+use super::read::columns::{name_in, of_parameters, once_each, rows_asked, spelled, switch};
+#[cfg(verus_keep_ghost)]
+use super::{Event, Events, nth, rows, there};
+
+verus! {
+
+// ---- Names of arrays
+/// The array an argument names in "Array Syntax": `a[]` (functions-array-filter: "A
+/// string in the format of a valid array followed by []"), without the backticks that
+/// may quote its name.
+pub open spec fn array_in(arg: Arg) -> Option<Text> {
+    match spelled(arg) {
+        Some(s) => if s.len() > 2 && s[s.len() - 2] == '[' && s.last() == ']' {
+            Some(meaning::unticked(s.take(s.len() - 2)))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// The array a parameter names, or else the array of another.
+pub open spec fn array_or(args: Seq<(Text, Arg)>, parameter: Text, left_out: Text) -> Option<Text> {
+    match argument(args, parameter) {
+        None => Some(left_out),
+        Some(arg) => array_in(arg),
+    }
+}
+
+/// The name an element has in a function, `var`: "input array name" unless told.
+pub open spec fn var_or(args: Seq<(Text, Arg)>, left_out: Text) -> Option<Text> {
+    match argument(args, "var"@) {
+        None => Some(left_out),
+        Some(arg) => match name_in(arg) {
+            Some(n) => if n.len() > 0 {
+                Some(n)
+            } else {
+                None
+            },
+            None => None,
+        },
+    }
+}
+
+// ---- split()
+/// The array `split([field], [strip])` splits: `field`, which may stand without its
+/// name, is `_events` unless told (functions-split). `strip=true` and the empty name
+/// (`split(field="")`, which names `[0].exampleField` `exampleField`) are boxes.
+pub open spec fn split_args(call: Call) -> Option<Text> {
+    let args = args_of(call);
+    let field = match argument(args, "field"@) {
+        None => Some("_events"@),
+        Some(arg) => name_in(arg),
+    };
+    match (field, switch(args, "strip"@, false)) {
+        (Some(field), Some(false)) => if !call.stray && of_parameters(
+            args,
+            seq!["field"@, "strip"@],
+        ) && once_each(args) && field.len() > 0 {
+            Some(field)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// `split()`: "Split an event structure that includes an array into multiple distinct
+/// events with each array element" ([`rows::split`]).
+pub open spec fn split_means(call: Call, stage: Stage) -> bool {
+    split_args(call) matches Some(array) && stage == (|g: Ground, before: Events, after: Events|
+        rows::split(rows_asked(g), before, array, after))
+}
+
+// ---- splitString()
+/// The array `splitString([as], by, [field])` writes: `as`, `_splitstring` unless told
+/// (functions-splitstring).
+pub open spec fn split_string_args(call: Call) -> Option<Text> {
+    let args = args_of(call);
+    let to = match argument(args, "as"@) {
+        None => Some("_splitstring"@),
+        Some(arg) => name_in(arg),
+    };
+    match to {
+        Some(to) => if !call.stray && of_parameters(args, seq!["as"@, "by"@, "field"@])
+            && once_each(args) && argument(args, "index"@) is None && to.len() > 0 {
+            Some(to)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// What `splitString()` makes of one event: "Splits a string using a regular expression
+/// into an array of values" ([`split_string_given`]), "part[0], part[1], and part[2]"
+/// (functions-splitstring). No page says whether the elements past the parts that an
+/// array of that name had stay, so either may. The field the array is named after is
+/// another field, and stays. An event without the field gives nothing to go by: "Zero or
+/// One Event per Input Event". Where the parts are the vendor's (an empty part at an end,
+/// a match of nothing), so are the elements.
+pub open spec fn split_string_gives(query: Text, cols: Layout, call: Call, to: Text) -> spec_fn(
+    Ground,
+    Event,
+    Option<Event>,
+) -> bool {
+    |g: Ground, x: Event, y: Option<Event>|
+        exists|q: meaning::Asked| #[trigger]
+            row_asked(g, query, cols, x, q) && match split_string_given(q, args_of(call)) {
+                Some(Value::List(items)) => y == Some(rows::written(x, to, 0, items, true)) || y
+                    == Some(rows::written(x, to, 0, items, false)),
+                Some(Value::Missing) => y matches Some(e) ==> e == x,
+                _ => y matches Some(e) ==> but_for_array(x, e, to),
+            }
+}
+
+/// `splitString()` without an `index`, as a stage.
+pub open spec fn split_string_means(query: Text, before: Layout, call: Call, stage: Stage) -> bool {
+    split_string_args(call) matches Some(to) && stage == each_zero_or_one(
+        split_string_gives(query, before, call, to),
+    )
+}
+
+// ---- The function of array:filter() and array:eval()
+/// Whether a filter has no regular expression, so that no named group of it adds a field
+/// that a later stage of the function reads.
+pub open spec fn capture_free(f: Filter, depth: nat) -> bool
+    decreases room(depth),
+{
+    if depth >= DEPTH {
+        false
+    } else {
+        match f.is {
+            Asks::And(of) => forall|i: int|
+                0 <= i < of@.len() ==> capture_free(#[trigger] of@[i], depth + 1),
+            Asks::Or(of) => forall|i: int|
+                0 <= i < of@.len() ==> capture_free(#[trigger] of@[i], depth + 1),
+            Asks::Not(of) => capture_free(*of, depth + 1),
+            Asks::Field(c) => !(c.value is Regex),
+            Asks::Free(o) => !(o is Regex),
+            Asks::Bool(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Whether a stage of a function is a test that writes no field: a filter without a
+/// regular expression, or a function that is one of the filters said
+/// ([`meaning::said`]) but `regex()`, whose named groups add fields.
+pub open spec fn plain_test(step: Step) -> bool {
+    match step.is {
+        Written::Filter(f) => capture_free(f, 0),
+        Written::Call(c) => is_filter(c.name@) && c.name@ != "regex"@,
+        Written::Not(c) => is_filter(c.name@) && c.name@ != "regex"@,
+        Written::Into(_, Called::Plain(c)) => is_filter(c.name@) && c.name@ != "regex"@,
+        Written::Into(_, Called::Not(_, c)) => is_filter(c.name@) && c.name@ != "regex"@,
+        _ => false,
+    }
+}
+
+/// Whether a stage of a function is a test, of any kind.
+pub open spec fn a_test(step: Step) -> bool {
+    step.is is Filter || step.is is Call || step.is is Not || (step.is matches Written::Into(_, c)
+        && !(c is Broken))
+}
+
+/// Whether a function of `array:filter()` is one read here as a condition on the
+/// element: an expression, or a pipeline of tests ([`passes_condition`]) of which none
+/// but the last writes a field.
+pub open spec fn read_test(function: Arg) -> bool {
+    match function.is {
+        Given::Expr(x) => match x.is {
+            Kind::Subquery(Some(p)) => p.steps@.len() > 0 && a_test(p.steps@.last()) && forall|
+                i: int,
+            |
+                0 <= i < p.steps@.len() - 1 ==> plain_test(#[trigger] p.steps@[i]),
+            Kind::Subquery(None) => false,
+            _ => true,
+        },
+        _ => false,
+    }
+}
+
+// ---- array:filter()
+/// The array, `var`, the output array and the function of `array:filter(array,
+/// [asArray], function, [var])`: `array` may stand without its name; "asArray ... The
+/// output array. Defaults to the value passed to the array parameter"; "var ... input
+/// array name" (functions-array-filter).
+pub open spec fn filter_args(call: Call) -> Option<(Text, Text, Text, Arg)> {
+    let args = args_of(call);
+    let array = match argument(args, "array"@) {
+        Some(arg) => array_in(arg),
+        None => None,
+    };
+    match (array, argument(args, "function"@)) {
+        (Some(array), Some(function)) => match (
+            var_or(args, array),
+            array_or(args, "asArray"@, array),
+        ) {
+            (Some(var), Some(to)) => if !call.stray && of_parameters(
+                args,
+                seq!["array"@, "asArray"@, "function"@, "var"@],
+            ) && once_each(args) && read_test(function) {
+                Some((array, var, to, function))
+            } else {
+                None
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What `array:filter()` makes of one event: "Filters entries from the input array
+/// using the function provided. The order is maintained in the output array"; the new
+/// array "does not change the original array" (functions-array-filter). The function sees
+/// the element by the name `var` ([`bound`]), as `array:exists()` does. No page says
+/// whether elements past those written that the output array had stay.
+pub open spec fn filter_does(
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    array: Text,
+    var: Text,
+    to: Text,
+    function: Arg,
+) -> spec_fn(Ground, Event, Event) -> bool {
+    |g: Ground, x: Event, y: Event|
+        exists|q: meaning::Asked| #[trigger]
+            row_asked(g, query, cols, x, q) && rows::array_filter(
+                rows_asked(g),
+                x,
+                array,
+                var,
+                |e: Event| passes_condition(bound(q, var, e(var)), function, depth + 1),
+                to,
+                y,
+            )
+}
+
+/// `array:filter()` as a stage.
+pub open spec fn array_filter_means(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+) -> bool {
+    filter_args(call) matches Some((array, var, to, function)) && stage == each_by(
+        filter_does(query, before, depth, array, var, to, function),
+    )
+}
+
+// ---- array:eval()
+/// The tests and the assignment of a function of `array:eval()`: "Must write a value to a
+/// field named the same as the output array"; "The function argument writes to the
+/// output array only for entries that pass a filter" (functions-array-eval). A function of
+/// another form, or whose tests write fields, is a box.
+pub open spec fn eval_body(function: Arg, to: Text) -> Option<
+    (Seq<Step>, opentide_cql::reading::Assignment),
+> {
+    match function.is {
+        Given::Expr(x) => match x.is {
+            Kind::Subquery(Some(p)) => {
+                let steps = p.steps@;
+                if steps.len() > 0 && (forall|i: int|
+                    0 <= i < steps.len() - 1 ==> plain_test(#[trigger] steps[i])) {
+                    match steps.last().is {
+                        Written::Assign(a) => if name_in(*a.field) == Some(to) {
+                            Some((steps.drop_last(), a))
+                        } else {
+                            None
+                        },
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The array, `var`, the output array and the function of `array:eval(array, [asArray],
+/// function, [var])`: "asArray ... value passed to the array parameter"; "var ... input
+/// array name" (functions-array-eval).
+pub open spec fn eval_args(call: Call) -> Option<
+    (Text, Text, Text, Seq<Step>, opentide_cql::reading::Assignment),
+> {
+    let args = args_of(call);
+    let array = match argument(args, "array"@) {
+        Some(arg) => array_in(arg),
+        None => None,
+    };
+    match (array, argument(args, "function"@)) {
+        (Some(array), Some(function)) => match (
+            var_or(args, array),
+            array_or(args, "asArray"@, array),
+        ) {
+            (Some(var), Some(to)) => match eval_body(function, to) {
+                Some((tests, assignment)) => if !call.stray && of_parameters(
+                    args,
+                    seq!["array"@, "asArray"@, "function"@, "var"@],
+                ) && once_each(args) {
+                    Some((array, var, to, tests, assignment))
+                } else {
+                    None
+                },
+                None => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What the function makes of one element, the element in `var` ([`rows::evaluated`]):
+/// where its tests pass, the event with the value of its assignment, which "only results
+/// in an assignment to f when expr yields a result" (functions-eval); else nothing.
+pub open spec fn eval_element(
+    q: meaning::Asked,
+    depth: nat,
+    var: Text,
+    to: Text,
+    tests: Seq<Step>,
+    assignment: opentide_cql::reading::Assignment,
+) -> spec_fn(Event) -> Option<Event> {
+    |e: Event|
+        {
+            let at = bound(q, var, e(var));
+            if forall|i: int|
+                0 <= i < tests.len() ==> step_holds(at, #[trigger] tests[i], depth + 1) {
+                Some(rows::assigned(e, to, meaning::value(at, *assignment.value, depth + 1)))
+            } else {
+                None
+            }
+        }
+}
+
+/// What `array:eval()` makes of one event: "Evaluates the function argument on all values
+/// in the array"; "The output array is always compacted" (functions-array-eval). Whether
+/// elements past those written stay is the profile's `eval_target`.
+pub open spec fn eval_does(
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    array: Text,
+    var: Text,
+    to: Text,
+    tests: Seq<Step>,
+    assignment: opentide_cql::reading::Assignment,
+) -> spec_fn(Ground, Event, Event) -> bool {
+    |g: Ground, x: Event, y: Event|
+        exists|q: meaning::Asked| #[trigger]
+            row_asked(g, query, cols, x, q) && rows::array_eval(
+                rows_asked(g),
+                x,
+                array,
+                var,
+                eval_element(q, depth, var, to, tests, assignment),
+                to,
+                y,
+            )
+}
+
+/// `array:eval()` as a stage.
+pub open spec fn array_eval_means(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+) -> bool {
+    eval_args(call) matches Some((array, var, to, tests, assignment)) && stage == each_by(
+        eval_does(query, before, depth, array, var, to, tests, assignment),
+    )
+}
+
+// ---- array:append()
+/// The array and the expressions of `array:append(array, values)`: "Name of the array to
+/// append values to. Must follow valid Array Syntax"; "The list of expressions to be
+/// appended" (functions-array-append).
+pub open spec fn append_args(call: Call) -> Option<(Text, Seq<Arg>)> {
+    let args = args_of(call);
+    match (argument(args, "array"@), argument(args, "values"@)) {
+        (Some(array), Some(values)) => match array_in(array) {
+            Some(array) => if !call.stray && of_parameters(args, seq!["array"@, "values"@])
+                && once_each(args) {
+                Some((array, meaning::items_of(values)))
+            } else {
+                None
+            },
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// What `array:append()` makes of one event ([`rows::array_append`]): each expression
+/// read of the event as it was.
+pub open spec fn append_does(
+    query: Text,
+    cols: Layout,
+    depth: nat,
+    array: Text,
+    values: Seq<Arg>,
+) -> spec_fn(Ground, Event, Event) -> bool {
+    |g: Ground, x: Event, y: Event|
+        exists|q: meaning::Asked| #[trigger]
+            row_asked(g, query, cols, x, q) && rows::array_append(
+                rows_asked(g),
+                x,
+                array,
+                values.map_values(|v: Arg| |e: Event| meaning::arg_value(q, v, depth)),
+                y,
+            )
+}
+
+/// `array:append()` as a stage.
+pub open spec fn array_append_means(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+) -> bool {
+    append_args(call) matches Some((array, values)) && stage == each_by(
+        append_does(query, before, depth, array, values),
+    )
+}
+
+// ---- array:sort()
+/// The array, whether it sorts numbers, whether it goes down, and the output array of
+/// `array:sort(array, [asArray], [order], [type])`: `order` is `asc` unless told, "The short
+/// variants asc and desc can also be used"; `type` is `string` (functions-array-sort).
+pub open spec fn sort_args(call: Call) -> Option<(Text, bool, bool, Text)> {
+    let args = args_of(call);
+    let array = match argument(args, "array"@) {
+        Some(arg) => array_in(arg),
+        None => None,
+    };
+    let down = match argument(args, "order"@) {
+        None => Some(false),
+        Some(arg) => if spelled(arg) == Some("ascending"@) || spelled(arg) == Some("asc"@) {
+            Some(false)
+        } else if spelled(arg) == Some("descending"@) || spelled(arg) == Some("desc"@) {
+            Some(true)
+        } else {
+            None
+        },
+    };
+    let number = match argument(args, "type"@) {
+        None => Some(false),
+        Some(arg) => if spelled(arg) == Some("string"@) {
+            Some(false)
+        } else if spelled(arg) == Some("number"@) {
+            Some(true)
+        } else {
+            None
+        },
+    };
+    match (array, down, number) {
+        (Some(array), Some(down), Some(number)) => match array_or(args, "asArray"@, array) {
+            Some(to) => if !call.stray && of_parameters(
+                args,
+                seq!["array"@, "asArray"@, "order"@, "type"@],
+            ) && once_each(args) {
+                Some((array, number, down, to))
+            } else {
+                None
+            },
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// `array:sort()`: "sorts the elements of an array of values using the given sorting data
+/// type and order"; "if the target array has more entries than the source array, the
+/// array:sort() does not remove additional entries" ([`rows::array_sort`]).
+pub open spec fn array_sort_means(call: Call, stage: Stage) -> bool {
+    sort_args(call) matches Some((array, number, down, to)) && stage == each_by(
+        |g: Ground, x: Event, y: Event|
+            rows::array_sort(rows_asked(g), x, array, number, down, to, y),
+    )
+}
+
+// ---- array:reduceAll() and array:reduceColumn()
+/// The aggregate of a function of `array:reduceAll()` and `array:reduceColumn()`, read with
+/// the columns between: "Aggregate function to use (for example, max()). If several
+/// aggregators are listed for the function parameter, then their outputs are combined
+/// using the rules described for stats()" (functions-array-reducecolumn), or one
+/// assignment of an aggregate, as `{time := max(x)}`.
+pub open spec fn reduced_by(
+    query: Text,
+    between: Layout,
+    function: Arg,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> bool {
+    match function.is {
+        Given::Expr(x) => match x.is {
+            Kind::Call(c) => family(c.name@, false) is Aggregate && aggregate_means(
+                query,
+                between,
+                c,
+                depth,
+                stage,
+                after,
+            ),
+            Kind::Array(of) => stats_means(query, between, of@, depth, stage, after),
+            Kind::Subquery(Some(p)) => p.steps@.len() == 1 && match p.steps@[0].is {
+                Written::Call(c) => family(c.name@, false) is Aggregate && aggregate_means(
+                    query,
+                    between,
+                    c,
+                    depth,
+                    stage,
+                    after,
+                ),
+                Written::Stats(of) => stats_means(query, between, of@, depth, stage, after),
+                Written::Assign(a) => a.value.is matches Kind::Call(c) && family(
+                    c.name@,
+                    false,
+                ) is Aggregate && exists|bound: Call| #[trigger]
+                    with_output(c, *a.field, bound) && aggregate_means(
+                        query,
+                        between,
+                        bound,
+                        depth,
+                        stage,
+                        after,
+                    ),
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The array, `var` and the function of `array:reduceAll(array, function, var)` and
+/// `array:reduceColumn(array, [as], function, var)`, with the output array of the second
+/// (`_reduceColumn` unless told). `var` is required; reduceColumn's array is "The prefix of
+/// the array", with or without `[]`.
+pub open spec fn reduce_args(call: Call) -> Option<(Text, Text, Arg, Text)> {
+    let args = args_of(call);
+    let column = call.name@ == "array:reduceColumn"@;
+    let array = match argument(args, "array"@) {
+        Some(arg) => if column && array_in(arg) is None {
+            match name_in(arg) {
+                Some(n) => if n.len() > 0 {
+                    Some(n)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            array_in(arg)
+        },
+        None => None,
+    };
+    let to = match argument(args, "as"@) {
+        None => Some("_reduceColumn"@),
+        Some(arg) => if column {
+            name_in(arg)
+        } else {
+            None
+        },
+    };
+    let var = match argument(args, "var"@) {
+        Some(arg) => name_in(arg),
+        None => None,
+    };
+    match (array, var, argument(args, "function"@), to) {
+        (Some(array), Some(var), Some(function), Some(to)) => if !call.stray && of_parameters(
+            args,
+            seq!["array"@, "as"@, "function"@, "var"@],
+        ) && once_each(args) && var.len() > 0 && to.len() > 0 {
+            Some((array, var, function, to))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// An event for each element of the arrays of the events, the element in `var`: the
+/// function "is similar to: split(array) | function(array)", and "x would take the values
+/// of {1, 4, 2, 3, 5, 2, 5, 2, 3}" (functions-array-reduceall). What else those events hold
+/// no page says.
+pub open spec fn elements_as_events(array: Text, var: Text) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        exists|items: Seq<Seq<Value>>, made: Seq<Events>|
+            #![trigger items.len(), made.flatten()]
+            {
+                &&& items.len() == before.len() && made.len() == before.len()
+                &&& forall|i: int|
+                    0 <= i < before.len() ==> rows::reads(before[i], array, #[trigger] items[i])
+                &&& forall|i: int|
+                    0 <= i < before.len() ==> (#[trigger] made[i]).len() == items[i].len()
+                &&& forall|i: int, j: int|
+                    0 <= i < before.len() && 0 <= j < items[i].len() ==> (#[trigger] made[i][j])(
+                        var,
+                    ) == items[i][j]
+                &&& after == made.flatten()
+            }
+}
+
+/// `array:reduceAll()`: "Computes a value from all events and array elements of the
+/// specified array" (functions-array-reduceall).
+pub open spec fn reduce_all_means(
+    query: Text,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> bool {
+    &&& call.name@ == "array:reduceAll"@
+    &&& reduce_args(call) matches Some((array, var, function, _))
+    &&& exists|between: Layout, by: Stage| #[trigger]
+        reduced_by(query, between, function, depth, by, after) && stage == then(
+            elements_as_events(array, var),
+            by,
+        )
+}
+
+/// The one value an event of an aggregate holds, where it holds one in one field.
+pub open spec fn only_value(e: Event) -> Option<Value> {
+    if exists|name: Text|
+        name.len() > 0 && there(#[trigger] e(name)) && forall|other: Text|
+            other.len() > 0 && there(#[trigger] e(other)) ==> other == name {
+        let name = choose|name: Text|
+            name.len() > 0 && there(#[trigger] e(name)) && forall|other: Text|
+                other.len() > 0 && there(#[trigger] e(other)) ==> other == name;
+        Some(e(name))
+    } else {
+        None
+    }
+}
+
+/// `array:reduceColumn()`: "Computes an aggregate value for each array element with the
+/// same index" (functions-array-reducecolumn). Each place of the arrays is a column of
+/// the elements there, one event for each that the events have, the element in `var`;
+/// where the function gives each column one event of one value, the one event that comes
+/// of it has those values in the array `as`, place by place. "If function is an
+/// aggregator that produces more than one event ... This can lead to unreliable ordering"
+/// and the rest is the vendor's.
+pub open spec fn reduce_column_means(
+    query: Text,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> bool {
+    &&& call.name@ == "array:reduceColumn"@
+    &&& reduce_args(call) matches Some((array, var, function, to))
+    &&& exists|between: Layout, by: Stage| #[trigger]
+        reduced_by(query, between, function, depth, by, after) && stage == (|
+            g: Ground,
+            before: Events,
+            out: Events,
+        |
+            exists|items: Seq<Seq<Value>>, width: nat, columns: Seq<Events>, results: Seq<Events>|
+             #[trigger]
+                columns_reduced(g, by, array, var, to, before, out, items, width, columns, results))
+}
+
+/// What [`reduce_column_means`] says of some events: `items` the elements of each,
+/// `width` the longest array, `columns` the events of each place, `results` what the
+/// function gives for each.
+pub open spec fn columns_reduced(
+    g: Ground,
+    by: Stage,
+    array: Text,
+    var: Text,
+    to: Text,
+    before: Events,
+    out: Events,
+    items: Seq<Seq<Value>>,
+    width: nat,
+    columns: Seq<Events>,
+    results: Seq<Events>,
+) -> bool {
+    &&& items.len() == before.len()
+    &&& forall|i: int| 0 <= i < before.len() ==> rows::reads(before[i], array, #[trigger] items[i])
+    &&& forall|i: int| 0 <= i < before.len() ==> (#[trigger] items[i]).len() <= width
+    &&& (width > 0 ==> exists|i: int| 0 <= i < before.len() && (#[trigger] items[i]).len() == width)
+    &&& columns.len() == width && results.len() == width
+    &&& forall|k: int|
+        0 <= k < width ==> by(g, #[trigger] columns[k], results[k]) && column_at(
+            items,
+            k,
+            var,
+            columns[k],
+        )
+    &&& (width > 0 && forall|k: int|
+        0 <= k < width ==> (#[trigger] results[k]).len() == 1 && only_value(results[k][0]) is Some)
+        ==> out.len() == 1 && forall|name: Text|
+        name.len() > 0 ==> #[trigger] out[0](name) == placed(results, width, to, name)
+}
+
+/// What the field of a name holds in the event of `array:reduceColumn()`: the value of
+/// the column of its place in the array `to`, and nothing else.
+pub open spec fn placed(results: Seq<Events>, width: nat, to: Text, name: Text) -> Value {
+    if exists|k: nat| k < width && name == #[trigger] nth(to, k) {
+        let k = choose|k: nat| k < width && name == #[trigger] nth(to, k);
+        only_value(results[k as int][0])->0
+    } else {
+        Value::Missing
+    }
+}
+
+/// The events of one place of the arrays: one for each event whose array reaches it, in
+/// their order, the element in `var`.
+pub open spec fn column_at(items: Seq<Seq<Value>>, k: int, var: Text, column: Events) -> bool {
+    let reaching = items.filter(|of: Seq<Value>| k < of.len());
+    &&& column.len() == reaching.len()
+    &&& forall|j: int| 0 <= j < column.len() ==> (#[trigger] column[j])(var) == reaching[j][k]
+}
+
+// ---- The stages of arrays
+/// `split()`, `splitString()` without an index, and the functions of arrays.
+pub open spec fn array_means(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> bool {
+    let name = call.name@;
+    if name == "split"@ {
+        split_means(call, stage)
+    } else if name == "splitString"@ {
+        split_string_means(query, before, call, stage)
+    } else if name == "array:filter"@ {
+        array_filter_means(query, before, call, depth, stage)
+    } else if name == "array:eval"@ {
+        array_eval_means(query, before, call, depth, stage)
+    } else if name == "array:append"@ {
+        array_append_means(query, before, call, depth, stage)
+    } else if name == "array:sort"@ {
+        array_sort_means(call, stage)
+    } else if name == "array:reduceAll"@ {
+        reduce_all_means(query, call, depth, stage, after)
+    } else if name == "array:reduceColumn"@ {
+        reduce_column_means(query, call, depth, stage, after)
+    } else {
+        false
+    }
+}
+
+} // verus!

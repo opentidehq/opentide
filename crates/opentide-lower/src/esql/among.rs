@@ -46,6 +46,12 @@ fn not_text(of: &str) -> String {
     name
 }
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// `IN`, with its values, a query or tuples.
@@ -178,19 +184,46 @@ impl Lower<'_> {
         if let Some(r) = self.in_casing(expr, left, *negated, parts.as_slice(), under_not, stands) {
             return r;
         }
+        self.compared_with_each(expr, left, *negated, parts.as_slice(), under_not, stands)
+    }
+
+    /// An `IN` that is no `==` of a casing: its values, each compared with the
+    /// one on its left.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            expr.says matches Says::In(xx, n, vv) && *xx == *left && vv@ == parts@ && n == negated,
+            !in_handled(*expr, stands),
+        ensures
+            keeps(*old(self), *final(self)),
+            reads_proved_in(*expr, stands) && among_stands(*expr, Stands { under_not, ..stands })
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
+    fn compared_with_each(
+        &mut self,
+        expr: &Expr,
+        left: &Expr,
+        negated: bool,
+        parts: &[Expr],
+        under_not: bool,
+        stands: Stands,
+    ) -> Predicate {
+        let _ = (expr, under_not);
+        proof_decl! { let ghost before = *self; }
         let first = self.value(left, stands);
         proof_decl! { let ghost given = first; let ghost mid = *self; }
-        let values = self.values(parts.as_slice(), stands);
+        let values = self.values(parts, stands);
         proof_decl! { let ghost vals = values@; }
         let of = equal(first, values);
         proof_decl! { let ghost made = of; }
-        let r = negated_if(*negated, of);
+        let r = negated_if(negated, of);
         proof! {
             if reads_proved_in(*expr, stands)
                 && among_stands(*expr, Stands { under_not, ..stands })
             {
                 lemma_truth_listed_plain(
-                    before, mid, given, vals, made, r, *expr, **left, parts@, *negated, under_not,
+                    before, mid, given, vals, made, r, *expr, *left, parts@, negated, under_not,
                     stands,
                 );
             }

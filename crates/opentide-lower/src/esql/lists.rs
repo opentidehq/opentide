@@ -49,6 +49,12 @@ use opentide_semantics::value::Value;
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// `GREATEST` and `LEAST`: of all values of all arguments, where each is
@@ -585,7 +591,7 @@ fn type_of_all(of: &[Val]) -> Ty {
     ensures
         r == (a == b),
 )]
-fn same_type(a: Ty, b: Ty) -> bool {
+pub(super) fn same_type(a: Ty, b: Ty) -> bool {
     match a {
         Ty::Unknown => matches!(b, Ty::Unknown),
         Ty::Null => matches!(b, Ty::Null),

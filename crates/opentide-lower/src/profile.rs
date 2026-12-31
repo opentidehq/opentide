@@ -1492,8 +1492,16 @@ impl Signature {
         ensures
             r.name@ == name@,
             r.args == args,
+            self.says().reads == Some("args"@) ==> r.reads == Some(Depends::Args),
+            self.says().same_answer == Some("always"@) ==> r.same_answer == Some(Repeats::Always),
+            self.says().on_failure == Some("missing"@) ==> r.on_failure == Some(OnFailure::Missing),
     )]
     pub fn of(&self, name: &str, args: Vec<Argument>) -> Boxed {
+        proof! {
+            reveal_strlit("args");
+            reveal_strlit("always");
+            reveal_strlit("missing");
+        }
         // The prover takes no `match` on string literals.
         let why = if self.why == "closed" {
             Why::Closed
@@ -1506,20 +1514,20 @@ impl Signature {
         };
         let mut of = Boxed::new(name, why, args);
         of.reads = match &self.reads {
-            Some(reads) if reads == "args" => Some(Depends::Args),
-            Some(reads) if reads == "group" => Some(Depends::Group),
-            Some(reads) if reads == "table" => Some(Depends::Table),
+            Some(reads) if reads.as_str() == "args" => Some(Depends::Args),
+            Some(reads) if reads.as_str() == "group" => Some(Depends::Group),
+            Some(reads) if reads.as_str() == "table" => Some(Depends::Table),
             _ => None,
         };
         of.same_answer = match &self.same_answer {
-            Some(same) if same == "always" => Some(Repeats::Always),
-            Some(same) if same == "run" => Some(Repeats::Run),
+            Some(same) if same.as_str() == "always" => Some(Repeats::Always),
+            Some(same) if same.as_str() == "run" => Some(Repeats::Run),
             _ => None,
         };
         of.on_failure = match &self.on_failure {
-            Some(failure) if failure == "missing" => Some(OnFailure::Missing),
-            Some(failure) if failure == "drop" => Some(OnFailure::Drop),
-            Some(failure) if failure == "fail" => Some(OnFailure::Fail),
+            Some(failure) if failure.as_str() == "missing" => Some(OnFailure::Missing),
+            Some(failure) if failure.as_str() == "drop" => Some(OnFailure::Drop),
+            Some(failure) if failure.as_str() == "fail" => Some(OnFailure::Fail),
             _ => None,
         };
         of

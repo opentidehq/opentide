@@ -196,7 +196,7 @@ pub open spec fn adds(
 }
 
 /// `true` is read as itself.
-proof fn lemma_yes()
+pub(crate) proof fn lemma_yes()
     ensures
         form::option::<bool>(formal::Json::Bool(true)) == Some(means::Choice::Set(true)),
 {

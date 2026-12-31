@@ -18,7 +18,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::held::numeral;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, column_of, field, index_of, is_number, list_of, millis, read};
+use super::meaning::{
+    Asked, column_of, field, index_of, is_number, last_open, list_column, list_of, millis, read,
+};
 #[cfg(verus_keep_ghost)]
 use super::seen::{flat, one_string, sound};
 
@@ -153,6 +155,50 @@ pub proof fn lemma_columns_apart(a: Text, b: Text)
     }
 }
 
+/// Two arrays have two columns, neither is one that the module names itself, and a field
+/// with such a column has the name of an element without a number.
+pub proof fn lemma_list_columns(a: Text, b: Text)
+    ensures
+        list_column(a) == list_column(b) ==> a == b,
+        !own(list_column(a)),
+        column_of(a) == list_column(b) ==> a == b + seq!['[', ']'],
+{
+    let (c, d) = (column_of(a), column_of(b));
+    lemma_columns_apart(a, b);
+    if list_column(a) == list_column(b) {
+        assert(c =~= list_column(a).take(c.len() as int));
+        assert(d =~= list_column(b).take(d.len() as int));
+    }
+    if c.len() > 0 {
+        assert(list_column(a)[0] == c[0]);
+        if c[0] == '$' {
+            assert(list_column(a)[1] == c[1]);
+        }
+    }
+    let e = b + seq!['[', ']'];
+    if b.len() > 0 {
+        assert(e[0] == b[0]);
+    }
+    assert(column_of(e) =~= list_column(b));
+    lemma_columns_apart(a, e);
+}
+
+/// The name of an element without a number is in the array of what stands before it.
+pub proof fn lemma_no_number(array: Text)
+    ensures
+        ({
+            let name = array + seq!['[', ']'];
+            &&& last_open(name) == array.len()
+            &&& name.last() == ']'
+            &&& name.take(last_open(name)) == array
+        }),
+{
+    let name = array + seq!['[', ']'];
+    reveal_with_fuel(last_open, 3);
+    assert(name.drop_last().last() == '[');
+    assert(name.take(array.len() as int) =~= array);
+}
+
 /// Whether a name has no dot in it.
 pub open spec fn no_dot(name: Text) -> bool {
     forall|i: int| 0 <= i < name.len() ==> name[i] != '.'
@@ -188,11 +234,11 @@ pub proof fn lemma_lists(q: Asked, list: Text)
     requires
         forall|c: Text| !own(c) ==> flat(#[trigger] value_at(q.row, c)),
     ensures
-        column(Value::Map(q.row), column_of(list)) == value_at(q.row, column_of(list)),
+        column(Value::Map(q.row), list_column(list)) == value_at(q.row, list_column(list)),
 {
     reveal(column);
-    lemma_columns_apart(list, list);
-    let c = column_of(list);
+    lemma_list_columns(list, list);
+    let c = list_column(list);
     let row = q.row;
     assert forall|at: int| 0 < at < c.len() && c[at] == '.' implies flat(
         #[trigger] value_at(row, c.take(at)),
@@ -270,8 +316,8 @@ pub proof fn lemma_field_one_string(q: Asked, name: Text)
         let list = list_of(q, name)->0;
         if index_of(name) is Some {
             lemma_lists(q, list);
-            lemma_columns_apart(list, list);
-            let held = column(Value::Map(q.row), column_of(list));
+            lemma_list_columns(list, list);
+            let held = column(Value::Map(q.row), list_column(list));
             assert(flat(held));
             lemma_item_one_string(held, index_of(name)->0 as int);
         }

@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-63 queries: 25 with neither, 38 with a box, 1 with an open value
+63 queries: 24 with neither, 39 with a box, 1 with an open value
      2  box COMPLETION (closed)
      2  box PROMQL (unsupported)
      2  box _score (closed)
@@ -41,4 +41,5 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box URI_PARTS (unsupported)
      1  box USER_AGENT (unsupported)
      1  box WEHRE (unsupported)
+     1  box match (unsupported)
      1  open esql:mapping

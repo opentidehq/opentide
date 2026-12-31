@@ -100,8 +100,8 @@ pub ghost struct Layout {
     pub made: Set<Text>,
     /// Those of them that hold a number.
     pub numbers: Set<Text>,
-    /// The columns that hold a list: the elements of an array of LogScale's,
-    /// whose fields are `a[0]`, `a[1]`.
+    /// The columns that hold a list ([`list_column`]): the elements of an array of
+    /// LogScale's, whose fields are `a[0]`, `a[1]`.
     pub lists: Set<Text>,
     /// Whether the rows are no longer the events of the search.
     pub changed: bool,
@@ -209,6 +209,13 @@ pub open spec fn column_of(name: Text) -> Text {
     doubled(name)
 }
 
+/// The column a module has for the elements of an array that is one column. It has a
+/// name of its own, since an array and a field of its name are two: "splitString(by=\"\n\",
+/// as=@rawstring) | split(@rawstring)" (functions-splitstring).
+pub open spec fn list_column(array: Text) -> Text {
+    column_of(array) + seq!['[', ']']
+}
+
 /// A column of the row.
 pub open spec fn read(q: Asked, at: Text) -> Value {
     one(column(Value::Map(q.row), at))
@@ -237,7 +244,7 @@ pub open spec fn last_open(name: Text) -> int
 /// that only begins like one, as `a[0].x`, is a field of its own.
 pub open spec fn list_of(q: Asked, name: Text) -> Option<Text> {
     let at = last_open(name);
-    if 0 <= at && name.last() == ']' && q.cols.lists.contains(column_of(name.take(at))) {
+    if 0 <= at && name.last() == ']' && q.cols.lists.contains(list_column(name.take(at))) {
         Some(name.take(at))
     } else {
         None
@@ -262,7 +269,7 @@ pub open spec fn index_of(name: Text) -> Option<nat> {
 
 /// An element of a list column.
 pub open spec fn item(q: Asked, list: Text, at: nat) -> Value {
-    one(get(column(Value::Map(q.row), column_of(list)), Value::Int(at as int)))
+    one(get(column(Value::Map(q.row), list_column(list)), Value::Int(at as int)))
 }
 
 /// What a field of LogScale's holds: "a field holds one string" (profile,
@@ -1288,8 +1295,8 @@ pub open spec fn element_field(array: Text, at: int) -> Text {
 /// query made is a list. One of the event's fields "ends at its first gap"
 /// (`functions.toml`, `array:contains`), and its first [`ELEMENTS`] are read.
 pub open spec fn element(q: Asked, array: Text, at: int) -> Option<Value> {
-    if q.cols.lists.contains(column_of(array)) {
-        let items = listed(column(Value::Map(q.row), column_of(array)));
+    if q.cols.lists.contains(list_column(array)) {
+        let items = listed(column(Value::Map(q.row), list_column(array)));
         if 0 <= at < items.len() && there(items[at]) {
             Some(one(items[at]))
         } else {
@@ -1395,10 +1402,18 @@ pub open spec fn in_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     }
 }
 
+/// Whether a pattern matches one of the fields that some arguments name.
+pub open spec fn in_a_field(q: Asked, of: Seq<Arg>, p: Text, case: Case) -> bool {
+    exists|i: int|
+        0 <= i < of.len() && text_matches(field(q, field_named(q, #[trigger] of[i])->0), p, case)
+}
+
 /// `wildcard()` (functions-wildcard): without a field, `*<pattern>*` on "the
 /// entire, original, unmodified event"; with fields, "`field1=<pattern> OR
-/// field2=<pattern>`". With `includeEverythingOnAsterisk` and the pattern `*`,
-/// every event.
+/// field2=<pattern>`". A field is matched whole where the case is ignored too: `horse` "is
+/// equivalent to `animal=/\Ahorse\z/i`. Note that it is anchored", and only its stars make
+/// `*h*rse*` "unanchored". With `includeEverythingOnAsterisk` and the pattern `*`, every
+/// event.
 pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -> Option<bool> {
     match (
         literal_of(q, args, "pattern"@),
@@ -1416,14 +1431,7 @@ pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -
             } else if of.len() == 0 {
                 Some(free_text(q, p, case, at))
             } else if fields(q, of) {
-                Some(
-                    exists|i: int|
-                        0 <= i < of.len() && text_matches(
-                            field(q, field_named(q, #[trigger] of[i])->0),
-                            p,
-                            case,
-                        ),
-                )
+                Some(in_a_field(q, of, p, case))
             } else {
                 None
             }
