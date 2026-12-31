@@ -4,7 +4,7 @@
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
 mod exists;
-mod passed;
+pub(in crate::cql) mod passed;
 mod pending;
 
 use super::super::given::in_backticks;
@@ -870,7 +870,12 @@ impl Lowerer<'_> {
             forall|w: opentide_semantics::meaning::World, here: opentide_semantics::env::Scope, x: bool|
                 #[trigger] crate::told::true_when(w, of, here, x) ==> crate::told::true_when(w, r, here, !x),
     )]
-    fn not_at(&self, of: Predicate, at: ByteSpan, written: ByteSpan) -> Predicate {
+    pub(in crate::cql) fn not_at(
+        &self,
+        of: Predicate,
+        at: ByteSpan,
+        written: ByteSpan,
+    ) -> Predicate {
         let inner = placed::put(&self.s, of, at);
         let settled = Predicate::settle(inner);
         let kept = placed::put(&self.s, settled, at);

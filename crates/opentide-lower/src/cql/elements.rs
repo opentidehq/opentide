@@ -195,7 +195,7 @@ proof fn lemma_named(name: Seq<char>, args: Seq<Term>, x: means::Term)
 }
 
 /// `list` of some values.
-proof fn lemma_list(e: Env, values: Seq<Value>)
+pub(super) proof fn lemma_list(e: Env, values: Seq<Value>)
     ensures
         comes_out(e, means::Function::List, values, Value::List(present(values))),
 {
@@ -533,7 +533,7 @@ pub(super) fn field_at(array: &str, index: u32) -> String {
             means::Function::Slice
         }, args@),
 )]
-fn list_call(name: &str, args: Vec<Term>) -> Term {
+pub(super) fn list_call(name: &str, args: Vec<Term>) -> Term {
     proof_decl! { let ghost given = args@; }
     let r = Term::call(name, args);
     proof! {

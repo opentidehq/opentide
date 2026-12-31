@@ -9,26 +9,27 @@
 //! subquery, a `FORK` branch, `EXPLAIN (…)`). Words are not keywords here:
 //! every word is [`K::WORD`] and the parser decides.
 //!
-//! The scanner's job is `block_comment`: Elasticsearch nests `/* */`, and
-//! the scanner simulated its lexer's readings of a nested opener. The lexer
+//! The scanner's job was the block comment: Elasticsearch nests `/* */`,
+//! and `opentide_parse::nested_comment_end` ends one where it does. The lexer
 //! tiles the source, whitespace and comments included, and never skips.
 
 use crate::syntax::SyntaxKind as K;
 use logos::Logos;
-use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip, push_lexeme, quote_end};
+use opentide_parse::{
+    ByteSet, Closes, Escape, Lexeme, QuoteRule, Skip, nested_comment_end, push_lexeme, quote_end,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{
-    lemma_tiles_push, lexeme_span, quoted_ref as kernel_quoted_ref, tiled, tiles,
+    lemma_tiles_push, lexeme_span, quoted_ref as kernel_quoted_ref, star_slash, tiled, tiles,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_spec::Work;
 #[cfg(verus_keep_ghost)]
 use opentide_spec::{
-    CommentReading, comment_end, comment_run, comment_step, lead_width, lemma_ascii_char,
-    lemma_char_end, lemma_char_within, lemma_owes_total, lemma_paid_step, owes, push_reading,
+    lead_width, lemma_ascii_char, lemma_char_end, lemma_char_within, lemma_owes_total,
+    lemma_paid_step, owes,
 };
 use vstd::prelude::*;
-use vstd::slice::slice_subrange;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
@@ -263,67 +264,6 @@ fn source_text(rest: &str) -> usize {
         }
     }
     end
-}
-
-/// Half of a two-character delimiter a reading has seen.
-#[verus_verify]
-#[derive(Clone, Copy)]
-enum Half {
-    None,
-    Slash,
-    Star,
-}
-
-/// Whether two halves are the same.
-#[verus_spec(r => ensures r == (a == b))]
-fn same_half(a: Half, b: Half) -> bool {
-    matches!(
-        (a, b),
-        (Half::None, Half::None) | (Half::Slash, Half::Slash) | (Half::Star, Half::Star)
-    )
-}
-
-/// The scanner's cap: a reading past it is dropped.
-#[verus_verify]
-const MAX_READINGS: usize = 64;
-
-/// Adds a reading unless the cap is reached or a reading of higher
-/// preference already holds it; `false` when the cap dropped it.
-#[verus_spec(kept =>
-    ensures
-        final(out)@ == if old(out)@.len() < MAX_READINGS && !old(out)@.contains(reading) {
-            old(out)@.push(reading)
-        } else {
-            old(out)@
-        },
-        kept == (old(out)@.len() < MAX_READINGS || old(out)@.contains(reading)),
-)]
-fn push(out: &mut Vec<(u16, Half)>, reading: (u16, Half)) -> bool {
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            0 <= i <= out@.len(),
-            out@ == old(out)@,
-            forall|m: int| 0 <= m < i ==> #[trigger] out@[m] != reading,
-        decreases out@.len() - i,
-    ))]
-    while i < out.len() {
-        if out[i].0 == reading.0 && same_half(out[i].1, reading.1) {
-            proof! {
-                assert(out@[i as int] == reading);
-            }
-            return true;
-        }
-        i += 1;
-    }
-    proof! {
-        assert(!out@.contains(reading));
-    }
-    if out.len() >= MAX_READINGS {
-        return false;
-    }
-    out.push(reading);
-    true
 }
 
 /// The body of a triple-quoted string from `from`: `triple_ref`, and where it
@@ -724,14 +664,14 @@ fn plain_at(b: &[u8], i: usize) -> bool {
 }
 
 /// The lexemes of `source`: they tile it, trivia included. The bytes its
-/// scans read are counted in `reads`, at most 413 for each byte of the
+/// scans read are counted in `reads`, at most 59 for each byte of the
 /// source (`lemma_reads_total`).
 #[verus_spec(r =>
     with
         Tracked(reads): Tracked<&mut Ghost<int>>
     ensures
         tiled(r@, source.spec_bytes()),
-        final(reads)@ <= old(reads)@ + 413 * source.spec_bytes().len(),
+        final(reads)@ <= old(reads)@ + 59 * source.spec_bytes().len(),
 )]
 fn lex_reading(source: &str) -> Vec<Lexeme> {
     let n = text_len(source);
@@ -776,7 +716,7 @@ fn lex_reading(source: &str) -> Vec<Lexeme> {
     proof! {
         assert(out@.map_values(|l: Lexeme| lexeme_span(l)) =~= spans);
         lemma_reads_total(scans, source.spec_bytes(), n as int);
-        *reads = Ghost(reads@ + total_reads(scans));
+        *reads = Ghost(reads@ + total_reads(scans, n as int));
     }
     out
 }
@@ -787,317 +727,6 @@ pub fn lex(source: &str) -> Vec<Lexeme> {
     proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }
     proof_with! { Tracked(&mut reads) }
     lex_reading(source)
-}
-
-/// The end of the first `*/` at or after `from`. It reads at most one byte
-/// per offset it looks at, so at most `e` for `Some(e)` and the length of
-/// `bytes` for `None` (`reads`).
-#[verus_spec(r =>
-    with
-        Tracked(reads): Tracked<&mut Ghost<int>>
-    requires
-        from <= bytes@.len(),
-    ensures
-        match r {
-            Some(e) => from + 2 <= e <= bytes@.len() && closes_at(bytes@, e - 2) && forall|j: int|
-                from <= j < e - 2 ==> !#[trigger] closes_at(bytes@, j),
-            None => forall|j: int| from <= j ==> !#[trigger] closes_at(bytes@, j),
-        },
-        final(reads)@ <= old(reads)@ + match r {
-            Some(e) => e as int,
-            None => bytes@.len() as int,
-        },
-)]
-fn first_close(bytes: &[u8], from: usize) -> Option<usize> {
-    let len = bytes.len();
-    let mut i = from;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            len == bytes@.len(),
-            from <= i <= len,
-            forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
-            reads@ <= old(reads)@ + i,
-        decreases bytes@.len() - i,
-    ))]
-    while i < len && len - i >= 2 {
-        proof! { *reads = Ghost(reads@ + 1); }
-        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-            return Some(i + 2);
-        }
-        i += 1;
-    }
-    None
-}
-
-/// A nested block comment at the start of `rest` (which begins `/*`), as
-/// the old C scanner read it: the length of the comment, or `None` when it
-/// is never closed (the `/` is then an operator). The scanner kept every
-/// reading of the text Elasticsearch's lexer could take (a depth, and half
-/// of a two-character delimiter seen), in the order of its preference
-/// (close, then open a nested comment, then plain text); the first reading
-/// to close the outermost comment records its end, drops the readings of
-/// lower preference, and the higher ones may still find a longer comment.
-///
-/// The second value says whether the end is Elasticsearch's: `false` when
-/// the budget ran out, the cap dropped a reading, or a reading's depth
-/// reached `u16::MAX`.
-///
-/// Proved (#2667): `Some(e)` ends on a `*/` after the opener, and `None`
-/// means no `*/` follows it at all; when the second value is `true`, the end
-/// is `opentide_spec::comment_end`'s, ANTLR's reading with no bound on the depth, the
-/// readings or the work; each byte costs the budget one unit per reading (at
-/// most [`MAX_READINGS`]), the budget never grows, and the work (a reading
-/// stepped over a byte) is at most the budget spent (`comment_scan`).
-///
-/// It also counts the bytes it reads (`reads`), one per byte its readings
-/// stepped over and one per offset `first_close` looked at: at most the
-/// budget it spent and the end it returns (the length of `rest` when it
-/// finds none), and at most twice the length of `rest`.
-#[verus_spec(r =>
-    with
-        Tracked(reads): Tracked<&mut Ghost<int>>
-    requires
-        rest@.len() >= 2,
-    ensures
-        match r.0 {
-            Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
-            None => forall|j: int| 2 <= j ==> !#[trigger] closes_at(rest@, j),
-        },
-        r.1 ==> comment_end(rest@, 0) == ends(r.0),
-        *final(budget) <= *old(budget),
-        final(reads)@ <= old(reads)@ + (*old(budget) - *final(budget)) + match r.0 {
-            Some(e) => e as int,
-            None => rest@.len() as int,
-        },
-        final(reads)@ <= old(reads)@ + 2 * rest@.len(),
-)]
-fn block_comment(rest: &[u8], budget: &mut usize) -> (Option<usize>, bool) {
-    proof_decl! { let tracked mut steps: Ghost<nat> = Ghost(0); }
-    proof_with! { Tracked(&mut steps), Tracked(reads) }
-    comment_scan(rest, budget)
-}
-
-/// [`block_comment`] with its work counted in `steps`: one per reading
-/// stepped over one byte. Each step spends a unit of the budget, so the steps
-/// taken are at most the budget spent (#2667): a call never works past the
-/// budget it is given. A byte read is at least one step (a reading is always
-/// left while the scan goes on).
-#[expect(
-    clippy::too_many_lines,
-    reason = "the loop invariants and the steps between its lines are the proof (#2667)"
-)]
-#[verus_spec(r =>
-    with
-        Tracked(steps): Tracked<&mut Ghost<nat>>,
-        Tracked(reads): Tracked<&mut Ghost<int>>
-    requires
-        rest@.len() >= 2,
-    ensures
-        match r.0 {
-            Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
-            None => forall|j: int| 2 <= j ==> !#[trigger] closes_at(rest@, j),
-        },
-        r.1 ==> comment_end(rest@, 0) == ends(r.0),
-        final(steps)@ + *final(budget) <= old(steps)@ + *old(budget),
-        final(reads)@ <= old(reads)@ + (*old(budget) - *final(budget)) + match r.0 {
-            Some(e) => e as int,
-            None => rest@.len() as int,
-        },
-        final(reads)@ <= old(reads)@ + 2 * rest@.len(),
-)]
-fn comment_scan(rest: &[u8], budget: &mut usize) -> (Option<usize>, bool) {
-    // The budget spent: one unit per reading per byte.
-    proof_decl! { let ghost mut spent: nat = 0; }
-    let mut readings: Vec<(u16, Half)> = Vec::new();
-    readings.push((1u16, Half::None));
-    let mut next: Vec<(u16, Half)> = Vec::with_capacity(MAX_READINGS);
-    let mut end: Option<usize> = None;
-    // No reading dropped, and none past `u16::MAX` deep.
-    let mut exact = true;
-    let len = rest.len();
-    let mut i = 2;
-    proof! {
-        assert(spec_readings(readings@) =~= seq![(1int, 0u8)]);
-    }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            len == rest@.len(),
-            2 <= i <= rest@.len(),
-            readings@.len() <= MAX_READINGS,
-            spent + *budget == *old(budget),
-            steps@ <= old(steps)@ + spent,
-            // One byte read per iteration, each of which spends a unit at least.
-            reads@ <= old(reads)@ + spent,
-            reads@ <= old(reads)@ + (i - 2),
-            exact ==> comment_end(rest@, 0) == comment_run(
-                rest@,
-                i as int,
-                spec_readings(readings@),
-                ends(end),
-            ),
-            forall|k: int|
-                0 <= k < readings@.len() ==> 1 <= (#[trigger] readings@[k]).0 && (readings@[k].1
-                    == Half::Star ==> i >= 3 && rest@[i - 1] == 42u8),
-            match end {
-                Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
-                None => true,
-            },
-        decreases rest@.len() - i,
-    ))]
-    while i < len && !readings.is_empty() {
-        let c = rest[i];
-        // The scanner reads on to the end of the text after a close, for a
-        // longer comment: `/*` repeated would read quadratically. Past the
-        // budget (a multiple of the source) the first close is the end.
-        if *budget < readings.len() {
-            if let Some(e) = end {
-                return (Some(e), false);
-            }
-            proof_with! { Tracked(reads) }
-            let close = first_close(rest, 2);
-            return (close, false);
-        }
-        proof! { *reads = Ghost(reads@ + 1); }
-        *budget -= readings.len();
-        proof! {
-            spent = spent + readings@.len();
-        }
-        next.clear();
-        let mut closed = false;
-        let mut k = 0;
-        proof_decl! { let ghost end_before = end; }
-        proof_decl! { let ghost base = steps@; }
-        proof! {
-            assert(spec_readings(next@) =~= Seq::<CommentReading>::empty());
-        }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                0 <= k <= readings@.len(),
-                readings@.len() <= MAX_READINGS,
-                spent + *budget == *old(budget),
-                base + readings@.len() <= old(steps)@ + spent,
-                // One step per reading stepped over this byte.
-                steps@ <= base + k + if closed {
-                    1int
-                } else {
-                    0int
-                },
-                closed ==> k < readings@.len(),
-                !closed ==> end == end_before,
-                exact ==> comment_end(rest@, 0) == comment_run(
-                    rest@,
-                    i as int,
-                    spec_readings(readings@),
-                    ends(end_before),
-                ),
-                // ANTLR's reading of this byte, up to reading `k`.
-                exact && !closed ==> comment_step(spec_readings(readings@), c, 0, Seq::empty())
-                    == comment_step(spec_readings(readings@), c, k as int, spec_readings(next@)),
-                exact && closed ==> comment_step(spec_readings(readings@), c, 0, Seq::empty()) == (
-                    spec_readings(next@),
-                    true,
-                ) && end == Some((i + 1) as usize),
-                len == rest@.len(),
-                2 <= i < rest@.len(),
-                c == rest@[i as int],
-                next@.len() <= MAX_READINGS,
-                forall|m: int|
-                    0 <= m < readings@.len() ==> 1 <= (#[trigger] readings@[m]).0 && (readings@[m].1
-                        == Half::Star ==> i >= 3 && rest@[i - 1] == 42u8),
-                forall|m: int|
-                    0 <= m < next@.len() ==> 1 <= (#[trigger] next@[m]).0 && (next@[m].1
-                        == Half::Star ==> c == 42u8),
-                match end {
-                    Some(e) => 4 <= e <= rest@.len() && closes_at(rest@, e - 2),
-                    None => true,
-                },
-            decreases
-                    readings@.len() - k + if closed {
-                        0int
-                    } else {
-                        1int
-                    },
-        ))]
-        while !closed && k < readings.len() {
-            proof! { *steps = Ghost(steps@ + 1); }
-            let (depth, half) = readings[k];
-            proof_decl! { let ghost was = next@; }
-            proof! {
-                assert(spec_readings(readings@)[k as int] == reading(readings@[k as int]));
-            }
-            match half {
-                Half::Star => {
-                    if c == b'/' {
-                        if depth == 1 {
-                            end = Some(i + 1);
-                            closed = true;
-                        } else {
-                            exact = push(&mut next, (depth - 1, Half::None)) && exact;
-                            proof! {
-                                lemma_push_reading(was, ((depth - 1) as u16, Half::None));
-                            };
-                        }
-                    }
-                }
-                Half::Slash => {
-                    if c == b'*' {
-                        if depth < u16::MAX {
-                            exact = push(&mut next, (depth + 1, Half::None)) && exact;
-                            proof! {
-                                lemma_push_reading(was, ((depth + 1) as u16, Half::None));
-                            };
-                        } else {
-                            exact = false;
-                        }
-                    }
-                }
-                Half::None => {
-                    if c == b'*' {
-                        exact = push(&mut next, (depth, Half::Star)) && exact;
-                        proof! {
-                            lemma_push_reading(was, (depth, Half::Star));
-                        };
-                    } else if c == b'/' {
-                        exact = push(&mut next, (depth, Half::Slash)) && exact;
-                        proof! {
-                            lemma_push_reading(was, (depth, Half::Slash));
-                        };
-                    }
-                    proof_decl! { let ghost before = next@; }
-                    exact = push(&mut next, (depth, Half::None)) && exact;
-                    proof! {
-                        lemma_push_reading(before, (depth, Half::None));
-                    };
-                }
-            }
-            if !closed {
-                k += 1;
-            }
-        }
-        proof! {
-            if exact {
-                let (stepped, shut) = comment_step(spec_readings(readings@), c, 0, Seq::empty());
-                assert(stepped == spec_readings(next@) && shut == closed);
-                assert(comment_run(rest@, i as int, spec_readings(readings@), ends(end_before))
-                    == comment_run(rest@, i + 1, spec_readings(next@), ends(end)));
-            }
-        }
-        std::mem::swap(&mut readings, &mut next);
-        i += 1;
-    }
-    // The outermost plain reading lives until the first `*/` closes it, so
-    // with every reading kept no close means no `*/`. From 32 nested openers
-    // on, the cap dropped that reading, the lowest in preference, and the
-    // comment never closed (#2590): it closes at the first `*/`, as past the
-    // budget, and the end is no longer ANTLR's.
-    match end {
-        Some(e) => (Some(e), exact),
-        None => {
-            proof_with! { Tracked(reads) }
-            let first = first_close(rest, 2);
-            (first, exact && first.is_none())
-        }
-    }
 }
 
 /// What the memo of the triple-quoted scans says of the source: from each
@@ -1661,15 +1290,12 @@ fn quoted_identifier_at(s: &str, pos: usize, last: usize) -> Option<usize> {
     end
 }
 
-/// What the scans remember between tokens: the string memos, whether a `/*`
-/// found no close (the plain-text reading closes at any `*/` after it, so
-/// none follows, and a later `/*` would not close either: without it, `/*`
-/// repeated is read quadratically), what the readings of block comments may
-/// still cost (reading steps), one past the source's last backtick, and, as
-/// ghosts, the bytes the scans have read: `local`, an `opentide_spec::Work`, by every scan but the
-/// strings' (their memos count their own, `Skip::reads` and `Triple::reads`)
-/// and the block comments' (`block`, with `calls`, the scans started, and
-/// `budget0`, the budget they started with).
+/// What the scans remember between tokens: the string memos, the count of
+/// `*/` the block comments' scan takes, one past the source's last backtick,
+/// and, as ghosts, the bytes the scans have read: `local`, an
+/// `opentide_spec::Work`, by every scan but the strings' (their memos count
+/// their own, `Skip::reads` and `Triple::reads`) and the block comments'
+/// (`closes` counts its own).
 #[verus_verify]
 struct Scans {
     string_miss: Skip,
@@ -1677,8 +1303,8 @@ struct Scans {
     #[cfg(verus_keep_ghost_body)]
     str_calls: Ghost<int>,
     triple_miss: Triple,
-    no_block_close: bool,
-    budget: usize,
+    /// The `*/` left, which the block comments' scan counts once.
+    closes: Closes,
     last_tick: usize,
     /// A `'…` of PromQL found no close: no later one closes either.
     no_single_close: bool,
@@ -1687,12 +1313,6 @@ struct Scans {
     single: Ghost<int>,
     #[cfg(verus_keep_ghost_body)]
     local: Ghost<Work>,
-    #[cfg(verus_keep_ghost_body)]
-    block: Ghost<int>,
-    #[cfg(verus_keep_ghost_body)]
-    calls: Ghost<int>,
-    #[cfg(verus_keep_ghost_body)]
-    budget0: Ghost<int>,
 }
 
 #[verus_verify]
@@ -1718,17 +1338,11 @@ impl Scans {
         while last > 0 && b[last - 1] != b'`' {
             last -= 1;
         }
-        let budget = if len > (usize::MAX - 200_000) / 16 {
-            usize::MAX
-        } else {
-            len * 16 + 200_000
-        };
-        proof_with! { str_calls: Ghost(0), single: Ghost(0), local: Ghost(Work { reads: len as int, front: len as int }), block: Ghost(0), calls: Ghost(0), budget0: Ghost(budget as int) }
+        proof_with! { str_calls: Ghost(0), single: Ghost(0), local: Ghost(Work { reads: len as int, front: len as int }) }
         let r = Scans {
             string_miss: Skip::new(),
             triple_miss: Triple::new(),
-            no_block_close: false,
-            budget,
+            closes: Closes::new(),
             last_tick: last,
             no_single_close: false,
         };
@@ -1741,22 +1355,20 @@ impl Scans {
     }
 }
 
-/// The block comment at `pos`, where `/*` starts and no earlier one found no
-/// close: its length, or none when it never closes (then `no_block_close`).
-/// The bytes it reads are those of `block_comment`, and the scans started and
-/// the budget spent are counted for `work_ok`, which holds again at the end
-/// of the comment (at `pos` when there is none).
+/// The block comment at `pos`, where `/*` starts, as Elasticsearch ends it
+/// (`opentide_parse::nested_comment_end`): its length, or none when no `*/`
+/// follows. What it reads is counted for `work_ok`, which holds again at the
+/// end of the comment (at `pos` when there is none).
 #[verus_spec(r =>
     requires
         pos + 2 <= s.spec_bytes().len(),
         s.spec_bytes()[pos as int] == 0x2Fu8,
         s.spec_bytes()[pos as int + 1] == 0x2Au8,
-        !old(scans).no_block_close,
         scans_ok(*old(scans), s.spec_bytes(), pos as int),
         block_ok(*old(scans), s.spec_bytes().len() as int, pos as int),
     ensures
-        r matches Some(len) ==> closes_at(s.spec_bytes(), pos + len - 2),
-        r is None ==> forall|j: int| pos + 2 <= j ==> !#[trigger] closes_at(s.spec_bytes(), j),
+        r matches Some(len) ==> star_slash(s.spec_bytes(), pos + len - 2),
+        r is None ==> forall|j: int| pos + 2 <= j ==> !#[trigger] star_slash(s.spec_bytes(), j),
         r matches Some(len) ==> 4 <= len <= s.spec_bytes().len() - pos && is_char_boundary(
             s.spec_bytes(),
             pos + len,
@@ -1774,46 +1386,14 @@ impl Scans {
 )]
 fn block_at(s: &str, pos: usize, scans: &mut Scans) -> Option<usize> {
     let b = s.as_bytes();
-    let n = b.len();
     proof! {
         encode_utf8_valid_utf8(s@);
     }
-    // Past the budget, the first `*/`'s end, as the grammar reads it.
-    let rest = slice_subrange(b, pos, n);
-    proof_decl! { let ghost before = *scans; }
-    proof_with! { Tracked(&mut scans.block) }
-    let (found, _) = block_comment(rest, &mut scans.budget);
-    proof! { scans.calls = Ghost(scans.calls@ + 1); }
+    let end = nested_comment_end(b, pos, &mut scans.closes)?;
     proof! {
-        // The scan's bytes read, by the budget it spent and the end it found, and by `2 * rest`.
-        assert(rest@.len() == n - pos);
-        assert(scans.block@ <= before.block@ + 2 * (n - pos));
-        assert(scans.block@ <= 2 * n * scans.calls@) by (nonlinear_arith)
-            requires
-                scans.block@ <= before.block@ + 2 * (n - pos),
-                before.block@ <= 2 * n * before.calls@,
-                scans.calls@ == before.calls@ + 1,
-                pos <= n,
-        ;
+        lemma_ascii_char(b@, end - 1);
     }
-    match found {
-        Some(len) => {
-            proof! {
-                assert(b@[pos + len - 1] == rest@[len - 1]);
-                lemma_ascii_char(b@, pos + len - 1);
-            }
-            Some(len)
-        }
-        None => {
-            proof! {
-                assert forall|j: int| pos + 2 <= j implies !#[trigger] closes_at(b@, j) by {
-                    assert(!closes_at(rest@, j - pos));
-                }
-            }
-            scans.no_block_close = true;
-            None
-        }
-    }
+    Some(end - pos)
 }
 
 /// The token at `pos` of `s` in `mode`: its kind and length. Every token is
@@ -1878,7 +1458,7 @@ fn token(s: &str, pos: usize, mode: Mode, scans: &mut Scans) -> (K, usize) {
         }
         return (K::COMMENT, i - pos);
     }
-    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'*' && !scans.no_block_close {
+    if n - pos >= 2 && b[pos] == b'/' && b[pos + 1] == b'*' {
         if let Some(len) = block_at(s, pos, scans) {
             proof! {
                 lemma_local_step(w0, scans.local@, pos as int, (pos + len) as int, n as int);
@@ -2257,62 +1837,6 @@ fn expression_token(s: &str, pos: usize, names: bool) -> (K, usize) {
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
-
-/// Whether `bytes` holds a `*/` at `j`.
-pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
-    0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
-}
-
-/// A reading's phase as `comment_step` numbers it.
-spec fn phase(half: Half) -> u8 {
-    match half {
-        Half::None => 0u8,
-        Half::Star => 1u8,
-        Half::Slash => 2u8,
-    }
-}
-
-/// A reading as `comment_step` reads it.
-spec fn reading(r: (u16, Half)) -> CommentReading {
-    (r.0 as int, phase(r.1))
-}
-
-/// The readings as `comment_step` reads them.
-spec fn spec_readings(rs: Seq<(u16, Half)>) -> Seq<CommentReading> {
-    rs.map_values(|r: (u16, Half)| reading(r))
-}
-
-/// An end as `opentide_spec::comment_end` reads it.
-spec fn ends(end: Option<usize>) -> Option<int> {
-    match end {
-        Some(e) => Some(e as int),
-        None => None,
-    }
-}
-
-/// [`push`], when it keeps the reading, is `push_reading` of the readings.
-proof fn lemma_push_reading(next: Seq<(u16, Half)>, r: (u16, Half))
-    ensures
-        next.len() < MAX_READINGS || next.contains(r) ==> spec_readings(
-            if next.len() < MAX_READINGS && !next.contains(r) {
-                next.push(r)
-            } else {
-                next
-            },
-        ) == push_reading(spec_readings(next), reading(r)),
-{
-    assert(spec_readings(next.push(r)) =~= spec_readings(next).push(reading(r)));
-    if spec_readings(next).contains(reading(r)) {
-        let w = choose|w: int|
-            0 <= w < spec_readings(next).len() && spec_readings(next)[w] == reading(r);
-        assert(reading(next[w]) == reading(r));
-        assert(next[w] == r);
-    }
-    if next.contains(r) {
-        let w = choose|w: int| 0 <= w < next.len() && next[w] == r;
-        assert(spec_readings(next)[w] == reading(r));
-    }
-}
 
 // The memo of the string scan and the scan it saves are proved with Verus
 // (#2639, `.agents/skills/verus/SKILL.md`), over the source's bytes:
@@ -2703,6 +2227,7 @@ proof fn lemma_step(s: &str, i: int)
 /// after the last string scan's end (`pos`).
 spec fn scans_ok(m: Scans, b: Seq<u8>, pos: int) -> bool {
     &&& m.string_miss.wf(b, RULE)
+    &&& m.closes.wf(b)
     &&& triple_ok(m.triple_miss, b, m.string_miss.last())
     &&& m.string_miss.last() <= pos
     &&& 0 <= m.str_calls@ <= m.string_miss.last()
@@ -2724,13 +2249,9 @@ spec fn same_but_single(m: Scans, old: Scans) -> bool {
     &&& m.string_miss == old.string_miss
     &&& m.str_calls == old.str_calls
     &&& m.triple_miss == old.triple_miss
-    &&& m.no_block_close == old.no_block_close
-    &&& m.budget == old.budget
+    &&& m.closes == old.closes
     &&& m.last_tick == old.last_tick
     &&& m.local == old.local
-    &&& m.block == old.block
-    &&& m.calls == old.calls
-    &&& m.budget0 == old.budget0
 }
 
 /// Where a `'…'` of PromQL whose text goes on at `i` ends (`PROMQL_SINGLE_QUOTED_STRING` of
@@ -2793,23 +2314,12 @@ proof fn lemma_local_step(w0: Work, w1: Work, start: int, end: int, n: int)
     lemma_paid_step(48, 1, w0, w1, start, end, n);
 }
 
-/// The block comments have read at most the budget they spent, the bytes
-/// lexed and, when one found no close, `n` more (it is the last), and at most
-/// `2n` a scan, each of which but that one ends a lexeme of four bytes at
-/// least: with the token at `pos` next, of a source of `n` bytes.
+/// The block comments have read at most three bytes for each byte lexed, and
+/// what their count of `*/` read once (`opentide_spec::paid`): with the token
+/// at `pos` next, of a source of `n` bytes.
 spec fn block_ok(m: Scans, n: int, pos: int) -> bool {
-    &&& 0 <= m.budget <= m.budget0@ <= 16 * n + 200000
-    &&& m.block@ <= m.budget0@ - m.budget + pos + if m.no_block_close {
-        n
-    } else {
-        0int
-    }
-    &&& m.block@ <= 2 * n * m.calls@
-    &&& 4 * m.calls@ <= pos + 8 + if m.no_block_close {
-        4int
-    } else {
-        0int
-    }
+    &&& m.closes.at() <= pos + 2
+    &&& 0 <= m.closes.work(n).reads <= 3 * pos + m.closes.work(n).front
 }
 
 /// Both bounds on the bytes read, with the token at `pos` next.
@@ -2817,14 +2327,15 @@ spec fn work_ok(m: Scans, n: int, pos: int) -> bool {
     local_ok(m, n, pos) && block_ok(m, n, pos)
 }
 
-/// Every byte the scans read, at most `413` per byte of the source: the
+/// Every byte the scans read, at most `59` per byte of the source: the
 /// triple-quoted strings' at most `n` (their memo's `reads` is no more than its
 /// `front`, inside the source), the double-quoted readings' at most `3 n`
-/// (two a reading, one a byte at most, and their memo's front), the others' as `work_ok` says (48 per byte), PromQL's quote that never closes at most `n`, and the block
-/// comments' at most `356 n` (`n (n + 12) / 2` up to 700 bytes, `18 n +
-/// 200000` after).
-spec fn total_reads(m: Scans) -> int {
-    m.local@.reads + m.block@ + m.string_miss.work().reads + m.triple_miss.reads@ + m.single@
+/// (two a reading, one a byte at most, and their memo's front), the others' as
+/// `work_ok` says (48 per byte), PromQL's quote that never closes at most `n`,
+/// and the block comments' at most `5 n` (three a byte, and the count of `*/`).
+spec fn total_reads(m: Scans, n: int) -> int {
+    m.local@.reads + m.closes.work(n).reads + m.string_miss.work().reads + m.triple_miss.reads@
+        + m.single@
 }
 
 proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
@@ -2834,28 +2345,11 @@ proof fn lemma_reads_total(m: Scans, b: Seq<u8>, n: int)
         scans_ok(m, b, n),
         work_ok(m, n, n),
     ensures
-        total_reads(m) <= 413 * n,
+        total_reads(m, n) <= 59 * n,
 {
     m.string_miss.lemma_wf(b, RULE);
+    m.closes.lemma_front(b);
     lemma_owes_total(48, 1, m.local@, n);
-    // The block comments: the budget bound, or the product of scans and length.
-    if n <= 700 {
-        assert(m.block@ <= 356 * n) by (nonlinear_arith)
-            requires
-                n <= 700,
-                n >= 0,
-                m.block@ <= 2 * n * m.calls@,
-                4 * m.calls@ <= n + 12,
-        ;
-    } else {
-        assert(m.block@ <= 356 * n) by (nonlinear_arith)
-            requires
-                n > 700,
-                m.block@ <= m.budget0@ - m.budget + n + n,
-                m.budget0@ <= 16 * n + 200000,
-                m.budget >= 0,
-        ;
-    }
 }
 
 } // verus!
@@ -3067,33 +2561,40 @@ mod tests {
 
     /// From 32 nested openers on, the cap of 64 readings dropped the outermost
     /// plain one: the comment never closed, its `/` was an operator, and no
-    /// later `/*` was read as a comment either (#2590).
+    /// later `/*` was read as a comment either (#2590). One `*/` ends such a
+    /// comment; with a later one, one opener is a nested comment and the
+    /// outer one goes on to it, however many openers there are.
     #[test]
-    fn many_nested_openers_close_at_the_first_close() {
-        for n in [32, 64, 200] {
+    fn many_nested_openers_close_as_one_does() {
+        for n in [1, 32, 64, 200] {
             let comment = format!("/* {}*/", "x/* ".repeat(n));
-            let source = format!("FROM a | EVAL {comment} x | EVAL /* c */ y");
-            let kinds = kinds(&source);
-            assert_eq!(kinds[4], (K::COMMENT, comment.as_str()), "{n}");
-            assert!(kinds.contains(&(K::COMMENT, "/* c */")), "{n}: {kinds:?}");
-            assert!(!kinds.iter().any(|&(k, _)| k == K::SLASH), "{n}");
+            let source = format!("FROM a | EVAL {comment} y");
+            assert_eq!(kinds(&source)[4], (K::COMMENT, comment.as_str()), "{n}");
             assert!(crate::parses(&source), "{n}");
+
+            let source = format!("FROM a | EVAL {comment} x | EVAL /* c */ y");
+            let whole = format!("{comment} x | EVAL /* c */");
+            let kinds = kinds(&source);
+            assert_eq!(kinds[4], (K::COMMENT, whole.as_str()), "{n}");
+            assert!(!kinds.iter().any(|&(k, _)| k == K::SLASH), "{n}");
         }
     }
 
-    /// The second value says whether the end is Elasticsearch's (#2667):
-    /// `false` past the budget or the cap, where the end is the first `*/`.
+    /// A comment is Elasticsearch's however many comments nest in it and
+    /// whatever follows it (#5466, EQL's twin of this rule): the simulation
+    /// this replaced gave up past 31 nested openers, or past a budget a
+    /// longer source could run out of, and then ended the comment at its
+    /// first `*/`.
     #[test]
-    fn a_comment_s_end_says_whether_it_is_elasticsearch_s() {
-        let text = b"/* a /* b */ c */";
-        assert_eq!(block_comment(text, &mut 1_000), (Some(text.len()), true));
-        assert_eq!(block_comment(text, &mut 0), (Some(12), false));
-        let deep = format!("/* {}*/", "x/* ".repeat(32));
-        assert_eq!(
-            block_comment(deep.as_bytes(), &mut { usize::MAX }),
-            (Some(deep.len()), false)
-        );
-        assert_eq!(block_comment(b"/* a", &mut 1_000), (None, true));
+    fn a_comment_is_elasticsearchs_at_any_depth() {
+        for n in [31, 32, 500] {
+            let comment = format!("/* {}{}", "/* ".repeat(n), "*/ ".repeat(n + 1));
+            let comment = comment.trim_end();
+            for after in ["", " x", "\n// note"] {
+                let source = format!("FROM a | EVAL {comment}{after}");
+                assert_eq!(kinds(&source)[4], (K::COMMENT, comment), "{n} {after:?}");
+            }
+        }
     }
 
     #[test]
