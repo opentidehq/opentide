@@ -1,5 +1,6 @@
 //! The filter functions of a pipeline: what `passing`, `captures`, `holding`, `among` and
-//! `exists` prove of each, as one contract that holds of a row and of an element.
+//! `exists` prove of each, as one contract that holds of a row and of an element. A call is
+//! left to the vendor only where `meaning` says nothing of it.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -22,11 +23,11 @@ use super::super::super::lemma_plans_vendors;
 use super::super::super::meaning::captures::regex_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    DEPTH as DEEPEST, array_regex_said, cidr_said, contains_said, exists_said, in_said, regex_said,
-    test_said, text_said, wildcard_said,
+    DEPTH as DEEPEST, array_regex_said, call_said, cidr_said, contains_said, exists_said, in_said,
+    regex_said, test_said, text_said, wildcard_said,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::super::passing::passes_as;
+use super::super::super::passing::{leaves, passes_as};
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::Place;
 
@@ -37,12 +38,40 @@ spec fn is_of_texts(name: Seq<char>) -> bool {
     name == "text:contains"@ || name == "text:startsWith"@ || name == "text:endsWith"@
 }
 
+/// Whether each argument of a call is of a parameter that its function has.
+spec fn fits(call: Call) -> bool {
+    !call.stray && meaning::binds(call.name@, args_of(call))
+}
+
+/// Whether it is said what a call holds of, wherever the row is seen.
+pub(in crate::cql) open spec fn is_said(of: Place, call: Call, depth: nat) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) ==> call_said(q, call, depth)
+}
+
+/// Whether a call is the vendor's: it is said of no row of these columns.
+pub(in crate::cql) open spec fn is_left(of: Place, call: Call, depth: nat) -> bool {
+    forall|q: Asked| q.cols == of.cols ==> !(#[trigger] call_said(q, call, depth))
+}
+
+/// The call of such a filter is the vendor's where its own reading says nothing.
+proof fn lemma_left(of: Place, call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>)
+    requires
+        leaves(of, call, call.name@, said),
+        forall|q: Asked| #[trigger] call_said(q, call, depth) == (fits(call) && said(q) is Some),
+    ensures
+        is_left(of, call, depth),
+{
+    assert forall|q: Asked| q.cols == of.cols implies !(#[trigger] call_said(q, call, depth)) by {
+        if fits(call) {
+            assert(said(q) is None);
+        }
+    }
+}
+
 /// What the call of such a filter is said to hold of is what its own reading says.
 proof fn lemma_says(call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>)
     requires
         depth < DEEPEST,
-        !call.stray,
-        meaning::binds(call.name@, args_of(call)),
         ({
             let args = args_of(call);
             ||| call.name@ == "in"@ && said == (|q: Asked| in_said(q, args))
@@ -54,7 +83,12 @@ proof fn lemma_says(call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>
         }),
     ensures
         forall|q: Asked|
-            said(q) is Some ==> #[trigger] says_call(call, false, depth)(q) == said(q)->0,
+            said(q) is Some && call_said(q, call, depth) ==> #[trigger] says_call(
+                call,
+                false,
+                depth,
+            )(q) == said(q)->0,
+        forall|q: Asked| #[trigger] call_said(q, call, depth) == (fits(call) && said(q) is Some),
         call.name@ != "regex"@,
 {
     reveal_strlit("test");
@@ -75,16 +109,20 @@ proof fn lemma_says(call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>
 proof fn lemma_says_regex(call: Call, depth: nat)
     requires
         depth < DEEPEST,
-        !call.stray,
         call.name@ == "regex"@,
-        meaning::binds(call.name@, args_of(call)),
     ensures
         forall|q: Asked|
-            regex_said(q, args_of(call), false) is Some ==> #[trigger] says_call(
+            regex_said(q, args_of(call), false) is Some && fits(call) ==> #[trigger] says_call(
                 call,
                 false,
                 depth,
             )(q) == regex_said(q, args_of(call), false)->0,
+        forall|q: Asked| #[trigger]
+            call_said(q, call, depth) == (fits(call) && regex_said(
+                q,
+                args_of(call),
+                false,
+            ) is Some),
 {
     reveal_strlit("test");
     reveal_strlit("in");
@@ -103,8 +141,6 @@ proof fn lemma_says_regex(call: Call, depth: nat)
 proof fn lemma_says_array(call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>)
     requires
         depth < DEEPEST,
-        !call.stray,
-        meaning::binds(call.name@, args_of(call)),
         ({
             let args = args_of(call);
             ||| call.name@ == "array:contains"@ && said == (|q: Asked| contains_said(q, args))
@@ -113,7 +149,12 @@ proof fn lemma_says_array(call: Call, depth: nat, said: spec_fn(Asked) -> Option
         }),
     ensures
         forall|q: Asked|
-            said(q) is Some ==> #[trigger] says_call(call, false, depth)(q) == said(q)->0,
+            said(q) is Some && call_said(q, call, depth) ==> #[trigger] says_call(
+                call,
+                false,
+                depth,
+            )(q) == said(q)->0,
+        forall|q: Asked| #[trigger] call_said(q, call, depth) == (fits(call) && said(q) is Some),
         call.name@ != "regex"@,
 {
     reveal_strlit("test");
@@ -196,7 +237,8 @@ impl Lowerer<'_> {
         ensures
             final(self).as_before(*old(self)),
             r matches Some(c) ==> tells_of(old(self).place(*cols), c.test, says_call(*call, false, old(self).depth as nat))
-                && adds_groups(old(self).place(*cols), *call, c.extracts@),
+                && adds_groups(old(self).place(*cols), *call, c.extracts@) && is_said(old(self).place(*cols), *call, old(self).depth as nat),
+            r is None ==> is_left(old(self).place(*cols), *call, old(self).depth as nat),
         decreases meaning::room(old(self).depth as nat), 1nat,
     )]
     pub(in crate::cql) fn filter_call(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
@@ -218,26 +260,35 @@ impl Lowerer<'_> {
         if self.depth >= DEPTH {
             return None;
         }
-        let made = if name == "in" {
-            self.in_values(call, cols)?
+        let found = if name == "in" {
+            self.in_values(call, cols)
         } else if name == "cidr" {
-            self.cidr(call, cols)?
+            self.cidr(call, cols)
         } else {
-            self.wildcard(call, cols)?
+            self.wildcard(call, cols)
         };
-        let test = placed::put(&self.s, made, call.at);
-        proof! {
-            let args = args_of(*call);
-            let said = if name@ == "in"@ {
+        proof_decl! {
+            let ghost args = args_of(*call);
+            let ghost said = if name@ == "in"@ {
                 |q: Asked| in_said(q, args)
             } else if name@ == "cidr"@ {
                 |q: Asked| cidr_said(q, args)
             } else {
                 |q: Asked| wildcard_said(q, args, call.at)
             };
-            let depth = self.depth as nat;
-            assert(passes_as(self.place(*cols), made, said));
+            let ghost depth = self.depth as nat;
+        }
+        proof! {
             lemma_says(*call, depth, said);
+            if found is None {
+                assert(leaves(self.place(*cols), *call, name@, said));
+                lemma_left(self.place(*cols), *call, depth, said);
+            }
+        }
+        let made = found?;
+        let test = placed::put(&self.s, made, call.at);
+        proof! {
+            assert(passes_as(self.place(*cols), made, said));
             let says = says_call(*call, false, depth);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies true_when(w, test, s, says(q)) by {
                 assert(said(q) is Some && true_when(w, made, s, said(q)->0));
@@ -254,7 +305,8 @@ impl Lowerer<'_> {
         ensures
             final(self).as_before(*old(self)),
             r matches Some(c) ==> tells_of(old(self).place(*cols), c.test, says_call(*call, false, old(self).depth as nat))
-                && adds_groups(old(self).place(*cols), *call, c.extracts@),
+                && adds_groups(old(self).place(*cols), *call, c.extracts@) && is_said(old(self).place(*cols), *call, old(self).depth as nat),
+            r is None ==> is_left(old(self).place(*cols), *call, old(self).depth as nat),
         decreases meaning::room(old(self).depth as nat), 0nat,
     )]
     fn expression_tested(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
@@ -271,25 +323,33 @@ impl Lowerer<'_> {
             self.text_holds(call, cols)
         };
         self.depth -= 1;
-        let made = made?;
-        proof_decl! { let ghost first = made; }
-        let test = placed::put(&self.s, made, call.at);
-        proof! {
-            let args = args_of(*call);
-            let depth = self.depth as nat;
-            let said = if call.name@ == "test"@ {
+        proof_decl! {
+            let ghost args = args_of(*call);
+            let ghost depth = self.depth as nat;
+            let ghost said = if call.name@ == "test"@ {
                 |q: Asked| test_said(q, args, depth)
             } else if call.name@ == "array:exists"@ {
                 |q: Asked| exists_said(q, args, depth)
             } else {
                 |q: Asked| text_said(q, call.name@, args, depth)
             };
-            assert(passes_as(old(self).place(*cols), first, said));
+        }
+        proof! {
             if call.name@ == "array:exists"@ {
                 lemma_says_array(*call, depth, said);
             } else {
                 lemma_says(*call, depth, said);
             }
+            if made is None {
+                assert(leaves(old(self).place(*cols), *call, call.name@, said));
+                lemma_left(old(self).place(*cols), *call, depth, said);
+            }
+        }
+        let made = made?;
+        proof_decl! { let ghost first = made; }
+        let test = placed::put(&self.s, made, call.at);
+        proof! {
+            assert(passes_as(old(self).place(*cols), first, said));
             let says = says_call(*call, false, depth);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) implies true_when(w, test, s, says(q)) by {
                 assert(said(q) is Some && true_when(w, first, s, said(q)->0));
@@ -306,29 +366,39 @@ impl Lowerer<'_> {
         ensures
             final(self).as_before(*old(self)),
             r matches Some(c) ==> tells_of(old(self).place(*cols), c.test, says_call(*call, false, old(self).depth as nat))
-                && adds_groups(old(self).place(*cols), *call, c.extracts@),
+                && adds_groups(old(self).place(*cols), *call, c.extracts@) && is_said(old(self).place(*cols), *call, old(self).depth as nat),
+            r is None ==> is_left(old(self).place(*cols), *call, old(self).depth as nat),
     )]
     fn elements_tested(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
         if self.depth >= DEPTH {
             return None;
         }
-        let made = if call.name.as_str() == "array:contains" {
-            self.array_contains(call, cols)?
+        let found = if call.name.as_str() == "array:contains" {
+            self.array_contains(call, cols)
         } else {
-            self.array_regex(call, cols)?
+            self.array_regex(call, cols)
         };
-        proof_decl! { let ghost first = made; }
-        let test = placed::put(&self.s, made, call.at);
-        proof! {
-            let args = args_of(*call);
-            let depth = self.depth as nat;
-            let said = if call.name@ == "array:contains"@ {
+        proof_decl! {
+            let ghost args = args_of(*call);
+            let ghost depth = self.depth as nat;
+            let ghost said = if call.name@ == "array:contains"@ {
                 |q: Asked| contains_said(q, args)
             } else {
                 |q: Asked| array_regex_said(q, args)
             };
-            assert(passes_as(old(self).place(*cols), first, said));
+        }
+        proof! {
             lemma_says_array(*call, depth, said);
+            if found is None {
+                assert(leaves(old(self).place(*cols), *call, call.name@, said));
+                lemma_left(old(self).place(*cols), *call, depth, said);
+            }
+        }
+        let made = found?;
+        proof_decl! { let ghost first = made; }
+        let test = placed::put(&self.s, made, call.at);
+        proof! {
+            assert(passes_as(old(self).place(*cols), first, said));
             let says = says_call(*call, false, depth);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) implies true_when(w, test, s, says(q)) by {
                 assert(said(q) is Some && true_when(w, first, s, said(q)->0));
@@ -343,21 +413,31 @@ impl Lowerer<'_> {
             call.name@ == "regex"@,
         ensures
             r matches Some(c) ==> tells_of(self.place(*cols), c.test, says_call(*call, false, self.depth as nat))
-                && adds_groups(self.place(*cols), *call, c.extracts@),
+                && adds_groups(self.place(*cols), *call, c.extracts@) && is_said(self.place(*cols), *call, self.depth as nat),
+            r is None ==> is_left(self.place(*cols), *call, self.depth as nat),
     )]
     fn regex_tested(&self, call: &Call, cols: &Columns) -> Option<Cond> {
         if self.depth >= DEPTH {
             return None;
         }
-        let made = self.regex(call, cols)?;
+        let found = self.regex(call, cols);
+        proof_decl! {
+            let ghost args = args_of(*call);
+            let ghost said = |q: Asked| regex_said(q, args, false);
+            let ghost depth = self.depth as nat;
+        }
+        proof! {
+            lemma_says_regex(*call, depth);
+            if found is None {
+                assert(leaves(self.place(*cols), *call, "regex"@, said));
+                lemma_left(self.place(*cols), *call, depth, said);
+            }
+        }
+        let made = found?;
         proof_decl! { let ghost first = made.test; }
         let test = placed::put(&self.s, made.test, call.at);
         proof! {
-            let args = args_of(*call);
-            let said = |q: Asked| regex_said(q, args, false);
-            let depth = self.depth as nat;
             assert(passes_as(self.place(*cols), first, said));
-            lemma_says_regex(*call, depth);
             let says = says_call(*call, false, depth);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies true_when(w, test, s, says(q)) by {
                 assert(said(q) is Some && true_when(w, first, s, said(q)->0));

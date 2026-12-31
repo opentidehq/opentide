@@ -585,6 +585,23 @@ spec fn elements_of(all: Seq<Element>) -> Map<Text, Text>
     }
 }
 
+/// Such a name is that of an element that is gone through.
+proof fn lemma_an_element(all: Seq<Element>, name: Text) -> (j: int)
+    requires
+        elements_of(all).contains_key(name),
+    ensures
+        0 <= j < all.len(),
+        all[j].name@ == name,
+        all[j].element@ == elements_of(all)[name],
+    decreases all.len(),
+{
+    if all.last().name@ == name {
+        all.len() - 1
+    } else {
+        lemma_an_element(all.drop_last(), name)
+    }
+}
+
 /// The names that stand for elements are those that are gone through.
 proof fn lemma_around(cols: Columns, at: int)
     requires
@@ -769,31 +786,36 @@ impl Columns {
     /// Whether another name of the query stands for the element of this name.
     #[verus_spec(r =>
         ensures
-            !r ==> forall|other: Text| #[trigger] self.layout().elements.contains_key(other) && other != name@
-                ==> self.layout().elements[other] != name@,
+            r == !(forall|other: Text| #[trigger] self.layout().elements.contains_key(other) && other != name@
+                ==> self.layout().elements[other] != name@),
     )]
     fn taken(&self, name: &str) -> bool {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= self.elements@.len(),
-                forall|other: Text| #[trigger] elements_of(self.elements@.take(i as int)).contains_key(other) && other != name@
-                    ==> elements_of(self.elements@.take(i as int))[other] != name@,
+                forall|j: int| 0 <= j < i && (#[trigger] self.elements@[j]).name@ != name@
+                    && self.elements@[j].element@ == name@
+                    ==> self.layout().elements[self.elements@[j].name@] != name@,
             decreases self.elements@.len() - i
         ))]
         while i < self.elements.len() {
-            if self.elements[i].element.as_str() == name && self.elements[i].name.as_str() != name {
+            let other = self.elements[i].name.as_str();
+            // The last element of a name is the one that it stands for.
+            let element = self.element(other).unwrap_or(other);
+            proof! { lemma_named_element(self.elements@, i as int); }
+            if other != name && self.elements[i].element.as_str() == name && element == name {
                 return true;
-            }
-            proof! {
-                let to = self.elements@.take(i + 1);
-                assert(to.drop_last() =~= self.elements@.take(i as int));
-                assert(to.last() == self.elements@[i as int]);
-                assert(elements_of(to) == elements_of(to.drop_last()).insert(to.last().name@, to.last().element@));
             }
             i += 1;
         }
-        proof! { assert(self.elements@.take(i as int) =~= self.elements@); }
+        proof! {
+            assert forall|other: Text| #[trigger] self.layout().elements.contains_key(other) && other != name@
+                implies self.layout().elements[other] != name@ by {
+                let j = lemma_an_element(self.elements@, other);
+                assert(self.elements@[j].name@ == other);
+            }
+        }
         false
     }
 
