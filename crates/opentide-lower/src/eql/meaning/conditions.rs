@@ -12,10 +12,10 @@
 use super::values::{
     all_reads, all_stars, all_worked, are_picks, as_double, calc_of, computed,
     divides_by_a_literal, index_finds, index_holds, is_below, is_field, is_numeric, is_whole,
-    literal_in, matches_all, names_a_field, negated, number_written, one_text_in, patterns_in,
-    reads, real_literal, run_from, run_reads, run_values, same_number, script_finds, script_holds,
-    signed, some_argument_stops, some_names, stops, to_float, too_long, type_in, type_of_written,
-    union_of, unsaid_regex, worked, zero_signed,
+    literal_in, matches_all, names_a_field, needed, negated, number_written, one_text_in,
+    patterns_in, reads, real_literal, run_from, run_reads, run_values, same_number, script_finds,
+    script_holds, signed, some_argument_stops, some_names, stops, to_float, too_long, type_in,
+    type_of_written, union_of, unsaid_regex, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -49,7 +49,7 @@ use opentide_semantics::number::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, one, scaled, two_to};
+use opentide_semantics::value::{Text, Value, listed, one, scaled, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Quotient;
 use vstd::prelude::*;
@@ -172,6 +172,25 @@ pub open spec fn is_large(of: Option<Written>) -> bool {
     }
 }
 
+/// Where a field is that is not optional, or one without a name.
+pub open spec fn sure_field() -> spec_fn(Expr) -> bool {
+    |x: Expr|
+        match x.says {
+            Says::Field { optional, .. } => !optional,
+            Says::Unnamed(_) => true,
+            _ => false,
+        }
+}
+
+/// Whether every field it reads is an optional place. Of an event that has none of them it is
+/// a constant, and where no index has one Elasticsearch compares it when it plans the query:
+/// `substring("abc", ?gone) != 1` finds nothing, and neither does `not (substring("abc",
+/// ?gone) == 1)`, while `not (substring("abc", ?gone) > "b")` finds each event (measured).
+pub open spec fn only_places(of: Expr) -> bool {
+    names_a_field(of) && !anywhere(of, sure_field()) && forall|name: Text|
+        !#[trigger] needed(of).contains(name)
+}
+
 /// What is computed beside another side that a script compares otherwise than
 /// Elasticsearch, which makes a literal of what it has computed before it asks:
 /// `n == concat("1")` finds 1, and `concat("a") != 1` finds nothing. So it is a
@@ -182,7 +201,8 @@ pub open spec fn is_large(of: Option<Written>) -> bool {
 /// minus stands before a side and a text or a truth value beside it, also one the
 /// query computes: Elasticsearch takes the sign over and fails the search (`-n ==
 /// "1"`, `-n == true`, `-x == true` of a field of any type, `-n == concat("1")`,
-/// measured; `+n == "1"` finds 1).
+/// measured; `+n == "1"` finds 1). And what reads fields only as places ([`only_places`]), and a
+/// long run of constants, which a script goes through by name.
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
@@ -195,6 +215,74 @@ pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
         q,
         right,
     ) is Bool)
+    ||| unsaid_beside(q, left, right)
+    ||| only_places(left) && !planned_null(right)
+    ||| literal_in(left) is None && !names_a_field(left) && names_on_the_way(left) && !planned_null(
+        right,
+    )
+}
+
+/// Whether a number is so large that it stands otherwise beside a whole number when both
+/// are read as doubles.
+pub open spec fn past_doubles(v: Value) -> bool {
+    is_numeric(v) && past_whole(bits_of(v))
+}
+
+/// Whether what Elasticsearch asks of a side beside a number is not said here: where a
+/// factor goes over to the number and what comes of that is not followed, and where a
+/// script's value stands beside a number of 2^53 or more in the end. Elasticsearch compares
+/// two whole numbers as such and any other two as doubles, so of `n` = 9007199254740993
+/// `n % 9007199254740999 == 9007199254740992.0` holds and `n % 9007199254740999 ==
+/// 9007199254740992` does not (measured). The module compares all numbers exactly, and an
+/// event may write a whole number for a `double`. Below 2^53 both give the same.
+pub open spec fn unsaid(q: Asked, side: Expr, double: bool, v: Value) -> bool
+    decreases side,
+    via unsaid_ends
+{
+    match side.says {
+        Says::Signed { minus, of } => unsaid(
+            q,
+            *of,
+            double,
+            if minus {
+                negated(v)
+            } else {
+                v
+            },
+        ),
+        _ => match step_of(q, side, double, whole_of(v)) {
+            Step::Stays => !(side.says is Field) && past_doubles(v),
+            Step::Asked => true,
+            Step::Moves(of, k, divides) => !(solved(divides, v, k) is Real) || unsaid(
+                q,
+                of,
+                double,
+                solved(divides, v, k),
+            ),
+        },
+    }
+}
+
+#[via_fn]
+proof fn unsaid_ends(q: Asked, side: Expr, double: bool, v: Value) {
+    lemma_parts_smaller(side);
+    if !(side.says is Signed) {
+        if step_of(q, side, double, whole_of(v)) matches Step::Moves(of, _, _) {
+            lemma_step_smaller(q, side, double, whole_of(v));
+        }
+    }
+}
+
+/// The same of what is computed beside a number the query writes. Elasticsearch works out a
+/// side that reads no field before anything goes over to the number, so the number is the one
+/// it writes: `-(-4503599627370496.0 * 4) == 18014398509481985` finds every event (measured).
+pub open spec fn unsaid_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    literal_in(left) is None && (literal_in(right) matches Some(w) && (w is Int || w is Real)
+        && if names_a_field(left) {
+        unsaid(q, left, double_typed(q, right), itself(w))
+    } else {
+        past_doubles(itself(w))
+    })
 }
 
 /// Whether a minus stands before it, with or without a plus between.
@@ -738,14 +826,21 @@ pub open spec fn gone_over(turned: bool, of: Written) -> Written {
     }
 }
 
-/// Whether a computed value is as a sign says beside another.
-pub open spec fn meets(q: Asked, x: Value, sign: Sign, v: Value) -> bool {
+/// Whether one computed value is as a sign says beside another.
+pub open spec fn one_stands(q: Asked, x: Value, sign: Sign, v: Value) -> bool {
     &&& !(x is Missing)
     &&& if is_order(sign) {
         ordered(q, sign, x, v)
     } else {
         same(q, x, v)
     }
+}
+
+/// Whether what is computed is as a sign says beside another: where it is several values,
+/// one of them.
+pub open spec fn meets(q: Asked, x: Value, sign: Sign, v: Value) -> bool {
+    exists|i: int|
+        0 <= i < listed(one(x)).len() && one_stands(q, one(#[trigger] listed(one(x))[i]), sign, v)
 }
 
 /// Whether some value a script computes is so.
@@ -1195,6 +1290,30 @@ pub open spec fn constants(q: Asked, a: Value, sign: Sign, b: Value) -> Option<b
     }
 }
 
+/// What the query computes, or a side of fields that no index has, beside a literal that is
+/// not `null`. The two are of one kind: where their types say otherwise it is a box
+/// ([`computed_beside`]). `null` is not equal to the literal and is in no order with it.
+pub open spec fn computed_constant(q: Asked, a: Value, sign: Sign, v: Value) -> Option<bool> {
+    if is_order(sign) && a is Missing {
+        None
+    } else {
+        match sign {
+            Sign::Ne => Some(!meets(q, a, Sign::Eq, v)),
+            _ => Some(meets(q, a, sign, v)),
+        }
+    }
+}
+
+/// Two sides that read no field an index has.
+pub open spec fn both_constant(q: Asked, left: Expr, sign: Sign, right: Expr) -> Option<bool> {
+    let (a, b) = (constant(q, left), planned(q, right));
+    if literal_in(left) is None && (literal_in(right) matches Some(w) && !(w is Null)) {
+        computed_constant(q, a, sign, b)
+    } else {
+        constants(q, a, sign, b)
+    }
+}
+
 /// The comparisons of arithmetic with `null`, or with an optional field that no
 /// index has beside another field, that are boxes. `== null` and `!= null` are
 /// none; nor is an order where the side is `null` or only a remainder of it. An
@@ -1348,7 +1467,7 @@ pub open spec fn of_values(
     } else if mapped_in(q, right) {
         Some(beside_constant(q, at, right, mirrored(sign), left))
     } else {
-        constants(q, constant(q, left), sign, planned(q, right))
+        both_constant(q, left, sign, right)
     }
 }
 
