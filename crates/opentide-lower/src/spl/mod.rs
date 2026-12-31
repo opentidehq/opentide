@@ -167,9 +167,12 @@ fn whole<'q>(
         negated: false,
         loose: false,
         timed: Vec::new(),
+        guessed: Vec::new(),
     };
     let table = lowering.pipeline(&pipeline);
-    lowering.session.finish_boxing(table.plan)
+    let guessed = lowering.guessed;
+    let lowered = lowering.session.finish_boxing(table.plan)?;
+    Ok(Lowered { guessed, ..lowered })
 }
 
 /// One search at work.
@@ -193,6 +196,9 @@ pub struct Lowering<'q> {
     /// group or a branch, or a subsearch that gives one. Whether it surely does: a subsearch
     /// whose columns are not all known only may, which matters beside a window that is written.
     timed: Vec<(String, bool)>,
+    /// Where only a row says of which type a value is, and that changes what is asked of it
+    /// (`Lowered::guessed`).
+    guessed: Vec<opentide_core::ByteSpan>,
 }
 
 verus! {
@@ -225,6 +231,17 @@ impl Lowering<'_> {
         &&& on.zone == self.whole().zone
         &&& on.read == self.whole().read
         &&& held::fits(on, w, at)
+    }
+
+    /// The parts that the lowering has cut, because a module is too small for them.
+    pub closed spec fn cut_parts(self) -> Seq<opentide_core::ByteSpan> {
+        self.session.large()
+    }
+
+    /// The parts of which the module says what holds for most rows alone: Splunk goes by the
+    /// type a value has in a row.
+    pub closed spec fn guesses(self) -> Seq<opentide_core::ByteSpan> {
+        self.guessed@
     }
 
     /// Whether nothing but the tokenizers that the module declares has changed.
@@ -277,9 +294,141 @@ impl Lowering<'_> {
     /// Whether a part of the lowering leaves what a search is read with as it was.
     pub closed spec fn stays(self, of: Self) -> bool {
         &&& self.whole() == of.whole()
+        &&& self.negated == of.negated
+        &&& self.loose == of.loose
         &&& self.elements() == of.elements()
         &&& self.session.keeps(of.session)
         &&& self.spoken() == of.spoken()
+        &&& self.guesses() == of.guesses()
+    }
+
+    /// [`Self::stays`], but for what the lowering leaves out of the module: a part of
+    /// an expression that its function does not read (`Session::leave_out`).
+    pub closed spec fn stays_but_aside(self, of: Self) -> bool {
+        &&& self.whole() == of.whole()
+        &&& self.negated == of.negated
+        &&& self.loose == of.loose
+        &&& self.elements() == of.elements()
+        &&& self.session.keeps_but_aside(of.session)
+        &&& self.spoken() == of.spoken()
+        &&& self.guesses().len() >= of.guesses().len()
+        &&& forall|i: int|
+            0 <= i < of.guesses().len() ==> self.guesses()[i] == #[trigger] of.guesses()[i]
+    }
+
+    /// What stays but for what is left out twice stays but for what is left out.
+    pub proof fn lemma_aside_trans(self, mid: Self, of: Self)
+        requires
+            self.stays_but_aside(mid),
+            mid.stays_but_aside(of),
+        ensures
+            self.stays_but_aside(of),
+    {
+    }
+
+    /// Nothing has changed, so it stays.
+    pub proof fn lemma_aside_self(self)
+        ensures
+            self.stays_but_aside(self),
+    {
+    }
+
+    /// The flags of a condition change nothing that is asked of a part of an expression, nor
+    /// what was cut or guessed.
+    pub(in crate::spl) proof fn lemma_flags_kept(self, of: Self)
+        requires
+            self == (Self { loose: self.loose, negated: self.negated, ..of }),
+        ensures
+            self.elements() == of.elements(),
+            self.cut_parts() == of.cut_parts(),
+            self.guesses() == of.guesses(),
+            forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(table, on, w, at) == of.fits(table, on, w, at),
+    {
+    }
+
+    /// `NOT a`: a flag that is turned before a part, and turned back after it, is as it was.
+    pub(in crate::spl) proof fn lemma_flags_back(self, tested: Self, flipped: Self, start: Self)
+        requires
+            flipped == (Self { negated: !start.negated, ..start }),
+            tested.stays_but_aside(flipped),
+            self == (Self { negated: !tested.negated, ..tested }),
+        ensures
+            self.stays_but_aside(start),
+            self.cut_parts() == tested.cut_parts(),
+            self.guesses() == tested.guesses(),
+    {
+    }
+
+    /// A session that keeps what a lowering is read with, and only adds to what it cut,
+    /// stays: nothing else of the lowering has changed.
+    pub(in crate::spl) proof fn lemma_aside_session(self, of: Self)
+        requires
+            self == (Self { session: self.session, ..of }),
+            self.session.keeps_but_aside(of.session),
+            self.session.speaks() == of.session.speaks(),
+        ensures
+            self.stays_but_aside(of),
+    {
+    }
+
+    /// What stays but for what is left out only adds to the parts it has cut.
+    pub proof fn lemma_aside_cuts(self, of: Self)
+        requires
+            self.stays_but_aside(of),
+        ensures
+            self.cut_parts().len() >= of.cut_parts().len(),
+            forall|i: int|
+                0 <= i < of.cut_parts().len() ==> self.cut_parts()[i]
+                    == #[trigger] of.cut_parts()[i],
+            self.guesses().len() >= of.guesses().len(),
+            forall|i: int|
+                0 <= i < of.guesses().len() ==> self.guesses()[i] == #[trigger] of.guesses()[i],
+    {
+    }
+
+    /// A part that is too large for a module is told of, and no more.
+    pub(in crate::spl) proof fn lemma_aside_large(self, of: Self)
+        requires
+            self == (Self { session: self.session, ..of }),
+            exists|at: opentide_core::ByteSpan| #[trigger]
+                of.session.large().push(at) == self.session.large(),
+            self.session.named() == of.session.named(),
+            self.session.alone() == of.session.alone(),
+            self.session.cuts() == of.session.cuts(),
+            self.session.speaks() == of.session.speaks(),
+        ensures
+            self.stays_but_aside(of),
+            self.cut_parts().len() == of.cut_parts().len() + 1,
+    {
+    }
+
+    /// What stays but for what is left out keeps the elements.
+    pub proof fn lemma_aside_elements(self, of: Self)
+        requires
+            self.stays_but_aside(of),
+        ensures
+            self.elements() == of.elements(),
+    {
+    }
+
+    /// What stays but for what is left out keeps who may ask for a time and what
+    /// a place is asked of.
+    pub proof fn lemma_aside_fits(
+        self,
+        of: Self,
+        table: Table,
+        on: meaning::On,
+        w: World,
+        at: Scope,
+    )
+        requires
+            self.stays_but_aside(of),
+        ensures
+            self.elements() == of.elements(),
+            self.fits(table, on, w, at) == of.fits(table, on, w, at),
+            self.timely(on, w) == of.timely(on, w),
+    {
     }
 
     /// What stays asks the same of a place.
@@ -476,6 +625,16 @@ impl Lowering<'_> {
 
 #[verus_verify]
 impl Lowering<'_> {
+    /// A part of which only a row says what it asks: the module has what holds for most.
+    #[verus_spec(
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            final(self).guesses().len() == old(self).guesses().len() + 1,
+    )]
+    fn guess(&mut self, at: opentide_core::ByteSpan) {
+        self.guessed.push(at);
+    }
+
     /// What is told once of a whole module.
     #[verus_spec(
         ensures

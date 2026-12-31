@@ -1222,7 +1222,9 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ("custom.field in (-0.0, 1)", true),
         ("(custom.field * 1) in (0.3)", true),
         ("(custom.field * 1) in (3.0)", false),
-        ("(custom.field * 1.0) in (0.3)", false),
+        // It may be a `long` that a double can't hold, which Java rounds first (#5855).
+        ("(custom.field * 1.0) in (0.3)", true),
+        ("(event.risk_score * 1.0) in (3.0)", false),
         ("(custom.field * event.risk_score) in (0.3)", true),
         ("2 / event.risk_score < 4", true),
         ("event.risk_score * (48 + 1) == 1", true),
@@ -1433,4 +1435,57 @@ fn a_cql_function_of_numbers_has_a_box_for_an_answer_past_what_a_number_holds() 
         assert!(!module.contains(r#""call":"ceil""#), "{query}: {module}");
         assert!(!module.contains(r#""call":"round""#), "{query}: {module}");
     }
+}
+
+/// A part that is too large for a module is a box, and the lowering says so: what is proved
+/// of it holds where there is none (`Lowered::large`).
+#[test]
+fn spl_says_which_part_was_too_large_for_a_module() {
+    let small = lower("spl", "index=main | eval x=a+b | where x=\"1\"");
+    assert!(small.large.is_empty(), "{:?}", small.large);
+
+    // Fields of no known type are added or put together, so each side is written twice.
+    let sum = "a+b+c+d+e+f+g+h+i+j+k+l";
+    let query = format!("index=main | eval x={sum} | where x=\"1\"");
+    let large = lower("spl", &query);
+    assert!(!large.large.is_empty(), "the chain is a box");
+    for at in &large.large {
+        assert_eq!(query.get(at.start..at.end), Some(sum));
+    }
+}
+
+/// Where only the type that a value has in a row says how Splunk compares it, the module
+/// says what holds for most rows, and the lowering says where (`Lowered::guessed`).
+#[test]
+fn spl_says_which_comparison_a_row_decides() {
+    let plain = lower("spl", "index=main | where a=b OR a=\"5\" OR n<3");
+    assert!(plain.guessed.is_empty(), "{:?}", plain.guessed);
+
+    // The second value is a text, and the first a number for some rows.
+    let query = "index=main | where coalesce(a, 5)=\"5\"";
+    let guessed = lower("spl", query);
+    assert!(guessed.large.is_empty(), "{:?}", guessed.large);
+    let [at] = guessed.guessed.as_slice() else {
+        panic!("one comparison: {:?}", guessed.guessed);
+    };
+    assert_eq!(query.get(at.start..at.end), Some("coalesce(a, 5)=\"5\""));
+}
+
+/// A comparison that Splunk never decides keeps what it compares, for a connective that is
+/// in no condition is lost to the module, which is then one box of the whole search.
+#[test]
+fn spl_keeps_the_sides_of_a_comparison_that_never_holds() {
+    let lowered = lower(
+        "spl",
+        "index=main | where if(a=\"x\" AND b=\"y\", 1, 0)=\"1\"",
+    );
+    assert!(lowered.as_drafted);
+    assert_eq!(lowered.gave_up, None);
+}
+
+/// A number after `+` is the number that is written.
+#[test]
+fn spl_keeps_a_whole_number_after_a_plus_sign_whole() {
+    let module = |query: &str| lower("spl", query).module.write();
+    assert!(!module("index=main | where isint(+5)").contains(r#""box""#));
 }

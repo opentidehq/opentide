@@ -293,7 +293,7 @@ impl Lowering<'_> {
                 let up = Term::call("floor", vec![Term::call("add", vec![middle.again(), half])]);
                 let of = if of.whole {
                     up
-                } else if of.field {
+                } else if of.types.only_field() {
                     let fraction = matches(of.plain(), FRACTION);
                     let rows = made.hide_rows(fraction);
                     let none = is(rows, Op::Eq(None), whole(0));

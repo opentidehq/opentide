@@ -34,6 +34,8 @@ use super::expr::regex_literal;
 use super::expr::{covered_plain, gives_truth, ready};
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, lemma_fits_fewer, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::funcs::one_text;
 use super::kinds::{behind_flag, pattern_cased};
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_taken, is_read, without_letters};
@@ -264,13 +266,18 @@ spec fn bare(pattern: Text) -> Text {
     }
 }
 
-/// What a comparison with a regular expression needs: a pattern that the lowering says
-/// has no letters ([`pattern_cased`]) is found in the same values by every case.
+/// Whether a pattern that the lowering says has no letters ([`pattern_cased`]) is found in
+/// the same values by every case.
+pub(super) open spec fn found_alike(pattern: Text) -> bool {
+    without_letters(pattern) ==> forall|v: Value, c: Case, d: Case|
+        !(c is Full) && !(d is Full) ==> #[trigger] literal_found(pattern, v, c)
+            == #[trigger] literal_found(pattern, v, d)
+}
+
+/// What a comparison with a regular expression needs ([`found_alike`]).
 pub(super) open spec fn pattern_ready(left: Part, right: Part) -> bool {
     match pattern_and_other(left, right) {
-        Some((pattern, _)) => without_letters(pattern) ==> forall|v: Value, c: Case, d: Case|
-            !(c is Full) && !(d is Full) ==> #[trigger] literal_found(pattern, v, c)
-                == #[trigger] literal_found(pattern, v, d),
+        Some((pattern, _)) => found_alike(pattern),
         None => true,
     }
 }
@@ -378,15 +385,26 @@ proof fn lemma_pattern_passes(
 } // verus!
 
 /// The texts a pattern may be, written as a string or between slashes.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        one_text(*part) matches Some(text) ==> (r matches Some(of) && of@.len() == 1 && of@[0]@ == text),
+)]
 pub(super) fn patterns_of(part: &Part) -> Option<Vec<String>> {
     if let Some(pattern) = regex_literal(part) {
         return Some(vec![pattern.clone()]);
     }
-    let Kind::Text(readings) = &part.is else {
-        return None;
-    };
-    Some(readings.clone()).filter(|texts| !texts.is_empty())
+    match &part.is {
+        Kind::Text(readings) => {
+            if readings.is_empty() {
+                None
+            } else if readings.len() == 1 {
+                Some(vec![readings[0].clone()])
+            } else {
+                Some(readings.clone())
+            }
+        }
+        _ => None,
+    }
 }
 
 /// How many capture groups a RE2 pattern has.

@@ -623,7 +623,7 @@ proof fn lemma_stage(
 
 /// The same where rows go on to the stage.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(20)]
 proof fn lemma_stage_taken(
     log: Log,
     q: Sequence,
@@ -661,37 +661,187 @@ proof fn lemma_stage_taken(
     hide(is_told);
     hide(holds);
     hide(is_start);
+    hide(is_set);
+    hide(tracks);
+    hide(is_advanced);
+    hide(stepped);
+    hide(is_doomed);
+    hide(advances);
+    if j == 0 {
+        lemma_first_taken(
+            log,
+            q,
+            s,
+            r,
+            x,
+            rank,
+            values,
+            k,
+            held,
+            done,
+            after,
+            done_after,
+            gets,
+            machine,
+            n,
+            j,
+        );
+    } else {
+        lemma_later_taken(
+            log,
+            q,
+            s,
+            r,
+            x,
+            rank,
+            values,
+            k,
+            held,
+            done,
+            after,
+            done_after,
+            gets,
+            machine,
+            n,
+            j,
+        );
+    }
+}
+
+/// The first stage takes the row alone.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
+proof fn lemma_first_taken(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    values: Seq<Value>,
+    k: Shared,
+    held: Held,
+    done: Seq<Found>,
+    after: Held,
+    done_after: Seq<Found>,
+    gets: spec_fn(int) -> Found,
+    machine: Machine,
+    n: int,
+    j: int,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        0 <= n < rank.len(),
+        tracks(log, q, x, rank, values, k, held, machine.waiting, n),
+        is_advanced(log, q, x, r, rank, values, k, held, done, after, done_after, gets, n),
+        0 <= j < machine.waiting.len(),
+        !is_until(log, q, rank, values, n),
+        advances(log, q, rank, values, held, n, j),
+        j == 0,
+    ensures
+        match stepped(log, q, rank, values, machine, n).waiting[j] {
+            Some(events) => after.contains_key(j) && events == events_of(log, after[j])
+                && !is_doomed(log, q, rank, values, after[j], n + 1),
+            None => after.contains_key(j) ==> is_doomed(log, q, rank, values, after[j], n + 1),
+        },
+{
+    hide(mirrors);
+    hide(holds);
+    hide(is_start);
+    let next = stepped(log, q, rank, values, machine, n).waiting[j];
+    reveal(is_told);
+    lemma_started(log, q, rank, values, n);
+    assert(after.contains_key(j));
+    assert(after[j] == gets(j));
+    assert(is_grown(log, x, rank, k, gets(j), held, n, j));
+    lemma_grown_begun(log, q, s, r, x, rank, values, k, held, machine.waiting, gets(j), n, j);
+    lemma_doomed_next(log, q, rank, values, after[j], n);
+    assert(before_of(held, j)->0.len() == 0);
+    assert(events_of(log, gets(j)) =~= seq![rank[n]]);
+    assert(!is_doomed(log, q, rank, values, after[j], n));
+    assert(next == Some(events_of(log, after[j])));
+}
+
+/// A later stage takes the row after those of the one before it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_later_taken(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    values: Seq<Value>,
+    k: Shared,
+    held: Held,
+    done: Seq<Found>,
+    after: Held,
+    done_after: Seq<Found>,
+    gets: spec_fn(int) -> Found,
+    machine: Machine,
+    n: int,
+    j: int,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        0 <= n < rank.len(),
+        tracks(log, q, x, rank, values, k, held, machine.waiting, n),
+        is_advanced(log, q, x, r, rank, values, k, held, done, after, done_after, gets, n),
+        0 <= j < machine.waiting.len(),
+        !is_until(log, q, rank, values, n),
+        advances(log, q, rank, values, held, n, j),
+        j > 0,
+    ensures
+        match stepped(log, q, rank, values, machine, n).waiting[j] {
+            Some(events) => after.contains_key(j) && events == events_of(log, after[j])
+                && !is_doomed(log, q, rank, values, after[j], n + 1),
+            None => after.contains_key(j) ==> is_doomed(log, q, rank, values, after[j], n + 1),
+        },
+{
+    hide(mirrors);
+    hide(is_told);
+    hide(holds);
+    hide(is_start);
+    hide(is_until);
+    hide(is_doomed);
     let waiting = machine.waiting;
     let next = stepped(log, q, rank, values, machine, n).waiting[j];
-    if j == 0 {
-        reveal(is_told);
-        lemma_started(log, q, rank, values, n);
-    } else {
-        lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j);
-    }
+    lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j);
     assert(after.contains_key(j));
     assert(after[j] == gets(j));
     assert(is_grown(log, x, rank, k, gets(j), held, n, j));
     lemma_grown_begun(log, q, s, r, x, rank, values, k, held, waiting, gets(j), n, j);
     lemma_doomed_next(log, q, rank, values, after[j], n);
-    if j == 0 {
-        assert(before_of(held, j)->0.len() == 0);
-        assert(events_of(log, gets(j)) =~= seq![rank[n]]);
-        assert(!is_doomed(log, q, rank, values, after[j], n));
+    assert(after[j][0] == held[j - 1][0]);
+    lemma_doomed_alike(log, q, rank, values, after[j], held[j - 1], n);
+    if !is_doomed(log, q, rank, values, held[j - 1], n) {
         assert(next == Some(events_of(log, after[j])));
     } else {
-        assert(after[j][0] == held[j - 1][0]);
-        if !is_doomed(log, q, rank, values, held[j - 1], n) {
-            assert(next == Some(events_of(log, after[j])));
-        } else {
-            lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j + 1);
-            if waiting[j] is Some {
-                assert(held.contains_key(j));
-                assert(held.contains_key(j - 1));
-                lemma_doomed_below(log, q, rank, values, held[j - 1], held[j], n);
-            }
+        lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j + 1);
+        if waiting[j] is Some {
+            assert(held.contains_key(j));
+            assert(held.contains_key(j - 1));
+            lemma_doomed_below(log, q, rank, values, held[j - 1], held[j], n);
         }
     }
+}
+
+/// Rows that begin with the same one are passed by the same `until`.
+proof fn lemma_doomed_alike(
+    log: Log,
+    q: Sequence,
+    rank: Seq<int>,
+    values: Seq<Value>,
+    a: Found,
+    b: Found,
+    n: int,
+)
+    requires
+        a[0] == b[0],
+    ensures
+        is_doomed(log, q, rank, values, a, n) == is_doomed(log, q, rank, values, b, n),
+{
 }
 
 /// The same where none do.
