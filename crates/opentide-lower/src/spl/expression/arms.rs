@@ -1,7 +1,8 @@
 //! One function for each kind of expression that `made` tells apart: what each says of the
 //! whole expression is what `made` says (`made_said`), so that `made` is a dispatch.
 //!
-//! One that is still a stub is marked `// TEMP(spl): proved by T3`.
+//! One that is not proved yet claims only that the lowering stays as it was, and `is_covered`
+//! leaves its kind out.
 
 #[cfg(verus_keep_ghost)]
 use super::said::{
@@ -10,8 +11,9 @@ use super::said::{
 };
 use super::{Made, Val, any_value, constant, macro_box, written};
 #[cfg(verus_keep_ghost)]
-use super::{cut_free, lemma_cut_free_chain, made_said};
+use super::{cut_free, lemma_cut_free_chain, lemma_uncovered, made_said};
 use crate::form::{Argument, Term};
+use crate::kuery::has_char;
 use crate::spl::plain::{Expr, Says};
 use crate::spl::table::{Kind, Table, whole};
 use crate::spl::{Lowering, settled};
@@ -28,8 +30,6 @@ use vstd::prelude::*;
 #[verus_verify]
 impl Lowering<'_> {
     /// A name without quotes, in which a point puts two fields together.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Name(_),
@@ -38,8 +38,22 @@ impl Lowering<'_> {
     )]
     pub(super) fn name_arm(&self, of: &Expr, table: &Table) -> Val {
         let Says::Name(name) = &of.says else {
-            return self.unknown(of, table);
+            proof! { assert(false); }
+            return Val::whole(0);
         };
+        if has_char(name.as_str(), '.') {
+            proof! { lemma_uncovered(*self, *table, *of); }
+            return self.pointed(name.as_str(), table);
+        }
+        let r = self.field(name.as_str(), table);
+        proof! { lemma_field_said(*self, *table, *of, name@, r); }
+        r
+    }
+
+    /// The fields that the points of a name put together.
+    // unproved(pending #5244)
+    #[verus_verify(external_body)]
+    fn pointed(&self, name: &str, table: &Table) -> Val {
         // What follows a point is a number where the whole rest reads as one: Splunk
         // puts `n` and `2.5` together for `n.2.5`, never `n`, `2` and `5`.
         let Some((first, mut rest)) = name.split_once('.') else {
@@ -186,14 +200,13 @@ impl Lowering<'_> {
     }
 
     /// `-a`.
-    // TEMP(spl): proved by T3
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             of.says matches Says::Minus(_),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(r)),
     )]
     pub(super) fn minus_arm(&mut self, of: &Expr, table: &Table) -> Val {
         let Says::Minus(inner) = &of.says else {
@@ -257,14 +270,13 @@ impl Lowering<'_> {
     }
 
     /// Operands with `.`, `+` and the other joins between them.
-    // TEMP(spl): proved by T3
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             of.says matches Says::Chain(..),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     pub(super) fn chain_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Chain(first, rest) = &of.says else {
@@ -285,14 +297,13 @@ impl Lowering<'_> {
     }
 
     /// `a IN (b, c)`.
-    // TEMP(spl): proved by T3
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             of.says matches Says::Among(..),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     pub(super) fn among_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Among(tested, values) = &of.says else {
@@ -304,14 +315,13 @@ impl Lowering<'_> {
     }
 
     /// `a IN `m``, a macro nobody gave.
-    // TEMP(spl): proved by T3
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             of.says matches Says::AmongMacro(..),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     pub(super) fn among_macro_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::AmongMacro(tested, called) = &of.says else {
@@ -323,14 +333,13 @@ impl Lowering<'_> {
     }
 
     /// `a LIKE b`.
-    // TEMP(spl): proved by T3
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             of.says matches Says::Like(..),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     pub(super) fn like_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Like(left, right) = &of.says else {
@@ -338,7 +347,7 @@ impl Lowering<'_> {
         };
         let tested = self.value(left, table);
         let pattern = self.value(right, table);
-        self.like(&tested, &pattern, left, right)
+        self.like(&tested, &pattern)
             .map_or_else(|| self.unknown(of, table).into(), Made::Test)
     }
 

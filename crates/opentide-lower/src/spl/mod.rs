@@ -244,15 +244,6 @@ impl Lowering<'_> {
         self.guessed@
     }
 
-    /// Whether what a function of a value is asked of is what the lowering has at hand,
-    /// whatever columns the stages before have made: its answers, run, zone and text, and
-    /// a row that holds what the layout says.
-    pub open spec fn asked_as(self, on: meaning::On, w: World, at: Scope) -> bool {
-        &&& on.zone == self.whole().zone
-        &&& on.read == self.whole().read
-        &&& held::fits(on, w, at)
-    }
-
     /// Whether nothing but the tokenizers that the module declares has changed.
     #[verifier::opaque]
     pub closed spec fn same_but_cuts(self, of: Self) -> bool {

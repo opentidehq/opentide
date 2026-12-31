@@ -4,7 +4,8 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::{
-    Made, asked, made_said, test_said, told_condition, told_made, told_taken, told_truth, truth,
+    Made, asked, is_covered, made_said, test_said, told_condition, told_covered, told_made,
+    told_truth, truth,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
@@ -45,16 +46,30 @@ pub(in crate::spl) proof fn lemma_part_smaller(of: Expr, i: int)
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_parts_taken(cols: Layout, of: Expr, i: int)
     requires
-        told_taken(cols, of),
+        told_covered(cols, of),
     ensures
         match of.says {
-            Says::All(parts) => 0 <= i < parts@.len() ==> told_taken(cols, parts@[i]),
-            Says::Any(parts) => 0 <= i < parts@.len() ==> told_taken(cols, parts@[i]),
-            Says::Not(part) => told_taken(cols, *part),
+            Says::All(parts) => 0 <= i < parts@.len() ==> told_covered(cols, parts@[i]),
+            Says::Any(parts) => 0 <= i < parts@.len() ==> told_covered(cols, parts@[i]),
+            Says::Not(part) => told_covered(cols, *part),
             _ => true,
         },
 {
-    reveal(told_taken);
+    reveal(told_covered);
+    assert(is_covered(of));
+    match of.says {
+        Says::All(parts) => {
+            if 0 <= i < parts@.len() {
+                assert(is_covered(parts@[i]));
+            }
+        },
+        Says::Any(parts) => {
+            if 0 <= i < parts@.len() {
+                assert(is_covered(parts@[i]));
+            }
+        },
+        _ => {},
+    }
 }
 
 /// `AND`: it holds when each part does.
@@ -116,7 +131,7 @@ pub(in crate::spl) proof fn lemma_told_at(
     requires
         test_said(me, table, part, one),
         asked(me, table, on, w, at),
-        told_taken(table.layout(me.elements()), part),
+        told_covered(table.layout(me.elements()), part),
     ensures
         true_when(w, one, at, told_truth(on, part)),
 {
@@ -187,7 +202,7 @@ pub(in crate::spl) proof fn lemma_all_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
         w,
         r,
         at,
@@ -243,7 +258,7 @@ pub(in crate::spl) proof fn lemma_any_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
         w,
         r,
         at,
@@ -307,7 +322,7 @@ pub(in crate::spl) proof fn lemma_not_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
         w,
         r,
         at,
@@ -350,7 +365,7 @@ pub(in crate::spl) proof fn lemma_test_said_stays(
 {
     let cols = table.layout(was.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(was, table, on, w, at) && told_taken(cols, of) implies true_when(
+        asked(was, table, on, w, at) && told_covered(cols, of) implies true_when(
         w,
         r,
         at,
@@ -379,7 +394,7 @@ pub(in crate::spl) proof fn lemma_test_said_at(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
         w,
         r,
         at,

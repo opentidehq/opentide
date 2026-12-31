@@ -6,7 +6,7 @@
 use super::sides::{of_a_list, told_both, typed};
 #[cfg(verus_keep_ghost)]
 use super::{
-    Made, Val, asked, held_by, made_said, told_condition, told_known, told_made, told_taken,
+    Made, Val, asked, held_by, made_said, told_condition, told_covered, told_known, told_made,
     told_truth, told_val, value_said,
 };
 #[cfg(verus_keep_ghost)]
@@ -84,7 +84,7 @@ pub(in crate::spl) proof fn lemma_value_at(me: Lowering, table: Table, of: Expr,
         value_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    if told_taken(cols, of) {
+    if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
         told_made(on, of).ty is Bool) by {
@@ -111,7 +111,7 @@ pub(in crate::spl) proof fn lemma_value_said_stays(
 {
     let cols = table.layout(was.elements());
     me.lemma_aside_elements(was);
-    if told_taken(cols, of) {
+    if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(was, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
         told_made(on, of).ty is Bool) by {
@@ -384,13 +384,13 @@ proof fn lemma_plus_is(of: Expr, a: Expr)
         forall|on: On| #[trigger] told_made(on, of) == told_made(on, a),
         forall|on: On| #[trigger] told_truth(on, of) == told_truth(on, a),
         forall|cols: Layout| #[trigger] told_known(cols, of) == told_known(cols, a),
-        forall|cols: Layout| #[trigger] told_taken(cols, of) == told_taken(cols, a),
+        forall|cols: Layout| #[trigger] told_covered(cols, of) == told_covered(cols, a),
         told_condition(of) == told_condition(a),
 {
     reveal(told_made);
     reveal(told_truth);
     reveal(told_known);
-    reveal(told_taken);
+    reveal(told_covered);
     reveal(told_condition);
 }
 
@@ -406,11 +406,11 @@ pub(in crate::spl) proof fn lemma_plus_said(me: Lowering, table: Table, of: Expr
     lemma_plus_is(of, a);
     let cols = table.layout(me.elements());
     assert(told_known(cols, of) == told_known(cols, a));
-    assert(told_taken(cols, of) == told_taken(cols, a));
+    assert(told_covered(cols, of) == told_covered(cols, a));
     match r {
         Made::Value(v) => {
             assert forall|on: On, w: World, at: Scope| #[trigger]
-                asked(me, table, on, w, at) && told_taken(cols, of) implies told_val(
+                asked(me, table, on, w, at) && told_covered(cols, of) implies told_val(
                 v,
                 w,
                 at,
@@ -421,7 +421,7 @@ pub(in crate::spl) proof fn lemma_plus_said(me: Lowering, table: Table, of: Expr
         },
         Made::Test(t) => {
             assert forall|on: On, w: World, at: Scope| #[trigger]
-                asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
+                asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
                 w,
                 t,
                 at,
@@ -453,10 +453,10 @@ proof fn lemma_minus_known(cols: Layout, of: Expr, a: Expr)
     ensures
         told_known(cols, of) == column(Kind::Num, false),
         !told_condition(of),
-        told_taken(cols, of) ==> told_taken(cols, a) && !told_condition(a),
+        told_covered(cols, of) ==> told_covered(cols, a) && !told_condition(a),
 {
     reveal(told_known);
-    reveal(told_taken);
+    reveal(told_covered);
     reveal(told_condition);
 }
 
@@ -482,7 +482,7 @@ pub(in crate::spl) proof fn lemma_minus_said(
 {
     let cols = table.layout(me.elements());
     lemma_minus_known(cols, of, a);
-    if told_taken(cols, of) {
+    if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
         told_made(on, of).ty is Bool) by {
@@ -866,7 +866,7 @@ pub(in crate::spl) proof fn lemma_truth_said(
         test_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    if told_taken(cols, of) {
+    if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(me, table, on, w, at) implies true_when(w, r, at, told_truth(on, of)) by {
             let m = told_made(on, of);
@@ -895,10 +895,10 @@ proof fn lemma_xor_is(on: On, cols: Layout, of: Expr, a: Expr, b: Expr)
         of.says matches Says::Xor(x, y) && *x == a && *y == b,
     ensures
         told_truth(on, of) == (told_truth(on, a) != told_truth(on, b)),
-        told_taken(cols, of) ==> told_taken(cols, a) && told_taken(cols, b),
+        told_covered(cols, of) ==> told_covered(cols, a) && told_covered(cols, b),
 {
     reveal(told_truth);
-    reveal(told_taken);
+    reveal(told_covered);
 }
 
 /// A condition as `true` or `false`: the value of its settled answer.
@@ -991,7 +991,7 @@ pub(in crate::spl) proof fn lemma_xor_said(
         test_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
-    if told_taken(cols, of) {
+    if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(me, table, on, w, at) implies true_when(w, r, at, told_truth(on, of)) by {
             lemma_xor_is(on, cols, of, parts.0, parts.1);
@@ -1061,9 +1061,9 @@ proof fn lemma_compare_taken(cols: Layout, of: Expr, sign: Sign, a: Expr, b: Exp
     requires
         of.says matches Says::Compare(s, _, x, y) && s == sign && *x == a && *y == b,
     ensures
-        told_taken(cols, of) ==> told_taken(cols, a) && told_taken(cols, b),
+        told_covered(cols, of) ==> told_covered(cols, a) && told_covered(cols, b),
 {
-    reveal(told_taken);
+    reveal(told_covered);
 }
 
 /// What a condition holds for is whether what it gives is true.
@@ -1106,7 +1106,7 @@ pub(in crate::spl) proof fn lemma_compare_said(
     let cols = table.layout(me.elements());
     lemma_compare_type(cols, of, sign, parts.0, parts.1);
     lemma_compare_taken(cols, of, sign, parts.0, parts.1);
-    if told_taken(cols, of) {
+    if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
             asked(me, table, on, w, at) implies true_when(w, r, at, told_truth(on, of))
             && told_made(on, of).ty is Bool by {

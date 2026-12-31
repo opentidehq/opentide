@@ -13,14 +13,13 @@ use vstd::prelude::*;
 
 #[verus_verify]
 impl Lowering<'_> {
-    // TEMP(spl): proved by T4d
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),

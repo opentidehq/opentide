@@ -4,15 +4,11 @@
 use super::sides::told_both;
 use super::sides::{Ask, compared_as, plainly_asked, weighed};
 #[cfg(verus_keep_ghost)]
-use super::{Meant, among_holds, compare_holds, cut_free, like_holds, told_val};
+use super::{Meant, compare_holds, cut_free};
 use super::{Val, constant, is, parts};
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
 use crate::spl::Lowering;
-#[cfg(verus_keep_ghost)]
-use crate::spl::meaning;
-#[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::operators::{joined_by, negated};
-use crate::spl::plain::{Expr, Join, Sign};
+use crate::spl::plain::{Join, Sign};
 use crate::spl::table::{Kind, seconds};
 use crate::spl::time;
 #[cfg(verus_keep_ghost)]
@@ -30,21 +26,12 @@ const TWICE: usize = 400;
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// The value of two with a join between them. The column it has (`known`) depends on
-    /// the types that Splunk's check gives the two sides (`typing::join_column` takes them): T4a
-    /// states it by passing those as ghost arguments, which `binary` has.
-    // TEMP(spl): proved by T4a
+    /// The value of two with a join between them.
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> forall|w: World, at: Scope, a: Meant, b: Meant|
-                told_val(left, w, at, a) && told_val(right, w, at, b) ==> #[trigger] told_val(
-                    r,
-                    w,
-                    at,
-                    joined_by(join, a, b),
-                ),
     )]
     pub(super) fn operate(&mut self, at: ByteSpan, join: Join, left: Val, right: Val) -> Val {
         let concat =
@@ -87,12 +74,11 @@ impl Lowering<'_> {
         }
     }
 
-    // TEMP(spl): proved by T4a
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         ensures
             final(self).stays_but_aside(*old(self)),
-            r.kind is Num || r.kind is Time,
     )]
     pub(super) fn arithmetic(&mut self, what: &str, left: Val, right: Val) -> Val {
         let add = matches!(what, "add" | "subtract");
@@ -131,14 +117,11 @@ impl Lowering<'_> {
     }
 
     /// `-a`: the number that is `0` less than it.
-    // TEMP(spl): proved by T4a
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         ensures
             final(self).stays_but_aside(*old(self)),
-            r.kind is Num && !r.list,
-            cut_free(*final(self), *old(self)) ==> forall|w: World, at: Scope, a: Meant|
-                told_val(value, w, at, a) ==> #[trigger] told_val(r, w, at, negated(a)),
     )]
     pub(super) fn negate(&mut self, value: Val) -> Val {
         self.arithmetic("subtract", constant("0"), value)
@@ -188,20 +171,11 @@ impl Lowering<'_> {
 
     /// `x IN (a, b)`, which is `x=a OR x=b`: one test where its values are of one
     /// type.
-    // TEMP(spl): proved by T4a
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> forall|
-                w: World,
-                at: Scope,
-                a: Meant,
-                bs: Seq<Meant>,
-            |
-                told_val(*tested, w, at, a) && bs.len() == values@.len() && (forall|i: int|
-                    0 <= i < bs.len() ==> told_val(values@[i], w, at, #[trigger] bs[i]))
-                    ==> #[trigger] true_when(w, r, at, among_holds(a, bs)),
     )]
     pub(super) fn one_of(&mut self, place: ByteSpan, tested: &Val, values: Vec<Val>) -> Predicate {
         let texts = values.iter().all(Val::wants_text);
@@ -224,35 +198,9 @@ impl Lowering<'_> {
         Predicate::some_of(of)
     }
 
-    // TEMP(spl): proved by T4a
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            r matches Some(p) ==> forall|
-                on: meaning::On,
-                w: World,
-                at: Scope,
-                a: Meant,
-                b: Meant,
-            |
-                self.asked_as(on, w, at) && told_val(*tested, w, at, a) && told_val(
-                    *pattern,
-                    w,
-                    at,
-                    b,
-                ) ==> #[trigger] true_when(w, p, at, like_holds(on, a, b, *tested_of, *pattern_of)),
-    )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "the contract names the expression")
-    )]
-    pub(super) fn like(
-        &self,
-        tested: &Val,
-        pattern: &Val,
-        tested_of: &Expr,
-        pattern_of: &Expr,
-    ) -> Option<Predicate> {
+    pub(super) fn like(&self, tested: &Val, pattern: &Val) -> Option<Predicate> {
         // A backslash escapes nothing here, as it would in the module.
         let written = pattern.literal()?.replace('\\', "\\\\");
         Some(is(

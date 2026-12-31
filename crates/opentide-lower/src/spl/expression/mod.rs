@@ -24,17 +24,14 @@ pub(super) use times::timed;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 #[cfg(verus_keep_ghost)]
-use super::meaning::calls::given;
-#[cfg(verus_keep_ghost)]
 use super::meaning::can_hold;
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::operators::{among, compared, holds};
+use super::meaning::values::operators::compared;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::typing::{answers_as_splunk, checked, column};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    Made as Meant, Ty, argument, boxed as asked_box, known, made as meant, read_before,
-    read_values, refused, truth, unread_box,
+    Made as Meant, Ty, known, made as meant, read_before, read_values, refused, truth, unread_box,
 };
 #[cfg(verus_keep_ghost)]
 use super::plain::Sign;
@@ -189,10 +186,42 @@ pub(in crate::spl) open spec fn told_known(cols: meaning::Layout, of: Expr) -> C
     known(cols, of)
 }
 
-/// Whether Splunk's type check takes an expression, kept apart as [`told_made`] is.
+/// Whether the proof says something of an expression: Splunk's type check takes it, and it
+/// is of the kinds that are proved ([`is_covered`]). Kept apart as [`told_made`] is.
 #[verifier::opaque]
-pub(in crate::spl) open spec fn told_taken(cols: meaning::Layout, of: Expr) -> bool {
-    !refused(cols, of)
+pub(in crate::spl) open spec fn told_covered(cols: meaning::Layout, of: Expr) -> bool {
+    is_covered(of) && !refused(cols, of)
+}
+
+/// Whether an expression is made of the kinds that are proved: fields, numbers, texts,
+/// macros nobody gave, `AND`, `OR`, `XOR`, `NOT`, a plus sign and comparisons. Nothing is
+/// claimed of one with another kind in it (opentide#5244).
+pub(in crate::spl) open spec fn is_covered(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Field(_) | Says::Number(_) | Says::Text(_) | Says::Macro(_) => true,
+        Says::Unread(_, _) => true,
+        Says::Name(name) => !name@.contains('.'),
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> is_covered(#[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> is_covered(#[trigger] parts@[i]),
+        Says::Not(a) | Says::Plus(a) => is_covered(*a),
+        Says::Xor(a, b) | Says::Compare(_, _, a, b) => is_covered(*a) && is_covered(*b),
+        Says::Minus(_) | Says::Chain(_, _) | Says::Call(_, _) => false,
+        Says::Among(_, _) | Says::AmongMacro(_, _) | Says::Like(_, _) => false,
+    }
+}
+
+/// Nothing is said of an expression of a kind that is not proved.
+pub(in crate::spl) proof fn lemma_uncovered(me: Lowering, table: Table, of: Expr)
+    requires
+        !is_covered(of),
+    ensures
+        forall|r: Made| #[trigger] made_said(me, table, of, r),
+{
+    reveal(told_covered);
 }
 
 /// Whether a type check that takes an expression finds a condition, kept apart as
@@ -248,35 +277,13 @@ pub(in crate::spl) open spec fn compare_holds(sign: Sign, a: Meant, b: Meant) ->
     compared(sign, a, b) == Value::Bool(true)
 }
 
-/// Whether `a IN (b, c)` holds, `bs` being what the meaning gives the values.
-pub(in crate::spl) open spec fn among_holds(a: Meant, bs: Seq<Meant>) -> bool {
-    among(a, bs) == Value::Bool(true)
-}
-
-/// Whether `a like b` holds: Splunk's own answer, a condition's box where it has none.
-pub(in crate::spl) open spec fn like_holds(
-    on: meaning::On,
-    a: Meant,
-    b: Meant,
-    ea: Expr,
-    eb: Expr,
-) -> bool {
-    let args = seq![a, b];
-    holds(
-        match given(on, "like"@, args, seq![ea, eb]) {
-            Some(made) => made,
-            None => asked_box(on, "like"@, args.map_values(|m: Meant| argument(m)), true),
-        },
-    )
-}
-
 /// What [`Lowering::value`] ensures of its value `r`, where it cut no part and guessed
 /// nothing. The kind and the number of values are what the search alone says of the column.
 /// It is no condition: one as a value is a guess, for an undecided one is not a false one, and
 /// `eval` takes none ("Fields cannot be assigned a boolean result").
 pub(in crate::spl) open spec fn value_said(me: Lowering, table: Table, of: Expr, r: Val) -> bool {
     let cols = table.layout(me.elements());
-    told_taken(cols, of) ==> {
+    told_covered(cols, of) ==> {
         &&& !told_condition(of)
         &&& r.kind == told_known(cols, of).kind
         &&& r.list == told_known(cols, of).list
@@ -302,7 +309,7 @@ pub(in crate::spl) open spec fn test_said(
     of: Expr,
     r: Predicate,
 ) -> bool {
-    told_taken(table.layout(me.elements()), of) ==> forall|on: meaning::On, w: World, at: Scope|
+    told_covered(table.layout(me.elements()), of) ==> forall|on: meaning::On, w: World, at: Scope|
      #[trigger]
         asked(me, table, on, w, at) ==> true_when(w, r, at, told_truth(on, of))
 }
@@ -311,7 +318,7 @@ pub(in crate::spl) open spec fn test_said(
 /// [`value_said`] says, or a condition as [`test_said`] says. Which one it is, is
 /// whether the type check finds a condition.
 pub(in crate::spl) open spec fn made_said(me: Lowering, table: Table, of: Expr, r: Made) -> bool {
-    told_taken(table.layout(me.elements()), of) ==> match r {
+    told_covered(table.layout(me.elements()), of) ==> match r {
         Made::Value(v) => value_said(me, table, of, v),
         Made::Test(t) => {
             &&& told_condition(of)
@@ -1163,7 +1170,10 @@ impl Lowering<'_> {
     )]
     fn unary(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
-            Says::Minus(_) => Made::Value(self.minus_arm(of, table)),
+            Says::Minus(_) => {
+                proof! { lemma_uncovered(*self, *table, *of); }
+                Made::Value(self.minus_arm(of, table))
+            }
             // Splunk: `+lower(n)` is the text itself, `+l` the list.
             _ => self.plus_arm(of, table),
         }
@@ -1181,6 +1191,11 @@ impl Lowering<'_> {
         decreases *of, 2int,
     )]
     fn binary(&mut self, of: &Expr, table: &Table) -> Made {
+        proof! {
+            if !(of.says is Compare) {
+                lemma_uncovered(*self, *table, *of);
+            }
+        }
         match &of.says {
             Says::Chain(..) => self.chain_arm(of, table),
             Says::Among(..) => self.among_arm(of, table),
@@ -1219,7 +1234,10 @@ impl Lowering<'_> {
             | Says::AmongMacro(..)
             | Says::Like(..)
             | Says::Compare(..) => self.binary(of, table),
-            Says::Call(name, args) => self.call(name, args, of, table),
+            Says::Call(name, args) => {
+                proof! { lemma_uncovered(*self, *table, *of); }
+                self.call(name, args, of, table)
+            }
             Says::Macro(_) => Made::Value(self.macro_arm(of, table)),
             Says::Unread(..) => Made::Value(self.unread_arm(of, table)),
         }

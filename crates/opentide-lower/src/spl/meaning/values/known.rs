@@ -4,7 +4,7 @@
 //! rests on [`lemma_known_holds`].
 //!
 //! It is proved of the expressions [`done`] names; the others are left to the proof of
-//! the expressions (#5244, T4e of the SPL plan), which states the same of each.
+//! the expressions (#5244), which states the same of each.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -72,8 +72,8 @@ pub open spec fn elements_held(on: On) -> bool {
 }
 
 /// The expressions of which this is proved here: comparisons, `-a`, fields, what is
-/// written and boxes, and `+a` of one of them. Left to T4e of the SPL plan, which
-/// proves the same of each: chains, calls, names with points, `AND`, `OR`, `XOR`,
+/// written and boxes, and `+a` of one of them. Left to the proof of the
+/// expressions (#5244), which states the same of each: chains, calls, names with points, `AND`, `OR`, `XOR`,
 /// `NOT`, `IN` and `LIKE` (a condition's value, which the proof here could not unfold
 /// within the solver's limits).
 pub(in crate::spl) open spec fn done(of: plain::Expr) -> bool

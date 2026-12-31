@@ -13,14 +13,13 @@ use vstd::prelude::*;
 
 #[verus_verify]
 impl Lowering<'_> {
-    // TEMP(spl): proved by T4e
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
     )]
     pub(super) fn coded_conditions(
         &mut self,
@@ -56,7 +55,7 @@ impl Lowering<'_> {
             ("like", [left, right]) => {
                 let tested = self.value(left, table);
                 let pattern = self.value(right, table);
-                Made::Test(self.like(&tested, &pattern, left, right)?)
+                Made::Test(self.like(&tested, &pattern)?)
             }
             ("in", [tested, values @ ..]) if !values.is_empty() => {
                 let tested = self.value(tested, table);

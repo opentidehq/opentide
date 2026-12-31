@@ -1451,3 +1451,20 @@ fn spl_says_which_part_was_too_large_for_a_module() {
         assert_eq!(query.get(at.start..at.end), Some(sum));
     }
 }
+
+/// Where only the type that a value has in a row says how Splunk compares it, the module
+/// says what holds for most rows, and the lowering says where (`Lowered::guessed`).
+#[test]
+fn spl_says_which_comparison_a_row_decides() {
+    let plain = lower("spl", "index=main | where a=b OR a=\"5\" OR n<3");
+    assert!(plain.guessed.is_empty(), "{:?}", plain.guessed);
+
+    // The second value is a text, and the first a number for some rows.
+    let query = "index=main | where coalesce(a, 5)=\"5\"";
+    let guessed = lower("spl", query);
+    assert!(guessed.large.is_empty(), "{:?}", guessed.large);
+    let [at] = guessed.guessed.as_slice() else {
+        panic!("one comparison: {:?}", guessed.guessed);
+    };
+    assert_eq!(query.get(at.start..at.end), Some("coalesce(a, 5)=\"5\""));
+}

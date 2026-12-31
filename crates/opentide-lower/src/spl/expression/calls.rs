@@ -15,14 +15,13 @@ use vstd::prelude::*;
 #[verus_verify]
 impl Lowering<'_> {
     /// A call of a function, `of` being the whole of it.
-    // TEMP(spl): proved by T4e
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
     )]
     pub(super) fn call(&mut self, name: &str, args: &[Expr], of: &Expr, table: &Table) -> Made {
         let profile = self.session.profile;
@@ -62,14 +61,13 @@ impl Lowering<'_> {
     }
 
     /// A row whose expression is in the profile.
-    // TEMP(spl): proved by T4e
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -157,14 +155,13 @@ impl Lowering<'_> {
         proof! { self.lemma_aside_session(*old(self)); }
     }
 
-    // TEMP(spl): proved by T4e
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
     )]
     fn coded(&mut self, of: &Expr, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         match (name, args) {
@@ -193,14 +190,13 @@ impl Lowering<'_> {
 
     /// `case`, and `validate`, which gives the value of the first condition that
     /// is not true.
-    // TEMP(spl): proved by T4e
+    // unproved(pending #5244)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
+    #[verus_spec(
         requires
             of.says matches Says::Call(_, a) && a@ == args@,
         ensures
             final(self).stays_but_aside(*old(self)),
-            cut_free(*final(self), *old(self)) ==> value_said(*old(self), *table, *of, r),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
