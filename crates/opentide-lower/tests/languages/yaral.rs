@@ -1362,6 +1362,17 @@ fn a_window_that_is_a_box_hides_no_variable() {
 }
 
 /// `strings.concat` makes a text of every argument that is no string literal.
+/// `capture` takes no empty pattern, so a call with one is a box, and the rest of the query
+/// is none.
+#[test]
+fn a_capture_by_an_empty_pattern_is_a_box() {
+    for name in ["re.capture", "re.capture_all"] {
+        let module = module_of(&format!(r#"$e.a = {name}($e.principal.hostname, "")"#));
+        assert_ne!(module["plans"]["main"]["node"], "box", "{module}");
+        assert_eq!(having(&module, "box").len(), 1, "{module}");
+    }
+}
+
 #[test]
 fn concat_makes_a_text_of_every_argument_but_a_literal() {
     let module = module_of(

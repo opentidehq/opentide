@@ -454,7 +454,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,76],"input":{"at":[0,98],"input":{"at":[0,98],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[43,64],"field":"principal.hostname"},{"const":""}],"at":[43,64],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,76],"missing":false,"op":"eq","test":{"args":[{"at":[43,64],"field":"principal.hostname"}],"at":[32,76],"call":"capture","case":"exact","dialect":"re2","group":0,"no_match":"empty","pattern":"a+[1-9]"},"values":[{"at":[23,29],"const":"aaa1"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,76],"input":{"at":[0,98],"input":{"at":[0,98],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[43,64],"field":"principal.hostname"},{"const":""}],"at":[43,64],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,76],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[43,64],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":0,"pattern":"a+[1-9]"},{"const":""}],"at":[32,76],"call":"coalesce"},"values":[{"at":[23,29],"const":"aaa1"}]}}},"profile":"yaral/1"}
 
 ## capture takes the group
 rule r {
@@ -463,7 +463,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,80],"input":{"at":[0,102],"input":{"at":[0,102],"name":"events","node":"source"},"node":"map","set":[["network.email.from",{"args":[{"at":[49,70],"field":"network.email.from"},{"const":""}],"at":[49,70],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,80],"missing":false,"op":"eq","test":{"args":[{"at":[49,70],"field":"network.email.from"}],"at":[38,80],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"@(.*)"},"values":[{"at":[23,35],"const":"google.com"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,80],"input":{"at":[0,102],"input":{"at":[0,102],"name":"events","node":"source"},"node":"map","set":[["network.email.from",{"args":[{"at":[49,70],"field":"network.email.from"},{"const":""}],"at":[49,70],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,80],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[49,70],"field":"network.email.from"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"@(.*)"},{"const":""}],"at":[38,80],"call":"coalesce"},"values":[{"at":[23,35],"const":"google.com"}]}}},"profile":"yaral/1"}
 
 ## capture all takes every match
 rule r {
@@ -472,7 +472,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,90],"input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[52,73],"field":"principal.hostname"},{"const":""}],"at":[52,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,90],"missing":false,"op":"eq","test":{"args":[{"args":[{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"at":[37,85],"call":"capture","case":"exact","dialect":"re2","group":0,"no_match":"empty","pattern":"a+[1-9]"}],"at":[23,86],"call":"size"},{"at":[23,86],"const":0}],"at":[23,86],"call":"coalesce"},"values":[{"at":[89,90],"const":2}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,90],"input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[52,73],"field":"principal.hostname"},{"const":""}],"at":[52,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,90],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":0,"pattern":"a+[1-9]"},{"args":[],"call":"list"}],"at":[37,85],"call":"coalesce"}],"at":[23,86],"call":"size"},{"at":[23,86],"const":0}],"at":[23,86],"call":"coalesce"},"values":[{"at":[89,90],"const":2}]}}},"profile":"yaral/1"}
 
 ## capture all takes the group of every match
 rule r {
@@ -481,7 +481,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,104],"input":{"at":[0,126],"input":{"at":[0,126],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[58,79],"field":"principal.hostname"},{"const":""}],"at":[58,79],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,104],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"all":true,"args":[{"at":[58,79],"field":"principal.hostname"}],"at":[43,93],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"(a+)[1-9]"},{"at":[95,96],"const":1}],"call":"get"}],"call":"cast","to":"string"},{"const":""}],"at":[23,97],"call":"coalesce"},"values":[{"at":[100,104],"const":"aa"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,104],"input":{"at":[0,126],"input":{"at":[0,126],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[58,79],"field":"principal.hostname"},{"const":""}],"at":[58,79],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,104],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"args":[{"all":true,"args":[{"at":[58,79],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"(a+)[1-9]"},{"args":[],"call":"list"}],"at":[43,93],"call":"coalesce"},{"at":[95,96],"const":1}],"call":"get"}],"call":"cast","to":"string"},{"const":""}],"at":[23,97],"call":"coalesce"},"values":[{"at":[100,104],"const":"aa"}]}}},"profile":"yaral/1"}
 
 ## capture without a match is empty
 rule r {
@@ -490,7 +490,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"}],"at":[23,65],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"@(.*)"},"values":[{"at":[68,70],"const":""}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,70],"input":{"at":[0,92],"input":{"at":[0,92],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,70],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"@(.*)"},{"const":""}],"at":[23,65],"call":"coalesce"},"values":[{"at":[68,70],"const":""}]}}},"profile":"yaral/1"}
 
 ## replace with the groups in another order
 rule r {
@@ -499,7 +499,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,119],"input":{"at":[0,141],"input":{"at":[0,141],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,119],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[57,86],"const":"test2\\.([a-z]*)\\.([a-z]*)"},{"at":[23,98],"const":"${2}.${1}"}],"at":[23,98],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[101,119],"const":"test1.com.google"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,119],"input":{"at":[0,141],"input":{"at":[0,141],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,119],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":"test2\\.([a-z]*)\\.([a-z]*)"},{"const":"$2.$1"}],"at":[23,98],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[101,119],"const":"test1.com.google"}]}}},"profile":"yaral/1"}
 
 ## replace takes matches from the left
 rule r {
@@ -508,7 +508,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[57,62],"const":"ana"},{"at":[23,70],"const":"111"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,81],"const":"b111na"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":"ana"},{"const":"111"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,81],"const":"b111na"}]}}},"profile":"yaral/1"}
 
 ## replace the empty value
 rule r {
@@ -517,7 +517,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[57,61],"const":"^$"},{"at":[23,70],"const":"none"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,79],"const":"none"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":"^$"},{"const":"none"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,79],"const":"none"}]}}},"profile":"yaral/1"}
 
 ## a regex function matches a part
 rule r {
@@ -1648,7 +1648,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"}],"at":[23,74],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"^w(?<rest>.+)$"},"values":[{"at":[77,81],"const":"eb"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"^w(?<rest>.+)$"},{"const":""}],"at":[23,74],"call":"coalesce"},"values":[{"at":[77,81],"const":"eb"}]}}},"profile":"yaral/1"}
 
 ## an entity without a type is of none of the listed types
 graph.metadata.entity_type != "ASSET"
@@ -2439,3 +2439,48 @@ rule r {
     $e
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,64],"input":{"at":[0,86],"input":{"at":[0,86],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,64],"case":{"id":"yaral:case_folding","open":["ascii","simple"],"reason":"No page says whether `nocase` and the case functions fold only A to Z or all of Unicode."},"dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[23,64],"const":"^[@-`]+$"}]}}},"profile":"yaral/1"}
+
+## a capture whose pattern ignores case
+rule r {
+  events:
+    re.capture($e.principal.hostname, `(?i)^(ADMIN)`) = "admin"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,82],"input":{"at":[0,104],"input":{"at":[0,104],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,82],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"(?i)^(ADMIN)"},{"const":""}],"at":[23,72],"call":"coalesce"},"values":[{"at":[75,82],"const":"admin"}]}}},"profile":"yaral/1"}
+
+## a capture whose group takes no part is empty
+rule r {
+  events:
+    re.capture($e.principal.hostname, `^a(b)?`) = ""
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,71],"input":{"at":[0,93],"input":{"at":[0,93],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,71],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[34,55],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":1,"pattern":"^a(b)?"},{"const":""}],"at":[23,66],"call":"coalesce"},"values":[{"at":[69,71],"const":""}]}}},"profile":"yaral/1"}
+
+## capture all of what a regular expression literal finds
+rule r {
+  events:
+    arrays.length(re.capture_all($e.principal.hostname, /[0-9]/)) = 2
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,88],"input":{"at":[0,110],"input":{"at":[0,110],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[52,73],"field":"principal.hostname"},{"const":""}],"at":[52,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,88],"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"call":"capture","case":"exact","dialect":"re2","group":0,"pattern":"[0-9]"},{"args":[],"call":"list"}],"at":[37,83],"call":"coalesce"}],"at":[23,84],"call":"size"},{"at":[23,84],"const":0}],"at":[23,84],"call":"coalesce"},"values":[{"at":[87,88],"const":2}]}}},"profile":"yaral/1"}
+
+## replace with a dollar sign and a backslash
+rule r {
+  events:
+    re.replace($e.principal.hostname, `x`, `$1\\\.`) = `$1\\.`
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":"x"},{"const":"$$1\\\\."}],"at":[23,71],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[74,81],"const":"$1\\\\."}]}}},"profile":"yaral/1"}
+
+## replace in a pattern that ignores case
+rule r {
+  events:
+    re.replace($e.principal.hostname, `(?i)a`, "b") = "bb"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,77],"input":{"at":[0,99],"input":{"at":[0,99],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,77],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":"(?i)a"},{"const":"b"}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,77],"const":"bb"}]}}},"profile":"yaral/1"}

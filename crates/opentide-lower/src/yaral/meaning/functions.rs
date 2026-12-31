@@ -749,7 +749,7 @@ pub open spec fn group(q: Asked, call: Call) -> Value {
 /// a boolean.
 pub open spec fn is_literal(part: Part) -> bool {
     match part.is {
-        Kind::Text(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_) => true,
+        Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_) => true,
         Kind::Minus(of) => of.is is Int || of.is is Real,
         _ => false,
     }

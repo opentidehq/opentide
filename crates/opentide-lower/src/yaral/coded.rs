@@ -486,7 +486,7 @@ pub(super) fn in_a_row(given: &[Given], literal: &[bool]) -> Term {
             #![trigger worth(w, of, at, v), worth(w, other, at, u)]
             worth(w, of, at, v) && worth(w, other, at, u) ==> worth(w, r, at, if v is Missing { u } else { v }),
 )]
-fn or_else(of: Term, other: Term) -> Term {
+pub(super) fn or_else(of: Term, other: Term) -> Term {
     proof_decl! { let ghost (a, b) = (of, other); }
     let args = vec![of, other];
     proof! { assert(args@ =~= seq![a, b]); }
