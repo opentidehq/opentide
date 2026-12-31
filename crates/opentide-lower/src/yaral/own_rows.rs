@@ -93,7 +93,7 @@ pub(super) open spec fn holds_paths(
 }
 
 /// What a record has under a name that it has.
-proof fn lemma_found(r: Record, name: Text)
+pub(super) proof fn lemma_found(r: Record, name: Text)
     ensures
         -1 <= place(r, name) < r.len(),
         place(r, name) >= 0 ==> r[place(r, name)].0 == name,
@@ -112,7 +112,7 @@ proof fn lemma_found(r: Record, name: Text)
 }
 
 /// What a column is read as is read as itself.
-proof fn lemma_one_once(v: Value)
+pub(super) proof fn lemma_one_once(v: Value)
     ensures
         one(one(v)) == one(v),
     decreases v,
@@ -314,7 +314,7 @@ proof fn lemma_row_set(
 }
 
 /// A column that a row has under its whole name is read there.
-proof fn lemma_whole_column(row: Record, name: Text)
+pub(super) proof fn lemma_whole_column(row: Record, name: Text)
     requires
         holds(row, name),
     ensures
@@ -324,7 +324,7 @@ proof fn lemma_whole_column(row: Record, name: Text)
 }
 
 /// Every column of a row stays where none is named to go.
-proof fn lemma_all_stay(row: Record)
+pub(super) proof fn lemma_all_stay(row: Record)
     ensures
         staying(row, None, means::Naming { names: Seq::empty(), like: Seq::empty() }) == row,
     decreases row.len(),
@@ -497,7 +497,7 @@ pub(super) proof fn lemma_input_rows(
 }
 
 /// What a `map` that sets columns alone is read as.
-proof fn lemma_set_node(
+pub(super) proof fn lemma_set_node(
     j: formal::Json,
     from: formal::Json,
     set: Seq<(String, Term)>,

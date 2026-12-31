@@ -22,6 +22,8 @@ mod columns;
 mod compare;
 mod dates;
 mod each;
+#[cfg(verus_keep_ghost)]
+mod event_rows;
 mod exists;
 mod expr;
 mod fields;
@@ -29,12 +31,18 @@ mod fields;
 mod fits;
 mod funcs;
 mod kinds;
+#[cfg(verus_keep_ghost)]
+mod laid;
 mod lists;
 mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod named;
+#[cfg(verus_keep_ghost)]
+mod node_rows;
 mod numbers;
+#[cfg(verus_keep_ghost)]
+mod opened;
 #[cfg(verus_keep_ghost)]
 mod own;
 #[cfg(verus_keep_ghost)]
@@ -53,6 +61,8 @@ mod stamps;
 mod tail;
 mod times;
 mod trims;
+#[cfg(verus_keep_ghost)]
+mod unnested;
 mod variables;
 mod words;
 

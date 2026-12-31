@@ -413,6 +413,24 @@ pub(super) proof fn lemma_first_steps(root: Root, raw: Seq<Raw>, n: int)
     assert(steps.take(n).map_values(bare) =~= steps.map_values(bare).take(n));
 }
 
+/// The text of some steps in a row is that of the steps the path was walked by.
+pub(super) proof fn lemma_steps_between(root: Root, raw: Seq<Raw>, a: int, b: int)
+    requires
+        0 <= a <= b <= raw.len(),
+    ensures
+        walked(root, raw).steps.len() == raw.len(),
+        written_as(walked(root, raw).steps.subrange(a, b)) == spelled(
+            raw.map_values(|step: Raw| step_of(step)).subrange(a, b),
+        ),
+{
+    let steps = walked(root, raw).steps;
+    let bare = |step: Said| untyped(step);
+    lemma_walked_steps(root, raw);
+    assert(steps.map_values(bare).len() == steps.len());
+    lemma_untyped_text(steps.subrange(a, b));
+    assert(steps.subrange(a, b).map_values(bare) =~= steps.map_values(bare).subrange(a, b));
+}
+
 /// One step less in front is one place less.
 proof fn lemma_repeated_behind(of: Typing, steps: Seq<Step>, k: int)
     requires
@@ -553,7 +571,7 @@ pub(super) proof fn lemma_value_told(q: Asked, of: Seen, root: Root, under: Seq<
 }
 
 /// Names alone have no key.
-proof fn lemma_no_key(steps: Seq<Step>)
+pub(super) proof fn lemma_no_key(steps: Seq<Step>)
     requires
         names_only(steps),
     ensures
@@ -717,7 +735,7 @@ pub(super) proof fn lemma_list_set(
 }
 
 /// Steps whose first ones are names are typed as fields there.
-proof fn lemma_fields_are(root: Root, steps: Seq<Typed>, raw: Seq<Raw>, n: int)
+pub(super) proof fn lemma_fields_are(root: Root, steps: Seq<Typed>, raw: Seq<Raw>, n: int)
     requires
         0 <= n <= raw.len(),
         all_said(steps) == walked(root, raw).steps,
