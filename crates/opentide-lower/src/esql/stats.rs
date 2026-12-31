@@ -237,11 +237,6 @@ impl Lower<'_> {
                 let plain = self.made(agg, each);
                 Val::one(self.or_by_rank(plain, &rank, function, args, stands), ty)
             }
-            "values" => Val {
-                term: self.made(Agg::Set(term), |of| each(of).with("empty", "missing")),
-                ty,
-                one: false,
-            },
             "top" => {
                 let count = args.get(1).and_then(|n| self.value(n, stands).int());
                 let count = count.and_then(|n| u32::try_from(n).ok());

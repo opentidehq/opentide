@@ -596,4 +596,95 @@ pub(super) proof fn lemma_different_taken(a: Seq<Value>, b: Seq<Value>)
     y.unique_seq_to_set();
 }
 
+/// The different ones of some values are among them.
+proof fn lemma_different_of(of: Seq<Value>)
+    ensures
+        forall|i: int| 0 <= i < different(of).len() ==> of.contains(#[trigger] different(of)[i]),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let less = of.drop_last();
+        lemma_different_of(less);
+        assert(of[of.len() - 1] == of.last());
+        assert forall|i: int| 0 <= i < different(of).len() implies of.contains(
+            #[trigger] different(of)[i],
+        ) by {
+            if i < different(less).len() {
+                assert(different(of)[i] == different(less)[i]);
+                assert(less.contains(different(less)[i]));
+                let j = choose|j: int| 0 <= j < less.len() && less[j] == different(less)[i];
+                assert(of[j] == different(of)[i]);
+            }
+        }
+    }
+}
+
+/// Whether a value is at a place of some, or one that is equal to it.
+spec fn goes(of: Seq<Value>, v: Value, at: int) -> bool {
+    0 <= at < of.len() && key(of[at]) == key(v)
+}
+
+/// The different ones of some values in another order are those of the values, in an order
+/// that the engine picks, where the ones that are equal are written alike; and none of them
+/// is a list.
+pub(super) proof fn lemma_values_arranged(of: Seq<Value>, taken: Seq<Value>)
+    requires
+        taken.to_multiset() == of.to_multiset(),
+        forall|a: int, b: int|
+            0 <= a < of.len() && 0 <= b < of.len() && key(#[trigger] of[a]) == key(#[trigger] of[b])
+                ==> of[a] == of[b],
+        forall|a: int| 0 <= a < of.len() ==> !((#[trigger] of[a]) is List),
+    ensures
+        reordered(different(of), different(taken)),
+        forall|i: int|
+            0 <= i < different(taken).len() ==> !((#[trigger] different(taken)[i]) is List),
+{
+    broadcast use group_to_multiset_ensures, group_multiset_axioms;
+
+    let keyed = |v: Value| key(v);
+    let (mine, theirs) = (different(of), different(taken));
+    let (x, y) = (mine.map_values(keyed), theirs.map_values(keyed));
+    lemma_different_keys(of);
+    lemma_different_keys(taken);
+    lemma_different_of(of);
+    lemma_different_of(taken);
+    lemma_different_taken(of, taken);
+    let places = Seq::new(
+        theirs.len(),
+        |i: int| choose|j: int| #[trigger] goes(mine, theirs[i], j),
+    );
+    assert forall|i: int| 0 <= i < theirs.len() implies goes(mine, theirs[i], #[trigger] places[i])
+        && mine[places[i]] == theirs[i] && of.contains(theirs[i]) by {
+        assert(y[i] == key(theirs[i]) && y.contains(y[i]));
+        lemma_key_kept(taken, of, y[i]);
+        assert(x.contains(y[i]));
+        let j = choose|j: int| 0 <= j < x.len() && x[j] == y[i];
+        assert(key(mine[j]) == key(theirs[i]));
+        assert(goes(mine, theirs[i], j));
+        assert(goes(mine, theirs[i], places[i]));
+        assert(taken.contains(theirs[i]));
+        assert(taken.to_multiset().count(theirs[i]) > 0);
+        assert(of.contains(theirs[i]));
+        assert(of.contains(mine[places[i]]));
+        let a = choose|a: int| 0 <= a < of.len() && of[a] == theirs[i];
+        let b = choose|b: int| 0 <= b < of.len() && of[b] == mine[places[i]];
+        assert(key(of[a]) == key(of[b]));
+    }
+    assert(is_order(places, mine.len())) by {
+        assert forall|i: int| 0 <= i < places.len() implies 0 <= #[trigger] places[i]
+            < mine.len() by {
+            assert(goes(mine, theirs[i], places[i]));
+        }
+        assert forall|i: int, k: int| 0 <= i < k < places.len() implies #[trigger] places[i]
+            != #[trigger] places[k] by {
+            assert(goes(mine, theirs[i], places[i]) && goes(mine, theirs[k], places[k]));
+            assert(y[i] != y[k]);
+        }
+    }
+    assert(theirs =~= places.map_values(|i: int| mine[i]));
+    assert forall|i: int| 0 <= i < theirs.len() implies !((#[trigger] theirs[i]) is List) by {
+        assert(goes(mine, theirs[i], places[i]) && of.contains(theirs[i]));
+    }
+}
+
 } // verus!

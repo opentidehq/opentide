@@ -325,7 +325,7 @@ proof fn lemma_one_more(
         l3.aggs->Some_0.made@.drop_last() == l0.aggs->Some_0.made@,
         exists|name: Text| #[trigger]
             field_made(start, l3.aggs->Some_0.made@.last().formal(), name, f),
-        r.one,
+        r.one == !super::stats_proof::gathers(c),
         column_in(r.term) is Some,
         r.ty == given_type(cols_of(start.aggs->Some_0.env), c),
 {
@@ -362,11 +362,14 @@ proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Columns, f: F
             call_in(f.value).args@[0],
         ),
     ensures
-        super::stages::over_single(beside, f.value),
+        super::stages::over_single(beside, f.value) == !super::stats_proof::gathers(
+            call_in(f.value),
+        ),
         super::stages::over_type(beside, f.value) == given_type(cols, call_in(f.value)),
 {
     letters!["count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev" "variance"
-        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent"];
+        "weighted_avg" "median_absolute_deviation" "sum" "present" "absent" "values"];
+    assert("values"@[0] == 'v' && "values"@[2] == 'l' && "variance"@[2] == 'r');
     assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3 && "sum"@[0] == 's'
         && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm' && "median"@.len() == 6
         && "present"@.len() == 7 && "absent"@.len() == 6);

@@ -4,8 +4,8 @@
 //! Verus: proved in #5242
 //!
 //! [`Lower::aggregated`] is proved for `COUNT()`, `COUNT(*)`, `COUNT(x)`, `MIN(x)`,
-//! `MAX(x)`, `SUM(x)`, `AVG(x)` and `COUNT_DISTINCT(x)` of a column ([`is_ready`]): the aggregate it adds is read as the call's, with
-//! the argument and the condition of the query's. What it makes of any other is
+//! `MAX(x)`, `SUM(x)`, `AVG(x)`, `COUNT_DISTINCT(x)` and `VALUES(x)` of a column ([`is_ready`]): the
+//! aggregate it adds is read as the call's, with the argument and the condition of the query's. What it makes of any other is
 //! [`Lower::aggregated_so`]'s, of which nothing is claimed.
 #[cfg(verus_keep_ghost)]
 use super::fits::{covered, fits, said_of, singles_hold, steady, steady_under, written_only};
@@ -50,8 +50,8 @@ use super::stages::{Told, asked, title};
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, given_type, name_of, only_of,
-    only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_ranked, value_of,
+    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type, name_of,
+    only_of, only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_ranked, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -151,7 +151,7 @@ pub(super) open spec fn adds_call(
     stands: Stands,
 ) -> bool {
     &&& aggs_grow(before, after, 1)
-    &&& r.one && const_of(r.term) is None
+    &&& r.one == !gathers(c) && const_of(r.term) is None
     &&& r.ty == given_type(cols_of(before.aggs->Some_0.env), c)
     &&& column_in(r.term) matches Some(name) && written_call(
         before,
@@ -167,6 +167,8 @@ pub(super) open spec fn adds_call(
 pub(super) open spec fn word_of(c: Call) -> Text {
     if differs(c) {
         "distinct"@
+    } else if gathers(c) {
+        "set"@
     } else {
         c.name@
     }
@@ -179,15 +181,19 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
     &&& get(of, "agg"@) == Some(Written::Str(word))
     &&& get(of, "of"@) == x
     &&& x is Some ==> get(of, "elements"@) is Some
-    &&& get(of, "skip_missing"@) is None && get(of, "empty"@) is None && get(of, "order"@) is None
-        && get(of, "max"@) is None && (word != "distinct"@ ==> get(of, "estimate"@) is None)
+    &&& get(of, "skip_missing"@) is None && get(of, "order"@) is None && get(of, "empty"@) == (
+    if word == "set"@ {
+        Some(Written::Str("missing"@))
+    } else {
+        None
+    }) && get(of, "max"@) is None && (word != "distinct"@ ==> get(of, "estimate"@) is None)
 }
 
 /// What an aggregate is written with, of those that are proved.
 proof fn lemma_written(name: Text, of: Agg)
     requires
         of is Rows || of is Count || of is Min || of is Max || of is Sum || of is Avg
-            || of is Distinct,
+            || of is Distinct || of is Set,
     ensures
         ({
             let j = aggregate_json(name, of);
@@ -197,7 +203,8 @@ proof fn lemma_written(name: Text, of: Agg)
                 | Agg::Max(x)
                 | Agg::Sum(x)
                 | Agg::Avg(x)
-                | Agg::Distinct(x) => Some(x.formal()),
+                | Agg::Distinct(x)
+                | Agg::Set(x) => Some(x.formal()),
                 _ => None,
             };
             &&& j is Object
@@ -217,6 +224,8 @@ proof fn lemma_written(name: Text, of: Agg)
                                 "avg"@
                             } else if of is Distinct {
                                 "distinct"@
+                            } else if of is Set {
+                                "set"@
                             } else {
                                 "count"@
                             },
@@ -363,9 +372,10 @@ proof fn lemma_plain_reads(
     ensures
         reads_call(before, of, name, only, c, stands),
 {
-    letters!["count" "min" "max" "distinct" "sum" "avg" "count_distinct"];
+    letters!["count" "min" "max" "distinct" "sum" "avg" "count_distinct" "values" "set" "missing"];
     assert("count_distinct"@.len() == 14 && "count"@.len() == 5 && "min"@.len() == 3 && "max"@.len()
-        == 3 && "distinct"@.len() == 8);
+        == 3 && "distinct"@.len() == 8 && "set"@.len() == 3 && "set"@[1] == 'e' && "sum"@[1] == 'u'
+        && "values"@.len() == 6);
     assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[0] == 'm' && "max"@[0] == 'm' && "min"@[1]
         == 'i' && "max"@[1] == 'a');
     assert forall|a: means::Aggregate| #[trigger] says_aggregate(of, a) implies {
@@ -934,9 +944,10 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("each");
             letters!["count" "min" "max" "sum" "avg" "distinct" "count_distinct" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing"
-                "empty" "order" "estimate"];
+                "empty" "order" "estimate" "values" "set" "missing" "max"];
             assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3);
             assert("min"@[1] == 'i' && "max"@[1] == 'a' && "sum"@[0] == 's' && "avg"@[0] == 'a');
+            assert("set"@.len() == 3 && "set"@[1] == 'e' && "sum"@[1] == 'u' && "values"@.len() == 6);
             assert("distinct"@.len() == 8 && "count_distinct"@.len() == 14);
             assert("sum"@.len() == 3 && "avg"@.len() == 3 && "min"@[0] == 'm' && "max"@[0] == 'm');
         }
@@ -986,7 +997,8 @@ impl Lower<'_> {
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
         let added = (sums || means) && (whole || matches!(of.ty, Ty::Double));
         let differ = function == "count_distinct" && args.len() == 1;
-        if !read || !(counts || ranked || added || differ) {
+        let set = function == "values";
+        if !read || !(counts || ranked || added || differ || set) {
             return self.otherwise(function, args, Some(of), at, stands);
         }
         let ty = if counts || differ || sums && whole {
@@ -1001,6 +1013,8 @@ impl Lower<'_> {
             Agg::Count(term)
         } else if differ {
             Agg::Distinct(term)
+        } else if set {
+            Agg::Set(term)
         } else if sums {
             Agg::Sum(term)
         } else if means {
@@ -1017,12 +1031,18 @@ impl Lower<'_> {
         let of = if differ {
             // `COUNT_DISTINCT` is an estimate past 3,000 values.
             of.estimate(Some(("close_up_to", int(3000))))
+        } else if set {
+            of.with("empty", "missing")
         } else {
             of
         };
         proof_decl! { let ghost x = read_as.term.formal(); }
         let term = self.add(&name, of);
-        let r = Val::one(term, ty);
+        let r = Val {
+            term,
+            ty,
+            one: !set,
+        };
         proof! {
             assert forall|c: Call| #![trigger is_ready(*start.aggs->Some_0, c)]
                 c.name@ == function@ && c.args@ == args@ && start.aggs is Some
@@ -1066,10 +1086,10 @@ impl Lower<'_> {
     ensures
         function@ == "count"@ || function@ == "min"@ || function@ == "max"@
             || function@ == "sum"@  || function@ == "avg"@
-            || function@ == "count_distinct"@ ==> r >= 1,
+            || function@ == "count_distinct"@ || function@ == "values"@ ==> r >= 1,
 )]
 fn takes(function: &str) -> usize {
-    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top"]; }
+    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values"]; }
     if function == "count_distinct"
         || function == "percentile"
         || function == "weighted_avg"
