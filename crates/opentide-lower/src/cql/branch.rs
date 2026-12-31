@@ -81,8 +81,9 @@ impl Lowerer<'_> {
         let mut steps = Vec::new();
         let mut late = false;
         for step in &pipeline.steps {
-            // A filter after another stage may read a column it set.
-            if !steps.is_empty() {
+            // A filter after another stage may read a column it set, a named group of a
+            // regular expression among them.
+            if !steps.is_empty() || !extracts.is_empty() {
                 late |= self.leaves_out(step, cols)?;
                 steps.push(step.clone());
                 continue;

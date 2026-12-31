@@ -5319,6 +5319,32 @@
   ]
  },
  {
+  "name": "a filter of a branch reads the named group of the filter before it",
+  "query": "case { m=/u=(?<u>\\w+)/ | u=admin | x:=\"h\" ; * | x:=\"no\" } | x=h",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "m": "u=admin",
+     "u": "bob"
+    }
+   },
+   {
+    "fields": {
+     "m": "u=bob",
+     "u": "admin"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "the second branch of a case",
   "query": "case { x=a1 | y:=1 ; x=a* | y:=2 ; * | y:=3 } | y=2",
   "covers": [
