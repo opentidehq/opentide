@@ -225,6 +225,15 @@ pub closed spec fn entries(self) -> Seq<String> {
 
 } // verus!
 
+    /// No names.
+    #[verus_spec(r =>
+        ensures
+            r.entries().len() == 0,
+    )]
+    pub(super) fn none() -> Self {
+        Self { all: Vec::new() }
+    }
+
     #[verus_spec(r =>
         ensures
             r == self.has(name@),

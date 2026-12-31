@@ -2126,7 +2126,7 @@ proof fn lemma_sorted_tied<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
 }
 
 /// An order of `n` things holds each of their numbers once.
-proof fn lemma_is_order(s: Seq<int>, n: nat)
+pub(crate) proof fn lemma_is_order(s: Seq<int>, n: nat)
     requires
         is_order(s, n),
     ensures

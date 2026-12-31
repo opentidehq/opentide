@@ -833,6 +833,7 @@ proof fn lemma_year_day(year: int, month: int, day: int)
 }
 
 /// The numbers that a week of the year is reckoned with.
+#[verifier::spinoff_prover]
 proof fn lemma_week_numbers(yearday: int, monday: int)
     requires
         1 <= yearday <= 400,
