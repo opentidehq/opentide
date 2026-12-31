@@ -13,7 +13,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, listed};
+use opentide_semantics::value::{Value, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Path;
 use opentide_yaral::reading::{Kind, Part, Sign};
@@ -37,7 +37,7 @@ use super::fields::{self, Zero};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     fits, grows, input_grows, input_of, lemma_fits_elsewhere, lemma_fits_fewer, lemma_same_input,
-    lemma_same_located, steps_at, widens,
+    lemma_same_located, listing, steps_at, widens,
 };
 use super::funcs::string_of;
 #[cfg(verus_keep_ghost)]
@@ -286,7 +286,7 @@ impl Lowering<'_, '_> {
                 let hold = at_one(q, *expr, depth as nat);
                 assert(list_ready(was, ctx, q, *expr, depth as nat));
                 lemma_fits_fewer(read, *self, ctx, q, w, s);
-                assert(worth(w, found, s, Value::List(xs)));
+                assert(worth(w, found, s, listing(xs)));
                 lemma_each_element(was, under, tested, *self, ctx, q, w, s, *expr, depth as nat, element, test);
                 assert(true_when(w, bare, s, over_all(every, xs, hold)));
                 lemma_placed_true(w, r, bare, s, over_all(every, xs, hold));
@@ -308,7 +308,7 @@ impl Lowering<'_, '_> {
             typed.list ==> r is Some && forall|q: Asked, w: World, s: Scope, of: Path|
                 #![trigger fits(*final(self), ctx, q, w, s), whole(q, of)]
                 path.is == Kind::Field(of) && fits(*final(self), ctx, q, w, s) && reads_column(*old(self), of, true, ctx, q)
-                    ==> worth(w, r->0, s, Value::List(whole(q, of))),
+                    ==> worth(w, r->0, s, listing(whole(q, of))),
         decreases *path, 3nat,
     )]
     fn list_of(&mut self, path: &Part, typed: &fields::Path, ctx: Ctx) -> Option<Term> {
@@ -320,7 +320,7 @@ impl Lowering<'_, '_> {
             assert forall|q: Asked, w: World, s: Scope, of: Path|
                 #![trigger fits(*self, ctx, q, w, s), whole(q, of)]
                 path.is == Kind::Field(of) && fits(*self, ctx, q, w, s) && reads_column(*old(self), of, true, ctx, q)
-                    implies worth(w, list, s, Value::List(whole(q, of))) by {
+                    implies worth(w, list, s, listing(whole(q, of))) by {
                 let read = field_value(q, of);
             }
         }
@@ -333,7 +333,7 @@ impl Lowering<'_, '_> {
         ensures
             forall|w: World, s: Scope, xs: Seq<Value>, hold: spec_fn(Value) -> bool|
                 #![trigger at_each(w, body, s, xs, hold), over_all(every, xs, hold)]
-                self.profile.says().language == "yaral"@ && worth(w, list, s, Value::List(xs))
+                self.profile.says().language == "yaral"@ && worth(w, list, s, listing(xs))
                     && at_each(w, body, s, xs, hold) && known_list(w.env, xs) ==> true_when(w, r, s, over_all(every, xs, hold)),
     )]
     fn around(
@@ -364,13 +364,13 @@ impl Lowering<'_, '_> {
             reveal_strlit("yaral:empty_list");
             assert forall|w: World, s: Scope, xs: Seq<Value>, hold: spec_fn(Value) -> bool|
                 #![trigger at_each(w, test, s, xs, hold), over_all(every, xs, hold)]
-                self.profile.says().language == "yaral"@ && worth(w, found, s, Value::List(xs))
+                self.profile.says().language == "yaral"@ && worth(w, found, s, listing(xs))
                     && at_each(w, test, s, xs, hold) && known_list(w.env, xs) implies true_when(w, r, s, over_all(every, xs, hold)) by {
                 assert(why.name() =~= "yaral:empty_list"@);
                 let so = over_all(every, xs, hold);
                 assert(true_when(w, a, s, so));
                 if xs.len() > 0 {
-                    assert(worth(w, same, s, Value::List(xs)));
+                    assert(worth(w, same, s, listing(xs)));
                     assert(at_each(w, again, s, xs, hold));
                     assert(true_when(w, b, s, so));
                     assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, so) by {
@@ -389,8 +389,8 @@ impl Lowering<'_, '_> {
     /// A list, or the zero value alone where it is empty.
     #[verus_spec(r =>
         ensures
-            forall|w: World, s: Scope, xs: Seq<Value>| #[trigger] worth(w, list, s, Value::List(xs)) && 0 < xs.len() <= i64::MAX
-                ==> worth(w, r, s, Value::List(xs)),
+            forall|w: World, s: Scope, xs: Seq<Value>| #[trigger] worth(w, list, s, listing(xs)) && 0 < xs.len() <= i64::MAX && are_items(xs)
+                ==> worth(w, r, s, listing(xs)),
     )]
     fn padded(&self, list: Term, of: &Zero, at: ByteSpan) -> Term {
         proof_decl! { let ghost found = list; }
@@ -409,9 +409,10 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost given = cases@; }
         let r = Term::choose(cases, Some(alone));
         proof! {
-            assert forall|w: World, s: Scope, xs: Seq<Value>| #[trigger] worth(w, found, s, Value::List(xs)) && 0 < xs.len() <= i64::MAX
-                implies worth(w, r, s, Value::List(xs)) by {
-                let v = Value::List(xs);
+            assert forall|w: World, s: Scope, xs: Seq<Value>| #[trigger] worth(w, found, s, listing(xs)) && 0 < xs.len() <= i64::MAX && are_items(xs)
+                implies worth(w, r, s, listing(xs)) by {
+                let v = listing(xs);
+                lemma_items(xs);
                 assert(worth(w, same, s, v));
                 assert(worth(w, counted, s, how_many(v)));
                 assert(how_many(v) == Value::Int(xs.len() as int));
@@ -433,7 +434,7 @@ impl Lowering<'_, '_> {
     ensures
         forall|w: World, s: Scope, xs: Seq<Value>, hold: spec_fn(Value) -> bool|
             #![trigger at_each(w, body, s, xs, hold), over_all(every, xs, hold)]
-            worth(w, list, s, Value::List(xs)) && at_each(w, body, s, xs, hold) ==> true_when(w, r, s, over_all(every, xs, hold)),
+            are_items(xs) && worth(w, list, s, listing(xs)) && at_each(w, body, s, xs, hold) ==> true_when(w, r, s, over_all(every, xs, hold)),
 )]
 fn over(list: Term, body: Predicate, every: bool) -> Predicate {
     proof_decl! { let ghost (found, test) = (list, body); }
@@ -445,8 +446,9 @@ fn over(list: Term, body: Predicate, every: bool) -> Predicate {
     proof! {
         assert forall|w: World, s: Scope, xs: Seq<Value>, hold: spec_fn(Value) -> bool|
             #![trigger at_each(w, test, s, xs, hold), over_all(every, xs, hold)]
-            worth(w, found, s, Value::List(xs)) && at_each(w, test, s, xs, hold) implies true_when(w, r, s, over_all(every, xs, hold)) by {
-            let v = Value::List(xs);
+            are_items(xs) && worth(w, found, s, listing(xs)) && at_each(w, test, s, xs, hold) implies true_when(w, r, s, over_all(every, xs, hold)) by {
+            let v = listing(xs);
+            lemma_items(xs);
             assert(listed(v) == xs);
             assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, over_all(every, xs, hold)) by {
                 if every {
@@ -513,11 +515,33 @@ spec fn over_all(every: bool, xs: Seq<Value>, hold: spec_fn(Value) -> bool) -> b
     }
 }
 
+/// Whether each element of a list is a value and no list, as those of every repeated field
+/// of the schema are.
+pub(super) open spec fn are_items(xs: Seq<Value>) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]) is List) && !(xs[i] is Missing)
+}
+
+/// Such a list has its elements in the value that its column is read as, also where it has
+/// one and is read as that one.
+proof fn lemma_items(xs: Seq<Value>)
+    requires
+        are_items(xs),
+    ensures
+        listed(listing(xs)) == xs,
+        !(listing(xs) is Missing),
+{
+    if xs.len() == 1 {
+        assert(one(xs[0]) == xs[0]);
+        assert(listed(listing(xs)) =~= xs);
+    }
+}
+
 /// Whether nothing stands for the elements of a list: it has some, or an empty one is
 /// taken as it is. The other reading puts the zero value of the field's type there, and
-/// which that is is the catalogue's data. Nor is it longer than a count can say.
+/// which that is is the catalogue's data. Nor is it longer than a count can say, and each
+/// of its elements is one ([`are_items`]).
 pub(super) open spec fn known_list(e: Env, xs: Seq<Value>) -> bool {
-    xs.len() <= i64::MAX && (xs.len() > 0 || !second(e, "yaral:empty_list"@))
+    are_items(xs) && xs.len() <= i64::MAX && (xs.len() > 0 || !second(e, "yaral:empty_list"@))
 }
 
 /// The field of the `any` or `all` of a comparison.

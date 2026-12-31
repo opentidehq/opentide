@@ -220,6 +220,11 @@ impl Lowering<'_, '_> {
         let Asks {
             within, settled, ..
         } = how;
+        proof! {
+            assert forall|e: Env, by: Case| #[trigger] asks(Op::Cidr, Within::Cidr, e, by) by {
+                reveal(asks);
+            }
+        }
         match within {
             Within::Cidr => self.compared_with(Op::Cidr, column, at),
             Within::Regex => self.compared_with(self.found(how), column, at),
@@ -231,6 +236,7 @@ impl Lowering<'_, '_> {
                     Case::Exact.lemma_reads();
                     if self.profile.says().language == "yaral"@ {
                         assert forall|e: Env| #[trigger] asks(op, Within::Plain, e, letters(how, self.search, e)) by {
+                            reveal(asks);
                             assert(is_read(chosen) ==> case_taken(chosen, e) == letters(how, self.search, e));
                         }
                     }
@@ -242,46 +248,65 @@ impl Lowering<'_, '_> {
                 let network = self.compared_with(Op::Cidr, column, at);
                 let pattern = self.compared_with(self.found(how), column, at);
                 proof_decl! { let ghost tests = (equal, network, pattern); }
-                // Each column has a type of its own.
-                let mut why = self.profile.unknown("column_type");
-                let mut id = why.id.clone();
-                id.push(':');
-                id.push_str(table);
-                id.push('.');
-                id.push_str(column);
-                why.id = id;
-                let made = one_of(&why, [equal, network, pattern]);
-                let r = made.at(self.session.place(at), self.session.via());
+                let r = self.by_type([equal, network, pattern], table, column, at);
                 proof! {
                     if self.profile.says().language == "yaral"@ {
-                        reveal_strlit("column_type");
-                        reveal_strlit("yaral");
-                        reveal_strlit("yaral:column_type:");
-                        assert(why.name() =~= column_type(table@, column@));
                         assert forall|w: World, here: Scope, own: Given|
                             #![trigger true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row, letters(how, self.search, w.env)))]
                             here.params.contains_pair("v"@, own)
                                 implies true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row, letters(how, self.search, w.env))) by {
                             let case = letters(how, self.search, w.env);
-                            let hold = seq![
-                                finds(w, Within::Plain, own, column@, here.row, case),
-                                finds(w, Within::Cidr, own, column@, here.row, case),
-                                finds(w, Within::Regex, own, column@, here.row, case),
-                            ];
-                            assert(true_when(w, tests.0, here, hold[0]));
-                            assert(true_when(w, tests.1, here, hold[1]));
-                            assert(true_when(w, tests.2, here, hold[2]));
-                            assert(true_when(w, made, here, hold[picked(w.env, why.name(), 3)]));
-                            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p)
-                                implies tells(w, p, here, hold[picked(w.env, why.name(), 3)]) by {
-                                lemma_dressed(r.formal(), made.formal(), p);
-                            }
+                            assert(true_when(w, tests.0, here, finds(w, Within::Plain, own, column@, here.row, case)));
+                            assert(true_when(w, tests.1, here, finds(w, Within::Cidr, own, column@, here.row, case)));
+                            assert(true_when(w, tests.2, here, finds(w, Within::Regex, own, column@, here.row, case)));
                         }
                     }
                 }
                 r
             }
         }
+    }
+
+    /// One of the three tests of a row, by the type of the column: equal, in a network, or
+    /// found by a pattern. Each column has a type of its own.
+    #[verus_spec(r =>
+        ensures
+            self.profile.says().language == "yaral"@ ==> forall|w: World, here: Scope, a: bool, b: bool, c: bool|
+                #![trigger true_when(w, tests[0], here, a), true_when(w, tests[1], here, b), true_when(w, tests[2], here, c)]
+                true_when(w, tests[0], here, a) && true_when(w, tests[1], here, b) && true_when(w, tests[2], here, c)
+                    ==> true_when(w, r, here, seq![a, b, c][picked(w.env, column_type(table@, column@), 3)]),
+    )]
+    fn by_type(&self, tests: [Predicate; 3], table: &str, column: &str, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost given = tests; }
+        let mut why = self.profile.unknown("column_type");
+        let mut id = why.id.clone();
+        id.push(':');
+        id.push_str(table);
+        id.push('.');
+        id.push_str(column);
+        why.id = id;
+        let made = one_of(&why, tests);
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if self.profile.says().language == "yaral"@ {
+                reveal_strlit("column_type");
+                reveal_strlit("yaral");
+                reveal_strlit("yaral:column_type:");
+                assert(why.name() =~= column_type(table@, column@));
+                assert forall|w: World, here: Scope, a: bool, b: bool, c: bool|
+                    #![trigger true_when(w, given[0], here, a), true_when(w, given[1], here, b), true_when(w, given[2], here, c)]
+                    true_when(w, given[0], here, a) && true_when(w, given[1], here, b) && true_when(w, given[2], here, c)
+                        implies true_when(w, r, here, seq![a, b, c][picked(w.env, column_type(table@, column@), 3)]) by {
+                    let hold = seq![a, b, c];
+                    assert(true_when(w, made, here, hold[picked(w.env, why.name(), 3)]));
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p)
+                        implies tells(w, p, here, hold[picked(w.env, why.name(), 3)]) by {
+                        lemma_dressed(r.formal(), made.formal(), p);
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// The letter case that the value and a row are compared by.
@@ -325,6 +350,7 @@ impl Lowering<'_, '_> {
         proof! {
             if self.profile.says().language == "yaral"@ {
                 assert forall|e: Env| #[trigger] asks(r, Within::Regex, e, letters(how, self.search, e)) by {
+                    reveal(asks);
                     assert(case_taken(chosen, e) == case_taken(chosen, e));
                     assert(is_read(chosen) ==> case_taken(chosen, e) == letters(how, self.search, e));
                     assert(is_read(chosen) || chosen == Some(written));
@@ -366,6 +392,8 @@ impl Lowering<'_, '_> {
                 #![trigger true_when(w, r, here, finds(w, within, own, column@, here.row, case))]
                 asks(op, within, w.env, case) && here.params.contains_pair("v"@, own)
                     implies true_when(w, r, here, finds(w, within, own, column@, here.row, case)) by {
+                reveal(asks);
+                reveal(finds);
                 let u = one(column_of(Given::Map(here.row), column@));
                 assert forall|x: means::Term| #[trigger] says_term(first.formal(), x) implies gives(w, x, here, own) by {
                     lemma_dressed_term(first.formal(), bare_given.formal(), x);
@@ -528,6 +556,7 @@ spec fn letters(how: Asks, search: bool, e: Env) -> Case {
 }
 
 /// Whether an operator compares so, by this letter case.
+#[verifier::opaque]
 spec fn asks(op: Op, within: Within, e: Env, by: Case) -> bool {
     forall|o: means::Op, case: means::Choice<Case>| #[trigger]
         op_says(op, o) && #[trigger] case_says(op, case) ==> o == op_of(within) && (within
@@ -540,6 +569,7 @@ spec fn usual() -> How {
 }
 
 /// Whether the test of a row finds a value in what the row has in a column.
+#[verifier::opaque]
 spec fn finds(w: World, within: Within, own: Given, column: Text, row: Record, case: Case) -> bool {
     passes(
         w.env,
@@ -586,10 +616,37 @@ proof fn lemma_cell_passes(
     assert(values[0] == u);
     assert(listed(one(v)) =~= seq![one(v)]);
     assert(listed(one(v))[0] == one(v));
-    let said = compare(e, own, asking(op_of(within), case, None), one(v), u);
+    lemma_cell_compared(e, own, within, one(v), u, case);
+}
+
+/// One value compared with one cell is true where the cell is that member.
+#[verifier::spinoff_prover]
+proof fn lemma_cell_compared(
+    e: Env,
+    own: Map<Text, Text>,
+    within: Within,
+    v: Given,
+    u: Given,
+    case: Case,
+)
+    requires
+        single(v),
+        single(u),
+    ensures
+        compare(e, own, asking(op_of(within), case, None), v, u) is True == member(
+            within,
+            v,
+            u,
+            case,
+        ),
+{
     reveal(compare);
     reveal(on_texts);
-    assert(said is True == member(within, one(v), u, case));
+    match within {
+        Within::Plain => {},
+        Within::Cidr => {},
+        Within::Regex => {},
+    }
 }
 
 /// The meaning of `in`: whether the value is among those of the list.
@@ -689,6 +746,7 @@ proof fn lemma_any_found(
         part.is matches Kind::In(_, within, right, _) && (looked_in(*right) matches Some((table, _))
             && found_among(q, within, one(v), right.is, case) == Some(many(w, table, of) > 0)),
 {
+    reveal(finds);
     if let Kind::In(_, within, right, _) = part.is {
         let (table, column) = looked_in(*right)->0;
         let as_type = taken_within(w.env, within, right.is is List, table, column);

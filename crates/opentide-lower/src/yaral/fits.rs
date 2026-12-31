@@ -22,7 +22,7 @@ use opentide_semantics::spelled::lemma_field;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::second;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value};
+use opentide_semantics::value::{Text, Value, column, one};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Path;
 use vstd::prelude::*;
@@ -54,7 +54,7 @@ use crate::profile::{LowersSays, Profile};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, tidy, tidy_test};
 #[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives};
+use crate::told::{alike, gives, lemma_plain_gives};
 
 verus! {
 
@@ -209,11 +209,27 @@ pub(super) open spec fn here(ctx: Ctx, input: int) -> bool {
     }
 }
 
+/// What a column that holds a list is read as: a list of one value is that value, as in
+/// each term of a module.
+pub(super) open spec fn listing(items: Seq<Value>) -> Value {
+    one(Value::List(items))
+}
+
+/// A column with a list is read so, also with one element.
+pub(super) proof fn lemma_listing(w: World, name: Text, at: Scope, items: Seq<Value>)
+    requires
+        column(Value::Map(at.row), name) == Value::List(items),
+    ensures
+        gives(w, means::Term::Field(name, None), at, listing(items)),
+{
+    lemma_plain_gives(w, means::Term::Field(name, None), at, listing(items));
+}
+
 /// What a path is worth in a column that is read as `steps` say: the list of
 /// its repeated field where the column is the whole list, else its value.
 pub(super) open spec fn path_value(q: Asked, path: Path, all: bool, steps: Seq<Said>) -> Value {
     if all && ends_repeated(steps) {
-        Value::List(whole(q, path))
+        listing(whole(q, path))
     } else {
         field_value(q, path)
     }
