@@ -127,7 +127,7 @@ pub(super) open spec fn held_each(w: World, at: Scope, of: Seq<Val>, vs: Seq<Val
 /// The operators whose test is the usual one.
 pub(super) open spec fn usual_op(op: Op, m: means::Op) -> bool {
     &&& match op {
-        Op::Eq(None) | Op::Lt | Op::Le | Op::Gt | Op::Ge => true,
+        Op::Eq(None) | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Cidr => true,
         _ => false,
     }
     &&& crate::made::op_says(op, m)
@@ -584,7 +584,7 @@ proof fn lemma_reading_kinds(s: Text)
 
 /// What `meaning` takes a text to be beside a value is a single value, with a
 /// plain address where it is one.
-proof fn lemma_beside(v: Value, s: Text)
+pub(super) proof fn lemma_beside(v: Value, s: Text)
     requires
         read_as_meant(s),
     ensures
@@ -1260,7 +1260,6 @@ proof fn lemma_compare_same(
         p.op == other.op,
         p.case == other.case,
         p.convert == other.convert,
-        !(p.op is Cidr),
         one(a) == one(c) || (undecided_with(a) && undecided_with(c)),
         one(b) == one(d) || (undecided_with(b) && undecided_with(d)),
     ensures
@@ -1273,7 +1272,7 @@ proof fn lemma_test_says(w: World, p: means::Test, single: bool, v: Value, vs: S
     requires
         p.case == means::Choice::Set(Case::Exact),
         p.convert is None,
-        p.op is Eq || p.op is Lt || p.op is Le || p.op is Gt || p.op is Ge,
+        p.op is Eq || p.op is Lt || p.op is Le || p.op is Gt || p.op is Ge || p.op is Cidr,
         p.elements == means::Choice::Set(
             if single {
                 Elements::Single

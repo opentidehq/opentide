@@ -30,7 +30,8 @@ use vstd::slice::slice_subrange;
 use super::NEST;
 #[cfg(verus_keep_ghost)]
 use super::boxes::{
-    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, readable, readable_one, simple,
+    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, lemma_simple_has_no_each,
+    readable, readable_one, simple,
 };
 #[cfg(verus_keep_ghost)]
 use super::catalogue::is_plain;
@@ -60,8 +61,8 @@ use super::meaning::asked::Asked;
 use super::meaning::fields::{grouped_names, path_type, rootless, seen, step_of, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    atom, boxed_as, case_of_sides, depth_limit, eaches, eaches_of, equal, holds, leaf, ordered,
-    same, tested, told, typing, value_in as meant,
+    atom, boxed_as, case_of_sides, depth_limit, eaches_of, equal, holds, leaf, ordered, same,
+    tested, told, typing, value_in as meant,
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, preorder};
@@ -461,7 +462,7 @@ pub(super) open spec fn swapped(sign: Sign) -> Sign {
 
 /// Whether a part is one that a proved comparison has on a side: a field, a
 /// column of a data table, a variable, a count, a literal that is no regular
-/// expression, a list or a part the reader does not know.
+/// expression, a list, a part the reader does not know, arithmetic or `-a`.
 pub(super) open spec fn sided(part: Part) -> bool {
     match part.is {
         Kind::Field(_)
@@ -474,7 +475,9 @@ pub(super) open spec fn sided(part: Part) -> bool {
         | Kind::Duration(_)
         | Kind::Bool(_)
         | Kind::List(_)
-        | Kind::Broken(_) => true,
+        | Kind::Broken(_)
+        | Kind::Math(..)
+        | Kind::Minus(_) => true,
         _ => false,
     }
 }
@@ -482,14 +485,18 @@ pub(super) open spec fn sided(part: Part) -> bool {
 /// Whether [`Lowering::comparison`] is proved of a part: a comparison of two
 /// values ([`of_values`]), or of a value with a regular expression
 /// ([`patterns::covered`]).
-pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool
+    decreases part, 3nat,
+{
     of_values(part, depth) || patterns::covered(part, depth)
 }
 
 /// Whether a part is a comparison of two sides that [`sided`]
-/// has and whose values are proved. One with a word, a call, arithmetic, `if`,
+/// has and whose values are proved. One with a word, a call, `if`,
 /// a bound of a window, a test or `any` on a side is not proved yet.
-pub(super) open spec fn of_values(part: Part, depth: nat) -> bool {
+pub(super) open spec fn of_values(part: Part, depth: nat) -> bool
+    decreases part, 2nat,
+{
     part.is matches Kind::Compare(left, _, right, _) && {
         &&& simple(part)
         &&& sided(*left) && covered_plain(*left, depth + 1)
@@ -524,7 +531,13 @@ pub(super) open spec fn known_alike(l: Lowering, q: Asked, part: Part) -> bool {
 pub(super) open spec fn unlettered(l: Lowering, q: Asked, part: Part) -> bool {
     is_plain(typing(q, part)) || match part.is {
         Kind::Variable(name) => holds_plain(l, name@),
-        Kind::Int(_) | Kind::Real(_) | Kind::Duration(_) | Kind::Bool(_) | Kind::Count(_) => true,
+        Kind::Int(_)
+        | Kind::Real(_)
+        | Kind::Duration(_)
+        | Kind::Bool(_)
+        | Kind::Count(_)
+        | Kind::Math(..)
+        | Kind::Minus(_) => true,
         Kind::Broken(parts) => parts@.len() == 0,
         _ => false,
     }
@@ -534,7 +547,8 @@ pub(super) open spec fn unlettered(l: Lowering, q: Asked, part: Part) -> bool {
 /// search, whose setting may ignore case: it is not of the groups of a search, where
 /// the meaning keeps the case and the lowering leaves it open; no side is so deep
 /// that it is a box; and a side that has no letters is no text in the events either,
-/// nor in what the vendor answers for a duration or for a number that no page has.
+/// nor in what the vendor answers for a duration, for a number that no page has or for
+/// arithmetic past our limits.
 pub(super) open spec fn letters_ready(
     l: Lowering,
     q: Asked,
@@ -664,20 +678,20 @@ pub(super) open spec fn compared(enums: bool, v: Value, u: Value, sign: Sign, ca
     }
 }
 
-/// No `any` or `all` is in a side.
-proof fn lemma_side_has_no_each(part: Part)
+/// The sides of a proved comparison are simple.
+proof fn lemma_simple_sides(part: Part, depth: nat)
     requires
-        sided(part),
+        of_values(part, depth),
     ensures
-        eaches(part) == Seq::<Part>::empty(),
+        part.is matches Kind::Compare(left, _, right, _) && simple(*left) && simple(*right)
+            && sided(*left) && sided(*right),
 {
-    assert(eaches(part) =~= Seq::<Part>::empty());
 }
 
-/// So a comparison of two sides is one test.
+/// A comparison of two sides without `any` and `all` is one test.
 proof fn lemma_holds_atom(q: Asked, part: Part, depth: nat)
     requires
-        part.is matches Kind::Compare(left, _, right, _) && sided(*left) && sided(*right),
+        part.is matches Kind::Compare(left, _, right, _) && simple(*left) && simple(*right),
         depth < depth_limit(),
     ensures
         holds(q, part, depth) == atom(q, part, depth, None),
@@ -685,8 +699,8 @@ proof fn lemma_holds_atom(q: Asked, part: Part, depth: nat)
     if let Kind::Compare(left, _, right, _) = part.is {
         reveal_with_fuel(holds, 3);
         reveal_with_fuel(tested, 3);
-        assert(eaches(*left) =~= Seq::<Part>::empty());
-        assert(eaches(*right) =~= Seq::<Part>::empty());
+        lemma_simple_has_no_each(*left);
+        lemma_simple_has_no_each(*right);
         assert(eaches_of(part) =~= Seq::<Part>::empty());
     }
 }
@@ -695,7 +709,9 @@ proof fn lemma_holds_atom(q: Asked, part: Part, depth: nat)
 #[verifier::spinoff_prover]
 proof fn lemma_holds_compared(q: Asked, part: Part, depth: nat)
     requires
-        part.is matches Kind::Compare(left, _, right, _) && sided(*left) && sided(*right),
+        part.is matches Kind::Compare(left, _, right, _) && sided(*left) && sided(*right) && simple(
+            *left,
+        ) && simple(*right),
         depth < depth_limit(),
     ensures
         part.is matches Kind::Compare(left, sign, right, nocase) && holds(q, part, depth)
@@ -711,6 +727,7 @@ proof fn lemma_holds_compared(q: Asked, part: Part, depth: nat)
             )
         },
 {
+    hide(simple);
     lemma_holds_atom(q, part, depth);
     reveal_with_fuel(atom, 3);
 }
@@ -774,6 +791,7 @@ proof fn lemma_comparison_holds(
     if let Kind::Compare(first, written, second, nocase) = expr.is {
         lemma_same_enum(l, ctx, q, w, s, *first);
         lemma_same_enum(l, ctx, q, w, s, *second);
+        lemma_simple_sides(expr, depth);
         lemma_holds_compared(q, expr, depth);
         let (a, b) = (meant(q, *first, depth + 1, None), meant(q, *second, depth + 1, None));
         lemma_turned(a, b, written);

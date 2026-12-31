@@ -6,7 +6,6 @@
 use std::net::Ipv4Addr;
 
 use opentide_esql::reading::{Compare, Expr};
-use opentide_mir::Kind as Is;
 
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
@@ -27,13 +26,22 @@ use super::expr::{Lower, Stands, pure, terms};
 use super::fits::{compare_of, gives_converted, keeps, proved, read_as_meant, text_of, truth_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+#[cfg(verus_keep_ghost)]
+use super::ordered_proof::{
+    apart_made, by_mapping_made, chosen_made, in_text, is_a, lemma_addresses, lemma_any_order,
+    lemma_apart, lemma_beside_address, lemma_beside_no_address, lemma_beside_no_time,
+    lemma_beside_time, lemma_by_mapping, lemma_chosen, lemma_is_a, lemma_is_in,
+    lemma_orders_beside, lemma_orders_boxed, lemma_orders_finer, lemma_orders_mapped,
+    lemma_orders_typed, lemma_truth_order, order_made, order_said, orders, orders_addresses,
+    tested_not, tested_order, where_made,
+};
 use super::same::lowered;
 #[cfg(verus_keep_ghost)]
 use super::value::address_of;
-use super::value::{Ty, Val, address, versioned};
+use super::value::{Ty, Val, address, version_ordered};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Op, Predicate, Term, Unknown};
+use crate::form::{Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term};
 use crate::texts::time::instant;
@@ -64,7 +72,7 @@ use vstd::prelude::*;
 impl Lower<'_> {
     /// `==`, `!=`, `<` and the like. A literal is read as what stands beside it,
     /// and a text goes to the right of a comparison, a literal that is none
-    /// after it, which turns an order round. The orders are not proved: `ordered`.
+    /// after it, which turns an order round.
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         ensures
@@ -102,13 +110,20 @@ impl Lower<'_> {
         let r = self.sides(a, b, operator);
         proof! {
             if compare_of(*expr, operator, *left, *right) && proved(*expr)
-                && (operator is Eq || operator is Ne)
             {
                 lemma_sides_proved(*expr, operator, *left, *right);
-                lemma_truth_equal(
-                    before, cased, after_left, r, *expr, operator, *left, *right, given_left,
-                    given_right, stands, whole,
-                );
+                if operator is Eq || operator is Ne {
+                    lemma_truth_equal(
+                        before, cased, after_left, r, *expr, operator, *left, *right, given_left,
+                        given_right, stands, whole,
+                    );
+                } else {
+                    let swap = choose|swap: bool| order_made(given_left, given_right, operator, r, swap);
+                    lemma_truth_order(
+                        before, cased, after_left, r, *expr, operator, *left, *right, given_left,
+                        given_right, stands, whole, swap,
+                    );
+                }
             }
         }
         r
@@ -121,9 +136,13 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             (operator is Eq || operator is Ne) && !ipv4_pair(a, b) ==> finished(a, b, operator, r),
+            !(operator is Eq || operator is Ne) ==> exists|swap: bool|
+                order_made(a, b, operator, r, swap),
     )]
     fn sides(&self, a: Val, b: Val, operator: Compare) -> Predicate {
-        let swap = (a.literal() && !b.literal()) || (a.text().is_some() && b.text().is_none());
+        // No constant has a type that only the mapping says.
+        let swap = (a.literal() && !b.literal() && !matches!(a.ty, Ty::Unknown))
+            || (a.text().is_some() && b.text().is_none());
         proof_decl! { let ghost given_left = a; let ghost given_right = b; }
         let (first, second, operator_after) = if swap {
             (b, a, turned(operator))
@@ -170,53 +189,137 @@ impl Lower<'_> {
                 }
                 r
             }
-            _ => self.ordered(first, operator_after, second),
+            _ => {
+                let r = self.ordered(first, operator_after, second);
+                proof! {
+                    reveal(order_made);
+                    assert(order_made(given_left, given_right, operator, r, swap));
+                }
+                r
+            }
         }
     }
 
-    /// Which of two comes first.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// Which of two comes first. A text of the query is on the right, or both
+    /// sides are one.
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        ensures
+            !(operator is Eq || operator is Ne) && (text_of(left) is Some ==> text_of(right) is Some)
+                ==> orders(r, left, operator, right),
+    )]
     fn ordered(&self, left: Val, operator: Compare, right: Val) -> Predicate {
-        if matches!(left.ty, Ty::Version) || matches!(right.ty, Ty::Version) {
-            return boxed_order(operator, &left, &right);
+        proof_decl! { let ghost given_left = left; let ghost given_right = right; }
+        // Elasticsearch orders no vectors.
+        if matches!(left.ty, Ty::Version | Ty::Vector)
+            || matches!(right.ty, Ty::Version | Ty::Vector)
+        {
+            let r = boxed_order(operator, &left, &right);
+            proof! { lemma_orders_boxed(r, left, operator, right); }
+            return r;
         }
-        let right = converted(&right, left.ty);
-        let left = converted(&left, right.ty);
-        if matches!(left.ty, Ty::Ip) && matches!(right.ty, Ty::Ip) {
-            return addresses(operator, left, right);
-        }
-        if !matches!(left.ty, Ty::Unknown) || left.literal() {
-            return test(left, op_of(operator), vec![right]);
+        if !matches!(left.ty, Ty::Unknown) {
+            let four = match right.text() {
+                Some(says) => is_ipv4(says),
+                None => false,
+            };
+            let right = converted(&right, left.ty);
+            proof_decl! { let ghost read = right; }
+            let by_address = matches!(left.ty, Ty::Ip) || matches!(right.ty, Ty::Ip);
+            let r = if by_address {
+                addresses(operator, &left, &right, four)
+            } else {
+                tests(&left, operator, &right)
+            };
+            proof! {
+                lemma_orders_typed(r, given_left, operator, given_right, read, four, by_address);
+            }
+            return r;
         }
         let Some(says) = right.text() else {
-            if right.literal() || !matches!(right.ty, Ty::Unknown) {
-                return test(left, op_of(operator), vec![right]);
+            if matches!(right.ty, Ty::Ip) {
+                let r = addresses(operator, &left, &right, false);
+                proof! { lemma_orders_beside(r, given_left, operator, given_right, true); }
+                return r;
+            }
+            if !matches!(right.ty, Ty::Unknown) {
+                let r = tests(&left, operator, &right);
+                proof! { lemma_orders_beside(r, given_left, operator, given_right, false); }
+                return r;
             }
             // Two addresses, or two versions, have an order of their own.
-            let why = self.unknown("mapping", left.column());
-            let boxed = boxed_order(operator, &left, &right);
-            let plain = test(left, op_of(operator), vec![right]);
-            return Predicate::open(&why, plain, boxed);
+            let r = self.by_mapping(&left, operator, &right);
+            proof! { lemma_orders_mapped(r, given_left, operator, given_right); }
+            return r;
         };
         // The text is a date or an address where the field is one.
         if finer(&right) {
-            return boxed_order(operator, &left, &right);
+            let r = boxed_order(operator, &left, &right);
+            proof! { lemma_orders_finer(r, left, operator, right); }
+            return r;
         }
-        let time = instant(says).is_some();
-        if time || address(says).is_some() {
-            // Four numbers are a version too: where the value is no address,
-            // its order goes by the mapping.
-            let why = (!time && versioned(says)).then(|| self.unknown("mapping", left.column()));
-            return date_or_address(left, operator, right, time, why);
+        let as_time = instant(says).is_some();
+        let as_address = address(says).is_some();
+        let four = is_ipv4(says);
+        let mapped = version_ordered(says);
+        let mut r = if mapped {
+            self.by_mapping(&left, operator, &right)
+        } else {
+            tests(&left, operator, &right)
+        };
+        proof_decl! { let ghost plain = r; }
+        proof! {
+            if !as_time {
+                lemma_beside_no_time(plain, given_left, operator, given_right, mapped);
+            }
         }
-        if versioned(says) {
-            let why = self.unknown("mapping", left.column());
-            let boxed = boxed_order(operator, &left, &right);
-            let plain = test(left, op_of(operator), vec![right]);
-            return Predicate::open(&why, plain, boxed);
+        if as_time {
+            let read = converted(&right, Ty::Time);
+            proof_decl! { let ghost as_read = read; }
+            let typed = tests(&left, operator, &read);
+            proof_decl! { let ghost of_time = typed; }
+            r = where_a(&left, "time", typed, r);
+            proof! {
+                lemma_beside_time(r, plain, of_time, given_left, operator, given_right, as_read, mapped);
+            }
         }
-        test(left, op_of(operator), vec![right])
+        proof_decl! { let ghost dated = r; }
+        proof! {
+            if !as_address {
+                lemma_beside_no_address(dated, given_left, operator, given_right);
+            }
+        }
+        if as_address {
+            let read = converted(&right, Ty::Ip);
+            proof_decl! { let ghost as_read = read; }
+            let typed = addresses(operator, &left, &read, four);
+            proof_decl! { let ghost of_ip = typed; }
+            r = where_a(&left, "ip", typed, r);
+            proof! {
+                lemma_beside_address(r, dated, of_ip, given_left, operator, given_right, as_read, four);
+            }
+        }
+        r
+    }
+
+    /// The order of two of which only the mapping says how they compare: by
+    /// their characters and numbers, or as the engine says.
+    #[verus_spec(r =>
+        ensures
+            !(operator is Eq || operator is Ne) ==> by_mapping_made(r, *left, operator, *right),
+    )]
+    fn by_mapping(&self, left: &Val, operator: Compare, right: &Val) -> Predicate {
+        let why = self.unknown("mapping", left.column());
+        let boxed = boxed_order(operator, left, right);
+        let plain = tests(left, operator, right);
+        proof_decl! { let ghost asked_for = boxed; let ghost tested = plain; }
+        let r = Predicate::open(&why, plain, boxed);
+        proof! {
+            if !(operator is Eq || operator is Ne) {
+                lemma_by_mapping(r, why, tested, asked_for, *left, operator, *right);
+            }
+        }
+        r
     }
 }
 
@@ -233,6 +336,36 @@ fn op_of(operator: Compare) -> Op {
         Compare::Gt => Op::Gt,
         _ => Op::Ge,
     }
+}
+
+/// The test of an order.
+#[verus_spec(r =>
+    ensures
+        !(operator is Eq || operator is Ne) ==> tested_order(r, *left, operator, *right),
+)]
+fn tests(left: &Val, operator: Compare, right: &Val) -> Predicate {
+    let (one, other) = (left.again(), right.again());
+    proof_decl! { let ghost a = one; let ghost b = other; }
+    let values = vec![other];
+    proof_decl! { let ghost listed = values@; }
+    let r = test(one, op_of(operator), values);
+    proof! {
+        assert(listed =~= seq![b]);
+        if !(operator is Eq || operator is Ne) {
+            let m = meaning::test_op(operator);
+            assert forall|w: World, at: Scope, v: Value, u: Value|
+                #![trigger held(w, at, *left, v), held(w, at, *right, u)]
+                held(w, at, *left, v) && held(w, at, *right, u) implies stays_truth(
+                w, r, at, order_said(w, operator, v, u)) by {
+                lemma_same_held(w, at, *left, a, v);
+                lemma_same_held(w, at, *right, b, u);
+                assert(held_each(w, at, listed, seq![u]));
+                assert(stays_truth(w, r, at, compared_any(w.env, w.module.tokenizers, m, v, seq![u])));
+                lemma_any_order(w, operator, v, u);
+            }
+        }
+    }
+    r
 }
 
 /// An order no node says, as a box.
@@ -280,27 +413,34 @@ fn boxed_order(operator: Compare, left: &Val, right: &Val) -> Predicate {
     r
 }
 
-/// Whether an address is an IPv4 one, or what stands for no address: below
-/// every IPv6 address that maps none.
-// unproved(pending #5242)
-fn below_ipv6(of: &Val) -> Predicate {
-    let network = Val::one(Term::text("::/80"), Ty::Text);
-    test(of.again(), Op::Cidr, vec![network])
-}
-
-/// Whether a value is the text of an IPv4 address.
-// unproved(pending #5242)
-fn is_ipv4_constant(of: &Val) -> bool {
-    match of.term.as_constant() {
-        Some((value, _)) => match &value.kind {
-            Is::Str(text) => is_ipv4(text),
-            _ => false,
-        },
-        None => false,
+/// Whether a value is an address of a network that the query does not write.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #![trigger stays_truth(w, r, at, in_text(w, v, network@))]
+            held(w, at, *of, v) ==> stays_truth(w, r, at, in_text(w, v, network@)),
+)]
+fn is_in(of: &Val, network: &str) -> Predicate {
+    let written = Val::one(Term::text(network), Ty::Text);
+    proof_decl! { let ghost term = written; }
+    let values = vec![written];
+    let again = of.again();
+    proof_decl! { let ghost listed = values@; let ghost tested = again; }
+    let r = test(again, Op::Cidr, values);
+    proof! {
+        assert(listed =~= seq![term]);
+        lemma_is_in(r, *of, tested, term, listed, network@);
     }
+    r
 }
 
 /// Whether a text is an IPv4 address.
+// unproved(library): std's reader of addresses.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r ==> (meaning::addressed(text@) matches Some(v) && v matches Value::Ip(false, _)),
+)]
 fn is_ipv4(text: &str) -> bool {
     text.parse::<Ipv4Addr>().is_ok()
 }
@@ -318,56 +458,113 @@ fn mapped_of(text: &str) -> Option<String> {
 }
 
 /// The order of two addresses: the engine orders an IPv4 address as the IPv6
-/// one it maps to.
-// unproved(pending #5242)
-fn addresses(operator: Compare, left: Val, right: Val) -> Predicate {
-    let (when, then) = if is_ipv4_constant(&right) {
-        let before = if matches!(operator, Compare::Lt | Compare::Le) {
-            Truth::True
-        } else {
-            Truth::False
-        };
-        (below_ipv6(&left), Term::bool(Predicate::literal(before)))
+/// one it maps to, where a module has every IPv4 address first. So one below
+/// `::ffff:0.0.0.0` beside an IPv4 one is in the other order. With `four` the
+/// right one is an IPv4 address.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    ensures
+        !(operator is Eq || operator is Ne) ==> orders_addresses(r, *left, operator, *right, four),
+)]
+fn addresses(operator: Compare, left: &Val, right: &Val, four: bool) -> Predicate {
+    let low = is_in(left, "::/80");
+    proof_decl! { let ghost left_low = low; }
+    let apart = if four {
+        low
     } else {
-        let either = Predicate::some_of(vec![below_ipv6(&left), below_ipv6(&right)]);
-        (either, Term::bool(boxed_order(operator, &left, &right)))
+        let one = vec![low, is_in(right, "0.0.0.0/0")];
+        proof_decl! { let ghost first = one@; }
+        let one = Predicate::all(one);
+        let other = vec![is_in(left, "0.0.0.0/0"), is_in(right, "::/80")];
+        proof_decl! { let ghost second = other@; }
+        let other = Predicate::all(other);
+        let either = vec![one, other];
+        proof_decl! { let ghost both = either@; }
+        let r = Predicate::some_of(either);
+        proof! { lemma_apart(r, both, first, second, *left, *right); }
+        r
     };
-    let plain = Term::bool(test(left, op_of(operator), vec![right]));
-    Predicate::truth(Term::choose(vec![(when, then)], Some(plain)))
+    proof_decl! { let ghost asked_for = apart; }
+    let plain = tests(left, operator, right);
+    proof_decl! { let ghost tested = plain; }
+    let turned_round = negated_if(true, tests(left, operator, right));
+    proof_decl! { let ghost reversed = turned_round; }
+    proof! {
+        if !(operator is Eq || operator is Ne) {
+            assert(tested_not(reversed, *left, operator, *right));
+        }
+        if four {
+            assert(apart_made(asked_for, *left, *right, true));
+        }
+    }
+    let r = chosen(apart, turned_round, plain);
+    proof! {
+        if !(operator is Eq || operator is Ne) {
+            lemma_addresses(
+                r, asked_for, reversed, tested, *left, operator, *right, four,
+            );
+        }
+    }
+    r
 }
 
-/// The order of a field nobody gave the type of and a text that is a date
-/// (`time`) or an address. Where the value is neither, the texts are ordered,
-/// or, with `why`, the mapping may order them otherwise.
-// unproved(pending #5242)
-fn date_or_address(
-    left: Val,
-    operator: Compare,
-    right: Val,
-    time: bool,
-    why: Option<Unknown>,
-) -> Predicate {
-    let (word, ty) = if time {
-        ("time", Ty::Time)
-    } else {
-        ("ip", Ty::Ip)
-    };
-    let kind = Term::call("type_of", vec![left.term.again()]);
-    let is = Predicate::test(kind, Op::Eq(None), vec![Term::text(word)], Truth::False);
-    let typed = converted(&right, ty);
-    let typed = if time {
-        test(left.again(), op_of(operator), vec![typed])
-    } else {
-        addresses(operator, left.again(), typed)
-    };
-    let typed = Term::bool(typed);
-    let boxed = why.map(|why| (why, boxed_order(operator, &left, &right)));
-    let plain = test(left, op_of(operator), vec![right]);
-    let plain = match boxed {
-        Some((why, boxed)) => Predicate::open(&why, plain, boxed),
-        None => plain,
-    };
-    Predicate::truth(Term::choose(vec![(is, typed)], Some(Term::bool(plain))))
+/// `then` where a value is of this type, by the module's name of it, and `other`
+/// where it is of none.
+#[verus_spec(r =>
+    ensures
+        where_made(r, *of, name@, then, other),
+)]
+fn where_a(of: &Val, name: &str, then: Predicate, other: Predicate) -> Predicate {
+    let args = vec![of.term.again()];
+    proof_decl! { let ghost written = args@; let ghost thens = then; let ghost others = other; }
+    let kind = Term::call("type_of", args);
+    proof_decl! { let ghost called = kind; }
+    let kind = Val::one(kind, Ty::Text);
+    proof_decl! { let ghost asked_of = kind; }
+    let values = vec![Val::one(Term::text(name), Ty::Text)];
+    proof_decl! { let ghost listed = values@; }
+    let is = test(kind, Op::Eq(None), values);
+    proof_decl! { let ghost when = is; }
+    let r = chosen(is, then, other);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value, t: opentide_semantics::truth::Truth|
+            #![trigger held(w, at, *of, v), stays_truth(w, thens, at, t)]
+            held(w, at, *of, v) && is_a(v, name@) && stays_truth(w, thens, at, t)
+                implies stays_truth(w, r, at, t) by {
+            let c = lemma_is_a(w, when, called, asked_of, listed, written, *of, at, v, name@);
+            assert(stays_truth(w, when, at, c));
+        }
+        assert forall|w: World, at: Scope, v: Value, t: opentide_semantics::truth::Truth|
+            #![trigger held(w, at, *of, v), stays_truth(w, others, at, t)]
+            held(w, at, *of, v) && !is_a(v, name@) && stays_truth(w, others, at, t)
+                implies stays_truth(w, r, at, t) by {
+            let c = lemma_is_a(w, when, called, asked_of, listed, written, *of, at, v, name@);
+            assert(stays_truth(w, when, at, c));
+        }
+    }
+    r
+}
+
+/// One predicate where another is true, and a third where it is not.
+#[verus_spec(r =>
+    ensures
+        chosen_made(r, is, then, other),
+)]
+fn chosen(is: Predicate, then: Predicate, other: Predicate) -> Predicate {
+    proof_decl! { let ghost given = is; let ghost first = then; let ghost second = other; }
+    let then = Term::bool(then);
+    let other = Term::bool(other);
+    proof_decl! { let ghost a = then; let ghost b = other; }
+    let cases = vec![(is, then)];
+    proof_decl! { let ghost listed = cases@; }
+    let term = Term::choose(cases, Some(other));
+    proof_decl! { let ghost made = term; }
+    let r = Predicate::truth(term);
+    proof! {
+        assert(listed =~= seq![(given, a)]);
+        lemma_chosen(r, made, listed, given, a, b, first, second);
+    }
+    r
 }
 
 /// A test that is unknown on a missing value and on a list.
