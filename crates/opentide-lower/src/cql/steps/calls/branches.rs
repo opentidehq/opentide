@@ -1,5 +1,6 @@
 //! `case { }` in its usual form: each branch is filters, then at most one assignment, or
-//! several that each assign a literal to a field of its own.
+//! several that each assign to a field of its own a literal, or a field that the branch has
+//! not set before it (`copies`).
 //!
 //! Such a statement is one filter, which keeps the events that some branch takes, and one
 //! `map`, which gives each field that a branch assigns what the first branch that takes the
@@ -108,7 +109,12 @@ use super::super::super::stages::read::filters::{filtered, genuine};
 use super::super::super::stages::rows;
 use super::super::is_there;
 
+mod copies;
 mod matches;
+
+use copies::source_of;
+#[cfg(verus_keep_ghost)]
+use copies::{follows, lemma_plain_settled, lemma_source, plain, source};
 
 verus! {
 
@@ -1150,35 +1156,35 @@ proof fn lemma_row_one(g: Ground, query: Text, had: Layout, x: Event, name: Text
     (after, made)
 }
 
-/// The event that assignments of literals made is that of a row: the row with the columns
-/// set.
+/// The event that assignments of literals and copies made is that of a row: the row with the
+/// columns set.
 proof fn lemma_row_after(
     g: Ground,
     query: Text,
     cols: Layout,
     e: Event,
     to: Seq<(Text, flow::Says)>,
-    q: Asked,
 ) -> (r: (Layout, Event))
     requires
         genuine(g, query, cols, e),
-        forall|i: int| 0 <= i < to.len() ==> can_set(cols, (#[trigger] to[i]).0) && steady(to[i].1),
+        forall|i: int| 0 <= i < to.len() ==> can_set(cols, (#[trigger] to[i]).0) && plain(to[i].1),
     ensures
         genuine(g, query, r.0, r.1),
-        alike(r.1, assigned_all(e, to, q)),
+        alike(r.1, assigned_all(e, to, of_event(g, query, cols, e))),
         r.0.lists == cols.lists,
         to.len() == 0 ==> r.0 == cols && r.1 == e,
     decreases to.len(),
 {
+    let q = of_event(g, query, cols, e);
     if to.len() == 0 {
         (cols, e)
     } else {
         let less = to.drop_last();
         assert forall|i: int| 0 <= i < less.len() implies can_set(cols, (#[trigger] less[i]).0)
-            && steady(less[i].1) by {
+            && plain(less[i].1) by {
             assert(less[i] == to[i]);
         }
-        let (had, x) = lemma_row_after(g, query, cols, e, less, q);
+        let (had, x) = lemma_row_after(g, query, cols, e, less);
         assert(to[to.len() - 1] == to.last());
         let name = to.last().0;
         let v = (to.last().1)(q);
@@ -1187,7 +1193,7 @@ proof fn lemma_row_after(
             (had, x)
         } else {
             assert(can_set(had, name));
-            assert(settled(v) && one_string(v));
+            lemma_plain_settled(g, query, cols, e, to.last().1);
             let (after, made) = lemma_row_one(g, query, had, x, name, v);
             assert forall|n: Text| n.len() > 0 implies #[trigger] made(n) == assigned_all(e, to, q)(
                 n,
@@ -1199,7 +1205,7 @@ proof fn lemma_row_after(
     }
 }
 
-/// An assignment after filters, or after filters and assignments of literals.
+/// An assignment after filters, or after filters and assignments of literals and copies.
 proof fn lemma_then_assign(
     query: Text,
     cols: Layout,
@@ -1211,9 +1217,10 @@ proof fn lemma_then_assign(
 )
     requires
         gives_for(query, cols, stages, test, assigning(had)),
-        had.len() > 0 ==> stages.len() > 0 && steady(value),
+        had.len() > 0 ==> stages.len() > 0 && follows(value, had),
+        distinct(had),
         forall|i: int|
-            0 <= i < had.len() ==> can_set(cols, (#[trigger] had[i]).0) && steady(had[i].1),
+            0 <= i < had.len() ==> can_set(cols, (#[trigger] had[i]).0) && plain(had[i].1),
     ensures
         gives_for(
             query,
@@ -1239,7 +1246,7 @@ proof fn lemma_then_assign(
         let may = one_after_another(starts(g, seq![e]), more);
         assert(may == behind(was, stage));
         if test(q) {
-            let (after, x) = lemma_row_after(g, query, cols, e, had, q);
+            let (after, x) = lemma_row_after(g, query, cols, e, had);
             let given = seq![x];
             assert(was(g, seq![assigning(had)(q, e)]));
             assert(assigning(had)(q, e) == assigned_all(e, had, q));
@@ -1265,6 +1272,17 @@ proof fn lemma_then_assign(
             assert(value(asked_here) == value(q)) by {
                 if had.len() == 0 {
                     assert(after == cols && x == e);
+                } else if !steady(value) {
+                    // The field that is copied is one that none of them has set.
+                    let m = choose|m: Text| #[trigger]
+                        copies::copies(value, m) && copies::unset(had, m);
+                    lemma_given_of(had, m);
+                    lemma_assigned_all(e, had, q, m);
+                    assert(x(m) == e(m));
+                    assert(x(m) == field(asked_here, m));
+                    assert(e(m) == field(q, m));
+                    assert(value(asked_here) == field(asked_here, m));
+                    assert(value(q) == field(q, m));
                 }
             }
             assert(stage(g, given, made)) by {
@@ -1779,8 +1797,9 @@ impl Lowerer<'_> {
         }
         let mut tests: Vec<Predicate> = Vec::new();
         let mut set: Vec<(String, Term, bool)> = Vec::new();
-        // Whether every value that is assigned so far is a literal: a second assignment reads
-        // the event that the first one changed, and only a literal is the same of both.
+        // Whether every value that is assigned so far is a literal or a copy of a field: a
+        // second assignment reads the event that the first one changed, and only a literal, or
+        // a copy of a field that was not set, is the same of both.
         let mut fixed = true;
         let mut i = 0;
         proof! {
@@ -1821,7 +1840,7 @@ impl Lowerer<'_> {
                 distinct(to),
                 to.len() > 0 ==> stages.len() > 0,
                 to.len() == 0 ==> fixed,
-                fixed ==> forall|k: int| 0 <= k < to.len() ==> steady((#[trigger] to[k]).1),
+                fixed ==> forall|k: int| 0 <= k < to.len() ==> plain((#[trigger] to[k]).1),
                 !fixed ==> to.len() == 1,
                 forall|k: int| 0 <= k < set@.len() ==> set_ok(plans, query, layout, #[trigger] set@[k], to[k]),
                 gives_for(query, layout, stages, all_of(says), assigning(to)),
@@ -1932,7 +1951,8 @@ impl Lowerer<'_> {
                 }
                 Written::Assign(assignment) => {
                     let literally = is_literal(&assignment.value);
-                    if !set.is_empty() && (!fixed || !literally) {
+                    let copied = source_of(&assignment.value);
+                    if !set.is_empty() && (!fixed || !(literally || copied.is_some())) {
                         return None;
                     }
                     let (name, value, number) = self.usual_value(assignment, cols)?;
@@ -1949,6 +1969,22 @@ impl Lowerer<'_> {
                     if at != set.len() {
                         return None;
                     }
+                    // A copy of a field that the branch has set reads what it set.
+                    if let Some(from) = copied {
+                        let mut of = 0;
+                        #[cfg_attr(verus_keep_ghost, verus_spec(
+                            invariant
+                                of <= set@.len(),
+                                forall|k: int| 0 <= k < of ==> (#[trigger] set@[k]).0@ != from@,
+                            decreases set@.len() - of,
+                        ))]
+                        while of < set.len() && set[of].0.as_str() != from {
+                            of += 1;
+                        }
+                        if of != set.len() {
+                            return None;
+                        }
+                    }
                     proof_decl! { let ghost one: flow::Says = |q: Asked| meaning::value(q, *assignment.value, depth); }
                     proof! {
                         let stage = each_by(assigns(name@, one));
@@ -1956,8 +1992,26 @@ impl Lowerer<'_> {
                         lemma_assign_means(0, query, layout, *assignment, depth, stage, layout);
                         assert(means_at(means, layout, *step, stage, layout));
                         assert forall|k: int| 0 <= k < was_to.len() implies can_set(layout, (#[trigger] was_to[k]).0)
-                            && steady(was_to[k].1) by {
+                            && (fixed ==> plain(was_to[k].1)) by {
                             assert(set_ok(plans, query, layout, set@[k], was_to[k]));
+                        }
+                        if source(*assignment.value) is Some {
+                            lemma_source(*assignment.value, depth);
+                        }
+                        if literal(*assignment.value) {
+                            assert(steady(one));
+                        }
+                        if was_to.len() > 0 {
+                            if !literal(*assignment.value) {
+                                let m = source(*assignment.value)->0;
+                                assert(copies::copies(one, m));
+                                assert(copies::unset(was_to, m)) by {
+                                    assert forall|k: int| 0 <= k < was_to.len() implies (#[trigger] was_to[k]).0 != m by {
+                                        assert(set_ok(plans, query, layout, set@[k], was_to[k]));
+                                    }
+                                }
+                            }
+                            assert(follows(one, was_to));
                         }
                         lemma_then_assign(query, layout, had, all_of(before), was_to, name@, one);
                         to = was_to.push((name@, one));
@@ -1976,7 +2030,7 @@ impl Lowerer<'_> {
                             }
                         }
                     }
-                    fixed = fixed && literally;
+                    fixed = fixed && (literally || copied.is_some());
                     set.push((name, value, number));
                     proof! {
                         assert forall|k: int| 0 <= k < set@.len() implies set_ok(plans, query, layout, #[trigger] set@[k], to[k]) by {
@@ -1985,9 +2039,11 @@ impl Lowerer<'_> {
                             }
                         }
                         if fixed {
-                            assert forall|k: int| 0 <= k < to.len() implies steady((#[trigger] to[k]).1) by {
+                            assert forall|k: int| 0 <= k < to.len() implies plain((#[trigger] to[k]).1) by {
                                 if k < was_to.len() {
                                     assert(to[k] == was_to[k]);
+                                } else if !literal(*assignment.value) {
+                                    assert(copies::copies(to[k].1, source(*assignment.value)->0));
                                 }
                             }
                         }

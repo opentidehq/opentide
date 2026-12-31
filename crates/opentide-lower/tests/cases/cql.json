@@ -10992,6 +10992,57 @@
   ]
  },
  {
+  "name": "a branch that copies several fields gives each what the event came with",
+  "query": "case { x=a | y:=n | z:=m | w:=\"k\" ; * | y:=m }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1",
+     "m": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "m": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": "1",
+    "m": "2",
+    "y": "1",
+    "z": "2",
+    "w": "k"
+   },
+   {
+    "x": "a",
+    "n": "1",
+    "y": "1",
+    "w": "k"
+   },
+   {
+    "x": "b",
+    "m": "2",
+    "y": "2"
+   }
+  ]
+ },
+ {
   "name": "a row that every later filter refuses is dropped",
   "query": "case { x := a | x = 1; y := b | y = 1 }",
   "covers": [
