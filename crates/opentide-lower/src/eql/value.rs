@@ -19,6 +19,8 @@ use opentide_semantics::text::int_text;
 use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::two_to;
+use std::iter::Peekable;
+use std::str::Chars;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
@@ -974,6 +976,78 @@ struct Spelled {
     dotted: bool,
 }
 
+impl Spelled {
+    /// A letter in every case, and any other character as it stands. `class`: it is
+    /// one of a class.
+    fn letter(&mut self, c: char, class: bool) {
+        if !c.is_ascii_alphabetic() {
+            self.unwritten |= cased(c);
+            self.text.push(c);
+        } else if class {
+            every_case(&mut self.text, c);
+        } else {
+            self.text.push('[');
+            every_case(&mut self.text, c);
+            self.text.push(']');
+        }
+    }
+
+    /// What a `\` stands before.
+    fn escape(&mut self, of: Option<char>) {
+        self.text.push('\\');
+        if let Some(c) = of {
+            self.unwritten |= cased(c) && !matches!(c, 'd' | 'D' | 's' | 'S' | 'w' | 'W');
+            self.text.push(c);
+        }
+    }
+
+    /// A quoted text is one thing to the operator behind it: a group.
+    fn quote(&mut self, chars: &mut Peekable<Chars<'_>>) {
+        self.text.push('(');
+        for c in chars.by_ref().take_while(|c| *c != '"') {
+            match c {
+                // The index reads a bare `<1-9>` as the numbers between.
+                '<' | '>' => self.text.extend(['\\', c]),
+                c if c.is_ascii_punctuation() => quoted(&mut self.text, c),
+                c => self.letter(c, false),
+            }
+        }
+        self.text.push(')');
+    }
+
+    /// A class, behind its `[`: one member at least, so that a `]` may be the first.
+    /// An escaped character starts no range, and one may end it.
+    fn class(&mut self, chars: &mut Peekable<Chars<'_>>) {
+        self.text.push('[');
+        self.text.extend(chars.next_if_eq(&'^'));
+        while let Some(low) = chars.next() {
+            if low == '\\' {
+                self.escape(chars.next());
+            } else if chars.next_if_eq(&'-').is_some() {
+                let escaped = chars.next_if_eq(&'\\').is_some();
+                let Some(high) = chars.next() else { return };
+                if low == high && low.is_ascii_alphabetic() {
+                    self.letter(low, true);
+                    // Behind the capital a `-` would start a range.
+                    self.unwritten |= chars.peek() == Some(&'-');
+                } else {
+                    self.ranged |= low != high && holds_letters(low, high);
+                    self.unwritten |= low == high && cased(low);
+                    self.text.extend([low, '-']);
+                    self.text.extend(escaped.then_some('\\'));
+                    self.text.push(high);
+                }
+            } else {
+                self.letter(low, true);
+            }
+            if chars.next_if_eq(&']').is_some() {
+                self.text.push(']');
+                return;
+            }
+        }
+    }
+}
+
 // unproved(vendor): it is what `folded` says of one pattern, in Lucene's syntax
 fn spelled(pattern: &str) -> Spelled {
     let mut out = Spelled {
@@ -983,55 +1057,12 @@ fn spelled(pattern: &str) -> Spelled {
         dotted: pattern.contains(['\u{130}', '\u{131}']),
     };
     let mut chars = pattern.chars().peekable();
-    let (mut class, mut within_quotes) = (false, false);
     while let Some(c) = chars.next() {
         match c {
-            '"' if !class => within_quotes = !within_quotes,
-            // The index reads a bare `<1-9>` as the numbers between.
-            '<' | '>' if within_quotes => out.text.extend(['\\', c]),
-            c if within_quotes && !c.is_ascii_alphabetic() => {
-                out.unwritten |= cased(c);
-                quoted(&mut out.text, c);
-            }
-            '\\' => {
-                out.text.push(c);
-                if let Some(next) = chars.next() {
-                    let named = matches!(next, 'd' | 'D' | 's' | 'S' | 'w' | 'W');
-                    out.unwritten |= cased(next) && !named;
-                    out.text.push(next);
-                }
-            }
-            '[' if !class => {
-                class = true;
-                out.text.push(c);
-                out.text.extend(chars.next_if_eq(&'^'));
-            }
-            ']' if class => {
-                class = false;
-                out.text.push(c);
-            }
-            c => {
-                let mut ahead = chars.clone();
-                if class
-                    && ahead.next() == Some('-')
-                    && let Some(high) = ahead.next().filter(|c| !matches!(c, ']' | '\\'))
-                {
-                    out.ranged |= holds_letters(c, high);
-                    out.text.extend([c, '-', high]);
-                    chars = ahead;
-                } else if c.is_ascii_alphabetic() {
-                    if !class {
-                        out.text.push('[');
-                    }
-                    every_case(&mut out.text, c);
-                    if !class {
-                        out.text.push(']');
-                    }
-                } else {
-                    out.unwritten |= cased(c);
-                    out.text.push(c);
-                }
-            }
+            '"' => out.quote(&mut chars),
+            '\\' => out.escape(chars.next()),
+            '[' => out.class(&mut chars),
+            c => out.letter(c, false),
         }
     }
     out
@@ -1147,7 +1178,7 @@ mod tests {
         assert_eq!(glob(r"a\*"), r"a\\*");
         assert_eq!(literally("a.b*"), r"a\.b\*");
         assert_eq!(literally("<a>/b"), r"<a>\/b");
-        assert_eq!(spelled(r#""<1"-"9>"[a-c]"#).text, r"\<1-9\>[a-c]");
+        assert_eq!(spelled(r#""<1"-"9>"[a-c]"#).text, r"(\<1)-(9\>)[a-c]");
     }
 
     /// The regular expression that a script makes of a pattern, written out for
@@ -1254,10 +1285,25 @@ mod tests {
         );
         assert_eq!(
             letters_folded(r#""a.b"[c-d]"#).as_deref(),
-            Some(r"[aA]\.[bB][c-d]")
+            Some(r"([aA]\.[bB])[c-d]")
         );
+        for (pattern, says) in [
+            // A quoted text is one thing to an operator.
+            (r#""ab"+x?|[y-z]"#, "([aA][bB])+[xX]?|[y-z]"),
+            (r#"""|[y-z]"#, "()|[y-z]"),
+            // What ends a range, and a `]` that ends no class.
+            (r"[A-\[]x", r"[A-\[][xX]"),
+            (r"[A-\[]b".trim_start_matches('?'), r"[A-\[][bB]"),
+            ("[A-]]x", "[A-]][xX]"),
+            (r"[^A-\]]x", r"[^A-\]][xX]"),
+            ("[]-a]x", "[]-a][xX]"),
+            // A range of one letter is that letter.
+            ("[a-a]x|[y-z]", "[aA][xX]|[y-z]"),
+        ] {
+            assert_eq!(letters_folded(pattern).as_deref(), Some(says), "{pattern}");
+        }
         // Every letter of these folds as the node says.
-        for same in ["abc", "[abc]", "[0-9]x", r"[\w-]a"] {
+        for same in ["abc", "[abc]", "[0-9]x", r"[\w-]a", "[a-a]x"] {
             assert_eq!(letters_folded(same), None, "{same}");
         }
     }

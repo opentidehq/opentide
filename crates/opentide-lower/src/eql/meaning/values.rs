@@ -1939,6 +1939,12 @@ pub open spec fn empty_beside(patterns: Seq<Text>) -> bool {
         0 <= i < patterns.len() && (#[trigger] patterns[i]).len() == 0
 }
 
+/// Whether some expressions together have every text, so that Elasticsearch asks only
+/// whether there is a value. An empty one beside others keeps it from telling.
+pub open spec fn every_expression(patterns: Seq<Text>) -> bool {
+    patterns.len() > 0 && !empty_beside(patterns) && matches_all(union_of(patterns))
+}
+
 /// Whether no node says `regex~` of some patterns on a field: a range holds a
 /// letter whose other case Lucene's reading does not write out.
 pub uninterp spec fn not_folded(patterns: Seq<Text>) -> bool;
@@ -2077,13 +2083,14 @@ pub open spec fn one_operator(p: Text, from: int, to: int) -> char {
 
 /// "Elasticsearch makes one operator of a run of `*`, `+` and `?` in a regular
 /// expression, so `**` is the text `*`": from a place on. An escaped character,
-/// a class (`inside` 1) and a quoted text (`inside` 2) are left as they are.
+/// a class (`inside` 1) and a quoted text (`inside` 2) are left as they are. It takes a
+/// `\` for an escape in a quoted text too, where Lucene does not.
 pub open spec fn squashed(p: Text, at: int, inside: nat) -> Text
     decreases p.len() - at,
 {
     if !(0 <= at < p.len()) {
         Seq::empty()
-    } else if inside != 2 && p[at] == '\\' && at + 1 < p.len() {
+    } else if p[at] == '\\' && at + 1 < p.len() {
         seq![p[at], p[at + 1]] + squashed(p, at + 2, inside)
     } else if inside == 0 && is_repeat(p[at]) {
         let end = run_end(p, at + 1);
@@ -2118,7 +2125,7 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
     let all = union_of(patterns);
     if patterns.len() == 0 {
         false
-    } else if matches_all(all) {
+    } else if every_expression(patterns) {
         there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
@@ -2232,7 +2239,7 @@ pub open spec fn script_regex(
     let ascii = folded && !constant;
     if patterns.len() == 0 {
         false
-    } else if matches_all(all) {
+    } else if every_expression(patterns) {
         there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)

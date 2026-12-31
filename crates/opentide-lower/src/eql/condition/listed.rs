@@ -34,11 +34,11 @@ use crate::eql::meaning::conditions::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, all_stars, computed, each_squashed, empty_beside, globbed_in_lines, has_in_lucene,
-    has_wildcard, in_lucene, index_expression, index_finds, index_like, index_one, index_regex,
-    java_differs, like_shape, matches_all, names_a_field, not_folded, not_read, one_text_in,
-    patterns_in, places_from, reads, run_made, some_argument_stops, some_names, squashed, stops,
-    union_of, unsaid_regex, worked,
+    all_reads, all_stars, computed, each_squashed, empty_beside, every_expression,
+    globbed_in_lines, has_in_lucene, has_wildcard, in_lucene, index_expression, index_finds,
+    index_like, index_one, index_regex, java_differs, like_shape, matches_all, names_a_field,
+    not_folded, not_read, one_text_in, patterns_in, places_from, reads, run_made,
+    some_argument_stops, some_names, squashed, stops, union_of, unsaid_regex, worked,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{literal_in, type_in};
@@ -1358,7 +1358,7 @@ fn union(texts: &[String]) -> String {
     ensures
         r == match texts {
             Some(texts) => if how is Regex || how is RegexFold {
-                texts@.len() > 0 && matches_all(union_of(text_views(texts@)))
+                every_expression(text_views(texts@))
             } else {
                 (how is Is || how is Like || how is LikeFold) && (any || texts@.len() == 1) && exists|
                     i: int,
@@ -1372,7 +1372,19 @@ fn of_every_value(how: How, any: bool, texts: Option<&Vec<String>>) -> bool {
         return false;
     };
     if matches!(how, How::Regex | How::RegexFold) {
-        !texts.is_empty() && every_text(&union(texts.as_slice()))
+        // An empty expression beside others keeps Elasticsearch from telling.
+        let beside = texts.len() != 1 && !all_filled(texts.as_slice());
+        proof! {
+            let views = text_views(texts@);
+            if beside {
+                let k = choose|k: int| 0 <= k < texts@.len() && !((#[trigger] texts@[k])@.len() > 0);
+                assert(views[k].len() == 0);
+            } else if empty_beside(views) {
+                let k = choose|k: int| 0 <= k < views.len() && (#[trigger] views[k]).len() == 0;
+                assert(texts@[k]@.len() == 0);
+            }
+        }
+        !texts.is_empty() && !beside && every_text(&union(texts.as_slice()))
     } else {
         matches!(how, How::Is | How::Like | How::LikeFold)
             && (any || texts.len() == 1)
@@ -2394,9 +2406,7 @@ spec fn asks_field(how: How, values: Seq<Expr>, texts: Option<Vec<String>>) -> b
     &&& texts matches Some(texts) ==> {
         &&& (how is Is || how is Like || how is LikeFold) ==> forall|i: int|
             0 <= i < texts@.len() ==> !all_stars((#[trigger] texts@[i])@)
-        &&& (how is Regex || how is RegexFold) && texts@.len() > 0 ==> !matches_all(
-            union_of(text_views(texts@)),
-        )
+        &&& (how is Regex || how is RegexFold) ==> !every_expression(text_views(texts@))
     }
 }
 
@@ -2670,7 +2680,7 @@ proof fn lemma_regex_arm(
                 values[i],
             ),
         !lists_null(values),
-        texts.len() > 0 ==> !matches_all(union_of(text_views(texts))),
+        !every_expression(text_views(texts)),
     ensures
         !boxed_list(q, whole, how, left, values),
         !(texts.len() == 1 || forall|i: int|
@@ -2680,8 +2690,11 @@ proof fn lemma_regex_arm(
             left,
             values,
         ),
-        !matches_all(union_of(text_views(texts))) ==> listed_box(q, how, left, values)
-            == unsaid_regex(how is RegexFold, true, text_views(texts)),
+        !every_expression(text_views(texts)) ==> listed_box(q, how, left, values) == unsaid_regex(
+            how is RegexFold,
+            true,
+            text_views(texts),
+        ),
         finds_in_field(q, how, left, listed_literals(values)) == index_regex(
             q,
             how is RegexFold,
@@ -2700,7 +2713,7 @@ proof fn lemma_regex_arm(
         let i = choose|i: int| 0 <= i < texts.len() && !((#[trigger] texts[i])@.len() > 0);
         assert(views[i].len() == 0);
         assert(empty_beside(views));
-        assert(!matches_all(union_of(views)));
+        assert(!every_expression(views));
     }
 }
 
@@ -2985,7 +2998,7 @@ proof fn lemma_regex_all(
                 values[i],
             ),
         !lists_null(values),
-        texts.len() > 0 ==> !matches_all(union_of(text_views(texts))),
+        !every_expression(text_views(texts)),
         r == match made {
             Some(p) => Looked::Holds(p),
             None => Looked::Boxed { constant: false },
@@ -3002,8 +3015,8 @@ proof fn lemma_regex_all(
                 v: Value,
             |
                 #![trigger worth(w, term, at, v), index_regex(q, how is RegexFold, v, text_views(texts))]
-                q.env == w.env && q.own == w.module.tokenizers && worth(w, term, at, v) && (
-                texts.len() == 0 || !matches_all(union_of(text_views(texts)))) ==> true_when(
+                q.env == w.env && q.own == w.module.tokenizers && worth(w, term, at, v)
+                    && !every_expression(text_views(texts)) ==> true_when(
                     w,
                     p,
                     at,
@@ -3141,7 +3154,7 @@ proof fn lemma_asked_as(
             lower.fits(q, w, at) ==> !anywhere(left, scaled_field(q)),
         every == match texts {
             Some(texts) => if how is Regex || how is RegexFold {
-                texts@.len() > 0 && matches_all(union_of(text_views(texts@)))
+                every_expression(text_views(texts@))
             } else {
                 (how is Is || how is Like || how is LikeFold) && exists|i: int|
                     0 <= i < texts@.len() && all_stars((#[trigger] texts@[i])@)
@@ -3195,9 +3208,10 @@ proof fn lemma_false_of_null(how: How, among: Seq<Written>, texts: Seq<String>)
         forall|i: int| 0 <= i < among.len() ==> (#[trigger] among[i]) == Written::Text(texts[i]@),
     ensures
         false_of_null(how, among) == match how {
-            How::Regex => texts.len() > 0 && matches_all(union_of(text_views(texts))) || texts.len()
-                == 1 && one_text_in(texts[0]@) is Some,
-            How::RegexFold => texts.len() > 0 && matches_all(union_of(text_views(texts))),
+            How::Regex => every_expression(text_views(texts)) || texts.len() == 1 && one_text_in(
+                texts[0]@,
+            ) is Some,
+            How::RegexFold => every_expression(text_views(texts)),
             _ => forall|i: int|
                 0 <= i < texts.len() ==> all_stars((#[trigger] texts[i])@) || how is Like && exact(
                     texts[i]@,
@@ -3252,7 +3266,7 @@ proof fn lemma_every_value(
                 values[i],
             ),
         if how is Regex || how is RegexFold {
-            texts.len() > 0 && matches_all(union_of(text_views(texts)))
+            every_expression(text_views(texts))
         } else {
             exists|i: int| 0 <= i < texts.len() && all_stars((#[trigger] texts[i])@)
         },
@@ -3786,7 +3800,7 @@ proof fn lemma_no_value_meets(
 proof fn lemma_no_expression(q: Asked, folded: bool, v: Value, patterns: Seq<Seq<char>>)
     requires
         v is Missing || v == Value::List(Seq::empty()),
-        matches_all(union_of(patterns)) || !empty_beside(patterns),
+        every_expression(patterns) || !empty_beside(patterns),
     ensures
         !index_regex(q, folded, v, patterns),
 {
@@ -4706,7 +4720,7 @@ impl Lower<'_> {
                 |
                     #![trigger worth(w, *of, at, v), index_regex(q, case is Ascii, v, text_views(texts@))]
                     q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v)
-                        && (texts@.len() == 0 || !matches_all(union_of(text_views(texts@))))
+                        && !every_expression(text_views(texts@))
                         ==> true_when(
                         w,
                         p,
@@ -4736,7 +4750,7 @@ impl Lower<'_> {
                         assert(views =~= Seq::<Seq<char>>::empty());
                     }
                 }
-                assert(views.len() == 0 || !matches_all(union_of(views)) ==> asks_each(views));
+                assert(!every_expression(views) ==> asks_each(views));
             }
             index_expressions(of, case, texts)
         } else {

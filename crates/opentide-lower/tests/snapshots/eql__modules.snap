@@ -3259,7 +3259,7 @@ any where s regex~ ("[a-z]oo BAR", "ONE")
 
 ## s regex~ "\"ONE\"|[a-c]+"
 any where s regex~ "\"ONE\"|[a-c]+"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,35],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"[oO][nN][eE]|[a-c]+"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,35],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"([oO][nN][eE])|[a-c]+"}]}}},"profile":"eql/1"}
 
 ## concat(s) regex~ "[a-z]+"
 any where concat(s) regex~ "[a-z]+"
@@ -3619,11 +3619,11 @@ sequence with maxspan=5s [a where true] ![b where true] ![c where true] [d where
 
 ## s regex~ "\"<1\"-\"9>\"[a-c]"
 any where s regex~ "\"<1\"-\"9>\"[a-c]"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,39],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"\\<1-9\\>[a-c]"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,39],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"(\\<1)-(9\\>)[a-c]"}]}}},"profile":"eql/1"}
 
 ## s regex~ "\"<ab>\"[a-c]"
 any where s regex~ "\"<ab>\"[a-c]"
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,34],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"\\<[aA][bB]\\>[a-c]"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,34],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"(\\<[aA][bB]\\>)[a-c]"}]}}},"profile":"eql/1"}
 
 ## a network written 08 beside a field of any type is asked
 any where f == "10.0.0.0/08"
@@ -4740,3 +4740,31 @@ any where -process.pid == 0.0
 ## A side beside a constant: -(gen_ai.request.temperature + 0.0) == 0.0
 any where -(gen_ai.request.temperature + 0.0) == 0.0
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,52],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,52],"settle":{"as":"v1","some":{"field":"gen_ai.request.temperature"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[12,38],"element":"v1"},{"at":[41,44],"const":0.0,"type":"real"}],"at":[12,44],"call":"add"},{"const":-1}],"at":[10,45],"call":"multiply"},"values":[{"const":0.0,"type":"real"}]},{"missing":false,"op":"eq","test":{"args":[{"choose":[[{"missing":false,"op":"lt","test":{"args":[{"at":[12,38],"element":"v1"},{"at":[41,44],"const":0.0,"type":"real"}],"at":[12,44],"call":"add"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}},{"const":-1}],"call":"multiply"},"values":[{"const":1}]}]}}}}},"profile":"eql/1"}
+
+## regex~: a quoted text is one to an operator
+any where s regex~ "\"ab\"+x?|[y-z]"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"([aA][bB])+[xX]?|[y-z]"}]}}},"profile":"eql/1"}
+
+## regex~: an empty quoted text beside a range
+any where s regex~ "\"\"|[y-z]"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,31],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"()|[y-z]"}]}}},"profile":"eql/1"}
+
+## regex~: a range that ends at an escaped bracket
+any where s regex~ """[A-\]]x"""
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,32],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"[A-\\]][xX]"}]}}},"profile":"eql/1"}
+
+## regex~: a range that ends at a bracket
+any where s regex~ """[A-]]x"""
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,31],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"[A-]][xX]"}]}}},"profile":"eql/1"}
+
+## regex~: a class that starts with a bracket
+any where s regex~ """[]-a]x"""
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,31],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"[]-a][xX]"}]}}},"profile":"eql/1"}
+
+## regex~: a range of one letter
+any where s regex~ """[a-a]x|[y-z]"""
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"[aA][xX]|[y-z]"}]}}},"profile":"eql/1"}
+
+## regex: an empty pattern beside one of every text
+any where s regex ("", ".*")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,28],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"s regex (\"\", \".*\")"}],"at":[10,28],"box":"regex","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
