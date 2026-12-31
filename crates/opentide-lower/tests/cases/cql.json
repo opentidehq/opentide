@@ -2945,6 +2945,33 @@
   ]
  },
  {
+  "name": "a substring whose end is past the text is no value",
+  "query": "text:substring(a, end=3, as=y) | y=*",
+  "covers": [
+   "function::text:substring"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-substring.html",
+  "events": [
+   {
+    "fields": {
+     "a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "a": "ab"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "trim",
   "query": "text:trim(a, as=y) | y=\"x\"",
   "covers": [

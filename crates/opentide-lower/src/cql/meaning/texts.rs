@@ -15,7 +15,7 @@ use opentide_semantics::json::as_text;
 use opentide_semantics::number::int_value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks as Matches, ascii_lower, ascii_upper, contains, joined, regex_matches,
+    Asks as Matches, ascii_lower, ascii_upper, contains, fits, joined, regex_matches,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::{unicode_lower, unicode_space, unicode_upper};
@@ -194,12 +194,18 @@ pub open spec fn one_to_a_cluster(s: Text) -> bool {
             && s[i + 1] == '\n')
 }
 
+/// Such a text whose length is one of 64 bits, as LogScale's and a module's numbers are. No
+/// field holds a longer one, and what a function would give of it no page says.
+pub open spec fn by_character(s: Text) -> bool {
+    one_to_a_cluster(s) && fits(s.len() as int)
+}
+
 /// "The number of grapheme clusters" (functions-text-length), which is not what
 /// the row counts: only a text with one character to a cluster has a meaning
 /// here, where both count the same.
 pub open spec fn cluster_length(v: Value) -> Option<Value> {
     match as_text(v) {
-        Some(s) => if one_to_a_cluster(s) {
+        Some(s) => if by_character(s) {
             Some(int_value(s.len() as int))
         } else {
             None
@@ -438,7 +444,7 @@ pub open spec fn hex_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
 /// invalid values. In these cases, the system does not add the field": `begin`
 /// is not negative and not past the length, `end` is positive and not past it,
 /// else the value is none. An `end` before `begin`, and a text whose "extended
-/// grapheme clusters" are not its characters (`one_to_a_cluster`), are the
+/// grapheme clusters" are not its characters (`by_character`), are the
 /// vendor's.
 pub open spec fn substring_of(v: Value, begin: int, end: Option<int>) -> Option<Value> {
     if end matches Some(e) && begin > e {
@@ -446,7 +452,7 @@ pub open spec fn substring_of(v: Value, begin: int, end: Option<int>) -> Option<
     } else {
         match as_text(v) {
             None => Some(Value::Missing),
-            Some(s) => if !one_to_a_cluster(s) {
+            Some(s) => if !by_character(s) {
                 None
             } else {
                 let stop = match end {

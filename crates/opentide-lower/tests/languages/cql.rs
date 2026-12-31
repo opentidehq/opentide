@@ -1562,6 +1562,46 @@ fn a_parameter_given_twice_is_the_vendors_in_every_stage() {
 }
 
 #[test]
+fn a_function_of_the_characters_of_a_text_reads_an_expression() {
+    // A text in quotes is that text, and a name without them is the field.
+    for (call, text) in [
+        (r#"text:trim(" b ")"#, true),
+        ("text:trim(b)", false),
+        (r#"text:length("b")"#, true),
+        ("text:length(b)", false),
+        (r#"text:substring("b", begin=0)"#, true),
+        ("text:substring(b, begin=0)", false),
+    ] {
+        let lowered = module(&format!("test({call} == z)"));
+        assert_eq!(
+            lowered.contains(r#""field":"b""#),
+            !text,
+            "{call}: {lowered}"
+        );
+    }
+    // The places are whole numbers in order, and the side is one of the page's three words.
+    for (call, own) in [
+        ("text:substring(b, begin=1, end=3)", r#""call":"substring""#),
+        ("text:trim(b, mode=start)", r#""call":"trim""#),
+    ] {
+        assert!(module(&format!("y := {call}")).contains(own), "{call}");
+    }
+    for call in [
+        "text:substring(b, begin=3, end=1)",
+        "text:substring(b, begin=1.5)",
+        "text:substring(b, begin=x)",
+        "text:trim(b, mode=left)",
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert!(
+            !lowered.contains(r#""call":"substring""#) && !lowered.contains(r#""call":"trim""#),
+            "{call}: {lowered}"
+        );
+        assert!(lowered.contains("\"box\":"), "{call}: {lowered}");
+    }
+}
+
+#[test]
 fn the_box_of_a_call_that_is_asked_before_its_arms_has_the_type_the_meaning_gives() {
     // A parameter given twice and a field in backticks make the call the vendor's before any
     // arm reads it, and what the vendor gives is of the type of its function's name: a number

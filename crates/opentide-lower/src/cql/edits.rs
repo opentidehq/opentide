@@ -44,6 +44,7 @@ use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::coded::Coding;
 
+mod characters;
 mod coded;
 mod made;
 #[cfg(verus_keep_ghost)]
@@ -274,12 +275,7 @@ impl Lowerer<'_> {
     /// is not of them, `Mine(None)` one that is and is not lowered as written.
     pub(super) fn edited(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
-            "text:length" if self.by_row(call) => {
-                return Claim::Mine(self.row_value(call, cols));
-            }
             "replace" => self.replace(call, cols),
-            "text:substring" => self.substring(call, cols),
-            "text:trim" => self.trim(call, cols),
             "splitString" => self.split_part(call, cols),
             _ => return Claim::Other,
         };
@@ -319,56 +315,6 @@ impl Lowerer<'_> {
             term.with("flags", re.flags)
         };
         Some((term, Ty::Str))
-    }
-
-    /// `text:substring()` between two written places.
-    fn substring(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["string", "begin", "end", "as"]) {
-            return None;
-        }
-        let place = |of: &str, or: i64| match call.get(of) {
-            Some(a) => a.literal()?.parse::<i64>().ok().filter(|n| *n >= 0),
-            None => Some(or),
-        };
-        let begin = place("begin", 0)?;
-        let end = place("end", i64::from(i32::MAX))?;
-        let count = end.checked_sub(begin).filter(|n| *n >= 0)?;
-        let value = self.input(call, cols, "string")?;
-        let num = |of: &Self, n: i64| of.at(Term::constant(Constant::Int(n)), call.at);
-        let (start, count) = (num(self, begin), num(self, count));
-        let part = Term::call("substring", vec![value, start, count]).with("unit", "utf16");
-        if begin == 0 {
-            return Some((part, Ty::Str));
-        }
-        // A start past the end is invalid, and then no field is added.
-        let value = self.input(call, cols, "string")?;
-        let length = self.at(
-            Term::call("length", vec![value]).with("unit", "utf16"),
-            call.at,
-        );
-        let start = num(self, begin);
-        let long = Predicate::test(length, Op::Ge, vec![start], Truth::False);
-        let long = self.at(long, call.at);
-        let part = self.at(part, call.at);
-        Some((Term::choose(vec![(long, part)], None), Ty::Str))
-    }
-
-    fn trim(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "mode", "as"]) {
-            return None;
-        }
-        let value = self.input(call, cols, "field")?;
-        let mode = match call.get("mode") {
-            Some(mode) => mode.literal()?.to_ascii_lowercase(),
-            None => "both".to_owned(),
-        };
-        let side = match mode.as_str() {
-            "both" => "both",
-            "start" => "start",
-            "end" => "end",
-            _ => return None,
-        };
-        Some((Term::call("trim", vec![value]).with("side", side), Ty::Str))
     }
 
     /// `splitString()` with an `index`.

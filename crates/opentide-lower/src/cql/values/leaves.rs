@@ -8,6 +8,7 @@
 use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, each_once, misfits};
+use opentide_mir::{Value as Read, read_number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -37,17 +38,22 @@ use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{is_math, math_given, math_of, round_given, round_of};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::texts::{base64_given, hex_given, length_given, url_given};
+use super::super::meaning::texts::{
+    base64_given, cluster_length, hex_given, length_given, substring_given, substring_of,
+    text_length_given, trim_given, trimmed, url_given, written_of, written_or,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::times::{TimePart, part_of, time_given, time_part_of};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::{
     call_value, given as said_of, has_parameter, named_as, named_value, takes, window_value,
+    written_int,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, args_of, millis, room};
+use super::super::meaning::{Asked, args_of, argument, expr_arg, millis, room};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
+use super::super::steps::given;
 #[cfg(verus_keep_ghost)]
 use super::super::times::time_part;
 use super::super::{Columns, Lowerer};
@@ -80,6 +86,22 @@ pub(super) enum Leaf {
     Round,
     /// A `math:` function of one number.
     Math,
+    /// `text:length()`.
+    Characters,
+    /// `text:substring()`.
+    Substring,
+    /// `text:trim()`.
+    Trim,
+}
+
+/// What a parameter writes where a whole number is asked for.
+enum Written {
+    /// It is left out.
+    LeftOut,
+    /// A whole number.
+    Number(i64),
+    /// What is computed, or is no whole number.
+    Other,
 }
 
 /// The `math:` functions of one number.
@@ -132,13 +154,21 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Time(date_part_of(name)->0))
     } else if is_math_of_one(name) {
         Some(Leaf::Math)
+    } else if name == "text:length"@ {
+        Some(Leaf::Characters)
+    } else if name == "text:substring"@ {
+        Some(Leaf::Substring)
+    } else if name == "text:trim"@ {
+        Some(Leaf::Trim)
     } else {
         None
     }
 }
 
 /// What the meaning says of a function of this module.
-spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>) -> Option<Value> {
+spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, depth: nat) -> Option<
+    Value,
+> {
     match leaf {
         Leaf::Length => length_given(q, args),
         Leaf::Url => url_given(q, args),
@@ -150,6 +180,81 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>) -> 
         Leaf::Time(part) => time_given(q, time_part(part), args),
         Leaf::Round => round_given(q, args),
         Leaf::Math => math_given(q, name, args),
+        Leaf::Characters => text_length_given(q, args, depth),
+        Leaf::Substring => substring_given(q, args, depth),
+        Leaf::Trim => trim_given(q, args, depth),
+    }
+}
+
+/// Whether a function reads the characters of a text, which is an expression.
+spec fn of_a_text(leaf: Leaf) -> bool {
+    leaf is Characters || leaf is Substring || leaf is Trim
+}
+
+/// The place that a parameter writes: `None` for what is no whole number.
+spec fn place_in(args: Seq<(Text, Arg)>, name: Text) -> Option<Option<int>> {
+    if argument(args, name) is Some {
+        match written_int(written_of(args, name)) {
+            Some(n) => Some(Some(n)),
+            None => None,
+        }
+    } else {
+        Some(None)
+    }
+}
+
+/// What such a function gives for the value of its text.
+spec fn text_gives(leaf: Leaf, args: Seq<(Text, Arg)>, v: Value) -> Option<Value> {
+    match leaf {
+        Leaf::Characters => cluster_length(v),
+        Leaf::Substring => match (place_in(args, "begin"@), place_in(args, "end"@)) {
+            (Some(b), Some(e)) => substring_of(
+                v,
+                match b {
+                    Some(n) => n,
+                    None => 0,
+                },
+                e,
+            ),
+            _ => None,
+        },
+        _ => match written_or(args, "mode"@, "both"@) {
+            Some(mode) => trimmed(mode, v),
+            None => None,
+        },
+    }
+}
+
+/// The parameter of the text.
+spec fn text_parameter(leaf: Leaf) -> Text {
+    if leaf is Trim {
+        "field"@
+    } else {
+        "string"@
+    }
+}
+
+/// The meaning of such a function is what it gives for the value of its argument.
+proof fn lemma_text_gives(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, depth: nat)
+    requires
+        of_a_text(leaf),
+        depth < DEPTH,
+    ensures
+        leaf_given(q, leaf, name, args, depth) == (match argument(args, text_parameter(leaf)) {
+            Some(arg) => text_gives(leaf, args, expr_arg(q, arg, depth + 1)),
+            None => None,
+        }),
+{
+    match leaf {
+        Leaf::Characters => {
+            assert(leaf_given(q, leaf, name, args, depth) == text_length_given(q, args, depth));
+        },
+        Leaf::Substring => {
+            assert(leaf_given(q, leaf, name, args, depth) == substring_given(q, args, depth));
+        },
+        _ => {
+            assert(leaf_given(q, leaf, name, args, depth) == trim_given(q, args, depth));
+        },
     }
 }
 
@@ -161,6 +266,9 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
         Leaf::Now | Leaf::Start | Leaf::End => false,
         Leaf::Time(_) => of == "field"@ || of == "timezone"@ || of == "timezoneField"@,
         Leaf::Round => of == "field"@ || of == "how"@,
+        Leaf::Characters => of == "string"@,
+        Leaf::Substring => of == "string"@ || of == "begin"@ || of == "end"@,
+        Leaf::Trim => of == "field"@ || of == "mode"@,
     }
 }
 
@@ -175,7 +283,7 @@ spec fn is_said(name: Text) -> bool {
     &&& forall|of: Text| #[trigger]
         has(name, of) == (of == "as"@ || leaf_parameter(leaf_of(name)->0, of))
     &&& forall|q: Asked, args: Seq<(Text, Arg)>, depth: nat| #[trigger]
-        said_of(q, name, args, depth) == leaf_given(q, leaf_of(name)->0, name, args)
+        said_of(q, name, args, depth) == leaf_given(q, leaf_of(name)->0, name, args, depth)
 }
 
 /// The functions with a name of their own.
@@ -184,6 +292,7 @@ proof fn lemma_plain(name: Text)
         leaf_of(name) is Some,
         !(leaf_of(name)->0 is Time),
         !(leaf_of(name)->0 is Math),
+        !of_a_text(leaf_of(name)->0),
     ensures
         is_said(name),
 {
@@ -202,6 +311,23 @@ proof fn lemma_plain(name: Text)
     }
 }
 
+/// The functions of the characters of a text.
+proof fn lemma_text(name: Text)
+    requires
+        leaf_of(name) is Some,
+        of_a_text(leaf_of(name)->0),
+    ensures
+        is_said(name),
+{
+    reveal(has);
+    letters!["length" "urlDecode" "base64Decode" "parseHexString" "now" "start" "end" "round"
+        "if" "coalesce" "concat" "concatArray" "getField" "beta:param" "array:length"
+        "splitString" "format" "formatTime" "parseTimestamp" "lower" "upper" "text:length"
+        "replace" "crypto:md5" "crypto:sha1" "crypto:sha256" "text:substring" "text:trim"];
+    assert(name.len() >= 9 && name[0] == 't' && name[1] == 'e' && name[4] == ':');
+    assert(time_part_of(name) is None);
+}
+
 /// The parts of a time.
 proof fn lemma_part(name: Text)
     requires
@@ -211,7 +337,7 @@ proof fn lemma_part(name: Text)
         is_said(name),
 {
     reveal(has);
-    letters!["length" "urlDecode" "base64Decode" "parseHexString" "now" "start" "end" "round"
+    letters!["text:length" "text:substring" "text:trim" "length" "urlDecode" "base64Decode" "parseHexString" "now" "start" "end" "round"
         "if" "coalesce" "concat" "concatArray" "getField" "beta:param" "array:length"
         "splitString" "format" "formatTime" "parseTimestamp" "time:year" "time:month"
         "time:dayOfMonth" "time:hour" "time:minute" "time:second" "time:millisecond"
@@ -230,7 +356,7 @@ proof fn lemma_math(name: Text)
         is_said(name),
 {
     reveal(has);
-    letters!["length" "urlDecode" "base64Decode" "parseHexString" "now" "start" "end" "round"
+    letters!["text:length" "text:substring" "text:trim" "length" "urlDecode" "base64Decode" "parseHexString" "now" "start" "end" "round"
         "if" "coalesce" "concat" "concatArray" "getField" "beta:param" "array:length"
         "splitString" "format" "formatTime" "parseTimestamp" "lower" "upper" "text:length"
         "replace" "crypto:md5" "crypto:sha1" "crypto:sha256" "text:substring" "text:trim"
@@ -254,6 +380,7 @@ proof fn lemma_leaf(name: Text)
     match leaf_of(name)->0 {
         Leaf::Time(_) => lemma_part(name),
         Leaf::Math => lemma_math(name),
+        Leaf::Characters | Leaf::Substring | Leaf::Trim => lemma_text(name),
         _ => lemma_plain(name),
     }
 }
@@ -312,7 +439,7 @@ pub(super) proof fn lemma_only(call: Call, names: Seq<&str>)
 /// What is said of a call of a function of this module, or else the vendor's answer.
 spec fn leaf_or_vendors(leaf: Leaf, call: Call, depth: nat) -> super::OfRow {
     |q: Asked|
-        match leaf_given(q, leaf, call.name@, args_of(call)) {
+        match leaf_given(q, leaf, call.name@, args_of(call), depth) {
             Some(v) => v,
             None => vendors_worth(call, depth)(q),
         }
@@ -343,31 +470,81 @@ proof fn lemma_one_of_part(part: TimePart, millis: int, zone: Text)
     hide(date_part);
 }
 
-/// What is said of a call is no list and no map.
-proof fn lemma_one_string_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>)
+/// The same of a number of a field.
+proof fn lemma_one_number(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, depth: nat)
+    requires
+        leaf is Math || leaf is Round,
     ensures
-        leaf_given(q, leaf, name, args) matches Some(v) ==> one_string(v),
+        leaf_given(q, leaf, name, args, depth) matches Some(v) ==> one_string(v),
 {
     hide(cast);
     hide(math_of);
     hide(round_of);
     hide(part_of);
     hide(named_value);
-    assert forall|v: Value| one_string(#[trigger] math_of(name, v)) by {
+    hide(text_length_given);
+    hide(substring_given);
+    hide(trim_given);
+    if let Some(v) = named_value(q, args, "field"@) {
         lemma_one_of_math(name, v);
     }
     assert forall|how: Text, v: Value|
         (#[trigger] round_of(q, how, v)) matches Some(r) ==> one_string(r) by {
         lemma_one_of_round(q, how, v);
     }
+}
+
+/// The same of a time and of its parts.
+proof fn lemma_one_time(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, depth: nat)
+    requires
+        leaf is Time || leaf is Now || leaf is Start || leaf is End,
+    ensures
+        leaf_given(q, leaf, name, args, depth) matches Some(v) ==> one_string(v),
+{
+    hide(cast);
+    hide(math_of);
+    hide(round_of);
+    hide(part_of);
+    hide(named_value);
+    hide(text_length_given);
+    hide(substring_given);
+    hide(trim_given);
     assert forall|part: TimePart, millis: int, zone: Text|
         one_string(#[trigger] part_of(part, millis, zone)) by {
         lemma_one_of_part(part, millis, zone);
     }
-    if leaf is Now || leaf is Start || leaf is End {
+    if !(leaf is Time) {
         assert forall|t: int| one_string(#[trigger] millis(Value::Time(t))) by {
             reveal(cast);
         }
+    }
+}
+
+/// What is said of a call is no list and no map.
+proof fn lemma_one_string_given(
+    q: Asked,
+    leaf: Leaf,
+    name: Text,
+    args: Seq<(Text, Arg)>,
+    depth: nat,
+)
+    requires
+        !of_a_text(leaf),
+    ensures
+        leaf_given(q, leaf, name, args, depth) matches Some(v) ==> one_string(v),
+{
+    hide(math_given);
+    hide(round_given);
+    hide(time_given);
+    hide(text_length_given);
+    hide(substring_given);
+    hide(trim_given);
+    match leaf {
+        Leaf::Math | Leaf::Round => lemma_one_number(q, leaf, name, args, depth),
+        Leaf::Time(_) | Leaf::Now | Leaf::Start | Leaf::End => {
+            lemma_one_time(q, leaf, name, args, depth);
+        },
+        _ => {},
     }
 }
 
@@ -410,6 +587,12 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Time(DatePart::Yearday))
     } else if math_of_one(name) {
         Some(Leaf::Math)
+    } else if name == "text:length" {
+        Some(Leaf::Characters)
+    } else if name == "text:substring" {
+        Some(Leaf::Substring)
+    } else if name == "text:trim" {
+        Some(Leaf::Trim)
     } else {
         None
     }
@@ -534,6 +717,63 @@ fn fits_round(call: &Call) -> bool {
     call.only(&of)
 }
 
+/// The same of `text:length()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Characters),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_string(call: &Call) -> bool {
+    let of = ["string", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "string"@ && n[1]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `text:substring()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Substring),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_places(call: &Call) -> bool {
+    let of = ["string", "begin", "end", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "string"@ && n[1]@ == "begin"@ && n[2]@ == "end"@ && n[3]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `text:trim()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Trim),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_mode(call: &Call) -> bool {
+    let of = ["field", "mode", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "field"@ && n[1]@ == "mode"@ && n[2]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
 /// Whether a call gives only parameters that its function has, each once.
 #[verus_spec(r =>
     requires
@@ -549,6 +789,47 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Base64 | Leaf::Hex => fits_charset(call),
         Leaf::Time(_) => fits_time(call),
         Leaf::Round => fits_round(call),
+        Leaf::Characters => fits_string(call),
+        Leaf::Substring => fits_places(call),
+        Leaf::Trim => fits_mode(call),
+    }
+}
+
+/// The side that `text:trim()` writes, both when it writes none.
+#[verus_spec(r =>
+    ensures
+        r matches Some(mode) ==> written_or(args_of(*call), "mode"@, "both"@) == Some(mode@),
+        r is None ==> written_or(args_of(*call), "mode"@, "both"@) is None,
+)]
+fn mode_of(call: &Call) -> Option<String> {
+    match given(call, "mode") {
+        None => Some("both".to_owned()),
+        Some(arg) => arg.literal(),
+    }
+}
+
+/// The place in a text that a parameter of `text:substring()` writes.
+#[verus_spec(r =>
+    ensures
+        ({
+            let args = args_of(*call);
+            match r {
+                Written::LeftOut => argument(args, name@) is None,
+                Written::Number(n) => argument(args, name@) is Some && written_int(written_of(args, name@)) == Some(n as int),
+                Written::Other => argument(args, name@) is Some && written_int(written_of(args, name@)) is None,
+            }
+        }),
+)]
+fn place_of(call: &Call, name: &str) -> Written {
+    let Some(arg) = given(call, name) else {
+        return Written::LeftOut;
+    };
+    match arg.literal() {
+        Some(written) => match read_number(written.as_str()) {
+            Some(Read::Int(n)) => Written::Number(n),
+            _ => Written::Other,
+        },
+        None => Written::Other,
     }
 }
 
@@ -593,11 +874,11 @@ impl Lowerer<'_> {
         }
         proof! {
             lemma_leaf(call.name@);
-            assert forall|q: Asked| q.cols == place.cols implies #[trigger] call_value(q, *call, depth) == (match leaf_given(q, leaf, call.name@, args) {
+            assert forall|q: Asked| q.cols == place.cols implies #[trigger] call_value(q, *call, depth) == (match leaf_given(q, leaf, call.name@, args, depth) {
                 Some(v) => v,
                 None => vendors_worth(*call, depth)(q),
             }) by {
-                assert(said_of(q, call.name@, args, depth) == leaf_given(q, leaf, call.name@, args));
+                assert(said_of(q, call.name@, args, depth) == leaf_given(q, leaf, call.name@, args, depth));
                 assert(named_as(q, args));
             }
         }
@@ -605,6 +886,10 @@ impl Lowerer<'_> {
             Leaf::Now => (self.now_value(cols, call.at), Ty::Num),
             Leaf::Start => (self.edge_value(true, cols, call.at), Ty::Num),
             Leaf::End => (self.edge_value(false, cols, call.at), Ty::Num),
+            Leaf::Characters | Leaf::Substring | Leaf::Trim => {
+                let boxed = self.boxed_worth(call, cols);
+                (self.of_an_expression(leaf, call, cols, boxed), Ty::Any)
+            }
             _ => {
                 let boxed = self.boxed_worth(call, cols);
                 self.leaf_or_box(leaf, call, cols, boxed)
@@ -622,11 +907,97 @@ impl Lowerer<'_> {
         Some((r, ty))
     }
 
+    /// The functions of the characters of a text, which is an expression and stands one
+    /// deeper than the call.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            of_a_text(leaf),
+            has_value(old(self).place(*cols), boxed, Ty::Any, vendors_worth(*call, old(self).depth as nat)),
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r, Ty::Any, leaf_or_vendors(leaf, *call, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 4nat,
+    )]
+    fn of_an_expression(&mut self, leaf: Leaf, call: &Call, cols: &Columns, boxed: Term) -> Term {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+            let ghost args = args_of(*call);
+            let ghost asked = boxed;
+        }
+        let name = match leaf {
+            Leaf::Trim => "field",
+            _ => "string",
+        };
+        let Some(arg) = given(call, name) else {
+            proof! {
+                assert forall|q: Asked| leaf_given(q, leaf, call.name@, args, depth) is None by {
+                    lemma_text_gives(q, leaf, call.name@, args, depth);
+                }
+            }
+            return boxed;
+        };
+        let value = self.part(arg, cols);
+        proof_decl! { let ghost read = value; }
+        let r = self.characters_of(leaf, call, value, boxed);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies {
+                let v = leaf_or_vendors(leaf, *call, depth)(q);
+                worth(w, r, s, v) && one_string(v)
+            } by {
+                assert(worth(w, asked, s, vendors_worth(*call, depth)(q)));
+                assert(worth(w, read, s, expr_arg(q, *arg, depth + 1)));
+                lemma_text_gives(q, leaf, call.name@, args, depth);
+            }
+        }
+        r
+    }
+
+    /// What such a function gives for the value of its text.
+    #[verus_spec(r =>
+        requires
+            of_a_text(leaf),
+        ensures
+            forall|w: World, s: Scope, v: Value, v0: Value|
+                #![trigger worth(w, value, s, v), worth(w, boxed, s, v0)]
+                worth(w, value, s, v) && one_string(v) && worth(w, boxed, s, v0) ==> worth(w, r, s,
+                    match text_gives(leaf, args_of(*call), v) { Some(x) => x, None => v0 }),
+            forall|v: Value| (#[trigger] text_gives(leaf, args_of(*call), v)) matches Some(x) ==> one_string(x),
+    )]
+    fn characters_of(&self, leaf: Leaf, call: &Call, value: Term, boxed: Term) -> Term {
+        match leaf {
+            Leaf::Characters => self.count_characters(value, boxed, call.at),
+            Leaf::Trim => match mode_of(call) {
+                Some(mode) => self.trim_characters(value, mode.as_str(), boxed, call.at),
+                None => boxed,
+            },
+            _ => {
+                let begin = match place_of(call, "begin") {
+                    Written::LeftOut => Some(0),
+                    Written::Number(n) => Some(n),
+                    Written::Other => None,
+                };
+                match (begin, place_of(call, "end")) {
+                    (Some(begin), Written::LeftOut) => {
+                        self.cut_characters(value, begin, None, boxed, call.at)
+                    }
+                    (Some(begin), Written::Number(end)) => {
+                        self.cut_characters(value, begin, Some(end), boxed, call.at)
+                    }
+                    _ => boxed,
+                }
+            }
+        }
+    }
+
     /// The same of those that are the vendor's for some values of a field.
     #[verus_spec(r =>
         requires
             leaf_of(call.name@) == Some(leaf),
             !(leaf is Now || leaf is Start || leaf is End),
+            !of_a_text(leaf),
             has_value(self.place(*cols), boxed, Ty::Any, vendors_worth(*call, self.depth as nat)),
         ensures
             has_value(self.place(*cols), r.0, r.1, leaf_or_vendors(leaf, *call, self.depth as nat)),
@@ -652,7 +1023,12 @@ impl Lowerer<'_> {
             Leaf::Time(part) => self.dated(call, cols, boxed, part),
             Leaf::Round => self.round(call, cols, boxed),
             Leaf::Math => self.math_one(call, cols, boxed),
-            Leaf::Now | Leaf::Start | Leaf::End => boxed,
+            Leaf::Now
+            | Leaf::Start
+            | Leaf::End
+            | Leaf::Characters
+            | Leaf::Substring
+            | Leaf::Trim => boxed,
         };
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies {
@@ -661,7 +1037,7 @@ impl Lowerer<'_> {
             } by {
                 let v0 = vendors_worth(*call, depth)(q);
                 assert(worth(w, asked, s, v0) && one_string(v0));
-                lemma_one_string_given(q, leaf, call.name@, args_of(*call));
+                lemma_one_string_given(q, leaf, call.name@, args_of(*call), depth);
             }
         }
         (r, ty)
