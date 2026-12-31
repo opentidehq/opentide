@@ -1343,6 +1343,9 @@ pub(in crate::kql) open spec fn sum(
 }
 
 /// `-a` of a number or a span.
+///
+/// Known difference (#5624): the smallest `long` is missing here, where KQL's
+/// wraps round to itself, as measured.
 pub(in crate::kql) open spec fn negated(a: Comes, ty: Type) -> Comes {
     if number_type(ty) || ty == Type::Span {
         mapped(a, |v: Value| arithmetic(Operation::Multiply, one(v), Value::Int(-1)))
