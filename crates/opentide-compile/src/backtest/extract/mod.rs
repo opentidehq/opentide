@@ -39,6 +39,7 @@ mod sentinel_one;
 mod shown;
 mod splunk;
 mod sysdig;
+pub mod meaning;
 pub mod unsupported;
 
 /// What a block says about when its rule runs and what it raises.
@@ -270,35 +271,64 @@ pub fn read(
 ///
 /// [`Unsupported`]: as [`read`] says, and [`Unsupported::Kind`] for a rule in
 /// YARA, whose query reads a file and no events (RFC 0045 leaves it out).
+#[verus_spec(r =>
+    ensures
+        r matches Ok(level) ==> meaning::says(platform, *block, level),
+        r is Err ==> meaning::refused(platform, *block),
+)]
 pub fn level(
     platform: PlatformId,
     rule_uuid: &str,
     block: &Json,
     tenant_setup: &Json,
 ) -> Result<Level, Unsupported> {
-    match platform {
-        PlatformId::Bitdefender => Err(outside()),
-        PlatformId::Harfanglab => harfanglab::level(block),
-        PlatformId::Sysdig => {
-            let mut level = sysdig::level();
-            level.alert.payload = shown::payload(platform, block, &level.alert.unit);
-            Ok(level)
-        }
+    let mut level = match platform {
+        PlatformId::Bitdefender => return Err(outside()),
+        PlatformId::Harfanglab => return harfanglab::level(block),
+        PlatformId::Sysdig => sysdig::level(),
         _ => {
-            let mut level = read(platform, rule_uuid, block, tenant_setup)?.level;
-            level.alert.payload = shown::payload(platform, block, &level.alert.unit);
-            Ok(level)
+            // As in `read`: what no backtest replays is decided before a
+            // platform's file reads the block.
+            if let Some(reason) = unsupported::kind(platform, block) {
+                return Err(reason);
+            }
+            match platform {
+                PlatformId::Sentinel => sentinel::level(block, tenant_setup)?,
+                PlatformId::CarbonBlackCloud => carbon_black::level(),
+                _ => not_proved_yet(platform, rule_uuid, block, tenant_setup)?,
+            }
         }
-    }
+    };
+    level.alert.payload = shown::payload(platform, block, &level.alert.unit);
+    Ok(level)
+}
+
+/// The alert level of a platform that is not proved yet, as [`read`] gives it.
+// proved next, #5252
+#[verus_verify(external_body)]
+fn not_proved_yet(
+    platform: PlatformId,
+    rule_uuid: &str,
+    block: &Json,
+    tenant_setup: &Json,
+) -> Result<Level, Unsupported> {
+    read(platform, rule_uuid, block, tenant_setup).map(|read| read.level)
 }
 
 /// Why a YARA rule has no alert level.
+#[verus_verify]
 fn outside() -> Unsupported {
     Unsupported::Kind("a YARA rule reads a file and not events, so it has no module".to_owned())
 }
 
 /// A rule that an agent holds each event to, and that raises an alert for each it
 /// matches.
+#[verus_spec(level =>
+    ensures
+        meaning::each_event(level),
+        level.alert.dedup is None,
+        level.missing@.len() == 0,
+)]
 fn on_the_agent() -> Level {
     Level::new(
         plain_alert(plain_schedule(When::Stream, None), Of::Event),

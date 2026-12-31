@@ -20,6 +20,8 @@ use regex::Regex;
 use crate::Json;
 
 /// What the alerts of `block` show, each of a `unit`.
+// proved next, #5252
+#[verus_verify(external_body)]
 pub(super) fn payload(platform: PlatformId, block: &Json, unit: &Unit) -> Vec<(String, Shown)> {
     let mut all = All(Vec::new());
     match platform {

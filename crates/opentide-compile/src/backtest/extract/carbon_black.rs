@@ -12,9 +12,10 @@
 
 use std::time::Duration;
 
-use opentide_lower::alert::{Alert, Dedup as Same, Schedule as Timing, Unit as Of, When};
+use opentide_lower::alert::{Dedup as Same, Unit as Of, When};
+use vstd::prelude::*;
 
-use super::{Extracted, Read, Unsupported};
+use super::{Extracted, Read, Unsupported, plain_alert, plain_schedule};
 use crate::Json;
 use crate::backtest::level::Level;
 use crate::backtest::schedule::Clock;
@@ -25,10 +26,13 @@ use crate::backtest::{
 };
 use crate::carbon_black::watchlist;
 
+pub mod meaning;
+
 /// How long Carbon Black Cloud keeps the events a process search reads (A.11).
 const RETENTION: Duration = Duration::from_hours(30 * 24);
 
 /// The column a Carbon Black Cloud alert is grouped by.
+#[verus_verify]
 const GROUP: &str = "threat_id";
 
 /// The schedule and alert model of `block`, a Carbon Black Cloud watchlist
@@ -36,9 +40,7 @@ const GROUP: &str = "threat_id";
 /// that tenant's `setup` (its `watchlist` is the default of a block that names
 /// none, read by the function deploy uses).
 pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
-    let mut alert = Alert::new(Timing::new(When::Stream, None), Of::Event);
-    alert.dedup = Some(Same::Columns(vec![GROUP.to_owned()], None));
-    let level = Level::new(alert, Clock::Event);
+    let level = level();
     let own = block
         .get("watchlist")
         .and_then(Json::as_str)
@@ -65,6 +67,16 @@ pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupporte
         },
         level,
     })
+}
+
+/// The alert level of a watchlist rule, the same for every block.
+#[verus_spec(level => ensures meaning::says(level))]
+pub(super) fn level() -> Level {
+    let mut alert = plain_alert(plain_schedule(When::Stream, None), Of::Event);
+    let by = vec![GROUP.to_owned()];
+    proof! { assert(by.deep_view() =~= seq!["threat_id"@]); }
+    alert.dedup = Some(Same::Columns(by, None));
+    Level::new(alert, Clock::Event)
 }
 
 #[cfg(test)]

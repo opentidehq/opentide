@@ -22,6 +22,7 @@
 use opentide_schema::platforms::PlatformId;
 
 use opentide_spl::{SyntaxKind as K, SyntaxNode};
+use vstd::prelude::*;
 
 use super::Unsupported;
 use crate::Json;
@@ -67,15 +68,34 @@ const SIGNALS: &str = "signals";
 
 /// The reason `block` has no replay but the vendor's own engine may replay it:
 /// the learned methods. `None` for every other rule. [`kind`] answers it too.
+#[verus_spec(r => ensures r is Some ==> has_kinds(platform))]
 pub fn native_candidate(platform: PlatformId, block: &Json) -> Option<&'static str> {
     match platform {
-        PlatformId::Elastic => (block.get("type").and_then(Json::as_str)
-            == Some("machine_learning"))
-        .then_some(ELASTIC_MACHINE_LEARNING),
+        PlatformId::Elastic => {
+            let machine_learning = match block.get("type") {
+                Some(kind) => match kind.as_str() {
+                    Some(kind) => kind == "machine_learning",
+                    None => false,
+                },
+                None => false,
+            };
+            if machine_learning {
+                Some(ELASTIC_MACHINE_LEARNING)
+            } else {
+                None
+            }
+        }
         PlatformId::Datadog => match datadog_method(block) {
-            Some("anomaly") => Some(DATADOG_ANOMALY),
-            Some("impossible_travel") => Some(DATADOG_IMPOSSIBLE_TRAVEL),
-            _ => None,
+            Some(method) => {
+                if method == "anomaly" {
+                    Some(DATADOG_ANOMALY)
+                } else if method == "impossible_travel" {
+                    Some(DATADOG_IMPOSSIBLE_TRAVEL)
+                } else {
+                    None
+                }
+            }
+            None => None,
         },
         _ => None,
     }
@@ -84,17 +104,36 @@ pub fn native_candidate(platform: PlatformId, block: &Json) -> Option<&'static s
 /// Why `block`, a rule's `platform` block, has no backtest, when the reason is
 /// its kind and not its platform; `None` for a rule that has one (or whose
 /// platform has none, which its own file says).
+#[verus_spec(r => ensures r is Some ==> has_kinds(platform))]
 pub fn kind(platform: PlatformId, block: &Json) -> Option<Unsupported> {
     let reason = match platform {
-        PlatformId::Splunk => splunk(block).map(str::to_owned),
-        PlatformId::Datadog => datadog(block).map(str::to_owned),
+        PlatformId::Splunk => splunk(block),
+        PlatformId::Datadog => datadog(block),
         _ => None,
     };
-    reason
-        .or_else(|| native_candidate(platform, block).map(str::to_owned))
-        .map(Unsupported::Kind)
+    let reason = match reason {
+        Some(reason) => Some(reason),
+        None => native_candidate(platform, block),
+    };
+    match reason {
+        Some(reason) => Some(Unsupported::Kind(reason.to_owned())),
+        None => None,
+    }
 }
 
+// Ghost only, erased from a normal build.
+verus! {
+
+/// The platforms that have a rule kind no backtest replays.
+pub open spec fn has_kinds(platform: PlatformId) -> bool {
+    platform == PlatformId::Elastic || platform == PlatformId::Splunk || platform
+        == PlatformId::Datadog
+}
+
+} // verus!
+
+// proved next, #5252
+#[verus_verify(external_body)]
 fn splunk(block: &Json) -> Option<&'static str> {
     let query = block.get("query").and_then(Json::as_str)?;
     match opentide_spl::syntax_tree(query) {
@@ -561,6 +600,8 @@ fn squeeze(search: &str) -> String {
     text
 }
 
+// proved next, #5252
+#[verus_verify(external_body)]
 fn datadog_method(block: &Json) -> Option<&str> {
     block
         .get("detection")
@@ -568,6 +609,8 @@ fn datadog_method(block: &Json) -> Option<&str> {
         .and_then(Json::as_str)
 }
 
+// proved next, #5252
+#[verus_verify(external_body)]
 fn datadog(block: &Json) -> Option<&'static str> {
     if datadog_method(block) == Some("third_party") {
         return Some(DATADOG_THIRD_PARTY);

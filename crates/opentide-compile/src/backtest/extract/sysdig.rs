@@ -5,8 +5,12 @@ use super::{Read, Unsupported, on_the_agent};
 use crate::Json;
 use crate::backtest::level::Level;
 use opentide_schema::platforms::PlatformId;
+use vstd::prelude::*;
+
+pub mod meaning;
 
 /// The alert level of a rule: the agent raises an alert for each event.
+#[verus_spec(level => ensures meaning::says(level))]
 pub(super) fn level() -> Level {
     let mut level = on_the_agent();
     level.missing.push(
