@@ -66,9 +66,9 @@ mod gathering;
 mod group_row;
 #[cfg(verus_keep_ghost)]
 mod grouped;
-mod joins;
 #[cfg(verus_keep_ghost)]
 mod grouping;
+mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
 #[cfg(verus_keep_ghost)]

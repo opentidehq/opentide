@@ -12,6 +12,7 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::{json as formal, module as means, value::Text};
 use opentide_yaral::reading::{Line, Query, Says, Sign};
+use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, reads};
@@ -32,6 +33,7 @@ use super::query::{
 use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
 #[cfg(verus_keep_ghost)]
 use super::sifted::sets_turned;
+use super::sliding::far_end;
 use super::tail::is_true;
 use super::{Ctx, Lowering};
 use crate::form::{
