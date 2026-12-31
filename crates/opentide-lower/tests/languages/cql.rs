@@ -1922,3 +1922,22 @@ fn a_grouping_that_counts_keeps_so_many_groups_and_counts_in_part_past_them() {
         assert!(made.contains(r#""missing_key":"same""#), "{query}: {made}");
     }
 }
+
+/// A `%s` that the page of `format()` gives no meaning is the vendor's: `,` groups
+/// the digits of a number, and the page lists the length `h` for a whole number only,
+/// and no length `l`. A field that no `%` reads changes nothing in the text.
+#[test]
+fn a_specifier_that_the_page_gives_no_meaning_is_the_vendors_call() {
+    let boxed = |query: &str| {
+        let module = lower(query, &Definitions::default())
+            .unwrap()
+            .module
+            .write();
+        module.contains(r#""box":"format""#)
+    };
+    for of in ["%,s", "%,.4s", "%hs", "%ls", "%lx"] {
+        assert!(boxed(&format!("y := format(\"{of}\", field=a)")), "{of}");
+    }
+    assert!(!boxed(r#"y := format("%.4s", field=a)"#));
+    assert!(!boxed(r#"y := format("%s", field=[a, b])"#));
+}

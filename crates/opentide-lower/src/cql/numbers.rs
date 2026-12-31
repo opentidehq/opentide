@@ -56,6 +56,7 @@ use opentide_cql::reading::{Arg, Call};
 
 pub(super) mod based;
 pub(super) mod digit_texts;
+pub(super) mod formats;
 pub(super) mod lasting;
 pub(super) mod made;
 mod parsed;

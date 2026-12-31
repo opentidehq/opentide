@@ -7988,6 +7988,28 @@
   ]
  },
  {
+  "name": "format writes a new line for %n and no character at a bare point",
+  "query": "y := format(\"[%.s]%n%s\", field=[a, a])",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "a": "abc"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "abc",
+    "y": "[]\nabc"
+   }
+  ]
+ },
+ {
   "name": "format takes a field by its number",
   "query": "y := format(\"%2$s/%1$s\", field=[a, b])",
   "covers": [

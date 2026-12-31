@@ -39,6 +39,8 @@ use super::super::expr::Ty;
 use super::super::expr::{has_value, vendors_worth};
 use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::format::{format_given, formatted};
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{
     duration_given, is_math, math_given, math_of, parse_int_given, round_given, round_of,
     subnet_given,
@@ -54,11 +56,12 @@ use super::super::meaning::times::{TimePart, part_of, time_given, time_part_of};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::{
     array_length_given, call_value, concat_array_given, field_value, given as said_of,
-    has_parameter, named_as, named_value, param_given, split_string_given, takes, window_value,
-    written_int,
+    has_parameter, listed_fields, named_as, named_value, param_given, split_string_given, takes,
+    window_value, written_int,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, args_of, argument, expr_arg, millis, room};
+use super::super::meaning::{Asked, args_of, argument, expr_arg, literal_of, millis, other, room};
+use super::super::numbers::formats::Formatted;
 use super::super::numbers::lasting::lasting;
 use super::super::numbers::two::{Pair, pair};
 #[cfg(verus_keep_ghost)]
@@ -122,6 +125,8 @@ pub(super) enum Leaf {
     Parameter,
     /// `parseInt()`.
     Integer,
+    /// `format()`.
+    Format,
 }
 
 /// What a parameter writes where a whole number is asked for.
@@ -206,6 +211,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Parameter)
     } else if name == "parseInt"@ {
         Some(Leaf::Integer)
+    } else if name == "format"@ {
+        Some(Leaf::Format)
     } else if pair_of(name) is Some {
         Some(Leaf::Pair(pair_of(name)->0))
     } else {
@@ -239,6 +246,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Joined => concat_array_given(q, args),
         Leaf::Parameter => param_given(q, args),
         Leaf::Integer => parse_int_given(q, args),
+        Leaf::Format => format_given(q, args),
     }
 }
 
@@ -341,6 +349,7 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
             == "separator"@ || of == "suffix"@,
         Leaf::Parameter => of == "parameter"@,
         Leaf::Integer => of == "field"@ || of == "radix"@ || of == "endian"@,
+        Leaf::Format => of == "format"@ || of == "field"@ || of == "timezone"@,
         Leaf::Pair(pair) => of == first_of(pair) || of == second_of(pair),
     }
 }
@@ -643,6 +652,16 @@ proof fn lemma_one_replaced(q: Asked, args: Seq<(Text, Arg)>)
     }
 }
 
+/// A format is a text, or nothing.
+proof fn lemma_one_formatted(q: Asked, args: Seq<(Text, Arg)>)
+    ensures
+        format_given(q, args) matches Some(v) ==> one_string(v),
+{
+    hide(formatted);
+    hide(literal_of);
+    hide(listed_fields);
+}
+
 /// What is said of a call is no list and no map.
 #[verifier::spinoff_prover]
 proof fn lemma_one_string_given(
@@ -669,6 +688,7 @@ proof fn lemma_one_string_given(
     hide(substring_given);
     hide(trim_given);
     hide(subnet_given);
+    hide(format_given);
     match leaf {
         Leaf::Math | Leaf::Round => lemma_one_number(q, leaf, name, args, depth),
         Leaf::Time(_) | Leaf::Now | Leaf::Start | Leaf::End => {
@@ -677,6 +697,7 @@ proof fn lemma_one_string_given(
         Leaf::Replace => lemma_one_replaced(q, args),
         Leaf::Pair(pair) => lemma_one_of_pair(q, pair, name, args),
         Leaf::Subnet => super::super::numbers::subnets::lemma_one_subnet(q, args),
+        Leaf::Format => lemma_one_formatted(q, args),
         _ => {},
     }
 }
@@ -742,6 +763,8 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Parameter)
     } else if name == "parseInt" {
         Some(Leaf::Integer)
+    } else if name == "format" {
+        Some(Leaf::Format)
     } else {
         let of = pair(name)?;
         Some(Leaf::Pair(of))
@@ -1087,6 +1110,7 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Joined => fits_joined(call),
         Leaf::Parameter => fits_parameter(call),
         Leaf::Integer => fits_integer(call),
+        Leaf::Format => fits_format(call),
         Leaf::Pair(pair) => fits_pair(call, pair),
     }
 }
@@ -1124,6 +1148,25 @@ fn fits_integer(call: &Call) -> bool {
         lemma_parameters(call.name@);
         let n = of@;
         assert(n[0]@ == "field"@ && n[1]@ == "radix"@ && n[2]@ == "endian"@ && n[3]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `format()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Format),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_format(call: &Call) -> bool {
+    let of = ["format", "field", "timezone", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "format"@ && n[1]@ == "field"@ && n[2]@ == "timezone"@ && n[3]@ == "as"@);
         lemma_only(*call, n);
     }
     call.only(&of)
@@ -1232,6 +1275,37 @@ impl Lowerer<'_> {
                 let boxed = self.boxed_worth(call, cols);
                 (self.of_an_expression(leaf, call, cols, boxed), Ty::Any)
             }
+            Leaf::Format => match self.format_term(call, cols) {
+                // A conversion that is not proved yet.
+                Formatted::Pending => return self.other_worth(call, cols),
+                Formatted::Unsaid => (self.boxed_worth(call, cols), Ty::Any),
+                // The box is made only where it is used: making one asks for the whole row.
+                Formatted::Said(made, true) => {
+                    proof_decl! { let ghost built = made; }
+                    let boxed = self.boxed_worth(call, cols);
+                    proof_decl! { let ghost asked = boxed; }
+                    let r = self.hedged(made, true, boxed, cols, call.at);
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                            worth(w, r, s, call_value(q, *call, depth)) && one_string(call_value(q, *call, depth)) by {
+                            assert(worth(w, asked, s, vendors_worth(*call, depth)(q)));
+                            if !other(q, "parameter_default"@) {
+                                assert(format_given(q, args) matches Some(v) && worth(w, built, s, v));
+                            }
+                        }
+                    }
+                    (r, Ty::Str)
+                }
+                Formatted::Said(made, false) => {
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                            worth(w, made, s, call_value(q, *call, depth)) && one_string(call_value(q, *call, depth)) by {
+                            assert(format_given(q, args) matches Some(v) && worth(w, made, s, v));
+                        }
+                    }
+                    (made, Ty::Str)
+                }
+            },
             Leaf::Count | Leaf::Joined | Leaf::Parameter => {
                 let boxed = self.boxed_worth(call, cols);
                 self.of_more(leaf, call, cols, boxed)
@@ -1385,6 +1459,7 @@ impl Lowerer<'_> {
             !(leaf is Now || leaf is Start || leaf is End),
             !of_a_text(leaf),
             !reads_more(leaf),
+            !(leaf is Format),
             has_value(self.place(*cols), boxed, Ty::Any, vendors_worth(*call, self.depth as nat)),
         ensures
             has_value(self.place(*cols), r.0, r.1, leaf_or_vendors(leaf, *call, self.depth as nat)),
@@ -1430,7 +1505,8 @@ impl Lowerer<'_> {
             | Leaf::Trim
             | Leaf::Count
             | Leaf::Joined
-            | Leaf::Parameter => boxed,
+            | Leaf::Parameter
+            | Leaf::Format => boxed,
         };
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies {
