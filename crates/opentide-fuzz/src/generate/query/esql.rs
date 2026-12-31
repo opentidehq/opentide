@@ -885,15 +885,38 @@ impl Esql<'_, '_> {
             "mmr" => self.mmr(),
             "highlight" => self.highlight(),
             "dense_vector" => self.dense_vector(),
-            "fillnull" => format!(
-                "{} {} {} {}",
-                self.kw("fillnull"),
-                self.constant(),
-                self.kw("on"),
-                self.patterns(1, 2)
-            ),
+            "fillnull" => self.fill_null(),
             "unknown" => self.unknown_command(),
             else => format!("{} {}", self.kw("where"), self.boolean()),
+        )
+    }
+
+    /// `fillnull value on names`.
+    fn fill_null(&mut self) -> String {
+        format!(
+            "{} {} {} {}",
+            self.kw("fillnull"),
+            self.fill_value(),
+            self.kw("on"),
+            self.patterns(1, 2)
+        )
+    }
+
+    /// What `FILLNULL` fills with, Elasticsearch's `fillNullValue`: a decimal number
+    /// with a sign or none, a string, a boolean, `null`, `default` or a value
+    /// parameter. Its lexer reads no hexadecimal there, and its grammar takes no
+    /// unit and no array, which a constant elsewhere may have.
+    fn fill_value(&mut self) -> String {
+        let sign = *self.d.pick_ref(&["", "", "-", "+"]);
+        choose!(self.d;
+            4 => format!("{sign}{}", self.d.below(10_000)),
+            1 => format!("{sign}{}.{}", self.d.below(100), self.d.below(100)),
+            1 => format!("{sign}{}e{}", self.d.below(10) + 1, self.d.below(5)),
+            4 => self.string(),
+            1 => "null".to_owned(),
+            1 => self.kw("default"),
+            1 => (*self.d.pick_ref(&["true", "false"])).to_owned(),
+            else 1 => self.parameter().replacen("??", "?", 1),
         )
     }
 
@@ -1243,7 +1266,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("esql.rs"),
-            0xa70b_9f81_c5a8_7c03,
+            0xe5d8_665e_fe1e_7e48,
             |written| {
                 let stacks = [
                     None,
@@ -1347,6 +1370,21 @@ mod tests {
         }
         assert!((300..=900).contains(&wrong), "{wrong} of 3,000 drawn wrong");
         assert!(unknown > 0, "an unknown command is drawn");
+    }
+
+    /// #5587: `FILLNULL` takes fewer forms of value than a constant: no hexadecimal,
+    /// no unit and no array.
+    #[test]
+    fn every_fillnull_drawn_parses() {
+        for command in draws(2_000, None, 3, |e| e.fill_null()) {
+            let text = format!("from a | {command}");
+            let errors: Vec<_> = opentide_esql::analyze(&text)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.code.ends_with("_parse_error"))
+                .collect();
+            assert!(errors.is_empty(), "{text}: {errors:?}");
+        }
     }
 
     #[test]

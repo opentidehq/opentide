@@ -1072,6 +1072,12 @@ mod tests {
             "FROM a | FILLNULL 1 day ON b",
             "FROM a | FILLNULL [1] ON b",
             "FROM a | FILLNULL ??p ON b",
+            // #5587: no hexadecimal, no unit, no array of any kind.
+            "FROM a | FILLNULL 0xFFF ON b",
+            "FROM a | FILLNULL 39 days ON b",
+            "FROM a | FILLNULL [+30, 30] ON b",
+            "FROM a | FILLNULL [false, true] ON b",
+            "FROM a | FILLNULL [\"x\", \"\"] ON b",
         ] {
             let (tree, errors) = tree(source);
             assert!(errors > 0, "{source}\n{tree}");
