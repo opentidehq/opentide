@@ -26,8 +26,8 @@
 //! - `inputlookup` gives every column of its file. A row here may lack one that the
 //!   search never names (`plain::Inputlookup::columns`), since only the file has its name.
 //! - A subsearch that runs longer than Splunk lets it is cut short there; here it ends.
-//! - Which rows `multisearch` gives first where one of its searches has set or taken away
-//!   `_time`, or where two events have one time, is Splunk's.
+//! - Which rows `multisearch` and a streaming `append` give first where one of its searches has set, cut or taken
+//!   away `_time`, or where two events have one time, is Splunk's.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -44,7 +44,7 @@ use super::rows::{
     option_says, options_in, same_row, same_rows, shown, starred, whole, writable,
 };
 #[cfg(verus_keep_ghost)]
-use super::statistics::{honest, like, values_of, written_over};
+use super::statistics::{binned, honest, like, values_of, written_over};
 #[cfg(verus_keep_ghost)]
 use super::{Flow, Searched, boxed, on_row};
 #[cfg(verus_keep_ghost)]
@@ -144,7 +144,33 @@ pub open spec fn taken_rows(sub: Flow) -> Seq<Record> {
 }
 
 // ---- append
-/// `append`: "a `union` with the subsearch's first 50000 rows" (`commands.toml`), behind
+/// Whether each stage of a pipeline leaves `_time` whole: none is a `bin` of it.
+pub(in crate::spl) open spec fn whole_times(stages: Seq<plain::Stage>, n: int) -> bool {
+    forall|i: int|
+        0 <= i < n && i < stages.len() ==> !((#[trigger] stages[i]).does matches plain::Does::Bin(
+            words,
+        ) && (binned(stages[i], words@) matches Some(b) ==> b.1 == "_time"@))
+}
+
+/// `append` where all before it, and all of its subsearch, only stream events
+/// ([`all_stream`](super::all_stream)): Splunk runs both as one search over the events, so
+/// the rows run newest first through both, as many as there are. Splunk: over events 1 to
+/// 7, `h=a | append [search h!=a] | head 3` gives 7, 6, 5, where h=a has 6, 3, 1; and with
+/// 60000 events in the subsearch all are counted. `timed` says that `_time` is whole in
+/// both: `bin` cuts it, and the order is still that of the events.
+pub(in crate::spl) open spec fn append_streams(
+    timed: bool,
+    sub: Flow,
+    before: Flow,
+    after: Flow,
+) -> bool {
+    let both = seq![before, sub];
+    &&& mixed_cols(seq![before.cols, sub.cols], after)
+    &&& timed && after.cols.clock is Own ==> newest_first(after.rows)
+    &&& exists|whence: Seq<(int, int)>| #[trigger] woven(both, after.cols, after.rows, whence)
+}
+
+/// `append` in every other search ([`append_streams`]): "a `union` with the subsearch's first 50000 rows" (`commands.toml`), behind
 /// the others and in their order. Its options are boxes, and so is one at the start: "The
 /// 'append' command cannot be the first command in a search".
 pub(in crate::spl) open spec fn append_command(
@@ -230,8 +256,8 @@ pub open spec fn woven(
 }
 
 /// `multisearch`: "a `union` of its searches" (`commands.toml`), of two or more, at the
-/// start. Where `_time` is the events' own in each, the rows run newest first through all
-/// of them. Further down it is a box.
+/// start. Where `_time` is the events' own in each, and no `bin` cuts it, the rows run newest
+/// first through all of them. Further down it is a box.
 pub(in crate::spl) open spec fn multisearch_command(
     s: Searched,
     of: plain::Stage,
@@ -245,7 +271,11 @@ pub(in crate::spl) open spec fn multisearch_command(
         Some(parts) if first && of.options@.len() == 0 && parts@.len() >= 2 && forall|i: int|
             0 <= i < parts@.len() ==> streaming(#[trigger] parts@[i]) => {
             &&& mixed_cols(subs.map_values(|f: Flow| f.cols), after)
-            &&& after.cols.clock is Own ==> newest_first(after.rows)
+            &&& after.cols.clock is Own && (forall|i: int|
+                0 <= i < parts@.len() ==> ((#[trigger] parts@[i]) matches Some(p) ==> whole_times(
+                    p.stages@,
+                    p.stages@.len() as int,
+                ))) ==> newest_first(after.rows)
             &&& exists|whence: Seq<(int, int)>| #[trigger]
                 woven(subs, after.cols, after.rows, whence)
         },
@@ -350,7 +380,8 @@ pub open spec fn partners_of(
 /// those of the same name" where they have a value, and its values come as one text each
 /// ([`flat`]); with `overwrite=f` the row's own value stays where it has one. A field
 /// whose name begins with `_` is never the subsearch's (Splunk: `_time`, `_raw`,
-/// `_indextime` and a `_x` that `eval` set). A key that is a list is one text too.
+/// `_indextime` and a `_x` that `eval` set). A key that is a list is one text too, where the
+/// subsearch's replaces it, and with `overwrite=f` the list it was.
 pub open spec fn joined_field(
     s: Searched,
     left: Layout,
@@ -366,8 +397,6 @@ pub open spec fn joined_field(
     let from_sub = !internal(name) && !(other is Missing) && (over || mine is Missing);
     if from_sub {
         flat(other) is Some ==> like(v, Value::Str(flat(other)->0))
-    } else if fields.contains(name) && mine is List {
-        flat(mine) is Some ==> like(v, Value::Str(flat(mine)->0))
     } else {
         v == mine
     }
@@ -582,6 +611,26 @@ pub open spec fn picks_of(held: Seq<Value>) -> Seq<Seq<int>>
     }
 }
 
+/// The values of a key, each text once, at the first place it has.
+pub open spec fn each_once(v: Value) -> Value {
+    let items = values_of(v);
+    Value::List(
+        Seq::new(items.len(), |i: int| (i, items[i])).filter(
+            |p: (int, Value)|
+                forall|j: int| 0 <= j < p.0 ==> text_of(#[trigger] items[j]) != text_of(p.1),
+        ).map_values(|p: (int, Value)| p.1),
+    )
+}
+
+/// The keys that a row looks up, by whether it is with `OUTPUTNEW`.
+pub open spec fn keys_asked(only_new: bool, held: Seq<Value>) -> Seq<Value> {
+    if only_new {
+        held.map_values(|v: Value| each_once(v))
+    } else {
+        held
+    }
+}
+
 /// The rows of the file that a row finds: for each pick of its keys' values the rows that
 /// match, in the file's order, at most 100 in all. Splunk: with k of db1, web1 the rows of
 /// db1 come first; of 1500 rows it gives 100.
@@ -634,7 +683,8 @@ pub(in crate::spl) open spec fn lookup_said(cols: Layout, of: plain::Lookup) -> 
 /// Whether a row is one after a `lookup`. A row that lacks a key, or has a list of no
 /// value there, stays as it was; else each output field has what was found, and is taken
 /// away where nothing was. `OUTPUTNEW` writes a field only where the row lacks it (Splunk:
-/// not over `""`), each field on its own.
+/// not over `""`), each field on its own, and a value that its key has twice finds its rows
+/// once (Splunk: with k of x, x `OUTPUT` gives 6, 6 and `OUTPUTNEW` 6).
 pub(in crate::spl) open spec fn looked_up(
     s: Searched,
     cols: Layout,
@@ -649,7 +699,11 @@ pub(in crate::spl) open spec fn looked_up(
         same_row(to, row, was)
     } else {
         let table = (s.env.references)(of.name->0@);
-        let found = found_rows(table, of.keys@.map_values(|p: (String, String)| pair(p).0), held);
+        let found = found_rows(
+            table,
+            of.keys@.map_values(|p: (String, String)| pair(p).0),
+            keys_asked(of.only_new, held),
+        );
         &&& alike_but(to, row, was, names)
         &&& forall|i: int|
             0 <= i < of.outputs@.len() ==> {

@@ -33,7 +33,8 @@
 //! # What this leaves out
 //!
 //! - `sort` reads `0x1A` as 0, Splunk as 26 (#5632); and where its order of three
-//!   values goes round (`+5`, `,`, `-3`), any order is allowed.
+//!   values goes round (`+5`, `,`, `-3`; two addresses and a text such as `10.15:80`), any
+//!   order is allowed.
 //! - Splunk keeps the digits of a number that is written (`eval x=2.50` is `2.50`),
 //!   and a module has a double (2.5): `regex`, `rex` and `strcat` read its text.
 //! - `convert num` reads `0x1A` as 0 where Splunk keeps it, and `ctime` gives nothing
@@ -41,9 +42,6 @@
 //! - `nomv` of a list that `eval` did not make, `fillnull` of `_time`, `rex` and `sed`
 //!   of `_time` while it is the event's own, and `strcat` of a field of several values
 //!   are boxes, or say nothing of that field.
-//! - The order in which Splunk's export gives the events of a `search` that sorts
-//!   nothing is not always the order in the pipeline (round 1: the newest came last
-//!   there, and `streamstats` saw it first): the pipeline's is said.
 //! - `erex` and `spath` are boxes (`commands.toml`), and so is every function of
 //!   `convert` but `ctime` and `num`.
 //!
@@ -67,6 +65,8 @@ use super::super::values::typing::{Checked, checked, known, refused};
 use super::super::values::{Made, Ty, as_number, truth, value};
 #[cfg(verus_keep_ghost)]
 use super::super::{Layout, On, column_of, field, is_arrival, known_of, open_name, place_of};
+#[cfg(verus_keep_ghost)]
+use super::joined::flat;
 #[cfg(verus_keep_ghost)]
 use super::{Flow, Searched, boxed, on_row, shown_only};
 #[cfg(verus_keep_ghost)]
@@ -276,8 +276,9 @@ pub(in crate::spl) open spec fn in_run(s: Searched, on: On, of: plain::Search) -
     }
 }
 
-/// Whether `search` keeps a row: at the start, an event in its window that its terms
-/// hold of; further down, a row that its terms hold of.
+/// Whether `search` keeps a row: at the start, an event of its source (`events`, the
+/// profile's) in its window that its terms hold of; further down, a row that its terms
+/// hold of.
 pub(in crate::spl) open spec fn finds(
     s: Searched,
     cols: Layout,
@@ -287,7 +288,7 @@ pub(in crate::spl) open spec fn finds(
 ) -> bool {
     let on = on_row(s, cols, row);
     if first {
-        search_holds(on, of) && in_run(s, on, of)
+        at(row, "$source"@) == Value::Str("events"@) && search_holds(on, of) && in_run(s, on, of)
     } else {
         later_search_holds(on, of)
     }
@@ -328,7 +329,8 @@ pub(in crate::spl) open spec fn events_found(
 }
 
 /// `search`: at the start, the events it finds, newest first; further down, the rows
-/// it keeps, in their order. The columns are as they were.
+/// it keeps, in their order. The columns are as they were. Which stages see that order,
+/// [`step`](super::step) says.
 pub(in crate::spl) open spec fn search_command(
     s: Searched,
     of: plain::Stage,
@@ -1456,9 +1458,10 @@ pub(in crate::spl) open spec fn fillnull_command(
 /// How many rows `head` or `tail` takes: `limit=`, the number, or 10 (`commands.toml`,
 /// "10 without a number"). Both is no form Splunk has (Splunk: `head 3 limit=2` gives
 /// nothing), and neither is a number that is not whole digits (`head 2.5`, `head -1`,
-/// `head 1e1`). `head 0` and `head limit=0` give no row.
+/// `head 1e1`). Nor is 0 one: Splunk: "The number of results must be a positive number"
+/// of `head 0`, `head limit=0`, `tail 0` and `tail limit=0`.
 pub(in crate::spl) open spec fn how_many(of: plain::Stage, cut: plain::Cut) -> Option<nat> {
-    match option(of, "limit"@) {
+    let n = match option(of, "limit"@) {
         Some(t) => if cut.number is Some {
             None
         } else {
@@ -1468,6 +1471,11 @@ pub(in crate::spl) open spec fn how_many(of: plain::Stage, cut: plain::Cut) -> O
             Some(n) => whole(n@),
             None => Some(10),
         },
+    };
+    if n == Some(0nat) {
+        None
+    } else {
+        n
     }
 }
 
@@ -1606,27 +1614,57 @@ pub open spec fn number_start(t: Text) -> Option<Text> {
     }
 }
 
-/// How two texts stand in `sort`: "A text goes by the number it starts with, or else as
+/// The four numbers of an address, `10.0.0.9`: digits, four times, with points between.
+pub open spec fn octets(t: Text) -> Option<Seq<nat>> {
+    let parts = split(t, "."@);
+    if parts.len() == 4 && forall|i: int| 0 <= i < 4 ==> whole(#[trigger] parts[i]) is Some {
+        Some(parts.map_values(|p: Text| whole(p)->0))
+    } else {
+        None
+    }
+}
+
+/// How two lists of numbers stand: by the first in which they differ.
+pub open spec fn sizes_order(a: Seq<nat>, b: Seq<nat>) -> Order
+    decreases a.len(),
+{
+    if a.len() == 0 || a.len() != b.len() {
+        Order::Tied
+    } else if a[0] < b[0] {
+        Order::Before
+    } else if a[0] > b[0] {
+        Order::After
+    } else {
+        sizes_order(a.skip(1), b.skip(1))
+    }
+}
+
+/// How two texts stand in `sort`: two addresses by their four numbers (Splunk: 10.0.0.9,
+/// 10.0.0.10, 10.2.0.1, 10.10.0.1; 10.0.0.010 is tied with 10.0.0.10). Else "A text goes by the number it starts with, or else as
 /// a text" (`commands.toml`), where both start with one; else "Lexicographical order
 /// sorts items based on the values used to encode the items in computer memory"
 /// (page "sort"). Texts that start with the same number are tied: Splunk: `sort 0 v`
 /// of 10, 010, 10.0, 1e1, `10 a`, `10 b` and 10 gives 10, 010, `10 a`, `10 b`, 10.0,
 /// 1e1, 10, in no order of theirs.
 pub open spec fn text_order(a: Text, b: Text) -> Order {
-    match (number_start(a), number_start(b)) {
-        (Some(x), Some(y)) => keys(key(read_number(x)->0), key(read_number(y)->0)),
-        _ => texts(a, b),
+    if octets(a) is Some && octets(b) is Some {
+        sizes_order(octets(a)->0, octets(b)->0)
+    } else {
+        match (number_start(a), number_start(b)) {
+            (Some(x), Some(y)) => keys(key(read_number(x)->0), key(read_number(y)->0)),
+            _ => texts(a, b),
+        }
     }
 }
 
-/// The text a field gives `sort`; none where it has no value. Of several values, the
-/// first.
+/// The text a field gives `sort`; none where it has no value. Several values are one text,
+/// a line feed between them. Splunk: `sort 0 l` gives a, then the list of a and b, then
+/// that of a and c, then `a a`.
 pub open spec fn sort_text(v: Value) -> Option<Text> {
-    let items = listed(one(v));
-    if v is Missing || items.len() == 0 {
+    if v is Missing || listed(one(v)).len() == 0 {
         None
     } else {
-        text_of(items[0])
+        flat(one(v))
     }
 }
 
@@ -1701,8 +1739,25 @@ pub open spec fn sorted_from(
     rearranged(cols, from, rows) && in_order(s, cols, keys_of, rows)
 }
 
-/// Whether rows are all those of a table, in the order of some keys where the rows have
-/// one, and in any order where the keys go round among three of them.
+/// Whether the keys go round among three rows: the first does not go after the second, nor
+/// that after the third, but the first goes after the third. Splunk: so do 10.2.0.1,
+/// 10.10.0.1 and `10.15:80`, of which the first two are addresses.
+pub open spec fn goes_round(
+    s: Searched,
+    cols: Layout,
+    keys_of: Seq<(Text, bool)>,
+    rows: Seq<Record>,
+    i: int,
+    j: int,
+    k: int,
+) -> bool {
+    let order = |a: int, b: int| rows_order(s, cols, keys_of, keys_of.len(), rows[a], rows[b]);
+    &&& 0 <= i < rows.len() && 0 <= j < rows.len() && 0 <= k < rows.len()
+    &&& !(order(i, j) is After) && !(order(j, k) is After) && order(i, k) is After
+}
+
+/// Whether rows are all those of a table: in the order of some keys, or in any order where
+/// the keys go round among three of them.
 pub open spec fn sorts(
     s: Searched,
     cols: Layout,
@@ -1711,8 +1766,8 @@ pub open spec fn sorts(
     rows: Seq<Record>,
 ) -> bool {
     ||| sorted_from(s, cols, keys_of, from, rows)
-    ||| rearranged(cols, from, rows) && !exists|other: Seq<Record>| #[trigger]
-        sorted_from(s, cols, keys_of, from, other)
+    ||| rearranged(cols, from, rows) && exists|i: int, j: int, k: int| #[trigger]
+        goes_round(s, cols, keys_of, from, i, j, k)
 }
 
 /// The direction of the nearest key before `i` whose sign stands apart: down for `-`.
@@ -2270,6 +2325,33 @@ pub open spec fn converted_layout(cols: Layout, cs: Seq<Converted>, n: nat) -> L
     }
 }
 
+/// Whether no field is read twice. Splunk refuses one that is, "specified multiple times".
+pub open spec fn read_once(cs: Seq<Converted>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < cs.len() ==> (#[trigger] cs[i]).from != (#[trigger] cs[j]).from
+}
+
+/// Whether what `convert` makes of a row, and of each before it, is said. After a time with
+/// a fraction of a second, Splunk writes one with every later time too (`00:00:07.0`).
+pub open spec fn said_up_to(
+    s: Searched,
+    cols: Layout,
+    cs: Seq<Converted>,
+    format: Text,
+    rows: Seq<Record>,
+    i: int,
+) -> bool {
+    forall|j: int|
+        0 <= j <= i < rows.len() ==> converted(
+            s,
+            cols,
+            cs,
+            format,
+            cs.len(),
+            #[trigger] rows[j],
+        ) is Some
+}
+
 /// `convert`: "`ctime` and `num`; the others are a box" (`commands.toml`).
 pub(in crate::spl) open spec fn convert_command(
     s: Searched,
@@ -2281,22 +2363,19 @@ pub(in crate::spl) open spec fn convert_command(
 ) -> bool {
     let format = time_format(of);
     match conversions(words@) {
-        Some(cs) if cs.len() > 0 && options_in(of, seq!["timeformat"@]) && forall|i: int|
+        Some(cs) if cs.len() > 0 && options_in(of, seq!["timeformat"@]) && read_once(cs) && forall|
+            i: int,
+        |
             0 <= i < cs.len() ==> writable(before.cols, (#[trigger] cs[i]).to) => {
             &&& after.cols == converted_layout(before.cols, cs, cs.len())
             &&& after.rows.len() == before.rows.len()
             &&& forall|i: int|
-                0 <= i < before.rows.len() ==> match converted(
-                    s,
-                    before.cols,
-                    cs,
-                    format,
-                    cs.len(),
-                    #[trigger] before.rows[i],
-                ) {
-                    Some(row) => same_row(after.cols, after.rows[i], row),
-                    None => true,
-                }
+                0 <= i < before.rows.len() && said_up_to(s, before.cols, cs, format, before.rows, i)
+                    ==> same_row(
+                    after.cols,
+                    after.rows[i],
+                    converted(s, before.cols, cs, format, cs.len(), #[trigger] before.rows[i])->0,
+                )
         },
         _ => boxed(before, after),
     }
@@ -2468,18 +2547,41 @@ pub(in crate::spl) open spec fn boxes(
         super::a_table(after) ==> super::command(s, of, first, before, after)
 }
 
+/// Whether Splunk may fail a subsearch somewhere in a condition of `search`. Splunk: the
+/// search fails with `[… | nosuchcmd]` in it; without the file of `[| inputlookup …]` it
+/// says so, and goes on as if the subsearch gave no row.
+pub(in crate::spl) open spec fn terms_stop(s: Searched, of: plain::Asked) -> bool
+    decreases of, 0nat,
+{
+    match of.asks {
+        plain::Asks::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && terms_stop(s, #[trigger] parts@[i]),
+        plain::Asks::Any(parts) => exists|i: int|
+            0 <= i < parts@.len() && terms_stop(s, #[trigger] parts@[i]),
+        plain::Asks::Not(part) => terms_stop(s, *part),
+        plain::Asks::Rows(Some(p), _) => super::pipeline_stops(s, p),
+        plain::Asks::Rows(None, _) => true,
+        _ => false,
+    }
+}
+
 /// Whether Splunk may fail the search at one of these commands, where the table before
 /// it is `before`: at a form that is a box; where its check refuses an expression of
-/// `where` or `eval`; and at `require` without rows ("`require` fails a search that has
+/// `where` or `eval`; where it may fail a subsearch of a `search` ([`terms_stop`]); and at
+/// `require` without rows ("`require` fails a search that has
 /// no rows", `commands.toml`).
 pub(in crate::spl) open spec fn stops(
     s: Searched,
     of: plain::Stage,
     first: bool,
     before: Flow,
-) -> bool {
+) -> bool
+    decreases of, 0nat,
+{
     ||| boxes(s, of, first, before)
     ||| of.name@ == "require"@ && of.does is Unread && before.rows.len() == 0
+    ||| of.does matches plain::Does::Search(Some(search)) && (search.terms matches Some(terms)
+        && terms_stop(s, terms))
 }
 
 } // verus!

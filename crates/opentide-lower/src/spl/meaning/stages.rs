@@ -198,12 +198,17 @@ pub(in crate::spl) open spec fn is_box(of: plain::Stage) -> bool {
 }
 
 // ---- Subsearches of a stage
-// `command`, `ran`, `ran_all`, `chained`, `run` and `pipeline` call one another, so a
+// `command`, `ran`, `ran_all`, `step`, `chained`, `run` and `pipeline` call one another, so a
 // quantifier in one of them may not be triggered by a call of another (#5237, "Rules
 // and traps"): [`a_table`], [`some_tables`] and [`through`] are its triggers.
 /// True of every table: what a quantifier over the table a subsearch gives is
 /// triggered by.
 pub open spec fn a_table(f: Flow) -> bool {
+    true
+}
+
+/// True of every stage, for the same reason.
+pub(in crate::spl) open spec fn a_stage(of: plain::Stage) -> bool {
     true
 }
 
@@ -215,7 +220,7 @@ pub open spec fn some_tables(fs: Seq<Flow>) -> bool {
 /// The table a stage's subsearch gives, where it has one; any where its pipeline is not
 /// read, and the command's file says what then.
 pub(in crate::spl) open spec fn ran(s: Searched, of: Option<plain::Pipeline>, sub: Flow) -> bool
-    decreases of, 4nat, 0nat,
+    decreases of, 5nat, 0nat,
 {
     match of {
         Some(p) => pipeline(s, p, sub),
@@ -229,7 +234,7 @@ pub(in crate::spl) open spec fn ran_all(
     of: Option<Vec<Option<plain::Pipeline>>>,
     subs: Seq<Flow>,
 ) -> bool
-    decreases of, 5nat, 0nat,
+    decreases of, 6nat, 0nat,
 {
     match of {
         Some(parts) => subs.len() == parts@.len() && forall|j: int|
@@ -468,19 +473,123 @@ pub open spec fn through(flows: Seq<Flow>, n: nat) -> bool {
     flows.len() == n + 1
 }
 
-/// Whether tables follow one another through the first stages of a pipeline: the
-/// first is [`nothing`], and each next one may come after the stage between them,
-/// the first stage with `first`.
-pub(in crate::spl) open spec fn chained(s: Searched, of: plain::Pipeline, flows: Seq<Flow>) -> bool
+/// Whether a stage only streams events: [`streams`](joined::streams), or an `append` of a
+/// search that does ([`all_stream`]).
+pub(in crate::spl) open spec fn streams_on(of: plain::Stage) -> bool
+    decreases of,
+{
+    joined::streams(of) || match of.does {
+        plain::Does::Append(Some(p)) => of.options@.len() == 0 && all_stream(p),
+        _ => false,
+    }
+}
+
+/// Whether a whole pipeline only streams events: it begins with them, and each stage after
+/// [`streams_on`].
+pub(in crate::spl) open spec fn all_stream(of: plain::Pipeline) -> bool
+    decreases of,
+{
+    &&& of.stages@.len() > 0
+    &&& of.stages@[0].does is Search || of.stages@[0].does is Multisearch
+    &&& forall|i: int| 0 < i < of.stages@.len() ==> streams_on(#[trigger] of.stages@[i])
+}
+
+/// The same of the first `n` stages.
+pub(in crate::spl) open spec fn streamed(of: plain::Pipeline, n: int) -> bool {
+    &&& 0 < n <= of.stages@.len()
+    &&& of.stages@[0].does is Search || of.stages@[0].does is Multisearch
+    &&& forall|i: int| 0 < i < n ==> streams_on(#[trigger] of.stages@[i])
+}
+
+/// Whether a stage makes Splunk hand it the events newest first. Splunk: `head`, `tail`,
+/// `dedup`, `reverse`, `sort`, `eventstats`, `streamstats`, `require` and `collect` read
+/// 7, 6, 5, 4, 3, 2, 1 of seven events.
+pub(in crate::spl) open spec fn asks_order(of: plain::Stage) -> bool {
+    match of.does {
+        plain::Does::Head(_) | plain::Does::Dedup(_) | plain::Does::Sort(_) => true,
+        plain::Does::Counts(_) => of.name@ == "eventstats"@ || of.name@ == "streamstats"@,
+        plain::Does::Unread => of.name@ == "reverse"@ || of.name@ == "require"@,
+        plain::Does::Writes(_) => of.name@ == "collect"@,
+        _ => false,
+    }
+}
+
+/// Whether the order of the rows after the first `n` stages is not promised to a stage
+/// that does not ask for it: they are the events as they stream, or `eventstats` has put
+/// its columns beside those.
+pub(in crate::spl) open spec fn loose(of: plain::Pipeline, n: int) -> bool {
+    ||| streamed(of, n)
+    ||| 1 < n <= of.stages@.len() && streamed(of, n - 1) && of.stages@[n - 1].does is Counts
+        && of.stages@[n - 1].name@ == "eventstats"@
+}
+
+/// Whether a table is another in some order.
+pub open spec fn in_some_order(from: Flow, to: Flow) -> bool {
+    to.cols == from.cols && rows::rearranged(from.cols, from.rows, to.rows)
+}
+
+/// What the stage at a place of a pipeline gives: its [`command`], of the rows in the
+/// order it is given them. "Events run newest first" (profile, "order") is what a stage
+/// that asks for an order sees ([`asks_order`]), after stages that only stream; any other
+/// sees them as they come. Splunk: over events 1 to 7, `index=main | stats list(id)` gives
+/// 6, 5, 4, 3, 2, 1, 7, `… | table id | …` the same, and `… | head 7 | stats list(id)` 7
+/// first. An `append` of streamed events to streamed events is one search over both
+/// ([`append_streams`](joined::append_streams)).
+pub(in crate::spl) open spec fn step(
+    s: Searched,
+    of: plain::Pipeline,
+    i: int,
+    before: Flow,
+    after: Flow,
+) -> bool
     decreases of, 1nat, 0nat,
+{
+    if !(0 <= i < of.stages@.len()) {
+        false
+    } else {
+        let stage = of.stages@[i];
+        if streamed(of, i) && streams_on(stage) {
+            match stage.does {
+                plain::Does::Append(Some(p)) => exists|sub: Flow| #[trigger]
+                    a_table(sub) && pipeline(s, p, sub) && joined::append_streams(
+                        joined::whole_times(of.stages@, i) && joined::whole_times(
+                            p.stages@,
+                            p.stages@.len() as int,
+                        ),
+                        sub,
+                        before,
+                        after,
+                    ),
+                _ => command(s, stage, false, before, after),
+            }
+        } else if loose(of, i) && !(streamed(of, i) && asks_order(stage)) {
+            exists|read: Flow| #[trigger]
+                a_table(read) && in_some_order(before, read) && command(
+                    s,
+                    stage,
+                    false,
+                    read,
+                    after,
+                )
+        } else {
+            command(s, stage, i == 0, before, after)
+        }
+    }
+}
+
+/// Whether tables follow one another through the first stages of a pipeline: the
+/// first is [`nothing`], and each next one may come after the stage between them
+/// ([`step`]).
+pub(in crate::spl) open spec fn chained(s: Searched, of: plain::Pipeline, flows: Seq<Flow>) -> bool
+    decreases of, 2nat, 0nat,
 {
     &&& 0 < flows.len() <= of.stages@.len() + 1
     &&& flows[0] == nothing()
     &&& forall|i: int|
-        0 <= i < flows.len() - 1 ==> command(
+        0 <= i < flows.len() - 1 && a_stage(#[trigger] of.stages@[i]) ==> step(
             s,
-            #[trigger] of.stages@[i],
-            i == 0,
+            of,
+            i,
             flows[i],
             flows[i + 1],
         )
@@ -488,23 +597,31 @@ pub(in crate::spl) open spec fn chained(s: Searched, of: plain::Pipeline, flows:
 
 /// Whether the first `n` stages of a pipeline may give `after`.
 pub(in crate::spl) open spec fn run(s: Searched, of: plain::Pipeline, n: nat, after: Flow) -> bool
-    decreases of, 2nat, 0nat,
+    decreases of, 3nat, 0nat,
 {
     exists|flows: Seq<Flow>| #[trigger]
         through(flows, n) && chained(s, of, flows) && flows.last() == after
 }
 
-/// Whether a whole pipeline may give `after`.
+/// Whether a whole pipeline may give `after`: what its stages give, in any order where
+/// that is not promised ([`loose`]). Splunk: `index=main | table id` shows 6, 5, 4, 3, 2,
+/// 1, 7, and `[search index=main | table h]` gives a condition its rows so.
 pub(in crate::spl) open spec fn pipeline(s: Searched, of: plain::Pipeline, after: Flow) -> bool
-    decreases of, 3nat, 0nat,
+    decreases of, 4nat, 0nat,
 {
-    run(s, of, of.stages@.len(), after)
+    let n = of.stages@.len();
+    if loose(of, n as int) {
+        exists|given: Flow| #[trigger]
+            a_table(given) && in_some_order(given, after) && run(s, of, n, given)
+    } else {
+        run(s, of, n, after)
+    }
 }
 
 /// Whether Splunk may fail a pipeline: at a stage that may fail, after tables that the
 /// stages before it may give.
 pub(in crate::spl) open spec fn pipeline_stops(s: Searched, of: plain::Pipeline) -> bool
-    decreases of, 2nat,
+    decreases of, 3nat,
 {
     exists|flows: Seq<Flow>| #[trigger]
         chained(s, of, flows) && flows.len() <= of.stages@.len() && stops(
@@ -540,17 +657,17 @@ pub(in crate::spl) proof fn lemma_one_more(
     requires
         n < of.stages@.len(),
         run(s, of, n, mid),
-        command(s, of.stages@[n as int], n == 0, mid, after),
+        step(s, of, n as int, mid, after),
     ensures
         run(s, of, n + 1, after),
 {
     let flows = choose|flows: Seq<Flow>| #[trigger]
         through(flows, n) && chained(s, of, flows) && flows.last() == mid;
     let more = flows.push(after);
-    assert forall|i: int| 0 <= i < more.len() - 1 implies command(
+    assert forall|i: int| 0 <= i < more.len() - 1 && a_stage(#[trigger] of.stages@[i]) implies step(
         s,
-        #[trigger] of.stages@[i],
-        i == 0,
+        of,
+        i,
         more[i],
         more[i + 1],
     ) by {
@@ -561,6 +678,47 @@ pub(in crate::spl) proof fn lemma_one_more(
         }
     }
     assert(through(more, n + 1) && chained(s, of, more) && more.last() == after);
+}
+
+/// A table is itself in some order.
+pub proof fn lemma_as_it_is(f: Flow)
+    ensures
+        in_some_order(f, f),
+{
+    let places = Seq::new(f.rows.len(), |i: int| i);
+    assert(rows::picks(f.cols, f.rows, f.rows, places));
+}
+
+/// The order that is said is always one of those a stage may be given: what a command
+/// gives of the table as it is, the stage may give. An `append` of streamed events is
+/// apart.
+pub(in crate::spl) proof fn lemma_step_as_it_is(
+    s: Searched,
+    of: plain::Pipeline,
+    i: int,
+    before: Flow,
+    after: Flow,
+)
+    requires
+        0 <= i < of.stages@.len(),
+        command(s, of.stages@[i], i == 0, before, after),
+        !(of.stages@[i].does is Append && streamed(of, i)),
+    ensures
+        step(s, of, i, before, after),
+{
+    lemma_as_it_is(before);
+    assert(a_table(before));
+}
+
+/// And what the stages give, the pipeline may give.
+pub(in crate::spl) proof fn lemma_pipeline_as_it_is(s: Searched, of: plain::Pipeline, after: Flow)
+    requires
+        run(s, of, of.stages@.len(), after),
+    ensures
+        pipeline(s, of, after),
+{
+    lemma_as_it_is(after);
+    assert(a_table(after));
 }
 
 /// A box allows any table after it, and it may fail the search.

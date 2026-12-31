@@ -23,7 +23,7 @@ use super::super::rows::*;
 #[cfg(verus_keep_ghost)]
 use super::super::{Flow, Searched, boxed, is_box, on_row, shown_only};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Match, read_number};
+use opentide_semantics::text::{Match, find, read_number, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, Text, Value, listed, one, texts};
 use vstd::prelude::*;
@@ -770,27 +770,26 @@ pub(in crate::spl) proof fn check_head_limit(of: plain::Stage, cut: plain::Cut)
     lemma_digits();
 }
 
-/// `head 0` gives no row (Splunk).
+/// `head 0` and `tail 0` are no form Splunk has ("The number of results must be a positive
+/// number"), so they are boxes, and may fail the search.
 pub(in crate::spl) proof fn check_head_zero(
     s: Searched,
     of: plain::Stage,
     cut: plain::Cut,
     before: Flow,
+    after: Flow,
 )
     requires
         bare(of),
-        !cut.other,
         cut.number matches Some(n) && n@ == "0"@,
-        before.rows.len() > 0,
     ensures
-        head_command(s, of, cut, false, before, Flow { rows: Seq::empty(), cols: before.cols }),
-        !head_command(s, of, cut, false, before, before),
+        how_many(of, cut) is None,
+        head_command(s, of, cut, false, before, after),
+        tail_command(s, of, cut, false, before, after),
 {
-    reveal_strlit("0");
     reveal_strlit("limit");
     lemma_no_option(of, "limit"@);
     lemma_digits();
-    assert(before.rows.take(0) =~= Seq::<Record>::empty());
 }
 
 /// `tail 2` over twelve rows gives 12, 11 ("tail: the oldest" a, b of eight): the last,
@@ -892,9 +891,42 @@ proof fn lemma_two_to(n: nat)
     }
 }
 
+/// A text without a point is no address.
+proof fn lemma_no_octets(t: Text)
+    requires
+        !t.contains('.'),
+    ensures
+        octets(t) is None,
+{
+    reveal_strlit(".");
+    assert("."@ =~= seq!['.']);
+    lemma_find_none(t, 0);
+    assert(split(t, "."@) == seq![t]);
+}
+
+proof fn lemma_find_none(t: Text, from: nat)
+    requires
+        !t.contains('.'),
+        "."@ == seq!['.'],
+    ensures
+        find(t, "."@, from) is None,
+    decreases t.len() + 1 - from,
+{
+    if from < t.len() {
+        assert(t.skip(from as int).take(1)[0] == t[from as int]);
+        assert(t.contains(t[from as int]));
+        assert(seq!['.'][0] == '.');
+        lemma_find_none(t, from + 1);
+    } else if from == t.len() {
+        assert(t.skip(from as int).len() == 0);
+        lemma_find_none(t, from + 1);
+    }
+}
+
 /// `5 a` goes before `10 a`, by the number each starts with (`commands.toml`: `sort 0
 /// v` of `10 a`, `5 a`, `9:30`, 7, 10 gives `5 a`, 7, `9:30`, 10, `10 a`), where a text
 /// would put `10 a` first.
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn check_sort_by_number()
     requires
         read_number("5 a"@) is None,
@@ -920,6 +952,7 @@ pub(in crate::spl) proof fn check_sort_by_number()
     assert("5 a"@.take(3) =~= "5 a"@ && "5 a"@.take(2) =~= "5 "@ && "5 a"@.take(1) =~= "5"@);
     assert("10 a"@.take(4) =~= "10 a"@ && "10 a"@.take(3) =~= "10 "@ && "10 a"@.take(2) =~= "10"@);
     reveal_with_fuel(number_length, 4);
+    lemma_no_octets("5 a"@);
     assert(number_start("5 a"@) == Some("5"@));
     assert(number_start("10 a"@) == Some("10"@));
     lemma_two_to(1074);
@@ -945,6 +978,152 @@ pub(in crate::spl) proof fn check_sort_as_text()
     reveal_with_fuel(number_length, 2);
     assert(number_start("-"@) is None);
     reveal_with_fuel(texts, 2);
+}
+
+/// 10.0.0.9 goes before 10.0.0.10, and 10.2.0.1 before 10.10.0.1, by the numbers of the
+/// addresses (Splunk: `sort 0 ip`), where the number each starts with ties the first two
+/// and puts 10.10 before 10.2.
+pub(in crate::spl) proof fn check_sort_addresses(a: Text, b: Text, c: Text, d: Text)
+    requires
+        octets(a) == Some(seq![10nat, 0, 0, 9]),
+        octets(b) == Some(seq![10nat, 0, 0, 10]),
+        octets(c) == Some(seq![10nat, 2, 0, 1]),
+        octets(d) == Some(seq![10nat, 10, 0, 1]),
+    ensures
+        text_order(a, b) is Before,
+        text_order(b, a) is After,
+        text_order(c, d) is Before,
+        text_order(a, a) is Tied,
+{
+    hide(octets);
+    reveal_with_fuel(sizes_order, 5);
+}
+
+/// 1.2.3.4 is an address, and 1.2.3 and a text without points are none.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn check_octets()
+    ensures
+        octets("1.2.3.4"@) == Some(seq![1nat, 2, 3, 4]),
+        octets("1.2.3"@) is None,
+{
+    reveal_strlit("1.2.3.4");
+    reveal_strlit("1.2.3");
+    reveal_strlit(".");
+    lemma_digit('1');
+    lemma_digit('2');
+    lemma_digit('3');
+    lemma_digit('4');
+    lemma_split_digit('3', seq!['4']);
+    lemma_split_digit('2', seq!['3', '.', '4']);
+    lemma_split_digit('1', seq!['2', '.', '3', '.', '4']);
+    lemma_split_digit('2', seq!['3']);
+    lemma_split_digit('1', seq!['2', '.', '3']);
+    lemma_split_last('4');
+    lemma_split_last('3');
+    assert("1.2.3.4"@ =~= seq!['1', '.'] + seq!['2', '.', '3', '.', '4']);
+    assert(seq!['2', '.', '3', '.', '4'] =~= seq!['2', '.'] + seq!['3', '.', '4']);
+    assert(seq!['3', '.', '4'] =~= seq!['3', '.'] + seq!['4']);
+    assert("1.2.3"@ =~= seq!['1', '.'] + seq!['2', '.', '3']);
+    assert(seq!['2', '.', '3'] =~= seq!['2', '.'] + seq!['3']);
+    let four = split("1.2.3.4"@, "."@);
+    assert(four =~= seq![seq!['1'], seq!['2'], seq!['3'], seq!['4']]);
+    assert(four.map_values(|p: Text| whole(p)->0) =~= seq![1nat, 2, 3, 4]);
+    assert(split("1.2.3"@, "."@).len() == 3);
+}
+
+proof fn lemma_split_digit(c: char, rest: Text)
+    requires
+        c != '.',
+    ensures
+        split(seq![c, '.'] + rest, "."@) == seq![seq![c]] + split(rest, "."@),
+{
+    reveal_strlit(".");
+    let t = seq![c, '.'] + rest;
+    let by = "."@;
+    assert(by =~= seq!['.']);
+    assert(t.skip(0).take(1) =~= seq![c]);
+    assert(t.skip(1).take(1) =~= by);
+    assert(seq![c][0] != by[0]);
+    reveal_with_fuel(find, 3);
+    assert(find(t, by, 1) == Some(1nat));
+    assert(find(t, by, 0) == Some(1nat));
+    assert(t.take(1) =~= seq![c]);
+    assert(t.skip(2) =~= rest);
+}
+
+proof fn lemma_split_last(c: char)
+    requires
+        c != '.',
+    ensures
+        split(seq![c], "."@) == seq![seq![c]],
+{
+    reveal_strlit(".");
+    let by = "."@;
+    assert(by =~= seq!['.']);
+    assert(seq![c].skip(0).take(1) =~= seq![c]);
+    assert(seq![c].skip(1).len() == 0);
+    assert(seq![c][0] != by[0]);
+    reveal_with_fuel(find, 3);
+}
+
+/// `sort 0 l` where l is a, b goes by `a`, a line feed and `b` (Splunk: after a alone), and
+/// a list of no value has none.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn check_sort_list(a: Text, b: Text)
+    ensures
+        sort_text(Value::List(seq![Value::Str(a), Value::Str(b)])) == Some(a + "\n"@ + b),
+        sort_text(Value::Str(a)) == Some(a),
+        sort_text(Value::List(Seq::empty())) is None,
+        sort_text(Value::Missing) is None,
+{
+    hide(super::super::joined::flat);
+    super::joined::check_join_list(a, b);
+    super::joined::lemma_text(a);
+}
+
+/// Where the keys go round among three rows, any order of the rows is allowed; where they
+/// go round among none, only one in their order.
+pub(in crate::spl) proof fn check_sort_round(
+    s: Searched,
+    cols: Layout,
+    keys_of: Seq<(Text, bool)>,
+    from: Seq<Record>,
+    rows: Seq<Record>,
+)
+    requires
+        rearranged(cols, from, rows),
+        !in_order(s, cols, keys_of, rows),
+    ensures
+        goes_round(s, cols, keys_of, from, 0, 1, 2) ==> sorts(s, cols, keys_of, from, rows),
+        (forall|i: int, j: int, k: int| !#[trigger] goes_round(s, cols, keys_of, from, i, j, k))
+            ==> !sorts(s, cols, keys_of, from, rows),
+{
+    hide(rearranged);
+    hide(in_order);
+    hide(goes_round);
+}
+
+/// `+5`, `,` and `-3` go round (Splunk): `+5` before `,` and that before `-3`, but -3 before
+/// 5.
+pub(in crate::spl) proof fn check_goes_round(
+    s: Searched,
+    cols: Layout,
+    keys_of: Seq<(Text, bool)>,
+    a: Record,
+    b: Record,
+    c: Record,
+)
+    requires
+        rows_order(s, cols, keys_of, keys_of.len(), a, b) is Before,
+        rows_order(s, cols, keys_of, keys_of.len(), b, c) is Before,
+        rows_order(s, cols, keys_of, keys_of.len(), a, c) is After,
+    ensures
+        goes_round(s, cols, keys_of, seq![a, b, c], 0, 1, 2),
+        !goes_round(s, cols, keys_of, seq![a, b, c], 1, 2, 2),
+{
+    hide(rows_order);
+    let rows = seq![a, b, c];
+    assert(rows[0] == a && rows[1] == b && rows[2] == c);
 }
 
 /// A row without the field is last, both ways ("sort: numbers, then texts, then
@@ -1024,6 +1203,7 @@ pub(in crate::spl) proof fn check_sort_in_order(
 // ---- dedup
 /// A list is one key: a, b is not b, a ("dedup: a list is one key"; Splunk: of a, b; b,
 /// a; a, b; a it keeps the first, second and fourth).
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn check_dedup_list_key()
     ensures
         key_of(Value::List(seq![Value::Str("a"@), Value::Str("b"@)])) != key_of(
@@ -1366,6 +1546,28 @@ pub(in crate::spl) proof fn check_convert_ctime_fraction(
     ) == Some(Some(1_500_000_000int)));
 }
 
+/// After a row whose time has a fraction, Splunk writes `00:00:07.0` of 7: such a row and
+/// those after it are not said; and `convert ctime(x) as a ctime(x) as b` is refused.
+pub(in crate::spl) proof fn check_convert_after_fraction(
+    s: Searched,
+    cols: Layout,
+    cs: Seq<Converted>,
+    format: Text,
+    rows: Seq<Record>,
+)
+    requires
+        rows.len() == 3,
+        converted(s, cols, cs, format, cs.len(), rows[0]) is Some,
+        converted(s, cols, cs, format, cs.len(), rows[1]) is None,
+    ensures
+        said_up_to(s, cols, cs, format, rows, 0),
+        !said_up_to(s, cols, cs, format, rows, 2),
+        cs.len() == 2 && cs[0].from == cs[1].from ==> !read_once(cs),
+{
+    hide(converted);
+    assert(converted(s, cols, cs, format, cs.len(), rows[1]) is None);
+}
+
 /// The format of `ctime` is `%m/%d/%Y %H:%M:%S` (Splunk: `convert ctime(x)` of 0 is
 /// `01/01/1970 00:00:00`), and `timeformat=` replaces it.
 pub(in crate::spl) proof fn check_convert_format(of: plain::Stage, other: plain::Stage)
@@ -1598,6 +1800,45 @@ pub(in crate::spl) proof fn check_shown_keeps(
 {
 }
 
+/// `index=main NOT [| … | nosuchcmd]` fails: where Splunk may fail a subsearch that stands
+/// in the condition, it may fail the search.
+pub(in crate::spl) proof fn check_search_stops(
+    s: Searched,
+    of: plain::Stage,
+    search: plain::Search,
+    terms: plain::Asked,
+    part: plain::Asked,
+    p: plain::Pipeline,
+    text: String,
+    before: Flow,
+)
+    requires
+        of.does == plain::Does::Search(Some(search)),
+        search.terms == Some(terms),
+        terms.asks matches plain::Asks::Not(inner) && *inner == part,
+        part.asks == plain::Asks::Rows(Some(p), text),
+        super::super::pipeline_stops(s, p),
+    ensures
+        stops(s, of, true, before),
+{
+    reveal_with_fuel(terms_stop, 3);
+}
+
+/// An event of another source is not found: `index=main` reads `events`, not the events of
+/// a data model.
+pub(in crate::spl) proof fn check_search_source(
+    s: Searched,
+    cols: Layout,
+    of: plain::Search,
+    row: Record,
+)
+    requires
+        at(row, "$source"@) != Value::Str("events"@),
+    ensures
+        !finds(s, cols, of, true, row),
+{
+}
+
 /// `require` fails a search that has no rows (`commands.toml`; Splunk: `| where
 /// false() | require` gives nothing), and not one that has.
 pub(in crate::spl) proof fn check_require(s: Searched, of: plain::Stage, before: Flow)
@@ -1677,31 +1918,6 @@ pub(in crate::spl) proof fn check_fields_minus(cols: Layout)
     }
 }
 
-/// `tail 0` gives no row (Splunk), where `tail 13` of twelve gives all twelve.
-pub(in crate::spl) proof fn check_tail_zero(
-    s: Searched,
-    of: plain::Stage,
-    cut: plain::Cut,
-    before: Flow,
-)
-    requires
-        bare(of),
-        !cut.other,
-        cut.number matches Some(n) && n@ == "0"@,
-        before.rows.len() > 0,
-    ensures
-        tail_command(s, of, cut, false, before, Flow { rows: Seq::empty(), cols: before.cols }),
-        !tail_command(s, of, cut, false, before, before),
-{
-    lemma_no_option(of, "limit"@);
-    lemma_digits();
-    assert(how_many(of, cut) == Some(0nat));
-    let r = before.rows.reverse();
-    assert(r.take(0) =~= Seq::<Record>::empty());
-    assert(same_rows(before.cols, Seq::empty(), r.take(0)));
-    assert(!same_rows(before.cols, before.rows, r.take(0)));
-}
-
 /// `regex l="d"` of a field of ab, cd tests `ab\ncd` (Splunk: it is kept, and `b$`
 /// drops it).
 #[verifier::spinoff_prover]
@@ -1725,6 +1941,7 @@ pub(in crate::spl) proof fn check_regex_joined()
 }
 
 /// `nomv a` of a list x, y that `split` made gives `x\ny` (Splunk: "nomv: of a split").
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn check_nomv_eval_list(row: Record)
     requires
         at(row, "a"@) == Value::List(seq![Value::Str(seq!['x']), Value::Str(seq!['y'])]),

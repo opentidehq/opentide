@@ -13,7 +13,7 @@ use super::super::super::super::plain;
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::table::{Clock, Column, Kind};
 #[cfg(verus_keep_ghost)]
-use super::super::super::terms::{nanos, text_of};
+use super::super::super::terms::{nanos, text_of, written_number};
 #[cfg(verus_keep_ghost)]
 use super::super::super::values::typing::{checked, refused};
 #[cfg(verus_keep_ghost)]
@@ -680,6 +680,7 @@ pub(in crate::spl) proof fn check_said_again(b: Asked, c: Asked)
 }
 
 /// Which of these each function is.
+#[verifier::spinoff_prover]
 pub(in crate::spl) proof fn check_functions(
     s: Searched,
     cols: Layout,
@@ -803,6 +804,7 @@ pub(in crate::spl) proof fn check_stats_count_of_none(
 
 /// `stats count by u` with u of x, y, x: the row is twice under x and once under y; with
 /// `dedup_splitvals=t` once under each; without u it is under none (`commands.toml`).
+#[verifier::spinoff_prover]
 pub proof fn check_repeated_key(x: Text, y: Text)
     requires
         x != y,
@@ -836,6 +838,10 @@ pub proof fn check_repeated_key(x: Text, y: Text)
     assert(seq![a, b].filter(of_y) =~= seq![b]);
     assert(items.filter(of_y) =~= seq![b]);
     assert(seq![v].last() == v && seq![x].last() == x && seq![y].last() == y);
+    assert(times_in(seq![v].drop_last(), seq![x].drop_last(), false) == 1);
+    assert(times_in(seq![v].drop_last(), seq![y].drop_last(), false) == 1);
+    assert(times_in(seq![v].drop_last(), seq![x].drop_last(), true) == 1);
+    assert(items.filter(of_x).len() == 2 && items.filter(of_y).len() == 1);
     assert(values_of(Value::Missing).filter(of_x).len() == 0);
 }
 
@@ -908,7 +914,34 @@ pub(in crate::spl) proof fn check_chart_first(
     hide(grouped);
 }
 
+/// `chart count max(h) by h` where h is a text is a box (Splunk: no row), and `chart
+/// count(h) by h` is not one by that.
+pub(in crate::spl) proof fn check_chart_spoils(s: Searched, before: Flow, asks: Seq<Asked>, t: Text)
+    requires
+        asks.len() == 1,
+        asks[0].of is Field,
+        held_in(s, before.cols, before.rows, asks[0].of) == seq![Value::Str(t)],
+        amount(Value::Str(t)) is None,
+    ensures
+        asks[0].function is Greatest ==> chart_spoils(s, before, asks),
+        asks[0].function is Count ==> !chart_spoils(s, before, asks),
+{
+    hide(held_in);
+    hide(amount);
+    assert(seq![Value::Str(t)][0] == Value::Str(t));
+}
+
 // ---- eventstats and streamstats
+/// `streamstats window=2 perc50(n)` is `exactperc50` of the two, and `streamstats
+/// perc50(n)` is not; `median` stays itself.
+pub(in crate::spl) proof fn check_windowed(a: Asked, p: Value)
+    ensures
+        a.function == Function::Percentile(p) ==> windowed(a, 2).function == Function::Exact(p),
+        windowed(a, 0) == a,
+        a.function is Median ==> windowed(a, 2) == a,
+{
+}
+
 /// `eventstats count as c by u`: the row without u stays as it was, "no count beside the
 /// row without u"; one with a count there is not allowed.
 pub(in crate::spl) proof fn check_eventstats_without_key(
@@ -931,6 +964,28 @@ pub(in crate::spl) proof fn check_eventstats_without_key(
     hide(shown);
     hide(row_with);
     hide(written_over);
+}
+
+/// `streamstats window=1 first(l)` where a row has l of a, b is a box; without a window, or
+/// with `last(l)`, it is not one by that.
+pub(in crate::spl) proof fn check_window_spoils(
+    s: Searched,
+    before: Flow,
+    asks: Seq<Asked>,
+    a: Value,
+    b: Value,
+)
+    requires
+        asks.len() == 1,
+        before.rows.len() == 1,
+        read_of(s, before.cols, before.rows[0], asks[0].of) == Value::List(seq![a, b]),
+    ensures
+        asks[0].function is First ==> window_spoils(s, before, asks, 1),
+        asks[0].function is Last ==> !window_spoils(s, before, asks, 1),
+        !window_spoils(s, before, asks, 0),
+{
+    hide(read_of);
+    assert(values_of(Value::List(seq![a, b])).len() == 2);
 }
 
 /// Two rows of one key and one of another: what `eventstats … by u` reads beside the
@@ -1023,16 +1078,48 @@ pub proof fn check_rank_order(admin: Text, x: Text, bob: Text)
     assert(seq![admin].last() == admin && seq![x].last() == x);
 }
 
-/// `top u` of 11 rows: bob 2 is 18.181818 of them and one is 9.090909; 1 of 512 is
-/// 0.195313, a half upwards.
+/// 1 of 3 is the double nearest to 100/3 (Splunk: `where percent>33.333333` keeps it, and
+/// `where percent=33.333333` does not), and 1 of 4 is 25.
 pub proof fn check_share()
     ensures
-        share_of(2, 11) == (18181818int, 1000000int),
-        share_of(1, 11) == (9090909int, 1000000int),
-        share_of(1, 512) == (195313int, 1000000int),
-        share_of(511, 512) == (99804688int, 1000000int),
+        share_of(1, 3) == (100int, 3int),
+        is_number(Value::Int(25), share_of(1, 4)),
+        !is_number(Value::Int(33), share_of(1, 3)),
 {
-    assert(ten_to(6) == 1000000) by (compute);
+}
+
+/// `top a by l` of one row with a of 1 and l of x, x, y: x has the row twice, of two.
+#[verifier::spinoff_prover]
+pub proof fn check_share_of_repeated(row: Record, cells: spec_fn(Record) -> Seq<Value>, x: Text)
+    requires
+        cells(row) == seq![Value::List(seq![Value::Str(x), Value::Str(x)]), Value::Str(x)],
+    ensures
+        rows_with(seq![row], cells, seq![x]) == 2,
+{
+    let has = |row: Record|
+        forall|i: int| 0 <= i < cells(row).len() ==> values_of(#[trigger] cells(row)[i]).len() > 0;
+    let key = |row: Record| cells(row).take(1);
+    let l = Value::List(seq![Value::Str(x), Value::Str(x)]);
+    assert(cells(row)[0] == l && cells(row)[1] == Value::Str(x));
+    assert(values_of(l) =~= seq![Value::Str(x), Value::Str(x)]);
+    assert(values_of(Value::Str(x)) =~= seq![Value::Str(x)]);
+    assert(has(row));
+    reveal_with_fuel(Seq::filter, 3);
+    assert(seq![row].drop_last() =~= Seq::<Record>::empty());
+    assert(seq![row].filter(has) =~= seq![row]);
+    assert(cells(row).take(1) =~= seq![l]);
+    lemma_text_of_text(x);
+    let same = |v: Value| text_of(v) == Some(x);
+    let two = seq![Value::Str(x), Value::Str(x)];
+    assert(two.drop_last() =~= seq![Value::Str(x)]);
+    assert(seq![Value::Str(x)].drop_last() =~= Seq::<Value>::empty());
+    assert(two.filter(same).len() == 2);
+    assert(seq![l].last() == l && seq![x].last() == x);
+    assert(seq![l].drop_last() =~= Seq::<Value>::empty());
+    reveal_with_fuel(times_in, 2);
+    assert(times_in(seq![l], seq![x], false) == 2);
+    reveal_with_fuel(members, 2);
+    assert(seq![x].len() as int == 1);
 }
 
 /// `top 1 u`: a value that is not there while the ones that are come after it is not
@@ -1087,6 +1174,7 @@ pub proof fn check_whole_spans()
 
 /// A digit, a point and a digit: `0.5` is a span, and no span of `_time`; `0.1` is no
 /// double, and a box.
+#[verifier::spinoff_prover]
 pub proof fn check_tenths(t: Text, c: char)
     requires
         t == seq!['0', '.', c],
@@ -1117,7 +1205,11 @@ pub proof fn check_tenths(t: Text, c: char)
     assert(rest[0] == '.' && t.skip(leading(t) as int) == rest);
     assert(rest.skip(1).len() == 1);
     assert(size == 5 || size == 1);
-    assert(size % 5 == 0 <==> size == 5);
+    if size == 5 {
+        assert(5nat % 5 == 0);
+    } else {
+        assert(1nat % 5 == 1);
+    }
 }
 
 /// `bin _time span=1h`: 3700 seconds are cut to 3600, and -3700 to -3600 (Splunk); not to
@@ -1228,6 +1320,110 @@ pub(in crate::spl) proof fn check_tstats_reads(
         places.contains(k) <==> tstats_counts(s, of, s.events[k]),
 {
     hide(tstats_counts);
+}
+
+/// `bin n span=5 as b`: 7 is cut, and a text, a list and nothing are not; `+5` is by a
+/// number, not by a span of time.
+pub(in crate::spl) proof fn check_cuts(t: Text, items: Seq<Value>, five: Text)
+    requires
+        written_number(t) is None,
+        written_number(five) is Some,
+        !plain_number(five),
+    ensures
+        cuts(Span::Number(5, 0), Value::Int(7)),
+        !cuts(Span::Number(5, 0), Value::Str(t)),
+        !cuts(Span::Number(5, 0), Value::List(items)),
+        !cuts(Span::Number(5, 0), Value::Missing),
+        cuts(Span::Number(5, 0), Value::Str(five)),
+        !cuts(Span::Fixed(5), Value::Str(five)),
+{
+    hide(written_number);
+    hide(plain_number);
+}
+
+/// `bin n span=5 as b` where no row has a number: b is taken away, and a b that is left is
+/// not allowed (Splunk).
+pub(in crate::spl) proof fn check_bin_takes_away(
+    s: Searched,
+    of: plain::Stage,
+    words: Vec<plain::Word>,
+    before: Flow,
+    after: Flow,
+    name: Text,
+    to: Text,
+    span: Span,
+)
+    requires
+        binned(of, words@) == Some((name, to, span)),
+        name != to,
+        before.rows.len() == 1,
+        !some_cut(s, before, name, span),
+        !(at(after.rows[0], place_of(after.cols, to)) is Missing),
+    ensures
+        !bin_command(s, of, words, false, before, after),
+{
+    hide(binned);
+    hide(some_cut);
+    hide(bin_layout);
+    hide(bin_value);
+    hide(shown);
+    hide(super::super::rows::field_of);
+    hide(place_of);
+    hide(at);
+    if bin_command(s, of, words, false, before, after) {
+        let was = before.rows[0];
+        assert(super::super::rows::field_of(s, before.cols, was, name)
+            == super::super::rows::field_of(s, before.cols, before.rows[0], name));
+    }
+}
+
+/// `list` of 120 values gives the first 100 (Splunk); all of them are not allowed.
+pub proof fn check_list_most(items: Seq<Value>, v: Value)
+    requires
+        items.len() == 120,
+        listed(one(v)).len() == 120,
+    ensures
+        !is_list(items, v),
+{
+    hide(like);
+}
+
+/// `count(n)` of a row without n is 0, where `count` is 1.
+pub(in crate::spl) proof fn check_count_without(s: Searched, cols: Layout, of: Of, row: Record)
+    requires
+        !(of is Rows),
+        read_of(s, cols, row, of) is Missing,
+    ensures
+        counts_rows(s, cols, seq![row], of, Value::Int(0)),
+        !counts_rows(s, cols, seq![row], of, Value::Int(1)),
+        counts_rows(s, cols, seq![row], Of::Rows, Value::Int(1)),
+{
+    hide(read_of);
+    reveal_with_fuel(held_in, 2);
+    assert(seq![row].drop_last() =~= Seq::<Record>::empty());
+    assert(held_in(s, cols, seq![row], of).len() == 0);
+}
+
+/// `tstats count from datamodel=…` counts no event of `events`, and may fail the search
+/// ("Data model 'Endpoint' was not found"); `tstats count` counts none of another source.
+pub(in crate::spl) proof fn check_tstats_source(
+    s: Searched,
+    of: plain::Stage,
+    tstats: plain::Tstats,
+    row: Record,
+    before: Flow,
+)
+    requires
+        of.does == plain::Does::Tstats(tstats),
+    ensures
+        tstats.source is Model ==> stops(s, of, true, before),
+        (tstats.source matches plain::Source::Model(name) && name@ != "events"@ && at(
+            row,
+            "$source"@,
+        ) == Value::Str("events"@)) ==> !tstats_counts(s, tstats, row),
+        !(tstats.source is Model) && tstats_counts(s, tstats, row) ==> at(row, "$source"@)
+            == Value::Str("events"@),
+{
 }
 
 } // verus!

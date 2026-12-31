@@ -99,7 +99,8 @@ pub proof fn check_join_keys(ten: Text, other: Text)
     lemma_text(Seq::empty());
 }
 
-proof fn lemma_text(t: Text)
+/// A text is its own text, alone and as a field.
+pub proof fn lemma_text(t: Text)
     ensures
         text_of(Value::Str(t)) == Some(t),
         flat(Value::Str(t)) == Some(t),
@@ -196,6 +197,29 @@ pub proof fn check_join_fields(
     hide(text_of);
     lemma_text(mine);
     lemma_text(other);
+}
+
+/// `join overwrite=f k` where k is a list: the list stays, and one text of it is not
+/// allowed.
+pub proof fn check_join_own_list(
+    s: Searched,
+    left: Layout,
+    right: Layout,
+    fields: Seq<Text>,
+    a: Record,
+    b: Record,
+    name: Text,
+    v: Value,
+)
+    requires
+        field_of(s, left, a, name) is List,
+        v != field_of(s, left, a, name),
+    ensures
+        joined_field(s, left, right, fields, false, a, b, name, field_of(s, left, a, name)),
+        !joined_field(s, left, right, fields, false, a, b, name, v),
+{
+    hide(field_of);
+    hide(flat);
 }
 
 /// `| join k […]` at the start, and `join` without fields, are boxes; `type=right` too
@@ -374,6 +398,71 @@ pub(in crate::spl) proof fn check_outputnew(
     assert(pair(of.outputs@[0]).1 == of.outputs@[0].1@);
 }
 
+/// `OUTPUTNEW` with a key of x, x looks x up once (Splunk: 6, where `OUTPUT` gives 6, 6).
+pub proof fn check_each_once(x: Text, y: Text)
+    requires
+        x != y,
+    ensures
+        each_once(Value::List(seq![Value::Str(x), Value::Str(x)])) == Value::List(
+            seq![Value::Str(x)],
+        ),
+        each_once(Value::List(seq![Value::Str(x), Value::Str(y)])) == Value::List(
+            seq![Value::Str(x), Value::Str(y)],
+        ),
+        keys_asked(true, seq![Value::List(seq![Value::Str(x), Value::Str(x)])])[0] == Value::List(
+            seq![Value::Str(x)],
+        ),
+        keys_asked(false, seq![Value::List(seq![Value::Str(x), Value::Str(x)])])[0] == Value::List(
+            seq![Value::Str(x), Value::Str(x)],
+        ),
+{
+    lemma_text(x);
+    lemma_text(y);
+    lemma_once_two(x, x);
+    lemma_once_two(x, y);
+}
+
+proof fn lemma_once_two(x: Text, y: Text)
+    ensures
+        each_once(Value::List(seq![Value::Str(x), Value::Str(y)])) == Value::List(
+            if x == y {
+                seq![Value::Str(x)]
+            } else {
+                seq![Value::Str(x), Value::Str(y)]
+            },
+        ),
+{
+    hide(text_of);
+    lemma_text(x);
+    lemma_text(y);
+    let v = Value::List(seq![Value::Str(x), Value::Str(y)]);
+    let items = values_of(v);
+    assert(items =~= seq![Value::Str(x), Value::Str(y)]);
+    let new = |p: (int, Value)|
+        forall|j: int| 0 <= j < p.0 ==> text_of(#[trigger] items[j]) != text_of(p.1);
+    let (p, q) = ((0int, Value::Str(x)), (1int, Value::Str(y)));
+    let all = Seq::new(items.len(), |i: int| (i, items[i]));
+    assert(all =~= seq![p, q]);
+    assert(new(p));
+    assert(items[0] == Value::Str(x));
+    assert(new(q) <==> x != y);
+    reveal_with_fuel(Seq::filter, 3);
+    assert(seq![p, q].drop_last() =~= seq![p]);
+    assert(seq![p].drop_last() =~= Seq::<(int, Value)>::empty());
+    assert(seq![p].filter(new) =~= seq![p]);
+    let kept = all.filter(new);
+    assert(kept =~= if x == y {
+        seq![p]
+    } else {
+        seq![p, q]
+    });
+    assert(kept.map_values(|p: (int, Value)| p.1) =~= if x == y {
+        seq![Value::Str(x)]
+    } else {
+        seq![Value::Str(x), Value::Str(y)]
+    });
+}
+
 // ---- inputlookup
 /// `inputlookup lab.csv` gives as many rows as the file has, in its order: a table of
 /// another number is not allowed.
@@ -531,6 +620,59 @@ pub(in crate::spl) proof fn check_append_stops(
     ensures
         stops(s, of, false, before),
 {
+}
+
+/// A `lookup` or a `join` may fail the search too: with a file that has no row (Splunk:
+/// "Could not find the lookup table"), or with its subsearch. So may `sendemail`.
+pub(in crate::spl) proof fn check_joined_stops(s: Searched, of: plain::Stage, before: Flow)
+    ensures
+        (of.does matches plain::Does::Lookup(Some(asks)) && (asks.name matches Some(file)
+            && asks.keys@.len() > 0 && (s.env.references)(file@).len() == 0)) ==> stops(
+            s,
+            of,
+            false,
+            before,
+        ),
+        (of.does matches plain::Does::Join(Some(p), _) && super::super::pipeline_stops(s, p))
+            ==> stops(s, of, false, before),
+        of.does is Writes && of.name@ == "sendemail"@ ==> stops(s, of, false, before),
+{
+    if let plain::Does::Lookup(Some(asks)) = of.does {
+        if asks.name is Some && asks.keys@.len() > 0 && (s.env.references)(asks.name->0@).len()
+            == 0 {
+            assert(lacks(s, asks.name->0@, pair(asks.keys@[0]).0));
+        }
+    }
+}
+
+/// `bin _time span=1h` cuts the times, so the order of the rows is not by them (Splunk:
+/// `multisearch` of an event of 00:20 and of events that `bin` puts at 00:00 gives those of
+/// 00:50 and 01:00 first).
+pub(in crate::spl) proof fn check_whole_times(
+    of: plain::Stage,
+    words: Vec<plain::Word>,
+    span: super::super::statistics::Span,
+)
+    requires
+        of.does == plain::Does::Bin(words),
+        super::super::statistics::binned(of, words@) == Some(("_time"@, "_time"@, span)),
+    ensures
+        !whole_times(seq![of], 1),
+        whole_times(seq![of], 0),
+{
+    hide(super::super::statistics::binned);
+    assert(seq![of][0] == of);
+}
+
+/// Of 150 rows that match, a `lookup` finds 100 (Splunk: of 1500 too).
+pub proof fn check_lookup_most(table: Seq<Record>, columns: Seq<Text>, held: Seq<Value>)
+    ensures
+        picks_of(held).map_values(
+            |p: Seq<int>| table.filter(|row: Record| matches_pick(row, columns, held, p)),
+        ).flatten().len() == 150 ==> found_rows(table, columns, held).len() == 100,
+{
+    hide(picks_of);
+    hide(matches_pick);
 }
 
 } // verus!

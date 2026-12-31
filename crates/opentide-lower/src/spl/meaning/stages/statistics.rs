@@ -32,8 +32,13 @@
 //! # What this leaves out
 //!
 //! - Splunk gives a sum to the digits its numbers are written with (0.1 and 0.2 are 0.3),
-//!   and `percent` with six digits (`25.000000`): a module has the double.
-//! - `count()` counts every field, and the plain tree has it as `count`.
+//!   and shows `percent` and the time of `earliest_time` with six digits (`25.000000`): a
+//!   module has the double, which Splunk compares too. Splunk adds doubles one after
+//!   another (ten times 0.1 is not 1), and here a sum is the double nearest to the exact
+//!   one.
+//! - `count()` is `count(*)`, the values of each field in a column of its own, and with
+//!   `as` Splunk refuses it. The plain tree has it as `count`, so what is said here of
+//!   `count` is wrong of a search that writes `count()`.
 //! - `top` and `rare` also give a column `_tc`, the rows of the group, which `table`
 //!   can name.
 //! - A percentile of more than [`exact_until`] values is an estimate: any number.
@@ -1223,11 +1228,44 @@ pub(in crate::spl) open spec fn chart_keys(counts: plain::Counts) -> Option<Seq<
     }
 }
 
+/// Whether an aggregate reads numbers: every one but the counts, those that copy values and
+/// those that go by time.
+pub open spec fn reads_numbers(f: Function) -> bool {
+    match f {
+        Function::Count
+        | Function::Distinct
+        | Function::Estimated
+        | Function::Values
+        | Function::List
+        | Function::First
+        | Function::Last
+        | Function::Earliest
+        | Function::Latest
+        | Function::EarliestTime
+        | Function::LatestTime => false,
+        _ => true,
+    }
+}
+
+/// Whether a field that an aggregate of numbers reads has a value that is none. Splunk's
+/// `chart` then takes that value from the field for every aggregate and for the key:
+/// `chart count max(h) by h` of texts gives no row, and `chart dc(h) max(h)` 0. An `eval`
+/// is no field.
+pub(in crate::spl) open spec fn chart_spoils(s: Searched, before: Flow, asks: Seq<Asked>) -> bool {
+    exists|j: int|
+        0 <= j < asks.len() && reads_numbers((#[trigger] asks[j]).function) && asks[j].of is Field
+            && {
+            let items = held_in(s, before.cols, before.rows, asks[j].of);
+            exists|i: int| 0 <= i < items.len() && amount(#[trigger] items[i]) is None
+        }
+}
+
 /// `chart`: "with one field, as `stats`; with two, whose second makes columns, a box"
 /// (`commands.toml`), its rows in the order of [`chart_order`]. Splunk: at the start of a
 /// search it has no row, also `chart count`; and one aggregate written twice is "specified
 /// multiple times and renamed with conflicting field names". `agg`, `cont`, `format`,
-/// `limit` and `sep` change nothing with one field.
+/// `limit` and `sep` change nothing with one field. A table that it spoils
+/// ([`chart_spoils`]) is a box.
 pub(in crate::spl) open spec fn chart_command(
     s: Searched,
     of: plain::Stage,
@@ -1245,7 +1283,7 @@ pub(in crate::spl) open spec fn chart_command(
             before.cols,
             counts.items@,
             by,
-        ) && lasting(asks) == asks => if first {
+        ) && lasting(asks) == asks && (first || !chart_spoils(s, before, asks)) => if first {
             after.rows.len() == 0 && groups_layout(before.cols, by, names_of(asks), after)
         } else {
             grouped(
@@ -1437,9 +1475,40 @@ pub open spec fn up_to(
     }
 }
 
+/// An aggregate as `streamstats` gives it over a window: `perc50` is the value at a place,
+/// as `exactperc50`. Splunk: `streamstats window=2 perc50(n)` of 1, 4, 9, 16 gives 1, 4, 9,
+/// 16, where `median` gives 1, 2.5, 6.5, 12.5.
+pub(in crate::spl) open spec fn windowed(a: Asked, n: nat) -> Asked {
+    match a.function {
+        Function::Percentile(p) if n > 0 => Asked { function: Function::Exact(p), ..a },
+        _ => a,
+    }
+}
+
+/// Whether a window has a field of several values of which an aggregate copies one. Splunk:
+/// `streamstats window=1 first(l)` of a, b in the first and the third row gives b, and then
+/// a: which value it is changes once a row has left the window; so with `earliest` and
+/// `latest`, and `last` gives the last of them.
+pub(in crate::spl) open spec fn window_spoils(
+    s: Searched,
+    before: Flow,
+    asks: Seq<Asked>,
+    n: nat,
+) -> bool {
+    n > 0 && exists|j: int, i: int|
+        0 <= j < asks.len() && 0 <= i < before.rows.len() && copies_first(
+            (#[trigger] asks[j]).function,
+        ) && values_of(read_of(s, before.cols, #[trigger] before.rows[i], asks[j].of)).len() > 1
+}
+
+/// Whether an aggregate is `first`, `earliest` or `latest`.
+pub open spec fn copies_first(f: Function) -> bool {
+    f is First || f is Earliest || f is Latest
+}
+
 /// `streamstats`: "a `window` up to the row, in the running order. Resets, `time_window`
 /// … are a box" (`commands.toml`). An aggregate reads the rows as they came: Splunk:
-/// `streamstats sum(n) as n` adds the old values.
+/// `streamstats sum(n) as n` adds the old values. A table with [`window_spoils`] is a box.
 pub(in crate::spl) open spec fn streamstats_command(
     s: Searched,
     of: plain::Stage,
@@ -1453,7 +1522,12 @@ pub(in crate::spl) open spec fn streamstats_command(
             && option_flag(of, "allnum"@) && option_flag(of, "current"@) && option_flag(
             of,
             "global"@,
-        ) && beside_said(before.cols, counts, texts_of(by@)) => {
+        ) && beside_said(before.cols, counts, texts_of(by@)) && !window_spoils(
+            s,
+            before,
+            all_asked(counts.items@),
+            n,
+        ) => {
             let by = texts_of(by@);
             let current = option(of, "current"@) is None || option_says(of, "current"@);
             let global = option(of, "global"@) is None || option_says(of, "global"@);
@@ -1462,7 +1536,7 @@ pub(in crate::spl) open spec fn streamstats_command(
                 before,
                 after,
                 by,
-                lasting(all_asked(counts.items@)),
+                lasting(all_asked(counts.items@)).map_values(|a: Asked| windowed(a, n)),
                 option_says(of, "allnum"@),
                 |i: int| up_to(s, before.cols, by, before.rows, i, current, n, global),
             )
@@ -1639,28 +1713,32 @@ pub open spec fn ranks(
         }
 }
 
-/// How many rows a group of `by` has that have every field: what a share is a share of.
-/// Splunk: over three rows with l of q, r and one more value each, `top l` gives q
-/// 100.000000 and the others 33.333333.
+/// How many rows a group of `by` has that have every field, a row as often as it has the
+/// key: what a share is a share of. Splunk: over three rows with l of q, r and one more
+/// value each, `top l` gives q 100.000000 and the others 33.333333; of one row with a of 1
+/// and l of x, x, y, `top a by l` gives x 2, 100.000000.
 pub open spec fn rows_with(
     rows: Seq<Record>,
     cells: spec_fn(Record) -> Seq<Value>,
     g: Seq<Text>,
 ) -> nat {
-    rows.filter(
-        |row: Record|
-            {
-                let of = cells(row);
-                &&& times_in(of.take(g.len() as int), g, true) > 0
-                &&& forall|i: int| 0 <= i < of.len() ==> values_of(#[trigger] of[i]).len() > 0
-            },
+    members(
+        rows.filter(
+            |row: Record|
+                forall|i: int|
+                    0 <= i < cells(row).len() ==> values_of(#[trigger] cells(row)[i]).len() > 0,
+        ),
+        |row: Record| cells(row).take(g.len() as int),
+        g,
+        false,
     ).len()
 }
 
-/// A count as a share in a hundred, with six digits after the point, a half upwards:
-/// Splunk: 1 of 512 is 0.195313, 511 of 512 are 99.804688.
+/// A count as a share in a hundred. Splunk holds the double, and shows six digits of it
+/// (`33.333333`): of 1 in 3, `where percent=33.333333` keeps nothing and `where
+/// percent>33.333333` keeps the row.
 pub open spec fn share_of(count: nat, total: nat) -> (int, int) {
-    (rounded((count * 100 * ten_to(6)) as int, total as int, Half::Up), ten_to(6) as int)
+    ((count * 100) as int, total as int)
 }
 
 /// The columns `top` or `rare` gives beside its fields.
@@ -1941,6 +2019,15 @@ pub open spec fn bin_value(zone: Text, span: Span, v: Value) -> Option<Value> {
     }
 }
 
+/// Whether `bin` cuts a value: one number that the span is for.
+pub open spec fn cuts(span: Span, v: Value) -> bool {
+    match v {
+        Value::Missing | Value::List(_) => false,
+        Value::Str(t) => written_number(t) is Some && (span is Number || plain_number(t)),
+        _ => number(as_seconds(v)) is Some,
+    }
+}
+
 /// What is known after `bin`: the field it writes. `_time` may stay the event's own, or
 /// be a column from then on.
 pub open spec fn bin_layout(before: Layout, name: Text, to: Text, after: Flow) -> bool {
@@ -1960,10 +2047,26 @@ pub open spec fn bin_layout(before: Layout, name: Text, to: Text, after: Flow) -
     )
 }
 
+/// Whether some row has a value of a field that `bin` cuts.
+pub(in crate::spl) open spec fn some_cut(
+    s: Searched,
+    before: Flow,
+    name: Text,
+    span: Span,
+) -> bool {
+    exists|i: int|
+        0 <= i < before.rows.len() && cuts(
+            span,
+            field_of(s, before.cols, #[trigger] before.rows[i], name),
+        )
+}
+
 /// `bin`, `bucket` and `discretize`: "of `_time`, the start of the span; of a number, the
-/// text `10-20`" (`commands.toml`). With `as`, the field stays and the other is written,
-/// where the row has the field (Splunk: `bin nosuch span=5 as h` leaves h). A span of time
-/// cuts any field of seconds.
+/// text `10-20`" (`commands.toml`). With `as`, the field stays and the other is written:
+/// where the row has the field, and some row has a number that is cut; else it is taken
+/// away. Splunk: `bin n span=5 as b` takes an old b from a row without n, copies a text of n
+/// into b beside a row where n is 7, and takes b from every row where each n is a text. A
+/// span of time cuts any field of seconds.
 pub(in crate::spl) open spec fn bin_command(
     s: Searched,
     of: plain::Stage,
@@ -1981,7 +2084,7 @@ pub(in crate::spl) open spec fn bin_command(
                     let (was, row) = (#[trigger] before.rows[i], after.rows[i]);
                     let v = field_of(s, before.cols, was, name);
                     let new = at(row, place_of(after.cols, to));
-                    if v is Missing {
+                    if v is Missing && to == name {
                         same_row(after.cols, row, moved_clock(before.cols, after.cols, was))
                     } else {
                         &&& shown(row).filter(|c: (Text, Value)| c.0 != column_of(to)) == shown(
@@ -1995,8 +2098,12 @@ pub(in crate::spl) open spec fn bin_command(
                             was,
                             "$arrived"@,
                         )
-                        &&& bin_value(zone_of(on_row(s, before.cols, was)), span, v) matches Some(x)
-                            ==> like(new, x)
+                        &&& if to != name && !some_cut(s, before, name, span) {
+                            new is Missing
+                        } else {
+                            bin_value(zone_of(on_row(s, before.cols, was)), span, v) matches Some(x)
+                                ==> like(new, x)
+                        }
                     }
                 }
         },
