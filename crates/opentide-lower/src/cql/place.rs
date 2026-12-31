@@ -77,8 +77,9 @@ pub(super) closed spec fn event_count(cols: Layout) -> int {
 }
 
 /// Where each part of what a box is told stands.
-proof fn lemma_form_args(q: Asked, at: ByteSpan)
+pub(super) proof fn lemma_form_args(q: Asked, at: ByteSpan)
     ensures
+        event_count(q.cols) >= 0,
         form_args(q, at).len() == 2 + event_count(q.cols) + q.cols.around.len(),
         form_args(q, at)[0] == Value::Map(visible(q.row)),
         form_args(q, at)[1] == Value::Str(source_at(q.query, at)),

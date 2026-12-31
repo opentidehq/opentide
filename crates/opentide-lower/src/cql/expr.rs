@@ -1,21 +1,72 @@
 //! Expressions.
 //!
-//! Verus: pending #5245
+//! What is proved: an expression as a value is worth what `meaning`'s `value` says of it,
+//! as a condition it holds exactly where `truth` says so, and the two conditions that `!`
+//! is made of are the two ways it may turn, wherever the row is seen. The calls inside it
+//! are stated under `pending_holds` and not proved yet.
 
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Expr, Given, Kind, Operator};
+use opentide_cql::reading::{Arg, Call, Expr, Given, Kind, Operator, Parameter};
+use opentide_mir::spelled::{characters, writes_number};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{
+    Operation, arithmetic, divide, modulo, number as as_number, operand,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::read_number as means_number;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use vstd::prelude::*;
 
-use crate::form::{Choice, Constant, Op, Predicate, Term, Why};
-use crate::words::{As, Truth};
+use crate::cast;
+use crate::form::{Constant, Op, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_term;
+use crate::placed::{self, term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, lemma_text_worth, there, true_when, worth};
+use crate::words::As;
 
-use super::filter::number;
-use super::text;
+#[cfg(verus_keep_ghost)]
+use super::compared::lemma_written;
+use super::compared::number;
+use super::expressed::{both_times, signed, twice};
+#[cfg(verus_keep_ghost)]
+use super::expressed::{either, lemma_reads_a_number, lemma_turned, stands, turned};
+#[cfg(verus_keep_ghost)]
+use super::held::numeral;
+#[cfg(verus_keep_ghost)]
+use super::meaning::numbers::double;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{call_value, gives_number};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{
+    self, Asked, Ty as Kinds, applied, args_of, boolean, calculates, chained, counted, counts,
+    equal, expr_arg, field, filtered, folded, gives, is_filter, is_number, measured, needed_number,
+    negation, of_a_call, ordered, other, parameter_text, room, truth, unsaid, unsaid_value,
+    written_number,
+};
+#[cfg(verus_keep_ghost)]
+use super::numbers::made::{lemma_double_is_real, lemma_double_kind};
+#[cfg(verus_keep_ghost)]
+use super::seen::{Place, lemma_field_seen, lemma_seen, one_string};
 use super::{Columns, DEPTH, Lowerer};
 
 /// The most operands one expression may chain.
+#[verus_verify]
 const CHAIN: usize = 16;
 
 /// What an expression gives, as far as the query says.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ty {
     Str,
@@ -24,243 +75,1802 @@ pub(super) enum Ty {
     Any,
 }
 
+verus! {
+
+/// The same word of the meaning.
+pub(super) open spec fn known(of: Ty) -> Kinds {
+    match of {
+        Ty::Str => Kinds::Str,
+        Ty::Num => Kinds::Num,
+        Ty::Bool => Kinds::Bool,
+        Ty::Any => Kinds::Any,
+    }
+}
+
+/// Whether a value is a number, or nothing.
+pub(super) open spec fn counting(v: Value) -> bool {
+    numeral(v) || v is Missing
+}
+
+/// Whether a term has a value wherever the row is seen: one string, and a number or
+/// nothing where it is said to be one.
+pub(super) open spec fn has_value(
+    of: Place,
+    term: Term,
+    ty: Ty,
+    value: spec_fn(Asked) -> Value,
+) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger]
+        of.sees(q, w, s) ==> worth(w, term, s, value(q)) && one_string(value(q)) && (ty is Num
+            ==> counting(value(q)))
+}
+
+/// Whether a term is worth what an expression is, and is of the kind that is known of it.
+spec fn stood(of: Place, r: (Term, Ty), expr: Expr, depth: nat) -> bool {
+    &&& has_value(of, r.0, r.1, |q: Asked| meaning::value(q, expr, depth))
+    &&& !of_a_call(expr) ==> forall|q: Asked|
+        q.cols == of.cols ==> #[trigger] meaning::kind(q, expr, depth) == known(r.1)
+}
+
+/// Whether an expression is one that is not said here.
+spec fn unread(expr: Expr) -> bool {
+    match expr.is {
+        Kind::Name(name) => name@.contains('*'),
+        Kind::Paren(of) => !(of.is is Expr),
+        Kind::Binary(parts, ops) => !chained(parts@, ops@),
+        Kind::Array(_) | Kind::Subquery(_) | Kind::Named(..) | Kind::Deep | Kind::Broken => true,
+        _ => false,
+    }
+}
+
+/// What stands between the parentheses of an expression.
+spec fn inside(expr: Expr) -> Option<Expr> {
+    match expr.is {
+        Kind::Paren(of) => match of.is {
+            Given::Expr(x) => Some(x),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a `!` stands before.
+spec fn denies(expr: Expr) -> Option<Expr> {
+    match expr.is {
+        Kind::Not(of) => Some(*of),
+        _ => None,
+    }
+}
+
+/// What a `-` stands before.
+spec fn takes_away(expr: Expr) -> Option<Expr> {
+    match expr.is {
+        Kind::Minus(of) => Some(*of),
+        _ => None,
+    }
+}
+
+/// The parts and the operators of a chain.
+spec fn chain_of(expr: Expr) -> Option<(Seq<Expr>, Seq<Operator>)> {
+    match expr.is {
+        Kind::Binary(parts, ops) => Some((parts@, ops@)),
+        _ => None,
+    }
+}
+
+/// The call that an expression is.
+spec fn call_of(expr: Expr) -> Option<Call> {
+    match expr.is {
+        Kind::Call(call) => Some(call),
+        _ => None,
+    }
+}
+
+/// Whether two conditions say which way `!` turns a value.
+pub(super) open spec fn both_ways(
+    of: Place,
+    are: (Predicate, Predicate),
+    value: spec_fn(Asked) -> Value,
+) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger]
+        of.sees(q, w, s) ==> true_when(w, are.0, s, turned(value(q)).0) && true_when(
+            w,
+            are.1,
+            s,
+            turned(value(q)).1,
+        )
+}
+
+/// Whether two conditions are those of a value that is `true`, `false` or nothing.
+spec fn decides(of: Place, are: (Predicate, Predicate), value: spec_fn(Asked) -> Value) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger]
+        of.sees(q, w, s) ==> (value(q) is Bool || value(q) is Missing) && true_when(
+            w,
+            are.0,
+            s,
+            value(q) == Value::Bool(true),
+        ) && true_when(w, are.1, s, value(q) == Value::Bool(false))
+}
+
+/// What is not said is a box, and nothing is known of it.
+proof fn lemma_unread(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth >= DEPTH || unread(expr),
+    ensures
+        meaning::value(q, expr, depth) == unsaid_value(q, "expression"@, expr.at),
+        meaning::kind(q, expr, depth) is Any,
+{
+}
+
+/// Parentheses change nothing but the depth.
+proof fn lemma_inside(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+        inside(expr) is Some,
+    ensures
+        ({
+            let x = inside(expr)->0;
+            &&& meaning::value(q, expr, depth) == meaning::value(q, x, depth + 1)
+            &&& meaning::kind(q, expr, depth) == meaning::kind(q, x, depth + 1)
+            &&& truth(q, expr, depth) == truth(q, x, depth + 1)
+            &&& of_a_call(expr) == of_a_call(x)
+        }),
+{
+}
+
+/// `!` turns the value that stands two deeper.
+proof fn lemma_not(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+        denies(expr) is Some,
+    ensures
+        ({
+            let x = denies(expr)->0;
+            &&& meaning::value(q, expr, depth) == negation(meaning::value(q, x, depth + 2))
+            &&& meaning::kind(q, expr, depth) is Bool
+            &&& truth(q, expr, depth) == if meaning::kind(q, x, depth + 2) is Bool {
+                !truth(q, x, depth + 2)
+            } else {
+                boolean(meaning::value(q, expr, depth)) == Some(true)
+            }
+        }),
+{
+}
+
+/// The value of a chain that is said, and what is known of it.
+proof fn lemma_chain(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+        chain_of(expr) matches Some(of) && chained(of.0, of.1),
+    ensures
+        ({
+            let (parts, ops) = chain_of(expr)->0;
+            &&& meaning::value(q, expr, depth) == folded(q, parts, ops, ops.len(), depth)
+            &&& calculates(ops[0]) ==> meaning::kind(q, expr, depth) is Num
+            &&& !calculates(ops[0]) ==> ops.len() == 1 && meaning::kind(q, expr, depth) is Bool
+        }),
+{
+    let (_, ops) = chain_of(expr)->0;
+    assert(ops.last() == ops[ops.len() - 1]);
+    if !calculates(ops[0]) {
+        assert(ops.len() == 1);
+    }
+}
+
+/// The value of a call of a filter is whether it holds.
+proof fn lemma_filtered(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+        call_of(expr) matches Some(call) && is_filter(call.name@),
+    ensures
+        ({
+            let call = call_of(expr)->0;
+            meaning::value(q, expr, depth) == Value::Bool(
+                filtered(q, call.name@, args_of(call), call.stray, call.negated, call.at, depth),
+            )
+        }),
+{
+}
+
+/// What is known of a field.
+proof fn lemma_name_kind(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+    ensures
+        expr.is matches Kind::Name(name) ==> meaning::kind(q, expr, depth) == if !name@.contains(
+            '*',
+        ) && is_number(q, name@) {
+            Kinds::Num
+        } else {
+            Kinds::Any
+        },
+{
+}
+
+/// What is known of a call.
+proof fn lemma_call_kind(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+        call_of(expr) is Some,
+    ensures
+        ({
+            let name = call_of(expr)->0.name@;
+            meaning::kind(q, expr, depth) == if is_filter(name) {
+                Kinds::Bool
+            } else if gives_number(name) {
+                Kinds::Num
+            } else {
+                Kinds::Any
+            }
+        }),
+{
+}
+
+/// What holds as a condition, of what is no `!` and stands in no parentheses.
+proof fn lemma_truth(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+        denies(expr) is None,
+        inside(expr) is None,
+    ensures
+        truth(q, expr, depth) == (boolean(meaning::value(q, expr, depth)) == Some(true)),
+{
+}
+
+/// Of what is `true`, `false` or nothing, `!` turns what it is.
+proof fn lemma_as_decided(v: Value)
+    requires
+        v is Bool || v is Missing,
+    ensures
+        turned(v) == (v == Value::Bool(true), v == Value::Bool(false)),
+{
+    lemma_turned(v == Value::Bool(true), v == Value::Bool(false));
+    assert(v == either(v == Value::Bool(true), v == Value::Bool(false)));
+}
+
+/// It is taken as a condition where it is `true`.
+proof fn lemma_decided_truth(v: Value)
+    requires
+        v is Bool || v is Missing,
+    ensures
+        (boolean(v) == Some(true)) == (v == Value::Bool(true)),
+{
+    lemma_turned(v == Value::Bool(true), v == Value::Bool(false));
+    assert(v == either(v == Value::Bool(true), v == Value::Bool(false)));
+}
+
+/// `!` of a `!` is the other of the two ways.
+proof fn lemma_turned_back(v: Value)
+    ensures
+        turned(negation(v)) == (turned(v).1, turned(v).0),
+{
+    lemma_turned(turned(v).1, turned(v).0);
+    assert(negation(v) == either(turned(v).1, turned(v).0));
+}
+
+/// What is calculated of numbers is a number, or nothing.
+proof fn lemma_calculated(op: Operator, q: Asked, a: Value, b: Value, ka: Kinds, kb: Kinds)
+    requires
+        calculates(op),
+        counting(a),
+        counting(b),
+    ensures
+        counting(applied(q, op, a, ka, b, kb)),
+{
+}
+
+/// What the parts up to `n` are worth, from the left.
+spec fn so_far(q: Asked, parts: Seq<Expr>, ops: Seq<Operator>, n: nat, depth: nat) -> Value {
+    if n == 0 {
+        measured(q, parts[0], depth + 1)
+    } else {
+        folded(q, parts, ops, n, depth)
+    }
+}
+
+/// One part more.
+proof fn lemma_one_more(q: Asked, parts: Seq<Expr>, ops: Seq<Operator>, n: nat, depth: nat)
+    requires
+        depth < DEPTH,
+        n < ops.len(),
+        parts.len() == ops.len() + 1,
+        forall|i: int| 0 <= i < ops.len() ==> calculates(#[trigger] ops[i]),
+    ensures
+        exists|ka: Kinds, kb: Kinds|
+            so_far(q, parts, ops, n + 1, depth) == #[trigger] applied(
+                q,
+                ops[n as int],
+                so_far(q, parts, ops, n, depth),
+                ka,
+                measured(q, parts[n as int + 1], depth + 1),
+                kb,
+            ),
+{
+    reveal_with_fuel(folded, 1);
+    assert(calculates(ops[n as int]));
+    let ka = if n > 0 {
+        gives(ops[n - 1])
+    } else {
+        meaning::kind(q, parts[0], depth + 1)
+    };
+    let kb = meaning::kind(q, parts[n as int + 1], depth + 1);
+    assert(so_far(q, parts, ops, n + 1, depth) == applied(
+        q,
+        ops[n as int],
+        so_far(q, parts, ops, n, depth),
+        ka,
+        measured(q, parts[n as int + 1], depth + 1),
+        kb,
+    ));
+}
+
+/// The double of a text that writes a number is that of the number.
+pub(super) proof fn lemma_double_of(p: Seq<char>)
+    ensures
+        double(written_number(p)) == double(Value::Str(p)),
+{
+    lemma_reads_a_number(Value::Str(p));
+}
+
+/// Two values that are the same are there.
+proof fn lemma_same_are_there(q: Asked, a: Value, ka: Kinds, b: Value, kb: Kinds)
+    requires
+        equal(q, a, ka, b, kb),
+    ensures
+        there(a) && there(b),
+{
+    reveal(counted);
+}
+
+/// An order and its opposite are the two answers of a comparison.
+proof fn lemma_opposite(q: Asked, op: Operator, a: Value, ka: Kinds, b: Value, kb: Kinds)
+    requires
+        op is Lt || op is Le || op is Gt || op is Ge,
+    ensures
+        ({
+            let v = applied(q, op, a, ka, b, kb);
+            let (yes, no) = orders(op);
+            &&& v is Bool || v is Missing
+            &&& stands(yes, As::Number, a, b) == (v == Value::Bool(true))
+            &&& stands(no, As::Number, a, b) == (v == Value::Bool(false))
+        }),
+{
+}
+
+/// The order of an operator, and its opposite.
+spec fn orders(op: Operator) -> (Op, Op) {
+    match op {
+        Operator::Lt => (Op::Lt, Op::Ge),
+        Operator::Le => (Op::Le, Op::Gt),
+        Operator::Gt => (Op::Gt, Op::Le),
+        _ => (Op::Ge, Op::Lt),
+    }
+}
+
+} // verus!
+
+/// Whether an operator calculates.
+#[verus_spec(r => ensures r == calculates(op))]
+fn adds_up(op: Operator) -> bool {
+    matches!(
+        op,
+        Operator::Add
+            | Operator::Subtract
+            | Operator::Multiply
+            | Operator::Divide
+            | Operator::Modulo
+    )
+}
+
+/// Whether a number that is written is read as one: `1e999` is beyond every double, and so
+/// a text.
+#[verus_spec(r => ensures r == (means_number(raw@) is Some))]
+fn is_read(raw: &str) -> bool {
+    opentide_mir::read_number(raw).is_some()
+}
+
+/// Whether a chain of operators is one that is read here.
+#[verus_spec(r => ensures r == chained(parts@, ops@))]
+fn is_chain(parts: &[Expr], ops: &[Operator]) -> bool {
+    if ops.is_empty() || ops.len() >= CHAIN || parts.len() != ops.len() + 1 {
+        return false;
+    }
+    if ops.len() == 1 && !matches!(ops[0], Operator::Link) {
+        return true;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= ops@.len(),
+            ops@.len() == 1 ==> ops@[0] is Link,
+            forall|j: int| 0 <= j < i ==> calculates(#[trigger] ops@[j]),
+        decreases ops@.len() - i,
+    ))]
+    while i < ops.len() {
+        if !adds_up(ops[i]) {
+            proof! { assert(!calculates(ops@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether an expression is a call, also between parentheses.
+#[verus_spec(r =>
+    ensures
+        r == of_a_call(*expr),
+    decreases expr,
+)]
+fn is_a_call(expr: &Expr) -> bool {
+    match &expr.is {
+        Kind::Call(_) => true,
+        Kind::Paren(of) => match &of.is {
+            Given::Expr(x) => is_a_call(x),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether a function is one of the filters.
+#[verus_spec(r => ensures r == is_filter(name@))]
+fn filters(name: &str) -> bool {
+    name == "test"
+        || name == "in"
+        || name == "wildcard"
+        || name == "cidr"
+        || name == "text:contains"
+        || name == "text:startsWith"
+        || name == "text:endsWith"
+        || name == "regex"
+        || name == "array:contains"
+        || name == "array:regex"
+        || name == "array:exists"
+}
+
+/// Whether a text starts with `math:` and goes on.
+#[verus_spec(r => ensures r == (name@.len() > 5 && name@.take(5) == "math:"@))]
+fn of_math(name: &str) -> bool {
+    let letters = characters(name);
+    proof! { reveal_strlit("math:"); }
+    let r = letters.len() > 5
+        && letters[0] == 'm'
+        && letters[1] == 'a'
+        && letters[2] == 't'
+        && letters[3] == 'h'
+        && letters[4] == ':';
+    proof! {
+        if r {
+            assert(name@.take(5) =~= "math:"@);
+        } else if name@.len() > 5 && name@.take(5) == "math:"@ {
+            let of = name@.take(5);
+            assert(of[0] == 'm' && of[1] == 'a' && of[2] == 't' && of[3] == 'h' && of[4] == ':');
+        }
+    }
+    r
+}
+
+/// Whether a function gives a number.
+#[verus_spec(r => ensures r == gives_number(name@))]
+fn numbers(name: &str) -> bool {
+    of_math(name)
+        || name == "time:year"
+        || name == "time:month"
+        || name == "time:dayOfMonth"
+        || name == "time:hour"
+        || name == "time:minute"
+        || name == "time:second"
+        || name == "time:millisecond"
+        || name == "time:dayOfWeek"
+        || name == "time:dayOfYear"
+        || name == "time:weekOfYear"
+        || name == "length"
+        || name == "text:length"
+        || name == "text:positionOf"
+        || name == "text:editDistance"
+        || name == "hash"
+        || name == "parseInt"
+        || name == "round"
+        || name == "parseTimestamp"
+        || name == "duration"
+        || name == "array:length"
+        || name == "shannonEntropy"
+        || name == "geography:distance"
+        || name == "now"
+        || name == "start"
+        || name == "end"
+}
+
+#[verus_verify]
 impl Lowerer<'_> {
-    /// The value given to a parameter.
-    pub(super) fn arg_value(&mut self, arg: &Arg, cols: &Columns) -> (Term, Ty) {
-        let at = arg.at;
-        match &arg.is {
-            Given::Expr(expr) => self.value(expr, cols),
-            Given::Word(name, word) => {
-                if text::is_number(name) {
-                    (self.at(number(name), at), Ty::Num)
+    /// What is known of an expression that stands so deep, before there is a row.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked| q.cols == cols.layout() ==> #[trigger] meaning::kind(q, *expr, depth as nat) == known(r),
+        decreases room(depth as nat),
+    )]
+    fn kind(&self, expr: &Expr, depth: usize, cols: &Columns) -> Ty {
+        if depth >= DEPTH {
+            return Ty::Any;
+        }
+        match &expr.is {
+            Kind::Text(_) => Ty::Str,
+            Kind::Number(raw) | Kind::Signed(raw) => {
+                if is_read(raw.as_str()) {
+                    Ty::Num
                 } else {
-                    let (term, numeric) = self.read(word, cols, at);
-                    (term, if numeric { Ty::Num } else { Ty::Any })
+                    Ty::Any
                 }
             }
-            Given::With(..) | Given::Assign(_) => (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            ),
+            Kind::Minus(_) => Ty::Num,
+            Kind::Bool(..) | Kind::Not(_) => Ty::Bool,
+            Kind::Name(name) => {
+                let numeric = !starred(name.as_str()) && self.read(name, cols, expr.at).1;
+                proof! {
+                    assert forall|q: Asked| q.cols == cols.layout() implies
+                        #[trigger] meaning::kind(q, *expr, depth as nat) == (if numeric { Kinds::Num } else { Kinds::Any }) by {
+                        lemma_name_kind(q, *expr, depth as nat);
+                        assert(is_number(q, name@) == is_number(q, name@));
+                    }
+                }
+                if numeric { Ty::Num } else { Ty::Any }
+            }
+            Kind::Paren(of) => match &of.is {
+                Given::Expr(x) => {
+                    let r = self.kind(x, depth + 1, cols);
+                    proof! {
+                        assert forall|q: Asked| q.cols == cols.layout() implies
+                            #[trigger] meaning::kind(q, *expr, depth as nat) == known(r) by {
+                            lemma_inside(q, *expr, depth as nat);
+                            assert(meaning::kind(q, *x, (depth + 1) as nat) == known(r));
+                        }
+                    }
+                    r
+                }
+                _ => Ty::Any,
+            },
+            Kind::Binary(parts, ops) => {
+                if is_chain(parts.as_slice(), ops.as_slice()) {
+                    proof! {
+                        assert forall|q: Asked| q.cols == cols.layout() implies
+                            #[trigger] meaning::kind(q, *expr, depth as nat) == (if calculates(ops@[0]) { Kinds::Num } else { Kinds::Bool }) by {
+                            lemma_chain(q, *expr, depth as nat);
+                        }
+                    }
+                    if adds_up(ops[0]) { Ty::Num } else { Ty::Bool }
+                } else {
+                    Ty::Any
+                }
+            }
+            Kind::Call(call) => {
+                let r = if filters(call.name.as_str()) {
+                    Ty::Bool
+                } else if numbers(call.name.as_str()) {
+                    Ty::Num
+                } else {
+                    Ty::Any
+                };
+                proof! {
+                    assert forall|q: Asked| true implies #[trigger] meaning::kind(q, *expr, depth as nat) == known(r) by {
+                        lemma_call_kind(q, *expr, depth as nat);
+                    }
+                }
+                r
+            }
+            _ => Ty::Any,
+        }
+    }
+
+    /// The box of an expression that is not said here.
+    #[verus_spec(r =>
+        ensures
+            has_value(self.place(*cols), r.0, r.1, |q: Asked| unsaid_value(q, "expression"@, at)),
+            r.1 is Any,
+    )]
+    fn unsaid(&self, at: ByteSpan, cols: &Columns) -> (Term, Ty) {
+        let r = self.boxed_term(at, "expression", Why::Unsupported, cols);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies one_string(unsaid_value(q, "expression"@, at)) by {
+                super::seen::lemma_answer_one_string(self.place(*cols), q, w, s, "expression"@, meaning::form_args(q, at));
+            }
+        }
+        (r, Ty::Any)
+    }
+
+    /// A value the query writes, at its place.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, v: Value| worth(w, of, s, v) ==> #[trigger] worth(w, r, s, v),
+    )]
+    fn stated(&self, of: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost given = of; }
+        let r = term(&self.s, of, at);
+        proof! {
+            assert forall|w: World, s: Scope, v: Value| worth(w, given, s, v) implies #[trigger] worth(w, r, s, v) by {
+                super::numbers::made::lemma_placed_worth(w, r, given, s, v);
+            }
+        }
+        r
+    }
+
+    /// The text that stands for a parameter: its default, or `*`.
+    #[verus_spec(r =>
+        ensures
+            has_value(self.place(*cols), r, Ty::Any, |q: Asked| Value::Str(parameter_text(q, *of))),
+    )]
+    fn parameter(&self, of: &Parameter, cols: &Columns, at: ByteSpan) -> Term {
+        let star = self.a_text("*", at);
+        match &of.default {
+            Some(default) => {
+                let text = self.a_text(default.as_str(), at);
+                proof_decl! { let ghost (first, second) = (text, star); }
+                let r = self.either_term("parameter_default", text, star, cols, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                        implies worth(w, r, s, Value::Str(parameter_text(q, *of))) by {
+                        assert(worth(w, first, s, Value::Str(default@)));
+                        assert(worth(w, second, s, Value::Str("*"@)));
+                    }
+                }
+                r
+            }
+            None => star,
+        }
+    }
+
+    /// A text the query writes.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Str(of@)),
+    )]
+    fn a_text(&self, of: &str, at: ByteSpan) -> Term {
+        let text = Term::text(of);
+        proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, text, s, Value::Str(of@)) by {
+                lemma_text_worth(w, text, s, of@);
+            }
+        }
+        self.stated(text, at)
+    }
+
+    /// A number the query writes, and whether it is one.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope| #[trigger] worth(w, r.0, s, written_number(raw@)),
+            one_string(written_number(raw@)),
+            r.1 == (if means_number(raw@) is Some { Ty::Num } else { Ty::Any }),
+            r.1 is Num ==> counting(written_number(raw@)),
+    )]
+    fn a_number(&self, raw: &str, at: ByteSpan) -> (Term, Ty) {
+        let made = number(raw);
+        proof! {
+            lemma_written(raw@);
+            lemma_reads_a_number(Value::Str(raw@));
+        }
+        let ty = if is_read(raw) { Ty::Num } else { Ty::Any };
+        (self.stated(made, at), ty)
+    }
+
+    /// `true` or `false`.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Bool(is)),
+    )]
+    fn a_truth(&self, is: bool, at: ByteSpan) -> Term {
+        let made = Term::constant(Constant::Bool(is));
+        proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, made, s, Value::Bool(is)) by {
+                lemma_constant_worth(w, Constant::Bool(is), made, s);
+            }
+        }
+        self.stated(made, at)
+    }
+
+    /// A field, and whether it is known to hold a number.
+    #[verus_spec(r =>
+        ensures
+            has_value(self.place(*cols), r.0, r.1, |q: Asked| field(q, name@)),
+            forall|q: Asked| q.cols == cols.layout() ==> #[trigger] is_number(q, name@) == (r.1 is Num),
+            r.1 is Num || r.1 is Any,
+    )]
+    fn a_field(&self, name: &str, cols: &Columns, at: ByteSpan) -> (Term, Ty) {
+        let (read, numeric) = self.read(name, cols, at);
+        proof! {
+            let place = self.place(*cols);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
+                implies one_string(field(q, name@)) && (numeric ==> counting(field(q, name@))) by {
+                lemma_field_seen(place, q, w, s, name@);
+                assert(is_number(q, name@) == numeric);
+            }
+        }
+        (read, if numeric { Ty::Num } else { Ty::Any })
+    }
+
+    /// The box of an expression that is not said here, or stands too deep.
+    #[verus_spec(r =>
+        requires
+            self.depth >= DEPTH || unread(*expr),
+        ensures
+            stood(self.place(*cols), r, *expr, self.depth as nat),
+    )]
+    fn not_said(&self, expr: &Expr, cols: &Columns) -> (Term, Ty) {
+        let r = self.unsaid(expr.at, cols);
+        proof! {
+            assert forall|q: Asked| true implies
+                #[trigger] meaning::kind(q, *expr, self.depth as nat) is Any
+                    && meaning::value(q, *expr, self.depth as nat) == unsaid_value(q, "expression"@, expr.at) by {
+                lemma_unread(q, *expr, self.depth as nat);
+            }
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
+                worth(w, r.0, s, meaning::value(q, *expr, self.depth as nat))
+                    && one_string(meaning::value(q, *expr, self.depth as nat)) by {
+                lemma_unread(q, *expr, self.depth as nat);
+            }
+        }
+        r
+    }
+
+    /// What the query writes out, a field or a parameter.
+    #[verus_spec(r =>
+        requires
+            self.depth < DEPTH,
+            expr.is is Text || expr.is is Number || expr.is is Signed || expr.is is Bool
+                || expr.is is Name || expr.is is Parameter,
+        ensures
+            stood(self.place(*cols), r, *expr, self.depth as nat),
+    )]
+    fn leaf(&self, expr: &Expr, cols: &Columns) -> (Term, Ty) {
+        let at = expr.at;
+        match &expr.is {
+            Kind::Text(of) => (self.a_text(of.as_str(), at), Ty::Str),
+            Kind::Number(of) | Kind::Signed(of) => self.a_number(of.as_str(), at),
+            Kind::Bool(is, _) => (self.a_truth(*is, at), Ty::Bool),
+            Kind::Parameter(of) => (self.parameter(of, cols, at), Ty::Any),
+            // A pattern in the place of a field names no one field.
+            Kind::Name(name) => {
+                if starred(name.as_str()) {
+                    self.not_said(expr, cols)
+                } else {
+                    self.a_field(name.as_str(), cols, at)
+                }
+            }
+            _ => self.not_said(expr, cols),
         }
     }
 
     /// An expression as a value.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r.0, r.1, |q: Asked| meaning::value(q, *expr, old(self).depth as nat)),
+            !of_a_call(*expr) ==> forall|q: Asked| q.cols == cols.layout() ==>
+                #[trigger] meaning::kind(q, *expr, old(self).depth as nat) == known(r.1),
+        decreases room(old(self).depth as nat), 3nat,
+    )]
     pub(super) fn value(&mut self, expr: &Expr, cols: &Columns) -> (Term, Ty) {
-        let at = expr.at;
-        if self.depth >= DEPTH {
-            return (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            );
+        proof_decl! {
+            let ghost depth = old(self).depth as nat;
+            let ghost place = old(self).place(*cols);
         }
-        self.depth += 1;
-        let (term, ty) = match &expr.is {
-            Kind::Text(of) => (Term::text(of), Ty::Str),
-            Kind::Number(of) | Kind::Signed(of) => (number(of), Ty::Num),
-            Kind::Bool(is, _) => (Term::constant(Constant::Bool(*is)), Ty::Bool),
-            Kind::Name(name) => {
-                let (term, numeric) = self.read(name, cols, at);
-                (term, if numeric { Ty::Num } else { Ty::Any })
-            }
-            Kind::Paren(inner) => match inner.expr() {
-                Some(inner) => self.value(inner, cols),
-                None => (
-                    self.boxed_term(at, "expression", Why::Unsupported, cols),
-                    Ty::Any,
-                ),
-            },
-            Kind::Not(operand) => {
-                let inner = self.predicate(operand, cols);
-                let settled = self.at(Predicate::settle(inner), at);
-                let not = self.at(Predicate::not(settled), at);
-                (Term::bool(not), Ty::Bool)
-            }
-            Kind::Minus(operand) => self.minus(operand, cols, at),
-            Kind::Binary(operands, operators) => self.binary(operands, operators, cols, at),
-            Kind::Call(call) => self.call_value(call, cols),
-            Kind::Parameter(of) => {
-                let any = self.at(Term::any(&self.unknown("parameter_value")), at);
-                let term = match &of.default {
-                    Some(default) => {
-                        let stated = self.at(Term::text(default), at);
-                        self.either_term("parameter_default", stated, any, cols, at)
+        if self.depth >= DEPTH {
+            return self.not_said(expr, cols);
+        }
+        match &expr.is {
+            Kind::Text(_)
+            | Kind::Number(_)
+            | Kind::Signed(_)
+            | Kind::Bool(..)
+            | Kind::Name(_)
+            | Kind::Parameter(_) => self.leaf(expr, cols),
+            Kind::Paren(of) => match &of.is {
+                Given::Expr(x) => {
+                    self.depth += 1;
+                    let inner = self.value(x, cols);
+                    self.depth -= 1;
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                            meaning::value(q, *expr, depth) == meaning::value(q, *x, depth + 1) by {
+                            lemma_inside(q, *expr, depth);
+                        }
+                        assert forall|q: Asked| q.cols == place.cols && !of_a_call(*expr) implies
+                            #[trigger] meaning::kind(q, *expr, depth) == known(inner.1) by {
+                            lemma_inside(q, *expr, depth);
+                        }
+                        assert(stood(place, inner, *expr, depth));
                     }
-                    None => any,
-                };
-                (term, Ty::Any)
+                    inner
+                }
+                _ => self.not_said(expr, cols),
+            },
+            Kind::Minus(of) => self.less(expr, of, cols),
+            Kind::Not(_) => self.whether(expr, cols),
+            Kind::Binary(parts, ops) => {
+                if is_chain(parts.as_slice(), ops.as_slice()) {
+                    self.chain(expr, parts.as_slice(), ops.as_slice(), cols)
+                } else {
+                    self.not_said(expr, cols)
+                }
             }
-            Kind::Array(_) | Kind::Subquery(_) | Kind::Named(..) | Kind::Deep | Kind::Broken => (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            ),
-        };
-        self.depth -= 1;
-        (self.at(term, at), ty)
+            Kind::Call(call) => self.called(expr, call, cols),
+            Kind::Array(_) | Kind::Subquery(_) | Kind::Named(..) | Kind::Deep | Kind::Broken => {
+                self.not_said(expr, cols)
+            }
+        }
+    }
+
+    /// `-a` as a value.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            takes_away(*expr) == Some(*of),
+        ensures
+            final(self).as_before(*old(self)),
+            stood(old(self).place(*cols), r, *expr, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 2nat,
+    )]
+    fn less(&mut self, expr: &Expr, of: &Expr, cols: &Columns) -> (Term, Ty) {
+        (self.minus(of, cols, expr.at), Ty::Num)
+    }
+
+    /// `!a` as a value.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            denies(*expr) is Some,
+        ensures
+            final(self).as_before(*old(self)),
+            stood(old(self).place(*cols), r, *expr, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 2nat,
+    )]
+    fn whether(&mut self, expr: &Expr, cols: &Columns) -> (Term, Ty) {
+        proof_decl! {
+            let ghost depth = old(self).depth as nat;
+            let ghost place = old(self).place(*cols);
+        }
+        let (yes, no) = self.answers(expr, cols);
+        proof_decl! { let ghost asked = (yes, no); }
+        let r = self.decided(yes, no, expr.at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = meaning::value(q, *expr, depth);
+                worth(w, r, s, v) && one_string(v)
+            }) by {
+                let v = meaning::value(q, *expr, depth);
+                lemma_negated_is_decided(q, *expr, depth);
+                assert(true_when(w, asked.0, s, turned(v).0));
+                assert(true_when(w, asked.1, s, turned(v).1));
+                assert(either(turned(v).0, turned(v).1) == v);
+            }
+            assert forall|q: Asked| true implies #[trigger] meaning::kind(q, *expr, depth) is Bool by {
+                lemma_not(q, *expr, depth);
+            }
+        }
+        (r, Ty::Bool)
+    }
+
+    /// A chain of operators as a value.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            chain_of(*expr) == Some((parts@, ops@)),
+            chained(parts@, ops@),
+        ensures
+            final(self).as_before(*old(self)),
+            stood(old(self).place(*cols), r, *expr, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 2nat,
+    )]
+    fn chain(
+        &mut self,
+        expr: &Expr,
+        parts: &[Expr],
+        ops: &[Operator],
+        cols: &Columns,
+    ) -> (Term, Ty) {
+        proof_decl! {
+            let ghost depth = old(self).depth as nat;
+            let ghost place = old(self).place(*cols);
+        }
+        proof! {
+            assert forall|q: Asked| true implies #[trigger] meaning::kind(q, *expr, depth) == (if calculates(ops@[0]) { Kinds::Num } else { Kinds::Bool })
+                && meaning::value(q, *expr, depth) == folded(q, parts@, ops@, ops@.len(), depth) by {
+                lemma_chain(q, *expr, depth);
+            }
+        }
+        if adds_up(ops[0]) {
+            let r = self.calculation_of(parts, ops, cols, expr.at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                    meaning::value(q, *expr, depth) == folded(q, parts@, ops@, ops@.len(), depth) by {
+                    lemma_chain(q, *expr, depth);
+                }
+            }
+            return (r, Ty::Num);
+        }
+        let (yes, no) = self.comparison(parts, ops, cols, expr.at);
+        proof_decl! { let ghost asked = (yes, no); }
+        let r = self.decided(yes, no, expr.at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = meaning::value(q, *expr, depth);
+                worth(w, r, s, v) && one_string(v)
+            }) by {
+                lemma_chain(q, *expr, depth);
+                let v = folded(q, parts@, ops@, 1, depth);
+                assert(true_when(w, asked.0, s, v == Value::Bool(true)));
+                assert(true_when(w, asked.1, s, v == Value::Bool(false)));
+                assert(either(v == Value::Bool(true), v == Value::Bool(false)) == v);
+            }
+        }
+        (r, Ty::Bool)
+    }
+
+    /// A call as a value.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            call_of(*expr) == Some(*call),
+        ensures
+            final(self).as_before(*old(self)),
+            stood(old(self).place(*cols), r, *expr, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 2nat,
+    )]
+    fn called(&mut self, expr: &Expr, call: &Call, cols: &Columns) -> (Term, Ty) {
+        if !filters(call.name.as_str()) {
+            return self.call_worth(call, cols);
+        }
+        proof_decl! {
+            let ghost depth = old(self).depth as nat;
+            let ghost place = old(self).place(*cols);
+        }
+        let (yes, no) = self.passed_or_not(expr, call, cols);
+        proof_decl! { let ghost asked = (yes, no); }
+        let r = self.decided(yes, no, expr.at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = meaning::value(q, *expr, depth);
+                worth(w, r, s, v) && one_string(v)
+            }) by {
+                let v = meaning::value(q, *expr, depth);
+                lemma_filtered(q, *expr, depth);
+                assert(true_when(w, asked.0, s, v == Value::Bool(true)));
+                assert(true_when(w, asked.1, s, v == Value::Bool(false)));
+                assert(either(v == Value::Bool(true), v == Value::Bool(false)) == v);
+            }
+        }
+        (r, Ty::Bool)
+    }
+
+    /// The two answers of a call of a filter.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            call_of(*expr) == Some(*call),
+            is_filter(call.name@),
+        ensures
+            final(self).as_before(*old(self)),
+            decides(old(self).place(*cols), r, |q: Asked| meaning::value(q, *expr, old(self).depth as nat)),
+            forall|q: Asked| #[trigger] meaning::value(q, *expr, old(self).depth as nat) is Bool,
+    )]
+    fn passed_or_not(
+        &mut self,
+        expr: &Expr,
+        call: &Call,
+        cols: &Columns,
+    ) -> (Predicate, Predicate) {
+        proof_decl! {
+            let ghost depth = old(self).depth as nat;
+            let ghost place = old(self).place(*cols);
+        }
+        let test = self.call_holds(call, cols);
+        let not = placed::not(&self.s, both_times(&test), expr.at);
+        proof! {
+            assert forall|q: Asked| true implies #[trigger] meaning::value(q, *expr, depth) is Bool by {
+                lemma_filtered(q, *expr, depth);
+            }
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = meaning::value(q, *expr, depth);
+                true_when(w, test, s, v == Value::Bool(true)) && true_when(w, not, s, v == Value::Bool(false))
+            }) by {
+                lemma_filtered(q, *expr, depth);
+                let holds = filtered(q, call.name@, args_of(*call), call.stray, call.negated, call.at, depth);
+                assert(true_when(w, test, s, holds));
+                assert(true_when(w, not, s, !holds));
+            }
+        }
+        (test, not)
     }
 
     /// `-a`: nothing less the value.
-    fn minus(&mut self, operand: &Expr, cols: &Columns, at: ByteSpan) -> (Term, Ty) {
-        let (value, ty) = self.value(operand, cols);
-        let zero = self.at(Term::constant(Constant::Int(0)), at);
-        let value = self.numeric(value, ty, at);
-        (Term::call("subtract", vec![zero, value]), Ty::Num)
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r, Ty::Num, |q: Asked|
+                arithmetic(Operation::Subtract, Value::Int(0), measured(q, *of, (old(self).depth + 1) as nat))),
+        decreases room(old(self).depth as nat), 1nat,
+    )]
+    fn minus(&mut self, of: &Expr, cols: &Columns, at: ByteSpan) -> Term {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost below = (old(self).depth + 1) as nat;
+        }
+        self.depth += 1;
+        let value = self.measure(of, cols);
+        self.depth -= 1;
+        let zero = self.whole(0, at);
+        proof_decl! { let ghost (a, b) = (zero, value); }
+        let r = self.calculation(Operator::Subtract, zero, value, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = arithmetic(Operation::Subtract, Value::Int(0), measured(q, *of, below));
+                worth(w, r, s, v) && one_string(v) && counting(v)
+            }) by {
+                lemma_seen(place, q, w, s);
+                let v = measured(q, *of, below);
+                assert(worth(w, a, s, Value::Int(0int)));
+                assert(worth(w, b, s, v) && counting(v));
+                lemma_calculated(Operator::Subtract, q, Value::Int(0), v, Kinds::Any, Kinds::Any);
+                assert(worth(w, r, s, applied(q, Operator::Subtract, Value::Int(0), Kinds::Any, v, Kinds::Any)));
+            }
+        }
+        r
+    }
+
+    /// A part of a calculation: a number, or nothing.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r, Ty::Num, |q: Asked| measured(q, *of, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 5nat,
+    )]
+    fn measure(&mut self, of: &Expr, cols: &Columns) -> Term {
+        let at = of.at;
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        if matches!(self.kind(of, self.depth, cols), Ty::Num) && !is_a_call(of) {
+            return self.value(of, cols).0;
+        }
+        let value = self.bound(of, cols);
+        proof_decl! { let ghost given = value; }
+        let made = cast::number(value);
+        proof_decl! { let ghost first = made; }
+        let r = term(&self.s, made, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = measured(q, *of, depth);
+                worth(w, r, s, v) && one_string(v) && counting(v)
+            }) by {
+                lemma_seen(place, q, w, s);
+                let n = meaning::numeric(q, *of, depth);
+                let u = choose|u: Value| #[trigger] worth(w, given, s, u) && one_string(u)
+                    && counted(u) == counted(n) && double(u) == double(n);
+                assert(q.cols == cols.layout());
+                assert(!counts(q, *of, depth));
+                lemma_double_kind(u);
+                lemma_double_is_real(n);
+                assert(worth(w, first, s, double(n)));
+                super::numbers::made::lemma_placed_worth(w, r, first, s, double(n));
+            }
+        }
+        r
+    }
+
+    /// A side of an order: what reads as the same number as the value that has to be one.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                    && counted(u) == counted(meaning::numeric(q, *of, old(self).depth as nat))
+                    && double(u) == double(meaning::numeric(q, *of, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 4nat,
+    )]
+    #[expect(clippy::collapsible_if, reason = "Verus has no `let` in a condition")]
+    fn bound(&mut self, of: &Expr, cols: &Columns) -> Term {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        if self.depth < DEPTH {
+            if let Kind::Parameter(parameter) = &of.is {
+                return self.needed_bound(parameter, cols, of.at);
+            }
+        }
+        let r = self.value(of, cols).0;
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
+                    && counted(u) == counted(meaning::numeric(q, *of, depth))
+                    && double(u) == double(meaning::numeric(q, *of, depth)) by {
+                assert(worth(w, r, s, meaning::value(q, *of, depth)));
+            }
+        }
+        r
+    }
+
+    /// A chain of operators that calculate, from the left.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            chained(parts@, ops@),
+            calculates(ops@[0]),
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r, Ty::Num, |q: Asked| folded(q, parts@, ops@, ops@.len(), old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 1nat,
+    )]
+    fn calculation_of(
+        &mut self,
+        parts: &[Expr],
+        ops: &[Operator],
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Term {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        self.depth += 1;
+        let mut left = self.measure(&parts[0], cols);
+        self.depth -= 1;
+        let mut i = 0;
+        proof! {
+            assert forall|j: int| 0 <= j < ops@.len() implies calculates(#[trigger] ops@[j]) by {}
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                crate::cql::steps::pending_holds(),
+                i <= ops@.len(),
+                parts@.len() == ops@.len() + 1,
+                forall|j: int| 0 <= j < ops@.len() ==> calculates(#[trigger] ops@[j]),
+                was == *old(self),
+                self.as_before(was),
+                was.depth < DEPTH,
+                depth == was.depth,
+                place == was.place(*cols),
+                has_value(place, left, Ty::Num, |q: Asked| so_far(q, parts@, ops@, i as nat, depth)),
+            decreases ops@.len() - i,
+        ))]
+        while i < ops.len() {
+            self.depth += 1;
+            let right = self.measure(&parts[i + 1], cols);
+            self.depth -= 1;
+            proof_decl! { let ghost (a, b) = (left, right); }
+            left = self.calculation(ops[i], left, right, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                    let v = so_far(q, parts@, ops@, (i + 1) as nat, depth);
+                    worth(w, left, s, v) && one_string(v) && counting(v)
+                }) by {
+                    lemma_seen(place, q, w, s);
+                    let (u, v) = (so_far(q, parts@, ops@, i as nat, depth), measured(q, parts@[i + 1], depth + 1));
+                    assert(worth(w, a, s, u) && counting(u));
+                    assert(worth(w, b, s, v) && counting(v));
+                    lemma_one_more(q, parts@, ops@, i as nat, depth);
+                    let (ka, kb) = choose|ka: Kinds, kb: Kinds|
+                        so_far(q, parts@, ops@, (i + 1) as nat, depth) == #[trigger] applied(q, ops@[i as int], u, ka, v, kb);
+                    lemma_calculated(ops@[i as int], q, u, v, ka, kb);
+                }
+            }
+            i += 1;
+        }
+        left
+    }
+
+    /// The conditions that a comparison is `true` and that it is `false`. It is neither
+    /// where a side is missing, or is no number and has to be one.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            chained(parts@, ops@),
+            !calculates(ops@[0]),
+        ensures
+            final(self).as_before(*old(self)),
+            decides(old(self).place(*cols), r, |q: Asked| folded(q, parts@, ops@, 1, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 1nat,
+    )]
+    fn comparison(
+        &mut self,
+        parts: &[Expr],
+        ops: &[Operator],
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> (Predicate, Predicate) {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+            let ghost says = |q: Asked| folded(q, parts@, ops@, 1, depth);
+        }
+        let op = ops[0];
+        proof! {
+            assert(ops@.len() == 1) by {
+                if ops@.len() != 1 {
+                    assert(calculates(ops@[0]));
+                }
+            }
+        }
+        if matches!(op, Operator::Eq | Operator::Ne) {
+            let below = self.depth + 1;
+            let one = self.kind(&parts[0], below, cols);
+            let other = self.kind(&parts[1], below, cols);
+            self.depth += 1;
+            let a = self.value(&parts[0], cols).0;
+            let b = self.value(&parts[1], cols).0;
+            self.depth -= 1;
+            proof_decl! { let ghost (x, y) = (a, b); }
+            let (same, different) = self.alike(a, one, b, other, cols, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                    let v = says(q);
+                    let is = if op is Eq { same } else { different };
+                    let isnt = if op is Eq { different } else { same };
+                    (v is Bool || v is Missing) && true_when(w, is, s, v == Value::Bool(true))
+                        && true_when(w, isnt, s, v == Value::Bool(false))
+                }) by {
+                    lemma_seen(place, q, w, s);
+                    reveal_with_fuel(folded, 1);
+                    let u = meaning::value(q, parts@[0], depth + 1);
+                    let v = meaning::value(q, parts@[1], depth + 1);
+                    assert(worth(w, x, s, u) && worth(w, y, s, v));
+                    assert(meaning::kind(q, parts@[0], depth + 1) == known(one));
+                    assert(meaning::kind(q, parts@[1], depth + 1) == known(other));
+                    if equal(q, u, known(one), v, known(other)) {
+                        lemma_same_are_there(q, u, known(one), v, known(other));
+                    }
+                }
+            }
+            if matches!(op, Operator::Eq) {
+                (same, different)
+            } else {
+                (different, same)
+            }
+        } else {
+            self.depth += 1;
+            let a = self.bound(&parts[0], cols);
+            let b = self.bound(&parts[1], cols);
+            self.depth -= 1;
+            proof_decl! { let ghost (x, y) = (a, b); }
+            let (is, isnt) = match op {
+                Operator::Lt => (Op::Lt, Op::Ge),
+                Operator::Le => (Op::Le, Op::Gt),
+                Operator::Gt => (Op::Gt, Op::Le),
+                _ => (Op::Ge, Op::Lt),
+            };
+            proof_decl! { let ghost both = (is, isnt); }
+            let yes = self.beside(twice(&a), is, twice(&b), As::Number, at);
+            let yes = signed(yes, op);
+            let no = self.beside(a, isnt, b, As::Number, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                    let v = says(q);
+                    (v is Bool || v is Missing) && true_when(w, yes, s, v == Value::Bool(true))
+                        && true_when(w, no, s, v == Value::Bool(false))
+                }) by {
+                    reveal_with_fuel(folded, 1);
+                    let m = meaning::numeric(q, parts@[0], depth + 1);
+                    let n = meaning::numeric(q, parts@[1], depth + 1);
+                    let u = choose|u: Value| #[trigger] worth(w, x, s, u) && one_string(u)
+                        && counted(u) == counted(m) && double(u) == double(m);
+                    let v = choose|u: Value| #[trigger] worth(w, y, s, u) && one_string(u)
+                        && counted(u) == counted(n) && double(u) == double(n);
+                    let ka = meaning::kind(q, parts@[0], depth + 1);
+                    let kb = meaning::kind(q, parts@[1], depth + 1);
+                    lemma_opposite(q, op, u, ka, v, kb);
+                    assert(applied(q, op, u, ka, v, kb) == applied(q, op, m, ka, n, kb));
+                    assert(says(q) == applied(q, op, m, ka, n, kb));
+                    assert(both == orders(op));
+                }
+            }
+            (yes, no)
+        }
+    }
+
+    /// The conditions that two values are the same, and that they are there and are not.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, a, s, u), worth(w, b, s, v)]
+                self.place(*cols).sees(q, w, s) && worth(w, a, s, u) && worth(w, b, s, v) && one_string(u) && one_string(v)
+                    ==> true_when(w, r.0, s, equal(q, u, known(one), v, known(other)))
+                        && true_when(w, r.1, s, there(u) && there(v) && !equal(q, u, known(one), v, known(other))),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the columns are what the proof speaks of")
+    )]
+    fn alike(
+        &self,
+        a: Term,
+        one: Ty,
+        b: Term,
+        other: Ty,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> (Predicate, Predicate) {
+        proof_decl! { let ghost (x, y) = (a, b); }
+        let there_both = self.both_there(twice(&a), twice(&b), at);
+        // A text that the query writes is compared as one, before a number is as one.
+        let same = if matches!(one, Ty::Str) || matches!(other, Ty::Str) {
+            self.beside(a, Op::Eq(None), b, As::Str, at)
+        } else if matches!(one, Ty::Num) || matches!(other, Ty::Num) {
+            self.beside(a, Op::Eq(None), b, As::Number, at)
+        } else if matches!(one, Ty::Bool) || matches!(other, Ty::Bool) {
+            self.beside(a, Op::Eq(None), b, As::Str, at)
+        } else {
+            self.beside_openly(a, b, at)
+        };
+        let same = signed(same, Operator::Eq);
+        let not = placed::not(&self.s, both_times(&same), at);
+        proof_decl! { let ghost (both, isnt) = (there_both, not); }
+        let different = placed::both(&self.s, there_both, not, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, x, s, u), worth(w, y, s, v)]
+                self.place(*cols).sees(q, w, s) && worth(w, x, s, u) && worth(w, y, s, v) && one_string(u) && one_string(v)
+                    implies true_when(w, same, s, equal(q, u, known(one), v, known(other)))
+                        && true_when(w, different, s, there(u) && there(v) && !equal(q, u, known(one), v, known(other))) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                assert(true_when(w, same, s, equal(q, u, known(one), v, known(other))));
+                assert(true_when(w, both, s, there(u) && there(v)));
+                assert(true_when(w, isnt, s, !equal(q, u, known(one), v, known(other))));
+            }
+        }
+        (same, different)
+    }
+
+    /// The conditions that say which way `!` turns an expression: whether it is taken as
+    /// true, and whether as false.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).as_before(*old(self)),
+            both_ways(old(self).place(*cols), r, |q: Asked| meaning::value(q, *expr, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), (if expr.is is Not && old(self).depth < DEPTH { 0nat } else { 6nat }),
+    )]
+    fn answers(&mut self, expr: &Expr, cols: &Columns) -> (Predicate, Predicate) {
+        let at = expr.at;
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        if self.depth < DEPTH {
+            match &expr.is {
+                Kind::Paren(of) => {
+                    if let Given::Expr(x) = &of.is {
+                        self.depth += 1;
+                        let r = self.answers(x, cols);
+                        self.depth -= 1;
+                        proof! {
+                            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                                meaning::value(q, *expr, depth) == meaning::value(q, *x, depth + 1) by {
+                                lemma_inside(q, *expr, depth);
+                            }
+                        }
+                        return r;
+                    }
+                }
+                // A `!` counts for two, as `not` does.
+                Kind::Not(of) => {
+                    self.depth += 2;
+                    let (yes, no) = self.answers(of, cols);
+                    self.depth -= 2;
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                            true_when(w, no, s, turned(meaning::value(q, *expr, depth)).0)
+                                && true_when(w, yes, s, turned(meaning::value(q, *expr, depth)).1) by {
+                            let v = meaning::value(q, **of, depth + 2);
+                            assert(true_when(w, yes, s, turned(v).0) && true_when(w, no, s, turned(v).1));
+                            lemma_not(q, *expr, depth);
+                            lemma_turned_back(v);
+                        }
+                    }
+                    return (no, yes);
+                }
+                Kind::Binary(parts, ops) => {
+                    if is_chain(parts.as_slice(), ops.as_slice()) && !adds_up(ops[0]) {
+                        return self.compares(expr, parts.as_slice(), ops.as_slice(), cols);
+                    }
+                }
+                Kind::Call(call) if filters(call.name.as_str()) => {
+                    let r = self.passed_or_not(expr, call, cols);
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                            let v = meaning::value(q, *expr, depth);
+                            true_when(w, r.0, s, turned(v).0) && true_when(w, r.1, s, turned(v).1)
+                        }) by {
+                            lemma_as_decided(meaning::value(q, *expr, depth));
+                        }
+                    }
+                    return r;
+                }
+                _ => {}
+            }
+        }
+        let value = self.value(expr, cols).0;
+        proof_decl! { let ghost given = value; }
+        let r = self.asks(value, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = meaning::value(q, *expr, depth);
+                true_when(w, r.0, s, turned(v).0) && true_when(w, r.1, s, turned(v).1)
+            }) by {
+                assert(worth(w, given, s, meaning::value(q, *expr, depth)));
+            }
+        }
+        r
+    }
+
+    /// The two answers of a comparison, as `!` turns it.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            chain_of(*expr) == Some((parts@, ops@)),
+            chained(parts@, ops@),
+            !calculates(ops@[0]),
+        ensures
+            final(self).as_before(*old(self)),
+            both_ways(old(self).place(*cols), r, |q: Asked| meaning::value(q, *expr, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 2nat,
+    )]
+    fn compares(
+        &mut self,
+        expr: &Expr,
+        parts: &[Expr],
+        ops: &[Operator],
+        cols: &Columns,
+    ) -> (Predicate, Predicate) {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        let r = self.comparison(parts, ops, cols, expr.at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
+                let v = meaning::value(q, *expr, depth);
+                true_when(w, r.0, s, turned(v).0) && true_when(w, r.1, s, turned(v).1)
+            }) by {
+                lemma_chain(q, *expr, depth);
+                let v = folded(q, parts@, ops@, 1, depth);
+                assert(true_when(w, r.0, s, v == Value::Bool(true)) && true_when(w, r.1, s, v == Value::Bool(false)));
+                lemma_as_decided(v);
+            }
+        }
+        r
+    }
+
+    /// An expression as a condition.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, truth(q, *expr, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 8nat,
+    )]
+    pub(super) fn predicate(&mut self, expr: &Expr, cols: &Columns) -> Predicate {
+        if self.depth >= DEPTH {
+            return self.boxed_test(expr.at, "expression", Why::Unsupported, cols);
+        }
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        match &expr.is {
+            Kind::Paren(of) => {
+                if let Given::Expr(x) = &of.is {
+                    self.depth += 1;
+                    let r = self.predicate(x, cols);
+                    self.depth -= 1;
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                            truth(q, *expr, depth) == truth(q, *x, depth + 1) by {
+                            lemma_inside(q, *expr, depth);
+                        }
+                    }
+                    return r;
+                }
+            }
+            Kind::Not(of) => return self.denied(expr, of, cols),
+            _ => {}
+        }
+        self.plainly(expr, cols)
+    }
+
+    /// `!a` as a condition.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            denies(*expr) == Some(*of),
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, truth(q, *expr, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 7nat,
+    )]
+    fn denied(&mut self, expr: &Expr, of: &Expr, cols: &Columns) -> Predicate {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        // What is `true` or `false` by its form: `!` turns whether it holds.
+        if matches!(self.kind(of, self.depth + 2, cols), Ty::Bool) {
+            self.depth += 2;
+            let inner = self.predicate(of, cols);
+            self.depth -= 2;
+            proof_decl! { let ghost given = inner; }
+            let r = placed::not(&self.s, inner, expr.at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
+                    implies true_when(w, r, s, truth(q, *expr, depth)) by {
+                    assert(q.cols == cols.layout());
+                    assert(meaning::kind(q, *of, depth + 2) is Bool);
+                    assert(true_when(w, given, s, truth(q, *of, depth + 2)));
+                    lemma_not(q, *expr, depth);
+                }
+            }
+            return r;
+        }
+        let (yes, _) = self.answers(expr, cols);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
+                implies true_when(w, yes, s, truth(q, *expr, depth)) by {
+                assert(q.cols == cols.layout());
+                let v = meaning::value(q, *expr, depth);
+                assert(!(meaning::kind(q, *of, depth + 2) is Bool));
+                lemma_not(q, *expr, depth);
+                lemma_negated_is_decided(q, *expr, depth);
+                lemma_decided_truth(v);
+            }
+        }
+        yes
+    }
+
+    /// What is no `!` and stands in no parentheses, as a condition.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            denies(*expr) is None,
+            inside(*expr) is None,
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, truth(q, *expr, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 7nat,
+    )]
+    fn plainly(&mut self, expr: &Expr, cols: &Columns) -> Predicate {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        match &expr.is {
+            Kind::Binary(parts, ops) => {
+                if is_chain(parts.as_slice(), ops.as_slice()) && !adds_up(ops[0]) {
+                    let (yes, _) = self.comparison(parts.as_slice(), ops.as_slice(), cols, expr.at);
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
+                            implies true_when(w, yes, s, truth(q, *expr, depth)) by {
+                            let v = folded(q, parts@, ops@, 1, depth);
+                            lemma_truth(q, *expr, depth);
+                            lemma_chain(q, *expr, depth);
+                            assert(true_when(w, yes, s, v == Value::Bool(true)));
+                            lemma_decided_truth(v);
+                        }
+                    }
+                    return yes;
+                }
+            }
+            Kind::Call(call) if filters(call.name.as_str()) => {
+                let test = self.call_holds(call, cols);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
+                        implies true_when(w, test, s, truth(q, *expr, depth)) by {
+                        lemma_truth(q, *expr, depth);
+                        lemma_filtered(q, *expr, depth);
+                        lemma_decided_truth(meaning::value(q, *expr, depth));
+                    }
+                }
+                return test;
+            }
+            _ => {}
+        }
+        let value = self.value(expr, cols).0;
+        proof_decl! { let ghost given = value; }
+        let r = self.reads_as(value, "true", expr.at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
+                implies true_when(w, r, s, truth(q, *expr, depth)) by {
+                let v = meaning::value(q, *expr, depth);
+                lemma_truth(q, *expr, depth);
+                assert(worth(w, given, s, v) && one_string(v));
+                assert((boolean(v) == Some(true)) == (as_text(v) == Some("true"@)));
+            }
+        }
+        r
+    }
+
+    /// The value given to a parameter that takes a value: a bare word is its text.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).as_before(*old(self)),
+            !super::asks::is_list(*arg) ==> has_value(old(self).place(*cols), r.0, r.1, |q: Asked| meaning::arg_value(q, *arg, old(self).depth as nat)),
+    )]
+    pub(super) fn arg_text(&mut self, arg: &Arg, cols: &Columns) -> (Term, Ty) {
+        let at = arg.at;
+        if self.depth >= DEPTH {
+            return self.unsaid(at, cols);
+        }
+        match &arg.is {
+            Given::Expr(expr) | Given::With(expr, _) => self.value(expr, cols),
+            Given::Assign(of) => self.value(&of.value, cols),
+            Given::Word(_, word) => (self.a_text(word.as_str(), at), Ty::Any),
+        }
+    }
+
+    /// The value given to a parameter that takes an expression: a bare word is a field,
+    /// but for a number, `true` and `false`.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).as_before(*old(self)),
+            !super::asks::is_list(*arg) ==> has_value(old(self).place(*cols), r.0, r.1, |q: Asked| expr_arg(q, *arg, old(self).depth as nat)),
+    )]
+    pub(super) fn arg_value(&mut self, arg: &Arg, cols: &Columns) -> (Term, Ty) {
+        let at = arg.at;
+        let Given::Word(raw, name) = &arg.is else {
+            return self.arg_text(arg, cols);
+        };
+        if self.depth >= DEPTH {
+            return self.unsaid(at, cols);
+        }
+        let word = raw.as_str();
+        if writes_number(characters(word).as_slice()) {
+            self.a_number(word, at)
+        } else if word == "true" || word == "false" {
+            (self.a_truth(word == "true", at), Ty::Bool)
+        } else {
+            self.a_field(name.as_str(), cols, at)
+        }
+    }
+
+    /// Stated and not proved yet: a call as a value, or its box. Its arguments stand one
+    /// deeper than the call.
+    // unproved(pending #5245): stated under `pending_holds`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            !is_filter(call.name@),
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r.0, r.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),
+    )]
+    fn call_worth(&mut self, call: &Call, cols: &Columns) -> (Term, Ty) {
+        self.depth += 1;
+        let r = self.call_value(call, cols);
+        self.depth -= 1;
+        r
+    }
+
+    /// Stated and not proved yet: a call of a filter as a condition, or its box. Its
+    /// arguments stand one deeper than the call.
+    // unproved(pending #5245): stated under `pending_holds`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            is_filter(call.name@),
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, filtered(q, call.name@, args_of(*call), call.stray, call.negated, call.at, old(self).depth as nat)),
+    )]
+    fn call_holds(&mut self, call: &Call, cols: &Columns) -> Predicate {
+        self.depth += 1;
+        let test = self.call_test(call, cols);
+        self.depth -= 1;
+        if let Some(cond) = test
+            && cond.extracts.is_empty()
+        {
+            return cond.test;
+        }
+        let of = self.signature_box(call, Why::Unsupported, cols);
+        let value = self.at(Term::boxed(of), call.at);
+        let value = self.at(cast::as_a(value, crate::words::Kind::Bool, None), call.at);
+        self.at(Predicate::truth(value), call.at)
     }
 
     /// A value as a number, which a text that reads as none is not.
+    #[verus_spec(r =>
+        ensures
+            ty is Num ==> r == value,
+            !(ty is Num) ==> forall|w: World, s: Scope, v: Value| #[trigger] worth(w, value, s, v) ==> worth(w, r, s, double(v)),
+    )]
     pub(super) fn numeric(&self, value: Term, ty: Ty, at: ByteSpan) -> Term {
-        if ty == Ty::Num {
-            value
-        } else {
-            self.at(Term::call("cast", vec![value]).with("to", "real"), at)
+        if matches!(ty, Ty::Num) {
+            return value;
         }
-    }
-
-    fn binary(
-        &mut self,
-        operands: &[Expr],
-        operators: &[Operator],
-        cols: &Columns,
-        at: ByteSpan,
-    ) -> (Term, Ty) {
-        if operands.len() != operators.len() + 1 || operands.len() > CHAIN {
-            return (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            );
-        }
-        if operands.len() == 2 && is_comparison(operators[0]) {
-            let test = self.comparison(operands, operators[0], cols, at);
-            return (Term::bool(test), Ty::Bool);
-        }
-        let mut operands = operands.iter();
-        let Some(first) = operands.next() else {
-            return (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            );
-        };
-        let (mut left, mut ty) = self.value(first, cols);
-        for (operator, next) in operators.iter().zip(operands) {
-            let call = match operator {
-                Operator::Add => "add",
-                Operator::Subtract => "subtract",
-                Operator::Multiply => "multiply",
-                Operator::Divide => "divide",
-                Operator::Modulo => "modulo",
-                _ => {
-                    return (
-                        self.boxed_term(at, "expression", Why::Unsupported, cols),
-                        Ty::Any,
-                    );
-                }
-            };
-            let (right, right_ty) = self.value(next, cols);
-            let a = self.numeric(left, ty, at);
-            let b = self.numeric(right, right_ty, at);
-            let term = Term::call(call, vec![a, b]).written(operator.as_str());
-            let term = match call {
-                "divide" => term.with("result", "real"),
-                "modulo" => term.with(
-                    "result",
-                    Choice::open(&self.unknown("remainder_sign"), "truncate", "floor"),
-                ),
-                _ => term,
-            };
-            left = self.at(term, at);
-            ty = Ty::Num;
-        }
-        (left, ty)
-    }
-
-    /// Two expressions compared.
-    fn comparison(
-        &mut self,
-        operands: &[Expr],
-        operator: Operator,
-        cols: &Columns,
-        at: ByteSpan,
-    ) -> Predicate {
-        let (left, left_ty) = self.value(&operands[0], cols);
-        let (right, right_ty) = self.value(&operands[1], cols);
-        let negated = operator == Operator::Ne;
-        let op = match operator {
-            Operator::Eq | Operator::Ne => Op::Eq(None),
-            Operator::Lt => Op::Lt,
-            Operator::Le => Op::Le,
-            Operator::Gt => Op::Gt,
-            Operator::Ge => Op::Ge,
-            _ => return self.boxed_test(at, "expression", Why::Unsupported, cols),
-        };
-        let test = Predicate::test(left, op, vec![right], Truth::False);
-        let test = if matches!(operator, Operator::Eq | Operator::Ne) {
-            let number = left_ty == Ty::Num || right_ty == Ty::Num;
-            let written = left_ty == Ty::Str || right_ty == Ty::Str;
-            if number {
-                test.converted(As::Number)
-            } else if written {
-                test.converted(As::Str)
-            } else {
-                test.converted(Choice::open(
-                    &self.unknown("expression_equality"),
-                    As::Auto,
-                    As::Str,
-                ))
+        proof_decl! { let ghost given = value; }
+        let made = cast::number(value);
+        proof_decl! { let ghost first = made; }
+        let r = self.stated(made, at);
+        proof! {
+            assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v) implies worth(w, r, s, double(v)) by {
+                lemma_double_kind(v);
+                assert(worth(w, first, s, double(v)));
             }
-        } else {
-            test.converted(As::Number)
-        };
-        let test = if negated { test.negated() } else { test };
-        self.at(test.written(operator.as_str()), at)
-    }
-
-    /// An expression as a predicate.
-    pub(super) fn predicate(&mut self, expr: &Expr, cols: &Columns) -> Predicate {
-        let at = expr.at;
-        if self.depth >= DEPTH {
-            return self.boxed_test(at, "expression", Why::Unsupported, cols);
         }
-        self.depth += 1;
-        let test = match &expr.is {
-            Kind::Binary(operands, operators) => match operators.first() {
-                Some(&operator) if operands.len() == 2 && is_comparison(operator) => {
-                    self.comparison(operands, operator, cols, at)
-                }
-                _ => self.truth(expr, cols, at),
-            },
-            Kind::Paren(inner) => match inner.expr() {
-                Some(inner) => self.predicate(inner, cols),
-                None => self.boxed_test(at, "expression", Why::Unsupported, cols),
-            },
-            Kind::Not(operand) => {
-                let inner = self.predicate(operand, cols);
-                let settled = self.at(Predicate::settle(inner), at);
-                Predicate::not(settled)
-            }
-            Kind::Call(call) => match self.call_test(call, cols) {
-                Some(cond) => cond.test,
-                None => self.truth(expr, cols, at),
-            },
-            _ => self.truth(expr, cols, at),
-        };
-        self.depth -= 1;
-        self.at(test, at)
-    }
-
-    fn truth(&mut self, expr: &Expr, cols: &Columns, at: ByteSpan) -> Predicate {
-        let (value, ty) = self.value(expr, cols);
-        let value = if ty == Ty::Bool {
-            value
-        } else {
-            self.at(Term::call("cast", vec![value]).with("to", "bool"), at)
-        };
-        Predicate::truth(value)
+        r
     }
 }
 
-fn is_comparison(operator: Operator) -> bool {
-    matches!(
-        operator,
-        Operator::Eq | Operator::Ne | Operator::Lt | Operator::Le | Operator::Gt | Operator::Ge
-    )
+verus! {
+
+/// What `!` gives is one of the two ways, or nothing.
+proof fn lemma_negated_is_decided(q: Asked, expr: Expr, depth: nat)
+    requires
+        depth < DEPTH,
+        expr.is is Not,
+    ensures
+        ({
+            let v = meaning::value(q, expr, depth);
+            &&& v is Bool || v is Missing
+            &&& turned(v) == (v == Value::Bool(true), v == Value::Bool(false))
+        }),
+{
+    let v = meaning::value(q, expr, depth);
+    lemma_turned(v == Value::Bool(true), v == Value::Bool(false));
+    assert(v == either(v == Value::Bool(true), v == Value::Bool(false)));
+}
+
+} // verus!
+
+/// Whether a name has a star in it.
+#[verus_spec(r => ensures r == name@.contains('*'))]
+fn starred(name: &str) -> bool {
+    let letters = characters(name);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            letters@ == name@,
+            i <= letters@.len(),
+            forall|j: int| 0 <= j < i ==> letters@[j] != '*',
+        decreases letters@.len() - i,
+    ))]
+    while i < letters.len() {
+        if letters[i] == '*' {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }

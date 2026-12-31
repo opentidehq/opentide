@@ -8,6 +8,8 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alike::lemma_word;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::has_key;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
@@ -29,17 +31,26 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::called::{
-    comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call,
+    comes_out, lemma_arguments_give, lemma_call_worth, lemma_called, lemma_calls, lemma_option,
+    made_call,
 };
+use crate::form::{Choice, Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
-use crate::form::{Constant, Op, Predicate, Term};
+use crate::form::{Unknown, Value as _};
 use crate::index::test;
 #[cfg(verus_keep_ghost)]
-use crate::made::{call_json, each, put_in, says, says_function, says_term, terms_say};
+use crate::made::{
+    call_json, each, lemma_absent, lemma_dressed_term, lemma_there, open_json, put_in, says,
+    says_function, says_term, terms_say,
+};
 use crate::placed::{plain_term, put, term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, tests, worth};
+use crate::told::many::lemma_call_gives;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_constant_worth, second, tests, worth};
+
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Asked, other};
 
 use super::Lowerer;
 
@@ -234,6 +245,70 @@ proof fn lemma_with_option(
     lemma_called(r.formal(), name, each(args), x)
 }
 
+/// The two ways that the quotient of a remainder may be rounded.
+spec fn cut_or_floor() -> formal::Json {
+    formal::Json::List(seq![formal::Json::Str("truncate"@), formal::Json::Str("floor"@)])
+}
+
+/// The option of the two is read as the one that the environment picks.
+#[verifier::spinoff_prover]
+proof fn lemma_sign_open(why: Unknown, c: means::Choice<Whole>)
+    requires
+        form::option::<Whole>(open_json(why, cut_or_floor())) == Some(c),
+    ensures
+        forall|e: Env| #[trigger]
+            taken(e, c) == if second(e, why.name()) {
+                Whole::Floor
+            } else {
+                Whole::Truncate
+            },
+{
+    letters!["open" "id" "reason" "truncate" "floor"];
+    let (cut, down) = (formal::Json::Str("truncate"@), formal::Json::Str("floor"@));
+    lemma_word(Whole::Truncate, cut);
+    lemma_word(Whole::Floor, down);
+    let j = open_json(why, cut_or_floor());
+    let all = j->Object_0;
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    assert(has_key(j, "open"@));
+    assert(!has_key(cut, "open"@));
+    assert(!has_key(down, "open"@));
+    assert(form::word_of::<Whole>(cut) == Some(Whole::Truncate));
+    assert(form::word_of::<Whole>(down) == Some(Whole::Floor));
+}
+
+/// A call of `multiply`, `add` or `subtract` is one.
+pub(super) proof fn lemma_operation_named(name: Seq<char>, args: Seq<Term>, x: means::Term)
+    requires
+        name == "add"@ || name == "subtract"@ || name == "multiply"@,
+        says_term(call_json(name, each(args)), x),
+    ensures
+        x matches means::Term::Call(f, xs, false) && terms_say(each(args), xs) && f == (if name
+            == "add"@ {
+            means::Function::Add
+        } else if name == "subtract"@ {
+            means::Function::Subtract
+        } else {
+            means::Function::Multiply
+        }),
+{
+    names!();
+    lemma_calls(name, each(args));
+    let deep = lemma_called(call_json(name, each(args)), name, each(args), x);
+    reveal(form::function_form);
+}
+
+/// Which way the quotient of a remainder is rounded, which nobody says.
+pub(super) open spec fn sign_of(q: Asked) -> Whole {
+    if other(q, "remainder_sign"@) {
+        Whole::Floor
+    } else {
+        Whole::Truncate
+    }
+}
+
 } // verus!
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -318,6 +393,94 @@ impl Lowerer<'_> {
                 worth(w, x, s, u) && worth(w, y, s, v) implies worth(w, r, s, divide(u, v, Quotient::Floor)) by {
                 lemma_division(w.env, f, u, v);
                 lemma_call_worth(w, r, f, asked, s, seq![u, v], divide(u, v, Quotient::Floor));
+            }
+        }
+        r
+    }
+
+    /// `a / b`, which is not cut to a whole number, with the sign that the query writes.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, u: Value, v: Value|
+                #![trigger worth(w, a, s, u), worth(w, b, s, v)]
+                worth(w, a, s, u) && worth(w, b, s, v) ==> worth(w, r, s, divide(u, v, Quotient::Real)),
+    )]
+    pub(super) fn divided(&self, a: Term, b: Term, written: &str, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (x, y) = (a, b); }
+        let args = vec![a, b];
+        proof_decl! { let ghost asked = args@; }
+        let call = Term::call("divide", args);
+        let first = call.with("result", "real");
+        proof_decl! { let ghost optioned = first; }
+        let made = first.written(written);
+        proof_decl! { let ghost second = made; }
+        let r = term(&self.s, made, at);
+        proof! {
+            let f = means::Function::Divide { result: means::Choice::Set(Quotient::Real) };
+            assert(asked =~= seq![x, y]);
+            assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies (
+            t matches means::Term::Call(g, xs, false) && g == f && terms_say(each(asked), xs)) by {
+                assert(says_term(second.formal(), t));
+                lemma_dressed_term(second.formal(), optioned.formal(), t);
+                names!();
+                letters!["result" "real" "truncate" "floor"];
+                let deep = lemma_with_option(call, optioned, "divide"@, asked, "result"@, "real".formal(), t);
+                reveal(form::function_form);
+                reveal(form::divide_form);
+                assert("floor"@.len() != "real"@.len() && "real"@.len() != "truncate"@.len());
+                lemma_word(Quotient::Real, formal::Json::Str("real"@));
+            }
+            assert(made_call(r, f, asked));
+            assert forall|w: World, s: Scope, u: Value, v: Value|
+                #![trigger worth(w, x, s, u), worth(w, y, s, v)]
+                worth(w, x, s, u) && worth(w, y, s, v) implies worth(w, r, s, divide(u, v, Quotient::Real)) by {
+                lemma_division(w.env, f, u, v);
+                lemma_call_worth(w, r, f, asked, s, seq![u, v], divide(u, v, Quotient::Real));
+            }
+        }
+        r
+    }
+
+    /// `a % b`, with the quotient cut or rounded down: no page says which.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
+                #![trigger q.env, worth(w, a, s, u), worth(w, b, s, v)]
+                q.env == w.env && worth(w, a, s, u) && worth(w, b, s, v) ==> worth(w, r, s, modulo(u, v, sign_of(q))),
+    )]
+    pub(super) fn left_over(&self, a: Term, b: Term, written: &str, at: ByteSpan) -> Term {
+        let why = self.unknown("remainder_sign");
+        proof_decl! { let ghost (x, y, named) = (a, b, why); }
+        let args = vec![a, b];
+        proof_decl! { let ghost asked = args@; }
+        let call = Term::call("modulo", args);
+        let first = call.with("result", Choice::open(&why, "truncate", "floor"));
+        proof_decl! { let ghost optioned = first; }
+        let made = first.written(written);
+        proof_decl! { let ghost second = made; }
+        let r = term(&self.s, made, at);
+        proof! {
+            assert(asked =~= seq![x, y]);
+            let open = open_json(named, cut_or_floor());
+            assert forall|q: Asked, w: World, s: Scope, u: Value, v: Value|
+                #![trigger q.env, worth(w, x, s, u), worth(w, y, s, v)]
+                q.env == w.env && worth(w, x, s, u) && worth(w, y, s, v)
+                    implies worth(w, r, s, modulo(u, v, sign_of(q))) by {
+                assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(w, t, s, modulo(u, v, sign_of(q))) by {
+                    assert(says_term(second.formal(), t));
+                    lemma_dressed_term(second.formal(), optioned.formal(), t);
+                    names!();
+                    letters!["result"];
+                    let deep = lemma_with_option(call, optioned, "modulo"@, asked, "result"@, open, t);
+                    reveal(form::function_form);
+                    reveal(form::modulo_form);
+                    let f = t->Call_0;
+                    lemma_sign_open(named, f->Modulo_result);
+                    lemma_division(w.env, f, u, v);
+                    let values = seq![u, v];
+                    lemma_arguments_give(w, asked, t->Call_1, s, values);
+                    lemma_call_gives(w, f, t->Call_1, false, s, values, modulo(u, v, sign_of(q)));
+                }
             }
         }
         r

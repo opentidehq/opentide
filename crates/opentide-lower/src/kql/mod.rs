@@ -133,7 +133,8 @@ fn one_box(profile: &'static Profile, source: &str, dialect: Dialect) -> Result<
 /// How deep an expression may nest, and how much of one there may be: what is
 /// past either is a box, so that the rest of the query keeps its meaning. A
 /// module nests 64 deep, and its plans take some of that.
-const DEEPEST: usize = 45;
+#[verus_verify]
+pub(crate) const DEEPEST: usize = 45;
 const LARGEST: usize = 20_000;
 
 /// How much may be made while the names of a query are followed, in parts of a
@@ -144,7 +145,17 @@ const LARGEST: usize = 20_000;
 #[verus_verify]
 const MOST_WORK: usize = 2_000_000;
 
+/// How many plans have a name, and how many parts those after the first `counted` have.
+// unproved(no-promise): a count that a limit reads
+#[verus_verify(external_body)]
+fn plans_after(s: &Session<'_>, counted: usize) -> (usize, usize) {
+    let parts: Vec<usize> = s.drafts().skip(counted).map(parts_in).collect();
+    (counted + parts.len(), parts.into_iter().sum())
+}
+
 /// How many parts something has, a long text counted as several.
+// unproved(no-promise): a count that a limit reads
+#[verus_verify(external_body)]
 fn parts_in(of: &Json) -> usize {
     let mut seen = 0;
     let mut next = vec![of];
@@ -361,11 +372,6 @@ impl<'q> Kql<'q> {
         })
     }
 
-    /// Says that a `let` is used.
-    fn uses(&mut self, at: ByteSpan) {
-        self.used.insert(at.start);
-    }
-
     /// Says which `let`s nothing uses.
     fn unused(&mut self) {
         for (_, at) in std::mem::take(&mut self.lets) {
@@ -414,28 +420,6 @@ impl<'q> Kql<'q> {
         self.takes(columns * found.max(columns).div_ceil(64));
     }
 
-    /// Counts the parts of what a name stands for.
-    fn takes_all_of(&mut self, made: &Json) {
-        self.takes_plans();
-        if !self.is_too_much() {
-            self.takes(parts_in(made));
-        }
-    }
-
-    /// Counts the plans that got a name since the last time. What reads one has
-    /// only its name.
-    fn takes_plans(&mut self) {
-        let parts: Vec<usize> = self.s.drafts().skip(self.counted).map(parts_in).collect();
-        self.counted += parts.len();
-        self.takes(parts.into_iter().sum());
-    }
-
-    /// Whether one more expansion fits.
-    fn may_expand(&mut self) -> bool {
-        self.calls += 1;
-        has_room(self.calls, self.s.expansions())
-    }
-
     /// A number for a plan that has no name.
     fn number(&mut self) -> usize {
         self.plans += 1;
@@ -463,6 +447,54 @@ impl Kql<'_> {
     )]
     fn takes(&mut self, parts: usize) {
         self.work = self.work.saturating_add(parts);
+    }
+
+    /// Says that a `let` is used.
+    #[verus_spec(
+        ensures
+            final(self).s == old(self).s,
+            final(self).work == old(self).work,
+    )]
+    fn uses(&mut self, at: ByteSpan) {
+        let one = vec![at];
+        use_all(&mut self.used, one.as_slice());
+    }
+
+    /// Whether one more expansion fits.
+    #[verus_spec(
+        ensures
+            final(self).s == old(self).s,
+            final(self).work == old(self).work,
+    )]
+    fn may_expand(&mut self) -> bool {
+        self.calls = self.calls.saturating_add(1);
+        has_room(self.calls, self.s.expansions())
+    }
+
+    /// Counts the parts of what a name stands for.
+    #[verus_spec(
+        ensures
+            final(self).work >= old(self).work,
+            final(self).s == old(self).s,
+    )]
+    fn takes_all_of(&mut self, made: &Json) {
+        self.takes_plans();
+        if !self.is_too_much() {
+            self.takes(parts_in(made));
+        }
+    }
+
+    /// Counts the plans that got a name since the last time. What reads one has
+    /// only its name.
+    #[verus_spec(
+        ensures
+            final(self).work >= old(self).work,
+            final(self).s == old(self).s,
+    )]
+    fn takes_plans(&mut self) {
+        let (plans, parts) = plans_after(&self.s, self.counted);
+        self.counted = plans;
+        self.takes(parts);
     }
 
     /// Whether too much was made. Nothing of the module is kept then, so what is
@@ -657,6 +689,8 @@ fn places_outside(of: &Json, inside: ByteSpan, into: &mut Vec<ByteSpan>) {
 /// Whether an expansion fits that is one of so many `calls` and stands in so
 /// many others. The levels of the tree stop every chain the grammar can write
 /// today before the second number does: it holds whatever the grammar becomes.
+// unproved(no-promise): a limit; the walk is proved for either answer
+#[verus_verify(external_body)]
 const fn has_room(calls: usize, expansions: usize) -> bool {
     calls < MOST_CALLS && expansions < MOST_EXPANSIONS
 }

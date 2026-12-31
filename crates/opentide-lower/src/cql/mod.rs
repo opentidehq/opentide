@@ -16,12 +16,14 @@ mod asks;
 mod branch;
 mod buckets;
 mod call;
+mod captures;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;
 mod correlate;
 mod edits;
 mod expr;
+mod expressed;
 mod fields;
 mod filter;
 #[cfg(verus_keep_ghost)]

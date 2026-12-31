@@ -16,6 +16,10 @@ use super::super::filter::Cond;
 #[cfg(verus_keep_ghost)]
 use super::super::asks::true_there;
 #[cfg(verus_keep_ghost)]
+use super::super::captures::lemma_groups_fit;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::bridge::lemma_true_there;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::columns::can_set;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::fields::fields_of;
@@ -29,6 +33,10 @@ use super::super::flow::sets::{
 use super::super::flow::ways::lemma_by_keys;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, holds_field, worth_there};
+#[cfg(verus_keep_ghost)]
+use super::super::lemma_plans_vendors;
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::captures::named_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, Layout, field, holds};
 #[cfg(verus_keep_ghost)]
@@ -73,21 +81,10 @@ impl Lowerer<'_> {
     }
 }
 
-verus! {
-
-/// What the named groups of a filter add: what the contract of `tested` is to say of
-/// the columns a condition gives beside its test.
-pub uninterp spec fn named_groups(filter: reading::Filter, depth: nat) -> Captures;
-
-} // verus!
 #[verus_verify]
 impl Lowerer<'_> {
     /// A condition with what its named groups add.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
-        requires
-            crate::cql::steps::pending_holds(),
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
@@ -96,7 +93,15 @@ impl Lowerer<'_> {
             captures_fit(old(self).plans(), old(self).query@, cols.layout(), r.extracts@, named_groups(*filter, old(self).depth as nat)),
     )]
     fn matching(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
-        self.tested(filter, cols)
+        proof_decl! { let ghost was = *self; }
+        let r = self.condition(filter, cols);
+        proof! {
+            let (names, query, layout, depth) = (was.plans(), was.query@, cols.layout(), was.depth as nat);
+            lemma_plans_vendors(was);
+            lemma_true_there(names, query, layout, r.test, |q: Asked| holds(q, *filter, depth));
+            lemma_groups_fit(names, query, layout, r.extracts@, named_groups(*filter, depth));
+        }
+        r
     }
 
     /// A stage that is a filter: the events its condition holds of, with the fields of

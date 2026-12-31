@@ -13,7 +13,6 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning;
-pub(super) use opentide_cql::reading::is_number;
 
 /// What a pattern of a filter asks: `*` is any run of characters and cannot be
 /// escaped.

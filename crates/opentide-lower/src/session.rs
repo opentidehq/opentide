@@ -251,6 +251,10 @@ impl Session<'_> {
 
     /// How deep in expansions this is.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            true,
+    )]
     pub fn expansions(&self) -> usize {
         self.via.len()
     }
@@ -326,6 +330,7 @@ impl Session<'_> {
             final(self).call() == old(self).call(),
             final(self).large() == old(self).large(),
             final(self).speaks() == old(self).speaks(),
+            final(self).follows() == old(self).follows(),
     )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
@@ -669,6 +674,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     &&& self.cuts() == of.cuts()
     &&& self.set_aside() == of.set_aside()
     &&& self.large() == of.large()
+    &&& self.follows() == of.follows()
 }
 
 /// [`Self::keeps`], but for what it left out: the plans, the plans evaluated once and

@@ -54,7 +54,7 @@ use super::{Columns, Lowerer};
 use crate::cast;
 use opentide_cql::reading::{Arg, Call};
 
-mod made;
+pub(super) mod made;
 #[cfg(verus_keep_ghost)]
 use made::{
     how_gives, lemma_double_kind, lemma_log_made, lemma_log_plain, lemma_math_function_one,
