@@ -7,7 +7,7 @@ use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// Stated and not proved yet: the other functions that are filters.
+    /// Stated and not proved yet: the filters of arrays.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
