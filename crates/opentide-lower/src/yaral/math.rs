@@ -1086,6 +1086,10 @@ mod tests {
         let matched = "if(re.regex($e.principal.hostname, `a`), 1, 0)";
         assert!(!module(&chain(matched, 19)).contains("\"box\""));
         assert!(module(&chain(matched, 20)).contains("\"box\":\"yaral.nesting\""));
+        // A test as a side of a comparison is settled to a value: one term more.
+        let compared = "if(re.regex($e.principal.hostname, `a`) = true, 1, 0)";
+        assert!(!module(&chain(compared, 16)).contains("\"box\""));
+        assert!(module(&chain(compared, 17)).contains("\"box\":\"yaral.nesting\""));
         for value in [
             chain(score, 18),
             chain(score, 20),
@@ -1171,6 +1175,7 @@ mod tests {
             format!("if(not {text} in %names, 1)"),
             format!("if({text} = \"a\" and {number} = 1, 1)"),
             format!("if(strings.contains({text}, \"a\"), 1)"),
+            format!("if(strings.contains({text}, \"a\") = true, 1)"),
             format!("if(strings.ends_with({text}, \"a\") and {number} = 1, 1)"),
             format!("if(strings.starts_with({text}, \"a\"), 1)"),
         ] {

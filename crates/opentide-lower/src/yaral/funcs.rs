@@ -869,9 +869,10 @@ impl Lowering<'_, '_> {
             reveal(rows_hold);
             assert(all ==> defined(name@) == row_says(*was.profile, name@));
         }
-        let why = match row {
-            Some(_) => Why::Unsupported,
-            None => Why::Unresolved,
+        let why = if row.is_none() && call.args.len() <= ARGUMENTS {
+            Why::Unresolved
+        } else {
+            Why::Unsupported
         };
         if call.args.len() <= ARGUMENTS {
             if let Some(row) = row {
@@ -1219,10 +1220,22 @@ impl Lowering<'_, '_> {
 }
 
 /// The text of a call's second argument, where the query writes one.
-// unproved(no-decision): what a search's own setting makes of the test is not claimed yet.
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(text) => values_of(call.args@).len() > 1 && (values_of(call.args@)[1].is matches Kind::Text(readings)
+                && readings@.len() == 1 && text@ == readings@[0]@),
+            None => values_of(call.args@).len() > 1 ==> !(values_of(call.args@)[1].is matches Kind::Text(readings)
+                && readings@.len() == 1),
+        },
+)]
 fn second_text(call: &Call) -> Option<String> {
-    arguments(call).get(1).and_then(|(_, a)| string_of(a))
+    let args = arguments(call);
+    if args.len() > 1 {
+        string_of(args[1].1)
+    } else {
+        None
+    }
 }
 
 /// [`put_case`] of a case.
