@@ -1157,18 +1157,20 @@ pub open spec fn call_storeys(call: Call) -> nat {
     if name == "strings.length"@ || name == "strings.to_lower"@ || name == "strings.to_upper"@
         || name == "strings.reverse"@ || name == "hash.sha256"@ {
         1
-    } else if name == "arrays.max"@ || name == "arrays.contains"@ || name == "arrays.index_to_str"@
-        || name == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name
-        == "cast.as_bool"@ || name == "math.ceil"@ || name == "math.floor"@ || name == "math.sqrt"@
-        || name == "math.pow"@ || name == "math.is_increasing"@ || name == "timestamp.get_date"@
-        || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@ || name
-        == "timestamp.as_unix_seconds"@ || (name == "arrays.min"@ && one) {
+    } else if name == "arrays.max"@ || name == "arrays.index_to_str"@ || name
+        == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name == "math.ceil"@
+        || name == "math.floor"@ || name == "math.sqrt"@ || name == "math.pow"@ || name
+        == "re.regex"@ || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name
+        == "timestamp.get_date"@ || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@
+        || name == "timestamp.as_unix_seconds"@ || (name == "arrays.min"@ && one) {
         3
-    } else if name == "cast.as_float"@ || name == "strings.count_substrings"@ || name
-        == "strings.starts_with"@ || name == "strings.ends_with"@ || name == "timestamp.get_week"@ {
+    } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
+        || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
+        == "timestamp.get_week"@ {
         4
     } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
-        || name == "timestamp.get_day_of_week"@ {
+        || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
+        == "timestamp.get_day_of_week"@ {
         5
     } else if name == "timestamp.get_timestamp"@ {
         7
@@ -1195,8 +1197,8 @@ pub open spec fn storeys(part: Part) -> nat {
 }
 
 /// Whether a part is a call that the profile has as a test, and stands where a test is
-/// asked for: right in `and`, `or` or `not`, or as the first of `if`. It is one term less
-/// there than it is as a value.
+/// asked for: right in `and`, `or` or `not`, or as the first of `if`. It is two terms less
+/// there than it is as a value, which settles it.
 #[verifier::opaque]
 pub open spec fn asked_there(part: Part, i: int) -> bool {
     &&& part.is is And || part.is is Or || part.is is Not || (part.is is If && i == 0)
@@ -1241,8 +1243,8 @@ pub open spec fn reach_under(part: Part, depth: nat, n: nat) -> nat
 {
     if 0 < n <= children(part).len() && is_smaller_than(children(part)[n - 1], part) {
         let whole = reach(children(part)[n - 1], depth + 1);
-        let last = if whole > 1 && asked_there(part, n - 1) {
-            (whole - 1) as nat
+        let last = if whole > 2 && asked_there(part, n - 1) {
+            (whole - 2) as nat
         } else {
             whole
         };
