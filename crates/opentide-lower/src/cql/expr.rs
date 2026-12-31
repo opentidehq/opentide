@@ -419,6 +419,50 @@ proof fn lemma_one_more(q: Asked, parts: Seq<Expr>, ops: Seq<Operator>, n: nat, 
     ));
 }
 
+/// Whether a term has the value of the parts up to `n`.
+#[verifier::opaque]
+spec fn worth_so_far(
+    of: Place,
+    term: Term,
+    parts: Seq<Expr>,
+    ops: Seq<Operator>,
+    n: nat,
+    depth: nat,
+) -> bool {
+    has_value(of, term, Ty::Num, |q: Asked| so_far(q, parts, ops, n, depth))
+}
+
+/// The first part is what is so far before any other.
+proof fn lemma_first_part(of: Place, term: Term, parts: Seq<Expr>, ops: Seq<Operator>, depth: nat)
+    requires
+        has_value(of, term, Ty::Num, |q: Asked| measured(q, parts[0], depth + 1)),
+    ensures
+        worth_so_far(of, term, parts, ops, 0, depth),
+{
+    reveal(worth_so_far);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies ({
+        let v = so_far(q, parts, ops, 0, depth);
+        worth(w, term, s, v) && one_string(v) && counting(v)
+    }) by {}
+}
+
+/// What is so far after the last part is the whole.
+proof fn lemma_every_part(of: Place, term: Term, parts: Seq<Expr>, ops: Seq<Operator>, depth: nat)
+    requires
+        ops.len() > 0,
+        worth_so_far(of, term, parts, ops, ops.len(), depth),
+    ensures
+        has_value(of, term, Ty::Num, |q: Asked| folded(q, parts, ops, ops.len(), depth)),
+{
+    reveal(worth_so_far);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies ({
+        let v = folded(q, parts, ops, ops.len(), depth);
+        worth(w, term, s, v) && one_string(v) && counting(v)
+    }) by {
+        assert(so_far(q, parts, ops, ops.len(), depth) == folded(q, parts, ops, ops.len(), depth));
+    }
+}
+
 /// The calculation of what is so far and one part more has the value so far of both.
 proof fn lemma_so_far(
     of: Place,
@@ -435,7 +479,7 @@ proof fn lemma_so_far(
         n < ops.len(),
         parts.len() == ops.len() + 1,
         forall|j: int| 0 <= j < ops.len() ==> calculates(#[trigger] ops[j]),
-        has_value(of, a, Ty::Num, |q: Asked| so_far(q, parts, ops, n, depth)),
+        worth_so_far(of, a, parts, ops, n, depth),
         has_value(of, b, Ty::Num, |q: Asked| measured(q, parts[n as int + 1], depth + 1)),
         forall|q: Asked, w: World, s: Scope, u: Value, v: Value, ku: Kinds, kv: Kinds|
             #![trigger worth(w, a, s, u), worth(w, b, s, v), applied(q, ops[n as int], u, ku, v, kv)]
@@ -443,8 +487,9 @@ proof fn lemma_so_far(
                 v,
             ) ==> worth(w, r, s, applied(q, ops[n as int], u, ku, v, kv)),
     ensures
-        has_value(of, r, Ty::Num, |q: Asked| so_far(q, parts, ops, n + 1, depth)),
+        worth_so_far(of, r, parts, ops, n + 1, depth),
 {
+    reveal(worth_so_far);
     assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies ({
         let v = so_far(q, parts, ops, n + 1, depth);
         worth(w, r, s, v) && one_string(v) && counting(v)
@@ -806,7 +851,7 @@ impl Lowerer<'_> {
             r.1 == (if means_number(raw@) is Some { Ty::Num } else { Ty::Any }),
             r.1 is Num ==> counting(written_number(raw@)),
     )]
-    fn a_number(&self, raw: &str, at: ByteSpan) -> (Term, Ty) {
+    pub(super) fn a_number(&self, raw: &str, at: ByteSpan) -> (Term, Ty) {
         let made = number(raw);
         proof! {
             lemma_written(raw@);
@@ -1299,6 +1344,7 @@ impl Lowerer<'_> {
         let mut i = 0;
         proof! {
             assert forall|j: int| 0 <= j < ops@.len() implies calculates(#[trigger] ops@[j]) by {}
+            lemma_first_part(place, left, parts@, ops@, depth);
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -1311,21 +1357,50 @@ impl Lowerer<'_> {
                 was.depth < DEPTH,
                 depth == was.depth,
                 place == was.place(*cols),
-                has_value(place, left, Ty::Num, |q: Asked| so_far(q, parts@, ops@, i as nat, depth)),
+                worth_so_far(place, left, parts@, ops@, i as nat, depth),
             decreases ops@.len() - i,
         ))]
         while i < ops.len() {
-            self.depth += 1;
-            let right = self.measure(&parts[i + 1], cols);
-            self.depth -= 1;
-            proof_decl! { let ghost (a, b) = (left, right); }
-            left = self.calculation(ops[i], left, right, at);
-            proof! {
-                lemma_so_far(place, parts@, ops@, i as nat, depth, a, b, left);
-            }
+            left = self.with_next(left, parts, ops, i, cols, at);
             i += 1;
         }
+        proof! { lemma_every_part(place, left, parts@, ops@, depth); }
         left
+    }
+
+    /// The calculation of what is so far and the part after it.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            i < ops@.len(),
+            i < usize::MAX,
+            parts@.len() == ops@.len() + 1,
+            forall|j: int| 0 <= j < ops@.len() ==> calculates(#[trigger] ops@[j]),
+            worth_so_far(old(self).place(*cols), left, parts@, ops@, i as nat, old(self).depth as nat),
+        ensures
+            final(self).as_before(*old(self)),
+            worth_so_far(old(self).place(*cols), r, parts@, ops@, (i + 1) as nat, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 6nat,
+    )]
+    fn with_next(
+        &mut self,
+        left: Term,
+        parts: &[Expr],
+        ops: &[Operator],
+        i: usize,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Term {
+        self.depth += 1;
+        let right = self.measure(&parts[i + 1], cols);
+        self.depth -= 1;
+        proof_decl! { let ghost (a, b) = (left, right); }
+        let r = self.calculation(ops[i], left, right, at);
+        proof! {
+            lemma_so_far(old(self).place(*cols), parts@, ops@, i as nat, old(self).depth as nat, a, b, r);
+        }
+        r
     }
 
     /// The conditions that a comparison is `true` and that it is `false`. It is neither

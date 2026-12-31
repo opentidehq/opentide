@@ -54,7 +54,11 @@ use super::{Columns, Lowerer};
 use crate::cast;
 use opentide_cql::reading::{Arg, Call};
 
+pub(super) mod digit_texts;
+pub(super) mod lasting;
 pub(super) mod made;
+pub(super) mod subnets;
+pub(super) mod two;
 #[cfg(verus_keep_ghost)]
 use made::{
     how_gives, lemma_double_kind, lemma_log_made, lemma_log_plain, lemma_math_function_one,
@@ -74,9 +78,6 @@ const GEOHASH: &str = "0123456789bcdefghjkmnpqrstuvwxyz";
 
 /// The bits of each of longitude and latitude in the longest geohash.
 const CELLS: i64 = 1 << 30;
-
-/// An IPv4 address: four numbers to 255, none with a zero before it.
-const IPV4: &str = r"((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
 
 /// The names of the flags of a number, by the bit each stands at.
 pub(super) type Flags = Vec<(u32, String)>;
@@ -623,61 +624,15 @@ impl Lowerer<'_> {
     /// is not of them, `Mine(None)` one that is and is not lowered as written.
     pub(super) fn numbered(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
-            // Both are rounded down first.
-            "math:mod" => self
-                .two_numbers(call, cols, "modulo", "field", "divisor", true)
-                .map(|term| (term.with("result", "floor"), Ty::Num)),
-            "math:pow" => self
-                .two_numbers(call, cols, "pow", "field", "exponent", false)
-                .map(|term| (term, Ty::Num)),
-            "math:arctan2" => self
-                .two_numbers(call, cols, "atan2", "y", "x", false)
-                .map(|term| (term, Ty::Num)),
             "parseInt" => self.parse_int(call, cols),
             "shannonEntropy" => self.shannon_entropy(call, cols).map(|term| (term, Ty::Num)),
-            "duration" => self.duration(call),
             "format" => self.format(call, cols),
-            "subnet" => self.subnet(call, cols),
             "geohash" => self.geohash(call, cols),
             "geography:distance" => self.distance(call, cols),
             "bitfield:extractFlagsAsString" => self.flags_text(call, cols),
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// `duration()`: the milliseconds it writes.
-    fn duration(&mut self, call: &Call) -> Option<(Term, Ty)> {
-        if !call.only(&["duration", "as"]) {
-            return None;
-        }
-        let of = call.literal("duration")?;
-        Some((self.constant_millis(&of, call.at)?, Ty::Num))
-    }
-
-    fn two_numbers(
-        &mut self,
-        call: &Call,
-        cols: &Columns,
-        function: &str,
-        first: &str,
-        second: &str,
-        down: bool,
-    ) -> Option<Term> {
-        if !call.only(&[first, second, "as"]) {
-            return None;
-        }
-        let mut terms = Vec::new();
-        for parameter in [first, second] {
-            let value = self.input(call, cols, parameter)?;
-            let value = self.numeric(value, Ty::Any, call.at);
-            terms.push(if down {
-                self.at(Term::call("floor", vec![value]), call.at)
-            } else {
-                value
-            });
-        }
-        Some(Term::call(function, terms))
     }
 
     /// `parseInt()` in base 10. A module has no function that reads the digits
@@ -826,57 +781,6 @@ impl Lowerer<'_> {
         }
         let filled: Json = row.fill(&given)?;
         Some((self.at(Term::from_json(filled), call.at), Ty::Num))
-    }
-
-    /// The network of an IPv4 address, written as `192.168.10.0/23`.
-    fn subnet(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "bits", "as"]) {
-            return None;
-        }
-        let at = call.at;
-        let bits: u32 = call.literal("bits")?.parse().ok()?;
-        if bits > 32 {
-            return None;
-        }
-        let address = self.input(call, cols, "field")?;
-        let mut parts = Vec::new();
-        for i in 0..4_u32 {
-            if i > 0 {
-                parts.push(self.at(Term::text("."), at));
-            }
-            let kept = bits.saturating_sub(8 * i).min(8);
-            if kept == 0 {
-                parts.push(self.at(Term::text("0"), at));
-                continue;
-            }
-            let dot = self.at(Term::text("."), at);
-            let split = self.two("split", address.again(), dot, at);
-            let index = self.whole(i.into(), at);
-            let octet = self.two("get", split, index, at);
-            parts.push(if kept == 8 {
-                octet
-            } else {
-                let number = self.at(Term::call("cast", vec![octet]).with("to", "int"), at);
-                let mask = 256 - (1_i64 << (8 - kept));
-                self.two("bit_and", number, self.whole(mask, at), at)
-            });
-        }
-        parts.push(self.at(Term::text(&format!("/{bits}")), at));
-        let network = self.at(Term::call("concat", parts), at);
-        let test = text_test(
-            address.again(),
-            Op::Regex(
-                crate::words::Case::Exact.into(),
-                Dialect::Java,
-                "",
-                Span::Whole,
-            ),
-            vec![self.at(Term::text(IPV4), at)],
-            Truth::False,
-        );
-        let test = self.at(test, at);
-        let term = self.where_known(call, cols, test, network, vec![address], None);
-        Some((term, Ty::Str))
     }
 
     /// `geography:distance()`: the haversine formula, on a sphere of the radius

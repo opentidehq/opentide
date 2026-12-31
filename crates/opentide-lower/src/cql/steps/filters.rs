@@ -92,7 +92,7 @@ impl Lowerer<'_> {
             true_there(old(self).plans(), old(self).query@, cols.layout(), r.test, |q: Asked| holds(q, *filter, old(self).depth as nat)),
             captures_fit(old(self).plans(), old(self).query@, cols.layout(), r.extracts@, named_groups(*filter, old(self).depth as nat)),
     )]
-    fn matching(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
+    pub(in crate::cql) fn matching(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
         proof_decl! { let ghost was = *self; }
         let r = self.condition(filter, cols);
         proof! {

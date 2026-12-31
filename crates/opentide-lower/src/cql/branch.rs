@@ -20,8 +20,12 @@ use super::filter::{Cond, literal_regexp};
 use super::names::Names;
 use super::{Columns, DEPTH, Flow, Lowerer};
 
+vstd::prelude::verus! {
+
 /// The most branches that are lowered.
-const BRANCHES: usize = 64;
+pub(super) const BRANCHES: usize = 64;
+
+} // verus!
 /// The most of them where a stage of one leaves rows out.
 const LATE: usize = 16;
 
@@ -77,8 +81,9 @@ impl Lowerer<'_> {
         let mut steps = Vec::new();
         let mut late = false;
         for step in &pipeline.steps {
-            // A filter after another stage may read a column it set.
-            if !steps.is_empty() {
+            // A filter after another stage may read a column it set, a named group of a
+            // regular expression among them.
+            if !steps.is_empty() || !extracts.is_empty() {
                 late |= self.leaves_out(step, cols)?;
                 steps.push(step.clone());
                 continue;
