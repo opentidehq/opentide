@@ -96,6 +96,9 @@ mod staged;
 mod stages;
 mod stats;
 mod stats_made;
+mod stats_over;
+#[cfg(verus_keep_ghost)]
+mod stats_over_proof;
 #[cfg(verus_keep_ghost)]
 mod stats_proof;
 #[cfg(verus_keep_ghost)]

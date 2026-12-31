@@ -847,7 +847,7 @@ proof fn lemma_all_rises(of: Seq<int>, n: nat)
 }
 
 /// No field that is proved is an aggregate that empties its `STATS`.
-proof fn lemma_none_empties(t: Told, cols: Columns, of: Stats)
+pub(super) proof fn lemma_none_empties(t: Told, cols: Columns, of: Stats)
     requires
         stats_ready(t, cols, of),
     ensures
