@@ -51,12 +51,13 @@
 //!   false, and this file gives -1.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
-//! - A `CASE` whose first value that is not null is a column whose type only the
-//!   mapping says, and a later value a whole number or another such column: where
-//!   the mapping says `double`, the engine casts the whole number to a double
+//! - A `CASE` or `COALESCE` whose first value that is not null is a column whose type
+//!   only the mapping says, and a later value a whole number or another such column:
+//!   where the mapping says `double`, the engine casts the whole number to a double
 //!   (`ImplicitCasting` of `Analyzer.java`), and [`case_value`] does not know the
 //!   type. Measured on 9.5.6: `CASE(c, x, 1)` of a `double` `x` is 1.0 where `c`
-//!   is false: for a whole number.
+//!   is false, and `COALESCE(x, 5)` is 5.0 where `x` is null: for a whole number.
+//!   So are the bounds of a `CLAMP`, `CLAMP_MIN` or `CLAMP_MAX` of such a column.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row
@@ -112,6 +113,14 @@
 //!   here a third.
 //! - `RIGHT` with a length near -2^31, where the engine's own subtraction overflows:
 //!   `RIGHT("abc", -2147483648)` is `"abc"`, and here `""`.
+//! - `MV_INTERSECTS(x, x)` of one column that a row has no value of: the engine gives
+//!   `true`, and this file `false`, as both do of two columns that are null.
+//! - The order of a list that an event has for a column, and what a list of texts repeats:
+//!   the engine reads it from the index, which keeps it sorted, and of a `keyword` each
+//!   text once, and this file has it as the event writes it. Measured on 9.5.6: of
+//!   `"s": ["b", "a", "b"]` `s` is `["a", "b"]`, `MV_COUNT(s)` 2 and `MV_FIRST(s)` `"a"`,
+//!   and here `["b", "a", "b"]`, 3 and `"b"`: for `MV_FIRST`, `MV_LAST`, `MV_CONCAT` and
+//!   the like, and where a list is counted.
 //! - A list of an event that is empty, or that holds a null: the index keeps
 //!   neither. Measured on 9.5.6: of `"s": []` `MV_COUNT(s)` and
 //!   `MV_CONCAT(s, ",")` are null, and here 0 and `""`; of `"s": ["a", null]`
@@ -628,6 +637,28 @@ pub open spec fn has_row(name: Text) -> bool {
     ||| name == "to_ip"@ || name == "to_datetime"@
 }
 
+/// The functions that keep a value between two others.
+pub open spec fn clamps(name: Text) -> bool {
+    name == "clamp"@ || name == "clamp_max"@ || name == "clamp_min"@
+}
+
+/// The type of a call of these: that of the first argument that has one, and of numbers of
+/// more than one type the widest: `CLAMP_MIN(LENGTH(s), 1.5)` is a `double` on 9.5.6.
+#[verifier::opaque]
+pub open spec fn clamped_type(types: Seq<Ty>, first: Ty) -> Ty {
+    if !(first is Int || first is Long || first is Unknown) {
+        first
+    } else if types.contains(Ty::Double) {
+        Ty::Double
+    } else if types.contains(Ty::Unknown) {
+        Ty::Unknown
+    } else if types.contains(Ty::Long) {
+        Ty::Long
+    } else {
+        first
+    }
+}
+
 /// The type a call gives, from the `gives` of its row, for the types of its
 /// arguments. `first` is the type of the first argument that is not a null.
 pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
@@ -641,12 +672,14 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
         // `ROUND(null, 2)` is a null.
         at(0)
     } else if name == "abs"@ || name == "ceil"@ || name == "floor"@ || name == "greatest"@ || name
-        == "least"@ || name == "clamp"@ || name == "clamp_max"@ || name == "clamp_min"@ || name
-        == "coalesce"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name == "mv_intersection"@
-        || name == "mv_difference"@ || name == "mv_union"@ || name == "mv_first"@ || name
-        == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@ || name == "mv_sort"@ || name
-        == "mv_slice"@ || name == "mv_sum"@ || name == "to_counter"@ || name == "to_gauge"@ {
+        == "least"@ || name == "coalesce"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name
+        == "mv_intersection"@ || name == "mv_difference"@ || name == "mv_union"@ || name
+        == "mv_first"@ || name == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@ || name
+        == "mv_sort"@ || name == "mv_slice"@ || name == "mv_sum"@ || name == "to_counter"@ || name
+        == "to_gauge"@ {
         first
+    } else if clamps(name) {
+        clamped_type(types, first)
     } else if name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@ || name
         == "sin"@ || name == "tan"@ || name == "exp"@ || name == "atan2"@ || name == "sqrt"@ || name
         == "pow"@ || name == "log"@ || name == "log10"@ || name == "signum"@ || name == "e"@ || name
@@ -1669,6 +1702,11 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
     decreases of, 4nat, 0nat,
 {
     match of.says {
+        // First, because the solver (z3 4.16.0) crashed on the check that this ends with it last.
+        Says::Not(x) => match one_test(q, *x) {
+            Some(t) => Some(under_not(t)),
+            None => None,
+        },
         Says::Compare(op, left, right) => if !(op is Eq || op is Ne) {
             None
         } else {
@@ -1733,10 +1771,6 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
             )
         } else {
             None
-        },
-        Says::Not(x) => match one_test(q, *x) {
-            Some(t) => Some(under_not(t)),
-            None => None,
         },
         Says::All(parts) => if exists|i: int|
             0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
@@ -3193,6 +3227,9 @@ pub open spec fn called(
         // Past the type of the argument there is none (`absExact` in `Abs.java`,
         // `addExact` in `MvSum.java`).
         narrow(t, of_row(q, "function"@, name, args))
+    } else if name == "coalesce"@ || clamps(name) {
+        // Each value is in the type of the call, as those of a `CASE` are.
+        case_value(call_of(name, types), of_row(q, "function"@, name, args))
     } else if has_row(name) {
         of_row(q, "function"@, name, args)
     } else if name == "log"@ {
@@ -3750,7 +3787,9 @@ pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
 /// 9.5.6: `CASE(c, 1.5, 1)` is 1.0 where `c` is false, and its text "1.0";
 /// `CASE(c, 1.5, n)` of 9007199254740993 is 9007199254740992.0 and of `[1, 2]`
 /// `[1.0, 2.0]`; `CASE(c, 2147483648, 1)` is 1; `CASE(c, 1, 2147483648)` and
-/// `CASE(c, 1, 2.5)` are refused.
+/// `CASE(c, 1, 2.5)` are refused. So are the values of `COALESCE`: `COALESCE(d, n)` of
+/// a null `double` `d` is 1.0 for 1 and `[1.0, 2.0]` for `[1, 2]`, `COALESCE(null, d, 5)`
+/// is 5.0, and `COALESCE(n, 2.5)` of an `integer` `n` is refused.
 pub open spec fn case_value(ty: Ty, v: Value) -> Value {
     if ty is Double {
         match v {

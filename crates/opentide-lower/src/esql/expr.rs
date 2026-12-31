@@ -43,15 +43,15 @@ use super::expr_proof::{
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_interval, all_proved, bare, calendar, cast_named, chain_step, cols_of, column_in,
-    column_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant, gives_each,
-    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
+    column_of, const_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant,
+    gives_each, gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
     lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
     spans, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::known_proof::{
-    forgotten, lemma_known_forget, lemma_known_push, lemma_known_remove, lemma_known_replace,
-    unique_names,
+    forgotten, lemma_known_forget, lemma_known_less, lemma_known_more, lemma_known_push,
+    lemma_known_replace,
 };
 use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
@@ -224,32 +224,30 @@ impl Columns {
         }
     }
 
-    /// Takes a name away. Where each name stands once, as the lowering keeps them, the
-    /// others are left as they were.
+    /// Takes a name away: the others are left as they were.
     #[verus_spec(
         ensures
-            unique_names(old(self).0@) ==> known_of(final(self).0@) == known_of(old(self).0@).remove(
-                name@,
-            ) && unique_names(final(self).0@),
+            known_of(final(self).0@) == known_of(old(self).0@).remove(name@),
     )]
     pub(super) fn remove(&mut self, name: &str) {
-        proof_decl! { let ghost before = self.0@; }
-        let found = self.find(name);
-        if let Some(i) = found {
-            self.0.remove(i);
+        let mut i = self.0.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.0@.len(),
+                known_of(self.0@).remove(name@) == known_of(old(self).0@).remove(name@),
+                forall|j: int| i <= j < self.0@.len() ==> (#[trigger] self.0@[j]).0@ != name@,
+            decreases i,
+        ))]
+        while i > 0 {
+            i -= 1;
+            if self.0[i].0.as_str() == name {
+                proof! { lemma_known_less(self.0@, i as int); }
+                self.0.remove(i);
+            }
         }
         proof! {
-            match found {
-                Some(i) => {
-                    if unique_names(before) {
-                        lemma_known_remove(before, i as int, name@);
-                    }
-                },
-                None => {
-                    lemma_absent(before, name@);
-                    assert(known_of(before).remove(name@) =~= known_of(before));
-                },
-            }
+            lemma_absent(self.0@, name@);
+            assert(known_of(self.0@).remove(name@) =~= known_of(self.0@));
         }
     }
 
@@ -691,6 +689,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
+            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None,
     )]
     pub(super) fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
@@ -753,6 +752,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
+            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None,
     )]
     fn value_of(&mut self, expr: &Expr, stands: Stands) -> Val {
         match &expr.says {
@@ -1326,6 +1326,7 @@ fn column_value(of: &Column) -> Val {
         forall|l: Lower<'_>, of: Expr, stands: Stands|
             l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@)
                 ==> #[trigger] bare(l, r, of, stands),
+        const_of(r.term) is None,
 )]
 fn named(env: &Env, name: &str) -> Val {
     let found = env.column(name);
