@@ -476,8 +476,6 @@ pub fn filled(s: &Session<'_>, of: &Table) -> Predicate {
     r
 }
 
-verus! {} // verus!
-
 /// The column that is looked in, as a term: the table's own key column is for
 /// Exabeam to say, from the row.
 #[verus_spec(r =>
