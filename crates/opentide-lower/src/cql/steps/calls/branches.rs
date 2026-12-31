@@ -109,6 +109,8 @@ use super::super::is_there;
 
 mod copies;
 mod matches;
+#[cfg(verus_keep_ghost)]
+mod moves;
 
 use copies::source_of;
 #[cfg(verus_keep_ghost)]
@@ -1138,6 +1140,8 @@ proof fn lemma_row_one(g: Ground, query: Text, had: Layout, x: Event, name: Text
                 x(n)
             },
         r.0.lists == had.lists,
+        r.0 == sets_in(had, seq![(name, false)]),
+        r.1 == event_of(g, query, r.0, with(row_of(x), column_of(name), v)),
 {
     let one = seq![(name, false)];
     let values = seq![v];
