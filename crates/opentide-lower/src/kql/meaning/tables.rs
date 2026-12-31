@@ -73,7 +73,7 @@ pub(super) mod grouped;
 #[cfg(verus_keep_ghost)]
 pub(super) mod joined;
 #[cfg(verus_keep_ghost)]
-pub(super) mod named;
+pub(in crate::kql) mod named;
 #[cfg(verus_keep_ghost)]
 pub(super) mod parsed;
 #[cfg(verus_keep_ghost)]
