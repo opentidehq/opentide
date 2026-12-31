@@ -1570,7 +1570,7 @@ proof fn lemma_get_out(e: Env, items: Seq<Value>, n: int)
 }
 
 /// The text from one character on.
-spec fn from_on_of(v: Value, from: int) -> Value {
+pub(super) open spec fn from_on_of(v: Value, from: int) -> Value {
     match v {
         Value::Str(s) => Value::Str(
             if from <= s.len() {
@@ -1583,7 +1583,7 @@ spec fn from_on_of(v: Value, from: int) -> Value {
     }
 }
 
-proof fn lemma_skip_out(e: Env, v: Value, from: int)
+pub(super) proof fn lemma_skip_out(e: Env, v: Value, from: int)
     requires
         v is Str || v is Missing,
         0 <= from,
@@ -1643,7 +1643,7 @@ proof fn lemma_rest(t: Text, from: int)
 }
 
 /// A text has as many characters as it is long.
-proof fn lemma_char_length(t: Text)
+pub(super) proof fn lemma_char_length(t: Text)
     ensures
         length(t, Unit::Char) == t.len(),
     decreases t.len(),
@@ -1841,7 +1841,7 @@ impl Lowerer<'_> {
             forall|w: World, s: Scope, v: Value| #![trigger worth(w, *text, s, v)]
                 worth(w, *text, s, v) && (v is Str || v is Missing) ==> worth(w, r, s, from_on_of(v, from as int)),
     )]
-    fn rest_from(&self, text: &Term, from: i64, at: ByteSpan) -> Term {
+    pub(super) fn rest_from(&self, text: &Term, from: i64, at: ByteSpan) -> Term {
         let copy = text.again();
         proof_decl! { let ghost same = copy; }
         let place = self.whole(from, at);

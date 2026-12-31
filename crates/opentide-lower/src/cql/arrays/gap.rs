@@ -148,6 +148,7 @@ proof fn lemma_slice_from(e: Env, v: Value, from: int)
 }
 
 /// `slice` of so many of its values, and nothing where that is no number.
+#[verifier::rlimit(60)]
 proof fn lemma_slice_of(e: Env, v: Value, from: int, count: Value)
     requires
         !(v is Missing),

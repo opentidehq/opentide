@@ -2137,6 +2137,7 @@ proof fn lemma_whole_chosen(
     hide(fit);
     hide(worth_there);
     hide(is_row_where);
+    hide(key_values);
     let g = ground(w);
     if let means::Plan::Group {
         input: under,
@@ -2161,6 +2162,9 @@ proof fn lemma_whole_chosen(
         lemma_reads_keys(w, at, names, s, fields, pairs, keyed, keys.terms, rows);
         let a = of[0];
         lemma_counting(counted, tally(), None, a);
+        assert forall|row: Record| (#[trigger] values(row)).len() == keys.terms.len() by {
+            reveal(key_values);
+        }
         assert(crate::told::groups::read_on(w, of, at, read, only, good));
         assert(forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row));
         lemma_group_on(w, whole, at, values, read, only, good);
@@ -2187,6 +2191,7 @@ proof fn lemma_whole_chosen(
         assert forall|i: int| 0 <= i < rows.len() implies #[trigger] keys_by(w.env, keys, values)(
             rows[i].row,
         ) == seq![values(rows[i].row)] by {
+            reveal(key_values);
             let mine = values(rows[i].row);
             assert forall|f: int| 0 <= f < mine.len() implies one(#[trigger] mine[f])
                 == mine[f] by {}
