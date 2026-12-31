@@ -34,7 +34,7 @@ use super::boxes::{box_value, lemma_box_value, lemma_grows_on, readable, simple}
 #[cfg(verus_keep_ghost)]
 use super::expr::{
     covered as value_covered, covered_truth, gives_truth, gives_value, lemma_placed_worth,
-    lemma_same_ready, lemma_still, ready,
+    lemma_same_ready, lemma_still, ready, test_ready, tests_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
@@ -869,7 +869,7 @@ proof fn lemma_choice_gives(
     ) by {
         lemma_fits_fewer(first, is, ctx, q, w, s);
         lemma_fits_fewer(second, is, ctx, q, w, s);
-        assert forall|i: int| 0 <= i < parts.len() implies ready(
+        assert forall|i: int| 1 <= i < parts.len() implies ready(
             was,
             ctx,
             q,
@@ -877,8 +877,12 @@ proof fn lemma_choice_gives(
             below,
         ) by {
             lemma_child_below(part, i);
+            assert(!tests_at(part, i));
             assert(ready(was, ctx, q, children(part)[i], below));
         }
+        lemma_child_below(part, 0);
+        assert(tests_at(part, 0));
+        assert(children(part)[0] == parts[0]);
         lemma_same_ready(was, first, ctx, q, parts[1], below);
         let so = holds(q, parts[0], below);
         let yes = meant(q, parts[1], below, None);
@@ -890,7 +894,7 @@ proof fn lemma_choice_gives(
         if parts.len() == 3 {
             lemma_same_ready(was, second, ctx, q, parts[2], below);
         }
-        assert(ready(was, ctx, q, parts[0], below));
+        assert(test_ready(was, ctx, q, parts[0], below));
         assert(crate::told::true_when(w, made.0, s, so));
         assert(worth(w, made.1, s, yes));
         assert(worth(w, made.2, s, no));
