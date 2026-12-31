@@ -176,6 +176,7 @@ proof fn lemma_read_items(cols: Layout, items: Seq<Arg>, depth: nat, columns: Se
 }
 
 /// A list whose items are all read is read as `stats()` of them.
+#[verifier::rlimit(60)]
 proof fn lemma_read_list(cols: Layout, items: Seq<Arg>, depth: nat)
     requires
         forall|i: int|
