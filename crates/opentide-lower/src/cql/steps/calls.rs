@@ -5,11 +5,8 @@
 //! `pending_holds`, which its proof is to take over.
 mod branches;
 mod exists;
-<<<<<<< HEAD
-mod orders;
-=======
 mod groups;
->>>>>>> origin/proof/cql-g4-aggregates
+mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
 
