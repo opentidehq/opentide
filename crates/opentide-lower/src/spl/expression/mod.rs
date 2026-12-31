@@ -8,8 +8,14 @@ mod among;
 #[cfg(verus_keep_ghost)]
 mod among_said;
 mod arms;
+mod called;
+#[cfg(verus_keep_ghost)]
+mod called_said;
 mod calls;
 mod chain;
+mod choose;
+#[cfg(verus_keep_ghost)]
+mod chosen_said;
 mod conditions;
 mod connected;
 mod covers;
@@ -57,6 +63,8 @@ use crate::form::{Argument, Boxed, Constant, Json, Op, Predicate, Term, Why};
 use crate::tested::{How, tested};
 use crate::texts::number as parsed;
 use crate::words::{As, Truth};
+#[cfg(verus_keep_ghost)]
+use called_said::is_proved_call;
 #[cfg(verus_keep_ghost)]
 use connected::{
     is_connective, lemma_all_test, lemma_any_test, lemma_made_test, lemma_not_test,
@@ -237,7 +245,8 @@ pub(in crate::spl) open spec fn is_covered(of: Expr) -> bool
             0 <= i < items@.len() ==> is_covered(#[trigger] items@[i]),
         Says::AmongMacro(tested, _) => is_covered(*tested),
         Says::Like(tested, pattern) => is_covered(*tested) && pattern.says is Text,
-        Says::Call(_, _) => false,
+        Says::Call(name, args) => is_proved_call(name@, args@) && forall|i: int|
+            0 <= i < args@.len() ==> is_covered(#[trigger] args@[i]),
     }
 }
 
@@ -280,17 +289,18 @@ pub(in crate::spl) open spec fn asked(
 }
 
 /// Whether no answer of Splunk's own, to a box that says nothing of its answer, is or has a
-/// length of time, which Splunk has as its seconds.
+/// length of time, which Splunk has as its seconds, or is a list without values, which
+/// Splunk has as nothing.
 pub(in crate::spl) open spec fn answers_no_span(e: opentide_semantics::env::Env) -> bool {
     forall|a: opentide_semantics::env::Ask|
         a.call.holds is None && #[trigger] (e.boxes)(a) is Gives ==> no_span((e.boxes)(a)->Gives_0)
 }
 
-/// Whether a value is no length of time and has none in it.
+/// Whether a value is no length of time and has none in it, and is no list without values.
 pub(in crate::spl) open spec fn no_span(v: Value) -> bool {
     match v {
         Value::Duration(_) => false,
-        Value::List(items) => forall|i: int|
+        Value::List(items) => 0 < items.len() && forall|i: int|
             0 <= i < items.len() ==> !(#[trigger] items[i] is Duration),
         _ => true,
     }
@@ -304,11 +314,11 @@ pub(in crate::spl) open spec fn fields_as_splunk(on: meaning::On) -> bool {
 }
 
 /// Whether a value is no truth value nor a length of time, has none in it, and is no list
-/// that is too long to count.
+/// that is too long to count or that has no value: a field without values is not there.
 pub(in crate::spl) open spec fn as_splunk_holds(v: Value) -> bool {
     match v {
         Value::Bool(_) | Value::Duration(_) => false,
-        Value::List(items) => items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
+        Value::List(items) => 0 < items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
             0 <= i < items.len() ==> !(#[trigger] items[i] is Bool) && !(items[i] is Duration),
         _ => true,
     }
@@ -1344,21 +1354,10 @@ impl Lowering<'_> {
             | Says::AmongMacro(..)
             | Says::Like(..)
             | Says::Compare(..) => self.binary(of, table),
-            Says::Call(name, args) => {
-                proof! { lemma_uncovered(*self, *table, *of); }
-                self.call(name, args, of, table)
-            }
+            Says::Call(..) => self.call_arm(of, table),
             Says::Macro(_) => Made::Value(self.macro_arm(of, table)),
             Says::Unread(..) => Made::Value(self.unread_arm(of, table)),
         }
-    }
-}
-
-// unproved(pending #5244)
-const fn plain_kind(of: Kind) -> Kind {
-    match of {
-        Kind::Time => Kind::Num,
-        kind => kind,
     }
 }
 

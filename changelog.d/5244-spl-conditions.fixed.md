@@ -1,0 +1,4 @@
+- **`opentide explain query` reads SPL's `isnull`, `isnum` and `nullif` as Splunk does** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). Measured on Splunk Enterprise 10.6.1:
+  - `isnull(n=5)` is true where the comparison is undecided, as when `n` is no number. It was always false.
+  - `isnum` takes a field of `Infinity`, `-Infinity` or `NaN` for a number.
+  - `nullif(l,"b")` keeps a field of several values. It gave nothing where one of them was `b`.

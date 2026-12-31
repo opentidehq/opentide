@@ -1510,6 +1510,24 @@ fn spl_keeps_a_search_with_a_long_list() {
     }
 }
 
+/// So is a call within itself many times over, some of which write an argument twice.
+#[test]
+fn spl_cuts_calls_within_calls() {
+    for (open, close) in [
+        ("coalesce(", ",b)"),
+        ("nullif(", ",b)"),
+        ("if(b=1,", ",c)"),
+        ("case(b=1,", ",b=2,c)"),
+        ("if(isnull(", "=1),1,0)"),
+    ] {
+        for many in [1, 5, 12, 20, 40, 100] {
+            let call = format!("{}a{}", open.repeat(many), close.repeat(many));
+            let query = format!("index=main | eval x={call} | where y=\"1\"");
+            assert!(lower("spl", &query).as_drafted, "{many} of {open}");
+        }
+    }
+}
+
 /// A list of values of one type is one test, also where only a row says what is tested.
 #[test]
 fn spl_tests_a_list_of_one_type_at_once() {

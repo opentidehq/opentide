@@ -4,6 +4,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::called_said::asks_one;
+#[cfg(verus_keep_ghost)]
 use super::points::has_no_infinite;
 #[cfg(verus_keep_ghost)]
 use super::reach::{negates, reaches, told_reach};
@@ -44,6 +46,12 @@ use opentide_semantics::text::{find, read_number, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, listed, one};
 use vstd::prelude::*;
+
+/// The names of functions, letter by letter.
+#[cfg(verus_keep_ghost)]
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
 
 verus! {
 
@@ -181,6 +189,81 @@ proof fn check_ones(cols: Layout, of: Expr)
         },
         _ => {},
     }
+}
+
+/// So are `isnull(x)` and the others of one argument, with a field; `like(x, "a%")` and `nullif(x, "a")`.
+#[verifier::spinoff_prover]
+proof fn check_calls(cols: Layout, of: Expr)
+    requires
+        of.says matches Says::Call(name, args) && args@.len() > 0 && args@[0].says is Field && ((
+        args@.len() == 1 && asks_one(name@)) || (args@.len() == 2 && args@[1].says is Text && (name@
+            == "like"@ || name@ == "nullif"@))),
+    ensures
+        told_covered(cols, of),
+{
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "len" "length" "lower" "upper" "md5" "sha1" "sha256" "sha512" "urldecode" "mvcount"
+        "mvdedup" "mvsort" "mvjoin" "substr" "replace" "split" "mvindex" "mvfind" "printf" "match"
+        "cidrmatch" "mvappend" "mvzip" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "exp" "pow"
+        "round" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "bit_and" "bit_or" "bit_xor" "trim"
+        "ltrim" "rtrim" "tonumber" "tostring" "strftime" "min" "max" "coalesce" "ifnull" "exact"
+        "sigfig" "isint" "isbool" "isdouble" "ismv" "strptime" "relative_time" "now" "time" "pi"
+        "random" "null" "true" "false"];
+    reveal(told_covered);
+    if let Says::Call(name, args) = of.says {
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 && (checked(args@[i]).0 is Field || checked(
+            args@[i],
+        ).0 is Str) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+}
+
+/// So are the calls that choose, of fields and a comparison of two: `if(a=b,c,d)`,
+/// `case(a=b,c)`, `validate(a=b,c)`, `coalesce(a,b)` and `ifnull(a,b)`, and `null()`.
+#[verifier::spinoff_prover]
+proof fn check_choices(cols: Layout, of: Expr)
+    requires
+        of.says matches Says::Call(name, args) && {
+            ||| args@.len() == 0 && name@ == "null"@
+            ||| args@.len() == 2 && args@[1].says is Field && args@[0].says is Field && (name@
+                == "coalesce"@ || name@ == "ifnull"@)
+            ||| args@.len() == 2 && args@[1].says is Field && is_two(args@[0]) && (name@ == "case"@
+                || name@ == "validate"@)
+            ||| args@.len() == 3 && name@ == "if"@ && is_two(args@[0]) && args@[1].says is Field
+                && args@[2].says is Field
+        },
+    ensures
+        told_covered(cols, of),
+        !told_condition(of),
+{
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "len" "length" "lower" "upper" "md5" "sha1" "sha256" "sha512" "urldecode" "mvcount"
+        "mvdedup" "mvsort" "mvjoin" "substr" "replace" "split" "mvindex" "mvfind" "printf" "match"
+        "cidrmatch" "mvappend" "mvzip" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "exp" "pow"
+        "round" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "bit_and" "bit_or" "bit_xor" "trim"
+        "ltrim" "rtrim" "tonumber" "tostring" "strftime" "min" "max" "coalesce" "ifnull" "exact"
+        "sigfig" "isint" "isbool" "isdouble" "ismv" "strptime" "relative_time" "now" "time" "pi"
+        "random" "null" "true" "false"];
+    reveal(told_covered);
+    reveal(told_condition);
+    if let Says::Call(name, args) = of.says {
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 && (args@[i].says is Field ==> checked(args@[i]).0 is Field)
+            && (is_two(args@[i]) ==> checked(args@[i]).0 is Bool) by {
+            assert(i == 0 || i == 1 || i == 2);
+            if let Says::Compare(_, _, a, b) = args@[i].says {
+                assert(is_covered(*a) && is_covered(*b));
+                assert(checked(*a).0 is Field && checked(*b).0 is Field);
+            }
+        }
+    }
+}
+
+/// Whether an expression compares two fields.
+spec fn is_two(of: Expr) -> bool {
+    of.says matches Says::Compare(_, _, a, b) && a.says is Field && b.says is Field
 }
 
 /// So is a name with a point.

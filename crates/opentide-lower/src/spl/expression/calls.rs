@@ -1,6 +1,6 @@
 //! A call of a function: the profile's row, or the code of a function that has one.
 
-use super::{DEEP, Made, Types, Val, levels, plain_kind, reads};
+use super::{DEEP, Made, Types, Val, levels, reads};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said, value_said};
 use crate::form::{Argument, Constant, Predicate, Term};
@@ -82,7 +82,7 @@ impl Lowering<'_> {
         table: &Table,
     ) -> Option<Made> {
         // A row that splices in all it is given would make a call of nothing.
-        if args.is_empty() && matches!(name, "coalesce" | "mvappend") {
+        if args.is_empty() && name == "mvappend" {
             return None;
         }
         let mut given = Vec::with_capacity(args.len());
@@ -170,13 +170,7 @@ impl Lowering<'_> {
     )]
     fn coded(&mut self, of: &Expr, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         match (name, args) {
-            ("case", _) if args.len().is_multiple_of(2) && !args.is_empty() => {
-                Some(self.cases(of, args, table, false).into())
-            }
-            ("validate", _) if args.len().is_multiple_of(2) && !args.is_empty() => {
-                Some(self.cases(of, args, table, true).into())
-            }
-            ("nullif" | "cidrmatch" | "match" | "like" | "in" | "isnum" | "isstr" | "isint", _) => {
+            ("cidrmatch" | "match" | "like" | "in" | "isint", _) => {
                 self.coded_conditions(of, name, args, table)
             }
             ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "replace" | "tostring", _) => {
@@ -190,49 +184,6 @@ impl Lowering<'_> {
             }
             ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
             _ => None,
-        }
-    }
-
-    /// `case`, and `validate`, which gives the value of the first condition that
-    /// is not true.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
-        requires
-            of.says matches Says::Call(_, a) && a@ == args@,
-        ensures
-            final(self).stays_but_aside(*old(self)),
-    )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "the contract names the expression")
-    )]
-    pub(super) fn cases(&mut self, of: &Expr, args: &[Expr], table: &Table, not: bool) -> Val {
-        let mut cases = Vec::new();
-        let mut kinds = Vec::new();
-        let mut types: Option<Types> = None;
-        let mut list = false;
-        for [test, value] in args.as_chunks::<2>().0 {
-            let test = self.test(test, table);
-            let test = if not {
-                Predicate::not(Predicate::settle(test))
-            } else {
-                test
-            };
-            let value = self.value(value, table);
-            kinds.push(plain_kind(value.kind));
-            types = Some(types.map_or(value.types, |t| t.or(value.types)));
-            list |= value.list;
-            cases.push((test, value.plain()));
-        }
-        let kind = kinds
-            .first()
-            .copied()
-            .filter(|k| kinds.iter().all(|other| other == k))
-            .unwrap_or(Kind::Text);
-        Val {
-            types: types.unwrap_or(Types::of(kind)),
-            ..Val::made(Term::choose(cases, None), kind).listed(list)
         }
     }
 }
