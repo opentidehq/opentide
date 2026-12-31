@@ -56,7 +56,7 @@ pub mod stages;
 mod stats;
 mod steps;
 mod strings;
-mod terms;
+pub(crate) mod terms;
 mod text;
 mod texts;
 mod times;
