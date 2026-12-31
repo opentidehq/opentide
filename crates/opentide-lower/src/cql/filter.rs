@@ -264,7 +264,7 @@ impl Lowerer<'_> {
                     _ => ordered(sign, field(q, name@), needed_number(q, *parameter)) == Value::Bool(true),
                 }),
     )]
-    fn parameter_filter(
+    pub(super) fn parameter_filter(
         &self,
         name: &str,
         sign: Sign,

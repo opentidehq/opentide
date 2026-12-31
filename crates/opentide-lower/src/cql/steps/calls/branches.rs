@@ -6,6 +6,8 @@
 //!
 //! What is proved: the events behind the two nodes are those that `meaning`'s `case_means`
 //! says. A statement of any other form goes to `case_step`, which is not proved yet.
+//! `matches` proves the same form of `match`, whose branches have a guard before their
+//! pipeline.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -82,7 +84,8 @@ use super::super::super::meaning::{column_of, field, holds, is_number};
 use super::super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::branches::{
-    all_per_event, always, branched, chain_tried, per_event, piped, pipeline_reads, starts, through,
+    all_per_event, always, branched, chain_tried, guarding, per_event, piped, pipeline_reads,
+    starts, through,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::chain::{
@@ -94,13 +97,18 @@ use super::super::super::stages::read::filters::{filtered, genuine};
 use super::super::super::stages::rows;
 use super::super::is_there;
 
+mod matches;
+
 verus! {
 
 /// One branch as it is read: what picks its events, what it then assigns, and the stages
 /// that its pipeline means.
 #[cfg(verus_keep_ghost)]
 pub ghost struct Arm {
-    /// Whether the branch takes an event that is this row.
+    /// What an event has to meet before the pipeline of the branch is asked of it: the guard
+    /// of a branch of `match`, and nothing for one of `case`.
+    pub guard: Test,
+    /// Whether the pipeline keeps an event that is this row.
     pub test: Test,
     /// The field it assigns, and what it assigns to it.
     pub to: Option<(Text, flow::Says)>,
@@ -111,6 +119,17 @@ pub ghost struct Arm {
 /// What is asked of the row that an event is.
 pub open spec fn of_event(g: Ground, query: Text, cols: Layout, e: Event) -> Asked {
     asked(g, query, cols, row_of(e))
+}
+
+/// The guard of a branch of `case`: every event meets it.
+spec fn everything() -> Test {
+    |q: Asked| true
+}
+
+/// Whether a branch takes an event that is this row: it meets the guard, and the pipeline
+/// keeps it.
+pub open spec fn whole(arm: Arm) -> Test {
+    |q: Asked| (arm.guard)(q) && (arm.test)(q)
 }
 
 /// What a branch makes of an event that it takes.
@@ -150,11 +169,11 @@ spec fn arm_reads(query: Text, cols: Layout, arm: Arm) -> bool {
     &&& gives_for(query, cols, arm.stages, arm.test, |q: Asked, e: Event| arm_after(arm, q, e))
 }
 
-/// The first branch from `k` on whose test holds, or how many branches there are.
+/// The first branch from `k` on that takes the row, or how many branches there are.
 pub open spec fn first_from(arms: Seq<Arm>, q: Asked, k: int) -> int
     decreases arms.len() - k,
 {
-    if k < 0 || k >= arms.len() || (arms[k].test)(q) {
+    if k < 0 || k >= arms.len() || whole(arms[k])(q) {
         k
     } else {
         first_from(arms, q, k + 1)
@@ -166,11 +185,11 @@ proof fn lemma_first(arms: Seq<Arm>, q: Asked, k: int)
         0 <= k <= arms.len(),
     ensures
         k <= first_from(arms, q, k) <= arms.len(),
-        forall|j: int| k <= j < first_from(arms, q, k) ==> !((#[trigger] arms[j]).test)(q),
-        first_from(arms, q, k) < arms.len() ==> (arms[first_from(arms, q, k)].test)(q),
+        forall|j: int| k <= j < first_from(arms, q, k) ==> !whole(#[trigger] arms[j])(q),
+        first_from(arms, q, k) < arms.len() ==> whole(arms[first_from(arms, q, k)])(q),
     decreases arms.len() - k,
 {
-    if k < arms.len() && !(arms[k].test)(q) {
+    if k < arms.len() && !whole(arms[k])(q) {
         lemma_first(arms, q, k + 1);
     }
 }
@@ -391,9 +410,16 @@ spec fn read_of(arms: Seq<Arm>) -> Seq<Stage> {
     Seq::new(arms.len(), |k: int| piped(arms[k].stages))
 }
 
+/// The guards of the branches, as guards of events.
+spec fn guards_of(query: Text, cols: Layout, arms: Seq<Arm>) -> Seq<
+    spec_fn(Ground, Event) -> bool,
+> {
+    Seq::new(arms.len(), |k: int| guarding(query, cols, arms[k].guard))
+}
+
 /// The statement that the branches are.
 spec fn statement(query: Text, cols: Layout, arms: Seq<Arm>) -> Stage {
-    branched(query, cols, Seq::new(arms.len(), |k: int| always()), read_of(arms), true)
+    branched(query, cols, guards_of(query, cols, arms), read_of(arms), true)
 }
 
 /// A test's copy says what the test says.
@@ -460,7 +486,7 @@ proof fn lemma_taken(
 {
     let keep = |e: Event| some_arm(arms)(of_event(g, query, cols, e));
     let (before, outs) = lemma_weave(b0, b1, m1, keep);
-    let guards = Seq::new(arms.len(), |k: int| always());
+    let guards = guards_of(query, cols, arms);
     let read = read_of(arms);
     assert(was(g, before));
     assert forall|i: int| 0 <= i < before.len() implies genuine(
@@ -488,11 +514,14 @@ proof fn lemma_taken(
             e,
         ) by {
             assert(arm_reads(query, cols, arms[j]));
-            assert(!(arms[j].test)(q));
+            assert(!whole(arms[j])(q));
             assert(genuine(g, query, cols, e));
-            let may = one_after_another(starts(g, seq![e]), arms[j].stages);
-            assert(may(g, Seq::<Event>::empty()));
-            assert(read[j](g, seq![e], Seq::<Event>::empty()));
+            assert((guards[j])(g, e) == (arms[j].guard)(q));
+            if (arms[j].guard)(q) {
+                let may = one_after_another(starts(g, seq![e]), arms[j].stages);
+                assert(may(g, Seq::<Event>::empty()));
+                assert(read[j](g, seq![e], Seq::<Event>::empty()));
+            }
         }
         if keep(b0[i]) {
             let j = choose|j: int|
@@ -502,7 +531,7 @@ proof fn lemma_taken(
             assert(arm_reads(query, cols, arm));
             let after = arm_after(arm, q, e);
             let may = one_after_another(starts(g, seq![e]), arm.stages);
-            assert((arm.test)(q));
+            assert(whole(arm)(q));
             assert(may(g, seq![after]));
             assert(closed(may)) by {
                 lemma_behind_closed(
@@ -1014,7 +1043,7 @@ spec fn branch_ok(
     set: Option<(String, Term, bool)>,
     arm: Arm,
 ) -> bool {
-    &&& true_there(names, query, cols, test, arm.test)
+    &&& true_there(names, query, cols, test, whole(arm))
     &&& match set {
         Some((name, value, number)) => arm.to matches Some(t) && t.0 == name@ && name@.len() > 0
             && can_set(cols, name@) && worth_there(names, query, cols, value, t.1) && holds_field(
@@ -1070,8 +1099,37 @@ fn only_filters(name: &str) -> bool {
         || name == "array:exists"
 }
 
-/// Whether every branch is filters and then at most one assignment, by its stages alone,
-/// so that nothing is made of a statement of another form.
+/// Whether a branch is filters and then at most one assignment, by its stages alone.
+#[verus_verify]
+fn is_usual_branch(pipeline: &Pipeline) -> bool {
+    let steps = pipeline.steps.as_slice();
+    if steps.is_empty() {
+        return false;
+    }
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant j <= steps@.len(),
+        decreases steps@.len() - j,
+    ))]
+    while j < steps.len() {
+        let usual = match &steps[j].is {
+            Written::Filter(_) => true,
+            Written::Call(call) | Written::Not(call) | Written::Into(_, Called::Plain(call)) => {
+                only_filters(call.name.as_str())
+            }
+            Written::Assign(_) => j == steps.len() - 1,
+            _ => false,
+        };
+        if !usual {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Whether every branch is filters and then at most one assignment, so that nothing is made
+/// of a statement of another form.
 #[verus_verify]
 fn is_usual(branches: &[Pipeline]) -> bool {
     let mut i = 0;
@@ -1080,28 +1138,8 @@ fn is_usual(branches: &[Pipeline]) -> bool {
         decreases branches@.len() - i,
     ))]
     while i < branches.len() {
-        let steps = branches[i].steps.as_slice();
-        if steps.is_empty() {
+        if !is_usual_branch(&branches[i]) {
             return false;
-        }
-        let mut j = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant j <= steps@.len(),
-            decreases steps@.len() - j,
-        ))]
-        while j < steps.len() {
-            let usual = match &steps[j].is {
-                Written::Filter(_) => true,
-                Written::Call(call)
-                | Written::Not(call)
-                | Written::Into(_, Called::Plain(call)) => only_filters(call.name.as_str()),
-                Written::Assign(_) => j == steps.len() - 1,
-                _ => false,
-            };
-            if !usual {
-                return false;
-            }
-            j += 1;
         }
         i += 1;
     }
@@ -1186,6 +1224,7 @@ impl Lowerer<'_> {
                 *flow == *old(flow),
                 forall|k: int| 0 <= k < i ==> {
                     &&& picked_ok(plans, query, cols, #[trigger] picked@[k])
+                    &&& picked@[k].arm@.guard == everything()
                     &&& reads_chain(step_means(query, depth + 1), cols, branches@[k].steps@, picked@[k].arm@.stages, cols)
                     &&& all_per_event(branches@[k])
                 },
@@ -1208,8 +1247,13 @@ impl Lowerer<'_> {
             let arms = arms_of(all);
             let s = statement(query, cols, arms);
             let read = read_of(arms);
-            assert(Seq::new(arms.len(), |k: int| always()) =~= Seq::new(read.len(), |k: int| always()));
             assert(read.len() == branches@.len());
+            assert(guards_of(query, cols, arms) =~= Seq::new(read.len(), |k: int| always())) by {
+                assert forall|k: int| 0 <= k < arms.len() implies #[trigger] guards_of(query, cols, arms)[k] == always() by {
+                    assert(picked_ok(plans, query, cols, all[k]));
+                    assert(guarding(query, cols, everything()) =~= always());
+                }
+            }
             assert forall|k: int| 0 <= k < branches@.len() implies all_per_event(
                 #[trigger] branches@[k],
             ) by {
@@ -1356,6 +1400,7 @@ impl Lowerer<'_> {
             final(self).depth == old(self).depth,
             r matches Some(one) ==> {
                 &&& picked_ok(old(self).plans(), old(self).query@, cols.layout(), one)
+                &&& one.arm@.guard == everything()
                 &&& reads_chain(step_means(old(self).query@, old(self).depth as nat), cols.layout(), pipeline.steps@, one.arm@.stages, cols.layout())
                 &&& all_per_event(*pipeline)
             },
@@ -1560,7 +1605,7 @@ impl Lowerer<'_> {
             placed::all(&self.s, tests, place)
         };
         proof_decl! {
-            let ghost arm = Arm { test: all_of(says), to, stages };
+            let ghost arm = Arm { guard: everything(), test: all_of(says), to, stages };
         }
         proof! {
             assert forall|w: World, here: Scope|
@@ -1591,6 +1636,7 @@ impl Lowerer<'_> {
                 }
             }
             assert(true_there(plans, query, layout, test, all_of(says)));
+            assert(whole(arm) =~= all_of(says));
             assert(arm_reads(query, layout, arm)) by {
                 assert(gives_for(query, layout, stages, arm.test, |q: Asked, e: Event| arm_after(arm, q, e))) by {
                     assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, layout, e) implies {
@@ -1679,7 +1725,7 @@ proof fn lemma_field_chosen(
                 query,
                 cols,
                 (#[trigger] cases[k]).0,
-                arms[k].test,
+                whole(arms[k]),
             ),
         forall|k: int|
             0 <= k < arms.len() ==> worth_there(
@@ -1730,7 +1776,7 @@ proof fn lemma_field_chosen(
         ) by {
             assert(says_term(chosen.formal(), x));
             let ps = x->Choose_0;
-            let holds = Seq::new(arms.len(), |k: int| (arms[k].test)(q));
+            let holds = Seq::new(arms.len(), |k: int| whole(arms[k])(q));
             lemma_first(arms, q, 0);
             let k = first_from(arms, q, 0);
             assert forall|i: int| 0 <= i < ps.len() implies tells(
@@ -1739,8 +1785,8 @@ proof fn lemma_field_chosen(
                 here,
                 holds[i],
             ) by {
-                assert(true_there(names, query, cols, cases[i].0, arms[i].test));
-                assert(true_when(w, cases[i].0, here, (arms[i].test)(q)));
+                assert(true_there(names, query, cols, cases[i].0, whole(arms[i])));
+                assert(true_when(w, cases[i].0, here, whole(arms[i])(q)));
                 assert(says(cases[i].0.formal(), ps[i].0));
             }
             if k < arms.len() {
@@ -2033,7 +2079,7 @@ impl Lowerer<'_> {
                 holds_field(plans, query, layout, |q: Asked| field(q, name@), was),
                 forall|q: Asked| q.cols == layout && was ==> #[trigger] is_number(q, name@),
                 cases@.len() == i,
-                forall|k: int| 0 <= k < i ==> true_there(plans, query, layout, (#[trigger] cases@[k]).0, arms[k].test),
+                forall|k: int| 0 <= k < i ==> true_there(plans, query, layout, (#[trigger] cases@[k]).0, whole(arms[k])),
                 forall|k: int| 0 <= k < i ==> worth_there(plans, query, layout, (#[trigger] cases@[k]).1, arm_says(arms[k], name@)),
                 forall|k: int|
                     0 <= k < i && (exists|x: means::Term| #[trigger] says_term(cases@[k].1.formal(), x))
@@ -2045,7 +2091,7 @@ impl Lowerer<'_> {
             proof_decl! { let ghost (before, had) = (cases@, number); }
             proof! { assert(picked_ok(plans, query, cols.layout(), picked@[i as int])); }
             let test = one.test.again();
-            proof! { lemma_same_test(plans, query, layout, test, picked@[i as int].test, arms[i as int].test); }
+            proof! { lemma_same_test(plans, query, layout, test, picked@[i as int].test, whole(arms[i as int])); }
             proof_with! { Ghost(layout) }
             let (value, is) = self.arm_value(one, name, (&old, was), number, at);
             number = is;
@@ -2106,13 +2152,13 @@ impl Lowerer<'_> {
                 tests@.len() == i,
                 arms == arms_of(picked@),
                 forall|k: int| 0 <= k < picked@.len() ==> picked_ok(plans, query, cols, #[trigger] picked@[k]),
-                forall|k: int| 0 <= k < i ==> true_there(plans, query, cols, #[trigger] tests@[k], arms[k].test),
+                forall|k: int| 0 <= k < i ==> true_there(plans, query, cols, #[trigger] tests@[k], whole(arms[k])),
             decreases picked@.len() - i,
         ))]
         while i < picked.len() {
             proof! { assert(picked_ok(plans, query, cols, picked@[i as int])); }
             let test = picked[i].test.again();
-            proof! { lemma_same_test(plans, query, cols, test, picked@[i as int].test, arms[i as int].test); }
+            proof! { lemma_same_test(plans, query, cols, test, picked@[i as int].test, whole(arms[i as int])); }
             tests.push(test);
             i += 1;
         }
@@ -2128,11 +2174,11 @@ impl Lowerer<'_> {
                 has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
                 implies #[trigger] true_when(w, test, here, some(asked(ground(w), query, cols, here.row))) by {
                 let q = asked(ground(w), query, cols, here.row);
-                let hold = Seq::new(arms.len(), |k: int| (arms[k].test)(q));
+                let hold = Seq::new(arms.len(), |k: int| whole(arms[k])(q));
                 lemma_first(arms, q, 0);
                 assert(each_when(w, each, here, hold)) by {
                     assert forall|k: int| 0 <= k < each.len() implies true_when(w, #[trigger] each[k], here, hold[k]) by {
-                        assert(true_there(plans, query, cols, each[k], arms[k].test));
+                        assert(true_there(plans, query, cols, each[k], whole(arms[k])));
                     }
                 }
                 assert(some(q) == exists|k: int| 0 <= k < hold.len() && hold[k]) by {
@@ -2141,7 +2187,7 @@ impl Lowerer<'_> {
                     }
                     if exists|k: int| 0 <= k < hold.len() && hold[k] {
                         let k = choose|k: int| 0 <= k < hold.len() && hold[k];
-                        assert((arms[k].test)(q));
+                        assert(whole(arms[k])(q));
                     }
                 }
                 if each.len() == 1 {

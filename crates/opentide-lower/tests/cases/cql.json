@@ -22664,5 +22664,69 @@
     "y": "?"
    }
   ]
+ },
+ {
+  "name": "a `?name` guard of match{} asks for the field",
+  "query": "x match { ?p => y := 1 ; * => y := 2 } | table([n, y])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
+ },
+ {
+  "name": "a `?name` guard asks for the field before stages that are not one assignment",
+  "query": "x match { ?p => default(value=1, field=y) ; * => y := 2 } | table([n, y])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
  }
 ]
