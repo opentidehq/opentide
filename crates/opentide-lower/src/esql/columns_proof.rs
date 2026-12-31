@@ -335,7 +335,7 @@ proof fn lemma_filter_names(row: Record, f: spec_fn((Text, Value)) -> bool)
 }
 
 /// A row with a flat column more is flat.
-proof fn lemma_with_flat(row: Record, name: Text, v: Value)
+pub(super) proof fn lemma_with_flat(row: Record, name: Text, v: Value)
     requires
         flat_row(row),
         flat(v),
@@ -692,14 +692,144 @@ pub(super) open spec fn each_meant(sem: spec_fn(Record) -> Record, rows: Table) 
     rows.map_values(|r: Tuple| of_events(r, sem(r.row)))
 }
 
-/// A `map` whose rows read as what a command makes of each gives what the command gives.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_gives_moved(
+/// A row made of another, behind the same events.
+pub(super) open spec fn remade_tuple(made: spec_fn(Record) -> Record) -> spec_fn(Tuple) -> Tuple {
+    |t: Tuple| Tuple { row: made(t.row), ..t }
+}
+
+/// Whether a plan gives, here, the rows that `input` gives somewhere, each made so.
+pub(super) open spec fn is_remade(
+    p: means::Plan,
+    w: World,
+    at: Scope,
+    input: Json,
+    made: spec_fn(Record) -> Record,
+) -> bool {
+    exists|q: means::Plan, there: Scope|
+        says_plan(input, q) && table(w, p, at) == match #[trigger] table(w, q, there) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok(rows.map_values(remade_tuple(made))),
+        }
+}
+
+/// Whether a plan does so wherever it is read.
+#[verifier::opaque]
+pub(super) open spec fn remakes(
     input: Json,
     node: Json,
+    h: How,
+    made: spec_fn(Record) -> Record,
+) -> bool {
+    forall|p: means::Plan, w: World, at: Scope|
+        says_plan(node, p) && is_read(h, w) ==> #[trigger] is_remade(p, w, at, input, made)
+}
+
+/// A `map` of moved columns makes each row so.
+pub(super) proof fn lemma_map_remakes(
+    input: Json,
+    node: Json,
+    h: How,
     set: Moves,
     keep: Option<means::Naming>,
     drop: means::Naming,
+)
+    requires
+        forall|p: means::Plan| #[trigger]
+            says_plan(node, p) ==> map_read(p, input, set, keep, drop),
+    ensures
+        remakes(input, node, h, row_maker(set, keep, drop)),
+{
+    reveal(remakes);
+    let made = row_maker(set, keep, drop);
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(node, p) && is_read(h, w) implies #[trigger] is_remade(p, w, at, input, made) by {
+        assert(map_read(p, input, set, keep, drop));
+        let q = *p->Map_input;
+        lemma_moved_table(w, p, at, input, set, keep, drop);
+        if let Ok(rows) = table(w, q, at.part(0)) {
+            assert(rows.map_values(moved_tuple(set, keep, drop)) =~= rows.map_values(
+                remade_tuple(made),
+            ));
+        }
+    }
+}
+
+/// Each row as it is.
+pub(super) open spec fn same_row() -> spec_fn(Record) -> Record {
+    |row: Record| row
+}
+
+/// A plan makes each row that it gives itself.
+pub(super) proof fn lemma_same_remakes(input: Json, h: How)
+    ensures
+        remakes(input, input, h, same_row()),
+{
+    reveal(remakes);
+    let made = same_row();
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(input, p) && is_read(h, w) implies #[trigger] is_remade(
+        p,
+        w,
+        at,
+        input,
+        made,
+    ) by {
+        if let Ok(rows) = table(w, p, at) {
+            assert(rows.map_values(remade_tuple(made)) =~= rows);
+        }
+    }
+}
+
+/// Rows made of tidy ones, each tidy, are a tidy table.
+pub(super) proof fn lemma_tidy_remade(
+    input: Json,
+    node: Json,
+    made: spec_fn(Record) -> Record,
+    h: How,
+    cols: Columns,
+    after: Columns,
+)
+    requires
+        tidy(input, h, cols),
+        remakes(input, node, h, made),
+        apart(after),
+        forall|row: Record| #[trigger] tidy_row(cols, row) ==> tidy_row(after, made(row)),
+    ensures
+        tidy(node, h, after),
+{
+    reveal(tidy);
+    reveal(remakes);
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger table(w, p, at)]
+        says_plan(node, p) && is_read(h, w) implies (table(w, p, at) matches Ok(out) ==> forall|
+        i: int,
+    |
+        0 <= i < out.len() ==> tidy_row(after, (#[trigger] out[i]).row)) by {
+        assert(is_remade(p, w, at, input, made));
+        let (q, there) = choose|q: means::Plan, there: Scope|
+            says_plan(input, q) && table(w, p, at) == match #[trigger] table(w, q, there) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok(rows.map_values(remade_tuple(made))),
+            };
+        if let Ok(rows) = table(w, q, there) {
+            let out = rows.map_values(remade_tuple(made));
+            assert forall|i: int| 0 <= i < out.len() implies tidy_row(
+                after,
+                (#[trigger] out[i]).row,
+            ) by {
+                assert(tidy_row(cols, rows[i].row));
+            }
+        }
+    }
+}
+
+/// A plan whose rows are made of its input's, and read as what a command makes of each,
+/// gives what the command gives.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_gives_remade(
+    input: Json,
+    node: Json,
+    made: spec_fn(Record) -> Record,
     h: How,
     cols: Columns,
     meant: Columns,
@@ -713,10 +843,8 @@ pub(super) proof fn lemma_gives_moved(
     requires
         gives(input, h, cols, series, turned(by, may)),
         tidy(input, h, cols),
-        forall|p: means::Plan| #[trigger]
-            says_plan(node, p) ==> map_read(p, input, set, keep, drop),
-        forall|row: Record| #[trigger]
-            row_moves(h.t, by, cols, meant, after, sem, row_maker(set, keep, drop), row),
+        remakes(input, node, h, made),
+        forall|row: Record| #[trigger] row_moves(h.t, by, cols, meant, after, sem, made, row),
         cols_stand(meant, after),
         forall|rows: Table| #[trigger]
             step(
@@ -728,8 +856,8 @@ pub(super) proof fn lemma_gives_moved(
 {
     reveal(gives);
     reveal(tidy);
+    reveal(remakes);
     let next = then(may, standing(step));
-    let made = row_maker(set, keep, drop);
     assert forall|p: means::Plan, w: World, at: Scope|
         says_plan(node, p) && is_read(h, w) implies #[trigger] gives_so(
         p,
@@ -740,12 +868,15 @@ pub(super) proof fn lemma_gives_moved(
         series,
         turned(by, next),
     ) by {
-        assert(map_read(p, input, set, keep, drop));
-        let q = *p->Map_input;
-        assert(gives_so(q, h, w, at.part(0), cols, series, turned(by, may)));
-        lemma_moved_table(w, p, at, input, set, keep, drop);
-        let rows = table(w, q, at.part(0))->Ok_0;
-        let out = rows.map_values(moved_tuple(set, keep, drop));
+        assert(is_remade(p, w, at, input, made));
+        let (q, there) = choose|q: means::Plan, there: Scope|
+            says_plan(input, q) && table(w, p, at) == match #[trigger] table(w, q, there) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok(rows.map_values(remade_tuple(made))),
+            };
+        assert(gives_so(q, h, w, there, cols, series, turned(by, may)));
+        let rows = table(w, q, there)->Ok_0;
+        let out = rows.map_values(remade_tuple(made));
         assert forall|i: int| 0 <= i < rows.len() implies {
             &&& (#[trigger] out[i]).row == made(rows[i].row)
             &&& out[i].behind == rows[i].behind
@@ -789,8 +920,58 @@ pub(super) proof fn lemma_gives_moved(
     }
 }
 
+/// A `map` whose rows read as what a command makes of each gives what the command gives.
+pub(super) proof fn lemma_gives_moved(
+    input: Json,
+    node: Json,
+    set: Moves,
+    keep: Option<means::Naming>,
+    drop: means::Naming,
+    h: How,
+    cols: Columns,
+    meant: Columns,
+    after: Columns,
+    series: bool,
+    by: Turns,
+    sem: spec_fn(Record) -> Record,
+    step: spec_fn(Flow, Flow) -> bool,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        gives(input, h, cols, series, turned(by, may)),
+        tidy(input, h, cols),
+        forall|p: means::Plan| #[trigger]
+            says_plan(node, p) ==> map_read(p, input, set, keep, drop),
+        forall|row: Record| #[trigger]
+            row_moves(h.t, by, cols, meant, after, sem, row_maker(set, keep, drop), row),
+        cols_stand(meant, after),
+        forall|rows: Table| #[trigger]
+            step(
+                Flow { cols, rows, series },
+                Flow { cols: meant, rows: each_meant(sem, rows), series },
+            ),
+    ensures
+        gives(node, h, after, series, turned(by, then(may, standing(step)))),
+{
+    lemma_map_remakes(input, node, h, set, keep, drop);
+    lemma_gives_remade(
+        input,
+        node,
+        row_maker(set, keep, drop),
+        h,
+        cols,
+        meant,
+        after,
+        series,
+        by,
+        sem,
+        step,
+        may,
+    );
+}
+
 /// Rows with the same keys stand in the same orders.
-proof fn lemma_same_turns(by: Turns, rows: Table, out: Table, found: Seq<int>)
+pub(super) proof fn lemma_same_turns(by: Turns, rows: Table, out: Table, found: Seq<int>)
     requires
         allowed(by, out, found),
         out.len() == rows.len(),
@@ -1173,6 +1354,10 @@ pub(super) proof fn lemma_drop_row(
             row_maker(Seq::empty(), None, drop),
             row,
         ),
+        tidy_row(cols, row) ==> tidy_row(
+            projected_columns(cols, of, false),
+            moved_row(Seq::empty(), None, drop, row),
+        ),
 {
     if tidy_row(cols, row) {
         let after = projected_columns(cols, of, false);
@@ -1229,6 +1414,16 @@ pub(super) proof fn lemma_drop_row(
                 assert(s == stored(cols, name));
             }
         }
+        assert forall|name: Text|
+            !known_to(after, name) || stored(after, name) != doubled(name) implies value_at(
+            made,
+            #[trigger] doubled(name),
+        ) is Missing by {
+            lemma_stored_kinds(cols, name);
+            lemma_moved_at(set, None, drop, row, doubled(name));
+            lemma_unsorted_at(made, doubled(name));
+            assert(known_to(after, name) || !known_to(after, name));
+        }
         if singles_hold(asked(t, cols, row)) {
             assert forall|name: Text| said_single(after, name) implies !(#[trigger] read(
                 asked(t, after, made),
@@ -1273,6 +1468,7 @@ pub(super) proof fn lemma_gives_drop(
             series,
             turned(by, then(may, standing(project_step(of, false)))),
         ),
+        tidy(node, h, projected_columns(cols, piece_texts(of), false)),
 {
     let pieces = piece_texts(of);
     let after = projected_columns(cols, pieces, false);
@@ -1309,6 +1505,383 @@ pub(super) proof fn lemma_gives_drop(
         project_step(of, false),
         may,
     );
+    let made = row_maker(Seq::empty(), None, drop);
+    lemma_map_remakes(input, node, h, Seq::empty(), None, drop);
+    assert forall|row: Record| #[trigger] tidy_row(cols, row) implies tidy_row(
+        after,
+        made(row),
+    ) by {
+        lemma_drop_row(h.t, by, cols, pieces, drop, row);
+    }
+    lemma_dropped_apart(cols, pieces);
+    lemma_tidy_remade(input, node, made, h, cols, after);
+}
+
+/// The columns that a `DROP` leaves are apart.
+proof fn lemma_dropped_apart(cols: Columns, of: Seq<Seq<Text>>)
+    requires
+        apart(cols),
+    ensures
+        apart(projected_columns(cols, of, false)),
+{
+    let after = projected_columns(cols, of, false);
+    assert forall|a: Text, b: Text| #[trigger]
+        stored(after, a) == #[trigger] stored(after, b) implies a == b by {
+        lemma_stored_kinds(cols, a);
+        lemma_stored_kinds(cols, b);
+        lemma_doubled_one(a, b);
+        assert(stored(after, a) == stored(cols, a) || stored(after, a) == doubled(a));
+        assert(stored(after, b) == stored(cols, b) || stored(after, b) == doubled(b));
+    }
+}
+
+// KEEP ------------------------------------------------------------------------------
+/// Whether a `map` keeps the columns that the patterns take, each under its own name:
+/// those stored elsewhere are set, the others stay, and with them the keys of a sort.
+pub(super) open spec fn keeps_say(
+    cols: Columns,
+    of: Seq<Seq<Text>>,
+    by: Turns,
+    set: Moves,
+    keep: Option<means::Naming>,
+) -> bool {
+    &&& forall|name: Text| #[trigger]
+        matched_by(of, name) && stored(cols, name) != doubled(name) ==> set.contains(
+            (doubled(name), stored(cols, name)),
+        )
+    &&& forall|k: int| 0 <= k < set.len() ==> is_moved(cols, of, #[trigger] set[k])
+    &&& match keep {
+        None => forall|name: Text| #[trigger] matched_by(of, name),
+        Some(stay) => {
+            &&& forall|name: Text| #[trigger]
+                matched_by(of, name) && known_to(cols, name) && stored(cols, name) == doubled(name)
+                    ==> names_it(stay, doubled(name))
+            &&& forall|name: Text| names_it(stay, #[trigger] doubled(name)) ==> matched_by(of, name)
+            &&& forall|k: int| 0 <= k < by.len() ==> names_it(stay, (#[trigger] by[k]).0)
+        },
+    }
+}
+
+/// Whether a column is set to where a name that is taken is stored, under that name.
+pub(super) open spec fn is_moved(cols: Columns, of: Seq<Seq<Text>>, one: (Text, Text)) -> bool {
+    exists|name: Text| #[trigger]
+        matched_by(of, name) && stored(cols, name) != doubled(name) && one == (
+            doubled(name),
+            stored(cols, name),
+        )
+}
+
+/// Whether the columns are those that `KEEP` leaves, each stored under its own name.
+pub(super) open spec fn kept_as(cols: Columns, of: Seq<Seq<Text>>, after: Columns) -> bool {
+    &&& !after.clock
+    &&& after.open ==> cols.open && after.ecs == cols.ecs
+    &&& forall|name: Text| #[trigger]
+        after.known.contains_key(name) ==> matched_by(of, name) && after.known[name] == own_column(
+            cols,
+            name,
+        )
+    &&& forall|name: Text| #[trigger]
+        matched_by(of, name) && known_to(cols, name) ==> known_to(after, name) && (
+        cols.known.contains_key(name) || cols.clock && name == "@timestamp"@
+            ==> after.known.contains_key(name))
+}
+
+/// A column as the query knows it, stored under its own name.
+pub(super) open spec fn own_column(cols: Columns, name: Text) -> super::meaning::Column {
+    super::meaning::Column {
+        stored: doubled(name),
+        ty: named_type(cols, name),
+        single: said_single(cols, name),
+    }
+}
+
+/// What stands under a name of the query in the rows of a `KEEP`.
+pub(super) open spec fn kept_row(
+    cols: Columns,
+    of: Seq<Seq<Text>>,
+    by: Turns,
+    row: Record,
+    made: Record,
+) -> bool {
+    &&& flat_row(made)
+    &&& forall|name: Text|
+        one(value_at(made, #[trigger] doubled(name))) == if matched_by(of, name) {
+            one(value_at(row, stored(cols, name)))
+        } else {
+            Value::Missing
+        }
+    &&& forall|name: Text|
+        value_at(made, #[trigger] doubled(name)) is Missing || matched_by(of, name) && known_to(
+            cols,
+            name,
+        )
+    &&& forall|k: int|
+        0 <= k < by.len() ==> value_at(made, (#[trigger] by[k]).0) == value_at(row, by[k].0)
+}
+
+/// The rows of the `map` of a `KEEP` are so.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_keep_made(
+    by: Turns,
+    cols: Columns,
+    of: Seq<Seq<Text>>,
+    set: Moves,
+    keep: Option<means::Naming>,
+    row: Record,
+)
+    requires
+        apart(cols),
+        named_turns(by),
+        keeps_say(cols, of, by, set, keep),
+        tidy_row(cols, row),
+    ensures
+        kept_row(cols, of, by, row, moved_row(set, keep, no_names(), row)),
+{
+    let drop = no_names();
+    let made = moved_row(set, keep, drop, row);
+    lemma_moved_at(set, keep, drop, row, Seq::empty());
+    assert forall|name: Text|
+        one(value_at(made, #[trigger] doubled(name))) == if matched_by(of, name) {
+            one(value_at(row, stored(cols, name)))
+        } else {
+            Value::Missing
+        } && (value_at(made, doubled(name)) is Missing || matched_by(of, name) && known_to(
+            cols,
+            name,
+        )) by {
+        let s = doubled(name);
+        lemma_moved_at(set, keep, drop, row, s);
+        lemma_stored_kinds(cols, name);
+        assert(!names_it(drop, s));
+        assert forall|k: int| 0 <= k < set.len() && (#[trigger] set[k]).0 == s implies matched_by(
+            of,
+            name,
+        ) && set[k].1 == stored(cols, name) && stored(cols, name) != s by {
+            assert(is_moved(cols, of, set[k]));
+            let other = choose|other: Text| #[trigger]
+                matched_by(of, other) && stored(cols, other) != doubled(other) && set[k] == (
+                    doubled(other),
+                    stored(cols, other),
+                );
+            lemma_doubled_one(name, other);
+        }
+        if matched_by(of, name) && stored(cols, name) != s {
+            let k = set.index_of((s, stored(cols, name)));
+            assert(set[k].0 == s);
+            lemma_one_one(value_at(row, stored(cols, name)));
+            assert(known_to(cols, name));
+        } else {
+            assert(!(exists|k: int| 0 <= k < set.len() && (#[trigger] set[k]).0 == s));
+            if !known_to(cols, name) {
+                assert(value_at(row, s) is Missing);
+            }
+        }
+    }
+    assert forall|k: int| 0 <= k < by.len() implies value_at(made, (#[trigger] by[k]).0)
+        == value_at(row, by[k].0) by {
+        let s = by[k].0;
+        lemma_sort_own(s);
+        lemma_moved_at(set, keep, drop, row, s);
+        assert(!names_it(drop, s));
+        assert forall|m: int| 0 <= m < set.len() implies (#[trigger] set[m]).0 != s by {
+            assert(is_moved(cols, of, set[m]));
+        }
+    }
+}
+
+/// A row that has the columns of a `KEEP` reads as what it gives.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_keep_row(
+    t: Told,
+    by: Turns,
+    cols: Columns,
+    of: Seq<Seq<Text>>,
+    after: Columns,
+    made: spec_fn(Record) -> Record,
+    row: Record,
+)
+    requires
+        apart(cols),
+        kept_as(cols, of, after),
+        tidy_row(cols, row) ==> kept_row(cols, of, by, row, made(row)),
+    ensures
+        row_moves(
+            t,
+            by,
+            cols,
+            projected_columns(cols, of, true),
+            after,
+            |row: Record| projected(cols, of, true, row),
+            made,
+            row,
+        ),
+        tidy_row(cols, row) ==> tidy_row(after, made(row)),
+{
+    if tidy_row(cols, row) {
+        let meant = projected_columns(cols, of, true);
+        let out = made(row);
+        lemma_same_keys(by, out, row);
+        let said = projected(cols, of, true, unsorted(row));
+        let own_row = unsorted(out);
+        assert forall|name: Text| stored(after, name) == #[trigger] doubled(name) by {}
+        assert forall|name: Text| #[trigger]
+            known_to(after, name) && seen(meant, said, name) == seen(after, own_row, name)
+                || !known_to(after, name) && value_at(own_row, doubled(name)) is Missing by {
+            let s = stored(meant, name);
+            lemma_stored_kinds(cols, name);
+            assert(stored(after, name) == doubled(name));
+            assert(s == if matched_by(of, name) {
+                stored(cols, name)
+            } else {
+                doubled(name)
+            });
+            lemma_unsorted_at(out, doubled(name));
+            lemma_unsorted_at(row, s);
+            lemma_projected_at(cols, of, true, unsorted(row), s);
+            lemma_taken(cols, of, name);
+            if !matched_by(of, name) && stored(cols, name) != doubled(name) {
+                assert(value_at(row, doubled(name)) is Missing);
+            }
+            assert(one(Value::Missing) is Missing);
+        }
+        assert forall|name: Text|
+            !known_to(after, name) || stored(after, name) != doubled(name) implies value_at(
+            out,
+            #[trigger] doubled(name),
+        ) is Missing by {
+            assert(stored(after, name) == doubled(name));
+        }
+        if singles_hold(asked(t, cols, row)) {
+            assert forall|name: Text| said_single(after, name) implies !(#[trigger] read(
+                asked(t, after, out),
+                name,
+            ) is List) by {
+                assert(after.known.contains_key(name));
+                assert(after.known[name] == own_column(cols, name));
+                assert(!(read(asked(t, cols, row), name) is List));
+                assert(stored(after, name) == doubled(name));
+                lemma_flat_reads(out, doubled(name));
+                lemma_flat_reads(row, stored(cols, name));
+            }
+        }
+    }
+}
+
+/// The columns after a `KEEP` stand for those it gives, and are apart.
+pub(super) proof fn lemma_kept_stand(cols: Columns, of: Seq<Seq<Text>>, after: Columns)
+    requires
+        kept_as(cols, of, after),
+    ensures
+        cols_stand(projected_columns(cols, of, true), after),
+        apart(after),
+{
+    let meant = projected_columns(cols, of, true);
+    assert forall|name: Text| #[trigger] known_to(after, name) implies named_type(meant, name)
+        == named_type(after, name) && said_single(meant, name) == said_single(after, name) by {
+        if after.known.contains_key(name) {
+            assert(matched_by(of, name));
+        } else {
+            assert(after.open);
+            assert(known_to(cols, name));
+        }
+    }
+    assert forall|a: Text, b: Text| #[trigger]
+        stored(after, a) == #[trigger] stored(after, b) implies a == b by {
+        assert(stored(after, a) == doubled(a) && stored(after, b) == doubled(b));
+        lemma_doubled_one(a, b);
+    }
+}
+
+/// `KEEP`, of a plan whose rows have its columns.
+pub(super) proof fn lemma_gives_keep(
+    input: Json,
+    node: Json,
+    of: Seq<Pattern>,
+    made: spec_fn(Record) -> Record,
+    h: How,
+    cols: Columns,
+    after: Columns,
+    series: bool,
+    by: Turns,
+    may: spec_fn(Flow) -> bool,
+)
+    requires
+        gives(input, h, cols, series, turned(by, may)),
+        tidy(input, h, cols),
+        named_turns(by),
+        kept_as(cols, piece_texts(of), after),
+        remakes(input, node, h, made),
+        apart(cols) ==> forall|row: Record| #[trigger]
+            tidy_row(cols, row) ==> kept_row(cols, piece_texts(of), by, row, made(row)),
+    ensures
+        gives(node, h, after, series, turned(by, then(may, standing(project_step(of, true))))),
+        tidy(node, h, after),
+{
+    let pieces = piece_texts(of);
+    let meant = projected_columns(cols, pieces, true);
+    let sem = |row: Record| projected(cols, pieces, true, row);
+    assert(apart(cols)) by {
+        reveal(tidy);
+    }
+    lemma_kept_stand(cols, pieces, after);
+    assert forall|row: Record| #[trigger]
+        row_moves(h.t, by, cols, meant, after, sem, made, row) by {
+        lemma_keep_row(h.t, by, cols, pieces, after, made, row);
+    }
+    assert forall|row: Record| #[trigger] tidy_row(cols, row) implies tidy_row(
+        after,
+        made(row),
+    ) by {
+        lemma_keep_row(h.t, by, cols, pieces, after, made, row);
+    }
+    assert forall|rows: Table| #[trigger]
+        project_step(of, true)(
+            Flow { cols, rows, series },
+            Flow { cols: meant, rows: each_meant(sem, rows), series },
+        ) by {
+        assert(each_meant(sem, rows) =~= rows.map_values(
+            |r: Tuple| of_events(r, projected(cols, pieces, true, r.row)),
+        ));
+    }
+    lemma_gives_remade(
+        input,
+        node,
+        made,
+        h,
+        cols,
+        meant,
+        after,
+        series,
+        by,
+        sem,
+        project_step(of, true),
+        may,
+    );
+    lemma_tidy_remade(input, node, made, h, cols, after);
+}
+
+/// `*` takes every name.
+pub(super) proof fn lemma_every(pieces: Seq<Text>, name: Text)
+    requires
+        pieces.len() > 0,
+        forall|i: int| 0 <= i < pieces.len() ==> (#[trigger] pieces[i]).len() == 0,
+        pieces.len() > 1 || name.len() == 0,
+    ensures
+        fits_pieces(pieces, name),
+    decreases pieces.len(),
+{
+    assert(pieces[0] =~= Seq::empty());
+    if pieces.len() == 1 {
+        assert(name =~= pieces[0]);
+    } else {
+        let rest = pieces.skip(1);
+        let k = name.len() as int;
+        assert(name.take(0) =~= pieces[0]);
+        assert forall|i: int| 0 <= i < rest.len() implies (#[trigger] rest[i]).len() == 0 by {
+            assert(rest[i] == pieces[i + 1]);
+        }
+        lemma_every(rest, name.skip(k));
+    }
 }
 
 } // verus!

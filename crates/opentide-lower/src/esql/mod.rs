@@ -67,6 +67,8 @@ mod once_proof;
 mod ordered_proof;
 mod others;
 mod outline;
+#[cfg(verus_keep_ghost)]
+mod renamed_proof;
 mod rounded;
 mod same;
 mod sorted;
@@ -331,6 +333,9 @@ impl Lower<'_> {
     }
 }
 
+// unproved(no-promise): what it says of the place decides only which of two plans that
+// mean the same is made, and both are proved.
+#[verus_verify(external_body)]
 fn plan_is_at(plan: &Plan) -> bool {
     under(plan.draft(), "at").is_some()
 }

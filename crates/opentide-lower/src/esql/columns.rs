@@ -16,27 +16,38 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::fits_name;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text, Value, one, own, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::columns_proof::{
-    Moves, drops, lemma_doubled_one, lemma_gives_drop, lemma_like_stored, lemma_map_read,
-    lemma_sort_own, map_read, named_turns, project_step, sayable, standing, starred, texts_in,
-    tidy,
+    Moves, apart, drops, is_moved, keeps_say, kept_as, kept_row, known_to, lemma_doubled_one,
+    lemma_gives_drop, lemma_gives_keep, lemma_keep_made, lemma_like_stored, lemma_map_read,
+    lemma_map_remakes, lemma_same_remakes, lemma_sort_own, map_read, named_turns, no_names,
+    own_column, project_step, remakes, row_maker, same_row, sayable, sets_say, standing, starred,
+    texts_in, tidy, tidy_row,
 };
-use super::expr::{Column, Columns, Lower};
+use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
 use super::fits::{cols_of, column_of, keeps, known_of};
+#[cfg(verus_keep_ghost)]
+use super::known_proof::lemma_known_more;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::plan_is_at;
 #[cfg(verus_keep_ghost)]
-use super::sorted_proof::{Turns, turned};
+use super::renamed_proof::{
+    all_there, goes_or_stays, is_renamed, lemma_gives_rename, rename_step, renamed_from,
+    renames_say,
+};
+#[cfg(verus_keep_ghost)]
+use super::sorted_proof::{Turns, sort_column, turned};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
-use super::stages::{Flow, all_read, fits_pieces, matched_by, piece_texts, projected_columns};
+use super::stages::{
+    Flow, all_named, all_read, fits_pieces, matched_by, piece_texts, projected_columns,
+};
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
 use super::value::stored;
@@ -444,68 +455,213 @@ impl Lower<'_> {
         self.boxed_stage(at, called, args, BoxRows::Each, vec![plan], None)
     }
 
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// The names that a `KEEP` leaves with a column that the query knows: those it lists,
+    /// and those it has that a pattern takes. Each is there once.
+    #[verus_spec(r =>
+        ensures
+            forall|name: Text| #[trigger] texts_in(r@).contains(name) <==> stays_named(cols_of(*env), names@, patterns@, name),
+    )]
+    fn kept_names(env: &Env, names: &[String], patterns: &[Vec<String>]) -> Vec<String> {
+        let mut all: Vec<String> = Vec::with_capacity(names.len());
+        proof_decl! { let ghost cols = cols_of(*env); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                forall|name: Text| #[trigger] texts_in(all@).contains(name) <==> texts_in(names@.take(i as int)).contains(name),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            proof_decl! { let ghost had = all@; }
+            proof! { lemma_name_more(names@.take(i as int), names@[i as int]); }
+            proof! { assert(names@.take(i + 1) =~= names@.take(i as int).push(names@[i as int])); }
+            if !has_name(&all, &names[i]) {
+                let one = names[i].clone();
+                proof! { lemma_name_more(had, one); }
+                all.push(one);
+            }
+            i += 1;
+        }
+        proof! {
+            assert(names@.take(i as int) =~= names@);
+            assert(known_of(env.columns.0@.take(0)) == Map::<Text, meaning::Column>::empty());
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= env.columns.0@.len(),
+                forall|name: Text| #[trigger] texts_in(all@).contains(name) <==> texts_in(names@).contains(name)
+                    || known_of(env.columns.0@.take(i as int)).contains_key(name) && matched_by(texts_of(patterns@), name),
+            decreases env.columns.0@.len() - i,
+        ))]
+        while i < env.columns.0.len() {
+            proof_decl! { let ghost had = all@; }
+            let name = &env.columns.0[i].0;
+            proof! {
+                let list = env.columns.0@;
+                assert(list.take(i + 1) =~= list.take(i as int).push(list[i as int]));
+                lemma_known_more(list.take(i as int), list[i as int]);
+            }
+            if Self::any_fits(name, patterns) && !has_name(&all, name) {
+                let one = name.clone();
+                proof! { lemma_name_more(had, one); }
+                all.push(one);
+            }
+            i += 1;
+        }
+        proof! {
+            assert(env.columns.0@.take(i as int) =~= env.columns.0@);
+            reveal_strlit("@timestamp");
+        }
+        if env.clock && Self::any_fits("@timestamp", patterns) && !has_name(&all, "@timestamp") {
+            let one = "@timestamp".to_owned();
+            proof! { lemma_name_more(all@, one); }
+            all.push(one);
+        }
+        all
+    }
+
+    /// `KEEP`: each row with the columns that a pattern takes, each stored under its own
+    /// name from here on, and the keys of the last sort.
+    ///
+    /// For every table that its input may give, it gives what
+    /// [`stages::project_command`] says.
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs is None <==> old(self).aggs is None,
+            final(self).s == old(self).s || keeps(*old(self), *final(self)),
+            all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
+                &&& final(self).carried == old(self).carried
+                &&& kept_as(cols_of(old(self).env), piece_texts(of@), cols_of(final(self).env))
+                &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
+                    gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
+                        && tidy(plan.formal(), h, cols_of(old(self).env)) && carries(texts_in(old(self).carried@), by)
+                        ==> gives(
+                            r.formal(),
+                            h,
+                            cols_of(final(self).env),
+                            series,
+                            turned(by, then(may, standing(project_step(of@, true)))),
+                        ) && tidy(r.formal(), h, cols_of(final(self).env))
+            },
+    )]
     pub(super) fn keep_columns(&mut self, plan: Plan, at: ByteSpan, of: &[Pattern]) -> Plan {
-        let Some((mut names, patterns)) = Self::patterns(of) else {
+        proof_decl! {
+            let ghost cols = cols_of(self.env);
+            let ghost input = plan.formal();
+            let ghost pieces = piece_texts(of@);
+            let ghost carried = texts_in(self.carried@);
+        }
+        let Some((names, patterns)) = Self::patterns(of) else {
             return self.columns_boxed(plan, at, "keep", of);
         };
-        let seen: Vec<String> = (self.env.columns.list().iter())
-            .map(|(name, _)| name.clone())
-            .collect();
-        let clock = (self.env.clock && !self.env.columns.has("@timestamp"))
-            .then(|| "@timestamp".to_owned());
-        for name in seen.into_iter().chain(clock) {
-            if patterns.iter().any(|p| Self::fits(&name, p)) {
-                names.push(name);
-            }
-        }
-        let every = patterns.iter().any(|p| p.iter().all(String::is_empty));
+        let every = has_every(&patterns);
         if self.env.open && !every && !is_sayable(&patterns) {
+            proof! {
+                if says_all(of@) {
+                    lemma_said(of@, names@, patterns@);
+                }
+            }
             return self.columns_boxed(plan, at, "keep", of);
         }
-        names.sort_unstable();
-        names.dedup();
-        let columns: Vec<(String, Column)> = names
-            .into_iter()
-            .map(|name| {
-                let column = self.env.column(&name);
-                (name, column)
-            })
-            .collect();
-        let mut set = Vec::new();
-        let mut keep: Vec<String> = Vec::new();
-        for (name, column) in &columns {
-            if column.stored == stored(name) {
-                keep.push(column.stored.clone());
-            } else {
-                set.push((stored(name), Term::field(&column.stored, None)));
+        let all = in_order(Self::kept_names(&self.env, &names, &patterns));
+        proof! {
+            assert forall|name: Text| #[trigger] texts_in(all@).contains(name)
+                <==> stays_named(cols, names@, patterns@, name) by {
+                assert(texts_in(all@).to_set().contains(name) == texts_in(all@).contains(name));
             }
         }
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut keep: Vec<String> = Vec::new();
+        let mut shown = Columns(Vec::new());
+        proof_decl! { let ghost mut moves: Moves = Seq::empty(); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= all@.len(),
+                cols == cols_of(self.env),
+                sets_say(set@, moves),
+                keeps_named(cols, all@.take(i as int), moves, keep@, known_of(shown.0@)),
+            decreases all@.len() - i,
+        ))]
+        while i < all.len() {
+            let name = &all[i];
+            let column = self.env.column(name);
+            let own = stored(name);
+            proof_decl! { let ghost (had, kept, seen_in) = (moves, keep@, known_of(shown.0@)); }
+            shown.insert(name.clone(), Column::made(name, column.ty, column.one));
+            if column.stored.as_str() == own.as_str() {
+                keep.push(column.stored);
+            } else {
+                proof! { moves = moves.push((own@, column.stored@)); }
+                set.push((own, Term::field(&column.stored, None)));
+            }
+            proof! {
+                assert(all@.take(i + 1) =~= all@.take(i as int).push(all@[i as int]));
+                lemma_keeps_one(cols, all@.take(i as int), all@[i as int], had, kept, seen_in, moves, keep@, known_of(shown.0@));
+            }
+            i += 1;
+        }
+        proof! { assert(all@.take(i as int) =~= all@); }
         let open = self.env.open && !patterns.is_empty();
         self.env.open = open;
         self.env.clock = false;
-        let mut shown = Columns::default();
-        for (name, column) in columns {
-            let made = Column::made(&name, column.ty, column.one);
-            shown.insert(name, made);
-        }
         self.env.columns = shown;
+        proof_decl! {
+            let ghost after = cols_of(self.env);
+            let ghost own_keep = keep@;
+        }
+        proof! { lemma_named_kept(cols, of@, names@, patterns@, all@, moves, keep@, after); }
         if every && open {
-            let plan = if set.is_empty() { plan } else { plan.map(set) };
-            return if plan_is_at(&plan) {
-                plan.map(Vec::new())
-            } else {
-                plan
-            };
+            if set.is_empty() && !plan_is_at(&plan) {
+                proof! {
+                    lemma_kept_same(cols, of@, names@, patterns@, all@, moves, keep@, after.known, carried);
+                    assert forall|h: How| #[trigger] remakes(input, input, h, same_row()) by {
+                        lemma_same_remakes(input, h);
+                    }
+                    lemma_keep_plain(cols, after, input, input, of@, same_row(), carried);
+                }
+                return plan;
+            }
+            proof_decl! { let ghost given = set@; }
+            let r = plan.map(set);
+            proof! { lemma_keep_every(cols, after, input, r.formal(), of@, names@, patterns@, all@, given, moves, own_keep, carried); }
+            return r;
         }
-        keep.extend(self.carried.iter().cloned());
-        let plan = plan.project(set, keep);
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.carried@.len(),
+                keep@ =~= own_keep + keep@.skip(own_keep.len() as int),
+                keep@.len() == own_keep.len() + i,
+                texts_in(keep@) =~= texts_in(own_keep) + texts_in(self.carried@).take(i as int),
+            decreases self.carried@.len() - i,
+        ))]
+        while i < self.carried.len() {
+            proof_decl! { let ghost had = keep@; }
+            keep.push(self.carried[i].clone());
+            proof! {
+                let all = texts_in(self.carried@);
+                assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
+                assert(texts_in(keep@) =~= texts_in(had).push(all[i as int]));
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost (last, given) = (keep@, set@); }
+        proof! { assert(texts_in(last) =~= texts_in(own_keep) + carried); }
+        let node = plan.project(set, keep);
+        proof_decl! { let ghost base = node.formal(); }
         if open {
-            plan.with("keep_like", names_of(&like(&patterns)))
-        } else {
-            plan
+            let like = like(&patterns);
+            let r = node.with("keep_like", names_of(&like));
+            proof! { lemma_keep_node(cols, after, input, base, r.formal(), of@, names@, patterns@, all@, given, moves, own_keep, last, like@, carried); }
+            return r;
         }
+        proof! { lemma_keep_node(cols, after, input, base, base, of@, names@, patterns@, all@, given, moves, own_keep, last, Seq::empty(), carried); }
+        node
     }
 
     /// `DROP`: each row without the columns that a pattern takes.
@@ -520,6 +676,7 @@ impl Lower<'_> {
             final(self).aggs is None <==> old(self).aggs is None,
             final(self).s == old(self).s || keeps(*old(self), *final(self)),
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
+                &&& final(self).carried == old(self).carried
                 &&& cols_of(final(self).env) == projected_columns(cols_of(old(self).env), piece_texts(of@), false)
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
@@ -531,7 +688,7 @@ impl Lower<'_> {
                             cols_of(final(self).env),
                             series,
                             turned(by, then(may, standing(project_step(of@, false)))),
-                        )
+                        ) && tidy(r.formal(), h, cols_of(final(self).env))
             },
     )]
     pub(super) fn drop_columns(&mut self, plan: Plan, at: ByteSpan, of: &[Pattern]) -> Plan {
@@ -668,40 +825,193 @@ impl Lower<'_> {
         node
     }
 
+    /// A `RENAME` of which a clause is not read: the engine is asked of the whole of it.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn rename_boxed(&mut self, plan: Plan, at: ByteSpan, clauses: &[Rename]) -> Plan {
+        let args = self.texts(clauses.iter().map(|one| one.at));
+        self.boxed_stage(at, "rename", args, BoxRows::Any, vec![plan], None)
+    }
+
+    /// `RENAME`: one `map` that moves every column at once.
+    ///
+    /// For every table that its input may give, it gives what [`stages::renamed_by`]
+    /// says, where each clause names a column that is still there: Elasticsearch refuses
+    /// any other query.
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs is None <==> old(self).aggs is None,
+            final(self).s == old(self).s || keeps(*old(self), *final(self)),
+            all_named(clauses@) && all_there(stages_clauses(clauses@)) ==> {
+                &&& final(self).carried == old(self).carried
+                &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
+                    gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
+                        && tidy(plan.formal(), h, cols_of(old(self).env)) && named_turns(by)
+                        ==> gives(
+                            r.formal(),
+                            h,
+                            cols_of(final(self).env),
+                            series,
+                            turned(by, then(may, standing(rename_step(stages_clauses(clauses@))))),
+                        ) && tidy(r.formal(), h, cols_of(final(self).env))
+            },
+    )]
     pub(super) fn rename(&mut self, plan: Plan, at: ByteSpan, clauses: &[Rename]) -> Plan {
-        let mut set: Vec<(String, Term)> = Vec::new();
+        proof_decl! {
+            let ghost before = *self;
+            let ghost cols = cols_of(self.env);
+            let ghost input = plan.formal();
+            let ghost all = stages_clauses(clauses@);
+        }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= clauses@.len(),
+                *self == before,
+                before == *old(self),
+                forall|k: int| 0 <= k < n ==> (#[trigger] clauses@[k]).names is Some,
+            decreases clauses@.len() - n,
+        ))]
+        while n < clauses.len() {
+            if clauses[n].names.is_none() {
+                return self.rename_boxed(plan, at, clauses);
+            }
+            n += 1;
+        }
         let mut drop: Vec<String> = Vec::new();
         let mut now: Vec<(String, Column)> = Vec::new();
-        for clause in clauses {
-            let Some((old, new)) = &clause.names else {
-                let args = self.texts(clauses.iter().map(|one| one.at));
-                return self.boxed_stage(at, "rename", args, BoxRows::Any, vec![plan], None);
-            };
-            let from = now
-                .iter()
-                .position(|(name, _)| name == old)
-                .map(|at| now.remove(at).1)
-                .unwrap_or_else(|| self.env.column(old));
-            drop.push(stored(old));
-            if old == "@timestamp" {
-                self.env.clock = false;
+        let mut n = 0;
+        proof! { lemma_moving_start(cols, now@, drop@); assert(all.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= clauses@.len(),
+                before == *old(self),
+                forall|k: int| 0 <= k < clauses@.len() ==> (#[trigger] clauses@[k]).names is Some,
+                all == stages_clauses(clauses@),
+                self.text == before.text,
+                self.aggs == before.aggs,
+                self.s == before.s,
+                self.carried == before.carried,
+                all_there(all.take(n as int)) ==> moving(all.take(n as int), cols, now@, drop@, cols_of(self.env)),
+            decreases clauses@.len() - n,
+        ))]
+        while n < clauses.len() {
+            proof_decl! {
+                let ghost (had, gone, held) = (now@, drop@, cols_of(self.env));
             }
-            self.env.columns.remove(old);
-            now.retain(|(name, _)| name != new);
-            now.push((new.clone(), from));
+            if let Some((old, new)) = &clauses[n].names {
+                let from = match place_of(&now, old) {
+                    Some(at) => now.remove(at).1,
+                    None => self.env.column(old),
+                };
+                proof_decl! { let ghost (rest, given) = (now@, column_of(from)); }
+                proof! { lemma_taken_away(had, rest, old@); }
+                drop.push(stored(old));
+                proof! { reveal_strlit("@timestamp"); }
+                if old.as_str() == "@timestamp" {
+                    self.env.clock = false;
+                }
+                self.env.columns.remove(old);
+                if let Some(at) = place_of(&now, new) {
+                    now.remove(at);
+                }
+                proof! { lemma_taken_away(rest, now@, new@); }
+                proof_decl! { let ghost mid = now@; }
+                now.push((new.clone(), from));
+                proof! {
+                    assert(all.take(n + 1) =~= all.take(n as int).push(all[n as int]));
+                    assert(all[n as int] == (old@, new@));
+                    if all_there(all.take(n + 1)) {
+                        lemma_there_before(all, n as int);
+                        lemma_moving_one(
+                            all.take(n as int), (old@, new@), cols, had, gone, held, rest, given, mid, now@,
+                            drop@, cols_of(self.env),
+                        );
+                    }
+                }
+            }
+            n += 1;
         }
-        for (name, from) in now {
-            set.push((stored(&name), Term::field(&from.stored, None)));
+        proof! { assert(all.take(n as int) =~= all); }
+        proof_decl! { let ghost held = cols_of(self.env); }
+        let mut set: Vec<(String, Term)> = Vec::new();
+        proof_decl! { let ghost mut moves: Moves = Seq::empty(); }
+        let mut n = 0;
+        proof! { assert(now@.take(0) =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= now@.len(),
+                self.text == before.text,
+                self.aggs == before.aggs,
+                self.s == before.s,
+                self.carried == before.carried,
+                cols_of(self.env) == (meaning::Columns { known: cols_of(self.env).known, ..held }),
+                sets_say(set@, moves),
+                moves =~= Seq::new(n as nat, |k: int| (doubled(now@[k].0@), now@[k].1.stored@)),
+                set@.len() == n,
+                known_set(now@.take(n as int), held.known, cols_of(self.env).known),
+            decreases now@.len() - n,
+        ))]
+        while n < now.len() {
+            let (name, from) = &now[n];
+            proof_decl! { let ghost known = cols_of(self.env).known; }
+            set.push((stored(name), Term::field(&from.stored, None)));
             self.env
                 .columns
-                .insert(name.clone(), Column::made(&name, from.ty, from.one));
+                .insert(name.clone(), Column::made(name, from.ty, from.one));
+            proof! {
+                moves = moves.push((doubled(name@), from.stored@));
+                assert(now@.take(n + 1) =~= now@.take(n as int).push(now@[n as int]));
+                lemma_known_set(now@.take(n as int), now@[n as int], held.known, known, cols_of(self.env).known);
+            }
+            n += 1;
         }
-        drop.retain(|name| set.iter().all(|(own, _)| own != name));
-        drop.sort_unstable();
-        drop.dedup();
-        plan.map(set).with("drop", names_of(&drop))
+        proof! { assert(now@.take(n as int) =~= now@); }
+        let mut left: Vec<String> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= drop@.len(),
+                forall|s: Text| #[trigger] texts_in(left@).contains(s) <==> texts_in(drop@.take(n as int)).contains(s)
+                    && !sets_name(set@, s),
+            decreases drop@.len() - n,
+        ))]
+        while n < drop.len() {
+            proof! {
+                assert(drop@.take(n + 1) =~= drop@.take(n as int).push(drop@[n as int]));
+                lemma_name_more(drop@.take(n as int), drop@[n as int]);
+            }
+            if !is_set(&set, &drop[n]) && !has_name(&left, &drop[n]) {
+                let one = drop[n].clone();
+                proof! { lemma_name_more(left@, one); }
+                left.push(one);
+            }
+            n += 1;
+        }
+        proof! { assert(drop@.take(n as int) =~= drop@); }
+        proof_decl! { let ghost (given, some) = (set@, left@); }
+        let left = in_order(left);
+        proof_decl! { let ghost last = left@; }
+        let node = plan.map(set);
+        proof_decl! { let ghost base = node.formal(); }
+        let r = node.with("drop", names_of(&left));
+        proof! {
+            if all_there(all) {
+                assert forall|s: Text| #[trigger] texts_in(last).contains(s) <==> texts_in(drop@).contains(s) && !sets_name(given, s) by {
+                    lemma_in_set(texts_in(last), texts_in(some), s);
+                }
+                lemma_moved_say(all, cols, now@, drop@, held, given, moves, last, cols_of(self.env));
+                lemma_rename_node(all, cols, cols_of(self.env), input, base, r.formal(), given, moves, last);
+            }
+        }
+        r
     }
 }
 
@@ -774,30 +1084,6 @@ pub(super) open spec fn dropped(
     &&& forall|name: Text| #[trigger]
         known.contains_key(name) && matched_by(of, name) && known[name].stored == doubled(name)
             ==> texts_in(drop).contains(doubled(name))
-}
-
-/// One more column behind a list: it counts where the list has none of its name.
-proof fn lemma_known_more(list: Seq<(String, Column)>, one: (String, Column))
-    ensures
-        known_of(list.push(one)) == if known_of(list).contains_key(one.0@) {
-            known_of(list)
-        } else {
-            known_of(list).insert(one.0@, column_of(one.1))
-        },
-    decreases list.len(),
-{
-    let all = list.push(one);
-    if list.len() == 0 {
-        assert(all.drop_first() =~= list);
-    } else {
-        lemma_known_more(list.drop_first(), one);
-        assert(all.drop_first() =~= list.drop_first().push(one));
-    }
-    assert(known_of(all) =~= if known_of(list).contains_key(one.0@) {
-        known_of(list)
-    } else {
-        known_of(list).insert(one.0@, column_of(one.1))
-    });
 }
 
 /// One more column to drop.
@@ -1388,7 +1674,7 @@ proof fn lemma_drop_node(
                 projected_columns(cols, piece_texts(of), false),
                 series,
                 turned(by, then(may, standing(project_step(of, false)))),
-            ),
+            ) && tidy(node, h, projected_columns(cols, piece_texts(of), false)),
 {
     let naming = means::Naming { names: texts_in(drop), like: texts_in(likes) };
     let set: Moves = Seq::empty();
@@ -1432,7 +1718,7 @@ proof fn lemma_drop_node(
         projected_columns(cols, piece_texts(of), false),
         series,
         turned(by, then(may, standing(project_step(of, false)))),
-    ) by {
+    ) && tidy(node, h, projected_columns(cols, piece_texts(of), false)) by {
         lemma_gives_drop(input, node, of, naming, h, cols, series, by, may);
     }
 }
@@ -1468,4 +1754,1294 @@ proof fn lemma_drop_keys()
     }
 }
 
+// KEEP ------------------------------------------------------------------------------
+/// Whether a name is one of those a `KEEP` leaves with a column that the query knows.
+pub(super) open spec fn stays_named(
+    cols: meaning::Columns,
+    names: Seq<String>,
+    patterns: Seq<Vec<String>>,
+    name: Text,
+) -> bool {
+    texts_in(names).contains(name) || (cols.known.contains_key(name) || cols.clock && name
+        == "@timestamp"@) && matched_by(texts_of(patterns), name)
+}
+
+/// Whether the names of the lowering's own that later stages read are those of a sort,
+/// and have all that this one put its keys in.
+pub(super) open spec fn carries(carried: Seq<Text>, by: Turns) -> bool {
+    &&& named_turns(by)
+    &&& forall|k: int| 0 <= k < by.len() ==> carried.contains((#[trigger] by[k]).0)
+    &&& forall|s: Text| #[trigger] carried.contains(s) ==> sort_column(s)
+}
+
+/// One more name of a list.
+proof fn lemma_name_more(names: Seq<String>, one: String)
+    ensures
+        forall|name: Text| #[trigger]
+            texts_in(names.push(one)).contains(name) <==> texts_in(names).contains(name) || name
+                == one@,
+{
+    let (a, b) = (texts_in(names), texts_in(names.push(one)));
+    assert(b =~= a.push(one@));
+    assert forall|name: Text| #[trigger] b.contains(name) <==> a.contains(name) || name == one@ by {
+        if a.contains(name) {
+            let k = a.index_of(name);
+            assert(b[k] == name);
+        }
+        if name == one@ {
+            assert(b[a.len() as int] == name);
+        }
+        if b.contains(name) && name != one@ {
+            let k = b.index_of(name);
+            assert(a[k] == name);
+        }
+    }
+}
+
+/// Whether each of these names has its column: set where it is stored elsewhere, kept
+/// where it is stored as itself, and known under its own name.
+pub(super) open spec fn keeps_named(
+    cols: meaning::Columns,
+    names: Seq<String>,
+    set: Moves,
+    keep: Seq<String>,
+    known: Map<Text, meaning::Column>,
+) -> bool {
+    &&& forall|name: Text| #[trigger] known.contains_key(name) <==> texts_in(names).contains(name)
+    &&& forall|name: Text| #[trigger]
+        known.contains_key(name) ==> known[name] == own_column(cols, name)
+    &&& forall|name: Text| #[trigger]
+        texts_in(names).contains(name) ==> if meaning::stored(cols, name) == doubled(name) {
+            texts_in(keep).contains(doubled(name))
+        } else {
+            set.contains((doubled(name), meaning::stored(cols, name)))
+        }
+    &&& forall|k: int| 0 <= k < set.len() ==> names_one(cols, names, #[trigger] set[k])
+    &&& forall|s: Text| #[trigger] texts_in(keep).contains(s) ==> is_named(names, s)
+}
+
+/// Whether a name of the module is that of one of these.
+pub(super) open spec fn is_named(names: Seq<String>, s: Text) -> bool {
+    exists|name: Text| texts_in(names).contains(name) && s == #[trigger] doubled(name)
+}
+
+/// Whether a column is set to where one of these names is stored, under that name.
+pub(super) open spec fn names_one(
+    cols: meaning::Columns,
+    names: Seq<String>,
+    one: (Text, Text),
+) -> bool {
+    exists|name: Text|
+        texts_in(names).contains(name) && meaning::stored(cols, name) != #[trigger] doubled(name)
+            && one == (doubled(name), meaning::stored(cols, name))
+}
+
+/// One more name that is kept.
+#[verifier::spinoff_prover]
+proof fn lemma_keeps_one(
+    cols: meaning::Columns,
+    names: Seq<String>,
+    one: String,
+    set: Moves,
+    keep: Seq<String>,
+    known: Map<Text, meaning::Column>,
+    set_after: Moves,
+    keep_after: Seq<String>,
+    known_after: Map<Text, meaning::Column>,
+)
+    requires
+        keeps_named(cols, names, set, keep, known),
+        known_after == known.insert(one@, own_column(cols, one@)),
+        if meaning::stored(cols, one@) == doubled(one@) {
+            &&& set_after == set
+            &&& keep_after.len() == keep.len() + 1
+            &&& keep_after =~= keep.push(keep_after.last())
+            &&& keep_after.last()@ == doubled(one@)
+        } else {
+            &&& keep_after == keep
+            &&& set_after == set.push((doubled(one@), meaning::stored(cols, one@)))
+        },
+    ensures
+        keeps_named(cols, names.push(one), set_after, keep_after, known_after),
+{
+    let more = names.push(one);
+    lemma_name_more(names, one);
+    assert(texts_in(more).contains(one@));
+    let s = doubled(one@);
+    if meaning::stored(cols, one@) == s {
+        lemma_name_more(keep, keep_after.last());
+    }
+    assert forall|x: (Text, Text)| set.contains(x) implies set_after.contains(x) by {
+        let k = set.index_of(x);
+        assert(set_after[k] == x);
+    }
+    assert(meaning::stored(cols, one@) != s ==> set_after.last() == (
+        s,
+        meaning::stored(cols, one@),
+    ));
+    assert forall|k: int| 0 <= k < set_after.len() implies names_one(
+        cols,
+        more,
+        #[trigger] set_after[k],
+    ) by {
+        if k < set.len() {
+            assert(set_after[k] == set[k]);
+            let name = choose|name: Text|
+                texts_in(names).contains(name) && meaning::stored(cols, name) != #[trigger] doubled(
+                    name,
+                ) && set[k] == (doubled(name), meaning::stored(cols, name));
+            assert(texts_in(more).contains(name));
+        }
+    }
+    assert forall|x: Text| #[trigger] texts_in(keep_after).contains(x) implies is_named(
+        more,
+        x,
+    ) by {
+        if texts_in(keep).contains(x) {
+            assert(is_named(names, x));
+            let name = choose|name: Text|
+                texts_in(names).contains(name) && x == #[trigger] doubled(name);
+            assert(texts_in(more).contains(name));
+        } else {
+            assert(x == s);
+        }
+    }
+}
+
+/// The columns of the names that are kept are those after a `KEEP`.
+proof fn lemma_named_kept(
+    cols: meaning::Columns,
+    of: Seq<Pattern>,
+    names: Seq<String>,
+    patterns: Seq<Vec<String>>,
+    all: Seq<String>,
+    set: Moves,
+    keep: Seq<String>,
+    after: meaning::Columns,
+)
+    requires
+        lists(of, names, patterns),
+        forall|name: Text| #[trigger]
+            texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name),
+        keeps_named(cols, all, set, keep, after.known),
+        !after.clock,
+        after.open == (cols.open && patterns.len() > 0),
+        after.open ==> after.ecs == cols.ecs,
+    ensures
+        kept_as(cols, piece_texts(of), after),
+{
+    let pieces = piece_texts(of);
+    assert forall|name: Text| #[trigger]
+        matched_by(pieces, name) && known_to(cols, name) implies known_to(after, name) && (
+    cols.known.contains_key(name) || cols.clock && name == "@timestamp"@
+        ==> after.known.contains_key(name)) by {
+        assert(matched_by(pieces, name) == (texts_in(names).contains(name) || matched_by(
+            texts_of(patterns),
+            name,
+        )));
+        assert(texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name));
+        assert(after.known.contains_key(name) <==> texts_in(all).contains(name));
+    }
+    assert forall|name: Text| #[trigger] after.known.contains_key(name) implies matched_by(
+        pieces,
+        name,
+    ) by {
+        assert(texts_in(all).contains(name));
+    }
+}
+
+/// What the `map` of a `KEEP` has to say, of what the lowering made.
+#[verifier::spinoff_prover]
+proof fn lemma_named_say(
+    cols: meaning::Columns,
+    of: Seq<Pattern>,
+    names: Seq<String>,
+    patterns: Seq<Vec<String>>,
+    all: Seq<String>,
+    set: Moves,
+    keep: Seq<String>,
+    known: Map<Text, meaning::Column>,
+    likes: Seq<String>,
+    carried: Seq<Text>,
+    by: Turns,
+)
+    requires
+        lists(of, names, patterns),
+        forall|name: Text| #[trigger]
+            texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name),
+        keeps_named(cols, all, set, keep, known),
+        carries(carried, by),
+        if cols.open && patterns.len() > 0 {
+            &&& forall|i: int| 0 <= i < patterns.len() ==> sayable(#[trigger] texts_of(patterns)[i])
+            &&& texts_in(likes).to_set() == Seq::new(
+                patterns.len(),
+                |i: int| doubled(starred(texts_of(patterns)[i])),
+            ).to_set()
+        } else {
+            likes.len() == 0
+        },
+    ensures
+        keeps_say(
+            cols,
+            piece_texts(of),
+            by,
+            set,
+            Some(means::Naming { names: texts_in(keep) + carried, like: texts_in(likes) }),
+        ),
+{
+    let pieces = piece_texts(of);
+    let stay = means::Naming { names: texts_in(keep) + carried, like: texts_in(likes) };
+    assert forall|s: Text| #[trigger]
+        stay.names.contains(s) <==> texts_in(keep).contains(s) || carried.contains(s) by {
+        if texts_in(keep).contains(s) {
+            assert(stay.names[texts_in(keep).index_of(s)] == s);
+        }
+        if carried.contains(s) {
+            assert(stay.names[keep.len() + carried.index_of(s)] == s);
+        }
+        if stay.names.contains(s) {
+            let k = stay.names.index_of(s);
+            assert(k < keep.len() ==> texts_in(keep)[k] == s);
+            assert(k >= keep.len() ==> carried[k - keep.len()] == s);
+        }
+    }
+    assert forall|name: Text| #[trigger] matched_by(pieces, name) implies texts_in(all).contains(
+        name,
+    ) || !(cols.known.contains_key(name) || cols.clock && name == "@timestamp"@) && matched_by(
+        texts_of(patterns),
+        name,
+    ) by {
+        assert(texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name));
+    }
+    assert forall|name: Text| #[trigger]
+        matched_by(pieces, name) && meaning::stored(cols, name) != doubled(
+            name,
+        ) implies set.contains((doubled(name), meaning::stored(cols, name))) by {
+        assert(texts_in(all).contains(name));
+    }
+    assert forall|k: int| 0 <= k < set.len() implies is_moved(cols, pieces, #[trigger] set[k]) by {
+        assert(names_one(cols, all, set[k]));
+        let name = choose|name: Text|
+            texts_in(all).contains(name) && meaning::stored(cols, name) != #[trigger] doubled(name)
+                && set[k] == (doubled(name), meaning::stored(cols, name));
+        assert(stays_named(cols, names, patterns, name));
+        assert(matched_by(pieces, name));
+    }
+    assert forall|name: Text| #[trigger]
+        matched_by(pieces, name) && known_to(cols, name) && meaning::stored(cols, name) == doubled(
+            name,
+        ) implies opentide_semantics::nodes::names_it(stay, doubled(name)) by {
+        lemma_sort_own(doubled(name));
+        if texts_in(all).contains(name) {
+            assert(texts_in(keep).contains(doubled(name)));
+            assert(stay.names.contains(doubled(name)));
+        } else {
+            assert(cols.open);
+            assert(matched_by(texts_of(patterns), name));
+            assert(texts_of(patterns).len() > 0);
+            assert(patterns.len() > 0);
+            lemma_likes(patterns, likes, name);
+            assert(!own(doubled(name)));
+            let i = choose|i: int|
+                0 <= i < texts_in(likes).len() && fits_name(
+                    #[trigger] texts_in(likes)[i],
+                    doubled(name),
+                );
+            assert(stay.like[i] == texts_in(likes)[i]);
+        }
+    }
+    assert forall|name: Text|
+        opentide_semantics::nodes::names_it(stay, #[trigger] doubled(name)) implies matched_by(
+        pieces,
+        name,
+    ) by {
+        lemma_sort_own(doubled(name));
+        if stay.names.contains(doubled(name)) {
+            assert(!carried.contains(doubled(name)));
+            assert(is_named(all, doubled(name)));
+            let other = choose|other: Text|
+                texts_in(all).contains(other) && doubled(name) == #[trigger] doubled(other);
+            lemma_doubled_one(name, other);
+            assert(stays_named(cols, names, patterns, name));
+        } else {
+            lemma_likes(patterns, likes, name);
+        }
+    }
+    assert forall|k: int| 0 <= k < by.len() implies opentide_semantics::nodes::names_it(
+        stay,
+        (#[trigger] by[k]).0,
+    ) by {
+        assert(carried.contains(by[k].0));
+        assert(stay.names.contains(by[k].0));
+    }
+}
+
+/// A plan whose rows have the columns of a `KEEP`, whatever sort its input is of, gives
+/// what the command says.
+proof fn lemma_keep_plain(
+    cols: meaning::Columns,
+    after: meaning::Columns,
+    input: formal::Json,
+    node: formal::Json,
+    of: Seq<Pattern>,
+    made: spec_fn(Record) -> Record,
+    carried: Seq<Text>,
+)
+    requires
+        kept_as(cols, piece_texts(of), after),
+        forall|h: How| #[trigger] remakes(input, node, h, made),
+        forall|by: Turns, row: Record|
+            carries(carried, by) && apart(cols) && #[trigger] tidy_row(cols, row)
+                ==> #[trigger] kept_row(cols, piece_texts(of), by, row, made(row)),
+    ensures
+        forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+            #![trigger gives(input, h, cols, series, turned(by, may))]
+            gives(input, h, cols, series, turned(by, may)) && tidy(input, h, cols) && carries(
+                carried,
+                by,
+            ) ==> gives(
+                node,
+                h,
+                after,
+                series,
+                turned(by, then(may, standing(project_step(of, true)))),
+            ) && tidy(node, h, after),
+{
+    assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols, series, turned(by, may))]
+        gives(input, h, cols, series, turned(by, may)) && tidy(input, h, cols) && carries(
+            carried,
+            by,
+        ) implies gives(
+        node,
+        h,
+        after,
+        series,
+        turned(by, then(may, standing(project_step(of, true)))),
+    ) && tidy(node, h, after) by {
+        assert(remakes(input, node, h, made));
+        assert(apart(cols) ==> forall|row: Record| #[trigger]
+            tidy_row(cols, row) ==> kept_row(cols, piece_texts(of), by, row, made(row)));
+        lemma_gives_keep(input, node, of, made, h, cols, after, series, by, may);
+    }
+}
+
+/// Whether every text between the stars of a pattern is empty.
+pub(super) open spec fn all_empty(pieces: Seq<Text>) -> bool {
+    forall|k: int| 0 <= k < pieces.len() ==> (#[trigger] pieces[k]).len() == 0
+}
+
+/// Whether `*` is one of the patterns.
+pub(super) open spec fn is_every(patterns: Seq<Vec<String>>) -> bool {
+    exists|i: int| 0 <= i < patterns.len() && all_empty(#[trigger] texts_of(patterns)[i])
+}
+
+/// `*` takes every name.
+proof fn lemma_every_name(of: Seq<Pattern>, names: Seq<String>, patterns: Seq<Vec<String>>)
+    requires
+        lists(of, names, patterns),
+        is_every(patterns),
+    ensures
+        forall|name: Text| #[trigger] matched_by(piece_texts(of), name),
+{
+    let i = choose|i: int| 0 <= i < patterns.len() && all_empty(#[trigger] texts_of(patterns)[i]);
+    assert(patterns[i]@.len() > 1);
+    assert forall|name: Text| #[trigger] matched_by(piece_texts(of), name) by {
+        super::columns_proof::lemma_every(texts_of(patterns)[i], name);
+        assert(matched_by(texts_of(patterns), name));
+    }
+}
+
+/// The rows of a plan are those of `KEEP *` where no column is stored elsewhere.
+proof fn lemma_kept_same(
+    cols: meaning::Columns,
+    of: Seq<Pattern>,
+    names: Seq<String>,
+    patterns: Seq<Vec<String>>,
+    all: Seq<String>,
+    set: Moves,
+    keep: Seq<String>,
+    known: Map<Text, meaning::Column>,
+    carried: Seq<Text>,
+)
+    requires
+        lists(of, names, patterns),
+        is_every(patterns),
+        forall|name: Text| #[trigger]
+            texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name),
+        keeps_named(cols, all, set, keep, known),
+        set.len() == 0,
+    ensures
+        forall|by: Turns, row: Record|
+            carries(carried, by) && apart(cols) && #[trigger] tidy_row(cols, row)
+                ==> #[trigger] kept_row(cols, piece_texts(of), by, row, row),
+{
+    let pieces = piece_texts(of);
+    lemma_every_name(of, names, patterns);
+    assert forall|by: Turns, row: Record|
+        carries(carried, by) && apart(cols) && #[trigger] tidy_row(
+            cols,
+            row,
+        ) implies #[trigger] kept_row(cols, pieces, by, row, row) by {
+        assert forall|name: Text|
+            one(value_at(row, #[trigger] doubled(name))) == one(
+                value_at(row, meaning::stored(cols, name)),
+            ) && (value_at(row, doubled(name)) is Missing || known_to(cols, name)) by {
+            assert(matched_by(pieces, name));
+            if meaning::stored(cols, name) != doubled(name) {
+                assert(matched_by(texts_of(patterns), name) || texts_in(names).contains(name));
+                assert(stays_named(cols, names, patterns, name));
+                assert(texts_in(all).contains(name));
+                assert(set.contains((doubled(name), meaning::stored(cols, name))));
+            }
+        }
+    }
+}
+
+/// The names of the members of a `map` that a `KEEP` makes, read of it.
+proof fn lemma_keep_members(
+    base: formal::Json,
+    input: formal::Json,
+    set: Seq<(String, Term)>,
+    keep: Option<Seq<String>>,
+)
+    requires
+        is_node(
+            base,
+            "map"@,
+            match keep {
+                Some(keep) => seq![
+                    ("input"@, input),
+                    ("set"@, each_pair(set)),
+                    ("keep"@, each(keep)),
+                ],
+                None => seq![("input"@, input), ("set"@, each_pair(set))],
+            },
+        ),
+    ensures
+        base is Object,
+        get(base, "node"@) == Some(formal::Json::Str("map"@)),
+        get(base, "input"@) == Some(input),
+        get(base, "set"@) == Some(each_pair(set)),
+        get(base, "keep"@) == match keep {
+            Some(keep) => Some(each(keep)),
+            None => None,
+        },
+        get(base, "keep_like"@) is None,
+        get(base, "drop"@) is None,
+        get(base, "drop_like"@) is None,
+{
+    lemma_drop_keys();
+    let head = seq![("node"@, formal::Json::Str("map"@))];
+    let more = match keep {
+        Some(keep) => {
+            let more = head + seq![
+                ("input"@, input),
+                ("set"@, each_pair(set)),
+                ("keep"@, each(keep)),
+            ];
+            assert(more =~= seq![
+                ("node"@, formal::Json::Str("map"@)),
+                ("input"@, input),
+                ("set"@, each_pair(set)),
+                ("keep"@, each(keep)),
+            ]);
+            more
+        },
+        None => {
+            let more = head + seq![("input"@, input), ("set"@, each_pair(set))];
+            assert(more =~= seq![
+                ("node"@, formal::Json::Str("map"@)),
+                ("input"@, input),
+                ("set"@, each_pair(set)),
+            ]);
+            more
+        },
+    };
+    let all = seq!["node"@, "input"@, "set"@, "drop"@, "drop_like"@, "keep"@, "keep_like"@];
+    assert(all[0] != all[1] && all[0] != all[2] && all[0] != all[3] && all[0] != all[4] && all[0]
+        != all[5] && all[0] != all[6] && all[1] != all[2] && all[1] != all[3] && all[1] != all[4]
+        && all[1] != all[5] && all[1] != all[6] && all[2] != all[3] && all[2] != all[4] && all[2]
+        != all[5] && all[2] != all[6] && all[3] != all[5] && all[4] != all[5] && all[5] != all[6]);
+    reveal_with_fuel(member, 6);
+    assert(get(base, "node"@) == member(more, "node"@));
+    assert(get(base, "input"@) == member(more, "input"@));
+    assert(get(base, "set"@) == member(more, "set"@));
+    assert(get(base, "drop"@) == member(more, "drop"@));
+    assert(get(base, "drop_like"@) == member(more, "drop_like"@));
+    assert(get(base, "keep"@) == member(more, "keep"@));
+    assert(get(base, "keep_like"@) == member(more, "keep_like"@));
+}
+
+/// The `map` that a `KEEP` is gives what the command says.
+#[verifier::spinoff_prover]
+proof fn lemma_keep_node(
+    cols: meaning::Columns,
+    after: meaning::Columns,
+    input: formal::Json,
+    base: formal::Json,
+    node: formal::Json,
+    of: Seq<Pattern>,
+    names: Seq<String>,
+    patterns: Seq<Vec<String>>,
+    all: Seq<String>,
+    set: Seq<(String, Term)>,
+    moves: Moves,
+    keep: Seq<String>,
+    last: Seq<String>,
+    likes: Seq<String>,
+    carried: Seq<Text>,
+)
+    requires
+        lists(of, names, patterns),
+        forall|name: Text| #[trigger]
+            texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name),
+        keeps_named(cols, all, moves, keep, after.known),
+        sets_say(set, moves),
+        kept_as(cols, piece_texts(of), after),
+        texts_in(last) == texts_in(keep) + carried,
+        is_node(
+            base,
+            "map"@,
+            seq![("input"@, input), ("set"@, each_pair(set)), ("keep"@, each(last))],
+        ),
+        likes.len() == 0 && node == base || put_in(base, "keep_like"@, each(likes), node),
+        if cols.open && patterns.len() > 0 {
+            &&& forall|i: int| 0 <= i < patterns.len() ==> sayable(#[trigger] texts_of(patterns)[i])
+            &&& texts_in(likes).to_set() == Seq::new(
+                patterns.len(),
+                |i: int| doubled(starred(texts_of(patterns)[i])),
+            ).to_set()
+        } else {
+            likes.len() == 0
+        },
+    ensures
+        forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+            #![trigger gives(input, h, cols, series, turned(by, may))]
+            gives(input, h, cols, series, turned(by, may)) && tidy(input, h, cols) && carries(
+                carried,
+                by,
+            ) ==> gives(
+                node,
+                h,
+                after,
+                series,
+                turned(by, then(may, standing(project_step(of, true)))),
+            ) && tidy(node, h, after),
+{
+    let stay = means::Naming { names: texts_in(last), like: texts_in(likes) };
+    let made = row_maker(moves, Some(stay), no_names());
+    lemma_keep_members(base, input, set, Some(last));
+    lemma_drop_keys();
+    let keys = seq!["node"@, "input"@, "set"@, "drop"@, "drop_like"@, "keep"@, "keep_like"@];
+    assert(keys[6] != keys[0] && keys[6] != keys[1] && keys[6] != keys[2] && keys[6] != keys[3]
+        && keys[6] != keys[4] && keys[6] != keys[5]);
+    let none: Seq<String> = Seq::empty();
+    assert(texts_in(none) =~= Seq::empty());
+    assert forall|p: means::Plan| #[trigger] says_plan(node, p) implies map_read(
+        p,
+        input,
+        moves,
+        Some(stay),
+        no_names(),
+    ) by {
+        lemma_map_read(node, input, set, moves, Some((last, likes)), (none, none), p);
+    }
+    assert forall|h: How| #[trigger] remakes(input, node, h, made) by {
+        lemma_map_remakes(input, node, h, moves, Some(stay), no_names());
+    }
+    assert forall|by: Turns, row: Record|
+        carries(carried, by) && apart(cols) && #[trigger] tidy_row(
+            cols,
+            row,
+        ) implies #[trigger] kept_row(cols, piece_texts(of), by, row, made(row)) by {
+        lemma_named_say(
+            cols,
+            of,
+            names,
+            patterns,
+            all,
+            moves,
+            keep,
+            after.known,
+            likes,
+            carried,
+            by,
+        );
+        lemma_keep_made(by, cols, piece_texts(of), moves, Some(stay), row);
+    }
+    lemma_keep_plain(cols, after, input, node, of, made, carried);
+}
+
+/// The same of `KEEP *`, which keeps every column.
+#[verifier::spinoff_prover]
+proof fn lemma_keep_every(
+    cols: meaning::Columns,
+    after: meaning::Columns,
+    input: formal::Json,
+    node: formal::Json,
+    of: Seq<Pattern>,
+    names: Seq<String>,
+    patterns: Seq<Vec<String>>,
+    all: Seq<String>,
+    set: Seq<(String, Term)>,
+    moves: Moves,
+    keep: Seq<String>,
+    carried: Seq<Text>,
+)
+    requires
+        lists(of, names, patterns),
+        is_every(patterns),
+        forall|name: Text| #[trigger]
+            texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name),
+        keeps_named(cols, all, moves, keep, after.known),
+        sets_say(set, moves),
+        kept_as(cols, piece_texts(of), after),
+        is_node(node, "map"@, seq![("input"@, input), ("set"@, each_pair(set))]),
+    ensures
+        forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+            #![trigger gives(input, h, cols, series, turned(by, may))]
+            gives(input, h, cols, series, turned(by, may)) && tidy(input, h, cols) && carries(
+                carried,
+                by,
+            ) ==> gives(
+                node,
+                h,
+                after,
+                series,
+                turned(by, then(may, standing(project_step(of, true)))),
+            ) && tidy(node, h, after),
+{
+    let pieces = piece_texts(of);
+    let made = row_maker(moves, None, no_names());
+    lemma_keep_members(node, input, set, None);
+    lemma_every_name(of, names, patterns);
+    let none: Seq<String> = Seq::empty();
+    assert(texts_in(none) =~= Seq::empty());
+    assert forall|p: means::Plan| #[trigger] says_plan(node, p) implies map_read(
+        p,
+        input,
+        moves,
+        None,
+        no_names(),
+    ) by {
+        lemma_map_read(node, input, set, moves, None, (none, none), p);
+    }
+    assert forall|h: How| #[trigger] remakes(input, node, h, made) by {
+        lemma_map_remakes(input, node, h, moves, None, no_names());
+    }
+    assert forall|by: Turns| carries(carried, by) implies #[trigger] keeps_say(
+        cols,
+        pieces,
+        by,
+        moves,
+        None,
+    ) by {
+        assert forall|name: Text| #[trigger]
+            matched_by(pieces, name) && meaning::stored(cols, name) != doubled(
+                name,
+            ) implies moves.contains((doubled(name), meaning::stored(cols, name))) by {
+            assert(matched_by(texts_of(patterns), name) || texts_in(names).contains(name));
+            assert(stays_named(cols, names, patterns, name));
+            assert(texts_in(all).contains(name));
+        }
+        assert forall|k: int| 0 <= k < moves.len() implies is_moved(
+            cols,
+            pieces,
+            #[trigger] moves[k],
+        ) by {
+            assert(names_one(cols, all, moves[k]));
+            let name = choose|name: Text|
+                texts_in(all).contains(name) && meaning::stored(cols, name) != #[trigger] doubled(
+                    name,
+                ) && moves[k] == (doubled(name), meaning::stored(cols, name));
+            assert(matched_by(pieces, name));
+        }
+    }
+    assert forall|by: Turns, row: Record|
+        carries(carried, by) && apart(cols) && #[trigger] tidy_row(
+            cols,
+            row,
+        ) implies #[trigger] kept_row(cols, pieces, by, row, made(row)) by {
+        assert(keeps_say(cols, pieces, by, moves, None));
+        lemma_keep_made(by, cols, pieces, moves, None, row);
+    }
+    lemma_keep_plain(cols, after, input, node, of, made, carried);
+}
+
+// RENAME ----------------------------------------------------------------------------
+/// The old and the new name of each clause.
+pub(super) open spec fn stages_clauses(of: Seq<Rename>) -> Seq<(Text, Text)> {
+    super::stages::clauses(of)
+}
+
+/// The names of a list of columns.
+pub(super) open spec fn names_now(now: Seq<(String, Column)>) -> Seq<Text> {
+    now.map_values(|one: (String, Column)| one.0@)
+}
+
+/// What the lowering has while it goes over the clauses: `now` has each name that a
+/// clause gave with the column it comes from, `drop` has the old names, and every other
+/// name is as it was before.
+pub(super) open spec fn moving(
+    of: Seq<(Text, Text)>,
+    cols: meaning::Columns,
+    now: Seq<(String, Column)>,
+    drop: Seq<String>,
+    held: meaning::Columns,
+) -> bool {
+    &&& names_now(now).no_duplicates()
+    &&& forall|k: int| 0 <= k < now.len() ==> comes_from(of, cols, #[trigger] now[k])
+    &&& forall|name: Text| #[trigger]
+        names_now(now).contains(name) || as_before(of, cols, drop, held, name)
+    &&& forall|s: Text| #[trigger] texts_in(drop).contains(s) ==> !own(s)
+    &&& held.open == cols.open
+    &&& held.ecs == cols.ecs
+}
+
+/// Whether a name has the column it comes from.
+pub(super) open spec fn comes_from(
+    of: Seq<(Text, Text)>,
+    cols: meaning::Columns,
+    one: (String, Column),
+) -> bool {
+    renamed_from(of, one.0@) is Some && column_of(one.1) == read_as(
+        cols,
+        renamed_from(of, one.0@)->0,
+    )
+}
+
+/// The column of a name as the lowering reads it.
+pub(super) open spec fn read_as(cols: meaning::Columns, name: Text) -> meaning::Column {
+    meaning::Column { stored: meaning::stored(cols, name), ..own_column(cols, name) }
+}
+
+/// Whether a name that no clause gave is as it was, or was renamed away.
+pub(super) open spec fn as_before(
+    of: Seq<(Text, Text)>,
+    cols: meaning::Columns,
+    drop: Seq<String>,
+    held: meaning::Columns,
+    name: Text,
+) -> bool {
+    match renamed_from(of, name) {
+        None => {
+            &&& texts_in(drop).contains(doubled(name))
+            &&& !held.known.contains_key(name)
+            &&& !(held.clock && name == "@timestamp"@)
+        },
+        Some(from) => {
+            &&& from == name
+            &&& !texts_in(drop).contains(doubled(name))
+            &&& held.known.contains_key(name) == cols.known.contains_key(name)
+            &&& cols.known.contains_key(name) ==> held.known[name] == cols.known[name]
+            &&& name == "@timestamp"@ ==> held.clock == cols.clock
+        },
+    }
+}
+
+proof fn lemma_moving_start(cols: meaning::Columns, now: Seq<(String, Column)>, drop: Seq<String>)
+    requires
+        now.len() == 0,
+        drop.len() == 0,
+    ensures
+        moving(Seq::empty(), cols, now, drop, cols),
+{
+    assert forall|name: Text| #[trigger]
+        names_now(now).contains(name) || as_before(Seq::empty(), cols, drop, cols, name) by {}
+}
+
+/// The clauses before one are there where those with it are.
+proof fn lemma_there_before(of: Seq<(Text, Text)>, n: int)
+    requires
+        0 <= n < of.len(),
+        all_there(of.take(n + 1)),
+    ensures
+        all_there(of.take(n)),
+        renamed_from(of.take(n), of[n].0) is Some,
+{
+    let (a, b) = (of.take(n), of.take(n + 1));
+    assert(b.take(n) =~= a);
+    assert(b[n] == of[n]);
+    assert forall|i: int| 0 <= i < a.len() implies renamed_from(
+        #[trigger] a.take(i),
+        a[i].0,
+    ) is Some by {
+        assert(a.take(i) =~= b.take(i));
+        assert(a[i] == b[i]);
+    }
+}
+
+/// One more clause.
+#[verifier::spinoff_prover]
+proof fn lemma_moving_one(
+    of: Seq<(Text, Text)>,
+    one: (Text, Text),
+    cols: meaning::Columns,
+    now: Seq<(String, Column)>,
+    drop: Seq<String>,
+    held: meaning::Columns,
+    rest: Seq<(String, Column)>,
+    from: meaning::Column,
+    mid: Seq<(String, Column)>,
+    after: Seq<(String, Column)>,
+    gone: Seq<String>,
+    left: meaning::Columns,
+)
+    requires
+        moving(of, cols, now, drop, held),
+        renamed_from(of, one.0) is Some,
+        took_away(now, rest, one.0),
+        if names_now(now).contains(one.0) {
+            exists|k: int|
+                0 <= k < now.len() && (#[trigger] now[k]).0@ == one.0 && from == column_of(now[k].1)
+        } else {
+            from == read_as(held, one.0)
+        },
+        took_away(rest, mid, one.1),
+        after.len() == mid.len() + 1,
+        after =~= mid.push(after.last()),
+        after.last().0@ == one.1,
+        column_of(after.last().1) == from,
+        gone.len() == drop.len() + 1,
+        gone =~= drop.push(gone.last()),
+        gone.last()@ == doubled(one.0),
+        left == (meaning::Columns {
+            known: held.known.remove(one.0),
+            clock: held.clock && one.0 != "@timestamp"@,
+            ..held
+        }),
+    ensures
+        moving(of.push(one), cols, after, gone, left),
+{
+    let (old, new) = one;
+    let all = of.push(one);
+    assert(all.drop_last() =~= of);
+    lemma_name_more(drop, gone.last());
+    lemma_sort_own(doubled(old));
+    let (a, b) = (names_now(mid), names_now(after));
+    assert(b =~= a.push(new));
+    assert(!a.contains(new));
+    assert(b.no_duplicates());
+    assert(b[a.len() as int] == new);
+    assert(names_now(now).contains(old) || as_before(of, cols, drop, held, old));
+    assert(from == read_as(cols, renamed_from(of, old)->0));
+    assert forall|k: int| 0 <= k < after.len() implies comes_from(
+        all,
+        cols,
+        #[trigger] after[k],
+    ) by {
+        if k < mid.len() {
+            assert(after[k] == mid[k]);
+            assert(a[k] == mid[k].0@);
+            assert(a.contains(mid[k].0@));
+            let m = choose|m: int| 0 <= m < rest.len() && rest[m] == mid[k];
+            assert(names_now(rest)[m] == mid[k].0@);
+            assert(names_now(rest).contains(mid[k].0@));
+            let q = choose|q: int| 0 <= q < now.len() && now[q] == rest[m];
+            assert(comes_from(of, cols, now[q]));
+        }
+    }
+    assert forall|name: Text| #[trigger]
+        b.contains(name) || as_before(all, cols, gone, left, name) by {
+        assert(names_now(now).contains(name) || as_before(of, cols, drop, held, name));
+        lemma_doubled_one(name, old);
+        if a.contains(name) {
+            assert(b[a.index_of(name)] == name);
+        }
+        if name != old && name != new && names_now(now).contains(name) {
+            assert(names_now(rest).contains(name));
+            assert(a.contains(name));
+        }
+    }
+}
+
+/// Whether a list is another without the one of a name, if it has one.
+pub(super) open spec fn took_away(
+    before: Seq<(String, Column)>,
+    after: Seq<(String, Column)>,
+    name: Text,
+) -> bool {
+    names_now(before).no_duplicates() ==> {
+        &&& names_now(after).no_duplicates()
+        &&& forall|other: Text| #[trigger]
+            names_now(after).contains(other) <==> names_now(before).contains(other) && other != name
+        &&& forall|k: int| 0 <= k < after.len() ==> before.contains(#[trigger] after[k])
+    }
+}
+
+/// A list without the one of a name.
+proof fn lemma_took(before: Seq<(String, Column)>, at: int, name: Text)
+    requires
+        0 <= at < before.len(),
+        before[at].0@ == name,
+    ensures
+        took_away(before, before.remove(at), name),
+{
+    let after = before.remove(at);
+    let (a, b) = (names_now(before), names_now(after));
+    assert(b =~= a.remove(at));
+    if a.no_duplicates() {
+        assert forall|k: int| 0 <= k < after.len() implies #[trigger] after[k] == before[if k < at {
+            k
+        } else {
+            k + 1
+        }] by {}
+        assert forall|other: Text| #[trigger]
+            b.contains(other) <==> a.contains(other) && other != name by {
+            if b.contains(other) {
+                let k = b.index_of(other);
+                assert(a[if k < at {
+                    k
+                } else {
+                    k + 1
+                }] == other);
+                assert(a[at] == name);
+            }
+            if a.contains(other) && other != name {
+                let k = a.index_of(other);
+                assert(k != at);
+                assert(b[if k < at {
+                    k
+                } else {
+                    k - 1
+                }] == other);
+            }
+        }
+    }
+}
+
+/// The same, or a list that has none of the name.
+proof fn lemma_taken_away(before: Seq<(String, Column)>, after: Seq<(String, Column)>, name: Text)
+    requires
+        after == before && !names_now(before).contains(name) || exists|at: int|
+            0 <= at < before.len() && before[at].0@ == name && after == #[trigger] before.remove(
+                at,
+            ),
+    ensures
+        took_away(before, after, name),
+{
+    if names_now(before).contains(name) || after != before {
+        let at = choose|at: int|
+            0 <= at < before.len() && before[at].0@ == name && after == #[trigger] before.remove(
+                at,
+            );
+        lemma_took(before, at, name);
+    } else {
+        assert forall|k: int| 0 <= k < after.len() implies before.contains(#[trigger] after[k]) by {
+            assert(before[k] == after[k]);
+        }
+    }
+}
+
+/// The columns once each of these is set under its own name.
+pub(super) open spec fn known_set(
+    now: Seq<(String, Column)>,
+    held: Map<Text, meaning::Column>,
+    known: Map<Text, meaning::Column>,
+) -> bool {
+    &&& forall|name: Text| #[trigger]
+        known.contains_key(name) <==> held.contains_key(name) || names_now(now).contains(name)
+    &&& forall|name: Text| #[trigger]
+        known.contains_key(name) && !names_now(now).contains(name) ==> known[name] == held[name]
+    &&& names_now(now).no_duplicates() ==> forall|k: int|
+        0 <= k < now.len() ==> known[(#[trigger] now[k]).0@] == (meaning::Column {
+            stored: doubled(now[k].0@),
+            ..column_of(now[k].1)
+        })
+}
+
+proof fn lemma_known_set(
+    now: Seq<(String, Column)>,
+    one: (String, Column),
+    held: Map<Text, meaning::Column>,
+    known: Map<Text, meaning::Column>,
+    after: Map<Text, meaning::Column>,
+)
+    requires
+        known_set(now, held, known),
+        after == known.insert(
+            one.0@,
+            meaning::Column { stored: doubled(one.0@), ..column_of(one.1) },
+        ),
+    ensures
+        known_set(now.push(one), held, after),
+{
+    let more = now.push(one);
+    let (a, b) = (names_now(now), names_now(more));
+    assert(b =~= a.push(one.0@));
+    assert forall|name: Text| #[trigger]
+        b.contains(name) <==> a.contains(name) || name == one.0@ by {
+        if a.contains(name) {
+            assert(b[a.index_of(name)] == name);
+        }
+        assert(b[a.len() as int] == one.0@);
+        if b.contains(name) && name != one.0@ {
+            assert(a[b.index_of(name)] == name);
+        }
+    }
+    assert forall|name: Text| #[trigger]
+        after.contains_key(name) <==> held.contains_key(name) || b.contains(name) by {
+        assert(known.contains_key(name) <==> held.contains_key(name) || a.contains(name));
+    }
+    assert forall|name: Text| #[trigger]
+        after.contains_key(name) && !b.contains(name) implies after[name] == held[name] by {
+        assert(known.contains_key(name));
+    }
+    if b.no_duplicates() {
+        assert(a.no_duplicates()) by {
+            assert forall|i: int, j: int| 0 <= i < j < a.len() implies a[i] != a[j] by {
+                assert(b[i] == a[i] && b[j] == a[j]);
+            }
+        }
+        assert forall|k: int| 0 <= k < more.len() implies after[(#[trigger] more[k]).0@] == (
+        meaning::Column { stored: doubled(more[k].0@), ..column_of(more[k].1) }) by {
+            if k < now.len() {
+                assert(more[k] == now[k]);
+                assert(b[k] == now[k].0@ && b[a.len() as int] == one.0@);
+            }
+        }
+    }
+}
+
+/// Whether a list sets a column of a name.
+pub(super) open spec fn sets_name(set: Seq<(String, Term)>, s: Text) -> bool {
+    exists|k: int| 0 <= k < set.len() && (#[trigger] set[k]).0@ == s
+}
+
+/// What the `map` of a `RENAME` has to say, of what the lowering made.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_say(
+    of: Seq<(Text, Text)>,
+    cols: meaning::Columns,
+    now: Seq<(String, Column)>,
+    drop: Seq<String>,
+    held: meaning::Columns,
+    set: Seq<(String, Term)>,
+    moves: Moves,
+    last: Seq<String>,
+    after: meaning::Columns,
+)
+    requires
+        moving(of, cols, now, drop, held),
+        sets_say(set, moves),
+        moves == Seq::new(now.len(), |k: int| (doubled(now[k].0@), now[k].1.stored@)),
+        known_set(now, held.known, after.known),
+        after == (meaning::Columns { known: after.known, ..held }),
+        forall|s: Text| #[trigger]
+            texts_in(last).contains(s) <==> texts_in(drop).contains(s) && !sets_name(set, s),
+    ensures
+        renames_say(
+            of,
+            cols,
+            moves,
+            means::Naming { names: texts_in(last), like: Seq::empty() },
+            after,
+        ),
+{
+    let naming = means::Naming { names: texts_in(last), like: Seq::empty() };
+    assert forall|k: int| 0 <= k < moves.len() implies is_renamed(
+        of,
+        cols,
+        #[trigger] moves[k],
+    ) by {
+        assert(comes_from(of, cols, now[k]));
+        assert(column_of(now[k].1).stored == now[k].1.stored@);
+        assert(moves[k].0 == doubled(now[k].0@));
+    }
+    assert forall|name: Text| #[trigger] goes_or_stays(of, cols, moves, naming, after, name) by {
+        let s = doubled(name);
+        lemma_sort_own(s);
+        assert(sets_name(set, s) == names_now(now).contains(name)) by {
+            if sets_name(set, s) {
+                let k = choose|k: int| 0 <= k < set.len() && (#[trigger] set[k]).0@ == s;
+                assert(set[k].0@ == moves[k].0);
+                lemma_doubled_one(name, now[k].0@);
+                assert(names_now(now)[k] == name);
+            }
+            if names_now(now).contains(name) {
+                let k = names_now(now).index_of(name);
+                assert(moves[k].0 == s);
+                assert(set[k].0@ == s);
+            }
+        }
+        assert(texts_in(last).contains(s) <==> texts_in(drop).contains(s) && !sets_name(set, s));
+        if names_now(now).contains(name) {
+            let k = names_now(now).index_of(name);
+            assert(comes_from(of, cols, now[k]));
+            assert(now[k].0@ == name);
+            assert(moves[k] == (s, now[k].1.stored@));
+            assert(column_of(now[k].1).stored == now[k].1.stored@);
+            assert(moves.contains((s, now[k].1.stored@)));
+            assert(after.known.contains_key(name));
+        } else {
+            assert(as_before(of, cols, drop, held, name));
+            assert(after.known.contains_key(name) == held.known.contains_key(name));
+            assert forall|k: int| 0 <= k < moves.len() implies (#[trigger] moves[k]).0 != s by {
+                assert(set[k].0@ == moves[k].0);
+            }
+        }
+    }
+}
+
+/// The `map` that a `RENAME` is gives what the command says.
+#[verifier::spinoff_prover]
+proof fn lemma_rename_node(
+    of: Seq<(Text, Text)>,
+    cols: meaning::Columns,
+    after: meaning::Columns,
+    input: formal::Json,
+    base: formal::Json,
+    node: formal::Json,
+    set: Seq<(String, Term)>,
+    moves: Moves,
+    drop: Seq<String>,
+)
+    requires
+        all_there(of),
+        sets_say(set, moves),
+        renames_say(
+            of,
+            cols,
+            moves,
+            means::Naming { names: texts_in(drop), like: Seq::empty() },
+            after,
+        ),
+        is_node(base, "map"@, seq![("input"@, input), ("set"@, each_pair(set))]),
+        put_in(base, "drop"@, each(drop), node),
+    ensures
+        forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+            #![trigger gives(input, h, cols, series, turned(by, may))]
+            gives(input, h, cols, series, turned(by, may)) && tidy(input, h, cols) && named_turns(
+                by,
+            ) ==> gives(node, h, after, series, turned(by, then(may, standing(rename_step(of)))))
+                && tidy(node, h, after),
+{
+    let naming = means::Naming { names: texts_in(drop), like: Seq::empty() };
+    lemma_keep_members(base, input, set, None);
+    lemma_drop_keys();
+    let keys = seq!["node"@, "input"@, "set"@, "drop"@, "drop_like"@, "keep"@, "keep_like"@];
+    assert(keys[3] != keys[0] && keys[3] != keys[1] && keys[3] != keys[2] && keys[3] != keys[4]
+        && keys[3] != keys[5] && keys[3] != keys[6]);
+    let none: Seq<String> = Seq::empty();
+    assert(texts_in(none) =~= Seq::empty());
+    assert forall|p: means::Plan| #[trigger] says_plan(node, p) implies map_read(
+        p,
+        input,
+        moves,
+        None,
+        naming,
+    ) by {
+        lemma_map_read(node, input, set, moves, None, (drop, none), p);
+    }
+    assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+        #![trigger gives(input, h, cols, series, turned(by, may))]
+        gives(input, h, cols, series, turned(by, may)) && tidy(input, h, cols) && named_turns(
+            by,
+        ) implies gives(node, h, after, series, turned(by, then(may, standing(rename_step(of)))))
+        && tidy(node, h, after) by {
+        lemma_map_remakes(input, node, h, moves, None, naming);
+        lemma_gives_rename(input, node, of, moves, naming, h, cols, after, series, by, may);
+    }
+}
+
 } // verus!
+/// Whether `*` is one of the patterns: all it has between its stars is empty.
+#[verus_spec(r =>
+    ensures
+        r == is_every(patterns@),
+)]
+fn has_every(patterns: &[Vec<String>]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            forall|m: int| 0 <= m < i ==> !all_empty(#[trigger] texts_of(patterns@)[m]),
+        decreases patterns@.len() - i,
+    ))]
+    while i < patterns.len() {
+        let pattern = &patterns[i];
+        proof_decl! { let ghost pieces = texts_of(patterns@)[i as int]; }
+        proof! { assert(pieces == texts_in(pattern@)); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                pieces == texts_in(pattern@),
+            invariant_except_break
+                n <= pattern@.len(),
+                forall|k: int| 0 <= k < n ==> (#[trigger] pieces[k]).len() == 0,
+            ensures
+                n <= pattern@.len(),
+                n < pattern@.len() ==> pieces[n as int].len() != 0,
+                forall|k: int| 0 <= k < n ==> (#[trigger] pieces[k]).len() == 0,
+            decreases pattern@.len() - n,
+        ))]
+        while n < pattern.len() {
+            let piece = chars_of(&pattern[n]);
+            proof! { assert(pieces[n as int] == piece@); }
+            if !piece.is_empty() {
+                break;
+            }
+            n += 1;
+        }
+        if n == pattern.len() {
+            return true;
+        }
+        proof! { assert(pieces[n as int].len() != 0); }
+        i += 1;
+    }
+    false
+}
+
+/// Where a name is among some columns.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(at) => at < now@.len() && now@[at as int].0@ == name@,
+            None => !names_now(now@).contains(name@),
+        },
+)]
+fn place_of(now: &[(String, Column)], name: &str) -> Option<usize> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= now@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] now@[k]).0@ != name@,
+        decreases now@.len() - i,
+    ))]
+    while i < now.len() {
+        if now[i].0.as_str() == name {
+            return Some(i);
+        }
+        i += 1;
+    }
+    proof! {
+        if names_now(now@).contains(name@) {
+            let k = names_now(now@).index_of(name@);
+            assert(now@[k].0@ == name@);
+        }
+    }
+    None
+}
+
+/// Whether one of some columns that are set has this name.
+#[verus_spec(r =>
+    ensures
+        r == sets_name(set@, name@),
+)]
+fn is_set(set: &[(String, Term)], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= set@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] set@[k]).0@ != name@,
+        decreases set@.len() - i,
+    ))]
+    while i < set.len() {
+        if set[i].0.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}

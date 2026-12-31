@@ -50,8 +50,7 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::known_proof::{
-    forgotten, lemma_known_forget, lemma_known_push, lemma_known_remove, lemma_known_replace,
-    unique_names,
+    forgotten, lemma_known_forget, lemma_known_more, lemma_known_push, lemma_known_replace,
 };
 use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
@@ -224,33 +223,49 @@ impl Columns {
         }
     }
 
-    /// Takes a name away. Where each name stands once, as the lowering keeps them, the
-    /// others are left as they were.
+    /// Takes a name away: the others are left as they were.
     #[verus_spec(
         ensures
-            unique_names(old(self).0@) ==> known_of(final(self).0@) == known_of(old(self).0@).remove(
-                name@,
-            ) && unique_names(final(self).0@),
+            known_of(final(self).0@) == known_of(old(self).0@).remove(name@),
     )]
     pub(super) fn remove(&mut self, name: &str) {
-        proof_decl! { let ghost before = self.0@; }
-        let found = self.find(name);
-        if let Some(i) = found {
-            self.0.remove(i);
-        }
+        let mut left = Self(Vec::new());
+        let mut i = 0;
         proof! {
-            match found {
-                Some(i) => {
-                    if unique_names(before) {
-                        lemma_known_remove(before, i as int, name@);
-                    }
-                },
-                None => {
-                    lemma_absent(before, name@);
-                    assert(known_of(before).remove(name@) =~= known_of(before));
-                },
-            }
+            assert(known_of(self.0@.take(0)) == Map::<Text, meaning::Column>::empty());
+            assert(known_of(left.0@) =~= known_of(self.0@.take(0)).remove(name@));
         }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.0@.len(),
+                self.0@ == old(self).0@,
+                known_of(left.0@) == known_of(self.0@.take(i as int)).remove(name@),
+            decreases self.0@.len() - i,
+        ))]
+        while i < self.0.len() {
+            let (one, column) = &self.0[i];
+            proof! {
+                let all = self.0@;
+                assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
+                lemma_known_more(all.take(i as int), all[i as int]);
+            }
+            if one.as_str() != name && left.get(one).is_none() {
+                left.insert(
+                    one.clone(),
+                    Column {
+                        stored: column.stored.clone(),
+                        ty: column.ty,
+                        one: column.one,
+                    },
+                );
+            }
+            proof! {
+                assert(known_of(left.0@) =~= known_of(self.0@.take(i + 1)).remove(name@));
+            }
+            i += 1;
+        }
+        proof! { assert(self.0@.take(i as int) =~= self.0@); }
+        *self = left;
     }
 
     /// Every name with its column, in no order that means anything.

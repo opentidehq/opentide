@@ -12,12 +12,6 @@ use opentide_semantics::value::Text;
 
 verus! {
 
-/// Whether each name of a list is there once.
-pub(super) open spec fn unique_names(list: Seq<(String, Column)>) -> bool {
-    forall|i: int, j: int|
-        0 <= i < j < list.len() ==> (#[trigger] list[i]).0@ != (#[trigger] list[j]).0@
-}
-
 /// What a column is after it is forgotten: what is known of its type and of whether it
 /// holds a list is nothing.
 pub(super) open spec fn forgotten(c: meaning::Column) -> meaning::Column {
@@ -127,54 +121,28 @@ pub(super) proof fn lemma_known_push(
     }
 }
 
-/// A list in which a name stands once, with it taken away, knows what it knew but for it.
-pub(super) proof fn lemma_known_remove(list: Seq<(String, Column)>, i: int, name: Text)
-    requires
-        unique_names(list),
-        0 <= i < list.len(),
-        list[i].0@ == name,
+/// One more column behind a list: it counts where the list has none of its name.
+pub(super) proof fn lemma_known_more(list: Seq<(String, Column)>, one: (String, Column))
     ensures
-        known_of(list.remove(i)) == known_of(list).remove(name),
-        unique_names(list.remove(i)),
+        known_of(list.push(one)) == if known_of(list).contains_key(one.0@) {
+            known_of(list)
+        } else {
+            known_of(list).insert(one.0@, column_of(one.1))
+        },
     decreases list.len(),
 {
-    let rest = list.drop_first();
-    assert forall|a: int, b: int| 0 <= a < b < rest.len() implies (#[trigger] rest[a]).0@ != (
-    #[trigger] rest[b]).0@ by {
-        assert(rest[a] == list[a + 1]);
-        assert(rest[b] == list[b + 1]);
-    }
-    assert forall|a: int, b: int| 0 <= a < b < list.remove(i).len() implies (#[trigger] list.remove(
-        i,
-    )[a]).0@ != (#[trigger] list.remove(i)[b]).0@ by {
-        let ia = if a < i {
-            a
-        } else {
-            a + 1
-        };
-        let ib = if b < i {
-            b
-        } else {
-            b + 1
-        };
-        assert(list.remove(i)[a] == list[ia]);
-        assert(list.remove(i)[b] == list[ib]);
-    }
-    if i == 0 {
-        assert(list.remove(0) =~= rest);
-        assert forall|j: int| 0 <= j < rest.len() implies (#[trigger] rest[j]).0@ != name by {
-            assert(rest[j] == list[j + 1]);
-        }
-        lemma_absent(rest, name);
-        assert(known_of(list.remove(0)) =~= known_of(list).remove(name));
+    let all = list.push(one);
+    if list.len() == 0 {
+        assert(all.drop_first() =~= list);
     } else {
-        assert(rest[i - 1] == list[i]);
-        lemma_known_remove(rest, i - 1, name);
-        assert(list.remove(i).drop_first() =~= rest.remove(i - 1));
-        assert(list.remove(i)[0] == list[0]);
-        assert(list[0].0@ != name);
-        assert(known_of(list.remove(i)) =~= known_of(list).remove(name));
+        lemma_known_more(list.drop_first(), one);
+        assert(all.drop_first() =~= list.drop_first().push(one));
     }
+    assert(known_of(all) =~= if known_of(list).contains_key(one.0@) {
+        known_of(list)
+    } else {
+        known_of(list).insert(one.0@, column_of(one.1))
+    });
 }
 
 /// A list with every column forgotten knows the same names, each forgotten.

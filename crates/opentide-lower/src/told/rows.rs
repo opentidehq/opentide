@@ -682,7 +682,7 @@ pub(crate) proof fn lemma_places_order(
 }
 
 /// The places of an order stand as its directions say.
-pub(super) proof fn lemma_places_stand(
+pub(crate) proof fn lemma_places_stand(
     order: Seq<By>,
     by: Seq<(Dir, Place)>,
     a: Seq<Key>,
