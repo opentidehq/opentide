@@ -149,6 +149,17 @@ fn a_pattern_with_a_star_in_backquotes_is_asked_of_the_engine() {
         let known = module(&format!("ROW ab = 1, `a*` = 1, id = 2 | {command}"));
         assert!(!known.contains(&asked), "{command}: {known}");
     }
+    // What the command takes away is not written again after the question.
+    for (query, gone) in [
+        ("FROM t | DROP @timestamp, `a*`*", "@timestamp"),
+        ("FROM t | KEEP id, `a*`*", "@timestamp"),
+        ("FROM t METADATA _id | KEEP id, `a*`*", "_id"),
+    ] {
+        let made = module(query);
+        assert!(!made.contains(&format!("[\"{gone}\"")), "{query}: {made}");
+    }
+    let stays = module("FROM t | KEEP @timestamp, `a*`*");
+    assert!(stays.contains("[\"@timestamp\""), "{stays}");
     let plain = module("FROM t | DROP a*b*");
     assert!(plain.contains(r#""drop_like":["a*b*"]"#), "{plain}");
 }

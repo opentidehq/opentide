@@ -137,7 +137,9 @@ pub(super) open spec fn no_other(cols: Columns, row: Record) -> bool {
 }
 
 /// What is asked of the rows that a plan gives, wherever it is read: what Elasticsearch's
-/// tables are. It is a premise on the plan, that the whole query closes.
+/// tables are. It is a premise on the plan. `KEEP`, `DROP`, `RENAME`, `WHERE` and `EVAL` are
+/// proved to keep it (`chained_proof`). That the first table has it, and a `STATS`, no proof
+/// shows yet: it is left for the proof of a whole query (#5242).
 #[verifier::opaque]
 pub(super) open spec fn tidy(j: Json, h: How, cols: Columns) -> bool {
     &&& apart(cols)

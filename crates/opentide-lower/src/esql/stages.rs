@@ -25,6 +25,11 @@
 //!   (`Analyzer.java`, `keepResolver`): a row is a record.
 //! - `FORK` gives every branch one and the same input table: after a `SORT` with
 //!   ties or a `LIMIT` the engine may pick other rows for each branch.
+//! - Two keys of a `STATS` that are one column under two names (`EVAL z = k | STATS … BY
+//!   k, z`, `BY k, z = k`): the engine reads it once, so a row with a list is in one group
+//!   for each value, and here in one for each pair of them.
+//! - A list of a `keyword` column with a value twice: the engine stores it once, so
+//!   `COUNT(k)` counts it once.
 //! - A column that an `EVAL` set to a literal is not folded into an aggregate
 //!   (`SubstituteSurrogateAggregations.java`): `AVG`, `SUM`, `MIN` and others
 //!   of it over no rows.

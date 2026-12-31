@@ -29,7 +29,7 @@ use super::columns_proof::{
 };
 use super::expr::{Column, Columns, Env, Lower};
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, column_of, keeps, known_of};
+use super::fits::{cols_of, column_of, extends, keeps, known_of};
 #[cfg(verus_keep_ghost)]
 use super::known_proof::lemma_known_more;
 #[cfg(verus_keep_ghost)]
@@ -455,6 +455,24 @@ impl Lower<'_> {
         self.boxed_stage(at, called, args, BoxRows::Each, vec![plan], None)
     }
 
+    /// After a `KEEP` or a `DROP` that the engine is asked of, the columns that the query
+    /// knows and the command leaves, and whether `@timestamp` is one of them. A column that
+    /// is gone would else be written again at the end, over what the engine answers.
+    // unproved(pending #5242): what the engine answers of the command is not said either.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs is None <==> old(self).aggs is None,
+            final(self).s == old(self).s,
+            final(self).carried == old(self).carried,
+    )]
+    fn leave(&mut self, keep: bool, names: &[String], patterns: &[Vec<String>]) {
+        let left = |name: &str| (has_name(names, name) || Self::any_fits(name, patterns)) == keep;
+        self.env.clock = self.env.clock && left("@timestamp");
+        self.env.columns.0.retain(|(name, _)| left(name));
+    }
+
     /// The names that a `KEEP` leaves with a column that the query knows: those it lists,
     /// and those it has that a pattern takes. Each is there once.
     #[verus_spec(r =>
@@ -531,7 +549,7 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
-            final(self).s == old(self).s || keeps(*old(self), *final(self)),
+            extends(*old(self), *final(self)),
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
                 &&& final(self).carried == old(self).carried
                 &&& kept_as(cols_of(old(self).env), piece_texts(of@), cols_of(final(self).env))
@@ -565,7 +583,9 @@ impl Lower<'_> {
                     lemma_said(of@, names@, patterns@);
                 }
             }
-            return self.columns_boxed(plan, at, "keep", of);
+            let r = self.columns_boxed(plan, at, "keep", of);
+            self.leave(true, &names, &patterns);
+            return r;
         }
         let all = in_order(Self::kept_names(&self.env, &names, &patterns));
         proof! {
@@ -674,7 +694,7 @@ impl Lower<'_> {
         ensures
             final(self).text@ == old(self).text@,
             final(self).aggs is None <==> old(self).aggs is None,
-            final(self).s == old(self).s || keeps(*old(self), *final(self)),
+            extends(*old(self), *final(self)),
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
                 &&& final(self).carried == old(self).carried
                 &&& cols_of(final(self).env) == projected_columns(cols_of(old(self).env), piece_texts(of@), false)
@@ -707,7 +727,9 @@ impl Lower<'_> {
                     lemma_said(of@, names@, patterns@);
                 }
             }
-            return self.columns_boxed(plan, at, "drop", of);
+            let r = self.columns_boxed(plan, at, "drop", of);
+            self.leave(false, &names, &patterns);
+            return r;
         }
         let mut drop: Vec<String> = Vec::with_capacity(names.len());
         let mut i = 0;
