@@ -326,6 +326,16 @@ pub open spec fn mapping_id(q: Asked, of: Expr) -> Text {
     }
 }
 
+/// The open value of the mapping that an order goes by: that of the left side, or
+/// of the right one beside a text on the left.
+pub open spec fn order_id(q: Asked, left: Expr, right: Expr) -> Text {
+    if text_literal(left) is Some && text_literal(right) is None {
+        mapping_id(q, right)
+    } else {
+        mapping_id(q, left)
+    }
+}
+
 /// An operand's name in the open value of a division: its column, or `?`.
 pub open spec fn operand_name(cols: Columns, of: Expr) -> Text {
     match of.says {
@@ -1072,8 +1082,8 @@ pub open spec fn order_by_mapping(
 
 /// `==` or an order between two values as the query writes them, each beside the
 /// other's type, `!=` being asked as `==`. `a_text` and `b_text` are the texts of
-/// the sides that are text literals, and `left` is the open value of the left
-/// side's mapping.
+/// the sides that are text literals, and `left` is the open value of the mapping
+/// that an order goes by ([`order_id`]).
 #[verifier::opaque]
 pub open spec fn compared(
     q: Asked,
@@ -3930,7 +3940,7 @@ pub open spec fn comparison(
                 b,
                 type_of(q.cols, right),
                 text_literal(right),
-                mapping_id(q, left),
+                order_id(q, left, right),
             ),
         )
     }

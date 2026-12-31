@@ -677,28 +677,97 @@ pub fn network(text: &str) -> bool {
     })
 }
 
-/// Whether a text could be a version: `10`, `1.2.3`, `1.0.0-beta`, `2.1+build`.
-// unproved(library): `str::split_once` and `str::split`.
-pub fn versioned(text: &str) -> bool {
-    let numbers = |of: &str| {
-        of.split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-    };
-    match text.split_once(['-', '+']) {
-        // A pre-release or a build stands after numbers with a dot, which no
-        // date has.
-        Some((first, rest)) => {
-            first.contains('.')
-                && numbers(first)
-                && !rest.is_empty()
-                && rest
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+/// Whether a text could be a version: `10`, `1.2.3`, and after `-` or `+`
+/// anything. `2024-01-01` is one too, which a `version` orders by its numbers.
+#[verus_spec(r =>
+    ensures
+        r == meaning::version_like(text@),
+)]
+pub fn version_like(text: &str) -> bool {
+    let s = characters(text);
+    let mut n: usize = 0;
+    let mut doubled = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            s@ == text@,
+            n <= s.len(),
+            forall|i: int| 0 <= i < n ==> (#[trigger] s@[i]) == '.' || ('0' <= s@[i] && s@[i] <= '9'),
+            doubled == exists|i: int| 0 <= i && i + 2 <= n && #[trigger] s@.subrange(i, i + 2) == ".."@,
+        decreases s.len() - n,
+    ))]
+    while n < s.len() && (s[n] == '.' || s[n].is_ascii_digit()) {
+        proof_decl! { let ghost before = doubled; }
+        if n > 0 && s[n] == '.' && s[n - 1] == '.' {
+            doubled = true;
         }
-        None => numbers(text),
+        proof! {
+            reveal_strlit("..");
+            if n > 0 {
+                let two = s@.subrange(n - 1, n + 1);
+                assert(two == s@.subrange(n - 1, (n - 1) + 2));
+                if s@[n as int] == '.' && s@[n - 1] == '.' {
+                    assert(two =~= ".."@);
+                } else {
+                    assert(two[0] == s@[n - 1] && two[1] == s@[n as int]);
+                }
+            }
+        }
+        n += 1;
+    }
+    let r = n > 0
+        && (n == s.len() || s[n] == '-' || s[n] == '+')
+        && s[0] != '.'
+        && s[n - 1] != '.'
+        && !doubled;
+    proof! { lemma_version_like(s@, n as int, r); }
+    r
+}
+
+verus! {
+
+/// The numbers of a version end at the first character that is neither a digit
+/// nor a dot.
+proof fn lemma_version_like(s: Seq<char>, n: int, r: bool)
+    requires
+        0 <= n <= s.len(),
+        forall|i: int| 0 <= i < n ==> (#[trigger] s[i]) == '.' || ('0' <= s[i] && s[i] <= '9'),
+        n < s.len() ==> !(s[n] == '.' || ('0' <= s[n] && s[n] <= '9')),
+        r == (n > 0 && (n == s.len() || s[n] == '-' || s[n] == '+') && s[0] != '.' && s[n - 1]
+            != '.' && !exists|i: int|
+            0 <= i && i + 2 <= n && #[trigger] s.subrange(i, i + 2) == ".."@),
+    ensures
+        r == meaning::version_like(s),
+{
+    let own = s.take(n);
+    assert forall|i: int| 0 <= i && i + 2 <= n implies #[trigger] own.subrange(i, i + 2)
+        == s.subrange(i, i + 2) by {
+        assert(own.subrange(i, i + 2) =~= s.subrange(i, i + 2));
+    }
+    if n > 0 {
+        assert(meaning::dotted_numbers(own) == (s[0] != '.' && s[n - 1] != '.' && !exists|i: int|
+            0 <= i && i + 2 <= n && #[trigger] s.subrange(i, i + 2) == ".."@)) by {
+            if exists|i: int| 0 <= i && i + 2 <= n && #[trigger] s.subrange(i, i + 2) == ".."@ {
+                let i = choose|i: int|
+                    0 <= i && i + 2 <= n && #[trigger] s.subrange(i, i + 2) == ".."@;
+                assert(own.subrange(i, i + 2) == ".."@);
+            }
+        }
+    }
+    if meaning::version_like(s) {
+        let m = choose|m: int|
+            0 < m <= s.len() && (m == s.len() || s[m] == '-' || s[m] == '+')
+                && #[trigger] meaning::dotted_numbers(s.take(m));
+        if m < n {
+            assert(s[m] == '-' || s[m] == '+');
+        }
+        if m > n {
+            assert(s.take(m)[n] == s[n]);
+        }
+        assert(m == n);
     }
 }
 
+} // verus!
 /// A Java date format as the MIR writes one, where every letter has one.
 /// Where the format has no quote, it is `meaning::module_format`'s, or none:
 /// `meaning` has no word for what stands between quotes, and the lowering

@@ -474,10 +474,11 @@ fn a_casing_over_a_condition_compared_with_a_computed_text_translates() {
     }
 }
 
-/// `"10.0.0.0"` is an address and a version, and a version is not ordered as a
-/// text is: only the mapping says which a value that is no address has.
+/// `"10.0.0.0"` is an address and a version, `"2024-01-01"` a date and one, and a
+/// version is not ordered as a text is: only the mapping says which a value that
+/// is no address and no date has.
 #[test]
-fn the_order_of_an_address_that_is_also_a_version_goes_by_the_mapping() {
+fn the_order_of_a_text_that_is_also_a_version_goes_by_the_mapping() {
     for (query, open) in [
         (r#"v < "10.0.0.0""#, true),
         (r#""10.0.0.0" >= v"#, true),
@@ -485,13 +486,33 @@ fn the_order_of_an_address_that_is_also_a_version_goes_by_the_mapping() {
         (r#"v < "1.0.0-beta""#, true),
         (r#"v < "2.1+build.5""#, true),
         (r#"v < "fe80::1""#, false),
-        (r#"v < "2024-01-01""#, false),
+        (r#"v < "2024-01-01""#, true),
+        (r#"v < "10-abc""#, true),
+        (r#"v < "10..1""#, false),
+        (r#"v < ".1""#, false),
+        (r#"v < "1.""#, false),
+        (r#"v < "-1""#, false),
+        (r#"v < "1a""#, false),
     ] {
         let query = format!("FROM t | WHERE {query}");
         let module = lower(&query, Context::default()).unwrap().module.write();
         assert_eq!(
             module.contains(r#""id":"esql:mapping:v""#),
             open,
+            "{query}: {module}"
+        );
+    }
+}
+
+/// Elasticsearch orders no vectors, so what such an order says is the engine's.
+#[test]
+fn the_order_of_a_vector_is_a_box() {
+    for query in ["TO_DENSE_VECTOR(x) < 1", "1 < TO_DENSE_VECTOR(x)"] {
+        let query = format!("FROM t | WHERE {query}");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        let sign = if query.contains(") <") { "<" } else { ">" };
+        assert!(
+            module.contains(&format!(r#""box":"{sign}""#)),
             "{query}: {module}"
         );
     }
