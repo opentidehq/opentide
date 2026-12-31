@@ -184,6 +184,35 @@ def made(of: dict, kind: str) -> dict:
     return {"call": "cast", "args": [of], "to": kind, "unit": "1s"}
 
 
+def boxed(g: Gen, scope: Scope, kind: str, depth: int) -> dict:
+    """A box where a call stands, with the environment's answer for it."""
+    name = g.fresh("box")
+    args = [term(g, scope, "any", depth) for _ in range(g.pick([0, 1, 1, 2]))]
+    out: dict = {"box": name, "why": g.pick(["closed", "unresolved", "unsupported", "dynamic"])}
+    if args:
+        named = g.chance(0.3)
+        out["args"] = [[f"n{i}", a] if named else a for i, a in enumerate(args)]
+    if g.chance(0.2):
+        out["reads"] = g.pick(["args", "outside"])
+    if g.chance(0.2):
+        out["same_answer"] = g.pick(["always", "run", "never"])
+    if g.chance(0.2):
+        out["on_failure"] = g.pick(["missing", "drop", "fail"])
+    value = g.of_kind(kind)
+    answer: dict = {"else": value}
+    # An argument that is a constant is one that a case can name.
+    if args and all(set(a) == {"const"} for a in args) and g.chance(0.6):
+        answer = {"cases": [{"args": [a["const"] for a in args], "gives": value}]}
+        if g.chance(0.5):
+            answer["else"] = g.of_kind(kind)
+    # A box may say what is true of every answer of it.
+    if value is not None and "else" in answer and "cases" not in answer and g.chance(0.3):
+        said = {"param": "answer"}
+        out["holds"] = {"present": said, "empty_list": True}
+    g.answer("boxes", name, answer)
+    return out
+
+
 def term(g: Gen, scope: Scope, kind: str, depth: int) -> dict:
     """A term that mostly gives a value of this kind."""
     if depth <= 0 or g.chance(0.45):
@@ -197,8 +226,11 @@ def term(g: Gen, scope: Scope, kind: str, depth: int) -> dict:
             (1, "scalar"),
             (1, "run"),
             (1, "row"),
+            (1, "box"),
         ]
     )
+    if other == "box":
+        return boxed(g, scope, kind, depth - 1)
     if other == "choose":
         arms = [
             [predicate(g, scope, depth - 1), term(g, scope, kind, depth - 1)]
@@ -449,7 +481,7 @@ def _round(g: Gen, scope: Scope, a: Callable, depth: int) -> tuple[list, dict]:
 
 
 def _pow(g: Gen, scope: Scope, a: Callable, depth: int) -> tuple[list, dict]:
-    if g.real_functions:
+    if g.chance(0.4):
         return [a("num"), a("num")], {}
     # A whole power of a whole number needs no root: both constants, so that none is another.
     return [
@@ -573,14 +605,14 @@ def _format_number(g: Gen, scope: Scope, a: Callable, depth: int) -> tuple[list,
         out["width"] = g.pick([1, 5, 20])
     if g.chance(0.4):
         out["decimals"] = g.pick([0, 1, 2, 10])
-    if "width" not in out and g.chance(0.4):
+    # A `width` beside a `separator` is refused, and a complement in base 10.
+    if g.chance(0.3) and "width" not in out:
         out["separator"] = g.pick([",", " ", "'"])
     if g.chance(0.3):
         out["case"] = g.pick(["upper", "lower"])
     if g.chance(0.4):
-        # Base 10 has no digits for a complement.
-        based = out.get("base", 10) != 10
-        out["negative"] = g.pick(["sign", "complement_32", "complement_64"] if based else ["sign"])
+        kinds = ["sign", "complement_32", "complement_64"]
+        out["negative"] = g.pick(kinds if out.get("base", 10) != 10 else kinds[:1])
     return [a("num")], out
 
 
@@ -637,7 +669,8 @@ def _get(g: Gen, scope: Scope, a: Callable, depth: int) -> tuple[list, dict]:
     at = (
         {"const": g.pick(["a", "b", "k", "v", "z", "a.b", 0, 1, -1, -3, 9])}
         if g.chance(0.85)
-        else a("key")
+        # A `bool` is no list's index, and the reference takes it for one.
+        else made(a("key"), g.pick(["string", "int"]))
     )
     return [of, at], {}
 
@@ -751,12 +784,11 @@ FUNCTIONS: dict[str, tuple[tuple[str, ...], Callable]] = {
     "base64_decode": (("str",), _coded(lambda g: {})),
     "hex_decode": (("str",), _coded(lambda g: {})),
     "hash": (("str",), _hash),
-}
-# What takes a root, a logarithm or an angle, which `evaluate` refuses by name today (#5234):
-# generated only with `REAL_FUNCTIONS`.
-ROOTS = ("sqrt", "exp", "sin", "cos", "tan", "asin", "acos", "atan")
-REAL_ONLY: dict[str, tuple[tuple[str, ...], Callable]] = {
-    **{name: (("num",), _plain("num")) for name in ROOTS},
+    # Roots, logarithms and angles.
+    **{
+        name: (("num",), _plain("num"))
+        for name in ("sqrt", "exp", "sin", "cos", "tan", "asin", "acos", "atan")
+    },
     "atan2": (("num",), _plain("num", "num")),
     "log": (
         ("num",),
@@ -790,10 +822,8 @@ ANY_VALUE = frozenset(
 OF_KIND: dict[str, list[str]] = {}
 
 
-def index_kinds(real_functions: bool) -> None:
+def index_kinds() -> None:
     """The functions of each kind."""
-    if real_functions:
-        FUNCTIONS.update(REAL_ONLY)
     OF_KIND.clear()
     for name, (kinds, _) in FUNCTIONS.items():
         for kind in kinds:

@@ -232,9 +232,8 @@ KEYS = ["x", "y", "z"]
 class Gen:
     """The seeded generator of one case."""
 
-    def __init__(self, seed: int, case: int, real_functions: bool) -> None:
+    def __init__(self, seed: int, case: int) -> None:
         self.r = random.Random(f"{seed}/{case}")
-        self.real_functions = real_functions
         self.numbers = 0
         self.environment: dict[str, Any] = {}
 
@@ -279,14 +278,12 @@ class Gen:
         self.answer("open", name, {"value": value if answered is None else answered})
         return out
 
-    def option(self, value: Any, every: list, p: float = 0.03, listed: bool = False) -> Any:
-        """A value of an option, now and then left open between it and another.
-
-        ``listed``: where it is open, a module MUST list its candidates.
-        """
+    def option(self, value: Any, every: list, p: float = 0.03, unknown: bool = True) -> Any:
+        """A value of an option, now and then left open between it and another, and
+        where *unknown* allows it, with no known candidate."""
         if not self.chance(p):
             return value
-        if not listed and self.chance(0.3):
+        if unknown and self.chance(0.3):
             return self.any_open(value)
         other = [o for o in every if o != value] or [value]
         candidates = [value, self.pick(other)]
