@@ -68,6 +68,8 @@ mod outline;
 mod rounded;
 mod same;
 mod sorted;
+#[cfg(verus_keep_ghost)]
+mod sorted_proof;
 mod sources;
 #[cfg(verus_keep_ghost)]
 mod staged;
@@ -83,6 +85,7 @@ mod widened;
 use std::sync::LazyLock;
 
 use opentide_esql::reading::{self, Does, Pipeline, Says, Step};
+use vstd::prelude::*;
 
 use self::expr::{Env, Lower, Stands};
 use self::sorted::Pipe;
@@ -93,8 +96,10 @@ use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, DropKeep, Maps, MissingKey};
 
 /// How many rows a query gives that states no `LIMIT`.
+#[verus_verify]
 const DEFAULT_ROWS: u32 = 1_000;
 /// How many one gives at most.
+#[verus_verify]
 const MOST_ROWS: u32 = 10_000;
 
 /// What ES|QL means.
@@ -113,6 +118,8 @@ pub fn profile() -> &'static Profile {
 }
 
 /// What is known of a query beside its text.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Context {
     /// The `LIMIT` the rule's platform puts after every query, one with a
