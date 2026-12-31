@@ -31,6 +31,8 @@ use super::array_proof::{
     lemma_array_item, lemma_array_refused, list_items,
 };
 #[cfg(verus_keep_ghost)]
+use super::call_proof::is_call;
+#[cfg(verus_keep_ghost)]
 use super::compared_said::gives_opaque_not;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
@@ -45,6 +47,11 @@ use super::fits::{
     gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
     lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
     spans, typed,
+};
+#[cfg(verus_keep_ghost)]
+use super::known_proof::{
+    forgotten, lemma_known_forget, lemma_known_push, lemma_known_remove, lemma_known_replace,
+    unique_names,
 };
 use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
@@ -73,6 +80,12 @@ use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, tells, value_in, worth};
 use crate::words::{Depends, OnFailure, Repeats, Truth};
+
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
 
 /// A column of the query: the module's name for it, and what is known of it.
 #[verus_verify]
@@ -188,22 +201,55 @@ impl Columns {
         self.find(name).is_some()
     }
 
-    /// Sets the column of a name.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn insert(&mut self, name: String, column: Column) {
+    /// Sets the column of a name: the first of that name is replaced, or one is added.
+    #[verus_spec(
+        ensures
+            known_of(final(self).0@) == known_of(old(self).0@).insert(name@, column_of(column)),
+    )]
+    pub(super) fn insert(&mut self, name: String, column: Column) {
+        proof_decl! {
+            let ghost before = self.0@;
+            let ghost label = name@;
+            let ghost made = column;
+        }
         match self.find(&name) {
-            Some(i) => self.0[i].1 = column,
-            None => self.0.push((name, column)),
+            Some(i) => {
+                self.0[i] = (name, column);
+                proof! { lemma_known_replace(before, i as int, label, made, self.0@); }
+            }
+            None => {
+                self.0.push((name, column));
+                proof! { lemma_known_push(before, label, made, self.0@); }
+            }
         }
     }
 
-    /// Takes a name away.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn remove(&mut self, name: &str) {
-        if let Some(i) = self.find(name) {
+    /// Takes a name away. Where each name stands once, as the lowering keeps them, the
+    /// others are left as they were.
+    #[verus_spec(
+        ensures
+            unique_names(old(self).0@) ==> known_of(final(self).0@) == known_of(old(self).0@).remove(
+                name@,
+            ) && unique_names(final(self).0@),
+    )]
+    pub(super) fn remove(&mut self, name: &str) {
+        proof_decl! { let ghost before = self.0@; }
+        let found = self.find(name);
+        if let Some(i) = found {
             self.0.remove(i);
+        }
+        proof! {
+            match found {
+                Some(i) => {
+                    if unique_names(before) {
+                        lemma_known_remove(before, i as int, name@);
+                    }
+                },
+                None => {
+                    lemma_absent(before, name@);
+                    assert(known_of(before).remove(name@) =~= known_of(before));
+                },
+            }
         }
     }
 
@@ -214,15 +260,44 @@ impl Columns {
     }
 
     /// Leaves every name and nothing else that is known of its column.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn forget(&mut self) {
+    #[verus_spec(
+        ensures
+            known_of(final(self).0@) == known_of(old(self).0@).map_values(
+                |c: meaning::Column| forgotten(c),
+            ),
+    )]
+    pub(super) fn forget(&mut self) {
+        let mut out: Vec<(String, Column)> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.0@.len(),
+                self.0@ == old(self).0@,
+                out@.len() == i,
+                forall|j: int|
+                    0 <= j < i ==> {
+                        &&& (#[trigger] out@[j]).0@ == self.0@[j].0@
+                        &&& out@[j].1.stored@ == self.0@[j].1.stored@
+                        &&& out@[j].1.ty == Ty::Unknown
+                        &&& !out@[j].1.one
+                    },
+            decreases self.0@.len() - i,
+        ))]
         while i < self.0.len() {
-            self.0[i].1.ty = Ty::Unknown;
-            self.0[i].1.one = false;
+            let name = self.0[i].0.clone();
+            let stored = self.0[i].1.stored.clone();
+            out.push((
+                name,
+                Column {
+                    stored,
+                    ty: Ty::Unknown,
+                    one: false,
+                },
+            ));
             i += 1;
         }
+        proof! { lemma_known_forget(self.0@, out@); }
+        self.0 = out;
     }
 }
 
@@ -474,6 +549,12 @@ pub fn terms(of: Vec<Val>) -> Vec<Term> {
 }
 
 /// A text with its ASCII letters in upper case, as a box is called.
+// unproved(library): vstd has no specification of `str::to_ascii_uppercase`
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::upper(of@),
+)]
 pub fn uppercase(of: &str) -> String {
     of.to_ascii_uppercase()
 }
@@ -722,7 +803,11 @@ impl Lower<'_> {
             }
             Says::Chain(first, rest) => self.chained(expr, first, rest, stands),
             Says::Cast(of, to) => self.cast(expr, of, to, stands),
-            Says::Call(call) => self.call(call, expr.at, stands),
+            Says::Call(call) => {
+                let r = self.call(call, expr.at, stands);
+                proof! { assert(is_call(*expr, *call)); }
+                r
+            }
             Says::Compare(..)
             | Says::All(_)
             | Says::Any(_)
@@ -1262,8 +1347,50 @@ fn named(env: &Env, name: &str) -> Val {
 
 #[cfg(test)]
 mod tests {
-    use super::cast_function;
+    use super::{Column, Columns, cast_function};
+    use crate::esql::value::Ty;
     use opentide_esql::Catalog;
+
+    fn column(stored: &str, ty: Ty, one: bool) -> Column {
+        Column {
+            stored: stored.to_owned(),
+            ty,
+            one,
+        }
+    }
+
+    fn names(of: &Columns) -> Vec<&str> {
+        of.list().iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// What the proved contracts of `insert`, `remove` and `forget` say, held to the code.
+    #[test]
+    fn a_column_is_set_taken_away_and_forgotten_as_the_proof_says() {
+        let mut of = Columns::default();
+        of.insert("a".to_owned(), column("a1", Ty::Int, true));
+        of.insert("b".to_owned(), column("b1", Ty::Text, false));
+        // The first of a name is replaced, and no other name is touched.
+        of.insert("a".to_owned(), column("a2", Ty::Long, false));
+        assert_eq!(names(&of), ["a", "b"]);
+        assert_eq!(
+            of.get("a"),
+            Some(&column("a2", Ty::Long, false)),
+            "the column set is the one read"
+        );
+        assert_eq!(of.get("b"), Some(&column("b1", Ty::Text, false)));
+        // A name taken away leaves the others, and one that is not there leaves all.
+        of.remove("zzz");
+        assert_eq!(names(&of), ["a", "b"]);
+        of.remove("a");
+        assert_eq!(names(&of), ["b"]);
+        assert_eq!(of.get("a"), None);
+        // Forgotten, a column keeps its name and where it is stored, and nothing else.
+        of.insert("c".to_owned(), column("c1", Ty::Double, true));
+        of.forget();
+        assert_eq!(names(&of), ["b", "c"]);
+        assert_eq!(of.get("b"), Some(&column("b1", Ty::Unknown, false)));
+        assert_eq!(of.get("c"), Some(&column("c1", Ty::Unknown, false)));
+    }
 
     #[test]
     fn every_type_of_the_catalog_casts_by_its_function() {

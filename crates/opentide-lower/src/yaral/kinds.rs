@@ -17,6 +17,8 @@ use super::fields::{enum_as, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{input_of, located, read_typing};
 use super::funcs::{arguments, string_of};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Choice, Json, Term, copy, under};
 use crate::words::Case;
 
@@ -77,6 +79,8 @@ fn argument(call: &Call, n: usize) -> Option<&Part> {
 }
 
 /// Whether some letter of a text has another case.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
 fn cased(text: &str) -> bool {
     text.chars()
         .any(|c| c.is_alphabetic() && (!c.is_ascii() || c.is_ascii_alphabetic()))
@@ -85,11 +89,15 @@ fn cased(text: &str) -> bool {
 /// Whether a text's letters fold alike in ASCII and in Unicode: of the letters
 /// A to Z only K and S have a partner outside ASCII (the Kelvin sign and the
 /// long s).
+// unproved(pending #5246)
+#[verus_verify(external_body)]
 fn folds_alike(text: &str) -> bool {
     text.is_ascii() && !text.contains(['k', 'K', 's', 'S'])
 }
 
 /// The same of a pattern: a class of digits or of white space has no case.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
 fn pattern_cased(pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
@@ -134,14 +142,49 @@ pub(super) fn put_case(of: Json, case: &Json) -> Json {
     Json { at, kind }
 }
 
+/// The text behind the `(?i)` a pattern starts with, where it does.
+#[verus_spec(r =>
+    ensures
+        r is Some == "(?i)"@.is_prefix_of(pattern@),
+        r matches Some(rest) ==> rest@ == pattern@.skip(4),
+)]
+fn behind_flag(pattern: &str) -> Option<&str> {
+    proof! { reveal_strlit("(?i)"); }
+    let len = pattern.unicode_len();
+    let flagged = len >= 4
+        && pattern.get_char(0) == '('
+        && pattern.get_char(1) == '?'
+        && pattern.get_char(2) == 'i'
+        && pattern.get_char(3) == ')';
+    if flagged {
+        proof! { assert("(?i)"@ =~= pattern@.subrange(0, 4)); }
+        Some(pattern.substring_char(4, len))
+    } else {
+        proof! {
+            if "(?i)"@.is_prefix_of(pattern@) {
+                let start = pattern@.subrange(0, 4);
+                assert(start[0] == '(' && start[1] == '?' && start[2] == 'i' && start[3] == ')');
+            }
+        }
+        None
+    }
+}
+
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// A pattern without the `(?i)` it may start with, and the case it ignores.
+    #[verus_spec(r =>
+        ensures
+            !"(?i)"@.is_prefix_of(pattern@) ==> r.0@ == pattern@,
+            !"(?i)"@.is_prefix_of(pattern@) && !nocase && !self.search ==> r.1.formal()
+                == Case::Exact.formal(),
+    )]
     pub(super) fn case_of_pattern<'p>(
         &self,
         pattern: &'p str,
         nocase: bool,
     ) -> (&'p str, Choice<Case>) {
-        if let Some(rest) = pattern.strip_prefix("(?i)") {
+        if let Some(rest) = behind_flag(pattern) {
             return (rest, Choice::of(Case::Simple));
         }
         let case = if pattern_cased(pattern) {
@@ -149,9 +192,54 @@ impl Lowering<'_, '_> {
         } else {
             None
         };
-        (pattern, case.unwrap_or_else(|| Choice::of(Case::Exact)))
+        let case = match case {
+            Some(case) => case,
+            None => Choice::of(Case::Exact),
+        };
+        (pattern, case)
     }
 
+    /// The case a comparison with a text ignores. `with` is that text, where
+    /// the query writes it.
+    #[verus_spec(r =>
+        ensures
+            !nocase && !self.search ==> r is None,
+    )]
+    pub(super) fn case_of(&self, nocase: bool, with: Option<&str>) -> Option<Choice<Case>> {
+        let letters = match with {
+            Some(text) => cased(text),
+            None => true,
+        };
+        if !letters {
+            return None;
+        }
+        if nocase {
+            let alike = match with {
+                Some(text) => folds_alike(text),
+                None => false,
+            };
+            Some(if alike {
+                Choice::of(Case::Ascii)
+            } else {
+                Choice::open(
+                    &self.profile.unknown("case_folding"),
+                    Case::Ascii,
+                    Case::Simple,
+                )
+            })
+        } else if self.search {
+            Some(Choice::open(
+                &self.profile.unknown("search_case"),
+                Case::Exact,
+                Case::Simple,
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+impl Lowering<'_, '_> {
     /// The type of a value, or none where it is that of a variable whose type
     /// is not found yet.
     // unproved(pending #5246)
@@ -296,33 +384,6 @@ impl Lowering<'_, '_> {
             _ => {}
         }
         self.case_of(nocase, literal.as_deref())
-    }
-
-    /// The case a comparison with a text ignores. `with` is that text, where
-    /// the query writes it.
-    pub(super) fn case_of(&self, nocase: bool, with: Option<&str>) -> Option<Choice<Case>> {
-        if with.is_some_and(|text| !cased(text)) {
-            return None;
-        }
-        if nocase {
-            Some(if with.is_some_and(folds_alike) {
-                Choice::of(Case::Ascii)
-            } else {
-                Choice::open(
-                    &self.profile.unknown("case_folding"),
-                    Case::Ascii,
-                    Case::Simple,
-                )
-            })
-        } else if self.search {
-            Some(Choice::open(
-                &self.profile.unknown("search_case"),
-                Case::Exact,
-                Case::Simple,
-            ))
-        } else {
-            None
-        }
     }
 
     /// A key that Search may put in lower case: a match variable, and what

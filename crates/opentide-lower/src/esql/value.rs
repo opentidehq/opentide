@@ -12,6 +12,8 @@ use opentide_mir::{Kind as Is, Value as Read, read_number};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::call_proof::read_ty;
+#[cfg(verus_keep_ghost)]
 use super::dates_proof::{
     format_piece, lemma_format_step, lemma_run_is, lemma_span_text_signed, quoted, signed_count,
 };
@@ -77,9 +79,25 @@ pub enum Ty {
 #[verus_verify]
 impl Ty {
     /// The type a profile's row names.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            r == read_ty(word@),
+    )]
     pub fn read(word: &str) -> Self {
+        proof! {
+            reveal_strlit("boolean");
+            reveal_strlit("integer");
+            reveal_strlit("long");
+            reveal_strlit("unsigned_long");
+            reveal_strlit("double");
+            reveal_strlit("keyword");
+            reveal_strlit("date");
+            reveal_strlit("duration");
+            reveal_strlit("ip");
+            reveal_strlit("version");
+            reveal_strlit("dense_vector");
+            reveal_strlit("summary");
+        }
         if word == "boolean" {
             Self::Bool
         } else if word == "integer" {

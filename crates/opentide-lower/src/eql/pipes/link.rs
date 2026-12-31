@@ -1,6 +1,6 @@
 //! How the order of a `keep` of the pipes is the meaning's: a line that the chain of nodes
-//! sorts one way is sorted the other way read backwards, and of events it is the meaning's
-//! order of the rows.
+//! sorts one way is sorted the other way read backwards, and it is the meaning's order of the
+//! rows.
 //!
 //! Only ghost code: a normal build has none of it.
 use super::kept::{toward_values, toward_ways};
@@ -117,8 +117,25 @@ pub(in crate::eql) proof fn lemma_may_stand_flip(rows: Table, context: Context<'
     }
 }
 
+/// Whether the columns that a context names are those the meaning orders rows by: of events their
+/// time and, where the request names one, their tiebreaker, of sequences `last` alone.
+pub(in crate::eql) open(in crate::eql) spec fn sorts_for(
+    context: Context<'_>,
+    clock: Clock,
+    of: Found,
+) -> bool {
+    if of is Sequences {
+        time_column(context) == "last"@ && tie_column(context) is None
+    } else {
+        time_column(context) == column_of(clock.time) && tie_column(context) == match clock.tie {
+            Some(tie) => Some(column_of(tie)),
+            None => None::<opentide_semantics::value::Text>,
+        }
+    }
+}
+
 /// Rows that are in an order of the line, read backwards, are in the order that goes the other
-/// way, and of events that is the meaning's order.
+/// way, and that is the meaning's order.
 pub(in crate::eql) proof fn lemma_in_order(
     rows: Table,
     context: Context<'_>,
@@ -128,12 +145,7 @@ pub(in crate::eql) proof fn lemma_in_order(
     front: bool,
 )
     requires
-        !(of is Sequences),
-        time_column(context) == column_of(clock.time),
-        tie_column(context) == match clock.tie {
-            Some(tie) => Some(column_of(tie)),
-            None => None::<opentide_semantics::value::Text>,
-        },
+        sorts_for(context, clock, of),
         is_order(line, rows.len()),
         sorted_by(line, may_stand(rows, context, front)),
     ensures

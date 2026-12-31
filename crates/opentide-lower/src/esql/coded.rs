@@ -54,6 +54,8 @@ use vstd::prelude::*;
 
 verus! {
 
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
 /// What the box of a `CASE` of one argument is: no `CASE` that is compared.
 proof fn lemma_case_alone(l: Lower<'_>, r: Val, args: Seq<Expr>, stands: Stands)
     requires
@@ -413,8 +415,7 @@ impl Lower<'_> {
             all_proved(args@),
         ensures
             keeps(*old(self), *final(self)),
-            // `CASE` of one argument is a box, which `boxed` does not say yet.
-            r matches Some(v) ==> (!unproved_code(function@) && !(function@ == "case"@ && args@.len() <= 1) ==> gives_call(*old(self), v, function@, args@, stands)),
+            r matches Some(v) ==> (!unproved_code(function@) ==> gives_call(*old(self), v, function@, args@, stands)),
     )]
     pub(super) fn coded(
         &mut self,
@@ -427,7 +428,17 @@ impl Lower<'_> {
             if args.len() > 1 {
                 Some(self.case(args, stands))
             } else {
-                Some(self.boxed(function, args, None, stands))
+                let r = self.boxed(function, args, None, stands);
+                proof! {
+                    reveal_strlit("case");
+                    reveal_strlit("kql");
+                    reveal_strlit("qstr");
+                    reveal_strlit("tbucket");
+                    if all_proved(args@) {
+                        lemma_case_alone(*old(self), r, args@, stands);
+                    }
+                }
+                Some(r)
             }
         } else if function == "match" || function == "match_phrase" {
             self.match_called(args, function == "match_phrase", stands)

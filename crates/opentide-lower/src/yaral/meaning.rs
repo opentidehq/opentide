@@ -16,6 +16,8 @@
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic, divide, modulo};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::in_network;
@@ -25,7 +27,7 @@ use opentide_semantics::text::{fold, read_time, second};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Order, Record, Text, Value, in_order, key, keys, one, rank, value_at,
+    Order, Record, Text, Value, column, in_order, key, keys, one, rank,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Quotient, Whole};
@@ -666,11 +668,23 @@ pub open spec fn instant(bound: Value, text: Value) -> Value {
     }
 }
 
+/// What a row of a list or of a data table has in a column: a column that is null
+/// is one the row lacks.
+pub open spec fn cell(row: Record, name: Text) -> Value {
+    one(column(Value::Map(stored(row)), name))
+}
+
 /// Whether a value is in one value of a list, as `in` compares.
+///
+/// No page says what a pattern is in a row that has no text there. It is read as no
+/// pattern, by which nothing is found; an empty text is the empty pattern, which is
+/// found in every text. Nor does a page say how a cell with several values, of a
+/// column that is "repeated" (data tables), is compared: that is not decided here,
+/// and the proof leaves such a table out (`lists::list_ready`).
 pub open spec fn member(within: Within, value: Value, of: Value, case: Case) -> bool {
     match within {
         Within::Plain => equal(value, of, case),
-        Within::Regex => found_in(text_of(of), value, case),
+        Within::Regex => one(of) matches Value::Str(pattern) && found_in(pattern, value, case),
         Within::Cidr => in_network(value, of) == Truth::True,
     }
 }
@@ -716,7 +730,7 @@ pub open spec fn found_among(
                 0 <= i < (q.env.references)(name@).len() && member(
                     within,
                     value,
-                    value_at(#[trigger] (q.env.references)(name@)[i], "value"@),
+                    cell(#[trigger] (q.env.references)(name@)[i], "value"@),
                     case,
                 ),
         ),
@@ -725,7 +739,7 @@ pub open spec fn found_among(
                 0 <= i < (q.env.references)(table@).len() && member(
                     column_within(q, within, table@, column@),
                     value,
-                    value_at(#[trigger] (q.env.references)(table@)[i], column@),
+                    cell(#[trigger] (q.env.references)(table@)[i], column@),
                     case,
                 ),
         ),
@@ -915,6 +929,15 @@ pub open spec fn tested(q: Asked, part: Part, depth: nat) -> bool
     }
 }
 
+/// The pattern of a part that is a regular expression, however deep it is
+/// written: a test takes it as it stands, and not as a value.
+pub open spec fn pattern_of(part: Part) -> Text {
+    match part.is {
+        Kind::Regex(pattern) => pattern@,
+        _ => Seq::empty(),
+    }
+}
+
 /// One test, with the element that its `any` or `all` is at.
 pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> bool
     decreases part, 3nat,
@@ -925,7 +948,14 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
             let of_b = grouped_side(q, *b);
             if (of_a is Some && !is_empty_text(*b)) || (of_b is Some && !is_empty_text(*a)) {
                 // A grouped field: some value of some field; `!=` is `not =`.
-                let other = if of_a is Some {
+                let side = if of_a is Some {
+                    *b
+                } else {
+                    *a
+                };
+                let other = if side.is is Regex {
+                    Value::Str(pattern_of(side))
+                } else if of_a is Some {
                     value_in(q, *b, depth + 1, bound)
                 } else {
                     value_in(q, *a, depth + 1, bound)
@@ -959,9 +989,9 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                 if a.is is Regex || b.is is Regex {
                     // "`!=` is `not =`, so it holds where the value is missing."
                     let found = if b.is is Regex {
-                        found_in(text_of(y), x, case)
+                        found_in(pattern_of(*b), x, case)
                     } else {
-                        found_in(text_of(x), y, case)
+                        found_in(pattern_of(*a), y, case)
                     };
                     if sign == Sign::Eq {
                         found

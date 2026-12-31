@@ -35,6 +35,8 @@ use crate::mend::mended;
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
 use crate::unread::boxing;
 #[cfg(verus_keep_ghost)]
@@ -636,6 +638,11 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
 /// The names of those that are evaluated once, however many refer to them.
 pub closed spec fn alone(self) -> Seq<Seq<char>> {
     self.once@.map_values(|one: String| one@)
+}
+
+/// The rows of the profile it follows.
+pub closed spec fn rows(self) -> RowsSay {
+    self.profile.says().rows
 }
 
 /// The language of the profile it follows.
