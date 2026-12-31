@@ -34,9 +34,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
 
+#[cfg(verus_keep_ghost)]
+use super::columns::reads;
 use super::fields::Source;
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, grows, has_own, input_grows, input_of, lemma_same_input};
+use super::fits::{fits, grows, has_own, input_grows, input_of, lemma_same_input, read_term};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
@@ -49,12 +51,13 @@ use crate::form::Value as _;
 use crate::form::{Boxed, Predicate, Term, Why};
 use crate::lookup::{above_zero, zero};
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_dressed, says};
+use crate::made::{lemma_dressed, plainly, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, tells, true_when, worth};
 use crate::words::Truth;
 
 /// The marker of a row of an input whose rows have no id.
+#[verus_verify]
 pub(super) const ROW: &str = "$row";
 
 /// The operand of `not x` and `!x`.
@@ -345,11 +348,20 @@ impl Lowering<'_, '_> {
     }
 
     /// What is missing in a joined row that has no event of an input.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            input < self.inputs@.len() && has_own(self.inputs@[input as int].source) ==> reads(
+                r,
+                read_term(*self, input as int, "$id"@, ctx),
+            ),
+    )]
     pub(super) fn there(&self, input: usize, ctx: Ctx) -> Term {
-        let own = self
-            .inputs
-            .get(input)
-            .is_some_and(|i| matches!(i.source, Source::Events | Source::Detections));
+        let own = input < self.inputs.len()
+            && matches!(
+                self.inputs[input].source,
+                Source::Events | Source::Detections
+            );
         self.named(input, if own { "$id" } else { ROW }, ctx)
     }
 
@@ -428,7 +440,7 @@ impl Lowering<'_, '_> {
         ensures
             btree_set_inv(&self.optional) ==> r == (input matches Some(i) && none_optional(*self, i as int)),
     )]
-    fn is_needed(&self, input: Option<usize>) -> bool {
+    pub(super) fn is_needed(&self, input: Option<usize>) -> bool {
         let Some(input) = input else {
             return false;
         };
@@ -464,10 +476,16 @@ impl Lowering<'_, '_> {
 
     /// Whether an input's rows have no id, so that two alike cannot be told
     /// from one.
+    #[verus_spec(r =>
+        ensures
+            r == (input < self.inputs@.len() && !has_own(self.inputs@[input as int].source)),
+    )]
     pub(super) fn has_no_id(&self, input: usize) -> bool {
-        self.inputs
-            .get(input)
-            .is_some_and(|i| !matches!(i.source, Source::Events | Source::Detections))
+        input < self.inputs.len()
+            && !matches!(
+                self.inputs[input].source,
+                Source::Events | Source::Detections
+            )
     }
 
     /// Whether the condition may hold of a window without events, whose counts

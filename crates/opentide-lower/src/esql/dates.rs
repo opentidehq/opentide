@@ -533,7 +533,10 @@ fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
         vec![Term::call("cast", vec![of.term]).with("to", "real"), by],
     )
     .with("result", "real");
-    let whole = Term::call("floor", vec![quotient]);
+    // `floor` gives a whole number of 64 bits, or nothing: `BUCKET(1e20, 5.0)` is 1e20.
+    let one = Term::constant(Constant::Int(1));
+    let past = Term::call("modulo", vec![quotient.again(), one]).with("result", "floor");
+    let whole = Term::call("subtract", vec![quotient, past]);
     Some(Val::one(
         Term::call("multiply", vec![whole, by_again]),
         Ty::Double,

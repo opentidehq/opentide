@@ -350,7 +350,7 @@ pub open spec fn keys_of(xs: Seq<Value>) -> Seq<Key> {
 }
 
 /// The different ones of some values are among them, each key once and each key there.
-proof fn lemma_different_keys(xs: Seq<Value>)
+pub(super) proof fn lemma_different_keys(xs: Seq<Value>)
     ensures
         keys_of(different(xs)).no_duplicates(),
         forall|k: Key| keys_of(different(xs)).contains(k) <==> keys_of(xs).contains(k),

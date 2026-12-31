@@ -918,7 +918,7 @@ fn typed_call(name: &str) -> Typed {
     ensures
         r == is_aggregate(name@),
 )]
-fn aggregates(name: &str) -> bool {
+pub(super) fn aggregates(name: &str) -> bool {
     name == "array"
         || name == "array_distinct"
         || name == "avg"

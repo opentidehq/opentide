@@ -1403,6 +1403,7 @@ impl Term {
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
             get(r.formal(), "row"@) is None,
+            get(r.formal(), "bool"@) == Some(of.formal()),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Bool(p) && says(of.formal(), *p)),
     )]
@@ -1417,6 +1418,7 @@ impl Term {
             lemma_under(seq![("bool"@, of.formal())], "row"@, -1);
             lemma_under(seq![("bool"@, of.formal())], "const"@, -1);
             lemma_under(seq![("bool"@, of.formal())], "field"@, -1);
+            lemma_under(seq![("bool"@, of.formal())], "bool"@, 0);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Bool(p) && says(of.formal(), *p)) by {
@@ -1612,6 +1614,7 @@ impl Term {
     #[must_use]
     #[verus_spec(r =>
         ensures
+            r.formal() == open_json(*why, formal::Json::Str("any"@)),
             plainly(r.formal()),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None),

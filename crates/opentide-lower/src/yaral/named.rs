@@ -300,6 +300,33 @@ pub closed spec fn entries(self) -> Seq<String> {
         }
     }
 
+    /// Every name, in their order, as a list.
+    #[verus_spec(r =>
+        ensures
+            forall|name: Seq<char>| #[trigger]
+                self.has(name) == exists|k: int| 0 <= k < r@.len() && (#[trigger] r@[k])@ == name,
+    )]
+    pub(super) fn listed(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                out@.len() <= self.all@.len(),
+                forall|k: int| 0 <= k < out@.len() ==> (#[trigger] out@[k])@ == self.all@[k]@,
+            decreases self.all@.len() - out@.len(),
+        ))]
+        while out.len() < self.all.len() {
+            out.push(self.all[out.len()].clone());
+        }
+        proof! {
+            assert forall|name: Seq<char>| #[trigger] self.has(name)
+                implies exists|k: int| 0 <= k < out@.len() && (#[trigger] out@[k])@ == name by {
+                let k = choose|k: int| 0 <= k < self.all@.len() && (#[trigger] self.all@[k])@ == name;
+                assert(out@[k]@ == name);
+            }
+        }
+        out
+    }
+
     /// Whether it has no name.
     #[verus_spec(r =>
         ensures

@@ -547,7 +547,7 @@ proof fn lemma_texts_turn(a: Text, b: Text)
 }
 
 /// Texts chain.
-proof fn lemma_texts_chain(a: Text, b: Text, c: Text)
+pub(crate) proof fn lemma_texts_chain(a: Text, b: Text, c: Text)
     ensures
         chained(texts(a, b), texts(b, c), texts(a, c)),
     decreases a.len(),
@@ -682,7 +682,7 @@ pub(crate) proof fn lemma_places_order(
 }
 
 /// The places of an order stand as its directions say.
-pub(super) proof fn lemma_places_stand(
+pub(crate) proof fn lemma_places_stand(
     order: Seq<By>,
     by: Seq<(Dir, Place)>,
     a: Seq<Key>,

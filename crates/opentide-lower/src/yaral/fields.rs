@@ -19,6 +19,8 @@ use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
+use super::beside::{answers, beside, gives_some, lemma_written_beside};
+#[cfg(verus_keep_ghost)]
 use super::captures::lemma_nothing;
 #[cfg(verus_keep_ghost)]
 use super::catalogue::{
@@ -42,9 +44,9 @@ use super::gathering::{
 use super::laid::{
     goes_through, has_set, has_unnested, laid_out, lemma_deeper, lemma_deeper_same,
     lemma_list_on_way, lemma_nothing_laid, lemma_one_path, lemma_open_more, lemma_open_there,
-    lemma_set_more, lemma_set_one, lemma_source_read, lemma_unnest_one, message_at, open_ready,
-    opens_at, opens_for, opens_more, opens_more_none, opens_those, plain_raw, set_ready, sets_at,
-    sets_same, sets_term, under_of, unnests_as, whole_at_top,
+    lemma_set_beside, lemma_set_more, lemma_set_one, lemma_source_read, lemma_unnest_one,
+    message_at, open_ready, opens_at, opens_for, opens_more, opens_more_none, opens_those,
+    plain_raw, set_ready, sets_at, sets_same, sets_term, under_of, unnests_as, whole_at_top,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Step as Meant, Typing};
@@ -67,6 +69,7 @@ use super::own::{
 };
 #[cfg(verus_keep_ghost)]
 use super::own_rows::sets_over;
+use super::picks;
 #[cfg(verus_keep_ghost)]
 use super::spelled::unique::reader_steps;
 #[cfg(verus_keep_ghost)]
@@ -87,11 +90,11 @@ use super::columns::epoch_seconds;
 use super::nested::names_typed;
 use crate::called::plain_call;
 #[cfg(verus_keep_ghost)]
-use crate::called::{all_worth, made_call};
+use crate::called::{all_worth, lemma_call_worth, made_call};
 use crate::cast::{as_a, count};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Duration, Plan, Predicate, Term};
+use crate::form::{Constant, Duration, Plan, Term};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::under_keys;
 #[cfg(verus_keep_ghost)]
@@ -105,7 +108,7 @@ use crate::told::{
     child, gives, lemma_constant_worth, lemma_get_gives, lemma_get_named, lemma_plain_gives,
     lemma_text_worth, worth,
 };
-use crate::words::{DropKeep, Fraction, Kind, Maps, Truth};
+use crate::words::{DropKeep, Fraction, Kind, Maps};
 
 /// Names, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -510,6 +513,16 @@ proof fn lemma_list_column(of: Typing, list: Seq<Meant>, depth: nat, shown: Text
     assert("$list."@ + shown + ""@ =~= "$list."@ + shown);
 }
 
+/// Whether a path has a place or a key, and nothing is unnested for it: no field of it is
+/// repeated but one whose element a place or a key picks, or the last where its list is read
+/// whole.
+pub(super) open spec fn picks_beside(steps: Seq<Step>, whole: bool) -> bool {
+    &&& exists|k: int| 0 <= k < steps.len() && !((#[trigger] steps[k]) is Field)
+    &&& forall|k: int|
+        0 <= k < steps.len() && ((#[trigger] steps[k]) matches Step::Field { repeated, .. }
+            && repeated) ==> whole && k == steps.len() - 1
+}
+
 /// Whether some step is a key.
 pub(super) open spec fn keyed(raw: Seq<Raw>) -> bool {
     exists|k: int| 0 <= k < raw.len() && (#[trigger] raw[k]) is Key
@@ -535,7 +548,7 @@ pub(super) open spec fn enum_as(found: bool, typing: Typing, keyed: bool) -> boo
 }
 
 /// The type behind the steps and one more.
-proof fn lemma_typed_push(of: Typing, steps: Seq<Meant>, step: Meant)
+pub(super) proof fn lemma_typed_push(of: Typing, steps: Seq<Meant>, step: Meant)
     ensures
         typed_after(of, steps.push(step)) == stepped(typed_after(of, steps), step).0,
     decreases steps.len(),
@@ -1006,9 +1019,11 @@ pub(super) fn first_list(steps: &[Step]) -> usize {
 
 /// `get`, one step at a time.
 ///
-/// Only a field is proved: what a place and a key read is pending (#5246).
+/// Of a field it is proved what it has. Of a place and a key, that they have some value where
+/// what they pick of has one (`super::picks`): which, is pending (#5246).
 #[verus_spec(r =>
     ensures
+        answers(base) ==> answers(r),
         step matches Step::Field { name, .. } ==> plainly(r.formal()) && forall|w: World, s: Scope, v: Value|
             #[trigger] worth(w, base, s, v) ==> worth(w, r, s, child(v, name@)),
 )]
@@ -1019,6 +1034,9 @@ pub(super) fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
             proof_decl! { let ghost (of, word) = (base, key); }
             let r = got(base, key, at);
             proof! {
+                assert forall|w: World, s: Scope| #[trigger] gives_some(w, word, s) by {
+                    lemma_text_worth(w, word, s, name@);
+                }
                 assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, of, s, v)
                     implies worth(w, r, s, child(v, name@)) by {
                     lemma_text_worth(w, word, s, name@);
@@ -1026,37 +1044,9 @@ pub(super) fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
             }
             r
         }
-        // As a list: a column with one message is that message, of which `get`
-        // of a number would read a key.
-        Step::Index(n) => {
-            let all = call("list_concat", vec![base]).at(at, &[]);
-            got(all, Term::constant(Constant::Int(*n)), at)
-        }
-        // "Map access refers to multiple values" under a repeated field, and
-        // "will deterministic return the first value".
-        Step::Key(key) => {
-            let all = call("list_concat", vec![got(base, Term::text(key), at)]).at(at, &[]);
-            got(all, Term::constant(Constant::Int(0)), at)
-        }
-        Step::Label(key) => {
-            let entry = Term::element("$label");
-            let is_key = Predicate::test(
-                got(entry, Term::text("key"), at),
-                crate::form::Op::Eq(None),
-                vec![Term::text(key)],
-                Truth::False,
-            )
-            .at(at, &[]);
-            let entries = call("list_filter", vec![base])
-                .with("as", "$label")
-                .with("where", is_key)
-                .at(at, &[]);
-            got(
-                got(entries, Term::text("value"), at),
-                Term::constant(Constant::Int(0)),
-                at,
-            )
-        }
+        Step::Index(n) => picks::place(base, *n, at),
+        Step::Key(key) => picks::key(base, key, at),
+        Step::Label(key) => picks::label(base, key, at),
     }
 }
 
@@ -1067,8 +1057,9 @@ pub(super) fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
         forall|w: World, s: Scope, v: Value, name: Seq<char>|
             #![trigger worth(w, base, s, v), worth(w, key, s, Value::Str(name))]
             worth(w, base, s, v) && worth(w, key, s, Value::Str(name)) ==> worth(w, r, s, child(v, name)),
+        forall|w: World, s: Scope| gives_some(w, base, s) && gives_some(w, key, s) ==> #[trigger] gives_some(w, r, s),
 )]
-fn got(base: Term, key: Term, at: ByteSpan) -> Term {
+pub(super) fn got(base: Term, key: Term, at: ByteSpan) -> Term {
     proof_decl! { let ghost (a, b) = (base, key); }
     let args = vec![base, key];
     proof! { assert(args@ =~= seq![a, b]); }
@@ -1088,6 +1079,19 @@ fn got(base: Term, key: Term, at: ByteSpan) -> Term {
                 lemma_get_gives(w, xs, false, s, v, name);
             }
             lemma_placed_worth(w, r, bare, s, child(v, name));
+        }
+        assert forall|w: World, s: Scope| gives_some(w, a, s) && gives_some(w, b, s) implies #[trigger] gives_some(w, r, s) by {
+            let v = choose|v: Value| #[trigger] worth(w, a, s, v);
+            let u = choose|u: Value| #[trigger] worth(w, b, s, u);
+            let had = picks::had(v, u);
+            assert(made_call(bare, means::Function::Get, seq![a, b])) by {
+                assert forall|x: means::Term| #[trigger] says_term(bare.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g is Get && crate::made::terms_say(each(seq![a, b]), xs)) by {
+                    lemma_get_named(each(seq![a, b]), x->Call_0);
+                }
+            }
+            picks::lemma_had(w.env, v, u);
+            lemma_call_worth(w, bare, means::Function::Get, seq![a, b], s, seq![v, u], had);
+            lemma_placed_worth(w, r, bare, s, had);
         }
     }
     r
@@ -1118,9 +1122,11 @@ pub(super) fn or_empty(value: Term, at: ByteSpan) -> Term {
 /// The value of `steps` read from a column that holds an element, or from the
 /// event's own columns.
 ///
-/// Only a path of fields is proved: what a place and a key read is pending (#5246).
+/// Only a path of fields is proved, and that any has some value: what a place and a key read
+/// is pending (#5246).
 #[verus_spec(r =>
     ensures
+        answers(r),
         all_fields(steps@) ==> plainly(r.formal()) && forall|w: World, s: Scope|
             #![trigger worth(w, r, s, cell_of(s, column_read(text_there(element), all_said(steps@))))]
             worth(w, r, s, cell_of(s, column_read(text_there(element), all_said(steps@)))),
@@ -1145,6 +1151,11 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
     proof_decl! { let ghost bare = made; }
     let mut value = made.at(at, &[]);
     proof! {
+        assert forall|w: World, s: Scope| #[trigger] gives_some(w, value, s) by {
+            lemma_plain_gives(w, means::Term::Field(column@, None), s, cell_of(s, column@));
+            assert(worth(w, bare, s, cell_of(s, column@)));
+            lemma_placed_worth(w, value, bare, s, cell_of(s, column@));
+        }
         if all_fields(steps@) {
             assert(plain == steps@.len());
             assert(steps@.subrange(0, plain as int) =~= steps@);
@@ -1163,6 +1174,7 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= steps@.len(),
+            answers(value),
             i == plain ==> value == read,
             plain <= i,
         decreases steps@.len() - i,
@@ -1189,6 +1201,7 @@ fn or_seconds(value: Term, time: Term, at: ByteSpan) -> Term {
 /// As there, only a path of fields is proved, and of a time's seconds nothing: pending (#5246).
 #[verus_spec(r =>
     ensures
+        !timed ==> answers(r),
         all_fields(steps@) && !timed ==> plainly(r.formal()) && forall|w: World, s: Scope|
             #![trigger worth(w, r, s, cell_of(s, column_read(text_there(element), all_said(steps@))))]
             worth(w, r, s, cell_of(s, column_read(text_there(element), all_said(steps@)))),
@@ -1516,6 +1529,8 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             forall|r: Reading| laid_out(old(self).depths@, message_at(old(self).source)) && #[trigger]
                 set_ready(old(self).depths@, message_at(old(self).source), depth as int, r, name@, term)
                     ==> laid_out(final(self).depths@, message_at(old(self).source)),
+            laid_out(old(self).depths@, message_at(old(self).source)) && beside(name@) && answers(term)
+                ==> laid_out(final(self).depths@, message_at(old(self).source)),
     )]
     fn set(&mut self, depth: usize, name: &str, term: Term) {
         self.deepen(depth);
@@ -1574,6 +1589,9 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                 set_ready(old(self).depths@, of, d, r, name@, made) implies laid_out(self.depths@, of) by {
                 assert(set_ready(before.depths@, of, d, r, name@, made));
                 lemma_set_more(before.depths@, self.depths@, of, d, r, name@, made);
+            }
+            if laid_out(old(self).depths@, of) && beside(name@) && answers(made) {
+                lemma_set_beside(before.depths@, self.depths@, of, d, name@, made);
             }
             assert forall|other: Seq<char>| #[trigger] before.sets(other) implies self.sets(other) by {
                 let (e, j) = choose|e: int, j: int|
@@ -1708,6 +1726,12 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                             under_of(raw),
                             read_so_far(message_at(old(self).source), under_of(raw), raw.len() as int, whole),
                         ),
+            picks_beside(path.steps@, whole) && !path.timed && is_message(old(self).source)
+                && profile.says().language == "yaral"@
+                && laid_out(old(self).depths@, message_at(old(self).source))
+                ==> laid_out(final(self).depths@, message_at(old(self).source))
+                    && opens_more(final(self).depths@, old(self).depths@)
+                    && opens_more_none(final(self).depths@, old(self).depths@),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -1732,6 +1756,8 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             let ghost plain = exists|raw: Seq<Raw>| #[trigger] as_plain(raw);
             let ghost raw = choose|raw: Seq<Raw>| #[trigger] as_plain(raw);
             let ghost under = raw.map_values(|step: Raw| step_of(step));
+            let ghost aside = picks_beside(path.steps@, whole) && !path.timed && is_message(self.source)
+                && profile.says().language == "yaral"@ && laid_out(self.depths@, of);
         }
         proof! {
             assert forall|x: Seq<Raw>| #[trigger]
@@ -1768,6 +1794,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                 from > 0 ==> ends_repeated(all.take(from as int)) && !(whole && from == len),
                 i == len && !whole && ends_repeated(all) ==> from == len,
                 self.keeps(*old(self)),
+                aside ==> from == 0 && *self == *old(self) && picks_beside(path.steps@, whole),
                 element is None ==> depth == 0,
                 element is Some ==> depth > 0,
                 old(self).right() && is_message(old(self).source) && (exists|raw: Seq<Raw>| #[trigger]
@@ -1798,6 +1825,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             }
             let repeated = matches!(path.steps[i], Step::Field { repeated: true, .. });
             if repeated && !(whole && i + 1 == len) {
+                proof! { assert(!aside); }
                 let shown = written(slice_subrange(path.steps.as_slice(), 0, i + 1));
                 proof! {
                     assert(all_said(path.steps@.subrange(0, i + 1)) =~= all.take(i + 1));
@@ -2031,6 +2059,22 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                     }
                 }
                 assert(set_ready(self.depths@, of, depth as int, r, name@, value));
+            }
+        }
+        proof! {
+            if aside {
+                let k = choose|k: int| 0 <= k < path.steps@.len() && !((#[trigger] path.steps@[k]) is Field);
+                assert(all[k] == said(path.steps@[k]));
+                lemma_written_beside(all, k);
+                if let Some(z) = filler {
+                    assert forall|w: World, s: Scope| #[trigger] gives_some(w, value, s) by {
+                        assert(gives_some(w, read, s));
+                        let v = choose|v: Value| #[trigger] worth(w, read, s, v);
+                        assert(worth(w, z, s, stand_in(w, list, path.zero)));
+                        assert(worth(w, value, s, if v is Missing { stand_in(w, list, path.zero) } else { v }));
+                    }
+                }
+                assert(answers(value));
             }
         }
         self.set(depth, name.as_str(), value);

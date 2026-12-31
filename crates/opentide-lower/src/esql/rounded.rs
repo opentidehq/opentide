@@ -42,13 +42,15 @@ use super::meaning::{self, Asked};
 use super::texts_proof::{lemma_call_value, lemma_part};
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
+use crate::form::Predicate;
+#[cfg(verus_keep_ghost)]
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::filled::{elsewhere, stays_worth};
+use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::{asks, worth};
 
@@ -372,6 +374,21 @@ proof fn lemma_left_says(l: Lower<'_>, r: Val, of: Expr, c: Call, stands: Stands
         ) implies super::fits::const_agrees(r.term.formal(), meaning::value(q, of)) by {
         lemma_left_at(l, r, of, c, stands, q, w, at);
     }
+    assert forall|p: Predicate, q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))]
+        get(r.term.formal(), "bool"@) == Some(p.formal()) && fits(l, q, w, at) && covered(
+            q,
+            stands.choosing,
+            of,
+        ) && steady(q, stands, of) implies stays_truth(
+        w,
+        p,
+        at,
+        meaning::as_truth(meaning::value(q, of)),
+    ) by {
+        lemma_left_at(l, r, of, c, stands, q, w, at);
+        assert(stays_truth(w, p, at, meaning::as_truth(meaning::value(q, c.args@[0]))));
+    }
 }
 
 /// A number that the query writes, where a proved rounding is said to be it: that is never
@@ -476,6 +493,9 @@ proof fn lemma_left_at(
         stays_worth(w, r.term, at, meaning::value(q, of)),
         r.one ==> !(meaning::value(q, of) is List),
         super::fits::const_agrees(r.term.formal(), meaning::value(q, of)),
+        meaning::value(q, of) == meaning::value(q, c.args@[0]),
+        covered(q, stands.choosing, c.args@[0]),
+        steady(q, stands, c.args@[0]),
 {
     hide(covered);
     hide(steady);

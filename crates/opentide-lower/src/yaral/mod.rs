@@ -11,19 +11,32 @@
 //! Verus: pending #5246
 
 mod absent;
+#[cfg(verus_keep_ghost)]
+mod absent_rows;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
 mod arrays;
+#[cfg(verus_keep_ghost)]
+mod beside;
 mod boxed;
 mod boxes;
 mod captures;
+mod carried;
 mod catalogue;
+#[cfg(verus_keep_ghost)]
+mod chosen;
 mod clauses;
 mod coded;
 mod columns;
 mod compare;
+#[cfg(verus_keep_ghost)]
+mod conditions;
+#[cfg(verus_keep_ghost)]
+mod counts;
 mod dates;
+#[cfg(verus_keep_ghost)]
+mod depths;
 mod each;
 #[cfg(verus_keep_ghost)]
 mod event_rows;
@@ -36,15 +49,25 @@ mod funcs;
 mod gathering;
 #[cfg(verus_keep_ghost)]
 mod grouped;
+#[cfg(verus_keep_ghost)]
+mod joint;
+#[cfg(verus_keep_ghost)]
+mod keyed;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod laid;
 mod letters;
+#[cfg(verus_keep_ghost)]
+mod lines;
 mod listed;
 mod lists;
+#[cfg(verus_keep_ghost)]
+mod matched;
 mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+#[cfg(verus_keep_ghost)]
+mod members;
 mod named;
 mod nested;
 #[cfg(verus_keep_ghost)]
@@ -58,17 +81,25 @@ mod own;
 mod own_rows;
 #[cfg(verus_keep_ghost)]
 mod page;
+mod paired;
 mod parts;
 mod patterns;
+mod picks;
 mod plans;
 mod quantify;
 mod query;
+mod read_rows;
 mod readings;
 mod setup;
 mod several;
 mod shape;
 #[cfg(verus_keep_ghost)]
 mod shows;
+#[cfg(verus_keep_ghost)]
+mod sifted;
+mod sliding;
+#[cfg(verus_keep_ghost)]
+mod spans;
 #[cfg(verus_keep_ghost)]
 mod spelled;
 mod stamps;
@@ -82,6 +113,7 @@ mod trims;
 #[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
+mod windows;
 mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
