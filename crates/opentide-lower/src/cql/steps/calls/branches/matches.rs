@@ -226,7 +226,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
-            old(self).depth < DEPTH,
+            old(self).depth < DEPTH / 4,
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,

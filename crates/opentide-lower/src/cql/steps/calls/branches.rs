@@ -1,4 +1,5 @@
-//! `case { }` in its usual form: each branch is filters, then at most one assignment.
+//! `case { }` in its usual form: each branch is filters, then at most one assignment, or
+//! several that each assign a literal to a field of its own.
 //!
 //! Such a statement is one filter, which keeps the events that some branch takes, and one
 //! `map`, which gives each field that a branch assigns what the first branch that takes the
@@ -13,6 +14,7 @@
 use super::*;
 use crate::esql::value::stored;
 use crate::form::{Plan, Term};
+use opentide_cql::reading::Expr;
 use opentide_cql::reading::Stage as Written;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Step;
@@ -22,11 +24,20 @@ use opentide_semantics::env::{Scope, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::kept_columns::lemma_with;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, value_at};
+use opentide_semantics::value::{Record, own, value_at, with};
+
+#[cfg(verus_keep_ghost)]
+use super::super::super::compared::lemma_written;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::columns::can_set;
+#[cfg(verus_keep_ghost)]
+use super::super::super::flow::layouts::{lemma_fields_set, lemma_sets_in, of_the_event, sets};
 
 #[cfg(verus_keep_ghost)]
 use crate::made::{says, says_plan};
@@ -110,8 +121,8 @@ pub ghost struct Arm {
     pub guard: Test,
     /// Whether the pipeline keeps an event that is this row.
     pub test: Test,
-    /// The field it assigns, and what it assigns to it.
-    pub to: Option<(Text, flow::Says)>,
+    /// The fields it assigns, one after another, and what it assigns to each.
+    pub to: Seq<(Text, flow::Says)>,
     /// The stages of its pipeline.
     pub stages: Seq<Stage>,
 }
@@ -132,11 +143,133 @@ pub open spec fn whole(arm: Arm) -> Test {
     |q: Asked| (arm.guard)(q) && (arm.test)(q)
 }
 
+/// The event with some assignments made, one after another, each value asked of one row.
+pub open spec fn assigned_all(e: Event, to: Seq<(Text, flow::Says)>, q: Asked) -> Event
+    decreases to.len(),
+{
+    if to.len() == 0 {
+        e
+    } else {
+        rows::assigned(assigned_all(e, to.drop_last(), q), to.last().0, (to.last().1)(q))
+    }
+}
+
 /// What a branch makes of an event that it takes.
 pub open spec fn arm_after(arm: Arm, q: Asked, e: Event) -> Event {
-    match arm.to {
-        Some(t) => rows::assigned(e, t.0, (t.1)(q)),
-        None => e,
+    assigned_all(e, arm.to, q)
+}
+
+/// The same, as what is made of an event.
+spec fn assigning(to: Seq<(Text, flow::Says)>) -> spec_fn(Asked, Event) -> Event {
+    |q: Asked, e: Event| assigned_all(e, to, q)
+}
+
+/// Whether a value is the same of every row, and one string, as that of a literal is.
+spec fn steady(says: flow::Says) -> bool {
+    &&& forall|a: Asked, b: Asked| #[trigger] says(a) == #[trigger] says(b)
+    &&& forall|q: Asked| settled(#[trigger] says(q)) && one_string(says(q))
+}
+
+/// Whether no field is assigned twice.
+spec fn distinct(to: Seq<(Text, flow::Says)>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < to.len() && 0 <= j < to.len() && i != j ==> (#[trigger] to[i]).0 != (
+        #[trigger] to[j]).0
+}
+
+/// What is assigned to a field.
+spec fn given_of(to: Seq<(Text, flow::Says)>, name: Text) -> Option<flow::Says>
+    decreases to.len(),
+{
+    if to.len() == 0 {
+        None
+    } else if to.last().0 == name {
+        Some(to.last().1)
+    } else {
+        given_of(to.drop_last(), name)
+    }
+}
+
+proof fn lemma_given_of(to: Seq<(Text, flow::Says)>, name: Text)
+    ensures
+        given_of(to, name) is None ==> forall|i: int|
+            0 <= i < to.len() ==> (#[trigger] to[i]).0 != name,
+        given_of(to, name) is Some ==> exists|i: int|
+            0 <= i < to.len() && (#[trigger] to[i]).0 == name && to[i].1 == given_of(to, name)->0,
+    decreases to.len(),
+{
+    if to.len() > 0 {
+        let less = to.drop_last();
+        lemma_given_of(less, name);
+        assert(to[to.len() - 1] == to.last());
+        if to.last().0 != name {
+            assert(given_of(to, name) == given_of(less, name));
+            if given_of(to, name) is None {
+                assert forall|i: int| 0 <= i < to.len() implies (#[trigger] to[i]).0 != name by {
+                    if i < less.len() {
+                        assert(less[i] == to[i]);
+                    }
+                }
+            } else {
+                let i = choose|i: int|
+                    0 <= i < less.len() && (#[trigger] less[i]).0 == name && less[i].1 == given_of(
+                        less,
+                        name,
+                    )->0;
+                assert(less[i] == to[i]);
+            }
+        }
+    }
+}
+
+/// The value that the one assignment to a field has.
+proof fn lemma_given_at(to: Seq<(Text, flow::Says)>, j: int)
+    requires
+        distinct(to),
+        0 <= j < to.len(),
+    ensures
+        given_of(to, to[j].0) == Some(to[j].1),
+{
+    lemma_given_of(to, to[j].0);
+    assert(given_of(to, to[j].0) is Some);
+    let i = choose|i: int|
+        0 <= i < to.len() && (#[trigger] to[i]).0 == to[j].0 && to[i].1 == given_of(to, to[j].0)->0;
+    assert(i == j);
+}
+
+/// What a field holds behind the assignments of a branch.
+proof fn lemma_assigned_all(e: Event, to: Seq<(Text, flow::Says)>, q: Asked, name: Text)
+    requires
+        distinct(to),
+    ensures
+        assigned_all(e, to, q)(name) == match given_of(to, name) {
+            Some(says) => or_else(says(q), e(name)),
+            None => e(name),
+        },
+    decreases to.len(),
+{
+    if to.len() > 0 {
+        let less = to.drop_last();
+        assert(distinct(less)) by {
+            assert forall|i: int, j: int|
+                0 <= i < less.len() && 0 <= j < less.len() && i != j implies (#[trigger] less[i]).0
+                != (#[trigger] less[j]).0 by {
+                assert(less[i] == to[i] && less[j] == to[j]);
+            }
+        }
+        lemma_assigned_all(e, less, q, name);
+        assert(to[to.len() - 1] == to.last());
+        if to.last().0 == name {
+            lemma_given_of(less, name);
+            if given_of(less, name) is Some {
+                let i = choose|i: int|
+                    0 <= i < less.len() && (#[trigger] less[i]).0 == name && less[i].1 == given_of(
+                        less,
+                        name,
+                    )->0;
+                assert(to[i] == less[i]);
+            }
+        }
     }
 }
 
@@ -221,12 +354,8 @@ spec fn given_or_field(given: flow::Says, name: Text) -> flow::Says {
 /// What a field holds behind one branch.
 spec fn arm_says(arm: Arm, name: Text) -> flow::Says {
     |q: Asked|
-        match arm.to {
-            Some(t) => if t.0 == name {
-                or_else((t.1)(q), field(q, name))
-            } else {
-                field(q, name)
-            },
+        match given_of(arm.to, name) {
+            Some(says) => or_else(says(q), field(q, name)),
             None => field(q, name),
         }
 }
@@ -236,9 +365,19 @@ spec fn named(arms: Seq<Arm>, to: Seq<(Text, bool)>) -> bool {
     &&& forall|i: int, j: int|
         0 <= i < to.len() && 0 <= j < to.len() && i != j ==> (#[trigger] to[i]).0 != (
         #[trigger] to[j]).0
-    &&& forall|k: int|
-        0 <= k < arms.len() && (#[trigger] arms[k]).to is Some ==> exists|i: int|
-            0 <= i < to.len() && (#[trigger] to[i]).0 == (arms[k].to->0).0
+    &&& forall|k: int| 0 <= k < arms.len() ==> distinct((#[trigger] arms[k]).to)
+    &&& forall|k: int, a: int|
+        0 <= k < arms.len() && 0 <= a < arms[k].to.len() ==> among(to, (#[trigger] arms[k].to[a]).0)
+}
+
+/// Whether a field is one of those that are set.
+spec fn among(to: Seq<(Text, bool)>, name: Text) -> bool {
+    exists|i: int| 0 <= i < to.len() && (#[trigger] to[i]).0 == name
+}
+
+/// Whether a field is one of those names.
+spec fn listed(names: Seq<String>, name: Text) -> bool {
+    exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name
 }
 
 /// The values that the columns are set to.
@@ -280,18 +419,24 @@ proof fn lemma_set_is_after(
         assert(e(name) == field(q, name));
         let columns = columns_of(to);
         lemma_last(columns, column_of(name));
+        assert(distinct(arms[k].to));
+        lemma_assigned_all(e, arm.to, q, name);
         let i = last_of(columns, column_of(name));
         if i >= 0 {
             assert(columns[i] == column_of(to[i].0));
             lemma_columns_apart(to[i].0, name);
             assert(to[i].0 == name);
             assert(set(name) == field_says(arms, name)(q));
+            assert(set(name) == arm_says(arms[k], name)(q));
         } else {
             assert(set(name) == e(name));
-            if arm.to is Some && (arm.to->0).0 == name {
-                assert(arms[k].to is Some);
-                let j = choose|j: int|
-                    0 <= j < to.len() && (#[trigger] to[j]).0 == (arms[k].to->0).0;
+            lemma_given_of(arm.to, name);
+            if given_of(arm.to, name) is Some {
+                let a = choose|a: int|
+                    0 <= a < arm.to.len() && (#[trigger] arm.to[a]).0 == name && arm.to[a].1
+                        == given_of(arm.to, name)->0;
+                assert(among(to, arms[k].to[a].0));
+                let j = choose|j: int| 0 <= j < to.len() && (#[trigger] to[j]).0 == name;
                 assert(columns[j] == column_of(name));
                 assert(columns.contains(column_of(name)));
             }
@@ -945,72 +1090,254 @@ proof fn lemma_and_filter(query: Text, cols: Layout, stages: Seq<Stage>, test: T
     }
 }
 
-/// An assignment after filters.
+/// One assignment to an event that is that of a row: the row with the column set.
+proof fn lemma_row_one(g: Ground, query: Text, had: Layout, x: Event, name: Text, v: Value) -> (r: (
+    Layout,
+    Event,
+))
+    requires
+        genuine(g, query, had, x),
+        can_set(had, name),
+        !(v is Missing),
+        settled(v),
+        one_string(v),
+    ensures
+        genuine(g, query, r.0, r.1),
+        forall|n: Text|
+            n.len() > 0 ==> #[trigger] r.1(n) == if n == name {
+                v
+            } else {
+                x(n)
+            },
+        r.0.lists == had.lists,
+{
+    let one = seq![(name, false)];
+    let values = seq![v];
+    let row = row_of(x);
+    let new = with(row, column_of(name), v);
+    assert(columns_of(one) =~= seq![column_of(name)]);
+    assert(sets(row, new, one, values)) by {
+        assert forall|c: Text| !own(c) || of_the_event(c) implies #[trigger] value_at(new, c) == {
+            let i = last_of(columns_of(one), c);
+            if i >= 0 {
+                values[i]
+            } else {
+                value_at(row, c)
+            }
+        } by {
+            lemma_last(columns_of(one), c);
+            lemma_with(row, column_of(name), v, c);
+        }
+    }
+    assert forall|i: int| 0 <= i < one.len() implies can_set(had, (#[trigger] one[i]).0) && settled(
+        values[i],
+    ) && one_string(values[i]) && (one[i].1 ==> numeral(values[i]) || values[i] is Missing) by {}
+    lemma_fields_set(g, query, had, row, new, one, values);
+    let after = sets_in(had, one);
+    lemma_sets_in(had, one);
+    let made = event_of(g, query, after, new);
+    lemma_genuine(g, query, after, new);
+    assert forall|n: Text| n.len() > 0 implies #[trigger] made(n) == if n == name {
+        v
+    } else {
+        x(n)
+    } by {
+        assert(made(n) == with_all(x, one, values)(n));
+        lemma_last(columns_of(one), column_of(n));
+        lemma_columns_apart(n, name);
+        lemma_columns_apart(name, n);
+    }
+    (after, made)
+}
+
+/// The event that assignments of literals made is that of a row: the row with the columns
+/// set.
+proof fn lemma_row_after(
+    g: Ground,
+    query: Text,
+    cols: Layout,
+    e: Event,
+    to: Seq<(Text, flow::Says)>,
+    q: Asked,
+) -> (r: (Layout, Event))
+    requires
+        genuine(g, query, cols, e),
+        forall|i: int| 0 <= i < to.len() ==> can_set(cols, (#[trigger] to[i]).0) && steady(to[i].1),
+    ensures
+        genuine(g, query, r.0, r.1),
+        alike(r.1, assigned_all(e, to, q)),
+        r.0.lists == cols.lists,
+        to.len() == 0 ==> r.0 == cols && r.1 == e,
+    decreases to.len(),
+{
+    if to.len() == 0 {
+        (cols, e)
+    } else {
+        let less = to.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies can_set(cols, (#[trigger] less[i]).0)
+            && steady(less[i].1) by {
+            assert(less[i] == to[i]);
+        }
+        let (had, x) = lemma_row_after(g, query, cols, e, less, q);
+        assert(to[to.len() - 1] == to.last());
+        let name = to.last().0;
+        let v = (to.last().1)(q);
+        if v is Missing {
+            assert(assigned_all(e, to, q) == assigned_all(e, less, q));
+            (had, x)
+        } else {
+            assert(can_set(had, name));
+            assert(settled(v) && one_string(v));
+            let (after, made) = lemma_row_one(g, query, had, x, name, v);
+            assert forall|n: Text| n.len() > 0 implies #[trigger] made(n) == assigned_all(e, to, q)(
+                n,
+            ) by {
+                assert(x(n) == assigned_all(e, less, q)(n));
+            }
+            (after, made)
+        }
+    }
+}
+
+/// An assignment after filters, or after filters and assignments of literals.
 proof fn lemma_then_assign(
     query: Text,
     cols: Layout,
     stages: Seq<Stage>,
     test: Test,
+    had: Seq<(Text, flow::Says)>,
     name: Text,
     value: flow::Says,
 )
     requires
-        gives_for(query, cols, stages, test, unchanged()),
+        gives_for(query, cols, stages, test, assigning(had)),
+        had.len() > 0 ==> stages.len() > 0 && steady(value),
+        forall|i: int|
+            0 <= i < had.len() ==> can_set(cols, (#[trigger] had[i]).0) && steady(had[i].1),
     ensures
         gives_for(
             query,
             cols,
             stages.push(each_by(assigns(name, value))),
             test,
-            |q: Asked, e: Event| rows::assigned(e, name, value(q)),
+            assigning(had.push((name, value))),
         ),
 {
     let stage = each_by(assigns(name, value));
     let more = stages.push(stage);
-    let after = |q: Asked, e: Event| rows::assigned(e, name, value(q));
+    let to = had.push((name, value));
     assert(more.drop_last() =~= stages);
+    assert(to.drop_last() =~= had);
     assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, cols, e) implies {
         let q = of_event(g, query, cols, e);
         let may = one_after_another(starts(g, seq![e]), more);
-        &&& test(q) ==> may(g, seq![after(q, e)])
+        &&& test(q) ==> may(g, seq![assigning(to)(q, e)])
         &&& !test(q) ==> may(g, Seq::<Event>::empty())
     } by {
         let q = of_event(g, query, cols, e);
         let was = one_after_another(starts(g, seq![e]), stages);
         let may = one_after_another(starts(g, seq![e]), more);
         assert(may == behind(was, stage));
-        let given = if test(q) {
-            seq![e]
-        } else {
-            Seq::<Event>::empty()
-        };
-        let made = if test(q) {
-            seq![after(q, e)]
-        } else {
-            Seq::<Event>::empty()
-        };
-        assert(was(g, given)) by {
-            assert(genuine(g, query, cols, e));
-        }
-        assert(stage(g, given, made)) by {
-            let does = assigns(name, value);
-            assert forall|i: int| 0 <= i < given.len() implies does(
-                g,
-                given[i],
-                #[trigger] made[i],
-            ) by {
-                assert(given[i] == e && made[i] == after(q, e));
-                assert(crate::cql::flow::is_row(g, q, e));
+        if test(q) {
+            let (after, x) = lemma_row_after(g, query, cols, e, had, q);
+            let given = seq![x];
+            assert(was(g, seq![assigning(had)(q, e)]));
+            assert(assigning(had)(q, e) == assigned_all(e, had, q));
+            assert(was(g, given)) by {
+                if had.len() == 0 {
+                    assert(assigned_all(e, had, q) == x);
+                } else {
+                    lemma_behind_closed(
+                        one_after_another(starts(g, seq![e]), stages.drop_last()),
+                        stages.last(),
+                    );
+                    assert(all_alike(seq![assigned_all(e, had, q)], given)) by {
+                        assert forall|i: int| 0 <= i < 1 implies alike(
+                            #[trigger] seq![assigned_all(e, had, q)][i],
+                            given[i],
+                        ) by {}
+                    }
+                }
             }
+            let asked_here = of_event(g, query, after, x);
+            let y = rows::assigned(x, name, value(asked_here));
+            let made = seq![y];
+            assert(value(asked_here) == value(q)) by {
+                if had.len() == 0 {
+                    assert(after == cols && x == e);
+                }
+            }
+            assert(stage(g, given, made)) by {
+                let does = assigns(name, value);
+                assert forall|i: int| 0 <= i < given.len() implies does(
+                    g,
+                    given[i],
+                    #[trigger] made[i],
+                ) by {
+                    assert(given[i] == x && made[i] == y);
+                    assert(crate::cql::flow::is_row(g, asked_here, x));
+                }
+            }
+            let target = seq![assigning(to)(q, e)];
+            assert(all_alike(made, target)) by {
+                assert forall|i: int| 0 <= i < made.len() implies alike(
+                    #[trigger] made[i],
+                    target[i],
+                ) by {
+                    assert(assigning(to)(q, e) == rows::assigned(
+                        assigned_all(e, had, q),
+                        name,
+                        value(q),
+                    ));
+                }
+            }
+            assert(was(g, given) && stage(g, given, made) && all_alike(made, target));
+            assert(may(g, target));
+        } else {
+            let none = Seq::<Event>::empty();
+            assert(was(g, none));
+            assert(stage(g, none, none));
+            assert(all_alike(none, none));
+            assert(was(g, none) && stage(g, none, none) && all_alike(none, none));
         }
-        assert(all_alike(made, made)) by {
-            assert forall|i: int| 0 <= i < made.len() implies alike(
-                #[trigger] made[i],
-                made[i],
-            ) by {}
-        }
-        assert(was(g, given) && stage(g, given, made) && all_alike(made, made));
-        assert(may(g, made));
+    }
+}
+
+/// Whether an expression is a literal.
+spec fn literal(expr: Expr) -> bool {
+    expr.is is Text || expr.is is Number || expr.is is Signed || expr.is is Bool
+}
+
+/// A literal is one string, the same of every row.
+proof fn lemma_literal(expr: Expr, depth: nat)
+    requires
+        literal(expr),
+        depth < DEPTH,
+    ensures
+        steady(|q: Asked| meaning::value(q, expr, depth)),
+{
+    let says = |q: Asked| meaning::value(q, expr, depth);
+    let v = match expr.is {
+        Kind::Text(s) => Value::Str(s@),
+        Kind::Number(s) => meaning::written_number(s@),
+        Kind::Signed(s) => meaning::written_number(s@),
+        Kind::Bool(b, _) => Value::Bool(b),
+        _ => Value::Missing,
+    };
+    assert forall|q: Asked| #[trigger] says(q) == v by {}
+    match expr.is {
+        Kind::Number(s) => lemma_written(s@),
+        Kind::Signed(s) => lemma_written(s@),
+        _ => {},
+    }
+    assert(one_string(v));
+    assert(settled(v));
+    assert forall|a: Asked, b: Asked| #[trigger] says(a) == #[trigger] says(b) by {
+        assert(says(a) == v);
+        assert(says(b) == v);
+    }
+    assert forall|q: Asked| settled(#[trigger] says(q)) && one_string(says(q)) by {
+        assert(says(q) == v);
     }
 }
 
@@ -1034,38 +1361,46 @@ proof fn lemma_all_of_push(of: Seq<Test>, one: Test)
     }
 }
 
+/// Whether what a `map` is to set is what an arm assigns.
+spec fn set_ok(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    one: (String, Term, bool),
+    to: (Text, flow::Says),
+) -> bool {
+    &&& to.0 == one.0@
+    &&& one.0@.len() > 0
+    &&& can_set(cols, one.0@)
+    &&& worth_there(names, query, cols, one.1, to.1)
+    &&& holds_field(names, query, cols, to.1, one.2)
+}
+
 /// Whether a branch is read as `arm`, and the module's parts say what it does.
 spec fn branch_ok(
     names: Names,
     query: Text,
     cols: Layout,
     test: Predicate,
-    set: Option<(String, Term, bool)>,
+    set: Seq<(String, Term, bool)>,
     arm: Arm,
 ) -> bool {
     &&& true_there(names, query, cols, test, whole(arm))
-    &&& match set {
-        Some((name, value, number)) => arm.to matches Some(t) && t.0 == name@ && name@.len() > 0
-            && can_set(cols, name@) && worth_there(names, query, cols, value, t.1) && holds_field(
-            names,
-            query,
-            cols,
-            t.1,
-            number,
-        ),
-        None => arm.to is None,
-    }
+    &&& set.len() == arm.to.len()
+    &&& distinct(arm.to)
+    &&& forall|i: int|
+        0 <= i < set.len() ==> set_ok(names, query, cols, #[trigger] set[i], arm.to[i])
     &&& arm_reads(query, cols, arm)
 }
 
 } // verus!
 
-/// One branch, lowered: the test that picks its rows, and the field it then sets, with
+/// One branch, lowered: the test that picks its rows, and the fields it then sets, each with
 /// whether that is a number.
 #[verus_verify]
 struct Picked {
     test: Predicate,
-    set: Option<(String, Term, bool)>,
+    set: Vec<(String, Term, bool)>,
     #[cfg(verus_keep_ghost_body)]
     arm: Ghost<Arm>,
 }
@@ -1073,7 +1408,7 @@ struct Picked {
 verus! {
 
 spec fn picked_ok(names: Names, query: Text, cols: Layout, one: Picked) -> bool {
-    branch_ok(names, query, cols, one.test, one.set, one.arm@)
+    branch_ok(names, query, cols, one.test, one.set@, one.arm@)
 }
 
 /// The arms of the branches that are lowered.
@@ -1082,6 +1417,16 @@ spec fn arms_of(of: Seq<Picked>) -> Seq<Arm> {
 }
 
 } // verus!
+
+/// Whether an expression is a literal.
+#[verus_verify]
+#[verus_spec(r => ensures r == literal(*expr))]
+fn is_literal(expr: &Expr) -> bool {
+    matches!(
+        expr.is,
+        Kind::Text(_) | Kind::Number(_) | Kind::Signed(_) | Kind::Bool(..)
+    )
+}
 
 /// Whether a function is one of those that only filter.
 #[verus_verify]
@@ -1099,13 +1444,14 @@ fn only_filters(name: &str) -> bool {
         || name == "array:exists"
 }
 
-/// Whether a branch is filters and then at most one assignment, by its stages alone.
+/// Whether a branch is filters and then assignments, by its stages alone.
 #[verus_verify]
 fn is_usual_branch(pipeline: &Pipeline) -> bool {
     let steps = pipeline.steps.as_slice();
     if steps.is_empty() {
         return false;
     }
+    let mut assigned = false;
     let mut j = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant j <= steps@.len(),
@@ -1113,11 +1459,14 @@ fn is_usual_branch(pipeline: &Pipeline) -> bool {
     ))]
     while j < steps.len() {
         let usual = match &steps[j].is {
-            Written::Filter(_) => true,
+            Written::Filter(_) => !assigned,
             Written::Call(call) | Written::Not(call) | Written::Into(_, Called::Plain(call)) => {
-                only_filters(call.name.as_str())
+                !assigned && only_filters(call.name.as_str())
             }
-            Written::Assign(_) => j == steps.len() - 1,
+            Written::Assign(_) => {
+                assigned = true;
+                true
+            }
             _ => false,
         };
         if !usual {
@@ -1128,7 +1477,7 @@ fn is_usual_branch(pipeline: &Pipeline) -> bool {
     true
 }
 
-/// Whether every branch is filters and then at most one assignment, so that nothing is made
+/// Whether every branch is filters and then assignments, so that nothing is made
 /// of a statement of another form.
 #[verus_verify]
 fn is_usual(branches: &[Pipeline]) -> bool {
@@ -1220,6 +1569,7 @@ impl Lowerer<'_> {
                 self.query@ == query,
                 self.depth as nat == depth + 1,
                 self.depth == old(self).depth + 1,
+                old(self).depth < DEPTH / 4,
                 flow.cols.layout() == cols,
                 *flow == *old(flow),
                 forall|k: int| 0 <= k < i ==> {
@@ -1362,6 +1712,7 @@ impl Lowerer<'_> {
                 &&& worth_there(old(self).plans(), old(self).query@, cols.layout(), value, says)
                 &&& holds_field(old(self).plans(), old(self).query@, cols.layout(), says, number)
                 &&& (assignment.value.is matches Kind::Call(c) ==> family(c.name@, argument(args_of(c), "index"@) is Some) is Other)
+                &&& (literal(*assignment.value) && old(self).depth < DEPTH ==> steady(says))
             },
     )]
     #[expect(clippy::collapsible_if, reason = "Verus has no `let` in a condition")]
@@ -1387,6 +1738,11 @@ impl Lowerer<'_> {
             }
         }
         let (value, number) = self.valued(&assignment.value, cols);
+        proof! {
+            if literal(*assignment.value) && old(self).depth < DEPTH {
+                lemma_literal(*assignment.value, old(self).depth as nat);
+            }
+        }
         Some((name, value, number))
     }
 
@@ -1394,6 +1750,7 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
@@ -1414,17 +1771,21 @@ impl Lowerer<'_> {
             let ghost means = step_means(query, depth);
             let ghost mut says: Seq<Test> = Seq::empty();
             let ghost mut stages: Seq<Stage> = Seq::empty();
-            let ghost mut to: Option<(Text, flow::Says)> = None;
+            let ghost mut to: Seq<(Text, flow::Says)> = Seq::empty();
         }
         let steps = pipeline.steps.as_slice();
         if steps.is_empty() {
             return None;
         }
         let mut tests: Vec<Predicate> = Vec::new();
-        let mut set: Option<(String, Term, bool)> = None;
+        let mut set: Vec<(String, Term, bool)> = Vec::new();
+        // Whether every value that is assigned so far is a literal: a second assignment reads
+        // the event that the first one changed, and only a literal is the same of both.
+        let mut fixed = true;
         let mut i = 0;
         proof! {
             assert(steps@.take(0) =~= Seq::empty());
+            assert(assigning(to) =~= unchanged());
             assert(gives_for(query, layout, stages, all_of(says), unchanged())) by {
                 assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, layout, e) implies {
                     let q = of_event(g, query, layout, e);
@@ -1454,18 +1815,31 @@ impl Lowerer<'_> {
                 forall|k: int| 0 <= k < i ==> per_event(#[trigger] steps@[k]),
                 tests@.len() == says.len(),
                 forall|k: int| 0 <= k < says.len() ==> true_there(plans, query, layout, #[trigger] tests@[k], says[k]),
-                match set {
-                    Some((name, value, number)) => i == steps@.len() && (to matches Some(t) && t.0 == name@
-                        && name@.len() > 0 && can_set(layout, name@) && worth_there(plans, query, layout, value, t.1)
-                        && holds_field(plans, query, layout, t.1, number)
-                        && gives_for(query, layout, stages, all_of(says), |q: Asked, e: Event| rows::assigned(e, t.0, (t.1)(q)))),
-                    None => to is None && gives_for(query, layout, stages, all_of(says), unchanged()),
-                },
+                depth < DEPTH,
+                set@.len() == to.len(),
+                set@.len() <= i,
+                distinct(to),
+                to.len() > 0 ==> stages.len() > 0,
+                to.len() == 0 ==> fixed,
+                fixed ==> forall|k: int| 0 <= k < to.len() ==> steady((#[trigger] to[k]).1),
+                !fixed ==> to.len() == 1,
+                forall|k: int| 0 <= k < set@.len() ==> set_ok(plans, query, layout, #[trigger] set@[k], to[k]),
+                gives_for(query, layout, stages, all_of(says), assigning(to)),
             decreases steps@.len() - i,
         ))]
         while i < steps.len() {
             let step = &steps[i];
-            proof_decl! { let ghost (had, before) = (stages, says); }
+            proof_decl! { let ghost (had, before, was_to) = (stages, says, to); }
+            // A filter after an assignment may read what it set.
+            if !set.is_empty() && !matches!(&step.is, Written::Assign(_)) {
+                return None;
+            }
+            proof! {
+                if !(step.is is Assign) {
+                    assert(to =~= Seq::empty());
+                    assert(assigning(to) =~= unchanged());
+                }
+            }
             // The test that the step adds, for a step that is a filter.
             let test = match &step.is {
                 Written::Filter(filter) => {
@@ -1557,21 +1931,67 @@ impl Lowerer<'_> {
                     Some(test)
                 }
                 Written::Assign(assignment) => {
-                    if i != steps.len() - 1 {
+                    let literally = is_literal(&assignment.value);
+                    if !set.is_empty() && (!fixed || !literally) {
                         return None;
                     }
                     let (name, value, number) = self.usual_value(assignment, cols)?;
+                    let mut at = 0;
+                    #[cfg_attr(verus_keep_ghost, verus_spec(
+                        invariant
+                            at <= set@.len(),
+                            forall|k: int| 0 <= k < at ==> (#[trigger] set@[k]).0@ != name@,
+                        decreases set@.len() - at,
+                    ))]
+                    while at < set.len() && set[at].0.as_str() != name.as_str() {
+                        at += 1;
+                    }
+                    if at != set.len() {
+                        return None;
+                    }
                     proof_decl! { let ghost one: flow::Says = |q: Asked| meaning::value(q, *assignment.value, depth); }
                     proof! {
                         let stage = each_by(assigns(name@, one));
                         assert(assign_says(0, query, layout, *assignment, depth, stage, layout));
                         lemma_assign_means(0, query, layout, *assignment, depth, stage, layout);
                         assert(means_at(means, layout, *step, stage, layout));
-                        lemma_then_assign(query, layout, had, all_of(before), name@, one);
-                        to = Some((name@, one));
+                        assert forall|k: int| 0 <= k < was_to.len() implies can_set(layout, (#[trigger] was_to[k]).0)
+                            && steady(was_to[k].1) by {
+                            assert(set_ok(plans, query, layout, set@[k], was_to[k]));
+                        }
+                        lemma_then_assign(query, layout, had, all_of(before), was_to, name@, one);
+                        to = was_to.push((name@, one));
                         stages = had.push(stage);
+                        assert(distinct(to)) by {
+                            assert forall|a: int, b: int|
+                                0 <= a < to.len() && 0 <= b < to.len() && a != b implies (#[trigger] to[a]).0 != (#[trigger] to[b]).0 by {
+                                if a < was_to.len() {
+                                    assert(to[a] == was_to[a]);
+                                    assert(set_ok(plans, query, layout, set@[a], was_to[a]));
+                                }
+                                if b < was_to.len() {
+                                    assert(to[b] == was_to[b]);
+                                    assert(set_ok(plans, query, layout, set@[b], was_to[b]));
+                                }
+                            }
+                        }
                     }
-                    set = Some((name, value, number));
+                    fixed = fixed && literally;
+                    set.push((name, value, number));
+                    proof! {
+                        assert forall|k: int| 0 <= k < set@.len() implies set_ok(plans, query, layout, #[trigger] set@[k], to[k]) by {
+                            if k < was_to.len() {
+                                assert(to[k] == was_to[k]);
+                            }
+                        }
+                        if fixed {
+                            assert forall|k: int| 0 <= k < to.len() implies steady((#[trigger] to[k]).1) by {
+                                if k < was_to.len() {
+                                    assert(to[k] == was_to[k]);
+                                }
+                            }
+                        }
+                    }
                     None
                 }
                 _ => return None,
@@ -1589,9 +2009,10 @@ impl Lowerer<'_> {
         }
         proof! { assert(steps@.take(steps@.len() as int) =~= steps@); }
         proof_decl! { let ghost each = tests@; }
-        // The assignment is the last step. No node is its own: its place stands on the
-        // test that picks its events, as every stage has a place in the module.
-        let assigns = set.is_some();
+        // The assignments are the last steps. No node is their own: the place of the last
+        // stands on the test that picks their events, as every stage has a place in the
+        // module. That of each one before stands on a conjunction of that test alone.
+        let assigns = !set.is_empty();
         let place = if assigns {
             steps[steps.len() - 1].at
         } else {
@@ -1644,9 +2065,42 @@ impl Lowerer<'_> {
                         let may = one_after_another(starts(g, seq![e]), stages);
                         &&& (arm.test)(q) ==> may(g, seq![arm_after(arm, q, e)])
                         &&& !(arm.test)(q) ==> may(g, Seq::<Event>::empty())
-                    } by {}
+                    } by {
+                        let q = of_event(g, query, layout, e);
+                        assert(arm_after(arm, q, e) == assigning(to)(q, e));
+                    }
                 }
             }
+        }
+        let mut test = test;
+        let mut k = steps.len() - set.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= steps@.len(),
+                true_there(plans, query, layout, test, all_of(says)),
+            decreases steps@.len() - k,
+        ))]
+        while steps.len() - k > 1 {
+            proof_decl! { let ghost before = test; }
+            let one = vec![test];
+            proof_decl! { let ghost given = one@; }
+            test = placed::all(&self.s, one, steps[k].at);
+            proof! {
+                assert forall|w: World, here: Scope|
+                    has_plans(w, plans) && #[trigger] sound(ground(w), query, layout, here.row)
+                    implies #[trigger] true_when(w, test, here, all_of(says)(asked(ground(w), query, layout, here.row))) by {
+                    let is = all_of(says)(asked(ground(w), query, layout, here.row));
+                    let hold = seq![is];
+                    assert(each_when(w, given, here, hold)) by {
+                        assert(given.len() == 1 && given[0] == before);
+                        assert(true_when(w, before, here, is));
+                    }
+                    assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == is) by {
+                        assert(hold[0] == is);
+                    }
+                }
+            }
+            k += 1;
         }
         proof_with! { arm: Ghost(arm) }
         let picked = Picked { test, set };
@@ -1830,9 +2284,11 @@ impl Lowerer<'_> {
             forall|i: int, j: int|
                 0 <= i < r@.len() && 0 <= j < r@.len() && i != j ==> (#[trigger] r@[i])@ != (#[trigger] r@[j])@,
             forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i])@.len() > 0 && can_set(cols, r@[i]@),
-            forall|k: int|
-                0 <= k < picked@.len() && (#[trigger] picked@[k]).arm@.to is Some ==> exists|i: int|
-                    0 <= i < r@.len() && (#[trigger] r@[i])@ == (picked@[k].arm@.to->0).0,
+            forall|k: int, a: int|
+                0 <= k < picked@.len() && 0 <= a < picked@[k].arm@.to.len() ==> listed(
+                    r@,
+                    (#[trigger] picked@[k].arm@.to[a]).0,
+                ),
     )]
     fn assigned_names(&self, picked: &[Picked]) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
@@ -1844,19 +2300,40 @@ impl Lowerer<'_> {
                 forall|a: int, b: int|
                     0 <= a < names@.len() && 0 <= b < names@.len() && a != b ==> (#[trigger] names@[a])@ != (#[trigger] names@[b])@,
                 forall|a: int| 0 <= a < names@.len() ==> (#[trigger] names@[a])@.len() > 0 && can_set(cols, names@[a]@),
-                forall|k: int|
-                    0 <= k < i && (#[trigger] picked@[k]).arm@.to is Some ==> exists|a: int|
-                        0 <= a < names@.len() && (#[trigger] names@[a])@ == (picked@[k].arm@.to->0).0,
+                forall|k: int, a: int|
+                    0 <= k < i && 0 <= a < picked@[k].arm@.to.len() ==> listed(names@, (#[trigger] picked@[k].arm@.to[a]).0),
             decreases picked@.len() - i,
         ))]
         while i < picked.len() {
             proof! { assert(picked_ok(self.plans(), self.query@, cols, picked@[i as int])); }
-            proof_decl! { let ghost had = names@; }
-            if let Some((name, _, _)) = &picked[i].set {
+            let set = picked[i].set.as_slice();
+            proof_decl! { let ghost to = picked@[i as int].arm@.to; }
+            let mut j = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i < picked@.len(),
+                    j <= set@.len(),
+                    set@ == picked@[i as int].set@,
+                    to == picked@[i as int].arm@.to,
+                    set@.len() == to.len(),
+                    forall|k: int| 0 <= k < set@.len() ==> set_ok(self.plans(), self.query@, cols, #[trigger] set@[k], to[k]),
+                    forall|a: int, b: int|
+                        0 <= a < names@.len() && 0 <= b < names@.len() && a != b ==> (#[trigger] names@[a])@ != (#[trigger] names@[b])@,
+                    forall|a: int| 0 <= a < names@.len() ==> (#[trigger] names@[a])@.len() > 0 && can_set(cols, names@[a]@),
+                    forall|k: int, a: int|
+                        0 <= k < i && 0 <= a < picked@[k].arm@.to.len() ==> listed(names@, (#[trigger] picked@[k].arm@.to[a]).0),
+                    forall|a: int| 0 <= a < j ==> listed(names@, (#[trigger] to[a]).0),
+                decreases set@.len() - j,
+            ))]
+            while j < set.len() {
+                proof_decl! { let ghost had = names@; }
+                let name = &set[j].0;
+                proof! { assert(set_ok(self.plans(), self.query@, cols, set@[j as int], to[j as int])); }
                 let mut found = 0;
                 #[cfg_attr(verus_keep_ghost, verus_spec(
                     invariant
                         found <= names@.len(),
+                        names@ == had,
                         forall|a: int| 0 <= a < found ==> (#[trigger] names@[a])@ != name@,
                     decreases names@.len() - found,
                 ))]
@@ -1869,15 +2346,14 @@ impl Lowerer<'_> {
                 proof! {
                     let at = found as int;
                     assert(names@[at]@ == name@);
-                    assert forall|k: int|
-                        0 <= k < i + 1 && (#[trigger] picked@[k]).arm@.to is Some implies exists|a: int|
-                        0 <= a < names@.len() && (#[trigger] names@[a])@ == (picked@[k].arm@.to->0).0 by {
-                        if k < i {
-                            let a = choose|a: int| 0 <= a < had.len() && (#[trigger] had[a])@ == (picked@[k].arm@.to->0).0;
-                            assert(names@[a] == had[a]);
-                        }
+                    assert forall|n: Text| listed(had, n) implies #[trigger] listed(names@, n) by {
+                        let x = choose|x: int| 0 <= x < had.len() && (#[trigger] had[x])@ == n;
+                        assert(names@[x] == had[x]);
                     }
+                    assert(listed(names@, name@));
+                    assert(to[j as int].0 == name@);
                 }
+                j += 1;
             }
             i += 1;
         }
@@ -1920,27 +2396,47 @@ impl Lowerer<'_> {
             let ghost arm = one.arm@;
             let ghost says = arm_says(arm, name@);
         }
-        match &one.set {
-            Some((set, value, is)) if set.as_str() == name => {
-                proof_decl! { let ghost given = (arm.to->0).1; }
-                proof! { assert(says =~= given_or_field(given, name@)); }
-                if is_there(value) {
-                    proof_with! { Ghost(layout), Ghost(given), Ghost(name@) }
-                    self.constant_arm(value, *is, number)
-                } else {
-                    proof_with! { Ghost(layout), Ghost(given), Ghost(name@) }
-                    self.coalesce_arm(value, *is, (old, was), number, at)
+        proof! { assert(picked_ok(plans, query, layout, *one)); }
+        let set = one.set.as_slice();
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= set@.len(),
+                forall|k: int| 0 <= k < j ==> (#[trigger] set@[k]).0@ != name@,
+            decreases set@.len() - j,
+        ))]
+        while j < set.len() && set[j].0.as_str() != name {
+            j += 1;
+        }
+        if j == set.len() {
+            let r = old.again();
+            proof! {
+                lemma_given_of(arm.to, name@);
+                if given_of(arm.to, name@) is Some {
+                    let k = choose|k: int|
+                        0 <= k < arm.to.len() && (#[trigger] arm.to[k]).0 == name@ && arm.to[k].1 == given_of(arm.to, name@)->0;
+                    assert(set_ok(plans, query, layout, set@[k], arm.to[k]));
                 }
+                assert(says =~= (|q: Asked| field(q, name@)));
+                lemma_as_worth(plans, query, layout, r, *old, says);
+                lemma_holds_less(plans, query, layout, says, was, number && was);
             }
-            _ => {
-                let r = old.again();
-                proof! {
-                    assert(says =~= (|q: Asked| field(q, name@)));
-                    lemma_as_worth(plans, query, layout, r, *old, says);
-                    lemma_holds_less(plans, query, layout, says, was, number && was);
-                }
-                (r, number && was)
-            }
+            return (r, number && was);
+        }
+        let value = &set[j].1;
+        let is = set[j].2;
+        proof_decl! { let ghost given = arm.to[j as int].1; }
+        proof! {
+            assert(set_ok(plans, query, layout, set@[j as int], arm.to[j as int]));
+            lemma_given_at(arm.to, j as int);
+            assert(says =~= given_or_field(given, name@));
+        }
+        if is_there(value) {
+            proof_with! { Ghost(layout), Ghost(given), Ghost(name@) }
+            self.constant_arm(value, is, number)
+        } else {
+            proof_with! { Ghost(layout), Ghost(given), Ghost(name@) }
+            self.coalesce_arm(value, is, (old, was), number, at)
         }
     }
 
@@ -2228,9 +2724,10 @@ impl Lowerer<'_> {
                         lemma_first(arms, q, 0);
                         let first = first_from(arms, q, 0);
                         assert(picked_ok(plans, query, cols, picked@[first]));
-                        if arms[first].to is Some {
-                            let i = choose|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == (picked@[first].arm@.to->0).0;
+                        if arms[first].to.len() > 0 {
+                            assert(listed(names@, picked@[first].arm@.to[0].0));
                         }
+                        assert(arm_after(arms[first], q, m0[j]) == m0[j]);
                     }
                     lemma_taken(g, query, cols, arms, was.said@, b0, m0, m0, a);
                 }
@@ -2281,13 +2778,18 @@ impl Lowerer<'_> {
                     0 <= a < to.len() && 0 <= b < to.len() && a != b implies (#[trigger] to[a]).0 != (#[trigger] to[b]).0 by {
                     assert(names@[a]@ != names@[b]@);
                 }
-                assert forall|k: int|
-                    0 <= k < arms.len() && (#[trigger] arms[k]).to is Some implies exists|i: int|
-                    0 <= i < to.len() && (#[trigger] to[i]).0 == (arms[k].to->0).0 by {
+                assert forall|k: int| 0 <= k < arms.len() implies distinct((#[trigger] arms[k]).to) by {
                     assert(picked_ok(plans, query, cols, picked@[k]));
+                }
+                assert forall|k: int, a: int|
+                    0 <= k < arms.len() && 0 <= a < arms[k].to.len() implies among(
+                    to,
+                    (#[trigger] arms[k].to[a]).0,
+                ) by {
                     assert(arms[k] == picked@[k].arm@);
-                    let i = choose|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == (picked@[k].arm@.to->0).0;
-                    assert(to[i].0 == (arms[k].to->0).0);
+                    assert(listed(names@, picked@[k].arm@.to[a].0));
+                    let i = choose|i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == arms[k].to[a].0;
+                    assert(to[i].0 == arms[k].to[a].0);
                 }
             }
             assert(to.take(0) =~= Seq::empty());

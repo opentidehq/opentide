@@ -22728,5 +22728,73 @@
     "y": 2
    }
   ]
+ },
+ {
+  "name": "a branch of case{} assigns two literals",
+  "query": "case { x = \"a\" | y := 1 | z := \"q\" ; * | y := 2 } | table([n, y, z])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1,
+    "z": "q"
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
+ },
+ {
+  "name": "a branch of match{} assigns two literals",
+  "query": "x match { \"a\" => y := 1 | z := \"q\" ; * => y := 2 } | table([n, y, z])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1,
+    "z": "q"
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
  }
 ]
