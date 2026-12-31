@@ -162,7 +162,7 @@ pub(super) open spec fn terms_here(
     at: Scope,
 ) -> bool {
     let cols = cols_of(l.env);
-    fits(l, asked(t, cols, at.row), w, at) && keys_static(t, cols, of) && keys_row_ok(
+    fits(l, asked(t, cols, at.row), w, at) && keys_static(t, cols, of, flags) && keys_row_ok(
         t,
         cols,
         of,
@@ -200,11 +200,8 @@ pub(super) open spec fn ways_stand(
     flags: Seq<bool>,
 ) -> bool {
     forall|t: Told|
-        l.aggs is None && #[trigger] keys_static(t, cols_of(l.env), of) ==> ways(by) == all_ways(
-            cols_of(l.env),
-            of,
-            flags,
-        )
+        l.aggs is None && #[trigger] keys_static(t, cols_of(l.env), of, flags) ==> ways(by)
+            == all_ways(cols_of(l.env), of, flags)
 }
 
 /// The names of the columns: each is one of a `SORT`, no two are one, and the turns and
@@ -341,7 +338,7 @@ proof fn lemma_key_here(
         gives_expr(read, v, k.by, plain()),
         key_terms(v, k, add),
         fits(l, asked(t, cols_of(l.env), at.row), w, at),
-        key_static(t, cols_of(l.env), k),
+        key_static(t, cols_of(l.env), k, v.one),
         key_row_ok(t, cols_of(l.env), k, at.row),
     ensures
         v.one ==> !(key_value(t, cols_of(l.env), k, at.row) is List),
@@ -430,21 +427,22 @@ pub(super) proof fn lemma_more_terms(
     assert(all.drop_last() =~= of && had.drop_last() =~= flags);
     assert(all.last() == k && had.last() == v.one);
     assert(all[of.len() as int] == k);
-    assert forall|i: int| 0 <= i < of.len() implies all[i] == #[trigger] of[i] by {}
+    assert forall|i: int| 0 <= i < of.len() implies all[i] == #[trigger] of[i] && had[i]
+        == flags[i] by {}
     reveal(terms_give);
     reveal(ways_stand);
     assert forall|t: Told, w: World, at: Scope| #[trigger]
         terms_here(l, set + add, all, had, t, w, at) by {
-        if fits(l, asked(t, cols, at.row), w, at) && keys_static(t, cols, all) && keys_row_ok(
+        if fits(l, asked(t, cols, at.row), w, at) && keys_static(t, cols, all, had) && keys_row_ok(
             t,
             cols,
             all,
             at.row,
         ) {
-            assert(keys_static(t, cols, of));
+            assert(keys_static(t, cols, of, flags));
             assert(keys_row_ok(t, cols, of, at.row));
             assert(terms_here(l, set, of, flags, t, w, at));
-            assert(key_static(t, cols, k) && key_row_ok(t, cols, k, at.row));
+            assert(key_static(t, cols, k, v.one) && key_row_ok(t, cols, k, at.row));
             assert(proved(k.by)) by {
                 reveal(key_static);
             }
@@ -473,12 +471,12 @@ pub(super) proof fn lemma_more_terms(
             }
         }
     }
-    assert forall|t: Told| l.aggs is None && #[trigger] keys_static(t, cols, all) implies ways(
+    assert forall|t: Told| l.aggs is None && #[trigger] keys_static(t, cols, all, had) implies ways(
         by + more,
     ) == all_ways(cols, all, had) by {
-        assert(keys_static(t, cols, of));
+        assert(keys_static(t, cols, of, flags));
         assert(ways(by) == all_ways(cols, of, flags));
-        assert(key_static(t, cols, k));
+        assert(key_static(t, cols, k, v.one));
         assert(v.ty == type_of(cols, k.by)) by {
             reveal(key_static);
             reveal(gives_expr);
@@ -636,7 +634,7 @@ proof fn lemma_row_keyed(
         apart(cols),
         sort_names(names),
         flags.len() == of.len(),
-        keys_static(t, cols, of),
+        keys_static(t, cols, of, flags),
         sort_good(t, cols, of)(row),
         flags_good(names, t, cols, of, flags, row),
     ensures
@@ -716,7 +714,7 @@ proof fn lemma_pair_keyed(
         by.len() == names.len(),
         forall|k: int| 0 <= k < by.len() ==> (#[trigger] by[k]).0 == names[k],
         ways(by) == all_ways(cols, of, flags),
-        keys_static(t, cols, of),
+        keys_static(t, cols, of, flags),
         sort_good(t, cols, of)(a),
         sort_good(t, cols, of)(b),
         flags_good(names, t, cols, of, flags, a),
@@ -759,7 +757,7 @@ proof fn lemma_turn_marks(
         by.len() == names.len(),
         flags.len() == of.len(),
         forall|k: int| 0 <= k < by.len() ==> (#[trigger] by[k]).0 == names[k],
-        keys_static(t, cols, of),
+        keys_static(t, cols, of, flags),
         sort_good(t, cols, of)(row),
         flags_good(names, t, cols, of, flags, row),
         flat_row(sort_made(names, t, cols, of, flags)(row)),
@@ -884,7 +882,7 @@ proof fn lemma_sort_remakes(
         h.t.text == l.text@,
         is_node(node, "map"@, seq![("input"@, input), ("set"@, each_pair(set))]),
         terms_give(l, set, of, flags),
-        keys_static(h.t, cols_of(l.env), of),
+        keys_static(h.t, cols_of(l.env), of, flags),
         rows_good(input, h, sort_good(h.t, cols_of(l.env), of)),
     ensures
         remakes(input, node, h, sort_made(set_names(set), h.t, cols_of(l.env), of, flags)),
@@ -959,7 +957,7 @@ proof fn lemma_flags_good(
         h.t.text == l.text@,
         is_read(h, w),
         terms_give(l, set, of, flags),
-        keys_static(h.t, cols_of(l.env), of),
+        keys_static(h.t, cols_of(l.env), of, flags),
     ensures
         flags_good(set_names(set), h.t, cols_of(l.env), of, flags, row),
 {
@@ -1008,7 +1006,7 @@ pub(super) proof fn lemma_sort_made(
         names_stand(set, by, carried),
         gives(input, h, cols_of(l.env), series, turned(old, may)),
         tidy(input, h, cols_of(l.env)),
-        keys_static(h.t, cols_of(l.env), of),
+        keys_static(h.t, cols_of(l.env), of, flags),
         covers_sort(input, h, cols_of(l.env), of),
     ensures
         gives(node, more, cols_of(l.env), series, turned(by, then(may, sort_step(h.t, of)))),

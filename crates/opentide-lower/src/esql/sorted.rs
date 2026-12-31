@@ -412,16 +412,18 @@ impl Lower<'_> {
                             turned(final(pipe).turns(), then(may, mixed_step())),
                         )
             },
-            old(self).aggs is None && !sort_left(rest@, old(pipe).most, old(self).last_cut) ==> forall|
+            old(self).aggs is None && !sort_left(rest@, old(pipe).most, old(self).last_cut) ==> exists|flags: Seq<bool>|
+                #![trigger flags.len()]
+                flags.len() == keys@.len() && forall|
                 h: How,
                 series: bool,
                 may: spec_fn(Flow) -> bool,
             |
-                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(old(pipe).turns(), may))]
+                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(old(pipe).turns(), may)), keys_static(h.t, cols_of(old(self).env), keys@, flags)]
                 h.t.text == old(self).text@ && h.named == old(self).s.named()
                     && gives(plan.formal(), h, cols_of(old(self).env), series, turned(old(pipe).turns(), may))
                     && tidy(plan.formal(), h, cols_of(old(self).env))
-                    && keys_static(h.t, cols_of(old(self).env), keys@)
+                    && keys_static(h.t, cols_of(old(self).env), keys@, flags)
                     && covers_sort(plan.formal(), h, cols_of(old(self).env), keys@) ==> {
                     let more = How { t: h.t, named: final(self).s.named() };
                     &&& gives(
@@ -559,10 +561,10 @@ impl Lower<'_> {
         let made = plan.map(set);
         proof! {
             assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
-                #![trigger gives(input, h, cols, series, turned(had, may))]
+                #![trigger gives(input, h, cols, series, turned(had, may)), keys_static(h.t, cols, keys@, flags)]
                 h.t.text == start.text@ && h.named == start.s.named()
                     && gives(input, h, cols, series, turned(had, may)) && tidy(input, h, cols)
-                    && keys_static(h.t, cols, keys@) && covers_sort(input, h, cols, keys@)
+                    && keys_static(h.t, cols, keys@, flags) && covers_sort(input, h, cols, keys@)
                     && start.aggs is None implies {
                     let more = How { t: h.t, named: self.s.named() };
                     &&& gives(made.formal(), more, cols, series, turned(pipe.turns(), then(may, sort_step(h.t, keys@))))
@@ -573,6 +575,7 @@ impl Lower<'_> {
                     How { t: h.t, named: self.s.named() }, series, keys@, flags, may,
                 );
             }
+            assert(flags.len() == keys@.len());
         }
         made
     }

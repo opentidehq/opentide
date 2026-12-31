@@ -81,17 +81,24 @@ pub(super) open spec fn orders_addresses(e: Env, greatest: bool) -> bool {
         }
 }
 
-/// What a key has to be: an expression that is proved, no `*` nor a map.
-pub(super) open spec fn key_static(t: Told, cols: Columns, k: SortKey) -> bool {
+/// What a key has to be: an expression that is proved, no `*` nor a map; and where the
+/// lowering does not know that an address is no list (`flag`), it asks the engine for its
+/// place, whose answers have to order addresses.
+pub(super) open spec fn key_static(t: Told, cols: Columns, k: SortKey, flag: bool) -> bool {
     &&& !written_only(k.by)
     &&& typed(cols, k.by)
     &&& proved(k.by)
-    &&& type_of(cols, k.by) is Ip ==> orders_addresses(t.env, k.is_descending)
+    &&& type_of(cols, k.by) is Ip && !flag ==> orders_addresses(t.env, k.is_descending)
 }
 
 /// The same of each.
-pub(super) open spec fn keys_static(t: Told, cols: Columns, of: Seq<SortKey>) -> bool {
-    forall|i: int| 0 <= i < of.len() ==> key_static(t, cols, #[trigger] of[i])
+pub(super) open spec fn keys_static(
+    t: Told,
+    cols: Columns,
+    of: Seq<SortKey>,
+    flags: Seq<bool>,
+) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> key_static(t, cols, #[trigger] of[i], flags[i])
 }
 
 /// What the value of a key has to be: a value as Elasticsearch has one (no list of one,
@@ -533,7 +540,7 @@ proof fn lemma_lists_order(e: Env, ty: Ty, id: Text, k: SortKey, u: Value, v: Va
 #[verifier::spinoff_prover]
 proof fn lemma_key_order(t: Told, cols: Columns, k: SortKey, flag: bool, a: Record, b: Record)
     requires
-        key_static(t, cols, k),
+        key_static(t, cols, k, flag),
         key_row_ok(t, cols, k, a),
         key_row_ok(t, cols, k, b),
         flag ==> !(key_value(t, cols, k, a) is List) && !(key_value(t, cols, k, b) is List),
@@ -684,7 +691,7 @@ pub(super) proof fn lemma_marks_order(
 )
     requires
         flags.len() == of.len(),
-        keys_static(t, cols, of),
+        keys_static(t, cols, of, flags),
         keys_row_ok(t, cols, of, a),
         keys_row_ok(t, cols, of, b),
         flags_hold(t, cols, of, flags, a),
@@ -712,8 +719,8 @@ pub(super) proof fn lemma_marks_order(
     if of.len() > 0 {
         let (rest, had) = (of.drop_last(), flags.drop_last());
         assert forall|i: int| 0 <= i < rest.len() implies key_row_ok(t, cols, #[trigger] rest[i], a)
-            && key_row_ok(t, cols, rest[i], b) && key_static(t, cols, rest[i]) by {
-            assert(rest[i] == of[i]);
+            && key_row_ok(t, cols, rest[i], b) && key_static(t, cols, rest[i], had[i]) by {
+            assert(rest[i] == of[i] && had[i] == flags[i]);
         }
         assert forall|i: int| #![trigger rest[i]] 0 <= i < rest.len() && had[i] implies !(key_value(
             t,
@@ -758,7 +765,7 @@ pub(super) open spec fn flags_hold(
 #[verifier::spinoff_prover]
 proof fn lemma_key_marks_flat(t: Told, cols: Columns, k: SortKey, flag: bool, row: Record)
     requires
-        key_static(t, cols, k),
+        key_static(t, cols, k, flag),
         key_row_ok(t, cols, k, row),
         flag ==> !(key_value(t, cols, k, row) is List),
     ensures
@@ -808,7 +815,7 @@ pub(super) proof fn lemma_marks_flat(
 )
     requires
         flags.len() == of.len(),
-        keys_static(t, cols, of),
+        keys_static(t, cols, of, flags),
         keys_row_ok(t, cols, of, row),
         flags_hold(t, cols, of, flags, row),
     ensures
@@ -830,8 +837,8 @@ pub(super) proof fn lemma_marks_flat(
             cols,
             #[trigger] rest[i],
             row,
-        ) && key_static(t, cols, rest[i]) by {
-            assert(rest[i] == of[i]);
+        ) && key_static(t, cols, rest[i], had[i]) by {
+            assert(rest[i] == of[i] && had[i] == flags[i]);
         }
         assert forall|i: int| #![trigger rest[i]] 0 <= i < rest.len() && had[i] implies !(key_value(
             t,
