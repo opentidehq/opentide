@@ -340,6 +340,7 @@ impl Session<'_> {
             final(self).large() == old(self).large(),
             final(self).speaks() == old(self).speaks(),
             final(self).follows() == old(self).follows(),
+            final(self).source() == old(self).source(),
     )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
@@ -555,6 +556,7 @@ impl<'q> Session<'q> {
         ensures
             final(self).keeps(*old(self)),
             final(self).large() == old(self).large(),
+            final(self).source() == old(self).source(),
     )]
     pub fn connective(&mut self, at: ByteSpan, what: Connective, of: &[ByteSpan]) {
         let mut parts = Vec::with_capacity(of.len());

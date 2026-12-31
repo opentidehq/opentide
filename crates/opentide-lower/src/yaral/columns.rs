@@ -504,7 +504,7 @@ impl Lowering<'_, '_> {
     ensures
         r == "$ph."@.is_prefix_of(name@),
 )]
-fn begins_ph(name: &str) -> bool {
+pub(super) fn begins_ph(name: &str) -> bool {
     proof! { reveal_strlit("$ph."); }
     let r = name.unicode_len() >= 4
         && name.get_char(0) == '$'
@@ -608,6 +608,7 @@ pub(super) proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
         is.optional == was.optional,
         is.matched == was.matched,
         is.quantified == was.quantified,
+        is.counts == was.counts,
     ensures
         grows(was, is),
 {

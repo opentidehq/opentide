@@ -10,18 +10,23 @@ use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Line, Query, Says, Sign};
 
 use super::absent::Chain;
+use super::carried::carried;
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
+use super::paired::join_on;
 use super::query::{
     Blocks, Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
+use super::read_rows::over_input;
 use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
+use super::sliding::slides;
 use super::tail::is_true;
+use super::windows::{hopped, tumbled};
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, From, Keys, Limit, Op,
-    Order, Plan, Predicate, Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Frame, From, Keys, Limit, Op, Order, Plan,
+    Predicate, Term, Why,
 };
 use crate::words::{BoxRows, JoinKind, MissingKey, OnEmpty, Truth};
 
@@ -135,51 +140,18 @@ impl Lowering<'_, '_> {
             Source::Stage(_) => "window_start",
             _ => "$time",
         };
-        let time = Term::field(time, None).at(at, &[]);
         match window.kind {
             WindowKind::Tumbling => {
-                // The page's blocks of an hour and of ten minutes start on the
-                // hour, as the epoch's grid does for a size that divides a day.
-                let origin = if 86_400 % window.seconds == 0 {
-                    Term::constant(Constant::Time(0)).at(at, &[])
-                } else {
-                    self.epoch("tumbling_origin", at)
-                };
-                let bin = Term::call("bin", vec![time])
-                    .with("width", Limit::stated(duration(window.seconds)))
-                    .with("origin", origin)
-                    .at(at, &[]);
-                plan.map(vec![("$ws".to_owned(), bin)]).at(at, &[])
+                let origin = self.profile.unknown("tumbling_origin");
+                tumbled(plan, time, window.seconds, &origin, at)
             }
             WindowKind::Hop => {
-                let step = Limit::any(
-                    &self.profile.unknown("hop_step"),
-                    Some(Duration::seconds((window.seconds / 10).max(1))),
-                );
-                let origin = self.epoch("hop_origin", at);
-                plan.hop(
-                    time,
-                    Limit::stated(duration(window.seconds)),
-                    step,
-                    "$ws",
-                    "$we",
-                )
-                .with("origin", origin)
-                .at(at, &[])
+                let step = self.profile.unknown("hop_step");
+                let origin = self.profile.unknown("hop_origin");
+                hopped(plan, time, window.seconds, &step, &origin, at)
             }
             WindowKind::After(_) | WindowKind::Before(_) => plan,
         }
-    }
-
-    /// An open origin of which the pages show one example.
-    pub(super) fn epoch(&self, name: &str, at: ByteSpan) -> Term {
-        let example = crate::form::object(vec![
-            ("type", crate::form::text("time")),
-            ("value", crate::form::text("1970-01-01T00:00:00Z")),
-        ]);
-        Term::any(&self.profile.unknown(name))
-            .with("example", example)
-            .at(at, &[])
     }
 
     /// The time between an event and the pivot of a sliding window.
@@ -194,33 +166,9 @@ impl Lowering<'_, '_> {
         let ctx = Ctx::Where { right };
         let pivot_time = self.named(pivot, "$time", ctx).at(at, &[]);
         let time = self.named(other, "$time", ctx).at(at, &[]);
-        let width = Term::constant(Constant::Duration(duration(window.seconds))).at(at, &[]);
         let after = matches!(window.kind, WindowKind::After(_));
-        let (low, high) = if after {
-            (
-                pivot_time.again(),
-                Term::call("add", vec![pivot_time, width]).at(at, &[]),
-            )
-        } else {
-            (
-                Term::call("subtract", vec![pivot_time.again(), width]).at(at, &[]),
-                pivot_time,
-            )
-        };
-        let bounds = |inclusive: bool| {
-            let low =
-                Predicate::test(time.again(), Op::Ge, vec![low.again()], Truth::False).at(at, &[]);
-            let high_op = if inclusive { Op::Le } else { Op::Lt };
-            let high = Predicate::test(time.again(), high_op, vec![high.again()], Truth::False)
-                .at(at, &[]);
-            Predicate::all(vec![low, high]).at(at, &[])
-        };
-        Predicate::open(
-            &self.profile.unknown("window_edges"),
-            bounds(true),
-            bounds(false),
-        )
-        .at(at, &[])
+        let why = self.profile.unknown("window_edges");
+        slides(&pivot_time, &time, window.seconds, after, &why, at)
     }
 
     /// An entity applies at the time of an event.
@@ -307,10 +255,6 @@ impl Lowering<'_, '_> {
         } else {
             base
         };
-        let mut plan = match &one.source {
-            Source::Stage(_) => base,
-            _ => one.plan(base, at),
-        };
         let bound = events
             .bound
             .get(input)
@@ -318,7 +262,6 @@ impl Lowering<'_, '_> {
             .flatten()
             .map(|(name, value, span)| (name.clone(), value.again(), self.session.place(*span)))
             .collect();
-        plan = mapped(plan, bound);
         let filters = events
             .filters
             .get(input)
@@ -329,7 +272,7 @@ impl Lowering<'_, '_> {
                 (filter.again(), span.unwrap_or(at))
             })
             .collect();
-        plan = filtered(plan, filters);
+        let mut plan = over_input(one, base, bound, filters, at);
         if let Some(window) = window {
             plan = self.windowed(plan, input, window);
         }
@@ -347,43 +290,25 @@ impl Lowering<'_, '_> {
         let Some(one) = self.inputs.get(input) else {
             return plan;
         };
-        let var = &one.shown;
-        let mut names = one.columns();
-        if matches!(one.source, Source::Graph) {
-            names.push("metadata.interval.start_time".to_owned());
-            names.push("metadata.interval.end_time".to_owned());
-            names.extend(one.table.iter().cloned());
-        }
-        if matches!(one.source, Source::Table(_) | Source::Stage(_)) {
-            names.extend(one.table.iter().cloned());
-        }
-        if matches!(
-            one.source,
-            Source::Events | Source::Detections | Source::Stage(_)
-        ) {
-            names.push("$id".to_owned());
-            names.push("$time".to_owned());
-            names.push("$ws".to_owned());
-            names.push("$we".to_owned());
-        }
         let marked = self.has_no_id(input);
-        names.sort();
-        names.dedup();
-        let mut set: Vec<(String, Term)> = names
-            .iter()
-            .filter(|n| !n.starts_with("$ph."))
-            .map(|n| (format!("{var}.{n}"), Term::field(n, None).at(at, &[])))
-            .collect();
-        if marked && self.copies() {
-            set.push((format!("{var}.{ROW}"), Term::field(ROW, None).at(at, &[])));
+        let mark = if marked && self.copies() {
+            Some((ROW.to_owned(), Term::field(ROW, None).at(at, &[])))
         } else if marked && self.optional.contains(&input) {
-            let there = Term::constant(Constant::Bool(true)).at(at, &[]);
-            set.push((format!("{var}.{ROW}"), there));
-        }
-        for (name, _, _) in events.bound.get(input).into_iter().flatten() {
-            set.push((name.clone(), Term::field(name, None).at(at, &[])));
-        }
-        plan.project(set, Vec::new()).at(at, &[])
+            Some((
+                ROW.to_owned(),
+                Term::constant(Constant::Bool(true)).at(at, &[]),
+            ))
+        } else {
+            None
+        };
+        let bound = events
+            .bound
+            .get(input)
+            .into_iter()
+            .flatten()
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        carried(one, plan, mark, bound, at)
     }
 
     /// The inputs joined, in order, each with the conditions of its join. An
@@ -489,23 +414,7 @@ impl Lowering<'_, '_> {
             } else {
                 JoinKind::Inner
             };
-            let on = if keys.is_empty() {
-                Keys::None
-            } else {
-                Keys::by(keys, MissingKey::Same)
-            };
-            let mut joined = Plan::join(kind, left, plan, on);
-            if !wheres.is_empty() {
-                let meets = if wheres.len() == 1 {
-                    wheres
-                        .pop()
-                        .unwrap_or_else(|| Predicate::literal(Truth::True))
-                } else {
-                    Predicate::all(wheres).at(at, &[])
-                };
-                joined = joined.with("where", crate::form::Value::json(meets));
-            }
-            joined = joined.at(at, &[]);
+            let mut joined = join_on(kind, left, plan, keys, wheres, at);
             if self.all_optional() {
                 joined = self.either_window(joined, taken[0], input, window, at);
             } else if absent {
@@ -854,10 +763,7 @@ impl Lowering<'_, '_> {
                     );
                     plan = plan.group(Keys::None, aggs, on_empty).at(group_at, &[]);
                 } else {
-                    for input in (0..self.inputs.len()).filter(|i| !self.has_no_id(*i)) {
-                        let id = self.named(input, "$id", Ctx::Above).at(group_at, &[]);
-                        keys.push((format!("$id.{input}"), id));
-                    }
+                    keys = self.event_ids(group_at);
                     plan = plan
                         .group(Keys::by(keys, MissingKey::Same), aggs, OnEmpty::None)
                         .at(group_at, &[]);

@@ -234,7 +234,7 @@ pub proof fn lemma_pair_columns(left: Record, right: Record, clash: Clash, name:
 }
 
 /// With no new names, a right row keeps its columns.
-proof fn lemma_no_names(row: Record)
+pub(super) proof fn lemma_no_names(row: Record)
     ensures
         renamed(row, Map::empty()) == row,
 {
@@ -340,7 +340,7 @@ proof fn lemma_one_way(columns: Seq<Seq<Value>>, of: Seq<Value>)
 }
 
 /// What the keys of a row are where a list is one value: one key, or none.
-spec fn one_key(missing: MissingKey, values: Seq<Value>) -> Seq<RowKey> {
+pub(super) open spec fn one_key(missing: MissingKey, values: Seq<Value>) -> Seq<RowKey> {
     if is_out(missing, values) {
         Seq::empty()
     } else if missing is Alone && lacks_key(values) {
@@ -379,7 +379,7 @@ proof fn lemma_one_key(by: KeyedBy, values: Seq<Value>)
 }
 
 /// Two rows share a key exactly when they are a pair.
-proof fn lemma_share(missing: MissingKey, a: Seq<Value>, b: Seq<Value>)
+pub(super) proof fn lemma_share(missing: MissingKey, a: Seq<Value>, b: Seq<Value>)
     ensures
         share(one_key(missing, a), one_key(missing, b)) == is_pair(missing, a, b),
 {
@@ -413,7 +413,12 @@ proof fn lemma_share(missing: MissingKey, a: Seq<Value>, b: Seq<Value>)
 
 // ---- The join itself
 /// The keys of every row of a side, whose terms have these values on it.
-proof fn lemma_side(by: KeyedBy, rows: Table, at: Scope, values: spec_fn(Record) -> Seq<Value>)
+pub(super) proof fn lemma_side(
+    by: KeyedBy,
+    rows: Table,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+)
     requires
         by.list is Whole,
         forall|i: int|
@@ -448,7 +453,11 @@ proof fn lemma_side(by: KeyedBy, rows: Table, at: Scope, values: spec_fn(Record)
 }
 
 /// The numbers below `n` that pass give the rows that pass.
-proof fn lemma_numbers(rows: Table, passes: spec_fn(int) -> bool, holds: spec_fn(Record) -> bool)
+pub(super) proof fn lemma_numbers(
+    rows: Table,
+    passes: spec_fn(int) -> bool,
+    holds: spec_fn(Record) -> bool,
+)
     requires
         forall|k: int| 0 <= k < rows.len() ==> #[trigger] passes(k) == holds(rows[k].row),
     ensures
@@ -479,7 +488,7 @@ proof fn lemma_numbers(rows: Table, passes: spec_fn(int) -> bool, holds: spec_fn
 
 // algebra: replace with algebra::seqs::lemma_each_row_kept, PR 4, once it is in (the plan's statement, a copy here)
 /// Each number that passes, one after the other, is the numbers that pass.
-proof fn lemma_passed_numbers(
+pub(super) proof fn lemma_passed_numbers(
     n: nat,
     passes: spec_fn(int) -> bool,
     f: spec_fn(int) -> Fate<Seq<int>>,
@@ -810,7 +819,7 @@ proof fn lemma_join_node(
 }
 
 /// The values of the key terms of one side of a join, on each row of that side.
-proof fn lemma_side_reads(
+pub(super) proof fn lemma_side_reads(
     w: World,
     by: KeyedBy,
     on: Seq<means::Term>,
