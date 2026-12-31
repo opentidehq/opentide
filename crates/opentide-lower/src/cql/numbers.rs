@@ -55,6 +55,7 @@ use crate::cast;
 use opentide_cql::reading::{Arg, Call};
 
 pub(super) mod made;
+pub(super) mod two;
 #[cfg(verus_keep_ghost)]
 use made::{
     how_gives, lemma_double_kind, lemma_log_made, lemma_log_plain, lemma_math_function_one,
@@ -623,16 +624,6 @@ impl Lowerer<'_> {
     /// is not of them, `Mine(None)` one that is and is not lowered as written.
     pub(super) fn numbered(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
-            // Both are rounded down first.
-            "math:mod" => self
-                .two_numbers(call, cols, "modulo", "field", "divisor", true)
-                .map(|term| (term.with("result", "floor"), Ty::Num)),
-            "math:pow" => self
-                .two_numbers(call, cols, "pow", "field", "exponent", false)
-                .map(|term| (term, Ty::Num)),
-            "math:arctan2" => self
-                .two_numbers(call, cols, "atan2", "y", "x", false)
-                .map(|term| (term, Ty::Num)),
             "parseInt" => self.parse_int(call, cols),
             "shannonEntropy" => self.shannon_entropy(call, cols).map(|term| (term, Ty::Num)),
             "duration" => self.duration(call),
@@ -653,31 +644,6 @@ impl Lowerer<'_> {
         }
         let of = call.literal("duration")?;
         Some((self.constant_millis(&of, call.at)?, Ty::Num))
-    }
-
-    fn two_numbers(
-        &mut self,
-        call: &Call,
-        cols: &Columns,
-        function: &str,
-        first: &str,
-        second: &str,
-        down: bool,
-    ) -> Option<Term> {
-        if !call.only(&[first, second, "as"]) {
-            return None;
-        }
-        let mut terms = Vec::new();
-        for parameter in [first, second] {
-            let value = self.input(call, cols, parameter)?;
-            let value = self.numeric(value, Ty::Any, call.at);
-            terms.push(if down {
-                self.at(Term::call("floor", vec![value]), call.at)
-            } else {
-                value
-            });
-        }
-        Some(Term::call(function, terms))
     }
 
     /// `parseInt()` in base 10. A module has no function that reads the digits

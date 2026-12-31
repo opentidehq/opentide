@@ -758,7 +758,7 @@ impl Lowerer<'_> {
             r.1 == (if means_number(raw@) is Some { Ty::Num } else { Ty::Any }),
             r.1 is Num ==> counting(written_number(raw@)),
     )]
-    fn a_number(&self, raw: &str, at: ByteSpan) -> (Term, Ty) {
+    pub(super) fn a_number(&self, raw: &str, at: ByteSpan) -> (Term, Ty) {
         let made = number(raw);
         proof! {
             lemma_written(raw@);

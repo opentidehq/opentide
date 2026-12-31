@@ -1,6 +1,6 @@
 //! The functions of a call that take only fields and written texts and give one value by one
 //! expression: `length()`, `urlDecode()`, `base64Decode()`, `parseHexString()`, `now()`,
-//! `start()`, `end()`, the parts of a time, `round()` and the `math:` functions of one number.
+//! `start()`, `end()`, the parts of a time, `round()` and the `math:` functions.
 //!
 //! What each gives is proved where it is made (`edits`, `times`, `numbers`). Here a call is
 //! told apart by its name, its arguments are asked for, and it is the vendor's where the
@@ -54,6 +54,9 @@ use super::super::meaning::values::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, args_of, argument, expr_arg, millis, room};
+use super::super::numbers::two::{Pair, pair};
+#[cfg(verus_keep_ghost)]
+use super::super::numbers::two::{first_of, lemma_one_of_pair, pair_of, second_of};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
 use super::super::steps::given;
@@ -99,6 +102,8 @@ pub(super) enum Leaf {
     Part,
     /// `replace()`.
     Replace,
+    /// A `math:` function of two numbers.
+    Pair(Pair),
 }
 
 /// What a parameter writes where a whole number is asked for.
@@ -171,6 +176,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Part)
     } else if name == "replace"@ {
         Some(Leaf::Replace)
+    } else if pair_of(name) is Some {
+        Some(Leaf::Pair(pair_of(name)->0))
     } else {
         None
     }
@@ -190,7 +197,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::End => Some(window_value(q.end)),
         Leaf::Time(part) => time_given(q, time_part(part), args),
         Leaf::Round => round_given(q, args),
-        Leaf::Math => math_given(q, name, args),
+        Leaf::Math | Leaf::Pair(_) => math_given(q, name, args),
         Leaf::Characters => text_length_given(q, args, depth),
         Leaf::Substring => substring_given(q, args, depth),
         Leaf::Trim => trim_given(q, args, depth),
@@ -285,6 +292,7 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
         Leaf::Part => of == "field"@ || of == "by"@ || of == "index"@,
         Leaf::Replace => of == "field"@ || of == "regex"@ || of == "replacement"@ || of == "with"@
             || of == "flags"@,
+        Leaf::Pair(pair) => of == first_of(pair) || of == second_of(pair),
     }
 }
 
@@ -308,6 +316,7 @@ proof fn lemma_plain(name: Text)
         leaf_of(name) is Some,
         !(leaf_of(name)->0 is Time),
         !(leaf_of(name)->0 is Math),
+        !(leaf_of(name)->0 is Pair),
         !of_a_text(leaf_of(name)->0),
     ensures
         is_said(name),
@@ -386,6 +395,27 @@ proof fn lemma_math(name: Text)
     assert(name.len() >= 8 && name[0] == 'm' && name[4] == ':');
 }
 
+/// And of two.
+proof fn lemma_pair(name: Text)
+    requires
+        pair_of(name) is Some,
+    ensures
+        leaf_of(name) == Some(Leaf::Pair(pair_of(name)->0)),
+        is_said(name),
+{
+    reveal(has);
+    letters!["text:length" "text:substring" "text:trim" "length" "urlDecode" "base64Decode" "parseHexString" "now" "start" "end" "round"
+        "if" "coalesce" "concat" "concatArray" "getField" "beta:param" "array:length"
+        "splitString" "format" "formatTime" "parseTimestamp" "lower" "upper"
+        "replace" "crypto:md5" "crypto:sha1" "crypto:sha256"
+        "parseInt" "shannonEntropy" "duration" "subnet" "geohash" "geography:distance"
+        "bitfield:extractFlagsAsString" "bitfield:extractFlagsAsArray" "time:year" "time:month"
+        "time:dayOfMonth" "time:hour" "time:minute" "time:second" "time:millisecond"
+        "time:dayOfWeek" "time:dayOfYear" "time:weekOfYear" "time:dayOfWeekName"
+        "time:monthName" "math:mod" "math:pow" "math:arctan2"];
+    assert(name.len() >= 8 && name[0] == 'm' && name[4] == ':');
+}
+
 /// What is said here is what the meaning says.
 proof fn lemma_leaf(name: Text)
     requires
@@ -396,6 +426,7 @@ proof fn lemma_leaf(name: Text)
     match leaf_of(name)->0 {
         Leaf::Time(_) => lemma_part(name),
         Leaf::Math => lemma_math(name),
+        Leaf::Pair(_) => lemma_pair(name),
         Leaf::Characters | Leaf::Substring | Leaf::Trim => lemma_text(name),
         _ => lemma_plain(name),
     }
@@ -571,6 +602,7 @@ proof fn lemma_one_string_given(
 )
     requires
         !of_a_text(leaf),
+        leaf matches Leaf::Pair(pair) ==> pair_of(name) == Some(pair),
     ensures
         leaf_given(q, leaf, name, args, depth) matches Some(v) ==> one_string(v),
 {
@@ -588,6 +620,7 @@ proof fn lemma_one_string_given(
             lemma_one_time(q, leaf, name, args, depth);
         },
         Leaf::Replace => lemma_one_replaced(q, args),
+        Leaf::Pair(pair) => lemma_one_of_pair(q, pair, name, args),
         _ => {},
     }
 }
@@ -642,7 +675,8 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
     } else if name == "replace" {
         Some(Leaf::Replace)
     } else {
-        None
+        let of = pair(name)?;
+        Some(Leaf::Pair(of))
     }
 }
 
@@ -860,6 +894,29 @@ fn fits_replace(call: &Call) -> bool {
     call.only(&of)
 }
 
+/// The same of a `math:` function of two numbers.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) == Some(Leaf::Pair(pair)),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_pair(call: &Call, pair: Pair) -> bool {
+    let of = match pair {
+        Pair::Mod => ["field", "divisor", "as"],
+        Pair::Pow => ["field", "exponent", "as"],
+        Pair::Atan2 => ["y", "x", "as"],
+    };
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == first_of(pair) && n[1]@ == second_of(pair) && n[2]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
 /// Whether a call gives only parameters that its function has, each once.
 #[verus_spec(r =>
     requires
@@ -880,6 +937,7 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Trim => fits_mode(call),
         Leaf::Part => fits_parts(call),
         Leaf::Replace => fits_replace(call),
+        Leaf::Pair(pair) => fits_pair(call, pair),
     }
 }
 
@@ -1121,6 +1179,7 @@ impl Lowerer<'_> {
             Leaf::Math => self.math_one(call, cols, boxed),
             Leaf::Part => self.split_part(call, cols, boxed),
             Leaf::Replace => self.replace(call, cols, boxed),
+            Leaf::Pair(pair) => self.math_two(pair, call, cols, boxed),
             Leaf::Now
             | Leaf::Start
             | Leaf::End

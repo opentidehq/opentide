@@ -1623,6 +1623,31 @@ fn a_part_of_a_split_text_is_the_vendors_where_an_end_is_empty_or_the_pattern_is
 }
 
 #[test]
+fn a_function_of_two_numbers_asks_the_vendor_where_the_numbers_give_none() {
+    for call in [
+        "math:mod(a, divisor=b)",
+        "math:mod(a, divisor=3)",
+        "math:pow(a, exponent=-0.5)",
+        "math:arctan2(x=a, y=b)",
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert!(lowered.contains(r#""call":"#), "{call}: {lowered}");
+        assert!(lowered.contains(r#""box":"math:"#), "{call}: {lowered}");
+    }
+    // Without one of the two, or with a number where the page has a field, no number is known.
+    for call in [
+        "math:mod(a)",
+        "math:pow(exponent=2)",
+        "math:arctan2(x=a)",
+        "math:mod(a, divisor=lower(b))",
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert!(!lowered.contains(r#""cast""#), "{call}: {lowered}");
+        assert!(lowered.contains(r#""box":"math:"#), "{call}: {lowered}");
+    }
+}
+
+#[test]
 fn a_replacement_by_a_group_is_the_vendors_where_a_match_may_lack_the_group() {
     for (call, own) in [
         (
