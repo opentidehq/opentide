@@ -279,6 +279,25 @@ proof fn lemma_octets_of(a: nat, b: nat, c: nat, d: nat)
             &&& octet(n, 3) == d
         }),
 {
+    let second = a * 256 + b;
+    let third = second * 256 + c;
+    let n = third * 256 + d;
+    lemma_last_octet(third, d);
+    lemma_last_octet(second, c);
+    lemma_last_octet(a, b);
+    assert(n / 65536 == n / 256 / 256);
+    assert(n / 16777216 == n / 65536 / 256);
+    assert(a % 256 == a);
+}
+
+/// A number with an octet after it.
+proof fn lemma_last_octet(before: nat, last: nat)
+    requires
+        last <= 255,
+    ensures
+        (before * 256 + last) / 256 == before,
+        (before * 256 + last) % 256 == last,
+{
 }
 
 /// The four octets as they are written.

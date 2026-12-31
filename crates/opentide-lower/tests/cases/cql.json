@@ -22664,5 +22664,203 @@
     "y": "?"
    }
   ]
+ },
+ {
+  "name": "parseInt reads as many hexadecimal digits as 63 bits hold",
+  "query": "parseInt(hexval, as=n) | table(n)",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "hexval": "7fffffffffffffff"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "0x1000000000000000"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "000000007FFFFFFFFFFFFFFF"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 9223372036854775807
+   },
+   {
+    "n": 1152921504606846976
+   },
+   {
+    "n": 9223372036854775807
+   }
+  ]
+ },
+ {
+  "name": "parseInt reads pairs of noughts past sixteen digits as nothing more",
+  "query": "parseInt(hexval, as=n, radix=16, endian=little) | table(n)",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "hexval": "ff00000000000000"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "0100000000000000000000"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 255
+   },
+   {
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "a `?name` guard of match{} asks for the field",
+  "query": "x match { ?p => y := 1 ; * => y := 2 } | table([n, y])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
+ },
+ {
+  "name": "a `?name` guard asks for the field before stages that are not one assignment",
+  "query": "x match { ?p => default(value=1, field=y) ; * => y := 2 } | table([n, y])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
+ },
+ {
+  "name": "a branch of case{} assigns two literals",
+  "query": "case { x = \"a\" | y := 1 | z := \"q\" ; * | y := 2 } | table([n, y, z])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1,
+    "z": "q"
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
+ },
+ {
+  "name": "a branch of match{} assigns two literals",
+  "query": "x match { \"a\" => y := 1 | z := \"q\" ; * => y := 2 } | table([n, y, z])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "x": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1",
+    "y": 1,
+    "z": "q"
+   },
+   {
+    "n": "2",
+    "y": 2
+   }
+  ]
  }
 ]

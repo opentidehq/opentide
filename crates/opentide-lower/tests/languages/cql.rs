@@ -683,6 +683,8 @@ fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
         "sort(n) | case { x=a | y := 1 ; x=b | z := 2 ; * }",
         r#"case { x=a | "y" := n ; in(x, values=[b, c]) | !in(x, values=[d]) | y := "k" }"#,
         "x=a | case { y=1 | z := 1 ; * | z := 2 }",
+        r#"sort(n) | case { x=a | y := 1 | z := "k" ; * | y := 2 }"#,
+        "sort(n) | x match { a => y := 1 | z := 2 ; * => y := 3 }",
     ] {
         let made = module(query);
         assert!(!made.contains(r#""union""#), "{query}: {made}");
@@ -1867,5 +1869,56 @@ fn the_default_of_a_parameter_in_backticks_names_no_field_of_any_function() {
             "{query}: {lowered}"
         );
         assert!(!lowered.contains("\"node\":\"box\""), "{query}: {lowered}");
+    }
+}
+
+#[test]
+fn parse_int_is_a_box_only_where_its_page_says_nothing() {
+    // `0X`, a prefix before digits of another base and a `radix` that the query does not
+    // write are the vendor's; a base from 2 to 36 is read, with the prefixes in a box.
+    for query in [
+        "y := parseInt(a)",
+        "y := parseInt(a, radix=2)",
+        "y := parseInt(a, radix=36)",
+    ] {
+        let lowered = module(query);
+        assert!(lowered.contains("\"index_of\""), "{query}: {lowered}");
+        assert!(
+            lowered.contains("\"box\":\"parseInt\""),
+            "{query}: {lowered}"
+        );
+    }
+    for query in [
+        "y := parseInt(a, radix=37)",
+        "y := parseInt(a, radix=?r)",
+        "y := parseInt(a, endian=middle)",
+        "y := parseInt(a, radix=10, endian=little)",
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains("\"box\":\"parseInt\""),
+            "{query}: {lowered}"
+        );
+        assert!(!lowered.contains("\"index_of\""), "{query}: {lowered}");
+    }
+}
+
+/// `groupBy()` of named fields with its default function is one node, which keeps 20,000
+/// groups unless the query says how many, and past them may count fewer events than a
+/// group has.
+#[test]
+fn a_grouping_that_counts_keeps_so_many_groups_and_counts_in_part_past_them() {
+    for (query, limit) in [
+        (
+            "groupBy(a)",
+            r#""max_groups":{"value":20000,"from":"default"}"#,
+        ),
+        ("groupBy([a, b], limit=7)", r#""max_groups":7,"#),
+        ("groupBy(a, limit=max)", r#""max_groups":1000000,"#),
+    ] {
+        let made = module(query);
+        assert!(made.contains(limit), "{query}: {made}");
+        assert!(made.contains(r#""past":"partial""#), "{query}: {made}");
+        assert!(made.contains(r#""missing_key":"same""#), "{query}: {made}");
     }
 }

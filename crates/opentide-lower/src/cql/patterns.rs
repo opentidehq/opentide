@@ -58,6 +58,8 @@ use super::meaning::{
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
 #[cfg(verus_keep_ghost)]
+use super::stages::read::branches::may_name_a_group as may_name_a_group_said;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{listed, one};
 
 /// A regular expression as the module writes it.
@@ -188,6 +190,32 @@ fn closed_at(s: &[char], start: usize, from: usize) -> Option<usize> {
     None
 }
 
+/// Whether a regular expression may name a group: a `(` is followed by `?<name>`, which is
+/// no look behind. A `\(` counts too, so that this says so of more patterns than name one.
+#[verus_spec(r =>
+    ensures
+        r == may_name_a_group_said(pattern@),
+)]
+pub(super) fn may_name_a_group(pattern: &str) -> bool {
+    let chars = characters(pattern);
+    let all = chars.as_slice();
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= all@.len(),
+            all@ == pattern@,
+            forall|i: int| 0 <= i < at ==> !(pattern@[i] == '(' && name_length(#[trigger] pattern@.skip(i + 1)) is Some),
+        decreases all@.len() - at,
+    ))]
+    while at < all.len() {
+        if all[at] == '(' && name_at(all, at + 1).is_some() {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
 /// Where the name of a group begins and where its `>` stands, when what follows a
 /// `(` names one.
 #[verus_spec(r =>
@@ -200,7 +228,7 @@ fn closed_at(s: &[char], start: usize, from: usize) -> Option<usize> {
             None => name_length(s@.skip(start as int)) is None,
         },
 )]
-fn name_at(s: &[char], start: usize) -> Option<(usize, usize)> {
+pub(super) fn name_at(s: &[char], start: usize) -> Option<(usize, usize)> {
     let left = s.len() - start;
     if !(left >= 2 && s[start] == '?' && s[start + 1] == '<')
         || (left > 2 && (s[start + 2] == '=' || s[start + 2] == '!'))

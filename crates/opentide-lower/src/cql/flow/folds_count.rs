@@ -74,7 +74,12 @@ pub open spec fn says_values(f: Text) -> Said {
 }
 
 /// What an aggregate that counts, with no options, is read as.
-proof fn lemma_counting(j: formal::Json, column: Text, of: Option<Term>, a: means::Aggregate)
+pub(in crate::cql) proof fn lemma_counting(
+    j: formal::Json,
+    column: Text,
+    of: Option<Term>,
+    a: means::Aggregate,
+)
     requires
         says_aggregate(j, a),
         dressed(

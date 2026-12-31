@@ -288,7 +288,7 @@ pub(in crate::cql) fn limit_written(call: &Call) -> Option<u32> {
 verus! {
 
 /// A text that begins with what is no number is none.
-proof fn lemma_no_count(t: Seq<char>, at: int)
+pub(in crate::cql) proof fn lemma_no_count(t: Seq<char>, at: int)
     requires
         0 < at <= t.len(),
         counted(t.take(at)) is None,
@@ -563,10 +563,12 @@ impl Lowerer<'_> {
             old(flow).told(old(self).query@, old(self).plans()),
         ensures
             final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
             final(self).plans() == old(self).plans(),
             !r ==> *final(flow) == *old(flow),
             r ==> final(flow).told(final(self).query@, final(self).plans())
                 && final(flow).cols.layout() == old(flow).cols.layout()
+                && !ways::columns(final(flow).cols.kept().1).contains("$event"@)
                 && exists|by: Seq<rows::By>, limit: nat|
                     #![trigger sorted(by, limit)]
                     sort_asked(*call, by, limit) && limit >= 1 && final(flow).may() == flow::behind(
@@ -620,9 +622,12 @@ impl Lowerer<'_> {
             old(flow).told(old(self).query@, old(self).plans()),
         ensures
             final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
             final(self).plans() == old(self).plans(),
             !r ==> *final(flow) == *old(flow),
             r ==> final(flow).told(final(self).query@, final(self).plans())
+                && final(flow).cols.layout().elements == old(flow).cols.layout().elements
+                && !ways::columns(final(flow).cols.kept().1).contains("$event"@)
                 && exists|fields: Seq<Text>, by: Seq<rows::By>, limit: nat|
                     #![trigger tabled(fields, by, limit)]
                     table_asked(*call, fields, by, limit) && limit >= 1 && final(flow).may() == flow::behind(
@@ -951,9 +956,11 @@ impl Lowerer<'_> {
             sorts::counts(rows.formal(), limit),
         ensures
             final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
             final(self).plans() == old(self).plans(),
             final(flow).told(final(self).query@, final(self).plans()),
             final(flow).cols.layout() == old(flow).cols.layout(),
+            !ways::columns(final(flow).cols.kept().1).contains("$event"@),
             final(flow).may() == flow::behind(
                 old(flow).may(),
                 in_any_order(final(flow).cols.kept().2, sorted(by, limit)),
