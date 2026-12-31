@@ -7,6 +7,8 @@
 //! definition here has is no reading: the lowering then asks the index.
 
 pub mod address;
+#[cfg(verus_keep_ghost)]
+pub mod groups;
 pub mod loose;
 pub mod number;
 pub mod time;

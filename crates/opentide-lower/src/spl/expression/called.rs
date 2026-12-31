@@ -86,7 +86,7 @@ macro_rules! letters {
 verus! {
 
 /// Whether two conditions hold.
-spec fn two_hold(
+pub(super) open spec fn two_hold(
     w: World,
     a: Predicate,
     b: Predicate,
@@ -110,7 +110,7 @@ pub(super) open spec fn is_one(a: Meant) -> bool {
         forall|w: World, at: Scope, first: bool, second: bool| #[trigger]
             two_hold(w, a, b, at, first, second) ==> true_when(w, r, at, first || second),
 )]
-fn either(a: Predicate, b: Predicate) -> Predicate {
+pub(super) fn either(a: Predicate, b: Predicate) -> Predicate {
     let parts = vec![a, b];
     proof_decl! { let ghost given = parts@; }
     let r = Predicate::some_of(parts);
@@ -210,7 +210,7 @@ pub(super) fn always(holds: bool) -> Predicate {
         forall|w: World, at: Scope, holds: bool, v: Value| #[trigger] one_case(w, when, then, at, holds, v)
             ==> worth(w, r, at, if holds { Value::Missing } else { v }),
 )]
-fn unless(when: Predicate, then: Term) -> Term {
+pub(super) fn unless(when: Predicate, then: Term) -> Term {
     let nothing = Constant::Missing;
     let none = Term::constant(nothing);
     proof_decl! { let ghost empty = none; }
@@ -339,7 +339,7 @@ spec fn three() -> Seq<Meant> {
 /// A field that is one value is equal to a text where its text is that, for none of these
 /// reads as a number.
 #[verifier::spinoff_prover]
-proof fn lemma_same_text(of: Val, w: World, at: Scope, a: Meant, s: Seq<char>)
+pub(super) proof fn lemma_same_text(of: Val, w: World, at: Scope, a: Meant, s: Seq<char>)
     requires
         told_val(of, w, at, a),
         is_one(a),
@@ -475,9 +475,10 @@ proof fn lemma_is_string(of: Val, w: World, at: Scope, a: Meant)
 /// A text that the search writes, as a value.
 #[verus_spec(r =>
     ensures
+        r.kind is Str && !r.list && r.types == super::types_of(Kind::Str),
         forall|w: World, at: Scope| #[trigger] told_val(r, w, at, Meant { v: Value::Str(of@), ty: Ty::Str }),
 )]
-fn a_text(of: &str) -> Val {
+pub(super) fn a_text(of: &str) -> Val {
     let term = told_text(of);
     let r = Val::made(term, Kind::Str);
     proof! {
@@ -844,6 +845,18 @@ fn is_decided(of: &Expr) -> bool {
     false
 }
 
+/// Whether an expression is a text that is written and not empty.
+#[verus_spec(r =>
+    ensures
+        r == (of.says matches Says::Text(text) && text@.len() > 0),
+)]
+fn writes_some(of: &Expr) -> bool {
+    match &of.says {
+        Says::Text(text) => !text.is_empty(),
+        _ => false,
+    }
+}
+
 /// The name of `isnotnull` or `isnull`.
 #[verus_spec(r => ensures r@ == if wanted { "isnotnull"@ } else { "isnull"@ })]
 fn null_name(wanted: bool) -> &'static str {
@@ -917,12 +930,26 @@ impl Lowering<'_> {
             if name.as_str() == "cidrmatch" && matches!(args[0].says, Says::Text(_)) {
                 return Made::Test(self.cidr_call(of, &args[0], &args[1], table));
             }
+            if name.as_str() == "split" && writes_some(&args[1]) {
+                return Made::Value(self.split_call(of, args.as_slice(), table));
+            }
+        }
+        if args.len() >= 2 && name.as_str() == "in" {
+            return Made::Test(self.in_call(of, args.as_slice(), table));
         }
         if let Some(how) = how_of(name.as_str(), args.as_slice()) {
             return Made::Value(self.text_call(of, how, &args[0], table));
         }
         proof_decl! { let ghost start = *self; }
         proof! { old(self).lemma_aside_self(); }
+        let replaced = if name.as_str() == "replace" {
+            self.replace_call(of, table)
+        } else {
+            None
+        };
+        if let Some(r) = replaced {
+            return Made::Value(r);
+        }
         if args.len() == 1 && name.as_str() == "tostring" {
             proof! { assert(args@ =~= seq![args@[0]]); }
             if let Some(r) = self.shown_call(of, &args[0], table) {
@@ -930,8 +957,8 @@ impl Lowering<'_> {
             }
         }
         proof! {
-            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch"];
-            if !(name@ == "tostring"@ && args@.len() == 1) {
+            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in"];
+            if !(name@ == "tostring"@ && args@.len() == 1) && name@ != "replace"@ {
                 lemma_uncovered(start, *table, *of);
             }
         }

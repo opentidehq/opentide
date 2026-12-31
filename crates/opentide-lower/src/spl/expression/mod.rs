@@ -20,7 +20,10 @@ mod chosen_said;
 mod conditions;
 mod connected;
 mod covers;
+#[cfg(verus_keep_ghost)]
+mod covers_replace;
 mod finds;
+mod included;
 mod joins;
 mod likes;
 mod lists;
@@ -28,13 +31,18 @@ mod numbers;
 mod operators;
 #[cfg(verus_keep_ghost)]
 mod ordered;
+mod parted;
 mod points;
 #[cfg(verus_keep_ghost)]
 mod reach;
+mod replaced;
+#[cfg(verus_keep_ghost)]
+mod replaced_said;
 #[cfg(verus_keep_ghost)]
 mod said;
 mod sides;
 mod sums;
+mod swaps;
 mod text_calls;
 mod texted;
 mod texts;

@@ -1,5 +1,5 @@
 //! The functions that are conditions and not proved yet, and the patterns they read: `isint`,
-//! `match`, `cidrmatch`, `in`, and `like` with a pattern that a call gives. The others are
+//! `match`, `cidrmatch`, and `like` with a pattern that a call gives. The others are
 //! [`called`](super::called)'s.
 
 use super::finds::matches;
@@ -18,14 +18,11 @@ impl Lowering<'_> {
     // unproved(pending #5244)
     #[verus_verify(external_body)]
     #[verus_spec(
-        requires
-            is_call(*of, name@, args@),
         ensures
             final(self).stays_but_aside(*old(self)),
     )]
     pub(super) fn coded_conditions(
         &mut self,
-        of: &Expr,
         name: &str,
         args: &[Expr],
         table: &Table,
@@ -50,11 +47,6 @@ impl Lowering<'_> {
                 let tested = self.value(left, table);
                 let pattern = self.value(right, table);
                 Made::Test(tested.like(pattern.literal()?))
-            }
-            ("in", [tested, values @ ..]) if !values.is_empty() => {
-                let tested = self.value(tested, table);
-                let values: Vec<Val> = values.iter().map(|v| self.value(v, table)).collect();
-                Made::Test(self.one_of(of.at.span, &tested, &values))
             }
             ("isint", [of]) => {
                 let made = self.value(of, table);

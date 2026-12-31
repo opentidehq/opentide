@@ -24,7 +24,7 @@ use crate::spl::plain::{Expr, Join, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{Operation, arithmetic};
+use opentide_semantics::number::{Operation, arithmetic, number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
@@ -108,11 +108,28 @@ pub(in crate::spl) open spec fn chain_reached(
     ).1
 }
 
-/// Whether a value is no whole number beyond 64 bits, and no text of more characters than
+/// Whether a value is no whole number beyond 64 bits, and no text of as many characters as
 /// that, which no module has and no event.
 pub(in crate::spl) open spec fn in_64(a: Meant) -> bool {
     &&& one(a.v) matches Value::Int(n) ==> fits(n)
-    &&& as_text(as_splunk_has(a.v)) matches Some(s) ==> fits(s.len() as int)
+    &&& as_text(as_splunk_has(a.v)) matches Some(s) ==> fits(s.len() as int + 1)
+}
+
+/// Whether two values are two lists or none is one, or one is nothing. Of a list beside one
+/// value nothing is claimed for `in`: the prover can't use what its meaning says of them, as it
+/// picks the list inside of the words that look for a value.
+pub(in crate::spl) open spec fn are_as_many(a: Meant, b: Meant) -> bool {
+    a.v is Missing || b.v is Missing || (a.v is List) == (b.v is List)
+}
+
+/// Whether the text of a value reads as a number where the value is one, and is not empty but
+/// for a text. So it is of each that Splunk or a module has: a number is written in digits, and
+/// an address with points or colons.
+pub(in crate::spl) open spec fn reads_back(a: Meant) -> bool {
+    as_text(as_splunk_has(a.v)) matches Some(s) ==> {
+        &&& (number(Value::Str(s)) is Some) == (number(as_splunk_has(a.v)) is Some)
+        &&& s.len() == 0 ==> as_splunk_has(a.v) is Str
+    }
 }
 
 /// Whether a pattern that asks for any letter case anywhere within asks it of ASCII's letters
@@ -140,7 +157,12 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
             0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]) && in_64(
                 told_made(on, parts@[i]),
             ) && (parts@.len() > 1 ==> case_held(told_made(on, parts@[0]), parts@[1])) && (name@
-                == "cidrmatch"@ && parts@.len() == 2 ==> writes_plainly(told_made(on, parts@[1]))),
+                == "cidrmatch"@ && parts@.len() == 2 ==> writes_plainly(told_made(on, parts@[1])))
+                && (name@ == "in"@ || name@ == "replace"@ ==> reads_back(told_made(on, parts@[i])))
+                && (name@ == "in"@ && i > 0 ==> are_as_many(
+                told_made(on, parts@[0]),
+                told_made(on, parts@[i]),
+            )),
         Says::Not(a) => in_reach(on, *a),
         Says::Plus(a) => in_reach(on, *a),
         Says::Minus(a) => in_reach(on, *a) && negates(told_made(on, *a)),
@@ -211,6 +233,40 @@ pub(in crate::spl) proof fn lemma_reach_text(on: On, of: Expr)
     if let Says::Call(_, args) = of.says {
         if args@.len() > 1 {
             assert(in_reach(on, args@[1]));
+        }
+    }
+}
+
+/// The text of each value that `in` and `replace` are given reads as what the value is.
+pub(in crate::spl) proof fn lemma_reach_back(on: On, of: Expr, i: int)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> (name@ == "in"@ || name@ == "replace"@) && 0 <= i
+            < args@.len() ==> reads_back(told_made(on, args@[i])),
+{
+    reveal(told_reach);
+    assert(in_reach(on, of));
+    if let Says::Call(_, args) = of.says {
+        if 0 <= i < args@.len() {
+            assert(in_reach(on, args@[i]));
+        }
+    }
+}
+
+/// A value and one that `in` tests it against are two lists or none.
+pub(in crate::spl) proof fn lemma_reach_many(on: On, of: Expr, i: int)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> name@ == "in"@ && 0 < i < args@.len()
+            ==> are_as_many(told_made(on, args@[0]), told_made(on, args@[i])),
+{
+    reveal(told_reach);
+    assert(in_reach(on, of));
+    if let Says::Call(_, args) = of.says {
+        if 0 < i < args@.len() {
+            assert(in_reach(on, args@[i]));
         }
     }
 }

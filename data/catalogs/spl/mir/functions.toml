@@ -228,7 +228,7 @@ source = 'Splunk 10.6.1: `substr("aBc", 0, 1)` → `a`, `substr("aBc", 4)` → `
 of = "eval"
 names = ["replace"]
 gives = "text"
-code = '`replace` with a `pcre` pattern; `\1` is a group and `$0` is itself. An empty text stays, also where the pattern matches it'
+code = '`replace` with a `pcre` pattern; `\1` is a group, as written where the pattern has none, and `$0` is itself. An empty text stays, and what has no match keeps its type. A pattern that Splunk reads anew behind each match, such as `\b` or `x*`, is a box'
 status = "measured"
 source = 'Splunk 10.6.1: `replace("abc", "(b)", "[\1]")` → `a[b]c`, `replace("", "^$", "x")` → `""`, no field for a list'
 
@@ -244,7 +244,7 @@ source = 'Splunk 10.6.1: `urldecode("a+b%20c%zz")` → `a b c%zz`; `urldecode("%
 of = "eval"
 names = ["split"]
 gives = "list"
-code = "`split`; nothing for an empty text. An empty separator is a box"
+code = '`split`; a text without the separator is that text, and an empty text and a list give nothing. An empty separator is a box'
 status = "measured"
 source = 'Splunk 10.6.1: `split("", ",")` → no field, no field for a list, `split("abc", "")` → a, b, c'
 

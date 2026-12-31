@@ -1,4 +1,4 @@
-//! The functions of texts that are not proved yet: `urldecode` and `replace`.
+//! The functions of texts that are not proved yet: `urldecode`, and what `sed` replaces.
 
 use super::{Made, Val, is, matches, pattern};
 #[cfg(verus_keep_ghost)]
@@ -15,7 +15,8 @@ const BROKEN: &str = "%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)";
 
 #[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244)
+    // unproved(pending #5244): a regular expression finds the broken escapes, which the
+    // prover would have to read as the meaning reads an address.
     #[verus_verify(external_body)]
     #[verus_spec(
         requires
@@ -46,13 +47,6 @@ impl Lowering<'_> {
                     .with("on_fail", "missing");
                 let of = Term::choose(vec![(broken, Term::boxed(stays))], Some(decoded));
                 Val::made(of, Kind::Str).into()
-            }
-            ("replace", [of, what, new]) => {
-                let of = self.value(of, table);
-                let what = self.value(what, table);
-                let new = self.value(new, table);
-                let term = swapped(of.plain(), what.literal()?, &groups(new.literal()?), false);
-                Val::made(term, Kind::Str).into()
             }
             _ => return None,
         };
