@@ -1,0 +1,2 @@
+- **`opentide explain query` and backtests of Google SecOps rules follow Google's pages where they had guessed** ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
+  - An entity without a start or an end in its interval applies at any time, where it matched no event before. The start is in the interval and the end is not.

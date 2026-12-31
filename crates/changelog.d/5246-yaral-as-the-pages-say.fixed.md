@@ -1,0 +1,3 @@
+#### `opentide-lower`
+- **A YARA-L query is lowered as Google's pages say in these cases** ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
+  - An entity of the graph is bounded only by the ends of `metadata.interval` that it has, from its start and before its end. `yaral:interval_edges` is no open value any more.

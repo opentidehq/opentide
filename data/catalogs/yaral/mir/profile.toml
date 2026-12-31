@@ -66,9 +66,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 
 [[answer]]
 to = "fields"
-says = "Events have the UDM schema, whose types `data/catalogs/yaral/udm.toml` holds. `metadata.id` is the event's id and `metadata.event_timestamp` its time. The entity graph (`graph.`) is a table whose rows hold for an interval. Detections read through `detection.` come from another source."
+says = "Events have the UDM schema, whose types `data/catalogs/yaral/udm.toml` holds. `metadata.id` is the event's id and `metadata.event_timestamp` its time. The entity graph (`graph.`) is a table whose rows hold for an interval, from its start and before its end, each of which bounds it only where the row has it. Detections read through `detection.` come from another source."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics; https://docs.cloud.google.com/chronicle/docs/detection/composite-detections"
+source = "https://docs.cloud.google.com/chronicle/docs/detection/context-aware-analytics; https://docs.cloud.google.com/chronicle/docs/reference/rest/Shared.Types/Interval; https://docs.cloud.google.com/chronicle/docs/detection/composite-detections"
 
 # Open values. Each is something no page read for this profile says.
 
@@ -127,10 +127,6 @@ reason = "The pages show blocks of an hour and of ten minutes that start on the 
 [[open]]
 name = "window_edges"
 reason = "No page says whether an event exactly at the end of a sliding window is inside it."
-
-[[open]]
-name = "interval_edges"
-reason = "An entity applies within its interval, and no page says whether the ends are in it."
 
 [[open]]
 name = "interval_events"

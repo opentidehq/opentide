@@ -893,12 +893,7 @@ impl Lowering<'_, '_> {
         let end = self
             .named(graph, "metadata.interval.end_time", ctx)
             .at(at, &[]);
-        Predicate::open(
-            &self.profile.unknown("interval_edges"),
-            in_interval(&time, &start, &end, true, at),
-            in_interval(&time, &start, &end, false, at),
-        )
-        .at(at, &[])
+        in_interval(&time, &start, &end, at)
     }
 
     /// Where the query names an input.
@@ -985,18 +980,28 @@ impl Lowering<'_, '_> {
     }
 }
 
-/// Whether a time is between two others, the first of which it may be.
+/// Whether a time is in an interval: from its start and before its end. One that is not there
+/// bounds nothing.
 // unproved(pending #5246)
 #[verus_spec]
-fn in_interval(time: &Term, start: &Term, end: &Term, inclusive: bool, at: ByteSpan) -> Predicate {
+fn in_interval(time: &Term, start: &Term, end: &Term, at: ByteSpan) -> Predicate {
     let low = Predicate::test(time.again(), Op::Ge, vec![start.again()], Truth::False)
         .converted(crate::words::As::Time)
         .at(at, &[]);
-    let op = if inclusive { Op::Le } else { Op::Lt };
-    let high = Predicate::test(time.again(), op, vec![end.again()], Truth::False)
+    let high = Predicate::test(time.again(), Op::Lt, vec![end.again()], Truth::False)
         .converted(crate::words::As::Time)
         .at(at, &[]);
+    let low = Predicate::some_of(vec![unset(start, at), low]).at(at, &[]);
+    let high = Predicate::some_of(vec![unset(end, at), high]).at(at, &[]);
     Predicate::all(vec![low, high]).at(at, &[])
+}
+
+/// Whether a value is not there.
+// unproved(pending #5246)
+#[verus_spec]
+fn unset(value: &Term, at: ByteSpan) -> Predicate {
+    let there = Predicate::present(value.again()).at(at, &[]);
+    Predicate::not(there).at(at, &[])
 }
 
 // ---- The joins
