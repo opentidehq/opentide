@@ -198,7 +198,7 @@ proof fn lemma_log_worth(r: Term, args: Seq<Term>, w: World, at: Scope, v: Value
 
 /// An open value of any kind is worth what the environment has for it.
 #[verifier::spinoff_prover]
-proof fn lemma_open_worth(r: Term, why: Unknown, w: World, at: Scope)
+pub(super) proof fn lemma_open_worth(r: Term, why: Unknown, w: World, at: Scope)
     requires
         forall|x: means::Term| #[trigger]
             says_term(r.formal(), x) ==> (x matches means::Term::Open(of) && of.id == why.name()

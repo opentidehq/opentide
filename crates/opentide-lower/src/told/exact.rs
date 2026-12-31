@@ -657,15 +657,64 @@ pub proof fn lemma_filter_comes(w: World, p: means::Plan, at: Scope, may: spec_f
             },
         },
 {
-    filter_is(w, p, at);
     if let means::Plan::Filter { input, condition } = p {
+        let of = table(w, *input, at.part(0))->Ok_0;
+        let each = |k: int| may(of[k].row);
+        assert forall|k: int| 0 <= k < of.len() implies comes_to(
+            w,
+            condition,
+            at.part(9).on(k as nat, (#[trigger] of[k]).row),
+            each(k),
+        ) by {
+            let here = at.part(9).on(k as nat, of[k].row);
+            assert(comes_to(w, condition, here, may(here.row)));
+        }
+        lemma_filter_comes_on(w, p, at, each);
         if let Ok(rows) = table(w, *input, at.part(0)) {
             let said = heard(w, condition, at.part(9), rows);
             assert forall|k: int| 0 <= k < rows.len() implies may(rows[k].row)(
                 #[trigger] said[k],
             ) by {
+                assert(each(k)(said[k]));
+            }
+        }
+    }
+}
+
+/// The same of what the predicate may come to on each row that the input has, by its
+/// number.
+pub proof fn lemma_filter_comes_on(w: World, p: means::Plan, at: Scope, may: spec_fn(int) -> May)
+    requires
+        p matches means::Plan::Filter { input, condition } && (table(
+            w,
+            *input,
+            at.part(0),
+        ) matches Ok(rows) ==> forall|k: int|
+            0 <= k < rows.len() ==> comes_to(
+                w,
+                condition,
+                at.part(9).on(k as nat, (#[trigger] rows[k]).row),
+                may(k),
+            )),
+    ensures
+        p matches means::Plan::Filter { input, condition } && match table(w, *input, at.part(0)) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => {
+                let said = heard(w, condition, at.part(9), rows);
+                &&& said.len() == rows.len()
+                &&& forall|k: int| 0 <= k < rows.len() ==> may(k)(#[trigger] said[k])
+                &&& table(w, p, at) == sifted(rows, said)
+            },
+        },
+{
+    filter_is(w, p, at);
+    if let means::Plan::Filter { input, condition } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let said = heard(w, condition, at.part(9), rows);
+            assert forall|k: int| 0 <= k < rows.len() implies may(k)(#[trigger] said[k]) by {
                 let here = at.part(9).on(k as nat, rows[k].row);
-                assert(comes_to(w, condition, here, may(here.row)));
+                assert(rows[k].row == here.row);
+                assert(comes_to(w, condition, here, may(k)));
                 reveal(comes_to);
                 assert(alike(here, here));
             }

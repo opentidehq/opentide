@@ -8,12 +8,15 @@
 //! Only ghost code: a normal build has none of it.
 
 use opentide_esql::reading::{Call, Expr, Says};
+use opentide_semantics::canonical::get;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 use super::call_proof::{gives_maybe_list, read_ty, word_of};
 use super::meaning::{self, has_row};
+use crate::fill::hole_of;
 use crate::profile::{EntrySays, LowersSays, ProfileSays, SignatureSays};
+use crate::told::filled::tidy;
 
 verus! {
 
@@ -27,6 +30,33 @@ pub open spec fn row_for(name: Text) -> Option<EntrySays> {
         Some(esql_says().rows[("function"@, name)])
     } else {
         None
+    }
+}
+
+/// The row of an operator.
+pub open spec fn row_of_operator(name: Text) -> Option<EntrySays> {
+    if esql_says().rows.contains_key(("operator"@, name)) {
+        Some(esql_says().rows[("operator"@, name)])
+    } else {
+        None
+    }
+}
+
+/// Whether an operator's row is what the meaning reads as its row (`meaning::row_of`): a
+/// tidy call, which says nothing of an argument that is absent.
+pub open spec fn plain_operator(name: Text) -> bool {
+    row_of_operator(name) matches Some(e) && {
+        let t = meaning::row_of("operator"@, name);
+        &&& e.lowers == LowersSays::Term(t)
+        &&& !meaning::row_is_test("operator"@, name)
+        &&& e.absent is None
+        &&& tidy(t)
+        &&& t is Object
+        &&& hole_of(t) is None
+        &&& get(t, "row"@) is None
+        &&& get(t, "const"@) is None
+        &&& get(t, "field"@) is None
+        &&& get(t, "bool"@) is None
     }
 }
 
@@ -95,8 +125,9 @@ pub open spec fn call_pending(c: Call) -> bool {
 /// A call of a function whose row is a box (and is no [`pending_name`]) is of one
 /// that reads its arguments alone and answers alike for the same ones, which is
 /// what the meaning takes every call to be that is no function of its own; and
-/// its name is no parameter's. A test of the profile holds that of each row
-/// (`each_row_of_a_function_that_is_a_box_is_as_the_proof_reads_it`).
+/// its name is no parameter's. Not every row is such a box: the calls of those that are
+/// not are left out, and a test names each of them
+/// (`the_calls_of_boxes_that_the_proof_leaves_out_are_these` in `call.rs`).
 #[verifier::opaque]
 pub(super) open spec fn agrees_calls(of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (!pending_name(c.name@) && box_row(c.name@) ==> {

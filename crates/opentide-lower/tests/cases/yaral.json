@@ -3095,6 +3095,32 @@
   ]
  },
  {
+  "name": "a timestamp as text with names, the days of a year and its weeks",
+  "query": "rule r {\n  events:\n    timestamp.get_timestamp($e.metadata.event_timestamp.seconds, \"%a %A %b %B %e %I %p %j %u %w %U %W %y %R\") = \"Thu Thursday Jan January  1 09 AM 001 4 4 00 00 26 09:05\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_timestamp"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z"
+    }
+   },
+   {
+    "time": "2025-12-28T13:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-28T13:45:00Z"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "seconds of a text",
   "query": "rule r {\n  events:\n    timestamp.as_unix_seconds($e.metadata.ingestion_labels[\"v\"]) = 1708598580\n  condition:\n    $e\n}",
   "covers": [
@@ -3138,6 +3164,47 @@
  {
   "name": "seconds of a text in a zone",
   "query": "rule r {\n  events:\n    timestamp.as_unix_seconds($e.metadata.ingestion_labels[\"v\"], \"America/New_York\") = 1708616580\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.as_unix_seconds"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "metadata.ingestion_labels": [
+      {
+       "key": "v",
+       "value": "2024-02-22 10:43:00"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.ingestion_labels": [
+      {
+       "key": "v",
+       "value": "2024-02-22 10:43:01"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:bad_time": {
+     "value": 0
+    }
+   }
+  }
+ },
+ {
+  "name": "a text as seconds in a zone that is an offset",
+  "query": "rule r {\n  events:\n    timestamp.as_unix_seconds($e.metadata.ingestion_labels[\"v\"], \"+2\") = 1708591380\n  condition:\n    $e\n}",
   "covers": [
    "function::timestamp.as_unix_seconds"
   ],

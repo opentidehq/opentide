@@ -738,6 +738,7 @@ impl Columns {
         ensures
             !r ==> forall|name: Text| #[trigger] self.layout().elements.contains_key(name)
                 ==> self.layout().elements[name] != element@,
+            r ==> exists|i: int| 0 <= i < self.elements@.len() && (#[trigger] self.elements@[i]).element@ == element@,
     )]
     fn uses(&self, element: &str) -> bool {
         let mut i = 0;

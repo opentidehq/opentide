@@ -11,8 +11,8 @@ use super::arithmetic::within_32_bits;
 use super::call_proof::{
     given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
     is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_first_known_prefix,
-    lemma_plain_box, lemma_same_term, lemma_scalar_box, lemma_word_of_cut, read_ty, reads_event,
-    takes_every, types_of, word_of,
+    lemma_plain_box, lemma_same_term, lemma_scalar_box, lemma_term_over, lemma_test_over,
+    lemma_word_of_cut, read_ty, reads_event, row_keys, row_worth, takes_every, types_of, word_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{first_known, lemma_first_known_push};
@@ -24,7 +24,7 @@ use super::fits::{
     proved, steady, written_only,
 };
 #[cfg(verus_keep_ghost)]
-use super::fits_call::{box_row, esql_says, pending_name, plain_signature};
+use super::fits_call::{box_row, esql_says, pending_name, plain_operator, plain_signature};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::once::{bound, held, held_one};
@@ -34,13 +34,15 @@ use crate::fill::writes_again;
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{plainly, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::profile::LowersSays;
 use crate::profile::{Given, Lowers, Profile, Row, Signature, Template, asks};
 use crate::texts::address::{addressed, as_own, every_ipv4};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
-use crate::told::lemma_text_worth;
+use crate::told::{asks as asks_box, lemma_text_worth};
 use crate::words::{Case, Dialect, Repeats, Span, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -48,6 +50,8 @@ use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
@@ -418,15 +422,9 @@ impl Lower<'_> {
                 one: of.one,
             };
         }
-        let holes = holes_of(&args);
-        let term = match (&row.lowers, row.fill(&holes)) {
-            (Lowers::Test(template), Some(of)) if takes_all(template, holes.len()) => {
-                Term::bool(Predicate::from_json(of))
-            }
-            (Lowers::Term(template), Some(of)) if takes_all(template, holes.len()) => {
-                Term::from_json(of)
-            }
-            _ => boxed_call(called, args),
+        let term = match row_over(row, &args) {
+            Some(of) => of,
+            None => boxed_call(called, args),
         };
         // A conversion that fails gives no element, and an empty list is null.
         let term = if matches!(row.lowers, Lowers::Term(_)) && maps(&term) {
@@ -551,13 +549,16 @@ impl Lower<'_> {
 }
 
 /// The profile that ES|QL's lowering reads its rows from: the data of the catalogue,
-/// read once by `crate::esql::profile`.
+/// read once by `crate::esql::profile`. A test reads that the rows of `-x` and `%` are the
+/// calls it claims (`each_row_that_is_a_term_or_a_test_is_tidy_and_takes_nothing`). That
+/// they are the rows the meaning names (`row_of`) is what the meaning's name stands for.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r.says() == esql_says(),
+        plain_operator("neg"@) && plain_operator("mod"@),
 )]
-fn rows() -> &'static Profile {
+pub(super) fn rows() -> &'static Profile {
     super::profile()
 }
 
@@ -831,6 +832,43 @@ fn holes_of(args: &[Val]) -> Vec<Given> {
     holes
 }
 
+/// A row's term or test over arguments, where it has a hole for each of them. A
+/// tidy row is worth what `meaning::by_row` says of the arguments' values
+/// (`row_worth`).
+#[verus_spec(r =>
+    ensures
+        r matches Some(term) ==> row_worth(row.says(), args@, term),
+        r is Some ==> match row.says().lowers {
+            LowersSays::Term(t) | LowersSays::Test(t) => takes_every(t, args@.len()),
+            _ => false,
+        },
+        r matches Some(term) ==> row_keys(row.says(), term),
+)]
+pub(super) fn row_over(row: &Row, args: &[Val]) -> Option<Term> {
+    let holes = holes_of(args);
+    match &row.lowers {
+        Lowers::Term(template) => {
+            if !takes_all(template, args.len()) {
+                return None;
+            }
+            let of = Term::from_json(row.fill(&holes)?);
+            proof! { lemma_term_over(row.says(), template.formal(), args@, holes@, of); }
+            Some(of)
+        }
+        Lowers::Test(template) => {
+            if !takes_all(template, args.len()) {
+                return None;
+            }
+            let test = Predicate::from_json(row.fill(&holes)?);
+            proof_decl! { let ghost asked = test; }
+            let of = Term::bool(test);
+            proof! { lemma_test_over(row.says(), template.formal(), args@, holes@, asked, of); }
+            Some(of)
+        }
+        _ => None,
+    }
+}
+
 /// A row's template over one argument, where it fits.
 // unproved(pending #5242)
 fn filled_with(row: &Row, of: &Val) -> Option<Term> {
@@ -854,8 +892,26 @@ fn takes_all(template: &Template, given: usize) -> bool {
 }
 
 /// The box of a call of these arguments.
-fn boxed_call(called: &str, args: Vec<Val>) -> Term {
-    Term::boxed(pure(&uppercase(called), terms(args)))
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        get(r.formal(), "bool"@) is None,
+        forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==>
+            asks_box(x, meaning::upper(called@), args@.map_values(|x: Val| x.term)),
+)]
+pub(super) fn boxed_call(called: &str, args: Vec<Val>) -> Term {
+    let terms = terms(args);
+    proof_decl! { let ghost given = terms@; }
+    let of = pure(&uppercase(called), terms);
+    proof_decl! { let ghost asked = of; }
+    let r = Term::boxed(of);
+    proof! {
+        lemma_box_shape(asked, r);
+        lemma_plain_box(asked, r, given);
+    }
+    r
 }
 
 /// The block of IPv6 addresses that an IPv4 block maps to: `10.0.0.0/8` is
