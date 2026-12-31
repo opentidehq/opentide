@@ -7,17 +7,21 @@ use opentide_core::ByteSpan;
 use opentide_mir::Kind;
 use opentide_mir::spelled::{characters, folds_as_ascii, has_case};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, taken};
+use opentide_semantics::env::{Env, Scope, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::simple_fold;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value};
 use opentide_yaral::reading::{self, Call, Gives, Part};
 use vstd::prelude::*;
 
@@ -32,6 +36,8 @@ use super::fields::{enum_as, keyed};
 use super::fits::{input_of, located, read_typing};
 use super::funcs::{arguments, string_of};
 #[cfg(verus_keep_ghost)]
+use super::page::keeps_case;
+#[cfg(verus_keep_ghost)]
 use super::parts::{lemma_value_below, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
@@ -39,11 +45,11 @@ use crate::form::Unknown;
 use crate::form::Value as _;
 use crate::form::{Choice, Json, Term, copy, under};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, open_json};
+use crate::made::{Reads as _, lemma_dressed_term, open_json, says_term, term_opens};
 #[cfg(verus_keep_ghost)]
-use crate::told::fields::lemma_open_option;
+use crate::told::fields::{lemma_open_option, lemma_open_term_taken};
 #[cfg(verus_keep_ghost)]
-use crate::told::second;
+use crate::told::{gives, second, worth};
 use crate::words::Case;
 
 /// A value's type, as far as the query and the catalogue say it.
@@ -780,14 +786,46 @@ impl Lowering<'_, '_> {
 
     /// A key that Search may put in lower case: a match variable, and what
     /// joins two events.
+    #[verus_spec(r =>
+        ensures
+            self.profile.says().language == "yaral"@ ==> forall|w: World, s: Scope, v: Value|
+                #![trigger worth(w, r, s, v)]
+                worth(w, key, s, v) && keeps_case(*self, w) ==> worth(w, r, s, v),
+    )]
     pub(super) fn search_key(&self, key: Term, of: Typed, at: ByteSpan) -> Term {
-        if !self.search || of != Typed::Text {
+        if !self.search || !matches!(of, Typed::Text) {
             return key;
         }
         let lower = Term::call("lower", vec![key.again()])
             .with("case", Case::Simple)
             .at(at, &[]);
-        Term::open(&self.profile.unknown("search_case"), key, lower).at(at, &[])
+        proof_decl! { let ghost (bare, low) = (key.formal(), lower.formal()); }
+        let why = self.profile.unknown("search_case");
+        let either = Term::open(&why, key, lower);
+        proof_decl! { let ghost open = either.formal(); }
+        let r = either.at(at, &[]);
+        proof! {
+            if self.profile.says().language == "yaral"@ {
+                assert forall|w: World, s: Scope, v: Value|
+                    #![trigger worth(w, r, s, v)]
+                    worth(w, key, s, v) && keeps_case(*self, w) implies worth(w, r, s, v) by {
+                    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, v) by {
+                        lemma_dressed_term(r.formal(), open, x);
+                        assert(x matches means::Term::Open(of) && term_opens(of, why, bare, low));
+                        let of = x->Open_0;
+                        assert(why.name() == "yaral:search_case"@) by {
+                            reveal_strlit("yaral");
+                            reveal_strlit("search_case");
+                            reveal_strlit("yaral:search_case");
+                            assert("yaral"@ + seq![':'] + "search_case"@ =~= "yaral:search_case"@);
+                        }
+                        assert(says_term(bare, of.candidates->0[0]));
+                        lemma_open_term_taken(w, of, s, v);
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// The type of what a placeholder or an outcome variable holds.

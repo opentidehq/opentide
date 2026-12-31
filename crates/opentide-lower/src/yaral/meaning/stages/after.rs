@@ -375,9 +375,12 @@ pub open spec fn one_of_each(found: Seq<Seq<Key>>, at: Seq<int>) -> bool {
     &&& forall|i: int| 0 <= i < at.len() ==> 0 <= #[trigger] at[i] < found.len()
     &&& forall|i: int, j: int|
         0 <= i < j < at.len() ==> found[#[trigger] at[i]] != found[#[trigger] at[j]]
-    &&& forall|k: int|
-        0 <= k < found.len() ==> exists|i: int|
-            0 <= i < at.len() && found[#[trigger] at[i]] == #[trigger] found[k]
+    &&& forall|k: int| 0 <= k < found.len() ==> has_picked(found, at, #[trigger] found[k])
+}
+
+/// Whether one of the rows that `at` picks has this key.
+pub open spec fn has_picked(found: Seq<Seq<Key>>, at: Seq<int>, one: Seq<Key>) -> bool {
+    exists|i: int| 0 <= i < at.len() && found[#[trigger] at[i]] == one
 }
 
 /// What `dedup` may give: the engine picks the row of each key.

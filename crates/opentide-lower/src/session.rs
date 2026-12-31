@@ -263,6 +263,7 @@ impl Session<'_> {
     #[verus_spec(
         ensures
             final(self).keeps(*old(self)),
+            final(self).source() == old(self).source(),
     )]
     pub fn stage(&mut self, at: ByteSpan) {
         self.outline.stages.push((at.start, at.end));

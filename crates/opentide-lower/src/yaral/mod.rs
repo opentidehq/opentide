@@ -51,6 +51,8 @@ mod opened;
 mod own;
 #[cfg(verus_keep_ghost)]
 mod own_rows;
+#[cfg(verus_keep_ghost)]
+mod page;
 mod parts;
 mod patterns;
 mod plans;
@@ -60,8 +62,12 @@ mod setup;
 mod several;
 mod shape;
 #[cfg(verus_keep_ghost)]
+mod shows;
+#[cfg(verus_keep_ghost)]
 mod spelled;
 mod stamps;
+#[cfg(verus_keep_ghost)]
+mod steps;
 mod tail;
 mod times;
 #[cfg(verus_keep_ghost)]
