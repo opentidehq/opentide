@@ -351,7 +351,7 @@ proof fn lemma_group_comes(e: Env, f: means::Function, group: nat, v: Value, giv
 }
 
 /// The letter case of an expression, in an environment, is the one its flags ask for.
-proof fn lemma_case_asked(
+pub(super) proof fn lemma_case_asked(
     q: Asked,
     re: Regexp,
     pattern: Text,

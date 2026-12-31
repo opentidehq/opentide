@@ -23,8 +23,7 @@ use crate::placed::term;
 use crate::told::worth;
 use crate::words::{Case, Dialect, Span, TextUnit, Truth};
 
-use super::expr::Ty;
-use super::filter::{regexp, text_test};
+use super::filter::text_test;
 #[cfg(verus_keep_ghost)]
 use super::given::lemma_argument;
 use super::given::{Named, named};
@@ -36,7 +35,6 @@ use super::meaning::texts::{
 use super::meaning::{Asked, args_of, field, other};
 #[cfg(verus_keep_ghost)]
 use super::seen::{lemma_field_seen, lemma_seen};
-use super::values::Claim;
 use super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
@@ -48,6 +46,7 @@ mod characters;
 mod coded;
 mod made;
 pub(super) mod parts;
+pub(super) mod replaced;
 #[cfg(verus_keep_ghost)]
 use coded::{decoded_as, lemma_coded_worth, lemma_failed_is_none, lemma_url_worth};
 #[cfg(verus_keep_ghost)]
@@ -272,51 +271,6 @@ impl Lowerer<'_> {
 }
 
 impl Lowerer<'_> {
-    /// The value of a call of the functions of this module. [`Claim::Other`] is a call that
-    /// is not of them, `Mine(None)` one that is and is not lowered as written.
-    pub(super) fn edited(&mut self, call: &Call, cols: &Columns) -> Claim {
-        let made = match call.name.as_str() {
-            "replace" => self.replace(call, cols),
-            _ => return Claim::Other,
-        };
-        Claim::Mine(self.placed(made, call))
-    }
-
-    fn replace(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "regex", "replacement", "with", "flags", "as"]) {
-            return None;
-        }
-        let pattern = call.literal("regex")?;
-        let flags = match call.get("flags") {
-            Some(flags) => flags.literal()?,
-            None => "m".to_owned(),
-        };
-        let re = regexp(&pattern, &flags)?;
-        let mut new = match call.get("replacement").or_else(|| call.get("with")) {
-            Some(with) => with.literal()?,
-            None => String::new(),
-        };
-        for (name, number) in &re.groups {
-            new = new.replace(&format!("${{{name}}}"), &format!("${number}"));
-        }
-        let field = match call.get("field") {
-            Some(field) => field.literal()?,
-            None => super::filter::RAW.to_owned(),
-        };
-        let read = self.read(&field, cols, call.at).0;
-        let what = self.at(Term::text(&re.pattern), call.at);
-        let new = self.at(Term::text(&new), call.at);
-        let term = Term::call("replace", vec![read, what, new])
-            .with("dialect", "java")
-            .with("case", self.case(re.insensitive, "regex_case"));
-        let term = if re.flags.is_empty() {
-            term
-        } else {
-            term.with("flags", re.flags)
-        };
-        Some((term, Ty::Str))
-    }
-
     pub(super) fn matches(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
         let test = text_test(
             value,

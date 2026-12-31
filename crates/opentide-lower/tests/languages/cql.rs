@@ -1623,6 +1623,41 @@ fn a_part_of_a_split_text_is_the_vendors_where_an_end_is_empty_or_the_pattern_is
 }
 
 #[test]
+fn a_replacement_by_a_group_is_the_vendors_where_a_match_may_lack_the_group() {
+    for (call, own) in [
+        (
+            r#"replace("(\\w+)@(?<host>.*)", with="$2 $1", field=x)"#,
+            true,
+        ),
+        (r#"replace("[(|](a)\\(", with="$1", field=x)"#, true),
+        (r#"replace("(?i)(?:(a)b)+", with="$0$1", field=x)"#, true),
+        // A group that is left out, that there is not, or that is one of ten or more.
+        (r#"replace("(a)|(b)", with="$1", field=x)"#, false),
+        (r#"replace("(a)?b", with="$1", field=x)"#, false),
+        (r#"replace("(a)b", with="$2", field=x)"#, false),
+        (r#"replace("[(](a)", with="$2", field=x)"#, false),
+        (r#"replace("(a)(?!(b))", with="$1", field=x)"#, false),
+        (r#"replace("(a)b", with="$11", field=x)"#, false),
+        (r#"replace("(?<n>a)b", with="${n}", field=x)"#, false),
+        (r#"replace("(a)|(b)", with="-", field=x)"#, true),
+        (r#"replace("a", with="b", replacement="c", field=x)"#, false),
+        (r#"replace("a", with="b", flags=g, field=x)"#, false),
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert_eq!(
+            lowered.contains(r#""call":"replace""#),
+            own,
+            "{call}: {lowered}"
+        );
+        assert_eq!(
+            lowered.contains(r#""box":"replace""#),
+            !own,
+            "{call}: {lowered}"
+        );
+    }
+}
+
+#[test]
 fn the_box_of_a_call_that_is_asked_before_its_arms_has_the_type_the_meaning_gives() {
     // A parameter given twice and a field in backticks make the call the vendor's before any
     // arm reads it, and what the vendor gives is of the type of its function's name: a number

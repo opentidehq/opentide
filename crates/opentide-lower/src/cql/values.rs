@@ -723,9 +723,6 @@ impl Lowerer<'_> {
             }
             return Some((self.boxed_value(call, cols), kind_of(&call.name)));
         }
-        if let Claim::Mine(made) = self.edited(call, cols) {
-            return made;
-        }
         if let Claim::Mine(made) = self.numbered(call, cols) {
             return made;
         }
