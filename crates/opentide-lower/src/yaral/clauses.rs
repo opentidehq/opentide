@@ -4,11 +4,15 @@
 //! Verus: pending #5246
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{Kind, Part, Path, Query, Says, Sign, WindowKind as Windows};
+use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign, WindowKind as Windows};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
 
+#[cfg(verus_keep_ghost)]
+use super::aggs_read::leaves_none;
+#[cfg(verus_keep_ghost)]
+use super::boxes::lemma_grows_on;
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, reads};
 #[cfg(verus_keep_ghost)]
@@ -17,14 +21,21 @@ use super::conditions::{
     says_there,
 };
 #[cfg(verus_keep_ghost)]
-use super::expr::lemma_still;
+use super::expr::{lemma_still, only_told};
 use super::fields;
 #[cfg(verus_keep_ghost)]
 use super::fits::{grows, placeholder_input, proved_in, read_term};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{keys_covered, lemma_placeholder_worth, names_part, names_parts};
 #[cfg(verus_keep_ghost)]
+use super::lines::{
+    Steps, are_lines, assigned, columns_of, is_bare, is_line, lemma_one_step, lemma_total_told,
+    lemma_value_told, line_makes, steps_through,
+};
+#[cfg(verus_keep_ghost)]
 use super::page::{lemma_grows_aside, lemma_one_more, terms_worth};
+#[cfg(verus_keep_ghost)]
+use super::parts::values_of;
 use super::query::{
     Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable, placeholder_names,
 };
@@ -242,67 +253,208 @@ impl Lowering<'_, '_> {
             .any(|s| matches!(&s.says, Says::Part(e) if Self::aggregates_in(e)));
         aggregates || (!self.search && self.counts_in(parts))
     }
+}
 
-    /// The outcome variables.
-    // unproved(pending #5246)
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The outcome variables, each line in its order. Without a window, what is not aggregated
+    /// is the same in every row of an event.
+    #[verus_spec(r =>
+        ensures
+            proved_in(*old(self)) && are_lines(*old(self), parts.outcome@, aggregating) ==> {
+                &&& proved_in(*final(self))
+                &&& exists|steps: Steps| {
+                    &&& #[trigger] steps_through(steps, parts.outcome@, grouped, aggregating)
+                    &&& steps.at[0] == *old(self) && steps.at.last() == *final(self)
+                    &&& steps.made.last() == columns_of(r)
+                    &&& forall|k: int| 0 <= k < steps.at.len() ==> proved_in(#[trigger] steps.at[k])
+                }
+            },
+    )]
     pub(super) fn outcome(&mut self, parts: &Query, grouped: bool, aggregating: bool) -> Outcomes {
         let mut out = Outcomes {
             aggregates: Vec::new(),
             after: Vec::new(),
             rows: Vec::new(),
         };
-        // Without a window, what is not aggregated is the same in every row of
-        // an event.
-        for statement in &parts.outcome {
-            let Some((left, sign, value)) = assignment(statement) else {
-                let at = statement.at;
-                self.session.stage(at);
-                self.session.leave_out(
-                    at,
-                    "an outcome statement that assigns nothing changes no row",
-                );
-                continue;
-            };
-            let (Some(name), true) = (bare_variable(left), sign == Sign::Eq) else {
-                let at = statement.at;
-                self.session.stage(at);
-                self.session.leave_out(
-                    at,
-                    "an outcome statement that assigns nothing changes no row",
-                );
-                continue;
-            };
-            self.tell(value, 0);
-            let typed = self.typed(value);
-            let at = statement.at;
-            let place = self.session.place(at);
-            if aggregating && Self::aggregates_in(value) {
-                let (mut made, read) = self.total_line(value, name.as_str());
-                out.aggregates.append(&mut made);
-                if let Some(term) = read {
-                    out.after.push((name.clone(), term, at));
+        let lines = parts.outcome.as_slice();
+        proof_decl! {
+            let ghost first = *self;
+            let ghost all = proved_in(first) && are_lines(first, lines@, aggregating);
+            let ghost mut steps = Steps { at: seq![first], made: seq![columns_of(out)], mid: seq![] };
+        }
+        proof! {
+            assert(out.aggregates@ =~= seq![] && out.after@ =~= seq![] && out.rows@ =~= seq![]);
+            assert(lines@.take(0) =~= seq![]);
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= lines@.len(),
+                first == *old(self),
+                lines@ == parts.outcome@,
+                all == (proved_in(first) && are_lines(first, lines@, aggregating)),
+                all ==> {
+                    &&& proved_in(*self) && self.profile == first.profile
+                    &&& steps_through(steps, lines@.take(i as int), grouped, aggregating)
+                    &&& steps.at[0] == first && steps.at[i as int] == *self
+                    &&& steps.made[i as int] == columns_of(out)
+                    &&& forall|k: int| 0 <= k < steps.at.len() ==> proved_in(#[trigger] steps.at[k])
+                },
+            decreases lines@.len() - i,
+        ))]
+        while i < lines.len() {
+            proof_decl! { let ghost (was, had) = (*self, columns_of(out)); }
+            self.outcome_line(&lines[i], grouped, aggregating, &mut out);
+            proof! {
+                if all {
+                    let line = lines@[i as int];
+                    if let Some((_, of)) = assigned(line) {
+                        assert(is_line(first, of, aggregating));
+                        assert(is_line(was, of, aggregating));
+                    }
+                    let now = columns_of(out);
+                    let mid = choose|mid: Lowering| #[trigger] line_makes(was, mid, *self, had, now, line, grouped, aggregating);
+                    lemma_one_step(steps, lines@, i as int, mid, *self, now, grouped, aggregating);
+                    steps = Steps {
+                        at: steps.at.push(*self),
+                        made: steps.made.push(now),
+                        mid: steps.mid.push(mid),
+                    };
                 }
-            } else if aggregating && !grouped && !self.reads_outcome(value) {
-                let term = self.value(value, Ctx::Above, 0);
-                let one = Aggregate::new(&name, Agg::Any(term)).at(place, self.session.via());
-                out.aggregates.push(one);
-            } else if aggregating {
-                let term = self.value(value, Ctx::Grouped, 0);
-                out.after.push((name.clone(), term, at));
-            } else {
-                let term = self.value(value, Ctx::Above, 0);
-                out.rows.push((name.clone(), term, at));
             }
-            self.defined.insert(name, typed);
+            i += 1;
+        }
+        proof! {
+            assert(lines@.take(lines@.len() as int) =~= lines@);
+            if all {
+                assert(steps_through(steps, parts.outcome@, grouped, aggregating));
+            }
         }
         out
     }
 
-    // unproved(pending #5246)
+    /// A line of `outcome`.
+    #[verus_spec(
+        ensures
+            proved_in(*old(self)) && (assigned(*statement) matches Some((_, of)) ==> is_line(
+                *old(self),
+                of,
+                aggregating,
+            )) ==> {
+                &&& proved_in(*final(self)) && final(self).profile == old(self).profile
+                &&& exists|mid: Lowering| #[trigger] line_makes(
+                    *old(self),
+                    mid,
+                    *final(self),
+                    columns_of(*old(out)),
+                    columns_of(*final(out)),
+                    *statement,
+                    grouped,
+                    aggregating,
+                )
+            },
+    )]
+    fn outcome_line(
+        &mut self,
+        statement: &Line,
+        grouped: bool,
+        aggregating: bool,
+        out: &mut Outcomes,
+    ) {
+        proof_decl! { let ghost (was, had) = (*self, columns_of(*out)); }
+        proof! { lemma_still(was); }
+        let at = statement.at;
+        let Some((left, sign, value)) = assignment(statement) else {
+            self.nothing_assigned(at);
+            proof! {
+                lemma_grows_aside(was, *self);
+                assert(line_makes(was, was, *self, had, columns_of(*out), *statement, grouped, aggregating));
+            }
+            return;
+        };
+        let (Some(name), true) = (bare_variable(left), matches!(sign, Sign::Eq)) else {
+            self.nothing_assigned(at);
+            proof! {
+                lemma_grows_aside(was, *self);
+                assert(line_makes(was, was, *self, had, columns_of(*out), *statement, grouped, aggregating));
+            }
+            return;
+        };
+        self.tell(value, 0);
+        proof_decl! { let ghost start = *self; }
+        proof! { lemma_grows_aside(was, start); }
+        let typed = self.typed(value);
+        let place = self.session.place(at);
+        if aggregating && Self::aggregates_in(value) {
+            let (mut made, read) = self.total_line(value, name.as_str());
+            out.aggregates.append(&mut made);
+            if let Some(term) = read {
+                out.after.push((name.clone(), term, at));
+            }
+        } else if aggregating && !grouped && !self.reads_outcome(value) {
+            let term = self.value(value, Ctx::Above, 0);
+            let one = Aggregate::new(&name, Agg::Any(term)).at(place, self.session.via());
+            out.aggregates.push(one);
+        } else if aggregating {
+            let term = self.value(value, Ctx::Grouped, 0);
+            out.after.push((name.clone(), term, at));
+        } else {
+            let term = self.value(value, Ctx::Above, 0);
+            out.rows.push((name.clone(), term, at));
+        }
+        proof_decl! { let ghost (mid, now) = (*self, columns_of(*out)); }
+        proof! {
+            assert(now.aggregates.take(had.aggregates.len() as int) =~= had.aggregates);
+            if now.after.len() > had.after.len() {
+                assert(now.after.take(had.after.len() as int) =~= had.after);
+            }
+            if now.rows.len() > had.rows.len() {
+                assert(now.rows.take(had.rows.len() as int) =~= had.rows);
+            }
+        }
+        self.defined.insert(name, typed);
+        proof! {
+            let (x, of) = assigned(*statement)->0;
+            if proved_in(was) && is_line(was, of, aggregating) {
+                assert(of == *value);
+                if is_bare(of) {
+                    if let Kind::Call(call) = of.is {
+                        lemma_total_told(was, start, mid, now.aggregates.last(), call.name@, x, values_of(call.args@)[0], leaves_none(was, call.name@));
+                    }
+                } else if now.rows.len() > had.rows.len() {
+                    lemma_value_told(was, start, mid, now.rows.last().1, of, Ctx::Above);
+                } else if now.after.len() > had.after.len() {
+                    lemma_value_told(was, start, mid, now.after.last().1, of, Ctx::Grouped);
+                }
+                lemma_grows_on(was, start, mid);
+                lemma_still(mid);
+                assert(grows(mid, Lowering { defined: mid.defined, ..*self }));
+                assert(line_makes(was, mid, *self, had, now, *statement, grouped, aggregating));
+            }
+        }
+    }
+
+    /// Whether an expression reads a variable of `outcome`.
+    // unproved(library): it claims nothing
+    #[verus_verify(external_body)]
     pub(super) fn reads_outcome(&self, expr: &Part) -> bool {
         placeholder_names(expr)
             .iter()
             .any(|n| self.outcomes.contains(n))
+    }
+
+    /// Says that a line of `outcome` is left out.
+    #[verus_spec(
+        ensures
+            only_told(*old(self), *final(self)),
+    )]
+    fn nothing_assigned(&mut self, at: ByteSpan) {
+        self.session.stage(at);
+        self.session.leave_out(
+            at,
+            "an outcome statement that assigns nothing changes no row",
+        );
     }
 }
 

@@ -48,6 +48,8 @@ mod kinds;
 #[cfg(verus_keep_ghost)]
 mod laid;
 mod letters;
+#[cfg(verus_keep_ghost)]
+mod lines;
 mod listed;
 mod lists;
 mod math;

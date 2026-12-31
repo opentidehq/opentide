@@ -41,12 +41,14 @@ use super::counts::counts_term;
 #[cfg(verus_keep_ghost)]
 use super::exists::counted_input;
 #[cfg(verus_keep_ghost)]
-use super::expr::{gives_value, lemma_placed_worth, lemma_same_ready, ready};
+use super::expr::{covered, gives_value, lemma_placed_worth, lemma_same_ready, ready};
 use super::fields::Source;
 #[cfg(verus_keep_ghost)]
 use super::fits::{count_column, fits, grows, lemma_fits_fewer, proved_in};
 use super::funcs::{ARGUMENTS, arguments, names_arguments};
 use super::kinds::aggregates;
+#[cfg(verus_keep_ghost)]
+use super::lines::{is_bare, lemma_value_aside};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
@@ -666,6 +668,14 @@ impl Lowering<'_, '_> {
                     leaves_none(*old(self), call.name@),
                 )
             },
+            !is_bare(*value) && covered(*value, 0) ==> (r.1 matches Some(term) && gives_value(
+                *old(self),
+                *final(self),
+                term,
+                *value,
+                Ctx::Grouped,
+                0,
+            )),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -699,6 +709,11 @@ impl Lowering<'_, '_> {
             Some(made) => made,
             None => Vec::new(),
         };
+        proof! {
+            if !is_bare(said) && covered(said, 0) && proved_in(was) {
+                lemma_value_aside(was, start, mid, *self, term, said);
+            }
+        }
         if !bare || made.len() != 1 {
             return (made, Some(term));
         }
@@ -716,6 +731,18 @@ impl Lowering<'_, '_> {
             }
         }
         (vec![renamed], None)
+    }
+
+    /// Whether an expression calls a function of many rows.
+    #[verus_spec(r =>
+        ensures
+            is_bare(*expr) ==> r,
+    )]
+    pub(super) fn aggregates_in(expr: &Part) -> bool {
+        match &expr.is {
+            Kind::Call(call) if aggregates(call.name.as_str()) => true,
+            _ => Self::aggregates_among(expr),
+        }
     }
 
     /// Whether a call is one that [`Self::aggregate`] is asked of.
@@ -802,9 +829,10 @@ impl Lowering<'_, '_> {
         Some(Term::field(&column, None).at(place, self.session.via()))
     }
 
-    /// Whether an expression calls a function of many rows.
-    // unproved(pending #5246)
-    pub(super) fn aggregates_in(expr: &Part) -> bool {
+    /// Whether one is called anywhere in an expression.
+    // unproved(library): it claims nothing
+    #[verus_verify(external_body)]
+    fn aggregates_among(expr: &Part) -> bool {
         walk(expr).any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))
     }
 }

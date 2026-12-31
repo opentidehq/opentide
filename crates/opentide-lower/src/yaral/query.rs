@@ -19,6 +19,8 @@ use super::fields::{self, Raw, Source};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{names_part, names_parts};
 use super::kinds::Typed;
+#[cfg(verus_keep_ghost)]
+use super::lines::assigned;
 use super::named::Named;
 use super::{Ctx, Lowering, Matched, walk};
 use crate::form::{Aggregate, Plan, Predicate, Term};
@@ -46,13 +48,20 @@ pub(super) fn said(line: &Line) -> Option<&Part> {
 }
 
 /// The comparison a line is, where no parentheses stand around it.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((left, sign, right)) => line.says matches Says::Part(part) && part.at == line.at
+                && (part.is matches Kind::Compare(a, by, b, _) && *a == *left && by == sign && *b == *right),
+            None => assigned(*line) is None,
+        },
+)]
 pub(super) fn assignment(line: &Line) -> Option<(&Part, Sign, &Part)> {
     match &line.says {
         Says::Part(Part {
             at,
             is: Kind::Compare(left, sign, right, _),
-        }) if *at == line.at => Some((left, *sign, right)),
+        }) if at.start == line.at.start && at.end == line.at.end => Some((left, *sign, right)),
         _ => None,
     }
 }
@@ -246,7 +255,13 @@ pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
 }
 
 /// The name of a bare `$x`.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(name) => part.is matches Kind::Variable(of) && of@ == name@,
+            None => !(part.is is Variable),
+        },
+)]
 pub(super) fn bare_variable(part: &Part) -> Option<String> {
     match &part.is {
         Kind::Variable(name) => Some(name.clone()),
@@ -370,6 +385,8 @@ pub(super) enum WindowKind {
     Before(usize),
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Outcomes {
     pub(super) aggregates: Vec<Aggregate>,
     /// Columns made after the group, in their order.
