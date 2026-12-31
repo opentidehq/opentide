@@ -8,6 +8,9 @@
 //! of events where a choice may have several ([`lemma_whole_events`]). The steps behind stand
 //! over just those rows ([`lemma_behind`]).
 //!
+//! `query::assemble` gives such a plan of the query's own sections ([`is_plan_of`]): the columns
+//! are what `outcome` makes of its lines and the filters what `condition` makes of its own.
+//!
 //! Left out: a query with the box for windows without events beside it (`Whole::beside`), and
 //! what is taken as a premise: that the lowering which gathers the rows has grown from the one
 //! that made the lines (`comes_before`, `are_conditions`), and what the joined rows are
@@ -20,12 +23,13 @@ use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Value};
-use opentide_yaral::reading::Part;
+use opentide_yaral::reading::{Part, Query};
 use vstd::prelude::*;
+use vstd::std_specs::btree::btree_set_inv;
 
-use super::conditions::are_conditions;
+use super::conditions::{are_conditions, ctx_above, lines_covered};
 use super::event_row::lines_leave_room;
-use super::fits::{proved_in, read_term};
+use super::fits::{grows, proved_in, read_term};
 use super::found::stands_over;
 use super::found_events::{events_ask, events_found, lemma_events_found};
 use super::found_groups::{are_found_of, are_joined, groups_ask, lemma_gathered_groups};
@@ -37,7 +41,7 @@ use super::kept_once::{
     reads_ids, those_met,
 };
 use super::keyed::are_ids;
-use super::lines::{Steps, columns_of, steps_through};
+use super::lines::{Steps, are_lines, columns_of, steps_through};
 use super::meaning::stages::after::Found;
 use super::meaning::stages::events::{Ctx as Pages, Member};
 use super::meaning::stages::groups::{Group, Span};
@@ -122,6 +126,98 @@ pub(super) open spec fn is_whole(
     )
     &&& keys is None ==> of.counted.len() == 0
     &&& are_behind(j, of.mid, of.steps)
+}
+
+/// What the lowering makes of the sections of a query, behind its events.
+pub(super) ghost struct Made<'a, 's> {
+    /// The lowering before `outcome` and after `condition`.
+    pub first: Lowering<'a, 's>,
+    pub last: Lowering<'a, 's>,
+    /// Whether `match` lists keys, and whether the query groups its joined rows.
+    pub by: bool,
+    pub grouped: bool,
+    pub keys: Seq<(String, Term)>,
+    pub window: Option<Window>,
+    pub outcomes: Outcomes,
+    pub filters: Seq<(Predicate, ByteSpan)>,
+}
+
+/// Whether the columns are what `outcome` makes of its lines, and the filters what `condition`
+/// makes of its own, where `yaral::lines` and `yaral::conditions` prove those lines.
+pub(super) open spec fn is_made(made: Made, steps: Steps, query: Query) -> bool {
+    &&& steps_through(steps, query.outcome@, made.by, made.grouped)
+    &&& made.by == (made.keys.len() > 0)
+    &&& steps.at[0] == made.first
+    &&& columns_of(made.outcomes) == steps.made[query.outcome@.len() as int]
+    &&& proved_in(steps.at[query.outcome@.len() as int])
+    &&& btree_set_inv(&steps.at[query.outcome@.len() as int].optional) && lines_covered(
+        query.condition@,
+    ) ==> grows(steps.at[query.outcome@.len() as int], made.last) && exists|of: Seq<Part>|
+     #[trigger]
+        are_conditions(
+            steps.at[query.outcome@.len() as int],
+            made.last,
+            ctx_above(made.grouped),
+            made.filters,
+            of,
+            query.condition@,
+        )
+}
+
+/// Whether a plan is that of this query: made, as `is_whole` says, of what `outcome` and
+/// `condition` make of its lines, where those are proved.
+pub(super) open spec fn is_plan_of(of: Whole, made: Made, j: formal::Json, query: Query) -> bool {
+    &&& is_whole(of, j, taken_by(made.grouped, made.keys), made.window, made.outcomes, made.filters)
+    &&& proved_in(made.first) && are_lines(made.first, query.outcome@, made.grouped) ==> exists|
+        steps: Steps,
+    | #[trigger]
+        is_made(made, steps, query)
+}
+
+/// What `outcome` and `condition` say of what they make is what a plan is asked of.
+pub(super) proof fn lemma_made(made: Made, then: Lowering, query: Query)
+    requires
+        made.by == (made.keys.len() > 0),
+        proved_in(made.first) && are_lines(made.first, query.outcome@, made.grouped) ==> {
+            &&& proved_in(then)
+            &&& exists|steps: Steps|
+                {
+                    &&& #[trigger] steps_through(steps, query.outcome@, made.by, made.grouped)
+                    &&& steps.at[0] == made.first && steps.at.last() == then
+                    &&& steps.made.last() == columns_of(made.outcomes)
+                }
+        },
+        proved_in(then) && btree_set_inv(&then.optional) && lines_covered(query.condition@) ==> {
+            &&& grows(then, made.last)
+            &&& exists|of: Seq<Part>| #[trigger]
+                are_conditions(
+                    then,
+                    made.last,
+                    ctx_above(made.grouped),
+                    made.filters,
+                    of,
+                    query.condition@,
+                )
+        },
+    ensures
+        proved_in(made.first) && are_lines(made.first, query.outcome@, made.grouped) ==> exists|
+            steps: Steps,
+        | #[trigger]
+            is_made(made, steps, query),
+{
+    hide(proved_in);
+    hide(are_lines);
+    hide(are_conditions);
+    hide(grows);
+    if proved_in(made.first) && are_lines(made.first, query.outcome@, made.grouped) {
+        let steps = choose|steps: Steps|
+            {
+                &&& #[trigger] steps_through(steps, query.outcome@, made.by, made.grouped)
+                &&& steps.at[0] == made.first && steps.at.last() == then
+                &&& steps.made.last() == columns_of(made.outcomes)
+            };
+        assert(is_made(made, steps, query));
+    }
 }
 
 /// What stands over the rows that meet the condition, where no choice of events has several rows
