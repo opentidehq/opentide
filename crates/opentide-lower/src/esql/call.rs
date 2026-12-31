@@ -6,7 +6,7 @@ use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};
 use opentide_mir::Kind as Is;
 
-use super::arithmetic::within_32_bits;
+use super::arithmetic::{whole_or, within_32_bits};
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
     given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
@@ -428,6 +428,20 @@ impl Lower<'_> {
             && let Some(as_it_is) = self.already_whole(&args[0])
         {
             return as_it_is;
+        }
+        if (name == "ceil" || name == "floor")
+            && args.len() == 1
+            && matches!(args[0].ty, Ty::Unknown)
+            && !args[0].one
+        {
+            let (of, held) = held_one(&args[0]);
+            if let Some(made) = filled_with(row, &of) {
+                return Val {
+                    term: bound(whole_or(of.term, made), held),
+                    ty: Ty::Unknown,
+                    one: false,
+                };
+            }
         }
         if (name == "mv_min" || name == "mv_max")
             && args.len() == 1

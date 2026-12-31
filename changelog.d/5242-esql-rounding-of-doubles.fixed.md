@@ -1,0 +1,1 @@
+- **ES|QL's `CEIL`, `FLOOR` and `ROUND` of a `double` give a `double`** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). A number that no `long` holds came out as null, and is itself in Elasticsearch. A list of whole numbers in a column of unknown type is left as it is by `CEIL` and `FLOOR` too.

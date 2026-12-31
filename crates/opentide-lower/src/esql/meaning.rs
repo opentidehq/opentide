@@ -2356,11 +2356,18 @@ pub open spec fn all_whole(v: Value) -> bool {
     forall|i: int| 0 <= i < listed(v).len() ==> (#[trigger] listed(v)[i]) is Int
 }
 
+/// Whether `CEIL`, `FLOOR` and `ROUND` without decimals leave a value as it is: a whole
+/// number, or a list of them (`EVALUATOR_IDENTITY` in `Round.java`).
+pub open spec fn left_whole(t: Ty, v: Value) -> bool {
+    whole_type(t) || (t is Unknown && all_whole(v))
+}
+
 /// `ROUND`: "`half` = `away`, after a multiplication by the power of ten where
 /// there are digits; a whole number is itself. A box for negative digits, or
 /// where the query does not write them." Without the second argument a whole
 /// number is left as it is, a list too; with it, `0` also, it is one value, so a
-/// list is null (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`).
+/// list is null (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`). Of a
+/// `double` it is a `double`, however large.
 pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
     let digits = if args.len() < 2 {
         Some(0int)
@@ -2368,23 +2375,32 @@ pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
         written_whole(c, 1)
     };
     match digits {
-        Some(d) if d >= 0 => if args.len() < 2 && (whole_type(t) || (t is Unknown && all_whole(
-            args[0],
-        ))) {
+        Some(d) if d >= 0 => if args.len() < 2 && left_whole(t, args[0]) {
             args[0]
         } else {
             match one(args[0]) {
                 Value::Missing | Value::List(_) => Value::Missing,
                 Value::Int(n) => Value::Int(n),
-                v => if d == 0 {
-                    round(v, Half::Away, 0)
-                } else {
-                    let scale = Value::Int(opentide_semantics::number::ten_to(d as nat) as int);
-                    divide(
-                        round(arithmetic(Operation::Multiply, v, scale), Half::Away, 0),
-                        scale,
-                        Quotient::Real,
-                    )
+                v => {
+                    let nearest = if d == 0 {
+                        match round(v, Half::Away, 0) {
+                            Value::Int(n) => real_value(n, 1),
+                            _ => Value::Missing,
+                        }
+                    } else {
+                        let scale = Value::Int(opentide_semantics::number::ten_to(d as nat) as int);
+                        divide(
+                            round(arithmetic(Operation::Multiply, v, scale), Half::Away, 0),
+                            scale,
+                            Quotient::Real,
+                        )
+                    };
+                    // Past a `long` a `double` has no digit to round.
+                    if nearest is Missing {
+                        arithmetic(Operation::Add, v, Value::Int(0))
+                    } else {
+                        nearest
+                    }
                 },
             }
         },
@@ -3100,6 +3116,8 @@ pub open spec fn called(
         // parts, neither as texts. Where only the mapping says the type, which
         // order it is is open.
         call_box(q, c, args)
+    } else if (name == "ceil"@ || name == "floor"@) && args.len() == 1 && left_whole(t, args[0]) {
+        args[0]
     } else if name == "abs"@ || name == "mv_sum"@ {
         // Past the type of the argument there is none (`absExact` in `Abs.java`,
         // `addExact` in `MvSum.java`).
