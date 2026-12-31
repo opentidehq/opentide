@@ -2,7 +2,8 @@
 //! part of the meaning is said in.
 //!
 //! A search takes events and gives results. What a condition of `search` holds of is
-//! in [`terms`], and what an expression of `eval` and `where` gives in [`values`].
+//! in [`terms`], what an expression of `eval` and `where` gives in [`values`], and
+//! what each command gives in [`stages`].
 //! They are written from the profile (`data/catalogs/spl/mir/*.toml`), the measured
 //! cases (`tests/cases/spl.json`) and Splunk's pages, by authors who had not read the
 //! lowering. "Profile" in a comment quotes `profile.toml`.
@@ -30,6 +31,7 @@ use super::table::{Clock, Column, Kind};
 use crate::esql::value::doubled;
 
 pub mod calls;
+pub mod stages;
 pub mod terms;
 pub mod values;
 

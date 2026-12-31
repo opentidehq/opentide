@@ -101,9 +101,9 @@ verus! {
 pub(in crate::spl) open spec fn typed(a: Meant) -> bool {
     match a.v {
         Value::Missing => true,
-        Value::List(items) => items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
+        Value::List(items) => 0 < items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
             0 <= i < items.len() ==> of_a_list(#[trigger] items[i]),
-        Value::Map(_) | Value::Bool(_) => false,
+        Value::Map(_) | Value::Bool(_) | Value::Duration(_) => false,
         v => match a.ty {
             Ty::Num => v is Int || v is Real || v is Time,
             Ty::Str => v is Str,
@@ -115,7 +115,8 @@ pub(in crate::spl) open spec fn typed(a: Meant) -> bool {
 
 /// Whether this is one of the values that a list has.
 pub(in crate::spl) open spec fn of_a_list(x: Value) -> bool {
-    !(x is Missing) && !(x is List) && !(x is Map) && !(x is Time) && !(x is Bool)
+    !(x is Missing) && !(x is List) && !(x is Map) && !(x is Time) && !(x is Bool) && !(
+    x is Duration)
 }
 
 /// Whether a value may be a number that is written or computed.
@@ -733,7 +734,7 @@ pub(super) open spec fn says_of(
 }
 
 /// A test says nothing by what it tests or by the values it names: those are given.
-proof fn lemma_bare(
+pub(super) proof fn lemma_bare(
     e: Env,
     own: Map<Text, Text>,
     p: means::Test,
@@ -948,7 +949,7 @@ proof fn lemma_positive(n: nat)
 }
 
 /// What a test has of a side: a time as its seconds, and all else as it is.
-proof fn lemma_side(of: Val, w: World, at: Scope, a: Meant)
+pub(super) proof fn lemma_side(of: Val, w: World, at: Scope, a: Meant)
     requires
         told_val(of, w, at, a),
     ensures
@@ -1281,7 +1282,7 @@ pub(in crate::spl) open spec fn told_both(
 }
 
 /// What a value's type tells of the sides that are asked about.
-proof fn lemma_types(of: Val, w: World, at: Scope, a: Meant)
+pub(super) proof fn lemma_types(of: Val, w: World, at: Scope, a: Meant)
     requires
         told_val(of, w, at, a),
         some(a.v),
@@ -1370,7 +1371,7 @@ proof fn lemma_meant_undecided(sign: Sign, a: Meant, b: Meant)
 
 /// A comparison of what is no list, or that a list leaves undecided: what [`says_of`] says.
 #[verifier::spinoff_prover]
-proof fn lemma_says_single(
+pub(super) proof fn lemma_says_single(
     sign: Sign,
     how: Elements,
     left: Val,
@@ -1494,7 +1495,15 @@ proof fn lemma_nothing(
 
 /// `=` and `!=` of a list and one value that is no number: as texts.
 #[verifier::spinoff_prover]
-proof fn lemma_says_text(sign: Sign, left: Val, right: Val, w: World, at: Scope, a: Meant, b: Meant)
+pub(super) proof fn lemma_says_text(
+    sign: Sign,
+    left: Val,
+    right: Val,
+    w: World,
+    at: Scope,
+    a: Meant,
+    b: Meant,
+)
     requires
         told_both(left, right, w, at, a, b),
         sign is Eq || sign is Ne,
@@ -1581,13 +1590,13 @@ proof fn lemma_says_whole(
 impl Val {
     /// Whether it may be a number that is written or computed.
     #[verus_spec(r => ensures r == may_be_number(*self))]
-    fn numeric(&self) -> bool {
+    pub(super) fn numeric(&self) -> bool {
         self.types.num && !matches!(self.kind, Kind::Str)
     }
 
     /// Whether it may be a text that is written or made.
     #[verus_spec(r => ensures r == may_be_text(*self))]
-    fn textual(&self) -> bool {
+    pub(super) fn textual(&self) -> bool {
         self.types.text && matches!(self.kind, Kind::Str | Kind::Text)
     }
 
@@ -1729,8 +1738,25 @@ fn wholly(sign: Sign, left: &Val, right: &Val) -> Predicate {
 
 verus! {
 
+/// Each value of a side has a text, which is that of the meaning's value.
+pub(super) proof fn lemma_typed_text(of: Val, w: World, at: Scope, a: Meant, i: int)
+    requires
+        told_val(of, w, at, a),
+        !(a.v is Missing),
+        0 <= i < listed(one(side(a))).len(),
+    ensures
+        listed(one(side(a))).len() == listed(a.v).len(),
+        as_text(listed(one(side(a)))[i]) is Some,
+        as_text(listed(one(side(a)))[i]) == as_text(as_splunk_has(listed(a.v)[i])),
+{
+    lemma_side(of, w, at, a);
+    if let Value::List(items) = a.v {
+        assert(of_a_list(items[i]));
+    }
+}
+
 /// A side that is one value by its column has no list.
-proof fn lemma_no_list(of: Val, w: World, at: Scope, a: Meant)
+pub(super) proof fn lemma_no_list(of: Val, w: World, at: Scope, a: Meant)
     requires
         told_val(of, w, at, a),
     ensures
@@ -1776,7 +1802,7 @@ proof fn lemma_says_never(
 
 /// Where no side has several by its column, or a list leaves it undecided, one test says it.
 #[verifier::spinoff_prover]
-proof fn lemma_says_plain(
+pub(super) proof fn lemma_says_plain(
     sign: Sign,
     how: Elements,
     left: Val,

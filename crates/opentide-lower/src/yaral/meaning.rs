@@ -588,8 +588,13 @@ pub open spec fn each_list(q: Asked, path: Path) -> Seq<Value> {
     }
 }
 
-/// The type that the schema or the query gives an expression.
-pub open spec fn typing(q: Asked, part: Part) -> Typing {
+/// The type that the schema or the query gives an expression. An `if` has that of
+/// what it gives: "The THEN_CLAUSE and ELSE_CLAUSE must be the same data type" (outcome
+/// syntax). The page goes on: "We support integers, floats, and strings", so an enum that
+/// it gives may be one or its name. No theorem speaks of that (`compare::known_alike`).
+pub open spec fn typing(q: Asked, part: Part) -> Typing
+    decreases part,
+{
     match part.is {
         Kind::Field(path) => path_type(q, path),
         Kind::Each(_, of) => match of.is {
@@ -598,6 +603,11 @@ pub open spec fn typing(q: Asked, part: Part) -> Typing {
         },
         Kind::Variable(name) => if q.typed.dom().contains(name@) {
             q.typed[name@]
+        } else {
+            Typing::Unknown
+        },
+        Kind::If(parts) => if parts@.len() > 1 {
+            typing(q, parts@[1])
         } else {
             Typing::Unknown
         },
@@ -864,6 +874,13 @@ pub open spec fn enough(least: Least, found: nat, of: nat) -> bool {
     }
 }
 
+/// Whether each part of a list holds.
+pub open spec fn each_of(q: Asked, parts: Seq<Part>, depth: nat) -> Seq<bool>
+    decreases parts, 6nat,
+{
+    Seq::new(parts.len(), |i: int| 0 <= i < parts.len() && holds(q, parts[i], depth))
+}
+
 /// Whether a condition holds, `depth` parts deep. A test is true or false: "A
 /// test therefore never sees a missing value, so `and`, `or` and `not` are
 /// two-valued" (profile, "missing").
@@ -882,16 +899,7 @@ pub open spec fn holds(q: Asked, part: Part, depth: nat) -> bool
             Kind::Of(least, parts) => if parts@.len() > 100 {
                 box_holds(q, part)
             } else {
-                enough(
-                    least,
-                    tally(
-                        Seq::new(
-                            parts@.len(),
-                            |i: int| 0 <= i < parts@.len() && holds(q, parts@[i], depth + 1),
-                        ),
-                    ),
-                    parts@.len(),
-                )
+                enough(least, tally(each_of(q, parts@, depth + 1)), parts@.len())
             },
             Kind::Compare(_, _, _, _) => tested(q, part, depth),
             Kind::In(_, _, _, _) => tested(q, part, depth),
@@ -1167,13 +1175,14 @@ pub open spec fn call_storeys(call: Call) -> nat {
         3
     } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
         || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
-        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ || name
-        == "timestamp.get_week"@ {
+        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ {
         4
     } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
         || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
         == "timestamp.get_day_of_week"@ {
         5
+    } else if name == "timestamp.get_week"@ {
+        6
     } else if name == "timestamp.get_timestamp"@ {
         7
     } else {

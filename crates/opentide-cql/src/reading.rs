@@ -10,7 +10,7 @@ use vstd::prelude::*;
 
 use crate::ast;
 use crate::catalog::{Catalog, Function};
-use crate::{SyntaxKind, SyntaxNode};
+use crate::{SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// How many stages, filters and expressions may be in each other. What is deeper is `Deep`, so
 /// that a reader of the parts may call itself for each one. An expression without parts is read
@@ -173,7 +173,8 @@ pub enum Asks {
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compared {
-    /// The field; none where a regular expression or a parameter stands in its place.
+    /// The field, which a query that parses always has: the grammar takes no regular
+    /// expression or parameter in its place.
     pub field: Option<String>,
     /// Where the field is.
     pub field_at: ByteSpan,
@@ -906,25 +907,18 @@ impl Call {
 #[must_use]
 pub fn span(node: &SyntaxNode) -> ByteSpan {
     let range = node.text_range();
-    let mut first = node.first_token();
-    while let Some(token) = first.as_ref().filter(|t| is_trivia(t.kind())) {
-        first = token.next_token();
-    }
-    let mut last = node.last_token();
-    while let Some(token) = last.as_ref().filter(|t| is_trivia(t.kind())) {
-        last = token.prev_token();
-    }
+    let inside = |token: &SyntaxToken| range.contains_range(token.text_range());
+    let first = std::iter::successors(node.first_token(), SyntaxToken::next_token)
+        .take_while(inside)
+        .find(|t| !is_trivia(t.kind()));
+    let last = std::iter::successors(node.last_token(), SyntaxToken::prev_token)
+        .take_while(inside)
+        .find(|t| !is_trivia(t.kind()));
     match (first, last) {
-        (Some(first), Some(last))
-            if first.text_range().start() < last.text_range().end()
-                && range.contains_range(first.text_range())
-                && range.contains_range(last.text_range()) =>
-        {
-            ByteSpan::new(
-                usize::from(first.text_range().start()),
-                usize::from(last.text_range().end()),
-            )
-        }
+        (Some(first), Some(last)) => ByteSpan::new(
+            usize::from(first.text_range().start()),
+            usize::from(last.text_range().end()),
+        ),
         _ => ByteSpan::new(usize::from(range.start()), usize::from(range.end())),
     }
 }
@@ -1484,12 +1478,8 @@ impl Reader<'_> {
         let Some(sign) = Sign::of(operator.text()) else {
             return Asks::Broken;
         };
-        let name = match &field {
-            ast::FilterOperand::Regex(_) | ast::FilterOperand::QueryParameter(_) => None,
-            _ => Some(self.unquoted(field.syntax())),
-        };
         Asks::Field(Compared {
-            field: name,
+            field: Some(self.unquoted(field.syntax())),
             field_at: span(field.syntax()),
             sign,
             value: match &value {
@@ -1778,5 +1768,211 @@ mod tests {
             };
             assert_eq!(out, expected, "{deep}");
         }
+    }
+
+    #[test]
+    fn a_tree_is_trimmed_to_the_tokens_that_are_in_it() {
+        let text = "/* one */ a=1 // two";
+        let (tree, _) = crate::parser::parse(text);
+        assert_eq!(span(&tree), ByteSpan::new(10, 13));
+        // Nothing but a comment: the node's own range.
+        let (tree, _) = crate::parser::parse("/* one */");
+        assert_eq!(span(&tree), ByteSpan::new(0, 9));
+    }
+
+    /// The one call of a query.
+    fn call(text: &str) -> Call {
+        match stage(text) {
+            Stage::Call(call) => call,
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    fn name(of: &str) -> Kind {
+        Kind::Name(of.to_owned())
+    }
+
+    #[test]
+    fn each_sign_of_a_filter_is_read_and_written_back() {
+        for (written, sign, back) in [
+            ("=", Sign::Eq, "="),
+            ("!=", Sign::Ne, "!="),
+            ("like", Sign::Like, "like"),
+            ("<", Sign::Lt, "<"),
+            ("<=", Sign::Le, "<="),
+            (">", Sign::Gt, ">"),
+            (">=", Sign::Ge, ">="),
+        ] {
+            let Asks::Field(of) = filter(&format!("a {written} 1")) else {
+                panic!("{written}");
+            };
+            assert_eq!(of.sign, sign, "{written}");
+            assert_eq!(sign.as_str(), back);
+        }
+    }
+
+    #[test]
+    fn each_operator_of_an_expression_is_read_and_written_back() {
+        for (written, operator) in [
+            ("==", Operator::Eq),
+            ("!=", Operator::Ne),
+            ("<", Operator::Lt),
+            ("<=", Operator::Le),
+            (">", Operator::Gt),
+            (">=", Operator::Ge),
+            ("<=>", Operator::Link),
+            ("+", Operator::Add),
+            ("-", Operator::Subtract),
+            ("*", Operator::Multiply),
+            ("/", Operator::Divide),
+            ("%", Operator::Modulo),
+        ] {
+            let Kind::Binary(operands, operators) = value(&format!("a {written} b")) else {
+                panic!("{written}");
+            };
+            assert_eq!(operands.len(), 2, "{written}");
+            assert_eq!(operators, [operator], "{written}");
+            assert_eq!(operator.as_str(), written);
+        }
+    }
+
+    #[test]
+    fn what_stands_before_an_operand_is_told_apart() {
+        match value("!a") {
+            Kind::Not(of) => assert_eq!(of.is, name("a")),
+            other => panic!("{other:?}"),
+        }
+        match value("- a") {
+            Kind::Minus(of) => assert_eq!(of.is, name("a")),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_value_is_an_expression_or_the_elements_of_an_array() {
+        let Kind::Array(elements) = value("[a, b]") else {
+            panic!("no array");
+        };
+        let expr = elements[0].expr().expect("an expression");
+        assert_eq!(expr.is, name("a"));
+        assert_eq!(elements[0].elements(), std::slice::from_ref(&elements[0]));
+        let array = Arg::of(Expr {
+            at: ByteSpan::new(0, 6),
+            is: Kind::Array(elements.clone()),
+        });
+        assert_eq!(array.elements(), elements);
+        let word = Arg {
+            at: ByteSpan::new(0, 1),
+            is: Given::Word("a".to_owned(), "a".to_owned()),
+        };
+        assert_eq!(word.expr(), None);
+    }
+
+    #[test]
+    fn an_element_that_assigns_and_an_argument_with_attributes_are_said_to_be() {
+        let Kind::Array(elements) = value("[n := count()]") else {
+            panic!("no array");
+        };
+        assert!(
+            matches!(&elements[0].is, Given::Assign(of) if of.field.literal().as_deref() == Some("n"))
+        );
+        let of = call("correlate(a: {x=1} include: [y])");
+        assert!(
+            of.args
+                .iter()
+                .any(|(_, arg)| matches!(arg.is, Given::With(..))),
+            "{of:?}"
+        );
+    }
+
+    #[test]
+    fn a_call_knows_the_catalogue_and_its_output() {
+        let of = call("count()");
+        assert_eq!(of.function().map(|f| f.name.as_str()), Some("count"));
+        assert_eq!(of.output().as_deref(), Some("_count"));
+        assert!(call("zzz()").function().is_none());
+        let of = call("groupBy([a, b])");
+        assert_eq!(
+            of.all("field"),
+            of.every("field").into_iter().cloned().collect::<Vec<_>>()
+        );
+        assert_eq!(of.all("field").len(), 2);
+    }
+
+    #[test]
+    fn a_value_without_a_name_goes_to_the_parameter_that_takes_one() {
+        let value = Arg {
+            at: ByteSpan::new(0, 1),
+            is: Given::Word("a".to_owned(), "a".to_owned()),
+        };
+        let mut of = Call::bare("count", ByteSpan::new(0, 5));
+        of.unnamed(value.clone());
+        assert_eq!(of.args, [("field".to_owned(), value.clone())]);
+        assert!(!of.stray);
+        let mut of = Call::bare("zzz", ByteSpan::new(0, 3));
+        of.unnamed(value.clone());
+        assert_eq!(of.args, [(String::new(), value.clone())]);
+        assert!(of.stray);
+        // One that fits does not take back what did not.
+        of.name = "count".to_owned();
+        of.known = true;
+        of.unnamed(value);
+        assert!(of.stray);
+    }
+
+    #[test]
+    fn a_pattern_and_a_parameter_are_told_apart_from_text() {
+        let regex = Operand::Regex(Regex {
+            pattern: "a".to_owned(),
+            flags: "i".to_owned(),
+        });
+        let parameter = Operand::Parameter(Parameter { default: None });
+        for (text, value) in [("x = /a/i", &regex), ("x = ?p", &parameter)] {
+            let Asks::Field(of) = filter(text) else {
+                panic!("{text}");
+            };
+            assert_eq!(&of.value, value, "{text}");
+        }
+        assert_eq!(filter("/a/i"), Asks::Free(regex));
+        assert_eq!(filter("?p"), Asks::Free(parameter));
+    }
+
+    #[test]
+    fn a_stage_says_what_kind_it_is() {
+        assert!(
+            matches!(stage("!cidr(a, subnet=b)"), Stage::Not(of) if of.name == "cidr" && of.negated)
+        );
+        assert!(matches!(
+            stage("x =~ count()"),
+            Stage::Into(field, Called::Plain(of))
+                if field.literal().as_deref() == Some("x") && of.name == "count"
+        ));
+        assert_eq!(
+            stage("a <=> b"),
+            Stage::Link("a".to_owned(), "b".to_owned())
+        );
+        let Kind::Subquery(Some(of)) = value("{ a=1 }") else {
+            panic!("no subquery");
+        };
+        assert_eq!(of.steps.len(), 1);
+    }
+
+    #[test]
+    fn what_stands_beside_is_no_deeper() {
+        let of = read(&vec!["count()"; 2 * DEEPEST].join(" | "));
+        assert!(of.steps.iter().all(|s| matches!(s.is, Stage::Call(_))));
+        let Asks::And(parts) = filter(&vec!["a=1"; 2 * DEEPEST].join(" and ")) else {
+            panic!("no chain");
+        };
+        assert!(parts.iter().all(|p| matches!(p.is, Asks::Field(_))));
+    }
+
+    #[test]
+    fn a_chain_of_the_other_connective_stays_its_own_part() {
+        let Asks::Or(parts) = filter("c=3 or (a=1 and b=2)") else {
+            panic!("no chain");
+        };
+        assert_eq!(parts.len(), 2);
+        assert!(matches!(&parts[1].is, Asks::And(of) if of.len() == 2));
     }
 }

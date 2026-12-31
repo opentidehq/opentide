@@ -933,6 +933,44 @@ fn signature_help_after_an_unclosed_call_and_a_pipe_is_the_commands() {
     }
 }
 
+/// A `"` that never closes is a stray character to the lexer: the pipe after it starts a
+/// stage, whose signature help is that command's (nightly fuzz finding #5656, `fillnull`'s
+/// help was the alias `c`'s). Calls are read on the lexer's tokens, so a pipe or a
+/// parenthesis a backslash escapes, or one in a `'` string, is text too.
+#[test]
+fn calls_are_read_where_the_lexer_reads_them() {
+    for src in [
+        r#"ookup dnslook c("| fillnull"#,
+        r#"a=\" | stats count by x="y" | eval z=c(" | fillnull"#,
+        r#"| where 'a"b'=1 AND c(x) | fillnull"#,
+    ] {
+        let help = signature_help(src, src.find("fillnull").unwrap() + 8).expect(src);
+        assert!(help.signatures[0].label.starts_with("fillnull "), "{src}");
+        let docs = help.signatures[0].documentation.as_deref();
+        assert!(docs.is_some_and(|d| d.contains("Replace nulls")), "{src}");
+    }
+    // The author is still typing the string: what follows in the stage is its text.
+    assert_eq!(
+        innermost_call(r#"eval x=replace(y, "a,("#),
+        Some(("replace".to_owned(), 1))
+    );
+    assert_eq!(innermost_call(r"eval x=len('a(,') , "), None);
+    assert_eq!(
+        innermost_call(r"a=x\( | b=x\| c(d\"),
+        Some(("c".to_owned(), 0))
+    );
+    // Inside a macro's arguments and a `name()`, which are one token each.
+    let inside = "| `m(a, b)` x";
+    assert_eq!(
+        signature_help(inside, inside.find('b').unwrap()).map(|h| h.active_parameter),
+        signature_help("| `m(a, ", 8).map(|h| h.active_parameter)
+    );
+    assert_eq!(innermost_call("eval x=now("), Some(("now".to_owned(), 0)));
+    let call = "eval x=now() ";
+    let help = signature_help(call, call.find(')').unwrap()).expect("now");
+    assert!(help.signatures[0].label.starts_with("now("), "{help:?}");
+}
+
 #[test]
 fn innermost_call_stops_at_a_stage_and_reads_strings_and_subsearches() {
     assert_eq!(innermost_call("in(a | "), None);
@@ -958,6 +996,31 @@ fn innermost_call_stops_at_a_stage_and_reads_strings_and_subsearches() {
         innermost_call(r#"eval x=f("a\", b"#),
         Some(("f".to_owned(), 0))
     );
+}
+
+/// A `|` or a bracket in a string that is still being typed, a regular expression's
+/// among them, ends no stage: help is that of the call, or the command, around it.
+#[test]
+fn an_unclosed_string_keeps_its_call_and_command() {
+    let help_at_end = |src: &str| signature_help(src, src.len()).expect(src);
+    for (src, label) in [
+        (r#"| where match(user, "["#, "match("),
+        (r#"| where match(user, "adm|root"#, "match("),
+        (r#"| eval x=replace(user, "[a-z](b|c), "#, "replace("),
+        (r#"| rex field=_raw "(?<a>x|"#, "rex "),
+        (r#"ookup dnslook c("| fillnull"#, "fillnull "),
+    ] {
+        let label_found = help_at_end(src).signatures[0].label.clone();
+        assert!(label_found.starts_with(label), "{src}: {label_found}");
+    }
+    // A backslash escapes a parenthesis in the word the cursor is in.
+    assert_eq!(
+        innermost_call(r"search len(a\(b"),
+        Some(("len".to_owned(), 0))
+    );
+    let src = r"| eval x=if(a\(bcd, 1, 2)";
+    let at = src.find("cd").unwrap();
+    assert!(signature_help(src, at).is_some(), "{src}");
 }
 
 /// A subsearch with no `]` runs to the end it is read to.

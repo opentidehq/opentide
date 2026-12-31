@@ -77,9 +77,10 @@ impl Lowering<'_, '_> {
                 .any(|input| match self.stage_window(input) {
                     None => false,
                     Some(blocks) => {
-                        let inside = blocks.seconds().zip(number).is_some_and(|(block, n)| {
-                            block > 0 && n % block == 0 && 86_400 % block == 0
-                        });
+                        let inside = blocks
+                            .seconds()
+                            .zip(number)
+                            .is_some_and(|(block, n)| n % block == 0 && 86_400 % block == 0);
                         !(inside && kind == Some(WindowKind::Tumbling))
                     }
                 });

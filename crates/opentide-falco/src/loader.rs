@@ -2428,6 +2428,16 @@ mod tests {
         Lists::new(false, &of)
     }
 
+    /// A list sees the lists defined before it: its own name among its items,
+    /// or a later list's, is a plain value.
+    #[test]
+    fn a_list_reads_no_list_it_cannot_see() {
+        let lists = own(&[("a", &["a", "b"]), ("b", &["x"])]);
+        assert_eq!(lists.names_read(0).collect::<Vec<_>>(), ["a"]);
+        let lists = own(&[("x", &["x"])]);
+        assert_eq!(lists.read(0), Some(&["x".to_owned()][..]));
+    }
+
     fn compiled(condition: &str, lists: &Lists) -> Option<String> {
         crate::condition_with(condition, lists)
             .ok()

@@ -3774,6 +3774,34 @@ mod tests {
         );
     }
 
+    /// Where the workspace declares its tables, Defender's error for an
+    /// unknown one says how to declare it, and names it.
+    #[test]
+    fn an_unknown_defender_table_of_a_declaring_workspace_names_the_declaration() {
+        let declared = opentide_core::datasets::DeclaredDatasets::from_visibility(
+            "[[logsources]]\nname = \"DeviceProcessEvents\"\ndescription = \"x\"\n\
+             system = \"microsoft_defender\"\n",
+        )
+        .expect("visibility.toml");
+        let _scope = opentide_core::datasets::scope_thread(Some(declared));
+        let r = analyze("Zzqx_Unheard_Of | take 1", Dialect::Defender);
+        let d = r
+            .diagnostics
+            .iter()
+            .find(|d| d.code == codes::KQL_UNKNOWN_TABLE)
+            .expect("table diag");
+        assert_eq!(d.severity, opentide_core::Severity::Error);
+        assert_eq!(
+            d.message,
+            "unknown table 'Zzqx_Unheard_Of'; if the workspace holds it, declare it for \
+             microsoft_defender in visibility.toml"
+        );
+        assert_eq!(
+            d.undeclared.as_ref().map(|u| u.name.as_str()),
+            Some("Zzqx_Unheard_Of")
+        );
+    }
+
     #[test]
     fn unknown_table_stays_an_error_under_defender() {
         // A Log Analytics table is not an advanced hunting table.

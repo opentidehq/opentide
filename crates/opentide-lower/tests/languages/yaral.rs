@@ -767,6 +767,10 @@ fn an_any_inside_a_call_leaves_the_empty_list_open() {
     for query in [
         // An empty list padded with its zero is the empty text.
         r#"any $e.principal.ip = """#,
+        // The zero of an enum is a name.
+        r#"any $e.security_result.severity = "UNKNOWN_SEVERITY""#,
+        r#"all $e.security_result.severity != "UNKNOWN_SEVERITY""#,
+        r#"not all $e.principal.ip = "x""#,
         r#"strings.coalesce(any $e.principal.ip, "x") = "x""#,
         r#"strings.concat(any $e.principal.ip, "a") = "a""#,
         r#""x" = strings.coalesce(any $e.principal.ip, "x")"#,
@@ -878,6 +882,21 @@ fn not_a_pattern_holds_of_a_missing_value() {
     }
 }
 
+/// An outcome that has the name of a data table is tested for its own value: the
+/// table's rows, which the rule needs, do not make it true.
+#[test]
+fn an_outcome_is_no_data_table() {
+    let of = |name: &str| {
+        module_of(&format!(
+            "rule r {{ events: $e.principal.ip = %t.c $e.principal.hostname = $h \
+             match: $h over 5m outcome: ${name} = max($e.principal.port) \
+             condition: $e and ${name} }}"
+        ))
+        .to_string()
+    };
+    assert_eq!(of("t"), of("s").replace("\"s\"", "\"t\""));
+}
+
 /// `n of [..]`: at least n of the parts hold. `0 of` is always true, and more
 /// than there are parts never. None of them is a box.
 #[test]
@@ -888,8 +907,8 @@ fn n_of_counts_the_parts_that_hold() {
         assert_eq!(boxes(&module), [""; 0], "{n}");
     }
     // A number past what the reader holds is more than the most parts that are
-    // lowered, too: they are counted against the largest number, not taken for
-    // `all`.
+    // lowered, too: they are counted against one more than those, not taken
+    // for `all`.
     let part = |_: usize| "$e.a = 1".to_owned();
     let query = listing("99999999999999999999 of [", &part, 100, "]");
     let module = module_of(&query);
@@ -898,7 +917,7 @@ fn n_of_counts_the_parts_that_hold() {
         .filter(|test| test["op"] == "ge")
         .map(|test| test["values"][0]["const"].as_i64())
         .collect();
-    assert_eq!(counted, [Some(i64::MAX)], "{query}\n{module}");
+    assert_eq!(counted, [Some(101)], "{query}\n{module}");
 }
 
 /// `left = ` and then `inner` as the argument of nine calls, which puts it past

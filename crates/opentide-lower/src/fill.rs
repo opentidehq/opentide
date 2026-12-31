@@ -920,7 +920,8 @@ pub(crate) fn holes(template: &Json) -> usize {
 /// Whether a row writes its arguments more often than it has them: several
 /// holes for one, or, where an argument may be a list, one inside the mapping of
 /// a list, which is then written again to say whether it is empty.
-// unproved(pending #5242)
+// unproved(no-promise): what it says is only how much is written, never what it is worth
+#[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 pub(crate) fn writes_again(template: &Template, args: usize, one: bool) -> bool {
     holes(&template.0) > args
         || !one

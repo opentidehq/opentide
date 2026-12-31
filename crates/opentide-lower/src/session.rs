@@ -84,7 +84,7 @@ pub struct Lowered {
     pub large: Vec<ByteSpan>,
     /// Where the module has what holds for most rows alone: the language goes by the type
     /// that a value has in a row, and a module does not keep it (SPL's
-    /// `coalesce(a, "5") = b`). What is proved of a module is said of one with none.
+    /// `coalesce(a, "5") = b`, and `(a+b)/2`, as `a+b` may be a text). What is proved of a module is said of one with none.
     pub guessed: Vec<ByteSpan>,
 }
 
@@ -290,6 +290,45 @@ impl Session<'_> {
         proof! { assert(self.large@.drop_last() =~= old(self).large@); }
     }
 
+    /// Takes the marks of what was too large, for a while.
+    #[verus_spec(r =>
+        ensures
+            r@ == old(self).large(),
+            final(self).large().len() == 0,
+            final(self).source() == old(self).source(),
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
+            final(self).speaks() == old(self).speaks(),
+    )]
+    pub(crate) fn take_large(&mut self) -> Vec<ByteSpan> {
+        let mut taken = Vec::new();
+        std::mem::swap(&mut taken, &mut self.large);
+        taken
+    }
+
+    /// Puts them back, before those that came since.
+    #[verus_spec(
+        ensures
+            final(self).large() == before@ + old(self).large(),
+            final(self).source() == old(self).source(),
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
+            final(self).speaks() == old(self).speaks(),
+    )]
+    pub(crate) fn again_large(&mut self, before: Vec<ByteSpan>) {
+        let mut all = before;
+        all.append(&mut self.large);
+        self.large = all;
+    }
+
     /// A part of the query that its module does not have, and why.
     #[verus_spec(
         ensures
@@ -408,6 +447,7 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
             final(self).large() == old(self).large(),
     )]
     pub fn eased(&mut self, plan: Plan) -> Plan {

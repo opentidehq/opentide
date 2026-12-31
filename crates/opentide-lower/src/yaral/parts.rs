@@ -93,7 +93,7 @@ pub(super) open spec fn preorders(parts: Seq<Part>) -> Seq<Part>
 }
 
 /// An argument's value is under the arguments.
-proof fn lemma_value_below(args: Vec<Argument>, i: int)
+pub(super) proof fn lemma_value_below(args: Vec<Argument>, i: int)
     requires
         0 <= i < values_of(args@).len(),
     ensures

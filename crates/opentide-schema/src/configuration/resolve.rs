@@ -510,6 +510,23 @@ mod tests {
         assert_eq!(resolved.parsed, bundled::FILES.len() - bundled_read_apart());
     }
 
+    #[test]
+    fn a_resolved_configuration_names_the_file_of_each_of_its_issues() {
+        let resolved = resolved(&[("deployment.toml", "deployment = 1\n")], &[]);
+        let issues: Vec<(String, String)> = resolved
+            .document_issues()
+            .into_iter()
+            .map(|(file, finding)| (file, finding.message))
+            .collect();
+        assert_eq!(
+            issues,
+            [(
+                "deployment.toml".to_owned(),
+                "expected a DeploymentSettings mapping".to_owned()
+            )]
+        );
+    }
+
     /// The resolved configuration of a workspace folder holding `files`.
     fn resolved(files: &[(&str, &str)], folders: &[&str]) -> Resolved {
         let workspace = folder(files, folders);

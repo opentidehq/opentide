@@ -302,6 +302,21 @@ fn a_subquery_keeps_to_itself() {
     assert_eq!(nulled(eval), 0);
 }
 
+/// `-x` and `%` are written as the profile's row says, and where that is too large the
+/// engine is asked for the operator.
+#[test]
+fn an_operator_over_an_operand_too_large_to_write_is_asked_of_the_engine() {
+    let module = |items: usize, before: &str, after: &str| {
+        let list = vec!["1"; items].join(",");
+        let query = format!("FROM t | EVAL x = {before}[{list}]{after}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    for (before, after, asked) in [("-", "", r#""box":"-""#), ("", " % 2", r#""box":"%""#)] {
+        assert!(!module(10, before, after).contains(asked), "{asked}");
+        assert!(module(64_000, before, after).contains(asked), "{asked}");
+    }
+}
+
 /// A box of a call says that its arguments decide it, unless the function reads
 /// more: then it says so, or has the event's row among its arguments.
 #[test]
@@ -386,6 +401,10 @@ fn calls_inside_each_other_do_not_double() {
         ("MV_APPEND(", ", b)", 10),
         ("CLAMP(", ", 1, 2)", 9),
         ("SIGNUM(", ")", 13),
+        ("CEIL(", ")", 8),
+        ("FLOOR(", ")", 8),
+        ("ROUND(", ")", 7),
+        ("ROUND(", ", 2)", 4),
         ("MV_AVG(", ")", 13),
         ("TO_DOUBLE(TO_DATETIME(", "))", 4),
         ("DATE_DIFF(\"s\", ", ", b)", 10),
@@ -417,6 +436,10 @@ fn usual_nesting_is_no_box() {
         ("MV_SORT(", ")", 13),
         ("MV_AVG(", ")", 13),
         ("SIGNUM(", ")", 13),
+        ("CEIL(", ")", 8),
+        ("FLOOR(", ")", 8),
+        ("ROUND(", ")", 7),
+        ("ROUND(", ", 2)", 4),
         ("MV_MIN(", ")", 10),
         ("MV_UNION(", ", b)", 7),
         ("GREATEST(", ", b)", 7),
