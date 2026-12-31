@@ -12,8 +12,10 @@
 //!   table are joined" (data tables): a table is one variable, so one row meets every line.
 //! - "A UDM event will be correlated with an entity context record only when the timestamp of the
 //!   UDM event falls within the time interval of the entity context record" (context-aware
-//!   analytics). Whether its ends are in it is open (`interval_edges`), and whether an entity is
-//!   held to an event of the row that no line joins it with is open (`interval_events`).
+//!   analytics). The interval is "a Timestamp start (inclusive) and a Timestamp end (exclusive)",
+//!   and "when both start and end are unspecified, the interval matches any time" (the API's
+//!   `Interval`). Whether an entity is held to an event of the row that no line joins it with is
+//!   open (`interval_events`).
 //! - "`graph_exclude`: Remove the rows in the entity graph that match the `join` condition"
 //!   (data tables).
 //! - A variable that the condition lets have no event is there only where none joins
@@ -305,16 +307,15 @@ pub open spec fn interval_end(entity: Record, end: Text) -> Option<int> {
     time_in(looked(Value::Map(entity), "metadata.interval."@ + end))
 }
 
-/// Whether an entity applies at a time. Whether its ends are in it is open (`interval_edges`:
-/// the first candidate has them, the second not); an end that is not there bounds nothing.
-pub open spec fn applies_at(env: Env, entity: Record, at: int) -> bool {
-    let open = second(env, "yaral:interval_edges"@);
+/// Whether an entity applies at a time: "a Timestamp start (inclusive) and a Timestamp end
+/// (exclusive)", each of which bounds it "if specified" (the API's `Interval`).
+pub open spec fn applies_at(entity: Record, at: int) -> bool {
     &&& match interval_end(entity, "start_time"@) {
-        Some(start) => start < at || (!open && start == at),
+        Some(start) => start <= at,
         None => true,
     }
     &&& match interval_end(entity, "end_time"@) {
-        Some(end) => at < end || (!open && at == end),
+        Some(end) => at < end,
         None => true,
     }
 }
@@ -337,11 +338,7 @@ pub open spec fn times_fit(ctx: Ctx, picks: Picks) -> bool {
             ctx,
             vars[e],
         ).len() ==> match rows_of(ctx, vars[e])[picks[vars[e]].row as int].time {
-            Some(at) => applies_at(
-                ctx.base.env,
-                rows_of(ctx, vars[g])[picks[vars[g]].row as int].record,
-                at,
-            ),
+            Some(at) => applies_at(rows_of(ctx, vars[g])[picks[vars[g]].row as int].record, at),
             None => true,
         }
 }

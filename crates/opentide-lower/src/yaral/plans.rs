@@ -957,7 +957,9 @@ impl Lowering<'_, '_> {
             self.bound_keys(first, window, &mut keys);
         }
         if !keys.is_empty() {
-            grouped_by(plan, keys, aggs, at)
+            // "For a match variable value to be returned, at least one event must exist that
+            // contains the value."
+            grouped_by(plan, keys, MissingKey::Drop, aggs, at)
         } else if self.search {
             let on_empty = Choice::open(
                 &self.profile.unknown("empty_search"),
@@ -968,12 +970,13 @@ impl Lowering<'_, '_> {
             proof! { assert(keys@ =~= Seq::empty()); }
             r
         } else {
-            grouped_by(plan, self.event_ids(at), aggs, at)
+            grouped_by(plan, self.event_ids(at), MissingKey::Same, aggs, at)
         }
     }
 
     /// The start and end of a window, as keys, where the rows have it from this input or from the
-    /// pivot. The pivot is a key before them.
+    /// pivot. The pivot is no key itself: "one row is returned for each unique set of match
+    /// variables (and for each time window)", also where two pivots are at one time.
     #[verus_spec(
         ensures
             adds_bounds(*self, first as int, window.kind, window.seconds as int, old(keys)@, final(keys)@),
@@ -995,15 +998,11 @@ impl Lowering<'_, '_> {
             }
             WindowKind::After(pivot) => {
                 let time = self.key_of(pivot, "$time", at);
-                let id = self.key_of(pivot, "$id", at);
-                keys.push(("$pivot".to_owned(), id));
                 let end = far_end(&time, true, width, at);
                 (time, end)
             }
             WindowKind::Before(pivot) => {
                 let time = self.key_of(pivot, "$time", at);
-                let id = self.key_of(pivot, "$id", at);
-                keys.push(("$pivot".to_owned(), id));
                 let start = far_end(&time, false, width, at);
                 (start, time)
             }
@@ -1204,18 +1203,27 @@ fn behind(plan: Plan, steps: Vec<(After, ByteSpan)>) -> Plan {
     plan
 }
 
-/// A row for each combination of keys, a missing one being like any other.
+/// A row for each combination of keys. A row without one of them is of no group, or it is like
+/// any other.
 #[verus_spec(r =>
+    requires
+        missing is Same || missing is Drop,
     ensures
         groups_by(r.formal(), plan.formal(), keys@, aggs@),
 )]
-fn grouped_by(plan: Plan, keys: Vec<(String, Term)>, aggs: Vec<Aggregate>, at: ByteSpan) -> Plan {
+fn grouped_by(
+    plan: Plan,
+    keys: Vec<(String, Term)>,
+    missing: MissingKey,
+    aggs: Vec<Aggregate>,
+    at: ByteSpan,
+) -> Plan {
     proof_decl! {
         let ghost (from, by, of) = (plan.formal(), keys@, aggs@);
         let ghost mut options: Seq<(Text, formal::Json)> = Seq::empty();
         let ghost mut last: Seq<(Text, formal::Json)> = Seq::empty();
     }
-    let keys = Keys::by(keys, MissingKey::Same);
+    let keys = Keys::by(keys, missing);
     proof! {
         options = keys.options();
         if keys is None {
@@ -1225,7 +1233,7 @@ fn grouped_by(plan: Plan, keys: Vec<(String, Term)>, aggs: Vec<Aggregate>, at: B
     let bare = plan.group(keys, aggs, OnEmpty::None);
     proof_decl! { let ghost node = bare.formal(); }
     let r = bare.at(at, &[]);
-    proof! { lemma_groups_by(r.formal(), node, from, by, of, options, last); }
+    proof! { lemma_groups_by(r.formal(), node, from, by, of, missing, options, last); }
     r
 }
 
@@ -1247,7 +1255,7 @@ fn grouped_whole(
     let bare = plan.group(Keys::None, aggs, on_empty);
     proof_decl! { let ghost node = bare.formal(); }
     let r = bare.at(at, &[]);
-    proof! { lemma_groups_by(r.formal(), node, from, Seq::empty(), of, Seq::empty(), last); }
+    proof! { lemma_groups_by(r.formal(), node, from, Seq::empty(), of, MissingKey::Same, Seq::empty(), last); }
     r
 }
 

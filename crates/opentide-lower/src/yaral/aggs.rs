@@ -309,13 +309,17 @@ impl Lowering<'_, '_> {
             Some(Agg::Percentile(first, half, Choice::of(Method::Nearest)))
         } else if name == "window.first" || name == "window.last" {
             let value = values.pop()?;
-            let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
+            // A row without a value to sort by is neither the first nor the last.
+            let last = name == "window.last";
+            let missing = if last { Place::First } else { Place::Last };
+            let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(missing))]);
             proof_decl! { let ghost order = by; }
             let by = Choice::of(by);
             proof! {
                 assert(order.0@.len() == 1);
                 assert(by.formal() == order.formal());
-                assert(is_order_by(by, first));
+                assert(missing == super::ended::far_side(last));
+                assert(is_order_by(by, first, last));
             }
             Some(if name == "window.first" {
                 Agg::First(value, by)
@@ -595,7 +599,7 @@ impl Lowering<'_, '_> {
         self.absent_left_out(args, place)
     }
 
-    /// The rows without an event that the first argument reads.
+    /// The rows without any event that the first argument reads.
     // unproved(pending #5246): it claims nothing: whether an absent event is counted is open, and
     // the proof of an aggregate is of a query that none is absent in
     #[verus_verify(external_body)]
@@ -605,10 +609,17 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
     ) -> Option<Predicate> {
         let (_, of) = args.first()?;
-        let there = self.all_there(&self.needs_of(of), place)?;
+        // A field of one that is absent is its zero value, so a row is left out only where all
+        // of them are.
+        let read: BTreeSet<usize> = self.needs_of(of).into_iter().flatten().collect();
+        if read.is_empty() {
+            return None;
+        }
         let inputs = &self.inputs;
         let table = |i: &usize| matches!(inputs.get(*i).map(|x| &x.source), Some(Source::Table(_)));
-        Some(if self.reads_of(of).iter().any(table) {
+        let tables = read.iter().all(table);
+        let there = self.all_there(&[read], place)?;
+        Some(if tables {
             there
         } else {
             Predicate::open(
@@ -643,12 +654,24 @@ impl Lowering<'_, '_> {
             let one = self.profile.unknown("median_pick");
             made = Term::open(&one, made, upper).at(place, self.session.via());
         }
+        // Both functions give floats, of whole numbers too.
+        let float = name == "window.range" || name == "window.median";
         let zeroed = |this: &Self, made: Term| {
+            let made = if float {
+                crate::cast::number(made).at(place, this.session.via())
+            } else {
+                made
+            };
             if !ignores {
                 return made;
             }
             // What is left of a group of zeros alone is zero.
-            let zero = Term::constant(Constant::Int(0)).at(place, this.session.via());
+            let zero = Term::constant(if float {
+                Constant::Real(0.0)
+            } else {
+                Constant::Int(0)
+            });
+            let zero = zero.at(place, this.session.via());
             Term::call("coalesce", vec![made, zero]).at(place, this.session.via())
         };
         made = zeroed(self, made);
