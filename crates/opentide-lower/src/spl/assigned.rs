@@ -200,7 +200,7 @@ pub(super) fn all_whole(all: &[Assigned]) -> bool {
     ensures
         r == text@.contains(of),
 )]
-fn has_char(text: &str, of: char) -> bool {
+pub(super) fn has_char(text: &str, of: char) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
             iter.seq() == text@,

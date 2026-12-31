@@ -35,6 +35,7 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
+use super::columns::texts_of;
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
 use super::flows::{
@@ -42,10 +43,11 @@ use super::flows::{
     lemma_filtered_flow, lemma_flows_on, lemma_placed_flow, names,
 };
 use super::held::Whole;
+use super::kept::told_columns;
 use super::meaning::Layout;
 use super::meaning::stages::rows::{same_rows, where_refused};
 use super::meaning::stages::{Flow, Searched, command, on_row};
-use super::plain::{Does, Expr, Stage};
+use super::plain::{Columns, Does, Expr, Stage};
 use super::table::Table;
 use crate::form::{Predicate, Value as _};
 use crate::made::{dressed, says, says_plan};
@@ -60,6 +62,8 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
     match of.does {
         Does::Where(Some(c)) => told_where(cols, c),
         Does::Eval(Some(parts)) => told_eval(cols, parts@),
+        Does::Columns(Columns { minus, names: Some(names) }) => (of.name@ == "table"@ || of.name@
+            == "fields"@) && told_columns(cols, of.name@ == "table"@, minus, texts_of(names@)),
         _ => false,
     }
 }

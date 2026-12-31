@@ -9110,5 +9110,78 @@
       {"fields": {"index": "main", "k": "x"}}
     ],
     "rows": [{"a": "3!", "b": "6", "c": "gone", "n": "none"}]
+  },
+  {
+    "name": "fields: a name keeps _indextime",
+    "query": "index=main | fields h | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::fields", "command::eval", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "fields: a name keeps what eval set with _",
+    "query": "index=main | eval _x=\"1\" | fields h | eval t=if(isnull(_x),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::fields", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "stage: fields and table of patterns, over events whose fields nobody lists",
+    "query": "index=main | eval _x=\"1\" | fields a* bob | fields - *d | table *b* a1 _x",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::fields", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the pages of fields and table: a * is any run of characters, and fields leaves what begins with _",
+    "events": [
+      {"fields": {"index": "main", "a1": "1", "aid": "2", "bob": "3", "c": "4"}},
+      {"fields": {"index": "main", "ab": "5", "bobs": "6"}}
+    ],
+    "rows": [
+      {"a1": "1", "bob": "3", "_x": "1"},
+      {"ab": "5", "_x": "1"}
+    ]
+  },
+  {
+    "name": "stage: sorted rows stay in order when the field they go by is dropped",
+    "query": "index=main | eval k=n+0 | sort 0 k | fields - k | fields h | head 1 | table h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::sort", "command::fields", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand: dropping a field moves no row",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "3"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}},
+      {"fields": {"index": "main", "h": "c", "n": "2"}}
+    ],
+    "rows": [
+      {"h": "b"}
+    ]
+  },
+  {
+    "name": "stage: table moves _indextime to a column, and what comes after reads it",
+    "query": "index=main | table h _indextime | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::table", "command::eval", "option::eval:assignment", "eval::if", "eval::isnull"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of fields: _indextime is a field of the event that table lists",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"}
+    ]
   }
 ]

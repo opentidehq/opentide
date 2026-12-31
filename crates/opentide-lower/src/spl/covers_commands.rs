@@ -5,15 +5,21 @@
 #[cfg(verus_keep_ghost)]
 use super::assigned::told_eval;
 #[cfg(verus_keep_ghost)]
+use super::columns::texts_of;
+#[cfg(verus_keep_ghost)]
 use super::expression::{told_condition, told_covered};
+#[cfg(verus_keep_ghost)]
+use super::kept::told_columns;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::eval_refused;
+use super::meaning::stages::rows::{eval_layout, eval_refused, eval_said};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Assigned, Does, Says, Stage};
+use super::plain::{Assigned, Does, Expr, Says, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::told_stage;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 verus! {
@@ -37,7 +43,20 @@ proof fn check_where(cols: Layout, of: Stage)
     }
 }
 
+/// A field is taken as a value.
+#[verifier::spinoff_prover]
+proof fn check_field(cols: Layout, x: Expr)
+    requires
+        x.says is Field,
+    ensures
+        told_covered(cols, x),
+        !eval_refused(cols, x),
+{
+    reveal(told_covered);
+}
+
 /// `eval a=b`, whatever is known of the columns.
+#[verifier::spinoff_prover]
 proof fn check_eval(cols: Layout, of: Stage, parts: Seq<Assigned>)
     requires
         of.does matches Does::Eval(Some(all)) && all@ == parts,
@@ -48,13 +67,34 @@ proof fn check_eval(cols: Layout, of: Stage, parts: Seq<Assigned>)
     ensures
         told_stage(cols, of),
 {
-    reveal(told_covered);
-    reveal(told_eval);
+    hide(eval_refused);
+    hide(eval_layout);
     reveal_strlit("a");
     let x = parts[0].value->0;
-    assert(told_covered(cols, x));
-    assert(!eval_refused(cols, x));
+    check_field(cols, x);
+    assert(eval_layout(cols, parts, 0) == cols) by {
+        reveal(eval_layout);
+    }
+    assert(eval_said(cols, parts));
+    reveal(told_eval);
     assert(parts[0].name@.len() == 1);
+}
+
+/// `fields a`, `fields - a` and, where `_time` is no more the event's own, `table a`.
+proof fn check_columns(cols: Layout, of: Stage, names: Seq<Text>)
+    requires
+        of.does matches Does::Columns(columns) && (columns.names matches Some(all) && texts_of(all@)
+            == names) && (of.name@ == "fields"@ || of.name@ == "table"@ && !columns.minus),
+        names == seq!["a"@],
+        !(cols.clock is Own),
+    ensures
+        told_stage(cols, of),
+{
+    reveal(told_columns);
+    reveal_strlit("a");
+    reveal_strlit("table");
+    reveal_strlit("fields");
+    assert("table"@.len() == 5 && "fields"@.len() == 6);
 }
 
 } // verus!

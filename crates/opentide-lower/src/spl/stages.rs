@@ -14,7 +14,6 @@ use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested,
 use super::read::{flag, quoted, unescaped};
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
-use super::statistics::glob;
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, Made, plan};
 use crate::form::{
@@ -66,6 +65,10 @@ impl Lowering<'_> {
         let done = match &of.does {
             Does::Where(_) => self.where_stage(of, table),
             Does::Eval(_) => self.eval_stage(of, table),
+            Does::Columns(_) => match super::kept::kept(of, table) {
+                Ok(made) => return made,
+                Err(table) => Err(table),
+            },
             _ => Err(table),
         };
         match done {
@@ -162,6 +165,7 @@ impl Lowering<'_> {
                     clock: table.clock,
                     arrival: table.arrival,
                     order: table.order,
+                    listed: table.listed,
                 };
                 proof_decl! { let ghost at = placed; }
                 table = Table {
@@ -171,6 +175,7 @@ impl Lowering<'_> {
                     clock: placed.clock,
                     arrival: placed.arrival,
                     order: placed.order,
+                    listed: placed.listed,
                 };
                 proof! {
                     lemma_evaluated_eased(was, from, me, bare, at, *self, table, parts, i as nat);
@@ -373,7 +378,6 @@ impl Lowering<'_> {
             "tstats" if !first => return Err(table),
             "tstats" => self.tstats(of, table)?,
             "bin" | "bucket" | "discretize" => self.bin(of, table)?,
-            "table" | "fields" => return self.columns(name == "table", of, table),
             "rename" => self.rename(of, table)?,
             "regex" => self.regex(of, table)?,
             "rex" | "erex" => self.rex(of, table)?,
@@ -510,125 +514,14 @@ impl Lowering<'_> {
     }
 
     // unproved(pending #5244)
-    fn columns(&mut self, only: bool, of: &Stage, table: Table) -> Result<Made, Table> {
-        let Does::Columns(columns) = &of.does else {
-            return Err(table);
-        };
-        let Some(names) = &columns.names else {
-            return Err(table);
-        };
-        let drops = !only && columns.minus;
-        let all = names.iter().any(|n| n == "*");
-        if all && !drops {
-            return Ok(Made {
-                table,
-                left_out: Some("`*` keeps every column"),
-            });
-        }
-        if names.is_empty() || names.iter().any(String::is_empty) {
-            return Err(table);
-        }
-        let mut chosen: Vec<String> = Vec::new();
-        for name in names {
-            if name.contains('*') {
-                if !table.closed {
-                    // What `_*` hides is Splunk's own, and no result has it.
-                    if drops && name == "_*" {
-                        chosen.extend(["_raw", "_time", "_indextime"].map(str::to_owned));
-                        continue;
-                    }
-                    return Err(table);
-                }
-                chosen.extend(
-                    table
-                        .columns
-                        .names()
-                        .iter()
-                        .filter(|c| glob(c, name))
-                        .cloned(),
-                );
-            } else {
-                chosen.push(name.clone());
-            }
-        }
-        let mut table = table;
-        if drops {
-            table = pinned(table, |read| chosen.iter().any(|n| own(n) == read));
-            for name in &chosen {
-                table.unset(name);
-            }
-            return Ok(table
-                .with(|plan| plan.without(chosen.iter().map(|n| own(n)).collect()))
-                .into());
-        }
-        if !only {
-            // `fields` leaves the two that every event has.
-            for name in ["_time", "_raw"] {
-                if table.may_have(name) && !chosen.iter().any(|c| c == name) {
-                    chosen.push(name.to_owned());
-                }
-            }
-        }
-        Ok(self.project(chosen, only, table).into())
-    }
-
-    /// The rows with these columns alone.
-    // unproved(pending #5244)
-    pub(super) fn project(&mut self, chosen: Vec<String>, closes: bool, table: Table) -> Table {
-        let table = pinned(table, |read| {
-            !read.starts_with('$') && !chosen.iter().any(|n| own(n) == read)
-        });
-        let mut columns = Columns::new();
-        let mut set = Vec::new();
-        let mut keep = Vec::new();
-        for name in chosen {
-            if !table.may_have(&name) || columns.contains_key(&name) {
-                continue;
-            }
-            columns.insert(&name, table.column(&name));
-            let own_time = name == "_time" && table.clock == Clock::Own;
-            if own_time && !closes {
-                columns.remove(&name);
-                continue;
-            }
-            if own_time || name == "_indextime" && !table.columns.contains_key(&name) {
-                set.push((name.clone(), table.read(&name)));
-            } else {
-                keep.push(own(&name));
-            }
-        }
-        let mut kept = keep.clone();
-        kept.extend(self.of_the_module(&table));
-        let after = table.plan.project(set, kept);
-        let mut after = Table::of(after, columns, table.order);
-        if !closes && table.clock == Clock::Own {
-            after.clock = Clock::Own;
-        }
-        after
-    }
-
-    /// The module's own columns that a projection must leave, since a later
-    /// stage goes by them.
-    // unproved(pending #5244)
-    fn of_the_module(&self, table: &Table) -> Vec<String> {
-        let mut own = Vec::new();
-        if table.clock == Clock::Own {
-            own.push("$time".to_owned());
-        }
-        if let Running::By(keys) = &table.order {
-            for (term, _) in keys {
-                fields_of(term.draft(), &mut own);
-            }
-        }
-        own.sort();
-        own.dedup();
-        own
-    }
-
-    // unproved(pending #5244)
     fn rename(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Rename(Some(pairs)) = &of.does else {
             return Err(table);
+        };
+        let table = if pairs.iter().any(|(old, _)| old.contains('*')) {
+            table.all_known()
+        } else {
+            table
         };
         let mut all: Vec<(String, String)> = Vec::new();
         for (old, new) in pairs.iter().cloned() {
@@ -804,6 +697,11 @@ impl Lowering<'_> {
             return Err(table);
         };
         let mut names = names.clone();
+        let table = if names.is_empty() {
+            table.all_known()
+        } else {
+            table
+        };
         let every = names.is_empty() && table.closed;
         if every {
             names = table.columns.names().to_vec();
@@ -1011,7 +909,7 @@ impl Lowering<'_> {
     fn mvexpand(&mut self, name: &str, at: &At, table: Table) -> Table {
         let field = own(name);
         let read = table.read(name);
-        let known = table.columns.contains_key(name) && table.closed;
+        let known = table.knows(name);
         let mut table = pinned(table, |read| read == field);
         if name == "_time" && table.clock == Clock::Own {
             table.plan = table.plan.map(vec![(field.clone(), read)]);
@@ -1164,6 +1062,7 @@ impl Lowering<'_> {
             clock: table.clock,
             arrival: table.arrival,
             order: Running::Unknown,
+            listed: None,
         })
     }
 
@@ -1341,6 +1240,11 @@ pub(super) fn says(of: &Word, word: &str) -> bool {
 /// The rows of several tables.
 // unproved(pending #5244)
 fn union(tables: Vec<Table>) -> Table {
+    let tables: Vec<Table> = if tables.iter().all(Table::is_known) {
+        tables.into_iter().map(Table::all_known).collect()
+    } else {
+        tables
+    };
     let mut columns = Columns::new();
     let closed = tables.iter().all(|t| t.closed);
     let clocks: Vec<Clock> = tables.iter().map(|t| t.clock).collect();
@@ -1403,6 +1307,7 @@ fn union(tables: Vec<Table>) -> Table {
         clock,
         arrival,
         order: Running::Unknown,
+        listed: None,
     }
 }
 

@@ -765,7 +765,7 @@ impl Lowering<'_> {
         let Some(pipeline) = pipeline else {
             return Predicate::literal(Truth::False);
         };
-        let inner = self.pipeline(pipeline);
+        let inner = self.pipeline(pipeline).all_known();
         let names: Vec<String> = inner
             .columns
             .names()

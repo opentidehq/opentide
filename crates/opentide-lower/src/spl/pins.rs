@@ -29,6 +29,8 @@ use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_put, lemma_reads_itself, lemma_written,
 };
 #[cfg(verus_keep_ghost)]
+use super::columns::texts_of;
+#[cfg(verus_keep_ghost)]
 use super::expression::as_splunk_holds;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
@@ -48,6 +50,8 @@ use super::meaning::stages::rows as lines;
 use super::meaning::stages::{Flow, on_row};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Layout, can_hold, column_of, is_arrival};
+#[cfg(verus_keep_ghost)]
+use super::names::lemma_one_text;
 #[cfg(verus_keep_ghost)]
 use super::table::reads;
 use super::table::{Column, Running, Table, own};
@@ -239,6 +243,44 @@ pub open spec fn field_json(name: Text) -> formal::Json {
     formal::Json::Object(seq![("field"@, formal::Json::Str(name))])
 }
 
+/// Whether a member of an object names a column.
+spec fn member_names(one: (Text, formal::Json), name: Text) -> bool {
+    one.0 == "field"@ && one.1 == formal::Json::Str(name) || names_field(one.1, name)
+}
+
+/// What stands in an object is smaller than it.
+proof fn lemma_member_smaller(j: formal::Json, i: int)
+    requires
+        j matches formal::Json::Object(all) && 0 <= i < all.len(),
+    ensures
+        is_smaller_than(j->Object_0[i].1, j),
+{
+    let one = j->Object_0[i];
+}
+
+/// The keys that a table is given are columns of the module's own that no search reads.
+pub(in crate::spl) proof fn lemma_pinned_keys(from: Table, to: Table)
+    requires
+        pins(from, to),
+    ensures
+        to.order matches Running::By(held) && forall|k: int, n: Text|
+            #![trigger names_field(held@[k].0.formal(), n)]
+            0 <= k < held@.len() && names_field(held@[k].0.formal(), n) ==> is_own(n) && !is_read(
+                n,
+            ),
+{
+    if let Running::By(held) = to.order {
+        assert forall|k: int, n: Text|
+            #![trigger names_field(held@[k].0.formal(), n)]
+            0 <= k < held@.len() && names_field(held@[k].0.formal(), n) implies is_own(n)
+            && !is_read(n) by {
+            assert(held@[k].0.formal() == field_json(order_name(k)));
+            lemma_field_json(order_name(k));
+            lemma_order_name(k, k);
+        }
+    }
+}
+
 /// It names that column alone.
 pub(in crate::spl) proof fn lemma_field_json(name: Text)
     ensures
@@ -319,6 +361,114 @@ fn names_it_in(of: &Json, name: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Puts the columns that a term names among some names.
+#[verus_spec(
+    ensures
+        forall|c: Text| #[trigger] texts_of(final(into)@).contains(c) <==> texts_of(old(into)@).contains(c) || names_field(json(*of), c),
+    decreases json(*of),
+)]
+fn put_names(of: &Json, into: &mut Vec<String>) {
+    proof! { lemma_json(*of); }
+    proof_decl! { let ghost was = into@; }
+    match &of.kind {
+        Is::List(items) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    json(*of) == crate::made::listed(items@),
+                    i <= items@.len(),
+                    forall|c: Text| #[trigger] texts_of(into@).contains(c) <==> texts_of(was).contains(c) || exists|k: int|
+                        0 <= k < i && names_field(#[trigger] json(*of)->List_0[k], c),
+                decreases items@.len() - i,
+            ))]
+            while i < items.len() {
+                proof! { assert(json(*of)->List_0[i as int] == json(items@[i as int])); }
+                proof_decl! { let ghost before = into@; }
+                put_names(&items[i], into);
+                proof! {
+                    assert forall|c: Text| #[trigger] texts_of(into@).contains(c) <==> texts_of(was).contains(c) || exists|k: int|
+                        0 <= k < i + 1 && names_field(#[trigger] json(*of)->List_0[k], c) by {
+                        assert(texts_of(into@).contains(c) <==> texts_of(before).contains(c) || names_field(json(*of)->List_0[i as int], c));
+                    }
+                }
+                i += 1;
+            }
+        }
+        Is::Object(members) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    json(*of) == formal::Json::Object(members_of(members@)),
+                    i <= members@.len(),
+                    forall|c: Text| #[trigger] texts_of(into@).contains(c) <==> texts_of(was).contains(c) || exists|k: int|
+                        0 <= k < i && member_names(#[trigger] json(*of)->Object_0[k], c),
+                decreases members@.len() - i,
+            ))]
+            while i < members.len() {
+                let (key, value) = &members[i];
+                proof! {
+                    assert(json(*of)->Object_0[i as int] == (key@, json(*value)));
+                    lemma_json(*value);
+                }
+                proof! {
+                    lemma_member_smaller(json(*of), i as int);
+                }
+                proof_decl! { let ghost before = into@; }
+                if let Is::Str(field) = &value.kind {
+                    if key.as_str() == "field" {
+                        into.push(field.clone());
+                    }
+                } else {
+                    put_names(value, into);
+                }
+                proof! {
+                    lemma_one_text(before, into@);
+                    let one = json(*of)->Object_0[i as int];
+                    assert forall|c: Text| #[trigger] texts_of(into@).contains(c) <==> texts_of(was).contains(c) || exists|k: int|
+                        0 <= k < i + 1 && member_names(#[trigger] json(*of)->Object_0[k], c) by {
+                        assert(texts_of(into@).contains(c) <==> texts_of(before).contains(c) || member_names(one, c));
+                    }
+                }
+                i += 1;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The columns that the keys of an order name.
+#[verus_spec(r =>
+    ensures
+        forall|c: Text| #[trigger] texts_of(r@).contains(c) <==> (order matches Running::By(keys) && exists|k: int|
+            0 <= k < keys@.len() && names_field((#[trigger] keys@[k]).0.formal(), c)),
+)]
+pub(super) fn key_names(order: &Running) -> Vec<String> {
+    let mut r: Vec<String> = Vec::new();
+    let Running::By(keys) = order else {
+        return r;
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys@.len(),
+            forall|c: Text| #[trigger] texts_of(r@).contains(c) <==> exists|k: int|
+                0 <= k < i && names_field((#[trigger] keys@[k]).0.formal(), c),
+        decreases keys@.len() - i,
+    ))]
+    while i < keys.len() {
+        proof_decl! { let ghost before = r@; }
+        put_names(keys[i].0.draft(), &mut r);
+        proof! {
+            assert forall|c: Text| #[trigger] texts_of(r@).contains(c) <==> exists|k: int|
+                0 <= k < i + 1 && names_field((#[trigger] keys@[k]).0.formal(), c) by {
+                assert(texts_of(r@).contains(c) <==> texts_of(before).contains(c) || names_field(keys@[i as int].0.formal(), c));
+            }
+        }
+        i += 1;
+    }
+    r
 }
 
 /// Whether an order reads one of these columns.
@@ -417,6 +567,7 @@ pub(super) fn pinned(table: Table, lost: &[String]) -> Table {
         clock: table.clock,
         arrival: table.arrival,
         order: Running::By(held),
+        listed: table.listed,
     };
     proof! {
         lemma_maps(r.plan.formal(), table.plan.formal(), made);
@@ -485,6 +636,7 @@ pub(super) fn put(table: Table, name: &str, term: Term, column: Column) -> Table
         clock: table.clock,
         arrival: table.arrival,
         order: table.order,
+        listed: table.listed,
     };
     proof! {
         assert(super::columns::texts_of(lost@) =~= seq![column_of(name@)]);

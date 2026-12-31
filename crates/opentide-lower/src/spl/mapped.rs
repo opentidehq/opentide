@@ -9,6 +9,7 @@
 use opentide_semantics::canonical::get;
 
 use opentide_semantics::env::Scope;
+use opentide_semantics::form;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
@@ -18,13 +19,14 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::cells::{cell, is_plain_row, lemma_left_row, lemma_written};
+use super::columns::texts_of;
 use super::flows::{cells_made, cols_of, is_among, is_mapped, is_row, names};
 use super::held::is_flat;
 use super::meaning::stages::Flow;
 use super::table::Table;
 use crate::form::{Term, Value as _};
 use crate::made::nodes::{is_node, lemma_map_says, pairs_say};
-use crate::made::{each_pair, pair, says_plan, says_term};
+use crate::made::{each, each_pair, pair, says_plan, says_term};
 use crate::told::plans::{Ground, ground, has_plans, lemma_node};
 use crate::told::rows::set_on;
 use crate::told::{gives, worth};
@@ -100,6 +102,196 @@ pub proof fn lemma_maps(j: formal::Json, of: formal::Json, set: Seq<(String, Ter
         lemma_map_says(j, p);
         lemma_pairs(p, set);
         assert(p->Map_drop.names =~= Seq::empty() && p->Map_drop.like =~= Seq::empty());
+    }
+}
+
+/// The names in a list of texts.
+proof fn lemma_texts(of: Seq<String>)
+    ensures
+        form::names(each(of)) matches Some(names) ==> names == texts_of(of),
+{
+    if let Some(names) = form::names(each(of)) {
+        assert forall|i: int| 0 <= i < of.len() implies names[i] == #[trigger] of[i]@ by {
+            assert(each(of)->List_0[i] == of[i].formal());
+        }
+        assert(names =~= texts_of(of));
+    }
+}
+
+/// The words of a `map` are seven.
+proof fn lemma_words()
+    ensures
+        "input"@ != "node"@ && "set"@ != "node"@ && "input"@ != "set"@,
+        "keep"@ != "node"@ && "keep"@ != "input"@ && "keep"@ != "set"@,
+        "keep_like"@ != "node"@ && "keep_like"@ != "input"@ && "keep_like"@ != "set"@,
+        "keep_like"@ != "keep"@,
+        "drop"@ != "node"@ && "drop"@ != "input"@ && "drop"@ != "set"@,
+        "drop"@ != "keep"@ && "drop"@ != "keep_like"@,
+        "drop_like"@ != "node"@ && "drop_like"@ != "input"@ && "drop_like"@ != "set"@,
+        "drop_like"@ != "keep"@ && "drop_like"@ != "keep_like"@ && "drop_like"@ != "drop"@,
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("set");
+    reveal_strlit("keep");
+    reveal_strlit("keep_like");
+    reveal_strlit("drop");
+    reveal_strlit("drop_like");
+    assert("input"@.len() == 5 && "node"@.len() == 4 && "set"@.len() == 3 && "keep"@.len() == 4);
+    assert("node"@[0] == 'n' && "keep"@[0] == 'k' && "drop"@[0] == 'd');
+    assert("keep_like"@.len() == 9 && "drop_like"@.len() == 9 && "keep_like"@[0] == 'k'
+        && "drop_like"@[0] == 'd');
+}
+
+/// What a `map` that keeps some columns alone is read as.
+#[verifier::spinoff_prover]
+pub proof fn lemma_maps_keeping(
+    j: formal::Json,
+    of: formal::Json,
+    set: Seq<(String, Term)>,
+    keep: Seq<String>,
+    like: Seq<String>,
+)
+    requires
+        is_node(
+            j,
+            "map"@,
+            if like.len() == 0 {
+                seq![("input"@, of), ("set"@, each_pair(set)), ("keep"@, each(keep))]
+            } else {
+                seq![
+                    ("input"@, of),
+                    ("set"@, each_pair(set)),
+                    ("keep"@, each(keep)),
+                    ("keep_like"@, each(like)),
+                ]
+            },
+        ),
+    ensures
+        maps(
+            j,
+            of,
+            sets(set),
+            Some(means::Naming { names: texts_of(keep), like: texts_of(like) }),
+            no_names(),
+        ),
+{
+    let naming = means::Naming { names: texts_of(keep), like: texts_of(like) };
+    assert forall|p: means::Plan| #[trigger] says_plan(j, p) implies (p matches means::Plan::Map {
+        input,
+        set: made,
+        keep: k,
+        drop,
+    } && says_plan(of, *input) && k == Some(naming) && drop == no_names() && made.len() == set.len()
+        && forall|i: int|
+        0 <= i < made.len() ==> (#[trigger] made[i]).0 == sets(set)[i].0 && says_term(
+            sets(set)[i].1,
+            made[i].1,
+        )) by {
+        lemma_words();
+        let less = seq![("input"@, of), ("set"@, each_pair(set)), ("keep"@, each(keep))];
+        let members = if like.len() == 0 {
+            less
+        } else {
+            seq![less[0], less[1], less[2], ("keep_like"@, each(like))]
+        };
+        lemma_node(j, "map"@, members);
+        assert(members[0].0 == "input"@ && members[1].0 == "set"@ && members[2].0 == "keep"@);
+        assert(get(j, "input"@) == Some(of));
+        assert(get(j, "set"@) == Some(each_pair(set)));
+        assert(get(j, "keep"@) == Some(each(keep)));
+        if like.len() == 0 {
+            assert(get(j, "keep_like"@) is None);
+            assert(texts_of(like) =~= Seq::empty());
+        } else {
+            assert(members[3].0 == "keep_like"@);
+            assert(get(j, "keep_like"@) == Some(each(like)));
+        }
+        assert(get(j, "drop"@) is None);
+        assert(get(j, "drop_like"@) is None);
+        lemma_map_says(j, p);
+        lemma_pairs(p, set);
+        lemma_texts(keep);
+        lemma_texts(like);
+        assert(p->Map_drop.names =~= Seq::empty() && p->Map_drop.like =~= Seq::empty());
+        if like.len() == 0 {
+            assert(p->Map_keep->0.like =~= Seq::empty());
+        }
+    }
+}
+
+/// What a `map` that takes some columns away is read as.
+#[verifier::spinoff_prover]
+pub proof fn lemma_maps_dropping(
+    j: formal::Json,
+    of: formal::Json,
+    drop: Seq<String>,
+    like: Seq<String>,
+)
+    requires
+        is_node(
+            j,
+            "map"@,
+            if like.len() == 0 {
+                seq![
+                    ("input"@, of),
+                    ("set"@, each_pair(Seq::<(String, Term)>::empty())),
+                    ("drop"@, each(drop)),
+                ]
+            } else {
+                seq![
+                    ("input"@, of),
+                    ("set"@, each_pair(Seq::<(String, Term)>::empty())),
+                    ("drop"@, each(drop)),
+                    ("drop_like"@, each(like)),
+                ]
+            },
+        ),
+    ensures
+        maps(
+            j,
+            of,
+            Seq::empty(),
+            None,
+            means::Naming { names: texts_of(drop), like: texts_of(like) },
+        ),
+{
+    let naming = means::Naming { names: texts_of(drop), like: texts_of(like) };
+    let set = Seq::<(String, Term)>::empty();
+    assert forall|p: means::Plan| #[trigger] says_plan(j, p) implies (p matches means::Plan::Map {
+        input,
+        set: made,
+        keep: k,
+        drop: d,
+    } && says_plan(of, *input) && k is None && d == naming && made.len() == 0) by {
+        lemma_words();
+        let less = seq![("input"@, of), ("set"@, each_pair(set)), ("drop"@, each(drop))];
+        let members = if like.len() == 0 {
+            less
+        } else {
+            seq![less[0], less[1], less[2], ("drop_like"@, each(like))]
+        };
+        lemma_node(j, "map"@, members);
+        assert(members[0].0 == "input"@ && members[1].0 == "set"@ && members[2].0 == "drop"@);
+        assert(get(j, "input"@) == Some(of));
+        assert(get(j, "set"@) == Some(each_pair(set)));
+        assert(get(j, "drop"@) == Some(each(drop)));
+        if like.len() == 0 {
+            assert(get(j, "drop_like"@) is None);
+            assert(texts_of(like) =~= Seq::empty());
+        } else {
+            assert(members[3].0 == "drop_like"@);
+            assert(get(j, "drop_like"@) == Some(each(like)));
+        }
+        assert(get(j, "keep"@) is None);
+        assert(get(j, "keep_like"@) is None);
+        lemma_map_says(j, p);
+        lemma_pairs(p, set);
+        lemma_texts(drop);
+        lemma_texts(like);
+        if like.len() == 0 {
+            assert(p->Map_drop.like =~= Seq::empty());
+        }
     }
 }
 

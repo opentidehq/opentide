@@ -27,11 +27,13 @@ mod expression;
 mod flows;
 #[cfg(verus_keep_ghost)]
 mod held;
+mod kept;
 mod listed;
 #[cfg(verus_keep_ghost)]
 mod mapped;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod names;
 mod pins;
 mod place;
 mod plain;

@@ -516,23 +516,3 @@ fn named(of: Aggregate) -> Aggregate {
     };
     of.with("name", name.as_str())
 }
-
-/// Whether a name matches one with `*`.
-// unproved(pending #5244)
-pub(super) fn glob(name: &str, pattern: &str) -> bool {
-    let mut parts = pattern.split('*');
-    let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    let Some((last, middle)) = parts.split_last() else {
-        return rest.is_empty();
-    };
-    for part in middle {
-        match rest.find(part) {
-            Some(at) => rest = rest.get(at + part.len()..).unwrap_or_default(),
-            None => return false,
-        }
-    }
-    rest.ends_with(last)
-}
