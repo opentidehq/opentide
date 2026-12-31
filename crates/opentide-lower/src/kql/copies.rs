@@ -11,12 +11,15 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use vstd::prelude::*;
+
 use super::convert::is_exact;
 use super::tabular::field_of;
 use super::tree::{Argument, Does, Expr, Gives, Item, Says, Stage};
 use crate::form::Term;
 
 /// What a stage gives a column.
+#[verus_verify]
 pub(super) enum Gets {
     /// What the column of this name has.
     Copy(String),
@@ -27,6 +30,8 @@ pub(super) enum Gets {
 }
 
 /// What is known of the lists and the copies among a table's columns.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Default, Clone)]
 pub(super) struct Copies {
     /// Each copy, with the column that has the value as it came.

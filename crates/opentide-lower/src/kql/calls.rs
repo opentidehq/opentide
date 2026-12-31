@@ -2118,13 +2118,25 @@ pub(super) fn delimited(between: &Term, parts: Vec<Term>) -> Term {
 }
 
 /// The text of a value that nothing here writes as Kusto does, a box.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+)]
 pub(super) fn untold_text(of: Term) -> Term {
     not_lowered("tostring", vec![of])
 }
 
 /// A box for a call whose arguments are read already.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+)]
 fn not_lowered(name: &str, args: Vec<Term>) -> Term {
     let mut of = Vec::with_capacity(args.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            true,
+    ))]
     for arg in args {
         of.push(Argument::Of(arg));
     }
