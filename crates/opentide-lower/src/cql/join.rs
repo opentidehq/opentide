@@ -3,7 +3,7 @@
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use vstd::prelude::verus_verify;
+use vstd::prelude::*;
 
 use crate::form::{
     Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Reach, Term,
@@ -460,15 +460,26 @@ impl Lowerer<'_> {
             self.unread(&old);
         }
     }
+}
 
+#[verus_verify]
+impl Lowerer<'_> {
     /// A table nothing reads changes no alert.
+    #[verus_spec(
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+    )]
     pub(super) fn unread(&mut self, table: &Table) {
         if table.plan.is_some() {
             self.s
                 .leave_out(table.at, "no stage reads the table it defines");
         }
     }
+}
 
+impl Lowerer<'_> {
     /// The rows of a table: one the query defines, or a lookup file.
     pub(super) fn table_rows(
         &mut self,
