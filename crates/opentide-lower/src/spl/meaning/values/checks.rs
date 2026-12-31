@@ -2408,6 +2408,19 @@ proof fn lemma_l_inside_two_mvmaps(on: On, l: Expr, x: Value, y: Value)
     lemma_name(inner, l, "l"@, Value::List(b_a_b()));
 }
 
+/// `mvcount` is the list calls' `count`.
+#[verifier::spinoff_prover]
+proof fn lemma_given_mvcount(m: Made, l: Expr)
+    ensures
+        super::super::calls::lists::given("mvcount"@, seq![m], seq![l]) == Some(
+            super::super::calls::lists::count(m),
+        ),
+{
+    hide(super::super::calls::lists::count);
+    reveal_strlit("mvindex");
+    reveal_strlit("mvcount");
+}
+
 /// `mvcount` of a list of three is 3.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
@@ -2422,10 +2435,10 @@ proof fn lemma_mvcount_of_the_list(on: On, l: Expr)
 {
     hide(made);
     hide(settled);
+    hide(super::super::calls::lists::given);
     lemma_mvcount();
     lemma_dispatch(on, "mvcount"@, seq![made(on, l)], seq![l]);
-    reveal_strlit("mvindex");
-    reveal_strlit("mvcount");
+    lemma_given_mvcount(made(on, l), l);
 }
 
 /// Fault 10 of #5244: in `mvmap(l, mvmap(m, mvcount(l)))` the inner `mvmap` has an
