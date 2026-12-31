@@ -138,6 +138,8 @@ pub mod sort_turned;
 #[cfg(verus_keep_ghost)]
 pub mod sorts;
 #[cfg(verus_keep_ghost)]
+pub mod turns;
+#[cfg(verus_keep_ghost)]
 pub mod ways;
 #[cfg(verus_keep_ghost)]
 pub mod widths;
