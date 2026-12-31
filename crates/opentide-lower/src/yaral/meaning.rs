@@ -588,8 +588,13 @@ pub open spec fn each_list(q: Asked, path: Path) -> Seq<Value> {
     }
 }
 
-/// The type that the schema or the query gives an expression.
-pub open spec fn typing(q: Asked, part: Part) -> Typing {
+/// The type that the schema or the query gives an expression. An `if` has that of
+/// what it gives: "The THEN_CLAUSE and ELSE_CLAUSE must be the same data type" (outcome
+/// syntax). The page goes on: "We support integers, floats, and strings", so an enum that
+/// it gives may be one or its name. No theorem speaks of that (`compare::known_alike`).
+pub open spec fn typing(q: Asked, part: Part) -> Typing
+    decreases part,
+{
     match part.is {
         Kind::Field(path) => path_type(q, path),
         Kind::Each(_, of) => match of.is {
@@ -598,6 +603,11 @@ pub open spec fn typing(q: Asked, part: Part) -> Typing {
         },
         Kind::Variable(name) => if q.typed.dom().contains(name@) {
             q.typed[name@]
+        } else {
+            Typing::Unknown
+        },
+        Kind::If(parts) => if parts@.len() > 1 {
+            typing(q, parts@[1])
         } else {
             Typing::Unknown
         },

@@ -2794,44 +2794,40 @@ proof fn lemma_two_to(a: nat, b: nat)
     }
 }
 
-/// A time has its seconds.
-pub proof fn lemma_has_seconds(time: Held)
+/// A fraction of 64 bits over a whole number has a double nearest to it.
+pub proof fn lemma_has_double(t: int, per: nat)
     requires
-        meaning::is_time(time),
+        -0x8000_0000_0000_0000 <= t <= 0x7fff_ffff_ffff_ffff,
+        1 <= per,
     ensures
-        scalar(seconds_of(time)),
-        seconds_of(time) is Real,
+        opentide_semantics::number::nearest(t, per as int) is Some,
 {
-    let t = time->Time_0;
-    assert(one(time) == time);
     let size = (if t < 0 {
         -t
     } else {
         t
     }) as nat;
-    let per = 1_000_000_000nat;
     let units = size * two_to(1074);
     assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
-    assert(two_to(29) < 1_000_000_000) by (compute);
     lemma_two_to(63, 1074);
-    lemma_two_to(29, 1108);
-    lemma_two_to(1108, 29);
     lemma_two_to(1074, 0);
-    assert(63nat + 1074 == 29nat + 1108);
+    assert(two_to(1138) == 2 * two_to(1137));
+    lemma_two_to(1137, 0);
     assert(units <= two_to(63) * two_to(1074)) by (nonlinear_arith)
         requires
             units == size * two_to(1074),
             size <= two_to(63),
     ;
-    assert(units < two_to(53 + 1055) * per) by (nonlinear_arith)
+    assert(units < two_to(53 + 1085) * per) by (nonlinear_arith)
         requires
             units <= two_to(63) * two_to(1074),
-            two_to(63) * two_to(1074) == two_to(29) * two_to(1108),
-            two_to(29) < per,
-            two_to(1108) >= 1,
-            two_to(53 + 1055) == two_to(1108),
+            two_to(63) * two_to(1074) == two_to(1137),
+            two_to(1138) == 2 * two_to(1137),
+            two_to(1137) >= 1,
+            two_to(53 + 1085) == two_to(1138),
+            per >= 1,
     ;
-    lemma_doublings(units, per, 1055);
+    lemma_doublings(units, per, 1085);
     let power = doublings(units, per);
     let over = per * two_to(power);
     lemma_two_to(power, 0);
@@ -2862,12 +2858,25 @@ pub proof fn lemma_has_seconds(time: Held)
     assert(bits < 2047 * two_to(52)) by (nonlinear_arith)
         requires
             bits == power * two_to(52) + near,
-            power <= 1055,
+            power <= 1085,
             near <= two_to(53),
             two_to(52) == 0x10_0000_0000_0000,
             two_to(53) == 0x20_0000_0000_0000,
     ;
     assert(opentide_semantics::number::nearest(t, per as int) is Some);
+}
+
+/// A time has its seconds.
+pub proof fn lemma_has_seconds(time: Held)
+    requires
+        meaning::is_time(time),
+    ensures
+        scalar(seconds_of(time)),
+        seconds_of(time) is Real,
+{
+    let t = time->Time_0;
+    assert(one(time) == time);
+    lemma_has_double(t, 1_000_000_000nat);
 }
 
 /// What a search compares with is, value by value, what Splunk has.

@@ -52,8 +52,9 @@ use super::funcs::string_of;
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{
-    case_in, case_taken, folded_alike, goes_between, goes_by, holds_enum, holds_plain, is_read,
-    of_stage, plain_as, text_written, typed_as,
+    case_in, case_taken, caseless, folded_alike, gives_no_letters, goes_between, goes_by,
+    holds_enum, holds_plain, is_aggregate, is_read, of_stage, plain_as, source_of, text_written,
+    typed_as,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
@@ -465,7 +466,7 @@ pub(super) open spec fn swapped(sign: Sign) -> Sign {
 
 /// Whether a part is one that a proved comparison has on a side: a field, a
 /// column of a data table, a variable, a count, a literal that is no regular
-/// expression, a list, a part the reader does not know, arithmetic or `-a`.
+/// expression, a list, a part the reader does not know, arithmetic, `-a`, `if` or a call.
 pub(super) open spec fn sided(part: Part) -> bool {
     match part.is {
         Kind::Field(_)
@@ -480,7 +481,9 @@ pub(super) open spec fn sided(part: Part) -> bool {
         | Kind::List(_)
         | Kind::Broken(_)
         | Kind::Math(..)
-        | Kind::Minus(_) => true,
+        | Kind::Minus(_)
+        | Kind::If(_)
+        | Kind::Call(_) => true,
         _ => false,
     }
 }
@@ -495,7 +498,7 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 }
 
 /// Whether a part is a comparison of two sides that [`sided`]
-/// has and whose values are proved. One with a word, a call, `if`,
+/// has and whose values are proved. One with a word,
 /// a bound of a window, a test or `any` on a side is not proved yet.
 pub(super) open spec fn of_values(part: Part, depth: nat) -> bool
     decreases part, 2nat,
@@ -515,15 +518,19 @@ pub(super) open spec fn single(value: Value) -> bool {
 
 /// Whether the lowering knows a side as an enum exactly where the meaning
 /// does: no column of a stage, no path with a key that the schema makes an
-/// enum, and a variable of whose type both say the same.
+/// enum, a variable of whose type both say the same, and no aggregate. An `if` is
+/// what it gives, which is itself one of [`sided`] and no enum: no page says whether
+/// an enum that an `if` gives stays one.
 pub(super) open spec fn known_alike(l: Lowering, q: Asked, part: Part) -> bool {
-    match part.is {
+    &&& part.is is If ==> !(typing(q, part) is Enum)
+    &&& match source_of(part).is {
         Kind::Field(path) => located(l, path) is Some && !of_stage(l, path) && unstripped(l, path)
             && (keyed(path.steps@) ==> !(typing(q, part) is Enum)),
         Kind::Column(table, _) => !(input_of(l, "%"@ + table@) matches Some(i)
             && l.inputs@[i].source is Stage),
         Kind::Variable(name) => holds_enum(l, name@) == (typing(q, part) is Enum),
-        _ => true,
+        Kind::Call(call) => !is_aggregate(call.name@),
+        _ => sided(source_of(part)),
     }
 }
 
@@ -532,7 +539,7 @@ pub(super) open spec fn known_alike(l: Lowering, q: Asked, part: Part) -> bool {
 /// `strings.length` gives), a literal of one, a count, a duration, or a number that
 /// no page has.
 pub(super) open spec fn unlettered(l: Lowering, q: Asked, part: Part) -> bool {
-    is_plain(typing(q, part)) || match part.is {
+    is_plain(typing(q, part)) || match source_of(part).is {
         Kind::Variable(name) => holds_plain(l, name@),
         Kind::Int(_)
         | Kind::Real(_)
@@ -542,8 +549,15 @@ pub(super) open spec fn unlettered(l: Lowering, q: Asked, part: Part) -> bool {
         | Kind::Math(..)
         | Kind::Minus(_) => true,
         Kind::Broken(parts) => parts@.len() == 0,
+        Kind::Call(call) => gives_no_letters(call.name@),
         _ => false,
     }
+}
+
+/// Whether a value has no letter that has another case: it is no text, or one such as
+/// a date.
+pub(super) open spec fn letterless(v: Value) -> bool {
+    v matches Value::Str(text) ==> caseless(text)
 }
 
 /// What an equality, a pattern or `in` needs where `nocase` is written or it is in a
@@ -563,8 +577,8 @@ pub(super) open spec fn letters_ready(
     l.search || nocase ==> {
         &&& l.search ==> !q.grouped
         &&& depth + 1 < depth_limit()
-        &&& unlettered(l, q, left) ==> !(one(meant(q, left, depth + 1, None)) is Str)
-        &&& unlettered(l, q, right) ==> !(one(meant(q, right, depth + 1, None)) is Str)
+        &&& unlettered(l, q, left) ==> letterless(one(meant(q, left, depth + 1, None)))
+        &&& unlettered(l, q, right) ==> letterless(one(meant(q, right, depth + 1, None)))
     }
 }
 
@@ -631,7 +645,8 @@ pub(super) proof fn lemma_same_known(was: Lowering, is: Lowering, q: Asked, part
         == was.inputs@[i].var && is.inputs@[i].source == was.inputs@[i].source by {
         assert(input_grows(was.inputs@[i], is.inputs@[i]));
     }
-    match part.is {
+    lemma_typing_of_source(q, part);
+    match source_of(part).is {
         Kind::Field(path) => {
             lemma_same_located(was, is, path);
             lemma_same_input(was.inputs@, is.inputs@, path.of@, 0);
@@ -647,6 +662,20 @@ pub(super) proof fn lemma_same_known(was: Lowering, is: Lowering, q: Asked, part
     }
 }
 
+/// The meaning's type of a part is that of the part it has its type of.
+proof fn lemma_typing_of_source(q: Asked, part: Part)
+    ensures
+        typing(q, part) == typing(q, source_of(part)),
+        source_of(part).is matches Kind::If(parts) ==> parts@.len() <= 1,
+    decreases part,
+{
+    if let Kind::If(parts) = part.is {
+        if parts@.len() > 1 {
+            lemma_typing_of_source(q, parts@[1]);
+        }
+    }
+}
+
 /// The lowering says of a side that it is an enum exactly where the meaning
 /// does.
 pub(super) proof fn lemma_same_enum(l: Lowering, ctx: Ctx, q: Asked, w: World, s: Scope, part: Part)
@@ -658,7 +687,8 @@ pub(super) proof fn lemma_same_enum(l: Lowering, ctx: Ctx, q: Asked, w: World, s
         forall|found: bool| #[trigger]
             typed_as(l, part, found) ==> found == (typing(q, part) is Enum),
 {
-    if let Kind::Field(path) = part.is {
+    lemma_typing_of_source(q, part);
+    if let Kind::Field(path) = source_of(part).is {
         lemma_same_input(l.inputs@, l.inputs@, path.of@, 0);
         let i = input_of(l, path.of@)->0;
         let source = l.inputs@[i].source;
@@ -883,7 +913,11 @@ proof fn lemma_same_case(
         assert(letters is None);
         assert(asked is Exact);
     } else if letters is None && (plain_as(l, left) || plain_as(l, right)) {
-        assert(!(v is Str) || !(u is Str));
+        assert(letterless(v) || letterless(u));
+        if v is Str && u is Str {
+            assert(folded_alike(v->Str_0, c, d) || folded_alike(u->Str_0, c, d));
+            reveal(folded_alike);
+        }
     } else {
         assert(goes_by(letters, text_written(right), l.search, nocase));
         assert(c == d || (text_written(right) matches Some(text) && folded_alike(text, c, d)));
@@ -917,7 +951,8 @@ pub(super) proof fn lemma_no_letters(
     ensures
         plain_as(l, part) ==> unlettered(l, q, part),
 {
-    if let Kind::Field(path) = part.is {
+    lemma_typing_of_source(q, part);
+    if let Kind::Field(path) = source_of(part).is {
         lemma_same_input(l.inputs@, l.inputs@, path.of@, 0);
         let i = input_of(l, path.of@)->0;
         assert(comes_from(l.inputs@[i].source, seen(q, l.inputs@[i].var@).from));

@@ -549,6 +549,12 @@ impl Lowering<'_> {
     }
 
     /// The significant digits Splunk keeps, where a number may have some.
+    #[verus_spec(
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            final(self).cut_parts() == old(self).cut_parts(),
+            final(self).guesses() == old(self).guesses(),
+    )]
     fn digits(&mut self) {
         self.note(
             "significant digits",
