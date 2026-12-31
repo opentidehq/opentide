@@ -478,7 +478,7 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 /// of the list has one, or none.
 pub(super) open spec fn list_ready(l: Lowering, q: Asked, part: Part, depth: nat) -> bool {
     part.is matches Kind::In(left, _, right, nocase) ==> {
-        &&& letters_ready(l, q, *left, *right, depth, nocase)
+        &&& letters_ready(l, q, *left, *right, depth, nocase, None)
         &&& l.search || nocase ==> unlettered(l, q, *left) ==> !(one(
             meant(q, *left, depth + 1, None),
         ) is Str)

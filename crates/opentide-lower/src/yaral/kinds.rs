@@ -90,6 +90,12 @@ pub(super) open spec fn source_of(part: Part) -> Part
         } else {
             part
         },
+        // Its element has the field's type.
+        reading::Kind::Each(_, of) => if of.is is Field {
+            *of
+        } else {
+            part
+        },
         _ => part,
     }
 }
@@ -816,6 +822,7 @@ impl Lowering<'_, '_> {
             ||| of.is is Deep
             ||| of.is matches reading::Kind::Call(call) && passes_on(call.name@)
             ||| *r == of
+            ||| r.is is Each && source_of(*r) == of
         }),
 )]
 fn typed_by(expr: &Part) -> &Part {
@@ -826,7 +833,7 @@ fn typed_by(expr: &Part) -> &Part {
             source_of(whole) == source_of(*expr) || (source_of(whole).is matches reading::Kind::Call(call)
                 && passes_on(call.name@)),
         ensures
-            source_of(*expr) == *expr || (source_of(whole).is matches reading::Kind::Call(call)
+            source_of(*expr) == *expr || expr.is is Each && source_of(*expr) == source_of(whole) || (source_of(whole).is matches reading::Kind::Call(call)
                 && passes_on(call.name@)),
         decreases *expr,
     ))]

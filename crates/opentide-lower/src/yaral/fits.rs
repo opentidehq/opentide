@@ -547,8 +547,13 @@ pub(super) proof fn lemma_fits_elsewhere(
 }
 
 /// Whether a lowering is the one it was, with every column it had and maybe
-/// more.
+/// more, and under the same `any` or `all`.
 pub(super) open spec fn grows(was: Lowering, is: Lowering) -> bool {
+    widens(was, is) && is.quantified == was.quantified
+}
+
+/// The same under any `any` or `all`, which what fits a lowering does not depend on.
+pub(super) open spec fn widens(was: Lowering, is: Lowering) -> bool {
     &&& is.session.source() == was.session.source()
     &&& is.session.large().len() >= was.session.large().len()
     &&& is.search == was.search
@@ -561,7 +566,6 @@ pub(super) open spec fn grows(was: Lowering, is: Lowering) -> bool {
     &&& is.keys == was.keys
     &&& is.optional == was.optional
     &&& is.matched == was.matched
-    &&& is.quantified == was.quantified
     &&& is.inputs@.len() == was.inputs@.len()
     &&& forall|i: int|
         0 <= i < was.inputs@.len() ==> input_grows(was.inputs@[i], #[trigger] is.inputs@[i])
@@ -594,7 +598,7 @@ pub(super) proof fn lemma_same_input(was: Seq<Input>, is: Seq<Input>, variable: 
 /// A path is located in a lowering that has grown where it was.
 pub(super) proof fn lemma_same_located(was: Lowering, is: Lowering, path: Path)
     requires
-        grows(was, is),
+        widens(was, is),
     ensures
         located(is, path) == located(was, path),
 {
@@ -618,7 +622,7 @@ pub(super) proof fn lemma_fits_fewer(
     at: Scope,
 )
     requires
-        grows(was, is),
+        widens(was, is),
         fits(is, ctx, q, w, at),
     ensures
         fits(was, ctx, q, w, at),
@@ -751,7 +755,7 @@ proof fn lemma_input_named_from(inputs: Seq<Input>, variable: Text, from: int)
 /// A path is plain in a lowering that has grown where it was.
 pub(super) proof fn lemma_same_plain(was: Lowering, is: Lowering, path: Path)
     requires
-        grows(was, is),
+        widens(was, is),
     ensures
         plain(is, path) == plain(was, path),
 {

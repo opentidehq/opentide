@@ -43,13 +43,13 @@ use crate::words::{Depends, OnFailure, Repeats};
 #[cfg(verus_keep_ghost)]
 use super::boxed::{lemma_all_said, lemma_so_far, lemma_values_before, lemma_within, so_far};
 #[cfg(verus_keep_ghost)]
-use super::columns::{reads_column, reads_table};
+use super::columns::{lemma_one_grew, reads_column, reads_table};
 #[cfg(verus_keep_ghost)]
-use super::expr::{fieldish, lemma_placed_worth};
+use super::expr::{fieldish, lemma_placed_worth, lemma_still};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     answers_boxes, fits, grows, input_grows, input_of, lemma_fits_fewer, lemma_same_input,
-    lemma_same_located, placeholder_column, result_column,
+    lemma_same_located, placeholder_column, result_column, widens,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
@@ -375,7 +375,7 @@ pub(super) proof fn lemma_box_value(q: Asked, name: Text, expr: Part, own: bool)
 /// A read is as readable in a lowering that has grown.
 pub(super) proof fn lemma_same_readable(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part: Part)
     requires
-        grows(was, is),
+        widens(was, is),
     ensures
         readable_one(is, ctx, q, part) == readable_one(was, ctx, q, part),
 {
@@ -518,7 +518,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
-            simple(*expr) ==> grows(*old(self), *final(self)),
+            grows(*old(self), *final(self)),
             forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*final(self), ctx, q, w, s), box_value(q, name@, *expr, false)]
                 fits(*final(self), ctx, q, w, s) && simple(*expr) && readable(
@@ -539,7 +539,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
-            simple(*expr) ==> grows(*old(self), *final(self)),
+            grows(*old(self), *final(self)),
             forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*final(self), ctx, q, w, s), box_value(q, "yaral"@, *expr, true)]
                 fits(*final(self), ctx, q, w, s) && simple(*expr) && readable(
@@ -604,7 +604,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
-            simple(*expr) ==> grows(*old(self), *final(self)),
+            grows(*old(self), *final(self)),
             forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*final(self), ctx, q, w, s), box_value(q, name@, *expr, own)]
                 fits(*final(self), ctx, q, w, s) && simple(*expr) && readable(
@@ -643,6 +643,7 @@ impl Lowering<'_, '_> {
             assert(pointed(parts@) =~= preorder(*expr));
             assert(so_far(*expr, own, 0) =~= Seq::<Part>::empty());
             lemma_within(*expr);
+            lemma_still(*self);
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -650,8 +651,8 @@ impl Lowering<'_, '_> {
                 was == *old(self),
                 at == expr.at,
                 pointed(parts@) == preorder(*expr),
+                grows(was, *self),
                 simple(*expr) ==> {
-                    &&& grows(was, *self)
                     &&& lists@.len() == 0
                     &&& gathered@.len() == 0
                     &&& stood_for@.len() == 0
@@ -697,6 +698,7 @@ impl Lowering<'_, '_> {
                         }
                         _ => self.outermost(path, ctx),
                     };
+                    proof! { lemma_grows_on(was, before, *self); }
                     if let Some(term) = element {
                         args.push(Argument::Of(term));
                         stood_for.push(path.at.start);
@@ -741,6 +743,11 @@ impl Lowering<'_, '_> {
                 } else {
                     None
                 };
+                proof_decl! { let ghost between = *self; }
+                proof! {
+                    lemma_still(before);
+                    lemma_grows_on(was, before, between);
+                }
                 let term = if let Some(list) = list {
                     list
                 } else if field && has_input(&lists, part.at.start) {
@@ -760,8 +767,9 @@ impl Lowering<'_, '_> {
                 proof_decl! { let ghost term_is = term; }
                 args.push(Argument::Of(term));
                 proof! {
+                    lemma_still(between);
+                    lemma_grows_on(was, between, *self);
                     if simple(*expr) {
-                        lemma_grows_on(was, before, *self);
                         assert forall|q: Asked|
                             args@.len() == #[trigger] said_of(
                                 q,
@@ -869,16 +877,29 @@ impl Lowering<'_, '_> {
     /// that the path reads in it: reading any less of it would unnest the event
     /// once for each path, which the query does not. Nothing where the path has
     /// no repeated field.
-    // unproved(pending #5246): it claims nothing, so no theorem holds past one
-    #[verus_verify(external_body)]
-    fn outermost(&mut self, path: &Part, ctx: Ctx) -> Option<Term> {
-        if !matches!(path.is, Kind::Field(_)) {
+    // The value of it is not proved yet: it only says that nothing else changes.
+    #[verus_spec(r =>
+        ensures
+            grows(*old(self), *final(self)),
+    )]
+    pub(super) fn outermost(&mut self, path: &Part, ctx: Ctx) -> Option<Term> {
+        proof! { lemma_still(*self); }
+        if !matches!(path.is, Kind::Field(_)) || matches!(ctx, Ctx::Grouped) {
             return None;
         }
         let place = self.session.place(path.at);
         let (input, path) = self.locate(path)?;
-        let made = self.levels(input, &path, place, ctx)?;
-        made.levels.into_iter().next().map(|(list, _)| list)
+        proof_decl! { let ghost was = *self; }
+        let name = self.inputs[input].outer(&path, place);
+        proof! {
+            assert(self.inputs@ =~= was.inputs@.update(input as int, self.inputs@[input as int]));
+            lemma_one_grew(was, *self, input as int);
+        }
+        let name = name?;
+        Some(
+            self.named(input, name.as_str(), ctx)
+                .at(place, self.session.via()),
+        )
     }
 
     /// Whether what a part itself says depends on more than the fields, the

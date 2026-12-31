@@ -175,7 +175,8 @@ impl Lowering<'_, '_> {
                     zero_of_enum(typed.zero),
                     read_typing(*old(self), path),
                     keyed(path.steps@),
-                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path))),
+                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path)))
+                    && typed.list == ends_repeated(all_said(typed.steps@)),
                 None => located(*old(self), path) is None,
             },
             expr.is matches Kind::Column(table, name) ==> match r {
@@ -560,7 +561,7 @@ proof fn lemma_keyed(all: Seq<Raw>, some: Seq<Raw>)
     }
 }
 
-proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
+pub(super) proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
     requires
         0 <= input < was.inputs@.len(),
         is.inputs@ == was.inputs@.update(input, is.inputs@[input]),

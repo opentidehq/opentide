@@ -16,7 +16,7 @@ use super::catalogue::{
 };
 use super::catalogue::{field_of, has_field, nowhere, start_at, zero_at};
 #[cfg(verus_keep_ghost)]
-use super::fits::source_root;
+use super::fits::{has, input_grows, source_root};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Step as Meant, Typing};
 #[cfg(verus_keep_ghost)]
@@ -579,7 +579,7 @@ fn glued(a: &str, b: &str, c: &str) -> String {
 /// `get`, one step at a time.
 // unproved(pending #5246)
 #[verus_verify]
-fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
+pub(super) fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
     match step {
         Step::Field { name, .. } => got(base, Term::text(name), at),
         // As a list: a column with one message is that message, of which `get`
@@ -995,16 +995,70 @@ impl Input {
     /// The entity graph is asked for the column that `steps` read from it, which
     /// is the one of the fields before the first step that is no field: a
     /// repeated field's elements and what is below them are read from it.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(self).var == old(self).var,
+            final(self).shown == old(self).shown,
+            final(self).source == old(self).source,
+            final(self).depths == old(self).depths,
+            !(old(self).source is Graph) ==> *final(self) == *old(self),
+    )]
     fn ask_graph(&mut self, steps: &[Step]) {
         if matches!(self.source, Source::Graph) {
-            let plain = steps
-                .iter()
-                .take_while(|s| matches!(s, Step::Field { .. }))
-                .count();
-            self.table
-                .insert(written(steps.get(..plain).unwrap_or_default()));
+            let mut plain = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    plain <= steps@.len(),
+                decreases steps@.len() - plain,
+            ))]
+            while plain < steps.len() && matches!(steps[plain], Step::Field { .. }) {
+                plain += 1;
+            }
+            self.table.insert(written(slice_subrange(steps, 0, plain)));
         }
+    }
+
+    /// The column of the outermost list of a path, before anything is unnested: the
+    /// one that [`Self::quantified`] reads. Nothing where no field of it is repeated.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            input_grows(*old(self), *final(self)),
+    )]
+    pub(super) fn outer(&mut self, path: &Path, at: ByteSpan) -> Option<String> {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= path.steps@.len(),
+            decreases path.steps@.len() - i,
+        ))]
+        while i < path.steps.len() && !matches!(path.steps[i], Step::Field { repeated: true, .. }) {
+            i += 1;
+        }
+        if i >= path.steps.len() {
+            return None;
+        }
+        let part = slice_subrange(path.steps.as_slice(), 0, i + 1);
+        self.ask_graph(part);
+        let shown = written(part);
+        let value = call("coalesce", vec![value_of(None, part, at), empty_list()]);
+        self.zeros.push((shown.clone(), empty_list()));
+        proof_decl! { let ghost zeroed = *self; }
+        self.set(0, shown.as_str(), value.at(at, &[]));
+        proof! {
+            assert(zeroed.depths == old(self).depths);
+            assert forall|name: Seq<char>| #[trigger] has(*old(self), name) implies has(*self, name) by {
+                if !(self.source is Stage) {
+                    let (d, k) = choose|d: int, k: int|
+                        0 <= d < old(self).depths@.len() && 0 <= k < old(self).depths@[d].0@.len()
+                            && (#[trigger] old(self).depths@[d].0@[k]).0@ == name;
+                    assert(zeroed.depths@[d].0@[k].0@ == name);
+                    assert(zeroed.sets(name));
+                }
+            }
+        }
+        Some(shown)
     }
 
     /// The column of the list that a function of arrays takes for a field below
