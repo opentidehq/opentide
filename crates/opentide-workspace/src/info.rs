@@ -542,6 +542,31 @@ mod tests {
     use opentide_schema::node;
     use opentide_schema::platforms::{BacktestSupport, Fidelity};
 
+    /// An exclusion capability says the registry row's mode and state.
+    #[test]
+    fn an_exclusion_capability_reads_the_registry_rows_mode_and_state() {
+        use opentide_schema::platforms::{ExclusionMode, ExclusionSupport};
+        for (support, mode, state) in [
+            (
+                ExclusionSupport::Unsupported,
+                ExclusionModeName::Unsupported,
+                ExclusionState::Unsupported,
+            ),
+            (
+                ExclusionSupport::Pending(ExclusionMode::Native),
+                ExclusionModeName::Native,
+                ExclusionState::Pending,
+            ),
+            (
+                ExclusionSupport::Available(ExclusionMode::Inline),
+                ExclusionModeName::Inline,
+                ExclusionState::Available,
+            ),
+        ] {
+            assert_eq!(ExclusionInfo::of(support), ExclusionInfo { mode, state });
+        }
+    }
+
     /// The capability a platform's registry row says, state and fidelity: a
     /// pending or an available backtest keeps the fidelity it targets or ships,
     /// whichever it is; an unsupported one has none.

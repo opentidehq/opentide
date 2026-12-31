@@ -5098,6 +5098,61 @@ mod tests {
         assert_eq!(scope.files, [rules.join("a.yaml")]);
         assert!(scope.nested.is_empty());
     }
+
+    /// A rules file that is a link to nothing is listed, so that reading it
+    /// refuses the run; an editor's lock is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_nothing_is_a_rules_file_but_an_editors_lock_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        for name in ["gone.yaml", ".#gone.yaml"] {
+            std::os::unix::fs::symlink("nowhere", rules.join(name)).unwrap();
+        }
+        let scope = local_scope(&opentide_workspace::OsFs, &rules, "objects/rules");
+        assert_eq!(scope.files, [rules.join("gone.yaml")]);
+    }
+
+    #[test]
+    fn a_skipped_block_is_written_with_each_of_its_fields() {
+        let skipped = Skipped {
+            rule: "r".to_owned(),
+            uuid: "u".to_owned(),
+            platform: "sentinel".to_owned(),
+            status: "DRAFT".to_owned(),
+            strategy: "none".to_owned(),
+        };
+        let written = Json::parse(
+            r#"{"rule":"r","uuid":"u","platform":"sentinel","status":"DRAFT","strategy":"none"}"#,
+        )
+        .unwrap();
+        assert_eq!(skipped.to_json(), written);
+    }
+
+    #[test]
+    fn only_a_harfanglab_sigma_rule_or_one_of_no_kind_keeps_no_id() {
+        let harfanglab = crate::harfanglab::PLATFORM;
+        for (block, keeps) in [
+            (r"{}", true),
+            (r#"{"sigma":"s"}"#, true),
+            (r#"{"sigma":"s","yara":"y"}"#, true),
+            (r#"{"yara":"y"}"#, false),
+            (r#"{"sigma":null,"yara":"y"}"#, false),
+        ] {
+            let block = Json::parse(block).unwrap();
+            assert_eq!(keeps_no_id(harfanglab, Some(&block)), keeps, "{block:?}");
+        }
+        assert!(keeps_no_id(harfanglab, None));
+        assert!(!keeps_no_id("sentinel", None));
+    }
+
+    #[test]
+    fn a_rule_addressed_by_its_uuid_is_upserted_or_deleted() {
+        let statuses = statuses();
+        assert_eq!(action_by_uuid(&statuses, true, "STAGING"), "upsert");
+        assert_eq!(action_by_uuid(&statuses, true, "RETIRED"), "delete");
+    }
 }
 
 #[cfg(test)]
