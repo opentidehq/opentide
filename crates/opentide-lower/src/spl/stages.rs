@@ -107,6 +107,7 @@ impl Lowering<'_> {
             }
             Does::Counts(counts) => super::counted::counted(self, of, counts, table),
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
+            Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
             _ => Err(table),
         };
         match done {
@@ -903,6 +904,10 @@ impl Lowering<'_> {
         let Does::Inputlookup(Some(lookup)) = &of.does else {
             return Err(table);
         };
+        if !super::filed::is_where(&lookup.terms) {
+            // A word is no test there: `where web1` keeps every row (measured).
+            return Err(table);
+        }
         // The table's columns are those the search names from here on: what
         // reads the others is a stage that names them.
         let columns: std::collections::BTreeSet<String> = lookup

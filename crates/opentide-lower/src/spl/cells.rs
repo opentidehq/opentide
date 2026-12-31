@@ -370,6 +370,34 @@ pub proof fn lemma_shown(row: Record)
     }
 }
 
+/// What stands under each name of a row of which some cells stay, by their values too.
+pub proof fn lemma_kept_cell(row: Record, keep: spec_fn((Text, Value)) -> bool)
+    requires
+        is_plain_row(row),
+    ensures
+        is_plain_row(row.filter(keep)),
+        forall|n: Text| #[trigger]
+            cell(row.filter(keep), n) == if as_map(row).contains_key(n) && keep((n, cell(row, n))) {
+                cell(row, n)
+            } else {
+                Value::Missing
+            },
+{
+    lemma_filter_in_order(row, keep);
+    assert forall|n: Text|
+        #![trigger cell(row.filter(keep), n)]
+        #![trigger as_map(row.filter(keep)).contains_key(n)]
+        cell(row.filter(keep), n) == (if as_map(row).contains_key(n) && keep((n, cell(row, n))) {
+            cell(row, n)
+        } else {
+            Value::Missing
+        }) && (as_map(row.filter(keep)).contains_key(n) ==> as_map(row).contains_key(n) && as_map(
+            row.filter(keep),
+        )[n] == as_map(row)[n]) by {
+        lemma_seen(row, keep, n);
+    }
+}
+
 /// The columns of a row in order that are seen.
 pub proof fn lemma_seen(row: Record, seen: spec_fn((Text, Value)) -> bool, n: Text)
     requires
