@@ -12,15 +12,18 @@ use super::convert::{self, custom, member, on_row, unset};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
     goes_on, is_bool_of, is_column, is_converted, is_nothing, is_part, is_written_text, known,
-    lemma_a_let, lemma_as_term, lemma_as_test, lemma_chain, lemma_every, lemma_first_term,
-    lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum, lemma_minus,
-    lemma_named, lemma_negated, lemma_no_relation, lemma_one_more, lemma_one_more_term,
-    lemma_one_of, lemma_placed, lemma_ranged, lemma_searched, lemma_some, lemma_two_compared,
-    lemma_unlisted, parts_of, signs_of, tells_compared, tells_listed, tells_searched, walks,
-    walks_each, walks_let, walks_term, walks_terms, walks_test,
+    lemma_a_let, lemma_a_member, lemma_as_term, lemma_as_test, lemma_chain, lemma_every,
+    lemma_first_term, lemma_kept, lemma_let_value, lemma_level, lemma_literal, lemma_long_sum,
+    lemma_minus, lemma_minus_written, lemma_named, lemma_negated, lemma_no_relation,
+    lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed, lemma_ranged, lemma_searched,
+    lemma_some, lemma_two_compared, lemma_unlisted, parts_of, signs_of, tells_compared,
+    tells_listed, tells_searched, walks, walks_each, walks_let, walks_term, walks_terms,
+    walks_test,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::found;
+#[cfg(verus_keep_ghost)]
+use super::minus::{is_minus_written, writes_minus};
 #[cfg(verus_keep_ghost)]
 use super::searched::text_says;
 use super::searched::{self, TextOp};
@@ -32,7 +35,7 @@ use super::{Held, Kql, arithmetic, calls, compared};
 use crate::form::Value as _;
 use crate::form::under;
 use crate::form::{
-    Aggregate, Argument as BoxArgument, Boxed, Constant, Keys, Predicate, Term, Via, Why,
+    Aggregate, Argument as BoxArgument, Boxed, Constant, Duration, Keys, Predicate, Term, Via, Why,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_json, plainly};
@@ -160,6 +163,27 @@ impl Expressed {
             Self::Value(term, _) => super::fits(term.draft()),
             Self::Test(test) => super::fits(test.draft()),
         }
+    }
+}
+
+/// The minus of a literal whole number or span, as the constant it is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((c, ty)) => is_minus_written(*of, c, ty),
+            None => !writes_minus(*of),
+        },
+)]
+fn minus_of_literal(of: &Expr) -> Option<(Constant, Type)> {
+    let Says::Literal(literal) = &of.says else {
+        return None;
+    };
+    match &literal.value {
+        Some((Constant::Int(n), ty)) if *n != i64::MIN => Some((Constant::Int(-*n), *ty)),
+        Some((Constant::Duration(Duration(n)), ty)) if *n != i64::MIN => {
+            Some((Constant::Duration(Duration(-*n)), *ty))
+        }
+        _ => None,
     }
 }
 
@@ -537,13 +561,8 @@ impl Kql<'_> {
                 proof! { lemma_kept(k, row0, *self, *row, *of, **operand, (term, ty)); }
                 Expressed::Value(term, ty)
             }
-            Says::Minus(operand) => {
-                let (term, ty) = self.term(operand, row);
-                proof_decl! { let ghost made = (term, ty); }
-                let (term, ty) = convert::negative(self.s.followed(), term, ty);
-                proof! { lemma_minus(k, row0, *self, *row, *of, **operand, made, (term, ty)); }
-                Expressed::Value(term, ty)
-            }
+            Says::Minus(..) => self.minus(of, row),
+            Says::Member(..) => self.named_member(of, row),
             Says::Name(name) => {
                 let r = self.name(name, row);
                 proof! { assert(walks(k, row0, *self, *row, *of, r)); }
@@ -621,6 +640,59 @@ impl Kql<'_> {
             lemma_ranged(k, row0, k1, row1, k2, row2, k3, row3, *of, sides.0, sides.1, sides.2, r);
         }
         Expressed::Test(r)
+    }
+
+    /// `-a`.
+    #[verus_spec(r =>
+        requires
+            of.says is Minus,
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn minus(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Minus(operand) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        if let Some((value, ty)) = minus_of_literal(operand) {
+            proof_decl! { let ghost c = value; }
+            let term = Term::constant(value);
+            proof! {
+                lemma_constant_read(c, term.formal());
+                lemma_minus_written(k, row0, *of, **operand, c, term, ty);
+            }
+            return Expressed::Value(term, ty);
+        }
+        let (term, ty) = self.term(operand, row);
+        proof_decl! { let ghost made = (term, ty); }
+        let (term, ty) = convert::negative(self.s.followed(), term, ty);
+        proof! { lemma_minus(k, row0, *self, *row, *of, **operand, made, (term, ty)); }
+        Expressed::Value(term, ty)
+    }
+
+    /// `a.b`.
+    #[verus_spec(r =>
+        requires
+            of.says is Member,
+        ensures
+            is_part(r),
+            walks(*old(self), *old(row), *final(self), *final(row), *of, r),
+        decreases *of, 0nat,
+    )]
+    fn named_member(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        proof_decl! { let ghost k = *self; let ghost row0 = *row; }
+        let Says::Member(object, name) = &of.says else {
+            return self.lost(of.at, "an expression");
+        };
+        let (term, ty) = self.term(object, row);
+        proof_decl! { let ghost made = (term, ty); }
+        let object_as_any = self.converted(term, ty, Type::Dyn);
+        let text = Term::text(name);
+        let r = member(object_as_any, text);
+        proof! { lemma_a_member(k, row0, *self, *row, *of, **object, made, (object_as_any, text, r)); }
+        Expressed::Value(r, Type::Dyn)
     }
 
     /// `a + b - c`, `a * b / c`, from the left.
@@ -1001,7 +1073,6 @@ impl Kql<'_> {
     fn elsewhere(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
         match &of.says {
             Says::Among(written, lhs, set) => self.membership(of.at, written, lhs, set, row),
-            Says::Member(object, name) => self.named_member(object, name, row),
             // `$left.a` is of a join's `on`, which reads its pairs itself.
             // Anywhere else nothing has a left or a right.
             Says::Side(..) => self.lost(of.at, "."),
@@ -1021,6 +1092,7 @@ impl Kql<'_> {
             | Says::Chain(..)
             | Says::Plus(_)
             | Says::Minus(_)
+            | Says::Member(..)
             | Says::Name(_) => self.lost(of.at, "an expression"),
         }
     }
@@ -1061,12 +1133,6 @@ impl Kql<'_> {
     fn typed_loosely(&mut self, of: &Expr, row: &mut Row<'_>) -> Term {
         let (object, ty) = self.term(of, row);
         self.converted(object, ty, Type::Dyn)
-    }
-
-    /// `a.b`.
-    fn named_member(&mut self, object: &Expr, name: &str, row: &mut Row<'_>) -> Expressed {
-        let object = self.typed_loosely(object, row);
-        Expressed::Value(member(object, Term::text(name)), Type::Dyn)
     }
 
     /// `a[b]`.
