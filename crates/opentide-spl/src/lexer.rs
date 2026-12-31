@@ -1579,6 +1579,8 @@ impl Frame {
         self.reset = match (self.reset, kind) {
             (Reset::Named, K::EQ) => Reset::Due,
             (Reset::Due, _) => Reset::Value,
+            // A comma outside parentheses ends it, as a blank does.
+            (Reset::Value, K::COMMA) if self.parens.is_empty() => Reset::None,
             (Reset::Value, _) if glued || !self.parens.is_empty() => Reset::Value,
             (_, K::IDENT)
                 if text.eq_ignore_ascii_case("reset_before")

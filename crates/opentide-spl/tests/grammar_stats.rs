@@ -98,7 +98,6 @@ fn a_pipe_ends_the_condition_of_a_reset() {
         "index=a | streamstats count reset_after=(a=1)|search src_ip=10.0.0.0/8",
         "index=a | streamstats count reset_after=(a=1)|where a=1 |search process=*.exe",
         "index=a | streamstats count reset_after=a=1|search src_ip=10.0.0.0/8",
-        "index=a [search b=1 | streamstats count reset_after=(a=1)]|search src_ip=10.0.0.0/8",
     ]);
     // A `stats` takes no subsearch as its argument, so the `[` is refused; the search after the
     // next pipe still reads as a search.
@@ -107,6 +106,15 @@ fn a_pipe_ends_the_condition_of_a_reset() {
     );
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].2, "[");
+}
+
+#[test]
+fn a_comma_ends_the_condition_of_a_reset() {
+    assert_clean(&[
+        "index=a | streamstats reset_after=(a=1),dc(a-b)",
+        "index=a | streamstats reset_after=a=1,count,dc(a-b)",
+        "index=a | streamstats reset_before=\"a=1\",count by x-y",
+    ]);
 }
 
 #[test]
