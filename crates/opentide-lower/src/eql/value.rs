@@ -24,7 +24,9 @@ use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{globbed_in_lines, has_wildcard, like_shape, not_folded};
+use crate::eql::meaning::values::{
+    globbed_in_lines, has_wildcard, in_lucene, like_shape, not_folded,
+};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -894,9 +896,33 @@ pub fn literally(text: &str) -> String {
 
 verus! {
 
+/// Whether each expression of a module has, in a letter case, the texts that one of
+/// `regex~` has on a field.
+pub open spec fn finds_alike(patterns: Seq<String>, made: Seq<String>, case: Case) -> bool {
+    &&& made.len() == patterns.len()
+    &&& forall|i: int, s: Seq<char>|
+        0 <= i < made.len() ==> #[trigger] in_lucene(patterns[i]@, true, s) == match regex_matches(
+            Dialect::Lucene,
+            made[i]@,
+            "s"@,
+            case,
+            Asks::Whole,
+            s,
+        ) {
+            Some(found) => Some(found.len() > 0),
+            None => None,
+        }
+}
+
 /// Whether this is how a module says the expressions of `regex~` on a field, so
 /// that it finds what Elasticsearch does.
-pub uninterp spec fn folds_as(patterns: Seq<String>, made: Option<Folded>) -> bool;
+pub open spec fn folds_as(patterns: Seq<String>, made: Option<Folded>) -> bool {
+    match made {
+        None => true,
+        Some(Folded::Every(texts)) => finds_alike(patterns, texts@, Case::Simple),
+        Some(Folded::Written(texts)) => finds_alike(patterns, texts@, Case::Exact),
+    }
+}
 
 } // verus!
 
@@ -912,9 +938,9 @@ pub enum Folded {
 /// The expressions of `regex~` on a field as Elasticsearch reads them, where they
 /// take more than one text: every letter in either case, but for those of a
 /// range, which stays as written. `None` where no node says it.
-// unproved(vendor): which texts a regexp of Lucene has, as written and as a `regexp`
-// query of any letter case reads it, is Lucene's: no spec of patterns says that both
-// readings have the same. A unit test holds what it writes
+// unproved(vendor): that a pattern with its cases written out has the texts that Lucene's
+// reading of any letter case has. A unit test holds what it writes, and the measured cases
+// what it finds
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

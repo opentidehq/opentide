@@ -34,10 +34,11 @@ use crate::eql::meaning::conditions::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, all_stars, computed, each_squashed, empty_beside, globbed_in_lines, has_wildcard,
-    index_finds, index_like, index_one, index_regex, java_differs, like_shape, matches_all,
-    names_a_field, not_folded, one_text_in, patterns_in, places_from, reads, run_made,
-    some_argument_stops, some_names, squashed, stops, union_of, unsaid_regex, worked,
+    all_reads, all_stars, computed, each_squashed, empty_beside, globbed_in_lines, has_in_lucene,
+    has_wildcard, in_lucene, index_expression, index_finds, index_like, index_one, index_regex,
+    java_differs, like_shape, matches_all, names_a_field, not_folded, not_read, one_text_in,
+    patterns_in, places_from, reads, run_made, some_argument_stops, some_names, squashed, stops,
+    union_of, unsaid_regex, worked,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{literal_in, type_in};
@@ -61,9 +62,12 @@ use crate::indexed::itself;
 use crate::made::{Reads as _, each_says, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    lemma_one_of_tells, lemma_present_tells, lemma_tests_tell, lemma_text_worth, one_meets, one_of,
-    plain, tells, there, true_when, worth,
+    lemma_one_of_tells, lemma_present_tells, lemma_regex_op, lemma_tests_tell, lemma_text_worth,
+    one_meets, one_of, plain, tells, there, true_when, worth,
 };
+use crate::unread::ask_mir;
+#[cfg(verus_keep_ghost)]
+use crate::unread::mir_reads;
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
@@ -82,8 +86,11 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, on_texts};
+use opentide_semantics::text::Asks;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{fold, glob as globbed, joined};
+use opentide_semantics::text::{
+    are_flags, fold, glob as globbed, joined, read_pattern, regex_matches,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, listed, one, scaled as units, two_to};
 use vstd::prelude::*;
@@ -695,8 +702,6 @@ fn one_of_literals(of: Term, zeros: Option<Term>, all: &[Literal]) -> Predicate 
 }
 
 /// The same of the index.
-// unproved(pending #5241): that the index reads what is written here as `index_regex` says
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         match r {
@@ -714,25 +719,147 @@ fn one_of_literals(of: Term, zeros: Option<Term>, all: &[Literal]) -> Predicate 
         },
 )]
 fn index_expressions(of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
+    let fold = matches!(case, Case::Ascii);
     // One text alone is compared with it, in either case of ASCII.
-    let one = matches!(texts, [only] if one_text(only).is_some());
+    let alone = if texts.len() == 1 {
+        one_text(&texts[0])
+    } else {
+        None
+    };
+    if let Some(text) = alone {
+        let how = if fold { Some(Case::Ascii) } else { None };
+        let only = vec![text];
+        let same = of.again();
+        proof_decl! { let ghost (given, said, copy) = (only@, text@, same); }
+        let r = among_texts(same, how, only.as_slice());
+        proof! {
+            let views = text_views(texts@);
+            assert(union_of(views) == texts@[0]@);
+            assert(given.map_values(|t: String| Value::Str(t@)) =~= seq![Value::Str(said)]);
+            assert forall|q: Asked, w: World, at: Scope, v: Value|
+                #![trigger worth(w, *of, at, v), index_regex(q, fold, v, views)]
+                q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v)
+                    && asks_each(views) implies true_when(w, r, at, index_regex(q, fold, v, views)) by {
+                assert(worth(w, copy, at, v));
+                assert(among_of(w, how, v, given) == index_regex(q, fold, v, views));
+            }
+        }
+        return Some(r);
+    }
     // It makes one operator of a run of `*`, `+` and `?` before it reads
     // the pattern, so that `**` is the text `*`, but not where it asks for one text.
-    let read: Vec<_> = if one {
-        texts.to_vec()
-    } else {
-        texts.iter().map(|t| collapsed(t)).collect()
-    };
-    let (case, texts) = if matches!(case, Case::Exact) || one {
-        (case, read)
-    } else {
+    let read = each_collapsed(texts);
+    proof_decl! { let ghost run = read@; }
+    if !each_read(fold, read.as_slice()) {
+        return None;
+    }
+    let (how, made) = if fold && !texts.is_empty() {
         match folded(&read)? {
-            Folded::Every(texts) => (Case::Simple, texts),
-            Folded::Written(texts) => (Case::Exact, texts),
+            Folded::Every(made) => (Case::Simple, made),
+            Folded::Written(made) => (Case::Exact, made),
         }
+    } else {
+        (Case::Exact, read)
     };
-    let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
-    Some(test(of.again(), op, text_terms(&texts)))
+    let op = Op::Regex(Choice::of(how), Dialect::Lucene, "s", Span::Whole);
+    let same = of.again();
+    let values = text_terms(&made);
+    proof_decl! { let ghost (given, copy) = (values@, same); }
+    let r = test(same, op, values);
+    proof! {
+        let views = text_views(texts@);
+        let said = made@.map_values(|t: String| Value::Str(t@));
+        assert(text_views(run) == each_squashed(views));
+        assert forall|i: int, s: Seq<char>| 0 <= i < made@.len() implies
+            #[trigger] in_lucene(run[i]@, fold, s) == lucene_has(made@[i]@, how, s) by {
+            if !fold {
+                lemma_flag_of_lucene(run[i]@, s);
+            }
+        }
+        assert forall|q: Asked, w: World, at: Scope, v: Value|
+            #![trigger worth(w, *of, at, v), index_regex(q, fold, v, views)]
+            q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v)
+                && asks_each(views) implies true_when(w, r, at, index_regex(q, fold, v, views)) by {
+            assert(worth(w, copy, at, v));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies
+                tells(w, p, at, index_regex(q, fold, v, views)) by {
+                how.lemma_reads();
+                lemma_regex_op(how, op, p->Test_0);
+                assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], at, said[i]) && !(said[i] is List) by {
+                    assert(worth(w, given[i], at, Value::Str(made@[i]@)));
+                }
+                lemma_tests_tell(w, p, copy, op, given, at, v, said);
+                lemma_expressions_found(q, fold, how, v, texts@, run, made@);
+            }
+        }
+    }
+    Some(r)
+}
+
+/// Each expression as the index reads it.
+#[verus_spec(r =>
+    ensures
+        r@.len() == texts@.len(),
+        text_views(r@) == each_squashed(text_views(texts@)),
+)]
+fn each_collapsed(texts: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            all@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] all@[j])@ == squashed(texts@[j]@, 0, 0),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        all.push(collapsed(&texts[i]));
+        i += 1;
+    }
+    proof! { assert(text_views(all@) =~= each_squashed(text_views(texts@))); }
+    all
+}
+
+/// Whether the module's reader reads each of some expressions of Lucene.
+#[verus_spec(r =>
+    ensures
+        r == !not_read(fold, text_views(texts@)),
+        r ==> forall|i: int| 0 <= i < texts@.len() ==> read_pattern(
+            Dialect::Lucene,
+            (#[trigger] texts@[i])@,
+            "s"@,
+            if fold { Case::Ascii } else { Case::Exact },
+            Asks::Whole,
+        ) is Some,
+)]
+fn each_read(fold: bool, texts: &[String]) -> bool {
+    let case = if fold { Case::Ascii } else { Case::Exact };
+    proof_decl! { let ghost views = text_views(texts@); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            views == text_views(texts@),
+            case == if fold { Case::Ascii } else { Case::Exact },
+            forall|j: int| 0 <= j < i ==> mir_reads(
+                Dialect::Lucene, #[trigger] views[j], "s"@, case, Asks::Whole),
+            forall|j: int| 0 <= j < i ==> read_pattern(
+                Dialect::Lucene, (#[trigger] texts@[j])@, "s"@, case, Asks::Whole) is Some,
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        if !ask_mir(Dialect::Lucene, &texts[i], "s", case, Asks::Whole) {
+            proof! {
+                assert(views[i as int] == texts@[i as int]@);
+            }
+            return false;
+        }
+        proof! {
+            assert(views[i as int] == texts@[i as int]@);
+        }
+        i += 1;
+    }
+    true
 }
 
 verus! {
@@ -740,7 +867,151 @@ verus! {
 /// Whether no node says `regex~` of the index for these patterns.
 spec fn unwritten(folded: bool, patterns: Seq<Seq<char>>) -> bool {
     &&& patterns.len() > 0 && !(patterns.len() == 1 && one_text_in(patterns[0]) is Some)
-    &&& folded && not_folded(each_squashed(patterns))
+    &&& folded && not_folded(each_squashed(patterns)) || not_read(folded, each_squashed(patterns))
+}
+
+/// Whether an expression of a node of the index has the whole of a text.
+spec fn lucene_has(pattern: Seq<char>, case: Case, s: Seq<char>) -> Option<bool> {
+    match regex_matches(Dialect::Lucene, pattern, "s"@, case, Asks::Whole, s) {
+        Some(found) => Some(found.len() > 0),
+        None => None,
+    }
+}
+
+/// Lucene's dialect reads a pattern alike with the option of a node and without one.
+proof fn lemma_flag_of_lucene(pattern: Seq<char>, s: Seq<char>)
+    ensures
+        in_lucene(pattern, false, s) == lucene_has(pattern, Case::Exact, s),
+{
+    reveal(read_pattern);
+    reveal(regex_matches);
+    reveal_strlit("s");
+    let none = Seq::<char>::empty();
+    assert("s"@.len() == 1 && "s"@[0] == 's');
+    assert(are_flags(Dialect::Lucene, "s"@));
+    assert(are_flags(Dialect::Lucene, none));
+    assert(read_pattern(Dialect::Lucene, pattern, none, Case::Exact, Asks::Whole) == read_pattern(
+        Dialect::Lucene,
+        pattern,
+        "s"@,
+        Case::Exact,
+        Asks::Whole,
+    ));
+}
+
+/// What the definition's test of one value and one expression is.
+proof fn lemma_one_expression(
+    e: Env,
+    own: Map<Seq<char>, Seq<char>>,
+    how: Case,
+    a: Value,
+    pattern: Seq<char>,
+)
+    ensures
+        (compare(
+            e,
+            own,
+            plain(
+                means::Op::Regex(
+                    means::Choice::Set(Dialect::Lucene),
+                    "s"@,
+                    means::Choice::Set(Span::Whole),
+                ),
+                how,
+            ),
+            a,
+            Value::Str(pattern),
+        ) is True) == (one(a) matches Value::Str(s) && lucene_has(pattern, how, s) == Some(true)),
+{
+    reveal(on_texts);
+}
+
+/// The definition's test of the expressions is what the meaning says the index finds.
+#[verifier::spinoff_prover]
+proof fn lemma_expressions_found(
+    q: Asked,
+    folded: bool,
+    how: Case,
+    v: Value,
+    texts: Seq<String>,
+    run: Seq<String>,
+    made: Seq<String>,
+)
+    requires
+        !(texts.len() == 1 && one_text_in(texts[0]@) is Some),
+        asks_each(text_views(texts)),
+        text_views(run) == each_squashed(text_views(texts)),
+        run.len() == texts.len(),
+        made.len() == run.len(),
+        forall|i: int, s: Seq<char>|
+            0 <= i < made.len() ==> #[trigger] in_lucene(run[i]@, folded, s) == lucene_has(
+                made[i]@,
+                how,
+                s,
+            ),
+    ensures
+        index_regex(q, folded, v, text_views(texts)) == one_meets(
+            q.env,
+            q.own,
+            means::Op::Regex(
+                means::Choice::Set(Dialect::Lucene),
+                "s"@,
+                means::Choice::Set(Span::Whole),
+            ),
+            how,
+            v,
+            made.map_values(|t: String| Value::Str(t@)),
+        ),
+{
+    let views = text_views(texts);
+    let squares = each_squashed(views);
+    let op = means::Op::Regex(
+        means::Choice::Set(Dialect::Lucene),
+        "s"@,
+        means::Choice::Set(Span::Whole),
+    );
+    let all = listed(one(v));
+    let values = made.map_values(|t: String| Value::Str(t@));
+    assert(texts.len() == views.len());
+    assert forall|k: int| 0 <= k < run.len() implies #[trigger] squares[k] == run[k]@ by {
+        assert(text_views(run)[k] == run[k]@);
+    }
+    if texts.len() > 0 {
+        assert(index_regex(q, folded, v, views) == index_expression(folded, v, views));
+    }
+    assert forall|i: int, k: int| 0 <= i < all.len() && 0 <= k < made.len() implies (compare(
+        q.env,
+        q.own,
+        plain(op, how),
+        #[trigger] all[i],
+        #[trigger] values[k],
+    ) is True) == (one(all[i]) matches Value::Str(s) && in_lucene(run[k]@, folded, s) == Some(
+        true,
+    )) by {
+        lemma_one_expression(q.env, q.own, how, all[i], made[k]@);
+    }
+    if one_meets(q.env, q.own, op, how, v, values) {
+        let (i, k) = choose|i: int, k: int|
+            0 <= i < all.len() && 0 <= k < values.len() && #[trigger] compare(
+                q.env,
+                q.own,
+                plain(op, how),
+                all[i],
+                values[k],
+            ) is True;
+        assert(has_in_lucene(v, squares[k], folded));
+    }
+    if texts.len() > 0 && index_expression(folded, v, views) {
+        let k = choose|k: int|
+            0 <= k < squares.len() && has_in_lucene(v, #[trigger] squares[k], folded);
+        let i = choose|i: int|
+            0 <= i < all.len() && (one(#[trigger] all[i]) matches Value::Str(s) && in_lucene(
+                squares[k],
+                folded,
+                s,
+            ) == Some(true));
+        assert(compare(q.env, q.own, plain(op, how), all[i], values[k]) is True);
+    }
 }
 
 /// Whether each pattern of a list is asked for itself: they are not all of every
