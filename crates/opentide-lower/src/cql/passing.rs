@@ -220,7 +220,6 @@ proof fn lemma_cased_equal(e: Env, own: Map<Text, Text>, case: Case, v: Value, x
 {
     hide(opentide_semantics::text::read_number);
     hide(opentide_semantics::value::keys);
-    hide(opentide_semantics::value::key);
     hide(in_network);
     hide(on_texts);
     hide(fold);
