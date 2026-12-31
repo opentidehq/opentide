@@ -11,7 +11,9 @@ use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
-use super::catalogue::{enum_at, meant, message_of, zero_of_enum};
+use super::catalogue::{
+    enum_at, is_plain, meant, message_of, plain_at, zero_is_plain, zero_of_enum,
+};
 use super::catalogue::{field_of, has_field, nowhere, start_at, zero_at};
 #[cfg(verus_keep_ghost)]
 use super::fits::source_root;
@@ -250,6 +252,7 @@ proof fn lemma_one_more_step(root: super::meaning::asked::Root, raw: Seq<Raw>, i
         r.list == ends_repeated(all_said(r.steps@)),
         r.open@.len() == r.steps@.len(),
         enum_as(zero_of_enum(r.zero), typed_by_steps(meant(root), raw@), keyed(raw@)),
+        zero_is_plain(r.zero) ==> is_plain(typed_by_steps(meant(root), raw@)),
 )]
 pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     let mut current = start_at(root);
@@ -276,6 +279,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 typed_by_steps(meant(root), raw@.take(i as int)),
                 keyed(raw@.take(i as int)),
             ),
+            plain_at(current) && !mapped ==> is_plain(typed_by_steps(meant(root), raw@.take(i as int))),
             !keyed(raw@.take(i as int)) ==> !mapped && message_of(current) == message_in(
                 typed_by_steps(meant(root), raw@.take(i as int)),
             ),

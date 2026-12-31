@@ -298,7 +298,8 @@ impl Lowering<'_, '_> {
             && let Some(patterns) = patterns_of(pattern)
         {
             let of = self.value(of, ctx, depth + 1);
-            let made = self.pattern(of, &patterns, nocase, at, false);
+            let case = self.case_of_letters(patterns.first().map_or("", String::as_str), nocase);
+            let made = self.pattern(of, &patterns, case, at, false);
             return Some(made.at(self.session.place(at), self.session.via()));
         }
         let given = self.givens(call, name, &asks(template).tests, ctx, depth);
