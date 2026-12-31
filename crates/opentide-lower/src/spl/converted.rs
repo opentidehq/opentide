@@ -5,7 +5,7 @@
 //! `timeformat=` and on the user's clocks.
 //!
 //! Left out, by name ([`told_convert`], [`reads_as_time`]):
-//! - `num`, which takes the number that a text starts with;
+//! - `num`, which takes the number that a text starts with, and more than 16 functions;
 //! - a format with a letter that a module writes in another way (`%3N`, `%Q`) or not at all;
 //! - a name to write that is empty or has a `*`, and `_time` and `_indextime`;
 //! - a row whose field has several values, a time with a fraction of a second, which the meaning
@@ -192,12 +192,16 @@ pub(in crate::spl) open spec fn all_times(cols: Layout, cs: Seq<Converted>) -> b
     forall|i: int| 0 <= i < cs.len() ==> (#[trigger] cs[i]).ctime && is_filled(cols, cs[i].to)
 }
 
-/// Whether something is said of a `convert`.
+/// Whether something is said of a `convert`. Each function is a stage of the plan, so there are no
+/// more than a plan may nest.
 #[verifier::opaque]
 pub(in crate::spl) open spec fn told_convert(cols: Layout, of: Stage, words: Seq<Word>) -> bool {
     &&& options_in(of, seq!["timeformat"@])
     &&& shares_letters(time_format(of))
-    &&& conversions(words) matches Some(cs) && cs.len() > 0 && read_once(cs) && all_times(cols, cs)
+    &&& conversions(words) matches Some(cs) && 0 < cs.len() <= 16 && read_once(cs) && all_times(
+        cols,
+        cs,
+    )
 }
 
 /// Whether Splunk and a module read the same whole second in a value, or both none.
@@ -1099,6 +1103,10 @@ proof fn lemma_so_far(
 
 } // verus!
 
+/// The most functions that are a stage of the plan each.
+#[verus_verify]
+const MOST_FUNCTIONS: usize = 16;
+
 /// `convert` of `ctime` alone.
 #[verus_spec(r =>
     ensures
@@ -1125,7 +1133,7 @@ pub(super) fn dated(
     let Some(pairs) = times(words.as_slice()) else {
         return Err(table);
     };
-    if pairs.is_empty() || !are_told(pairs.as_slice(), &table) {
+    if pairs.is_empty() || pairs.len() > MOST_FUNCTIONS || !are_told(pairs.as_slice(), &table) {
         return Err(table);
     }
     proof_decl! {
