@@ -20,7 +20,7 @@ use super::step::{lemma_far, lemma_increasing, lemma_later, lemma_row_event};
 use super::{at_of, event_of, events_of, is_set};
 use crate::eql::meaning::sequences::{
     at_time, comes_before, has_leading, has_trailing, is_between, is_leading, is_missed,
-    is_ruled_out, is_trailing, positive, positives_before, span_of, steps,
+    is_ruled_out, is_timed, is_trailing, positive, positives_before, span_of, steps,
 };
 use crate::eql::meaning::steps::{Log, time_of};
 use crate::eql::mirrors::{is_beside, is_not_said, rows_before, stages};
@@ -134,10 +134,39 @@ proof fn lemma_times(
     lemma_later(log, rank, at_of(log, rank, found[a]), at_of(log, rank, found[b]));
 }
 
+/// Whether a row of a forbidden step stands beside a whole occurrence, with `before_it` rows
+/// before its place.
+spec fn is_there(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    found: Found,
+    slot: int,
+    row: Entry,
+    before_it: int,
+) -> bool {
+    &&& is_set(log, q, s, r, x, rank)
+    &&& found.len() == positive(q).len()
+    &&& found.len() > 0
+    &&& each_before(x, found)
+    &&& forall|m: int| 0 <= m < found.len() ==> all_of(x).contains(#[trigger] found[m])
+    &&& 0 <= slot < x.slots.len()
+    &&& x.slots[slot].forbid
+    &&& 0 <= x.slots[slot].step < stages(q).len()
+    &&& stages(q)[x.slots[slot].step].missing
+    &&& before_it == rows_before(q, x.slots[slot].step)
+    &&& before_it == wanted_before(x, slot, x.wanted.len()) + 1
+    &&& 0 <= before_it <= found.len()
+    &&& q.within matches Some(within) && span_of(within) is Some
+    &&& all_of(x).contains(row)
+    &&& row.key == found[0].key
+}
+
 /// A row of a forbidden step is in the way of an occurrence, and passes, just where its event
 /// is where the missing event is looked for.
-#[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
 proof fn lemma_in_the_way(
     log: Log,
     q: Sequence,
@@ -151,21 +180,7 @@ proof fn lemma_in_the_way(
     before_it: int,
 )
     requires
-        is_set(log, q, s, r, x, rank),
-        found.len() == positive(q).len(),
-        found.len() > 0,
-        each_before(x, found),
-        forall|m: int| 0 <= m < found.len() ==> all_of(x).contains(#[trigger] found[m]),
-        0 <= slot < x.slots.len(),
-        x.slots[slot].forbid,
-        0 <= x.slots[slot].step < stages(q).len(),
-        stages(q)[x.slots[slot].step].missing,
-        before_it == rows_before(q, x.slots[slot].step),
-        before_it == wanted_before(x, slot, x.wanted.len()) + 1,
-        0 <= before_it <= found.len(),
-        q.within matches Some(within) && span_of(within) is Some,
-        all_of(x).contains(row),
-        row.key == found[0].key,
+        is_there(log, q, s, r, x, rank, found, slot, row, before_it),
     ensures
         in_the_way(x, slot, found, row) && (r.passes)(x.slots[slot].step, row, found) <==> lies(
             log,
@@ -175,69 +190,192 @@ proof fn lemma_in_the_way(
             at_time(log, event_of(log, row)),
         ),
 {
-    let step = x.slots[slot].step;
-    let count = found.len() as int;
-    let events = events_of(log, found);
-    let k = before_it;
-    let span = span_of(q.within->0)->0;
-    let j = event_of(log, row);
-    let t = at_time(log, j);
-    let (first, last) = (found[0], found[count - 1]);
-    lemma_positive(log, q, s, r);
-    assert(all_of(x).contains(found[0]) && all_of(x).contains(found[count - 1]));
-    lemma_row_event(log, q, s, r, x, rank, row);
-    lemma_row_event(log, q, s, r, x, rank, first);
-    lemma_row_event(log, q, s, r, x, rank, last);
-    assert(x.seq.steps[step].ties == Some(StepTies::Apart));
-    assert(x.seq.within == Some(Value::Duration(span)));
-    assert(x.seq.edge == Some(Edge::Stays));
-    lemma_ends(x, s, r, found, StepTies::Apart);
-    let end_first = opentide_semantics::sequence::end_of(x, StepTies::Apart, found, false);
-    let end_last = opentide_semantics::sequence::end_of(x, StepTies::Apart, found, true);
-    assert(end_first == first);
-    assert(end_last.place == last.place && end_last.at == last.at);
-    let (tf, tl) = (at_time(log, event_of(log, first)), at_time(log, event_of(log, last)));
-    lemma_times(log, q, s, r, x, rank, found, 0, count - 1);
-    assert(events[0] == event_of(log, first) && events.last() == event_of(log, last));
-    lemma_apart(log, q, s, r, x, row, first);
-    lemma_apart(log, q, s, r, x, last, row);
-    assert(opentide_semantics::sequence::before(x, StepTies::Apart, last, row)
-        == opentide_semantics::sequence::before(x, StepTies::Apart, end_last, row)) by {
-        reveal_with_fuel(places, 1);
+    lemma_passes_beside(log, q, s, r, x, rank, found, slot, row, before_it);
+    if lies(log, q, events_of(log, found), before_it, at_time(log, event_of(log, row))) {
+        lemma_lies_apart(log, q, s, r, x, rank, found, row, before_it);
     }
-    lemma_far(tl, t, span);
-    lemma_far(tf, t, span);
-    assert(row.at == Value::Time(t) && first.at == Value::Time(tf) && last.at == Value::Time(tl));
-    assert(time_of(log, row.tuple.row) == Some(t));
-    assert forall|m: int| 0 <= m < count implies time_of(log, (#[trigger] found[m]).tuple.row)
-        == Some(at_time(log, events[m])) by {
+    lemma_way_timed(log, q, s, r, x, rank, found, row);
+    if 0 < before_it < found.len() {
+        lemma_way_between(log, q, s, r, x, rank, found, slot, row, before_it);
+    } else {
+        lemma_way_outside(log, q, s, r, x, rank, found, slot, row, before_it);
+    }
+}
+
+/// The rows of an occurrence and one beside them have a time, and the first is no later than the
+/// last.
+proof fn lemma_way_timed(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    found: Found,
+    row: Entry,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        found.len() > 0,
+        each_before(x, found),
+        forall|m: int| 0 <= m < found.len() ==> all_of(x).contains(#[trigger] found[m]),
+        all_of(x).contains(row),
+    ensures
+        is_timed(log, event_of(log, row)),
+        forall|m: int| 0 <= m < found.len() ==> is_timed(log, event_of(log, #[trigger] found[m])),
+        at_time(log, event_of(log, found[0])) <= at_time(
+            log,
+            event_of(log, found[found.len() - 1]),
+        ),
+{
+    lemma_row_event(log, q, s, r, x, rank, row);
+    assert forall|m: int| 0 <= m < found.len() implies is_timed(
+        log,
+        event_of(log, #[trigger] found[m]),
+    ) by {
         assert(all_of(x).contains(found[m]));
         lemma_row_event(log, q, s, r, x, rank, found[m]);
     }
-    assert((r.passes)(step, row, found) <==> (log.tiebreaker is Some ==> is_beside(
+    lemma_times(log, q, s, r, x, rank, found, 0, found.len() - 1);
+}
+
+/// Such a row passes where it is at another time than the rows on both sides of its place, if
+/// a tiebreaker could part them.
+#[verifier::spinoff_prover]
+proof fn lemma_passes_beside(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    found: Found,
+    slot: int,
+    row: Entry,
+    before_it: int,
+)
+    requires
+        is_there(log, q, s, r, x, rank, found, slot, row, before_it),
+    ensures
+        (r.passes)(x.slots[slot].step, row, found) <==> (log.tiebreaker is Some ==> {
+            &&& 0 < before_it ==> at_time(log, event_of(log, row)) != at_time(
+                log,
+                event_of(log, found[before_it - 1]),
+            )
+            &&& before_it < found.len() ==> at_time(log, event_of(log, row)) != at_time(
+                log,
+                event_of(log, found[before_it]),
+            )
+        }),
+{
+    lemma_positive(log, q, s, r);
+    lemma_row_event(log, q, s, r, x, rank, row);
+    assert(time_of(log, row.tuple.row) == Some(at_time(log, event_of(log, row))));
+    assert forall|m: int| 0 <= m < found.len() implies time_of(log, (#[trigger] found[m]).tuple.row)
+        == Some(at_time(log, event_of(log, found[m]))) by {
+        assert(all_of(x).contains(found[m]));
+        lemma_row_event(log, q, s, r, x, rank, found[m]);
+    }
+    assert((r.passes)(x.slots[slot].step, row, found) <==> (log.tiebreaker is Some ==> is_beside(
         log,
-        k,
+        before_it,
         row,
         found,
     )));
-    assert(time_of(log, first.tuple.row) == Some(tf)) by {
-        assert(time_of(log, found[0].tuple.row) == Some(at_time(log, events[0])));
+}
+
+/// Between two rows of the occurrence it is in the way where it comes after the one and before
+/// the other.
+#[verifier::spinoff_prover]
+proof fn lemma_way_between(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    found: Found,
+    slot: int,
+    row: Entry,
+    before_it: int,
+)
+    requires
+        is_there(log, q, s, r, x, rank, found, slot, row, before_it),
+        0 < before_it < found.len(),
+    ensures
+        in_the_way(x, slot, found, row) <==> {
+            &&& forall|m: int| 0 <= m < found.len() ==> (#[trigger] found[m]).who != row.who
+            &&& comes_before(log, event_of(log, found[before_it - 1]), event_of(log, row))
+            &&& comes_before(log, event_of(log, row), event_of(log, found[before_it]))
+        },
+{
+    lemma_positive(log, q, s, r);
+    let (one, other) = (found[before_it - 1], found[before_it]);
+    assert(all_of(x).contains(one) && all_of(x).contains(other));
+    assert(x.seq.steps[x.slots[slot].step].ties == Some(StepTies::Apart));
+    lemma_apart(log, q, s, r, x, one, row);
+    lemma_apart(log, q, s, r, x, row, other);
+}
+
+/// Before the first or after the last it is in the way where it is so by the order, and no
+/// farther than `maxspan` from the other end.
+#[verifier::spinoff_prover]
+proof fn lemma_way_outside(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    found: Found,
+    slot: int,
+    row: Entry,
+    before_it: int,
+)
+    requires
+        is_there(log, q, s, r, x, rank, found, slot, row, before_it),
+        before_it == 0 || before_it == found.len(),
+    ensures
+        in_the_way(x, slot, found, row) <==> {
+            let t = at_time(log, event_of(log, row));
+            let span = span_of(q.within->0)->0;
+            let last = found[found.len() - 1];
+            &&& forall|m: int| 0 <= m < found.len() ==> (#[trigger] found[m]).who != row.who
+            &&& if before_it == 0 {
+                &&& comes_before(log, event_of(log, row), event_of(log, found[0]))
+                &&& -span <= t - at_time(log, event_of(log, last)) <= span
+            } else {
+                &&& comes_before(log, event_of(log, last), event_of(log, row))
+                &&& -span <= t - at_time(log, event_of(log, found[0])) <= span
+            }
+        },
+{
+    let count = found.len() as int;
+    let span = span_of(q.within->0)->0;
+    let t = at_time(log, event_of(log, row));
+    let (first, last) = (found[0], found[count - 1]);
+    lemma_positive(log, q, s, r);
+    assert(all_of(x).contains(first) && all_of(x).contains(last));
+    lemma_row_event(log, q, s, r, x, rank, row);
+    lemma_row_event(log, q, s, r, x, rank, first);
+    lemma_row_event(log, q, s, r, x, rank, last);
+    assert(x.seq.steps[x.slots[slot].step].ties == Some(StepTies::Apart));
+    assert(x.seq.within == Some(Value::Duration(span)));
+    assert(x.seq.edge == Some(Edge::Stays));
+    lemma_ends(x, s, r, found, StepTies::Apart);
+    lemma_apart(log, q, s, r, x, row, first);
+    lemma_apart(log, q, s, r, x, last, row);
+    assert(opentide_semantics::sequence::before(x, StepTies::Apart, last, row)
+        == opentide_semantics::sequence::before(
+        x,
+        StepTies::Apart,
+        opentide_semantics::sequence::end_of(x, StepTies::Apart, found, true),
+        row,
+    )) by {
+        reveal_with_fuel(places, 1);
     }
-    assert(time_of(log, last.tuple.row) == Some(tl)) by {
-        assert(time_of(log, found[count - 1].tuple.row) == Some(at_time(log, events[count - 1])));
-    }
-    if 0 < k < count {
-        lemma_apart(log, q, s, r, x, found[k - 1], row);
-        lemma_apart(log, q, s, r, x, row, found[k]);
-        assert(all_of(x).contains(found[k - 1]) && all_of(x).contains(found[k]));
-        lemma_row_event(log, q, s, r, x, rank, found[k - 1]);
-        lemma_row_event(log, q, s, r, x, rank, found[k]);
-        assert(time_of(log, found[k - 1].tuple.row) == Some(at_time(log, events[k - 1])));
-        assert(time_of(log, found[k].tuple.row) == Some(at_time(log, events[k])));
-    }
-    if lies(log, q, events, k, t) {
-        lemma_lies_apart(log, q, s, r, x, rank, found, row, before_it);
-    }
+    lemma_far(at_time(log, event_of(log, last)), t, span);
+    lemma_far(at_time(log, event_of(log, first)), t, span);
 }
 
 /// What lies in the way is of no other place than the occurrence's.
