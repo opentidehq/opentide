@@ -21,10 +21,10 @@ use super::script::{
 #[cfg(verus_keep_ghost)]
 use super::shape::{any_mapped, lemma_sure_mapped, lemma_unmapped};
 #[cfg(verus_keep_ghost)]
-use super::shape::{lemma_names, listed as listed_field, named, null_before};
+use super::shape::{is_sure, lemma_names, listed as listed_field, named, null_before};
 #[cfg(verus_keep_ghost)]
 use super::truth_of;
-use super::{Cond, Lower, fields_in, literal_of, reads_a_field};
+use super::{Cond, Lower, fields_in, literal_of, reads_a_field, reads_a_sure_field};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
@@ -33,16 +33,16 @@ use crate::eql::meaning::conditions::{
     has_null as nulls_within, has_run, is_condition as is_truth, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
-    of_condition, of_values, plain_numbers, planned, planned_null, scaled_beside, settled,
-    text_of_sign, twice_box, unknown_under_string, unordered, unsure_order, unsure_sum,
-    unsure_text_order, whole,
+    of_condition, of_values, only_places, plain_numbers, planned, planned_null, scaled_beside,
+    settled, sure_field, text_of_sign, twice_box, unknown_under_string, unordered, unsure_order,
+    unsure_sum, unsure_text_order, whole,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, are_picks, calc_of, computed, is_value, is_whole, literal_in, named_after,
-    names_a_field, numeric, picked, places_from, reads, run_made, run_names, run_reads, run_type,
-    run_types, some_argument_stops, some_names, some_operand_stops, stops, too_long, type_in,
-    worked, worked_each,
+    all_reads, are_picks, args_needed, calc_of, computed, is_value, is_whole, literal_in, minus,
+    named_after, names_a_field, needed, numeric, picked, places_from, reads, run_made, run_names,
+    run_needed, run_reads, run_type, run_types, some_argument_stops, some_names,
+    some_operand_stops, stops, too_long, type_in, with_zero, worked, worked_each,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, asked, kind, read_as};
@@ -75,7 +75,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, listed};
+use opentide_semantics::value::{Text, Value, listed, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -502,6 +502,39 @@ pub(super) fn has_named_run(node: &Expr) -> bool {
     false
 }
 
+/// Whether every field it reads is an optional place: a script computes it of an event
+/// that has none of them too.
+#[verus_spec(r => ensures r == only_places(*node))]
+pub(super) fn reads_places_only(node: &Expr) -> bool {
+    proof! { assert(is_sure() =~= sure_field()); }
+    if !reads_a_field(node) || reads_a_sure_field(node) {
+        return false;
+    }
+    let fields = fields_in(node);
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= fields@.len(),
+            forall|i: int| 0 <= i < n ==> !needed(*node).contains((#[trigger] fields@[i]).0@),
+        decreases fields@.len() - n,
+    ))]
+    while n < fields.len() {
+        if read_as_value(node, fields[n].0.as_str()) {
+            return false;
+        }
+        n += 1;
+    }
+    proof! {
+        assert forall|name: Text| !#[trigger] needed(*node).contains(name) by {
+            if needed(*node).contains(name) {
+                lemma_needed_named(*node, name);
+                assert(listed_field(fields@, name));
+            }
+        }
+    }
+    true
+}
+
 /// Whether a script reads a field of this name as more than a place: as one, it
 /// runs also without a value.
 #[verus_spec(r =>
@@ -868,49 +901,6 @@ proof fn lemma_constants_answer(
     }
 }
 
-/// The names a script reads as more than a place.
-pub(super) open spec fn needed(of: Expr) -> Seq<Text>
-    decreases of,
-{
-    match of.says {
-        Says::Field { name, .. } => seq![name@],
-        Says::Signed { of: x, .. } => needed(*x),
-        Says::Math(first, rest) => if too_long(rest@) {
-            Seq::empty()
-        } else {
-            needed(*first) + run_needed(rest@)
-        },
-        Says::Call { name, args, .. } => args_needed(args@, places_from(name@, args@.len())),
-        _ => Seq::empty(),
-    }
-}
-
-/// The same of the operands of a run.
-pub(super) open spec fn run_needed(of: Seq<(Calc, Expr)>) -> Seq<Text>
-    decreases of,
-{
-    if of.len() == 0 {
-        Seq::empty()
-    } else {
-        run_needed(of.drop_last()) + needed(of.last().1)
-    }
-}
-
-/// The same of some arguments, those from `from` on being places.
-pub(super) open spec fn args_needed(of: Seq<Expr>, from: nat) -> Seq<Text>
-    decreases of,
-{
-    if of.len() == 0 {
-        Seq::empty()
-    } else {
-        args_needed(of.drop_last(), from) + if of.len() - 1 >= from {
-            Seq::empty()
-        } else {
-            needed(of.last())
-        }
-    }
-}
-
 /// Whether one of some fields has no value.
 #[verifier::opaque]
 pub(super) open(super) spec fn lacks_one(q: Asked, names: Seq<Text>) -> bool {
@@ -1176,6 +1166,7 @@ proof fn lemma_math_stops(q: Asked, of: Expr, picks: Seq<Value>, place: bool)
 }
 
 /// A run that no script names on the way stops only where an operand does.
+#[verifier::spinoff_prover]
 proof fn lemma_math_unfolds(q: Asked, of: Expr, picks: Seq<Value>, place: bool)
     requires
         !names_on_the_way(of),
@@ -1289,6 +1280,163 @@ proof fn lemma_args_stop(
         assert(args_needed(args, from) =~= Seq::<Text>::empty());
         lemma_lacks_none(q);
     }
+}
+
+/// A script stops wherever a field it needs has no value.
+proof fn lemma_lack_stops(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        lacks_one(q, needed(of)),
+    ensures
+        stops(q, of, picks, false),
+    decreases of, 1nat, 0nat,
+{
+    hide(worked);
+    hide(run_made);
+    hide(type_in);
+    lemma_parts_smaller(of);
+    lemma_literal_needs(q, of);
+    match of.says {
+        Says::Field { name, .. } => {
+            assert(needed(of) =~= seq![name@]);
+            lemma_lacks_single(q, name@);
+        },
+        Says::Signed { of: x, .. } => {
+            assert(parts_of(of)[0] == *x);
+            lemma_lack_stops(q, *x, picks);
+        },
+        Says::Math(first, rest) => {
+            lemma_lacks_none(q);
+            assert(parts_of(of)[0] == *first);
+            let k = reads(*first).len() as int;
+            lemma_lacks_concat(q, needed(*first), run_needed(rest@));
+            assert forall|i: int| 0 <= i < rest@.len() implies is_smaller_than(
+                #[trigger] rest@[i].1,
+                of,
+            ) by {
+                assert(parts_of(of)[i + 1] == rest@[i].1);
+            }
+            if lacks_one(q, needed(*first)) {
+                lemma_lack_stops(q, *first, picks.take(k));
+            } else {
+                lemma_lack_run(q, of, rest@, picks.skip(k));
+            }
+        },
+        Says::Call { name, args, .. } => {
+            assert forall|i: int| 0 <= i < args@.len() implies is_smaller_than(
+                #[trigger] args@[i],
+                of,
+            ) by {
+                assert(parts_of(of)[i] == args@[i]);
+            }
+            lemma_lack_args(q, of, args@, picks, places_from(name@, args@.len()));
+        },
+        _ => {
+            lemma_lacks_none(q);
+        },
+    }
+}
+
+proof fn lemma_lack_run(q: Asked, of: Expr, rest: Seq<(Calc, Expr)>, picks: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < rest.len() ==> is_smaller_than(#[trigger] rest[i].1, of),
+        lacks_one(q, run_needed(rest)),
+    ensures
+        some_operand_stops(q, rest, picks, false),
+    decreases of, 0nat, rest.len(),
+{
+    lemma_lacks_none(q);
+    if rest.len() > 0 {
+        let less = rest.drop_last();
+        let n = run_reads(less).len() as int;
+        assert forall|i: int| 0 <= i < less.len() implies is_smaller_than(
+            #[trigger] less[i].1,
+            of,
+        ) by {
+            assert(less[i] == rest[i]);
+        }
+        assert(rest.last() == rest[rest.len() - 1]);
+        lemma_lacks_concat(q, run_needed(less), needed(rest.last().1));
+        if lacks_one(q, run_needed(less)) {
+            lemma_lack_run(q, of, less, picks.take(n));
+        } else {
+            lemma_lack_stops(q, rest.last().1, picks.skip(n));
+        }
+    }
+}
+
+proof fn lemma_lack_args(q: Asked, of: Expr, args: Seq<Expr>, picks: Seq<Value>, from: nat)
+    requires
+        forall|i: int| 0 <= i < args.len() ==> is_smaller_than(#[trigger] args[i], of),
+        lacks_one(q, args_needed(args, from)),
+    ensures
+        some_argument_stops(q, args, picks, false, from),
+    decreases of, 0nat, args.len(),
+{
+    lemma_lacks_none(q);
+    if args.len() > 0 {
+        let less = args.drop_last();
+        let n = all_reads(less).len() as int;
+        assert forall|i: int| 0 <= i < less.len() implies is_smaller_than(
+            #[trigger] less[i],
+            of,
+        ) by {
+            assert(less[i] == args[i]);
+        }
+        assert(args.last() == args[args.len() - 1]);
+        let last = if args.len() - 1 >= from {
+            Seq::<Text>::empty()
+        } else {
+            needed(args.last())
+        };
+        lemma_lacks_concat(q, args_needed(less, from), last);
+        if lacks_one(q, args_needed(less, from)) {
+            lemma_lack_args(q, of, less, picks.take(n), from);
+        } else {
+            lemma_lack_stops(q, args.last(), picks.skip(n));
+        }
+    }
+}
+
+/// Where no index has a field of it and one is more than a place, a script stops.
+pub(super) proof fn lemma_gone_stops(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        names_a_field(of),
+        !mapped_in(q, of),
+        !only_places(of),
+    ensures
+        stops(q, of, picks, false),
+{
+    if anywhere(of, sure_field()) {
+        assert(is_sure() =~= sure_field());
+        lemma_sure_mapped(q, of);
+    }
+    let name = choose|name: Text| #[trigger] needed(of).contains(name);
+    lemma_needed_named(of, name);
+    lemma_unmapped_gone(q, of, name);
+    assert(lacks_one(q, needed(of))) by {
+        reveal(lacks_one);
+    }
+    lemma_lack_stops(q, of, picks);
+}
+
+/// No script stops at a constant without a long run in it.
+pub(super) proof fn lemma_constant_runs(q: Asked, of: Expr, picks: Seq<Value>)
+    requires
+        !names_a_field(of),
+        !names_on_the_way(of),
+    ensures
+        !stops(q, of, picks, false),
+{
+    assert(!lacks_one(q, needed(of))) by {
+        reveal(lacks_one);
+        assert forall|n: Text| !#[trigger] needed(of).contains(n) by {
+            if needed(of).contains(n) {
+                lemma_needed_named(of, n);
+                lemma_named_names(of, n);
+            }
+        }
+    }
+    lemma_stops(q, of, picks, false);
 }
 
 /// Whether some picks leave what a script computes without a value.
@@ -1507,6 +1655,7 @@ proof fn lemma_null_answers(old: Lower, r: Cond, of: Expr, sign: Sign, null: Exp
 
 /// `== null` and `!= null` of a side that is no condition, where nothing makes a
 /// box of it: whether it is absent.
+#[verifier::spinoff_prover]
 proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: Sign, null: Expr)
     requires
         null_before(null),
@@ -1518,6 +1667,21 @@ proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: 
     ensures
         of_values(q, whole, at, of, sign, null) == Some(absent(q, of) == (sign is Eq)),
 {
+    hide(only_places);
+    hide(meaning::conditions::unsaid_beside);
+    hide(meaning::conditions::computed_constant);
+    hide(boxed_run);
+    hide(twice_box);
+    hide(meaning::conditions::computed_beside);
+    hide(names_on_the_way);
+    hide(meaning::conditions::moved);
+    hide(meaning::conditions::plain);
+    hide(absent);
+    hide(nulled);
+    hide(meaning::conditions::constant);
+    hide(mapped_in);
+    lemma_planned_as_null(null);
+    lemma_planned_literal(null);
     lemma_null_unboxed(q, whole, of, sign, null);
     assert(planned(q, null) == Value::Missing) by {
         lemma_planned_as_null(null);
@@ -1705,7 +1869,7 @@ proof fn lemma_part_unmapped(q: Asked, of: Expr, i: int)
 }
 
 /// What reads no mapped field reads no field that has a value.
-proof fn lemma_reads_unmapped(q: Asked, of: Expr)
+pub(super) proof fn lemma_reads_unmapped(q: Asked, of: Expr)
     requires
         !mapped_in(q, of),
     ensures
@@ -2325,6 +2489,33 @@ proof fn lemma_folded(q: Asked, of: Expr)
     }
 }
 
+/// The sign of a zero takes no value away.
+proof fn lemma_zero_there(of: Value, minus: bool)
+    ensures
+        there(with_zero(of, minus)) == there(of),
+    decreases of,
+{
+    let made = with_zero(of, minus);
+    if let Value::List(items) = of {
+        if items.len() == 0 {
+            assert(items =~= Seq::empty());
+            assert(one(of) == of);
+        } else {
+            assert(of != Value::List(Seq::empty())) by {
+                assert(Seq::<Value>::empty().len() == 0);
+            }
+            if let Value::List(all) = one(of) {
+                if all.len() > 0 {
+                    assert(made matches Value::List(new) && new.len() == all.len());
+                    assert(made != Value::List(Seq::empty())) by {
+                        assert(Seq::<Value>::empty().len() == 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
 proof fn lemma_computed_there(q: Asked, of: Expr, picks: Seq<Value>)
     requires
         !stops(q, of, picks, false),
@@ -2332,6 +2523,9 @@ proof fn lemma_computed_there(q: Asked, of: Expr, picks: Seq<Value>)
         there(computed(q, of, picks)) == there(worked(q, of, picks)),
     decreases of,
 {
+    hide(with_zero);
+    lemma_zero_there(worked(q, of, picks), false);
+    lemma_zero_there(worked(q, of, picks), minus(q, of, picks));
     if literal_in(of) is None {
         if let Says::Signed { minus, of: x } = of.says {
             if !minus {
