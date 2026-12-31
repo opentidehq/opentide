@@ -7,10 +7,14 @@ use std::collections::BTreeSet;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
+use crate::made::nodes::aggregate_json;
+#[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, worth};
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -21,15 +25,24 @@ use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::expr::lemma_placed_worth;
+use super::aggs_read::{
+    all_covered, is_proved, is_total_json, is_total_of, is_total_with, lemma_no_condition,
+    lemma_option_names, said_by,
+};
+#[cfg(verus_keep_ghost)]
+use super::boxes::lemma_grows_on;
+#[cfg(verus_keep_ghost)]
+use super::expr::{gives_value, lemma_placed_worth, lemma_same_ready, ready};
 use super::fields::Source;
 #[cfg(verus_keep_ghost)]
-use super::fits::{count_column, fits, grows};
+use super::fits::{count_column, fits, grows, lemma_fits_fewer, proved_in};
 use super::funcs::arguments;
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
-use super::meaning::counted;
+use super::meaning::{counted, value_in as meant};
+#[cfg(verus_keep_ghost)]
+use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, From, Json, Limit, Order, Predicate, Term,
@@ -147,6 +160,217 @@ impl Lowering<'_, '_> {
         }
         Some((name.to_owned(), made))
     }
+
+    /// The aggregate of a function of many rows, of what its arguments are worth, or
+    /// none where an argument is one that nothing here reads: it is not dropped, and the
+    /// call is a box. `flag` is whether the second argument is `true` or `false`.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(agg) ==> is_proved(name@) ==> {
+                &&& values@.len() > 0
+                &&& agg.reads() == Some(values@[0])
+                &&& agg.says() == said_by(name@)
+            },
+            is_proved(name@) && count == 1 && values@.len() > 0 ==> r is Some,
+    )]
+    fn aggregate_of(name: &str, count: usize, flag: bool, values: Vec<Term>) -> Option<Agg> {
+        let read = if name == "window.first" || name == "window.last" {
+            count == 2
+        } else if name == "window.avg" || name == "window.median" || name == "window.range" {
+            count == 1 || count == 2 && flag
+        } else {
+            count == 1
+        };
+        if !read || values.is_empty() {
+            return None;
+        }
+        let mut values = values;
+        let first = values.swap_remove(0);
+        proof! { lemma_names(); }
+        if name == "array" {
+            Some(Agg::List(first))
+        } else if name == "array_distinct" {
+            Some(Agg::Set(first))
+        } else if name == "count" {
+            Some(Agg::Count(first))
+        } else if name == "count_distinct" {
+            Some(Agg::Distinct(first))
+        } else if name == "sum" {
+            Some(Agg::Sum(first))
+        } else if name == "avg" || name == "window.avg" {
+            Some(Agg::Avg(first))
+        } else if name == "min" || name == "earliest" || name == "window.range" {
+            Some(Agg::Min(first))
+        } else if name == "max" || name == "latest" {
+            Some(Agg::Max(first))
+        } else if name == "stddev" || name == "window.stddev" {
+            Some(Agg::Stdev(first, Over::Sample, OfOne::Missing))
+        } else if name == "window.variance" {
+            Some(Agg::Variance(first, Over::Sample, OfOne::Missing))
+        } else if name == "window.median" {
+            // The value at half the rank: one of the two middle ones.
+            let half = crate::form::int(50);
+            Some(Agg::Percentile(first, half, Choice::of(Method::Nearest)))
+        } else if name == "window.first" || name == "window.last" {
+            let value = values.pop()?;
+            let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
+            Some(if name == "window.first" {
+                Agg::First(value, Choice::of(by))
+            } else {
+                Agg::Last(value, Choice::of(by))
+            })
+        } else {
+            None
+        }
+    }
+
+    /// What the arguments of a function of many rows, at most four, are worth on a joined row:
+    /// aggregates do not nest.
+    #[verus_spec(r =>
+        ensures
+            r@.len() == if args@.len() < 4 { args@.len() } else { 4 },
+            depth < NEST && args@.len() > 0 && all_covered(args@, depth as nat + 1) ==> gives_value(
+                *old(self),
+                *final(self),
+                r@[0],
+                *args@[0].1,
+                Ctx::Above,
+                depth as nat + 1,
+            ),
+    )]
+    fn aggregated(&mut self, args: &[(Option<&str>, &Part)], depth: u32) -> Vec<Term> {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost below = depth as nat + 1;
+            let ghost all = depth < NEST && all_covered(args@, below) && proved_in(was);
+        }
+        let held = self.aggregating.take();
+        let mut out: Vec<Term> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i == out@.len(),
+                i <= args@.len(),
+                i <= 4,
+                below == depth as nat + 1,
+                all == (depth < NEST && all_covered(args@, below) && proved_in(was)),
+                all ==> grows(was, *self),
+                all && i > 0 ==> gives_value(was, *self, out@[0], *args@[0].1, Ctx::Above, below),
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() && i < 4 {
+            proof_decl! { let ghost (before, had) = (*self, out@); }
+            let term = self.value(args[i].1, Ctx::Above, depth.saturating_add(1));
+            out.push(term);
+            proof! {
+                if all {
+                    lemma_grows_on(was, before, *self);
+                    let of = *args@[0].1;
+                    let first = out@[0];
+                    assert forall|q: Asked, w: World, s: Scope|
+                        #![trigger fits(*self, Ctx::Above, q, w, s), meant(q, of, below, None)]
+                        fits(*self, Ctx::Above, q, w, s) && ready(was, Ctx::Above, q, of, below)
+                            implies worth(w, first, s, meant(q, of, below, None)) by {
+                        if i == 0 {
+                            lemma_same_ready(was, before, Ctx::Above, q, of, below);
+                        } else {
+                            assert(first == had[0]);
+                            lemma_fits_fewer(before, *self, Ctx::Above, q, w, s);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost last = *self; }
+        self.aggregating = held;
+        proof! {
+            if all && args@.len() > 0 {
+                assert(grows(last, *self) && grows(*self, last));
+                lemma_grows_on(was, last, *self);
+                let of = *args@[0].1;
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, Ctx::Above, q, w, s), meant(q, of, below, None)]
+                    fits(*self, Ctx::Above, q, w, s) && ready(was, Ctx::Above, q, of, below)
+                        implies worth(w, out@[0], s, meant(q, of, below, None)) by {
+                    lemma_fits_fewer(last, *self, Ctx::Above, q, w, s);
+                }
+            }
+        }
+        out
+    }
+
+    /// The aggregate of a function of many rows, under a column, of every row of a group.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(made) ==> depth < NEST && is_proved(name@) && all_covered(args@, depth as nat + 1)
+                ==> args@.len() > 0 && is_total_of(
+                *old(self),
+                *final(self),
+                made,
+                name@,
+                column@,
+                *args@[0].1,
+                depth as nat + 1,
+            ),
+            depth < NEST && is_proved(name@) && args@.len() == 1 && all_covered(
+                args@,
+                depth as nat + 1,
+            ) ==> r is Some,
+    )]
+    fn total(
+        &mut self,
+        name: &str,
+        args: &[(Option<&str>, &Part)],
+        column: &str,
+        place: ByteSpan,
+        depth: u32,
+    ) -> Option<Aggregate> {
+        let values = self.aggregated(args, depth);
+        proof_decl! { let ghost given = values@; }
+        let flag = args.len() > 1 && matches!(args[1].1.is, Kind::Bool(_));
+        let agg = Self::aggregate_of(name, args.len(), flag, values)?;
+        proof_decl! { let ghost of = agg; }
+        let made = self.total_of(name, column, agg, place);
+        proof! {
+            if depth < NEST && is_proved(name@) && all_covered(args@, depth as nat + 1) {
+                lemma_no_condition(column@, of, name@);
+                assert(is_total_with(made, name@, column@, self.search, of, given[0]));
+            }
+        }
+        Some(made)
+    }
+
+    /// The aggregate under its column, with what the pages say of the function beside it:
+    /// how many elements an array keeps, and what is open of a deviation.
+    #[verus_spec(r =>
+        ensures
+            is_total_json(r.formal(), aggregate_json(column@, agg), name@, self.search),
+            get(aggregate_json(column@, agg), "where"@) is None ==> get(r.formal(), "where"@)
+                is None,
+    )]
+    fn total_of(&self, name: &str, column: &str, agg: Agg, place: ByteSpan) -> Aggregate {
+        proof_decl! { let ghost base = aggregate_json(column@, agg); }
+        let first = Aggregate::new(column, agg);
+        let made = first.at(place, self.session.via());
+        proof! { lemma_names(); lemma_option_names(); }
+        if name == "array" || name == "array_distinct" {
+            let max: u32 = if self.search { 1_000 } else { 25 };
+            made.with("max", Limit::by(From::Engine, max))
+        } else if name == "stddev" || name == "window.stddev" || name == "window.variance" {
+            // The examples of the window functions are a sample's.
+            let made = if name == "stddev" {
+                let over = self.profile.unknown("stdev_over");
+                made.with("over", Choice::open(&over, Over::Sample, Over::Population))
+            } else {
+                made
+            };
+            let one = self.profile.unknown("stdev_one");
+            made.with("one", Choice::open(&one, OfOne::Missing, OfOne::Zero))
+        } else {
+            made
+        }
+    }
 }
 
 impl Lowering<'_, '_> {
@@ -160,49 +384,12 @@ impl Lowering<'_, '_> {
         }
         let args = arguments(call);
         // What is aggregated is read over the joined rows, and aggregates do
-        // not nest.
-        let held = self.aggregating.take();
-        let values: Vec<Term> = args
-            .iter()
-            .take(4)
-            .map(|(_, a)| self.value(a, Ctx::Above, depth + 1))
-            .collect();
-        self.aggregating = held;
-        let made = self.aggregate_of(name, &args, values);
-        let Some(agg) = made else {
+        // not nest: no other column is made on the way.
+        let column = format!("$agg.{}", self.made);
+        let Some(mut aggregate) = self.total(name, &args, &column, place, depth) else {
             return self.boxed_call(expr, Why::Unsupported, Ctx::Above);
         };
-        let column = format!("$agg.{}", self.made);
         self.made += 1;
-        let mut aggregate = Aggregate::new(&column, agg).at(place, self.session.via());
-        match name {
-            "array" | "array_distinct" => {
-                let max = if self.search { 1_000 } else { 25 };
-                aggregate = aggregate.with("max", Limit::by(From::Engine, max));
-            }
-            "stddev" | "window.stddev" | "window.variance" => {
-                // The examples of the window functions are a sample's.
-                if name == "stddev" {
-                    aggregate = aggregate.with(
-                        "over",
-                        Choice::open(
-                            &self.profile.unknown("stdev_over"),
-                            Over::Sample,
-                            Over::Population,
-                        ),
-                    );
-                }
-                aggregate = aggregate.with(
-                    "one",
-                    Choice::open(
-                        &self.profile.unknown("stdev_one"),
-                        OfOne::Missing,
-                        OfOne::Zero,
-                    ),
-                );
-            }
-            _ => {}
-        }
         let skips = self.ignoring_zeros(name, &args, place);
         let ignores = skips.is_some();
         if let Some(where_) = skips {
@@ -351,56 +538,6 @@ impl Lowering<'_, '_> {
                 .negated()
                 .at(place, &[]),
         )
-    }
-
-    // unproved(pending #5246)
-    fn aggregate_of(
-        &mut self,
-        name: &str,
-        args: &[(Option<&str>, &Part)],
-        values: Vec<Term>,
-    ) -> Option<Agg> {
-        let count = args.len();
-        let flag = args
-            .get(1)
-            .is_some_and(|(_, of)| matches!(of.is, Kind::Bool(_)));
-        // An argument that nothing here reads is not dropped: the call is a box.
-        let read = match name {
-            "window.first" | "window.last" => count == 2,
-            "window.avg" | "window.median" | "window.range" => count == 1 || count == 2 && flag,
-            _ => count == 1,
-        };
-        if !read {
-            return None;
-        }
-        let mut values = values.into_iter();
-        let first = values.next()?;
-        Some(match name {
-            "array" => Agg::List(first),
-            "array_distinct" => Agg::Set(first),
-            "count" => Agg::Count(first),
-            "count_distinct" => Agg::Distinct(first),
-            "sum" => Agg::Sum(first),
-            "avg" | "window.avg" => Agg::Avg(first),
-            "min" | "earliest" | "window.range" => Agg::Min(first),
-            "max" | "latest" => Agg::Max(first),
-            "stddev" | "window.stddev" => Agg::Stdev(first, Over::Sample, OfOne::Missing),
-            "window.variance" => Agg::Variance(first, Over::Sample, OfOne::Missing),
-            // The value at half the rank: one of the two middle ones.
-            "window.median" => {
-                Agg::Percentile(first, crate::form::int(50), Choice::of(Method::Nearest))
-            }
-            "window.first" | "window.last" => {
-                let value = values.next()?;
-                let order = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
-                if name == "window.first" {
-                    Agg::First(value, order.into())
-                } else {
-                    Agg::Last(value, order.into())
-                }
-            }
-            _ => return None,
-        })
     }
 
     /// Whether an expression calls a function of many rows.

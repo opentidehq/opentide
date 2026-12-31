@@ -1,0 +1,399 @@
+//! What the aggregates that `outcome` writes are read as, and what they give of the rows of a
+//! group: what the pages say that the function gives of the rows (`is_total`).
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::aggregate::aggregated;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope, Table, is_order, taken, taken_if};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::present;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::{Call, Kind, Part};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::expr::{covered, gives_value, ready};
+#[cfg(verus_keep_ghost)]
+use super::fits::{fits, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::value_in as meant;
+#[cfg(verus_keep_ghost)]
+use super::{Ctx as Level, Lowering};
+
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::events::{Ctx, Member};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::outcomes::{argument, cap, column, is_total, zeros_left_out};
+#[cfg(verus_keep_ghost)]
+use super::totals::{are_single, is_agg_of, is_same, lemma_names, lemma_total};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Agg, Aggregate, From, Term, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::{
+    aggregate_json, by_whom, lemma_aggregate_says, lemma_count, lemma_set, says_aggregate,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_absent, lemma_there, says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::groups::is_said;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, worth};
+#[cfg(verus_keep_ghost)]
+use crate::words::{OfOne, Over};
+
+#[cfg(verus_keep_ghost)]
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
+
+verus! {
+
+/// The functions whose aggregate is proved here. Not `stddev` and `window.stddev`, whose root
+/// the pages take of a rounded number ([`super::totals::is_same`]), not `window.first` and
+/// `window.last`, which read in an order, and not `window.median` and `window.range`, which
+/// are made of two aggregates.
+pub open spec fn is_proved(name: Text) -> bool {
+    name == "count"@ || name == "count_distinct"@ || name == "sum"@ || name == "avg"@ || name
+        == "window.avg"@ || name == "min"@ || name == "max"@ || name == "earliest"@ || name
+        == "latest"@ || name == "array"@ || name == "array_distinct"@ || name == "window.variance"@
+}
+
+/// The word and the options of the aggregate that the lowering makes of a function.
+pub open spec fn said_by(name: Text) -> (Seq<char>, Seq<(Seq<char>, formal::Json)>) {
+    if name == "window.variance"@ {
+        ("variance"@, seq![("over"@, Over::Sample.formal()), ("one"@, OfOne::Missing.formal())])
+    } else {
+        (
+            if name == "count"@ {
+                "count"@
+            } else if name == "count_distinct"@ {
+                "distinct"@
+            } else if name == "sum"@ {
+                "sum"@
+            } else if name == "avg"@ || name == "window.avg"@ {
+                "avg"@
+            } else if name == "min"@ || name == "earliest"@ {
+                "min"@
+            } else if name == "max"@ || name == "latest"@ {
+                "max"@
+            } else if name == "array"@ {
+                "list"@
+            } else {
+                "set"@
+            },
+            Seq::empty(),
+        )
+    }
+}
+
+/// How many elements an array keeps, as a number of the module.
+pub open spec fn cap_word(search: bool) -> u32 {
+    if search {
+        1_000
+    } else {
+        25
+    }
+}
+
+/// What the lowering writes of a function: the aggregate `base`, perhaps with its place and
+/// with rows left out, the most elements of an array and what one value of a spread gives.
+pub open spec fn is_total_json(
+    j: formal::Json,
+    base: formal::Json,
+    name: Text,
+    search: bool,
+) -> bool {
+    &&& j is Object
+    &&& forall|k: Seq<char>|
+        k != "at"@ && k != "via"@ && k != "written"@ && k != "where"@ && k != "max"@ && k != "over"@
+            && k != "one"@ ==> #[trigger] get(j, k) == get(base, k)
+    &&& get(j, "max"@) == if name == "array"@ || name == "array_distinct"@ {
+        Some(by_whom(cap_word(search).formal(), From::Engine))
+    } else {
+        get(base, "max"@)
+    }
+    &&& name != "stddev"@ ==> get(j, "over"@) == get(base, "over"@)
+}
+
+/// The names under which an aggregate says something are different.
+pub proof fn lemma_option_names()
+    ensures
+        "over"@ != "max"@ && "one"@ != "max"@ && "over"@ != "one"@ && "where"@ != "max"@ && "where"@
+            != "over"@ && "where"@ != "one"@ && "where"@ != "at"@ && "where"@ != "via"@ && "where"@
+            != "written"@ && "max"@ != "at"@ && "max"@ != "via"@ && "max"@ != "written"@ && "over"@
+            != "at"@ && "over"@ != "via"@ && "over"@ != "written"@,
+{
+    letters!["over" "one" "max" "where" "at" "via" "written"];
+    assert("over"@.len() == 4 && "where"@.len() == 5 && "written"@.len() == 7);
+    assert("max"@.len() == 3 && "one"@.len() == 3 && "via"@.len() == 3 && "at"@.len() == 2);
+    assert("max"@[0] == 'm' && "one"@[0] == 'o' && "via"@[0] == 'v');
+}
+
+/// Whether the value of each of these arguments is proved.
+pub(super) open spec fn all_covered(args: Seq<(Option<&str>, &Part)>, depth: nat) -> bool {
+    forall|i: int| 0 <= i < args.len() ==> covered(*(#[trigger] args[i]).1, depth)
+}
+
+/// Whether this is what the lowering writes of a function under a column, of this term, with
+/// no row left out.
+pub(super) open spec fn is_total_with(
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    search: bool,
+    agg: Agg,
+    of: Term,
+) -> bool {
+    &&& agg.reads() == Some(of)
+    &&& agg.says() == said_by(name)
+    &&& is_total_json(made.formal(), aggregate_json(column, agg), name, search)
+    &&& get(made.formal(), "where"@) is None
+}
+
+/// Whether this is what the lowering writes of a function under a column, of a term that has
+/// the value of an argument on every joined row that fits its row of the meaning.
+pub(super) open spec fn is_total_of(
+    was: Lowering,
+    is: Lowering,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    of: Part,
+    depth: nat,
+) -> bool {
+    exists|agg: Agg, t: Term| #[trigger]
+        is_total_with(made, name, column, is.search, agg, t) && gives_value(
+            was,
+            is,
+            t,
+            of,
+            Level::Above,
+            depth,
+        )
+}
+
+/// What an aggregate says without a condition has none.
+pub(super) proof fn lemma_no_condition(column: Text, agg: Agg, name: Text)
+    requires
+        is_proved(name),
+        agg.reads() is Some,
+        agg.says() == said_by(name),
+    ensures
+        get(aggregate_json(column, agg), "where"@) is None,
+{
+    lemma_names();
+    letters!["name" "agg" "of" "where" "over" "one"];
+    lemma_option_names();
+    lemma_absent(aggregate_json(column, agg)->Object_0);
+}
+
+/// What the module has for a function that the lowering makes of its first argument: the
+/// function's aggregate, under the column, of a term that has the argument's value on every
+/// joined row that fits its row of the meaning.
+pub(super) proof fn lemma_total_reads(
+    was: Lowering,
+    is: Lowering,
+    made: Aggregate,
+    name: Text,
+    column: Text,
+    of: Part,
+    depth: nat,
+    a: means::Aggregate,
+)
+    requires
+        proved_in(was),
+        is_proved(name),
+        is_total_of(was, is, made, name, column, of, depth),
+        says_aggregate(made.formal(), a),
+    ensures
+        a.name == column && a.condition is None && !a.each,
+        forall|e: Env| #[trigger] is_agg_of(e, is.search, name, a),
+        a.of matches Some(x) && forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, Level::Above, q, w, s), meant(q, of, depth, None)]
+            fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, of, depth) ==> gives(
+                w,
+                x,
+                s,
+                meant(q, of, depth, None),
+            ),
+{
+    let (agg, t) = choose|agg: Agg, t: Term| #[trigger]
+        is_total_with(made, name, column, is.search, agg, t) && gives_value(
+            was,
+            is,
+            t,
+            of,
+            Level::Above,
+            depth,
+        );
+    lemma_total_read(made.formal(), column, agg, t, name, is.search, a);
+    let x = a.of->Some_0;
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, Level::Above, q, w, s), meant(q, of, depth, None)]
+        fits(is, Level::Above, q, w, s) && ready(was, Level::Above, q, of, depth) implies gives(
+        w,
+        x,
+        s,
+        meant(q, of, depth, None),
+    ) by {
+        assert(worth(w, t, s, meant(q, of, depth, None)));
+    }
+}
+
+/// What is read of what the lowering writes: the aggregate of the module, of the term it was
+/// given, that reads each row once and as it is, but for those that its condition leaves out.
+#[verifier::spinoff_prover]
+pub proof fn lemma_total_read(
+    j: formal::Json,
+    under: Text,
+    agg: Agg,
+    of: Term,
+    name: Text,
+    search: bool,
+    a: means::Aggregate,
+)
+    requires
+        says_aggregate(j, a),
+        is_total_json(j, aggregate_json(under, agg), name, search),
+        is_proved(name),
+        agg.reads() == Some(of),
+        agg.says() == said_by(name),
+    ensures
+        a.name == under,
+        !a.each && a.order is None && a.estimate is None,
+        a.of matches Some(x) && says_term(of.formal(), x),
+        match (get(j, "where"@), a.condition) {
+            (Some(v), Some(p)) => says(v, p),
+            (None, None) => true,
+            _ => false,
+        },
+        forall|e: Env| #[trigger] is_agg_of(e, search, name, a),
+{
+    lemma_names();
+    letters!["name" "agg" "of" "where" "elements" "order" "max" "estimate" "empty" "skip_missing" "over" "one" "at" "via" "written"];
+    letters!["count" "distinct" "sum" "avg" "min" "max" "stdev" "variance" "percentile" "first" "last" "any" "list" "set"];
+    let base = aggregate_json(under, agg);
+    let all = base->Object_0;
+    let head = seq![
+        ("name"@, formal::Json::Str(under)),
+        ("agg"@, formal::Json::Str(agg.says().0)),
+        ("of"@, of.formal()),
+    ];
+    assert(all =~= head + agg.says().1);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    assert(all[0] == head[0] && all[1] == head[1] && all[2] == head[2]);
+    if name == "window.variance"@ {
+        assert(all[3] == ("over"@, Over::Sample.formal()));
+        assert(all[4] == ("one"@, OfOne::Missing.formal()));
+        lemma_there(all, 3);
+    }
+    assert(get(base, "where"@) is None);
+    assert(get(base, "elements"@) is None);
+    assert(get(base, "order"@) is None);
+    assert(get(base, "max"@) is None);
+    assert(get(base, "estimate"@) is None);
+    assert(get(base, "empty"@) is None);
+    lemma_aggregate_says(j, a);
+    assert(get(j, "name"@) == get(base, "name"@));
+    assert(get(j, "agg"@) == get(base, "agg"@));
+    assert(get(j, "of"@) == get(base, "of"@));
+    assert(get(j, "elements"@) == get(base, "elements"@));
+    assert(get(j, "order"@) == get(base, "order"@));
+    assert(get(j, "estimate"@) == get(base, "estimate"@));
+    assert(get(j, "empty"@) == get(base, "empty"@));
+    reveal(form::agg);
+    if name == "array"@ || name == "array_distinct"@ {
+        lemma_count(cap_word(search), a.max->0);
+        assert(a.max == Some(means::Choice::Set(cap(search))));
+        assert forall|e: Env| #[trigger] is_agg_of(e, search, name, a) by {
+            assert(taken_if(e, a.max) == Some(cap(search)));
+        }
+    } else if name == "window.variance"@ {
+        if let means::Agg::Variance(over, _) = a.agg {
+            lemma_set(Over::Sample, over);
+            assert forall|e: Env| #[trigger] is_agg_of(e, search, name, a) by {
+                assert(taken(e, over) == Over::Sample);
+            }
+        }
+    }
+}
+
+/// The values that an aggregate reads of some rows.
+pub open spec fn read_of(rows: Table, members: Seq<int>, value: spec_fn(Record) -> Value) -> Seq<
+    Value,
+> {
+    members.map_values(|i: int| value(rows[i].row))
+}
+
+/// Whether the second argument of a function says to leave zeros out.
+pub open spec fn leaves_zeros(call: Call) -> bool {
+    argument(call, 1) matches Some(flag) && flag.is == Kind::Bool(true)
+}
+
+/// The values that an aggregate has to read of the rows of a group: those of its first
+/// argument, but the zeros of a `window.avg` that leaves them out.
+pub open spec fn asked_values(ctx: Ctx, members: Seq<Member>, call: Call) -> Seq<Value> {
+    zeros_left_out(
+        column(ctx, members, argument(call, 0)),
+        call.name@ == "window.avg"@ && leaves_zeros(call),
+    )
+}
+
+/// An aggregate that reads of its rows, each once and in any order, the values that the pages
+/// say that the function has there gives what the pages say of them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gives_total(
+    ctx: Ctx,
+    members: Seq<Member>,
+    call: Call,
+    a: means::Aggregate,
+    rows: Table,
+    read: Seq<int>,
+    value: spec_fn(Record) -> Value,
+    v: Value,
+)
+    requires
+        is_agg_of(ctx.base.env, ctx.base.search, call.name@, a),
+        is_said(ctx.base.env, a, rows, read, Some(value), v),
+        asked_values(ctx, members, call) == read_of(rows, read, value),
+        are_single(asked_values(ctx, members, call)),
+        is_same(call.name@, asked_values(ctx, members, call)),
+    ensures
+        is_total(ctx, members, call, v),
+{
+    let (e, search, name) = (ctx.base.env, ctx.base.search, call.name@);
+    let xs = asked_values(ctx, members, call);
+    lemma_names();
+    let order = choose|order: Seq<int>| #[trigger]
+        is_order(order, read.len()) && {
+            let every = order.map_values(|i: int| one(value(rows[read[i]].row)));
+            v == aggregated(e, a, every, present(every))
+        };
+    let every = order.map_values(|i: int| one(value(rows[read[i]].row)));
+    assert(every =~= order.map_values(|i: int| one(xs[i]))) by {
+        assert forall|i: int| 0 <= i < order.len() implies every[i] == one(xs[order[i]]) by {
+            assert(0 <= order[i] < read.len());
+        }
+    }
+    lemma_total(e, search, name, a, xs, order);
+}
+
+} // verus!

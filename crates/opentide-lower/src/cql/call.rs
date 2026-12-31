@@ -7,12 +7,15 @@ use opentide_core::ByteSpan;
 use opentide_cql::catalog::Function;
 use opentide_cql::reading::{Call, Kind};
 use opentide_mir::Kind as Is;
+use vstd::prelude::*;
 
 use crate::form::{Argument, Boxed, Constant, Plan, Term, Why, under};
 use crate::profile::{Lowers, Signature};
 use crate::words::BoxRows;
 
 use super::filter::{Cond, RAW, number};
+#[cfg(verus_keep_ghost)]
+use super::meaning::takes_field;
 use super::text::{self};
 use super::{Columns, Flow, Lowerer};
 
@@ -36,6 +39,18 @@ pub(super) fn names_in_backticks(call: &Call) -> bool {
     })
 }
 
+/// Whether a parameter of a call's function takes the name of a field.
+// unproved(names): the catalogue says which do; the meaning only names it (`takes_field`)
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == takes_field(call.name@, parameter@))]
+pub(super) fn names_a_field(call: &Call, parameter: &str) -> bool {
+    call.function().is_some_and(|f| {
+        f.parameters
+            .iter()
+            .any(|p| p.name == parameter && p.ty == "field")
+    })
+}
+
 impl Lowerer<'_> {
     /// What is known of a call that is not lowered.
     ///
@@ -48,11 +63,7 @@ impl Lowerer<'_> {
         let mut args = self.told(cols, call.at);
         for (name, value) in &call.args {
             let at = value.at;
-            let is_field = call.function().is_some_and(|f| {
-                f.parameters
-                    .iter()
-                    .any(|p| &p.name == name && p.ty == "field")
-            });
+            let is_field = names_a_field(call, name);
             let elements = value.elements();
             let literals: Option<Vec<String>> = elements.iter().map(|e| e.literal()).collect();
             let term = match (literals.as_deref(), value.expr()) {
@@ -173,32 +184,6 @@ impl Lowerer<'_> {
             _ if kind("transformation") => (BoxRows::Each, None),
             _ => (BoxRows::Any, None),
         }
-    }
-
-    /// A call as a value, or its box.
-    pub(super) fn call_value(&mut self, call: &Call, cols: &Columns) -> (Term, super::expr::Ty) {
-        // `as` names the column a stage writes, also where it is the unnamed
-        // argument, as of `now()`. A value has no column, so one with a name has
-        // an argument too many, and its box has it.
-        if call.get("as").is_none()
-            && let Some(value) = self.function_value(call, cols)
-        {
-            return value;
-        }
-        if let Some(cond) = self.call_test(call, cols)
-            && cond.extracts.is_empty()
-        {
-            let test = self.at(cond.test, call.at);
-            return (Term::bool(test), super::expr::Ty::Bool);
-        }
-        let why = if call.known {
-            Why::Unsupported
-        } else {
-            Why::Unresolved
-        };
-        let of = self.signature_box(call, why, cols);
-        let term = self.at(Term::boxed(of), call.at);
-        (term, super::expr::Ty::Any)
     }
 
     /// The functions that are filters.

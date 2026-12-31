@@ -22,7 +22,7 @@ use vstd::prelude::*;
 use crate::cast::{as_a, count, whole_number};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, Why};
+use crate::form::{Choice, Constant, Duration, Op, Predicate, Term};
 use crate::placed::{present, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
@@ -355,7 +355,7 @@ fn part_term(of: Term, part: DatePart, zone: Choice<String>) -> Term {
             None => None,
         },
 )]
-fn field_or(call: &Call, name: &str, left_out: &str) -> Named {
+pub(super) fn field_or(call: &Call, name: &str, left_out: &str) -> Named {
     proof! { lemma_argument(call.args@, name@); }
     match call.get(name) {
         Some(arg) => field_in(arg),
@@ -375,7 +375,7 @@ impl Lowerer<'_> {
         not(verus_keep_ghost),
         expect(unused_variables, reason = "the columns are what the proof speaks of")
     )]
-    fn now_value(&self, cols: &Columns, at: ByteSpan) -> Term {
+    pub(super) fn now_value(&self, cols: &Columns, at: ByteSpan) -> Term {
         let now = Term::now();
         proof_decl! { let ghost run = now; }
         let r = term(
@@ -404,7 +404,7 @@ impl Lowerer<'_> {
         not(verus_keep_ghost),
         expect(unused_variables, reason = "the columns are what the proof speaks of")
     )]
-    fn edge_value(&self, start: bool, cols: &Columns, at: ByteSpan) -> Term {
+    pub(super) fn edge_value(&self, start: bool, cols: &Columns, at: ByteSpan) -> Term {
         let edge = Term::edge(start);
         proof_decl! { let ghost run = edge; }
         let r = term(
@@ -594,36 +594,6 @@ impl Lowerer<'_> {
     /// is not of them, `Mine(None)` one that is and is not lowered as written.
     pub(super) fn timed(&mut self, call: &Call, cols: &Columns) -> Claim {
         let name = call.name.as_str();
-        if matches!(name, "now" | "start" | "end") {
-            if !call.only(&["as"]) {
-                return Claim::Mine(None);
-            }
-            let made = match name {
-                "now" => self.now_value(cols, call.at),
-                "start" => self.edge_value(true, cols, call.at),
-                _ => self.edge_value(false, cols, call.at),
-            };
-            return Claim::Mine(Some((self.at(made, call.at), Ty::Num)));
-        }
-        let part = match name {
-            "time:dayOfMonth" => Some(DatePart::Day),
-            "time:dayOfWeek" => Some(DatePart::Weekday),
-            "time:dayOfYear" => Some(DatePart::Yearday),
-            "time:hour" => Some(DatePart::Hour),
-            "time:minute" => Some(DatePart::Minute),
-            "time:second" => Some(DatePart::Second),
-            "time:month" => Some(DatePart::Month),
-            "time:year" => Some(DatePart::Year),
-            _ => None,
-        };
-        if let Some(part) = part {
-            if !call.only(&["field", "timezone", "timezoneField", "as"]) {
-                return Claim::Mine(None);
-            }
-            let boxed = self.box_of_time(call, cols);
-            let made = self.dated(call, cols, boxed, part);
-            return Claim::Mine(Some((self.at(made, call.at), Ty::Num)));
-        }
         let made = match name {
             "time:dayOfWeekName" => self.named_part(call, cols, "weekday", &WEEKDAYS),
             "time:monthName" => self.named_part(call, cols, "month", &MONTHS),
@@ -634,12 +604,6 @@ impl Lowerer<'_> {
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// The box of a call, for where its value is not said.
-    fn box_of_time(&mut self, call: &Call, cols: &Columns) -> Term {
-        let of = self.signature_box(call, Why::Unsupported, cols);
-        self.at(Term::boxed(of), call.at)
     }
 
     /// Texts put one after another.

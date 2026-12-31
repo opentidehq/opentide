@@ -83,14 +83,13 @@ use super::whole::joined::{
 };
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    all_stages, finds_sequence, has_plans, is_claimed, is_deep, is_found, is_left_out, is_regular,
-    may_lose, ties_in,
+    all_stages, finds_sequence, has_plans, is_asked_whole, is_claimed, is_deep, is_found,
+    is_left_out, is_regular, may_lose, ties_in,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
-    Argument, Boxed, Choice, Duration, Keys, Limit, Plan, Predicate, Sequence, Step, Term, Value,
-    Why, int, list, object,
+    Choice, Duration, Keys, Limit, Plan, Predicate, Sequence, Step, Term, Value, int, list, object,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::each_equal;
@@ -102,9 +101,7 @@ use crate::made::{each as each_of, put_in, says};
 use crate::made::{lemma_dressed_plan, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_any_tells, lemma_literal_tells, lemma_open_tells, second, tells, there};
-use crate::words::{
-    BoxRows, Edge, Edges, JoinKind, ListKey, MissingKey, PickKind, Place, StepTies, Truth,
-};
+use crate::words::{Edge, Edges, JoinKind, ListKey, MissingKey, PickKind, Place, StepTies, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
@@ -144,13 +141,6 @@ pub(super) open(super) spec fn is_runs_after_missing(terms: Seq<Written>, n: int
 pub(super) open(super) spec fn is_never_said(work: Work, q: Matched) -> bool {
     ||| q.terms@.len() > 0 && q.terms@[0].missing && (q.terms@.last().missing || q.until is Some)
     ||| work.context.tiebreaker is Some && exists|n: int| is_runs_after_missing(taken_stages(q), n)
-}
-
-/// Whether a draft is the box that a sequence is left as: a call by the name `sequence`.
-pub(super) open(super) spec fn is_boxed_sequence(of: Plan) -> bool {
-    forall|p: means::Plan| #[trigger]
-        says_plan(of.formal(), p) ==> (p matches means::Plan::Opaque { call, .. } && call.name
-            == "sequence"@)
 }
 
 /// Whether what the lowering of a sequence leaves of its query is as it was, but for the
@@ -664,7 +654,8 @@ pub(super) proof fn lemma_taken(q: Matched)
 } // verus!
 #[verus_verify]
 impl Work<'_, '_> {
-    /// The draft of a sequence: one that gives what Elasticsearch finds, or a box.
+    /// The draft of a sequence: one that gives what Elasticsearch finds, or a box of the whole
+    /// query. It also says whether it is that box, of whose rows nothing is known.
     #[verus_spec(r =>
         requires
             old(self).lower.renamed is None,
@@ -677,20 +668,32 @@ impl Work<'_, '_> {
             final(self).lower.s.cuts() == old(self).lower.s.cuts(),
             final(self).lower.s.call() == old(self).lower.s.call(),
             final(self).lower.s.follows() == old(self).lower.s.follows(),
-            is_left_out(*old(self), *sequence) && is_boxed_sequence(r) || finds_sequence(
-                *old(self),
-                final(self).lower.s.named(),
-                r,
-                *sequence,
-            ),
-            is_never_said(*old(self), *sequence) ==> is_boxed_sequence(r),
+            if r.1 {
+                is_left_out(*old(self), *sequence) && is_asked_whole(
+                    r.0,
+                    old(self).names(),
+                    "sequence"@,
+                    sequence.text@,
+                )
+            } else {
+                !is_never_said(*old(self), *sequence) && finds_sequence(
+                    *old(self),
+                    final(self).lower.s.named(),
+                    r.0,
+                    *sequence,
+                )
+            },
+            final(self).lower.s.named() == old(self).lower.s.named() || exists|first: formal::Json|
+                final(self).lower.s.named() == #[trigger] old(self).lower.s.named().push(
+                    ("first_step"@, first),
+                ),
     )]
     #[expect(
         clippy::too_many_lines,
         reason = "most of it is what the proof keeps of the loop"
     )]
     #[expect(clippy::manual_map, reason = "Verus reads no closure over `self`")]
-    pub(super) fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
+    pub(super) fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> (Plan, bool) {
         proof_decl! {
             let ghost was = *self;
             let ghost q = *sequence;
@@ -747,10 +750,10 @@ impl Work<'_, '_> {
         let irregular = self.is_irregular(terms, &keys, sequence.until.as_ref(), last.as_ref());
         if irregular {
             proof! { lemma_irregular(was, q); }
-            return self.unread_sequence(sequence, at);
+            return (self.unread_sequence(sequence, at), true);
         }
         if self.not_said(sequence, terms, &keys) {
-            return self.unread_sequence(sequence, at);
+            return (self.unread_sequence(sequence, at), true);
         }
         proof! {
             assert(!is_never_said(was, q));
@@ -817,6 +820,7 @@ impl Work<'_, '_> {
             // What the first step asks, as `first_of` is given it.
             let ghost mut opening: Asks = every_row();
             let ghost mut opened: Seq<(Text, formal::Json)> = Seq::empty();
+            let ghost mut starting: formal::Json = formal::Json::Null;
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
             invariant
@@ -859,6 +863,9 @@ impl Work<'_, '_> {
                 } else {
                     was.lower.s.named()
                 },
+                iter.index() > 0 && q.until is Some ==> opened == was.lower.s.named().push(
+                    ("first_step"@, starting),
+                ),
                 steps@.len() == iter.index(),
                 asks.len() == iter.index(),
                 inputs.len() == iter.index(),
@@ -925,6 +932,7 @@ impl Work<'_, '_> {
             }
             if n == 0 && sequence.until.is_some() {
                 proof_decl! { let ghost asked = *self; }
+                proof! { starting = events.formal(); }
                 proof_with! { Ghost(mine) }
                 let (found, one_of) = self.first_of(events, &by);
                 proof! {
@@ -1102,7 +1110,7 @@ impl Work<'_, '_> {
                 );
             }
         }
-        r
+        (r, false)
     }
 }
 
@@ -1336,36 +1344,10 @@ impl Work<'_, '_> {
     #[verus_spec(r =>
         ensures
             *final(self) == *old(self),
-            is_boxed_sequence(r),
+            is_asked_whole(r, old(self).names(), "sequence"@, sequence.text@),
     )]
     fn unread_sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
-        let of = Argument::Of(Term::text(&sequence.text));
-        let of = Boxed::new("sequence", Why::Unsupported, vec![of]);
-        proof_decl! { let ghost called = of; }
-        let inputs = vec![self.source()];
-        proof_decl! { let ghost over = inputs@; }
-        let plan = Plan::boxed(of, inputs, BoxRows::Any);
-        proof_decl! { let ghost node = plan; }
-        let r = self.placed(plan, at);
-        proof! {
-            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies (
-            p matches means::Plan::Opaque { call, .. } && call.name == "sequence"@) by {
-                lemma_dressed_plan(r.formal(), node.formal(), p);
-                let box_of = called.says().insert(1, ("inputs"@, each_of(over))).push(
-                    ("rows"@, BoxRows::Any.formal()),
-                );
-                assert(box_of + Seq::<(Seq<char>, formal::Json)>::empty() =~= box_of);
-                lemma_box_says(
-                    called,
-                    each_of(over),
-                    BoxRows::Any.formal(),
-                    None,
-                    node.formal(),
-                    p,
-                );
-            }
-        }
-        r
+        self.asked_whole("sequence", &sequence.text, at)
     }
 }
 

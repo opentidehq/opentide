@@ -29,6 +29,8 @@ use opentide_semantics::words::StepTies;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::meaning::pipes::asked_by;
+#[cfg(verus_keep_ghost)]
 use super::meaning::sequences::{Occurrence, finds, is_paged, span_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{Log, keys_at};
@@ -38,6 +40,8 @@ use super::mirrors::{are_occurrences, is_not_said, is_told, stages};
 use super::nodes::tables::{are_all_taken_apart, are_timed};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{name_of_step, open_named};
+#[cfg(verus_keep_ghost)]
+use super::read::events_of;
 #[cfg(verus_keep_ghost)]
 use super::steps::{are_fields, are_paired, asks_no_time, have_brackets};
 #[cfg(verus_keep_ghost)]
@@ -120,6 +124,24 @@ pub(super) open(super) spec fn finds_sequence(
         says_plan(of.formal(), p) && admits(w.module, w.env) && has_plans(w, named) && at.of
             == Map::<Text, Record>::empty() && is_claimed(work.log_of(w), q, ties_in(work, w))
             ==> is_found(#[trigger] table(w, p, at), work.log_of(w), q)
+}
+
+/// Whether a draft asks Elasticsearch about all the events of the indices, by what the query
+/// is (`sequence`) and with its text.
+pub(super) open(super) spec fn is_asked_whole(
+    of: Plan,
+    names: Seq<Text>,
+    name: Text,
+    text: Text,
+) -> bool {
+    forall|p: means::Plan, w: World, at: Scope|
+        says_plan(of.formal(), p) && admits(w.module, w.env) ==> asked_by(
+            w.env,
+            name,
+            seq![text],
+            events_of(w, names),
+            #[trigger] table(w, p, at),
+        )
 }
 
 // What the lowering says no module for.

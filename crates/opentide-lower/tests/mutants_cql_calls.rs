@@ -279,10 +279,20 @@ fn a_chain_of_connectives_and_a_list_of_functions_are_kept_as_written() {
     }
 }
 
+/// `LogScale` counts what a reader sees as one character. That is a `char` where the text is
+/// ASCII with no Windows line end, and any other text is asked of the platform.
 #[test]
-fn text_length_is_the_profiles_one_expression() {
-    assert!(
-        told("x := text:length(a)")
-            .contains("\"call\":\"length\",\"args\":[{\"field\":\"a\",}],\"unit\":\"utf16\"")
-    );
+fn text_length_counts_characters_and_asks_for_the_texts_where_they_differ() {
+    let module = told("x := text:length(a)");
+    let length =
+        |unit| format!(r#"{{"call":"length","args":[{{"field":"a",}}],"unit":"{unit}",}}"#);
+    let (bytes, chars) = (length("byte"), length("char"));
+    for part in [
+        format!(r#"{{"test":{bytes},"op":"le","values":[{chars}]"#),
+        r#""op":"contains","values":[{"const":"\r\n",}],"case":"exact""#.to_owned(),
+        r#"{"box":"text:length","#.to_owned(),
+        format!(r#""else":{chars}"#),
+    ] {
+        assert!(module.contains(&part), "{part}: {module}");
+    }
 }

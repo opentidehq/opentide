@@ -13,7 +13,7 @@ use opentide_semantics::meaning::{World, visible};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Value, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -39,7 +39,7 @@ use super::meaning::{
     unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
-use super::seen::{Place, lemma_answer_one_string, lemma_element, lemma_seen};
+use super::seen::{Place, lemma_answer_one_string, lemma_element, lemma_seen, one_string};
 use super::{Columns, Event, KEPT, Lowerer};
 
 verus! {
@@ -357,23 +357,25 @@ impl Lowerer<'_> {
         r
     }
 
-    /// The box of a call as a condition: LogScale is told what a box of a form is, and the
-    /// values of the arguments.
+    /// The box of a call as a value: LogScale is told what a box of a form is, and the values
+    /// of the arguments. Where it fails there is no value.
     #[verus_spec(r =>
         with Ghost(values): Ghost<Told>
         requires
             told_of(self.place(*cols), more@, values),
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
-                true_when(w, r, s, says_so(q.env, name@, form_args(q, at) + values(q))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> {
+                let v = one(answer(q.env, name@, form_args(q, at) + values(q)));
+                worth(w, r, s, v) && one_string(v) && v == answer(q.env, name@, form_args(q, at) + values(q))
+            },
     )]
-    pub(super) fn boxed_filter(
+    pub(super) fn boxed_answer(
         &self,
         at: ByteSpan,
         name: &str,
         more: Vec<Argument>,
         cols: &Columns,
-    ) -> Predicate {
+    ) -> Term {
         let mut args = self.told(cols, at);
         proof_decl! { let ghost (heads, rest) = (args@, more@); }
         let mut more = more;
@@ -384,19 +386,18 @@ impl Lowerer<'_> {
         of.on_failure = Some(OnFailure::Missing);
         proof_decl! { let ghost asked = of; }
         let boxed = Term::boxed(of);
-        let value = term(&self.s, boxed, at);
-        proof_decl! { let ghost given = value; }
-        let made = Predicate::truth(value);
-        let r = put(&self.s, made, at);
+        let r = term(&self.s, boxed, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
-                implies true_when(w, r, s, says_so(q.env, name@, form_args(q, at) + values(q))) by {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies {
+                let v = one(answer(q.env, name@, form_args(q, at) + values(q)));
+                worth(w, r, s, v) && one_string(v) && v == answer(q.env, name@, form_args(q, at) + values(q))
+            } by {
                 lemma_form_args(q, at);
                 let args = form_args(q, at) + values(q);
                 let v = answer(q.env, name@, args);
                 lemma_seen(self.place(*cols), q, w, s);
                 lemma_answer_one_string(self.place(*cols), q, w, s, name@, args);
-                assert forall|x: means::Term| #[trigger] says_term(given.formal(), x) implies gives(w, x, s, v) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, v) by {
                     assert(says_term(boxed.formal(), x));
                     let call = x->Opaque_0;
                     assert(box_says(asked, call));
@@ -416,6 +417,38 @@ impl Lowerer<'_> {
                     assert(args[0] == Value::Map(visible(s.row)));
                     lemma_form_box_gives(w, call, s, args);
                 }
+            }
+        }
+        r
+    }
+
+    /// The same as a condition.
+    #[verus_spec(r =>
+        with Ghost(values): Ghost<Told>
+        requires
+            told_of(self.place(*cols), more@, values),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, says_so(q.env, name@, form_args(q, at) + values(q))),
+    )]
+    pub(super) fn boxed_filter(
+        &self,
+        at: ByteSpan,
+        name: &str,
+        more: Vec<Argument>,
+        cols: &Columns,
+    ) -> Predicate {
+        proof_with! { Ghost(values) }
+        let value = self.boxed_answer(at, name, more, cols);
+        proof_decl! { let ghost given = value; }
+        let made = Predicate::truth(value);
+        let r = put(&self.s, made, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, says_so(q.env, name@, form_args(q, at) + values(q))) by {
+                let args = form_args(q, at) + values(q);
+                let v = answer(q.env, name@, args);
+                assert(worth(w, given, s, v));
                 assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, says_so(q.env, name@, args)) by {
                     assert(says(made.formal(), p));
                     lemma_truth_tells(w, p->Truth_0, s, v);

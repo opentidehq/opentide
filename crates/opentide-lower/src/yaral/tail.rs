@@ -1,22 +1,57 @@
 //! What comes after the rows of a query: `dedup`, `order`, `limit`, `select`,
 //! `export` and the options.
 //!
+//! Each step is the node that `steps` says, and `limit`, `dedup` and the columns of groups are
+//! built as `page` and `shows` ask.
+//!
 //! Verus: pending #5246
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{Kind, Line, Part, Query, Says};
+use opentide_yaral::reading::{Kind, Line, Listed, Part, Query, Says};
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::boxes::lemma_grows_on;
 use super::clauses::written_of;
 use super::compare::one_of_reference;
+#[cfg(verus_keep_ghost)]
+use super::expr::{covered, gives_value};
 use super::fields::{self, Raw, Source, Step};
+#[cfg(verus_keep_ghost)]
+use super::fits::{grows, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::after::sorts;
+#[cfg(verus_keep_ghost)]
+use super::page::{
+    dedup_step, is_the_order, lemma_grows_aside, lemma_limits_on, lemma_one_key_more,
+    lemma_one_more, lemma_sorts_to, lemma_worth_on, limits_steps, list_covered, order_covered,
+    order_terms, sorted_parts, sorts_to, terms_worth,
+};
+#[cfg(verus_keep_ghost)]
+use super::shows::{
+    has_column_of, left_listed, lemma_set_from, lemma_set_more, names_column, names_known,
+    one_list, set_listed, shows_step, terms_of,
+};
+#[cfg(verus_keep_ghost)]
+use super::steps::{
+    is_over, is_step, keep_members, listed_names, map_members, names_of, set_members, texts_of,
+    write_members,
+};
 use super::{Ctx, Lowering};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Keys, Limit, Order, Plan, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::each;
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
 use crate::session::Session;
 use crate::words::{BoxRows, Dir, MissingKey, Place};
 
 /// A step after the rows of a query, with what it reads.
+#[verus_verify]
 pub(super) enum After {
     /// The first rows of each group, in an order.
     Keep(u32, Keys<Term>, Order),
@@ -36,40 +71,147 @@ pub(super) enum After {
     Suppression(Boxed),
 }
 
+#[verus_verify]
 impl After {
     /// The rows of `plan` after this step.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            is_over(r.formal(), self, plan.formal()),
+    )]
     pub(super) fn over(self, plan: Plan, at: ByteSpan) -> Plan {
         match self {
-            Self::Keep(n, per, order) => plan.keep(Limit::stated(n), per, order),
+            Self::Keep(n, per, order) => {
+                proof_decl! { let ghost members = keep_members(plan.formal(), n, per, order); }
+                let node = plan.keep(Limit::stated(n), per, order);
+                proof! { assert(is_node(node.formal(), "keep"@, members)); }
+                node.at(at, &[])
+            }
             Self::Select(set) => {
-                let names = set.iter().map(|(name, _)| name.clone()).collect();
-                plan.project(set, names)
+                proof_decl! { let ghost (from, all) = (plan.formal(), set@); }
+                let names = names_in(&set);
+                proof! { assert(each(names@)->List_0 =~= listed_names(names_of(all))->List_0); }
+                let node = plan.project(set, names);
+                proof! { assert(is_node(node.formal(), "map"@, map_members(from, all, "keep"@, names_of(all)))); }
+                node.at(at, &[])
             }
-            Self::Unselect(names) => plan.without(names),
-            Self::Write(table, set, _) if set.is_empty() => plan.write(&table),
-            Self::Write(table, mut set, joined) => {
-                let field = |name: &str| Term::field(name, None).at(at, &[]);
-                let aside = |name: &str| format!("$joined.{name}");
-                let mut names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
-                names.retain(|name| !joined.contains(name));
-                names.extend(joined.iter().map(|name| aside(name)));
-                set.extend(joined.iter().map(|name| (aside(name), field(name))));
-                let plan = plan.map(set).at(at, &[]).write(&table).at(at, &[]);
-                if joined.is_empty() {
-                    return plan.without(names).at(at, &[]);
+            Self::Unselect(names) => without(plan, names, at),
+            Self::Write(table, set, joined) => {
+                if set.is_empty() {
+                    plan.write(&table).at(at, &[])
+                } else if joined.is_empty() {
+                    proof_decl! { let ghost all = set@; }
+                    let names = names_in(&set);
+                    proof! { assert(texts_of(names@) =~= names_of(all)); }
+                    let sets = plan.map(set).at(at, &[]);
+                    proof_decl! { let ghost sets_json = sets.formal(); }
+                    let row = sets.write(&table).at(at, &[]);
+                    proof! {
+                        assert(is_step(sets_json, "map"@, set_members(plan.formal(), all)));
+                        assert(is_step(row.formal(), "write"@, write_members(sets_json, table@)));
+                    }
+                    without(row, names, at)
+                } else {
+                    written_beside(plan, &table, set, &joined, at)
                 }
-                let back = joined
-                    .iter()
-                    .map(|name| (name.clone(), field(&aside(name))));
-                plan.map(back.collect()).at(at, &[]).without(names)
             }
-            Self::Export(of) => Plan::boxed(of, vec![plan], BoxRows::Each).sets(Vec::new()),
-            Self::Option(of) => Plan::boxed(of, vec![plan], BoxRows::Any),
-            Self::Suppression(of) => Plan::boxed(of, vec![plan], BoxRows::Some).sets(Vec::new()),
+            Self::Export(of) => Plan::boxed(of, vec![plan], BoxRows::Each)
+                .sets(Vec::new())
+                .at(at, &[]),
+            Self::Option(of) => Plan::boxed(of, vec![plan], BoxRows::Any).at(at, &[]),
+            Self::Suppression(of) => Plan::boxed(of, vec![plan], BoxRows::Some)
+                .sets(Vec::new())
+                .at(at, &[]),
         }
-        .at(at, &[])
     }
+}
+
+/// The rows of `plan` without these columns.
+#[verus_spec(r =>
+    ensures
+        is_step(
+            r.formal(),
+            "map"@,
+            map_members(plan.formal(), Seq::empty(), "drop"@, texts_of(names@)),
+        ),
+)]
+fn without(plan: Plan, names: Vec<String>, at: ByteSpan) -> Plan {
+    proof! { assert(each(names@)->List_0 =~= listed_names(texts_of(names@))->List_0); }
+    proof_decl! { let ghost members = map_members(plan.formal(), Seq::empty(), "drop"@, texts_of(names@)); }
+    let node = plan.without(names);
+    proof! { assert(is_node(node.formal(), "map"@, members)); }
+    node.at(at, &[])
+}
+
+/// Whether one of some columns has this name.
+#[verus_spec(r =>
+    ensures
+        r == (exists|k: int| 0 <= k < set@.len() && (#[trigger] set@[k]).0@ == name@),
+)]
+fn has_column(set: &[(String, Term)], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= set@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] set@[k]).0@ != name@,
+        decreases set@.len() - i,
+    ))]
+    while i < set.len() {
+        if set[i].0.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The names of some columns.
+#[verus_spec(r =>
+    ensures
+        texts_of(r@) == names_of(set@),
+)]
+fn names_in(set: &[(String, Term)]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(set.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= set@.len(),
+            names@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ == set@[k].0@,
+        decreases set@.len() - i,
+    ))]
+    while i < set.len() {
+        names.push(set[i].0.clone());
+        i += 1;
+    }
+    proof! { assert(texts_of(names@) =~= names_of(set@)); }
+    names
+}
+
+/// The rows of `plan`, sent to a table that they were joined with: its columns that the
+/// join made are put aside while the rows are sent, and are there again after it.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
+fn written_beside(
+    plan: Plan,
+    table: &str,
+    mut set: Vec<(String, Term)>,
+    joined: &[String],
+    at: ByteSpan,
+) -> Plan {
+    let field = |name: &str| Term::field(name, None).at(at, &[]);
+    let aside = |name: &str| format!("$joined.{name}");
+    let mut names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
+    names.retain(|name| !joined.contains(name));
+    names.extend(joined.iter().map(|name| aside(name)));
+    set.extend(joined.iter().map(|name| (aside(name), field(name))));
+    let plan = plan.map(set).at(at, &[]).write(table).at(at, &[]);
+    let back = joined
+        .iter()
+        .map(|name| (name.clone(), field(&aside(name))));
+    plan.map(back.collect())
+        .at(at, &[])
+        .without(names)
+        .at(at, &[])
 }
 
 /// A literal `true` of an option.
@@ -99,24 +241,7 @@ impl Lowering<'_, '_> {
     pub(super) fn tail(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
         let ctx = if grouped { Ctx::Grouped } else { Ctx::Above };
         let mut steps = Vec::new();
-        for section in &parts.dedup {
-            let place = self.session.place(section.at);
-            let per: Vec<Term> = section
-                .of
-                .iter()
-                .map(|e| {
-                    let typed = self.typed(e);
-                    let key = self.value(e, ctx, 0);
-                    self.search_key(key, typed, place)
-                })
-                .collect();
-            if per.is_empty() {
-                continue;
-            }
-            self.session.stage(section.at);
-            let per = Keys::by(per, MissingKey::Same);
-            steps.push((After::Keep(1, per, Order::default()), place));
-        }
+        self.deduped(parts, ctx, &mut steps);
         let deduplicated = steps.len();
         let order = self.sorted(parts, ctx, &mut steps);
         // Before `select`, which may leave out what is sent to a table.
@@ -194,53 +319,20 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// `select` and `unselect`.
-    // unproved(pending #5246)
-    fn columns(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) {
-        for section in parts.select.iter().chain(&parts.unselect) {
-            self.session.stage(section.at);
-            if self.staged {
-                self.session.leave_out(
-                    section.at,
-                    "what a stage shows changes no row and no variable of it",
-                );
-            }
-        }
-        if self.staged {
-            return;
-        }
-        for section in &parts.select {
-            let mut shown = BTreeSet::new();
-            let mut set: Vec<(String, Term)> = Vec::new();
-            for e in &section.of {
-                let (name, value) = self.shown(e, ctx);
-                // Two keys of one map show the map once.
-                if shown.insert(name.clone()) {
-                    set.push((name, value));
-                }
-            }
-            steps.push((After::Select(set), self.session.place(section.at)));
-        }
-        for section in &parts.unselect {
-            let names = self.left_out(&section.of, ctx);
-            steps.push((After::Unselect(names), self.session.place(section.at)));
-        }
-    }
-
-    /// The columns that `unselect` names. Of a map or a repeated field they are
+    /// The columns of events that `unselect` names. Of a map or a repeated field they are
     /// the whole and those that the query made of its keys and elements.
     // unproved(pending #5246)
-    fn left_out(&mut self, of: &[Part], ctx: Ctx) -> Vec<String> {
+    #[verus_verify(external_body)]
+    fn left_above(&mut self, of: &[Part]) -> Vec<String> {
         let mut names = Vec::new();
         let mut fields = BTreeSet::new();
         for e in of {
             let whole = self.container(e).or_else(|| self.locate(e));
             match (whole, &e.is) {
-                (Some((input, path)), _) if ctx == Ctx::Above => {
+                (Some((input, path)), _) => {
                     fields.insert((input, fields::written(&path.steps)));
                 }
-                // A field that no group has is no column of theirs, and one of an
-                // event that nothing reads is none at all.
+                // One of an event that nothing reads is no column at all.
                 (_, Kind::Field(path)) => {
                     names.extend(self.grouped_by(path).map(str::to_owned));
                 }
@@ -287,39 +379,6 @@ impl Lowering<'_, '_> {
         false
     }
 
-    /// `order` and `limit`. Gives the order that a `limit` cuts, or none.
-    // unproved(pending #5246)
-    fn sorted(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) -> Order {
-        let mut order = Vec::new();
-        let mut cut = Vec::new();
-        for section in &parts.order {
-            // Nothing is read for a sort that is left out: a repeated field
-            // read here is a row for each of its values.
-            if parts.limit.is_empty() {
-                if !parts.limit_unsaid {
-                    self.session.stage(section.at);
-                    self.session
-                        .leave_out(section.at, "a sort that nothing cuts changes no row");
-                }
-                continue;
-            }
-            for (value, down) in &section.by {
-                let term = self.value(value, ctx, 0);
-                let dir = if *down { Dir::Desc } else { Dir::Asc };
-                cut.push((term.again(), Choice::of(dir), Choice::of(Place::Last)));
-                order.push((term, Choice::of(dir), Choice::of(Place::Last)));
-            }
-        }
-        for section in &parts.limit {
-            // More rows than a module can say is all of them.
-            self.session.stage(section.at);
-            let sort = Order(std::mem::take(&mut order));
-            let place = self.session.place(section.at);
-            steps.push((After::Keep(section.most, Keys::None, sort), place));
-        }
-        Order(cut)
-    }
-
     /// The options that a module says something of.
     // unproved(pending #5246)
     fn options(&mut self, parts: &Query, steps: &mut Vec<(After, ByteSpan)>) {
@@ -350,34 +409,15 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// A column that `select` shows, and its value.
-    ///
-    /// Of a map and of a repeated field the page returns the whole, also where
-    /// one key or place is written, and what is shown changes no search. So it
-    /// is read of the event itself and not of a copy with one element.
-    // unproved(pending #5246)
-    fn shown(&mut self, e: &Part, ctx: Ctx) -> (String, Term) {
-        let name = self.column_name(e);
-        let Some((input, path)) = self.container(e).filter(|_| ctx == Ctx::Above) else {
-            return (name, self.value(e, ctx, 0));
-        };
-        let place = self.session.place(e.at);
-        let value = match self.inputs.get_mut(input) {
-            Some(one) => {
-                if one.source == Source::Graph {
-                    one.table.insert(one_of_reference(&path));
-                }
-                let column = one.whole(&path, place);
-                self.named(input, &column, ctx)
-            }
-            None => Term::constant(Constant::Missing),
-        };
-        (fields::written(&path.steps), value.at(place, &[]))
-    }
-
     /// The input and the path of the whole map or repeated field that a field
     /// of an event or an entity reads a part of, or nothing where it reads none.
     // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            !(e.is is Field || e.is is Column) ==> r is None,
+    )]
     fn container(&mut self, e: &Part) -> Option<(usize, fields::Path)> {
         let (input, path) = self.locate(e)?;
         let source = &self.inputs.get(input)?.source;
@@ -403,17 +443,6 @@ impl Lowering<'_, '_> {
         let whole = fields::walk(root, &names);
         let part = whole.steps.len() != path.steps.len() || whole.repeats();
         part.then_some((input, whole))
-    }
-
-    /// The column that `select` and `unselect` name.
-    // unproved(pending #5246)
-    pub(super) fn column_name(&self, e: &Part) -> String {
-        match &e.is {
-            Kind::Field(path) => self
-                .grouped_by(path)
-                .map_or_else(|| written_of(path), str::to_owned),
-            _ => written_alone(self.session, e),
-        }
     }
 
     /// `%table.write_row(column: value)`: the rows, with the values beside them
@@ -449,7 +478,558 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// `dedup`: one row of each key, for each section of it.
+    #[verus_spec(
+        ensures
+            proved_in(*old(self)) && parts.dedup@.len() == 1 && parts.dedup@[0].of@.len() > 0
+                && list_covered(parts.dedup@[0].of@) ==> {
+                &&& grows(*old(self), *final(self))
+                &&& final(steps)@.len() == old(steps)@.len() + 1
+                &&& final(steps)@.take(old(steps)@.len() as int) == old(steps)@
+                &&& dedup_step(
+                    *old(self),
+                    *final(self),
+                    ctx,
+                    parts.dedup@[0].of@,
+                    final(steps)@.last().0,
+                )
+            },
+    )]
+    fn deduped(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) {
+        let mut n = 0;
+        proof_decl! {
+            let ghost first = *self;
+            let ghost was = steps@;
+            let ghost proved = proved_in(*self) && parts.dedup@.len() == 1
+                && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.dedup@.len(),
+                proved == (proved_in(first) && parts.dedup@.len() == 1
+                    && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@)),
+                proved && n == 0 ==> *self == first && steps@ == was,
+                proved && n == 1 ==> grows(first, *self) && steps@.len() == was.len() + 1
+                    && steps@.take(was.len() as int) == was
+                    && dedup_step(first, *self, ctx, parts.dedup@[0].of@, steps@.last().0),
+            decreases parts.dedup@.len() - n,
+        ))]
+        while n < parts.dedup.len() {
+            let section = &parts.dedup[n];
+            n += 1;
+            let place = self.session.place(section.at);
+            let per = self.keys_of(&section.of, ctx, place);
+            if per.is_empty() {
+                continue;
+            }
+            proof_decl! { let ghost (before, terms) = (*self, per@); }
+            self.session.stage(section.at);
+            let per = Keys::by(per, MissingKey::Same);
+            steps.push((After::Keep(1, per, Order(Vec::new())), place));
+            proof! {
+                if proved {
+                    lemma_grows_aside(before, *self);
+                    lemma_worth_on(first, before, *self, ctx, terms, section.of@, true);
+                    assert(steps@.take(was.len() as int) =~= was);
+                }
+            }
+        }
+    }
+
+    /// The keys that a section of `dedup` lists.
+    #[verus_spec(r =>
+        ensures
+            proved_in(*old(self)) && list_covered(of@) ==> grows(*old(self), *final(self))
+                && terms_worth(*old(self), *final(self), ctx, r@, of@, true),
+    )]
+    fn keys_of(&mut self, of: &[Part], ctx: Ctx, place: ByteSpan) -> Vec<Term> {
+        let mut per: Vec<Term> = Vec::with_capacity(of.len());
+        let mut i = 0;
+        proof_decl! {
+            let ghost first = *self;
+            let ghost proved = proved_in(*self) && list_covered(of@);
+        }
+        proof! { lemma_grows_aside(first, *self); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                proved == (proved_in(first) && list_covered(of@)),
+                proved ==> grows(first, *self) && proved_in(*self)
+                    && terms_worth(first, *self, ctx, per@, of@.take(i as int), true),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            let e = &of[i];
+            proof_decl! { let ghost (was, terms) = (*self, per@); }
+            let typed = self.typed(e);
+            let term = self.value(e, ctx, 0);
+            proof_decl! { let ghost bare = term; }
+            let key = self.search_key(term, typed, place);
+            proof_decl! { let ghost made = key; }
+            per.push(key);
+            proof! {
+                if proved {
+                    assert(covered(of@[i as int], 0));
+                    assert(gives_value(was, *self, bare, *e, ctx, 0));
+                    lemma_one_more(first, was, *self, ctx, terms, of@.take(i as int), bare, made, *e, true);
+                    assert(per@ =~= terms.push(made));
+                    assert(of@.take(i as int).push(*e) =~= of@.take(i + 1));
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(of@.take(of@.len() as int) =~= of@); }
+        per
+    }
+
+    /// `order` and `limit`. Gives the order that a `limit` cuts, or none.
+    #[verus_spec(r =>
+        ensures
+            proved_in(*old(self)) && order_covered(*parts) && parts.limit@.len() > 0 ==> {
+                &&& grows(*old(self), *final(self))
+                &&& is_the_order(*old(self), *final(self), ctx, r, sorts(*parts))
+                &&& limits_steps(
+                    *old(self),
+                    *final(self),
+                    ctx,
+                    *parts,
+                    old(steps)@,
+                    final(steps)@,
+                    parts.limit@.len() as int,
+                )
+            },
+            parts.limit@.len() == 0 ==> r.0@.len() == 0 && final(steps)@ == old(steps)@,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of it is the proof")
+    )]
+    fn sorted(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) -> Order {
+        // Nothing is read for a sort that is left out: a repeated field read here is a row
+        // for each of its values.
+        if parts.limit.is_empty() {
+            if !parts.limit_unsaid {
+                self.unsorted(parts);
+            }
+            return Order(Vec::new());
+        }
+        let mut order = Order(Vec::new());
+        let mut cut = Order(Vec::new());
+        let mut n = 0;
+        proof_decl! {
+            let ghost first = *self;
+            let ghost was = steps@;
+            let ghost proved = proved_in(*self) && order_covered(*parts);
+        }
+        proof! {
+            lemma_grows_aside(first, *self);
+            if parts.order@.len() > 0 {
+                lemma_sorts_to(*parts, 0);
+            } else {
+                assert(sorts_to(*parts, 0) =~= Seq::<(Part, bool)>::empty());
+                assert(sorts(*parts) =~= Seq::<(Part, bool)>::empty());
+            }
+            assert(order_terms(order) =~= Seq::<Term>::empty());
+            assert(order_terms(cut) =~= Seq::<Term>::empty());
+            assert(sorted_parts(sorts_to(*parts, 0)) =~= Seq::<Part>::empty());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.order@.len(),
+                steps@ == was,
+                proved == (proved_in(first) && order_covered(*parts)),
+                n == parts.order@.len() ==> sorts_to(*parts, n as int) == sorts(*parts),
+                proved ==> grows(first, *self) && proved_in(*self)
+                    && is_the_order(first, *self, ctx, order, sorts_to(*parts, n as int))
+                    && is_the_order(first, *self, ctx, cut, sorts_to(*parts, n as int)),
+            decreases parts.order@.len() - n,
+        ))]
+        while n < parts.order.len() {
+            let section = &parts.order[n];
+            let mut i = 0;
+            proof! {
+                lemma_sorts_to(*parts, n as int);
+                assert(sorts_to(*parts, n as int) + section.by@.take(0) =~= sorts_to(*parts, n as int));
+            }
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n < parts.order@.len(),
+                    *section == parts.order@[n as int],
+                    i <= section.by@.len(),
+                    steps@ == was,
+                    proved == (proved_in(first) && order_covered(*parts)),
+                    proved ==> grows(first, *self) && proved_in(*self)
+                        && is_the_order(first, *self, ctx, order, sorts_to(*parts, n as int) + section.by@.take(i as int))
+                        && is_the_order(first, *self, ctx, cut, sorts_to(*parts, n as int) + section.by@.take(i as int)),
+                decreases section.by@.len() - i,
+            ))]
+            while i < section.by.len() {
+                let (value, down) = &section.by[i];
+                proof_decl! { let ghost (before, o, c) = (*self, order, cut); }
+                let term = self.value(value, ctx, 0);
+                proof_decl! { let ghost made = term; }
+                let dir = if *down { Dir::Desc } else { Dir::Asc };
+                cut.0
+                    .push((term.again(), Choice::of(dir), Choice::of(Place::Last)));
+                order
+                    .0
+                    .push((term, Choice::of(dir), Choice::of(Place::Last)));
+                proof! {
+                    if proved {
+                        let one = section.by@[i as int];
+                        let by = sorts_to(*parts, n as int) + section.by@.take(i as int);
+                        assert(covered(parts.order@[n as int].by@[i as int].0, 0));
+                        assert(gives_value(before, *self, made, one.0, ctx, 0));
+                        let (x, y) = (order.0@.last(), cut.0@.last());
+                        lemma_one_key_more(first, before, *self, ctx, o, order, by, one, made, x.1, x.2);
+                        lemma_one_key_more(first, before, *self, ctx, c, cut, by, one, made, y.1, y.2);
+                        assert(by.push(one) =~= sorts_to(*parts, n as int) + section.by@.take(i + 1));
+                    }
+                }
+                i += 1;
+            }
+            proof! { assert(section.by@.take(section.by@.len() as int) =~= section.by@); }
+            n += 1;
+            proof! {
+                if n == parts.order@.len() {
+                    lemma_sorts_to(*parts, n - 1);
+                }
+            }
+        }
+        let mut n = 0;
+        let mut sort = order;
+        proof! { assert(steps@.take(was.len() as int) =~= was); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.limit@.len(),
+                proved == (proved_in(first) && order_covered(*parts)),
+                proved ==> grows(first, *self)
+                    && is_the_order(first, *self, ctx, cut, sorts(*parts))
+                    && limits_steps(first, *self, ctx, *parts, was, steps@, n as int)
+                    && if n == 0 {
+                        is_the_order(first, *self, ctx, sort, sorts(*parts))
+                    } else {
+                        sort.0@.len() == 0
+                    },
+            decreases parts.limit@.len() - n,
+        ))]
+        while n < parts.limit.len() {
+            let section = &parts.limit[n];
+            proof_decl! { let ghost (before, steps_before, given) = (*self, steps@, sort); }
+            // More rows than a module can say is all of them.
+            self.session.stage(section.at);
+            let place = self.session.place(section.at);
+            steps.push((After::Keep(section.most, Keys::None, sort), place));
+            sort = Order(Vec::new());
+            proof! {
+                if proved {
+                    lemma_grows_aside(before, *self);
+                    lemma_limits_on(first, before, *self, ctx, *parts, was, steps_before, n as int);
+                    lemma_worth_on(first, before, *self, ctx, order_terms(cut), sorted_parts(sorts(*parts)), false);
+                    if n == 0 {
+                        lemma_worth_on(first, before, *self, ctx, order_terms(given), sorted_parts(sorts(*parts)), false);
+                    }
+                    assert(steps@.take(was.len() as int) =~= steps_before.take(was.len() as int));
+                    assert forall|k: int| 0 <= k < n implies #[trigger] steps@[was.len() + k]
+                        == steps_before[was.len() + k] by {}
+                }
+            }
+            n += 1;
+        }
+        cut
+    }
+
+    /// `select` and `unselect`.
+    #[verus_spec(
+        ensures
+            proved_in(*old(self)) && !old(self).staged && ctx is Grouped && one_list(*parts) ==> {
+                &&& grows(*old(self), *final(self))
+                &&& final(steps)@.len() == old(steps)@.len() + 1
+                &&& final(steps)@.take(old(steps)@.len() as int) == old(steps)@
+                &&& shows_step(*old(self), *final(self), ctx, *parts, final(steps)@.last().0)
+            },
+    )]
+    fn columns(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) {
+        proof_decl! {
+            let ghost first = *self;
+            let ghost was = steps@;
+            let ghost proved = proved_in(*self) && !self.staged && ctx is Grouped && one_list(*parts);
+        }
+        self.staged_lists(&parts.select);
+        self.staged_lists(&parts.unselect);
+        if self.staged {
+            return;
+        }
+        proof_decl! { let ghost told = *self; }
+        proof! { lemma_grows_aside(first, *self); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.select@.len(),
+                told == (Lowering { session: told.session, ..first }),
+                grows(first, told),
+                proved == (proved_in(first) && !first.staged && ctx is Grouped && one_list(*parts)),
+                proved && i == 0 ==> *self == told && steps@ == was,
+                proved && i == 1 ==> grows(first, *self) && steps@.len() == was.len() + 1
+                    && steps@.take(was.len() as int) == was
+                    && shows_step(first, *self, ctx, *parts, steps@.last().0),
+            decreases parts.select@.len() - i,
+        ))]
+        while i < parts.select.len() {
+            let section = &parts.select[i];
+            proof_decl! { let ghost before = *self; }
+            let set = self.set_of(&section.of, ctx);
+            proof! {
+                if proved {
+                    lemma_grows_on(first, before, *self);
+                    if set@.len() == section.of@.len() {
+                        lemma_set_from(first, before, *self, ctx, set@, section.of@);
+                    }
+                }
+            }
+            steps.push((After::Select(set), self.session.place(section.at)));
+            proof! {
+                if proved {
+                    assert(steps@.take(was.len() as int) =~= was);
+                }
+            }
+            i += 1;
+        }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.unselect@.len(),
+                told == (Lowering { session: told.session, ..first }),
+                grows(first, told),
+                proved == (proved_in(first) && !first.staged && ctx is Grouped && one_list(*parts)),
+                proved && parts.select@.len() == 0 && n == 0 ==> *self == told && steps@ == was,
+                proved && (parts.select@.len() == 1 || n == 1) ==> grows(first, *self)
+                    && steps@.len() == was.len() + 1 && steps@.take(was.len() as int) == was
+                    && shows_step(first, *self, ctx, *parts, steps@.last().0),
+            decreases parts.unselect@.len() - n,
+        ))]
+        while n < parts.unselect.len() {
+            let section = &parts.unselect[n];
+            let names = self.left_out(&section.of, ctx);
+            steps.push((After::Unselect(names), self.session.place(section.at)));
+            proof! {
+                if proved {
+                    assert(steps@.take(was.len() as int) =~= was);
+                }
+            }
+            n += 1;
+        }
+    }
+
+    /// Says of each section that it is a stage's part, and in a stage that it is left out.
+    #[verus_spec(
+        ensures
+            *final(self) == (Lowering { session: final(self).session, ..*old(self) }),
+            !old(self).staged ==> final(self).session.source() == old(self).session.source()
+                && final(self).session.large() == old(self).session.large(),
+    )]
+    fn staged_lists(&mut self, sections: &[Listed]) {
+        let mut i = 0;
+        proof_decl! { let ghost first = *self; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= sections@.len(),
+                *self == (Lowering { session: self.session, ..first }),
+                !first.staged ==> self.session.source() == first.session.source()
+                    && self.session.large() == first.session.large(),
+            decreases sections@.len() - i,
+        ))]
+        while i < sections.len() {
+            let at = sections[i].at;
+            self.session.stage(at);
+            if self.staged {
+                self.session.leave_out(
+                    at,
+                    "what a stage shows changes no row and no variable of it",
+                );
+            }
+            i += 1;
+        }
+    }
+
+    /// The columns that `unselect` names.
+    #[verus_spec(r =>
+        ensures
+            ctx is Grouped ==> *final(self) == *old(self) && left_listed(*old(self), r@, of@),
+    )]
+    fn left_out(&mut self, of: &[Part], ctx: Ctx) -> Vec<String> {
+        if matches!(ctx, Ctx::Above) {
+            return self.left_above(of);
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut i = 0;
+        proof_decl! { let ghost first = *self; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                *self == first,
+                (forall|k: int| 0 <= k < i ==> has_column_of(first, #[trigger] of@[k])) ==> {
+                    &&& names@.len() == i
+                    &&& forall|k: int|
+                        0 <= k < i ==> names_column(first, of@[k], (#[trigger] names@[k])@)
+                },
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            let e = &of[i];
+            proof! { assert(e == of@[i as int]); }
+            // A field that no group has is no column of theirs.
+            let gone = match &e.is {
+                Kind::Field(path) => self.grouped_by(path).is_none(),
+                _ => false,
+            };
+            if !gone {
+                names.push(self.column_name(e));
+            }
+            i += 1;
+        }
+        names
+    }
+
+    /// The columns that a section of `select` lists, with their values: two keys of one map
+    /// show the map once.
+    #[verus_spec(r =>
+        ensures
+            r@.len() <= of@.len(),
+            proved_in(*old(self)) && list_covered(of@) && names_known(of@, ctx) ==> {
+                &&& grows(*old(self), *final(self))
+                &&& r@.len() == of@.len() ==> set_listed(*old(self), *final(self), ctx, r@, of@)
+            },
+    )]
+    fn set_of(&mut self, of: &[Part], ctx: Ctx) -> Vec<(String, Term)> {
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        proof_decl! {
+            let ghost first = *self;
+            let ghost proved = proved_in(*self) && list_covered(of@) && names_known(of@, ctx);
+        }
+        proof! {
+            lemma_grows_aside(first, *self);
+            assert(terms_of(set@) =~= Seq::<Term>::empty());
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                set@.len() <= i,
+                proved == (proved_in(first) && list_covered(of@) && names_known(of@, ctx)),
+                proved ==> grows(first, *self) && proved_in(*self),
+                proved && set@.len() == i ==> set_listed(first, *self, ctx, set@, of@.take(i as int)),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            let e = &of[i];
+            proof_decl! { let ghost (was, before) = (*self, set@); }
+            let (name, value) = self.shown(e, ctx);
+            let new = !has_column(&set, &name);
+            proof_decl! { let ghost (x, term) = (name, value); }
+            if new {
+                set.push((name, value));
+            }
+            proof! {
+                if proved {
+                    assert(covered(of@[i as int], 0));
+                    lemma_set_more(first, was, *self, ctx, before, of@.take(i as int), x, term, *e);
+                    assert(of@.take(i as int).push(*e) =~= of@.take(i + 1));
+                }
+            }
+            i += 1;
+        }
+        proof! { assert(of@.take(of@.len() as int) =~= of@); }
+        set
+    }
+
+    /// A column that `select` shows, and its value. Of a map and of a repeated field it is
+    /// the whole ([`Self::shown_whole`]).
+    #[verus_spec(r =>
+        ensures
+            covered(*e, 0) && (ctx is Grouped || e.is is Variable) ==> gives_value(
+                *old(self),
+                *final(self),
+                r.1,
+                *e,
+                ctx,
+                0,
+            ) && names_column(*old(self), *e, r.0@),
+    )]
+    fn shown(&mut self, e: &Part, ctx: Ctx) -> (String, Term) {
+        let whole = if matches!(ctx, Ctx::Above) {
+            self.container(e)
+        } else {
+            None
+        };
+        if let Some((input, path)) = whole {
+            return self.shown_whole(e, input, &path, ctx);
+        }
+        let name = self.column_name(e);
+        (name, self.value(e, ctx, 0))
+    }
+
+    /// The whole that `select` shows of a field, and its column.
+    ///
+    /// Of a map and of a repeated field the page returns the whole, also where
+    /// one key or place is written, and what is shown changes no search. So it
+    /// is read of the event itself and not of a copy with one element.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn shown_whole(
+        &mut self,
+        e: &Part,
+        input: usize,
+        path: &fields::Path,
+        ctx: Ctx,
+    ) -> (String, Term) {
+        let place = self.session.place(e.at);
+        let value = match self.inputs.get_mut(input) {
+            Some(one) => {
+                if one.source == Source::Graph {
+                    one.table.insert(one_of_reference(path));
+                }
+                let column = one.whole(path, place);
+                self.named(input, &column, ctx)
+            }
+            None => Term::constant(Constant::Missing),
+        };
+        (fields::written(&path.steps), value.at(place, &[]))
+    }
+
+    /// The column that `select` and `unselect` name.
+    #[verus_spec(r =>
+        ensures
+            names_column(*self, *e, r@),
+    )]
+    pub(super) fn column_name(&self, e: &Part) -> String {
+        match &e.is {
+            Kind::Field(path) => match self.grouped_by(path) {
+                Some(column) => column.to_owned(),
+                None => written_of(path),
+            },
+            Kind::Variable(name) => name.clone(),
+            _ => written_alone(self.session, e),
+        }
+    }
+
+    /// Says of each `order` that nothing cuts that it is left out.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn unsorted(&mut self, parts: &Query) {
+        for section in &parts.order {
+            self.session.stage(section.at);
+            self.session
+                .leave_out(section.at, "a sort that nothing cuts changes no row");
+        }
+    }
+}
+
 /// The text of what is no field, as a column's name.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
 fn written_alone(session: &Session<'_>, e: &Part) -> String {
     session.written(e.at).trim_start_matches('$').to_owned()
 }
