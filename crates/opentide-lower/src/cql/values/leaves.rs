@@ -164,6 +164,8 @@ spec fn shown_of(name: Text) -> Option<Shown> {
         Some(Shown::MonthName)
     } else if name == "time:millisecond"@ {
         Some(Shown::Millisecond)
+    } else if name == "time:weekOfYear"@ {
+        Some(Shown::Week)
     } else {
         None
     }
@@ -731,6 +733,8 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Time(Shown::MonthName))
     } else if name == "time:millisecond" {
         Some(Leaf::Time(Shown::Millisecond))
+    } else if name == "time:weekOfYear" {
+        Some(Leaf::Time(Shown::Week))
     } else if math_of_one(name) {
         Some(Leaf::Math)
     } else if name == "text:length" {

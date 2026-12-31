@@ -6,17 +6,17 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, date_part, function, get, some_missing};
+use opentide_semantics::function::{call, date_part, function, get};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{Operation, arithmetic, cast, fraction, modulo, number, whole};
+use opentide_semantics::number::{cast, fraction, modulo, number, whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{civil, fits};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::{
     dated::{day_name, month_name},
@@ -30,12 +30,12 @@ use crate::called::{comes_out, lemma_call_worth, made_call};
 use crate::cast::count as count_of;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Duration, Term};
+use crate::form::{Duration, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{each, says_term, terms_say};
+use crate::made::says_term;
 use crate::placed::{plain_term, term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_known, lemma_text_worth, worth};
+use crate::told::{lemma_text_worth, worth};
 use crate::words::{DatePart, Fraction};
 
 use super::super::Lowerer;
@@ -44,10 +44,10 @@ use super::super::elements::lemma_list;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::times::{TimePart, part_of, part_value};
 #[cfg(verus_keep_ghost)]
-use super::super::terms::by_name;
-#[cfg(verus_keep_ghost)]
 use super::made::reads_as;
 use super::part_term;
+#[cfg(verus_keep_ghost)]
+use super::weeks::{iso_week, seen, target_of};
 #[cfg(verus_keep_ghost)]
 use super::{lemma_part_of, time_part};
 
@@ -70,6 +70,8 @@ pub(in crate::cql) enum Shown {
     MonthName,
     /// `time:millisecond()`.
     Millisecond,
+    /// `time:weekOfYear()`.
+    Week,
 }
 
 /// The part of a time that is shown.
@@ -79,6 +81,7 @@ pub(in crate::cql) open spec fn shown_part(shown: Shown) -> TimePart {
         Shown::DayName => TimePart::DayName,
         Shown::MonthName => TimePart::MonthName,
         Shown::Millisecond => TimePart::Millisecond,
+        Shown::Week => TimePart::Week,
     }
 }
 
@@ -213,43 +216,6 @@ proof fn lemma_get_name(e: Env, month: bool, k: int)
         lemma_get(e, args, inner);
         reveal(call);
         assert(!(args[0] is Missing) && !(args[1] is Missing));
-    }
-}
-
-/// `subtract` of two values.
-#[verifier::spinoff_prover]
-proof fn lemma_subtract(e: Env, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
-    ensures
-        function(e, means::Function::Subtract, args, inner) == Ok::<Value, Stop>(
-            arithmetic(Operation::Subtract, args[0], args[1]),
-        ),
-{
-    reveal(function);
-}
-
-/// A whole number less one.
-#[verifier::spinoff_prover]
-proof fn lemma_one_less(e: Env, k: int)
-    requires
-        1 <= k <= 12,
-    ensures
-        comes_out(
-            e,
-            means::Function::Subtract,
-            seq![Value::Int(k), Value::Int(1)],
-            Value::Int(k - 1),
-        ),
-{
-    let args = seq![Value::Int(k), Value::Int(1)];
-    assert(arithmetic(Operation::Subtract, args[0], args[1]) == Value::Int(k - 1));
-    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-        call(e, means::Function::Subtract, args, false, inner) == Ok::<Value, Stop>(
-            Value::Int(k - 1),
-        ) by {
-        lemma_subtract(e, args, inner);
-        reveal(call);
-        assert(args.map_values(|v: Value| one(v)) =~= args);
-        assert(!some_missing(args));
     }
 }
 
@@ -423,7 +389,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost asked = number; }
         let one = self.whole(1, at);
         proof_decl! { let ghost first = one; }
-        let index = self.two("subtract", number, one, at);
+        let index = self.moved_by(false, number, one, at);
         proof_decl! { let ghost place = index; }
         let all = self.names_list(month, at);
         proof_decl! { let ghost listed = all; }
@@ -441,17 +407,8 @@ impl Lowerer<'_> {
                 #![trigger worth(w, asked, s, Value::Int(k))]
                 worth(w, asked, s, Value::Int(k)) && 1 <= k <= names_count(month) implies
                     worth(w, r, s, Value::Str(name_of(month, k))) by {
-                let subtract = means::Function::Subtract;
-                let both = seq![asked, first];
-                assert(made_call(place, subtract, both)) by {
-                    assert forall|x: means::Term| #[trigger] says_term(place.formal(), x) implies (
-                    x matches means::Term::Call(g, xs, false) && g == subtract && terms_say(each(both), xs)) by {
-                        lemma_known("subtract"@, each(both), x->Call_0);
-                    }
-                }
                 assert(worth(w, first, s, Value::Int(1)));
-                lemma_one_less(w.env, k);
-                lemma_call_worth(w, place, subtract, both, s, seq![Value::Int(k), Value::Int(1)], Value::Int(k - 1));
+                assert(worth(w, place, s, Value::Int(k - 1)));
                 assert(worth(w, listed, s, Value::List(names(month))));
                 lemma_get_name(w.env, month, k - 1);
                 lemma_call_worth(w, r, means::Function::Get, given, s, seq![Value::List(names(month)), Value::Int(k - 1)], Value::Str(name_of(month, k)));
@@ -460,33 +417,37 @@ impl Lowerer<'_> {
         r
     }
 
-    /// What a function shows of a time that is there, in the zone that an option names.
+    /// What a function shows of a time that is there, in the zone that is written or the
+    /// query's.
     #[verus_spec(r =>
+        requires
+            written matches Some(zone) ==> zone@.len() > 0,
         ensures
-            forall|w: World, s: Scope, millis: int, target: Text|
-                #![trigger worth(w, of, s, timed_at(millis)), reads_as(w, zone.formal(), target)]
-                reads_as(w, zone.formal(), target) && worth(w, of, s, timed_at(millis))
-                    && fits(millis * 1_000_000) ==> worth(w, r, s, part_of(shown_part(shown), millis, target)),
+            forall|w: World, s: Scope, millis: int|
+                #![trigger worth(w, of, s, timed_at(millis))]
+                worth(w, of, s, timed_at(millis)) && fits(millis * 1_000_000) ==>
+                    worth(w, r, s, part_of(shown_part(shown), millis, target_of(w, seen(written)))),
     )]
     pub(super) fn shown_term(
         &self,
         of: Term,
         shown: Shown,
-        zone: Choice<String>,
+        written: Option<&String>,
         at: ByteSpan,
     ) -> Term {
-        proof_decl! {
-            let ghost asked = of;
-            let ghost zone_json = zone.formal();
-        }
+        proof_decl! { let ghost asked = of; }
         match shown {
             Shown::Date(part) => {
+                let zone = self.zone_choice(written);
+                proof_decl! { let ghost zone_json = zone.formal(); }
                 let r = part_term(of, part, zone);
                 proof! {
-                    assert forall|w: World, s: Scope, millis: int, target: Text|
-                        #![trigger worth(w, asked, s, timed_at(millis)), reads_as(w, zone_json, target)]
-                        reads_as(w, zone_json, target) && worth(w, asked, s, timed_at(millis))
-                            && fits(millis * 1_000_000) implies worth(w, r, s, part_of(shown_part(shown), millis, target)) by {
+                    assert forall|w: World, s: Scope, millis: int|
+                        #![trigger worth(w, asked, s, timed_at(millis))]
+                        worth(w, asked, s, timed_at(millis)) && fits(millis * 1_000_000) implies
+                            worth(w, r, s, part_of(shown_part(shown), millis, target_of(w, seen(written)))) by {
+                        let target = target_of(w, seen(written));
+                        assert(reads_as(w, zone_json, target));
                         lemma_part_of(part, millis, target);
                         assert(worth(w, r, s, part_value(timed_at(millis), part, target)));
                     }
@@ -498,14 +459,18 @@ impl Lowerer<'_> {
                     Shown::MonthName => (true, DatePart::Month),
                     _ => (false, DatePart::Weekday),
                 };
+                let zone = self.zone_choice(written);
+                proof_decl! { let ghost zone_json = zone.formal(); }
                 let number = term(&self.s, part_term(of, part, zone), at);
                 proof_decl! { let ghost counted = number; }
                 let r = self.picked_name(number, month, at);
                 proof! {
-                    assert forall|w: World, s: Scope, millis: int, target: Text|
-                        #![trigger worth(w, asked, s, timed_at(millis)), reads_as(w, zone_json, target)]
-                        reads_as(w, zone_json, target) && worth(w, asked, s, timed_at(millis))
-                            && fits(millis * 1_000_000) implies worth(w, r, s, part_of(shown_part(shown), millis, target)) by {
+                    assert forall|w: World, s: Scope, millis: int|
+                        #![trigger worth(w, asked, s, timed_at(millis))]
+                        worth(w, asked, s, timed_at(millis)) && fits(millis * 1_000_000) implies
+                            worth(w, r, s, part_of(shown_part(shown), millis, target_of(w, seen(written)))) by {
+                        let target = target_of(w, seen(written));
+                        assert(reads_as(w, zone_json, target));
                         let k = date_part(millis * 1_000_000, part, target);
                         assert(worth(w, counted, s, part_value(timed_at(millis), part, target)));
                         lemma_shown_name(millis, month, target);
@@ -523,12 +488,25 @@ impl Lowerer<'_> {
                 proof_decl! { let ghost counted = millis; }
                 let r = self.remainder(millis, 1000, at);
                 proof! {
-                    assert forall|w: World, s: Scope, millis: int, target: Text|
-                        #![trigger worth(w, asked, s, timed_at(millis)), reads_as(w, zone_json, target)]
-                        reads_as(w, zone_json, target) && worth(w, asked, s, timed_at(millis))
-                            && fits(millis * 1_000_000) implies worth(w, r, s, part_of(shown_part(shown), millis, target)) by {
-                        lemma_millisecond(millis, target);
+                    assert forall|w: World, s: Scope, millis: int|
+                        #![trigger worth(w, asked, s, timed_at(millis))]
+                        worth(w, asked, s, timed_at(millis)) && fits(millis * 1_000_000) implies
+                            worth(w, r, s, part_of(shown_part(shown), millis, target_of(w, seen(written)))) by {
+                        lemma_millisecond(millis, target_of(w, seen(written)));
                         assert(worth(w, counted, s, Value::Int(millis)));
+                    }
+                }
+                r
+            }
+            Shown::Week => {
+                let r = self.week_term(&of, written, at);
+                proof! {
+                    assert forall|w: World, s: Scope, millis: int|
+                        #![trigger worth(w, asked, s, timed_at(millis))]
+                        worth(w, asked, s, timed_at(millis)) && fits(millis * 1_000_000) implies
+                            worth(w, r, s, part_of(shown_part(shown), millis, target_of(w, seen(written)))) by {
+                        let target = target_of(w, seen(written));
+                        assert(worth(w, r, s, Value::Int(iso_week(millis * 1_000_000, target))));
                     }
                 }
                 r

@@ -1924,13 +1924,14 @@ fn a_grouping_that_counts_keeps_so_many_groups_and_counts_in_part_past_them() {
 }
 
 #[test]
-fn the_names_and_the_millisecond_of_a_time_are_computed_where_there_is_one() {
-    // functions-time-dayofweekname, -monthname and -millisecond: of `@timestamp`, or the field
+fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_one() {
+    // functions-time-dayofweekname, -monthname, -millisecond and -weekofyear: of `@timestamp`, or the field
     // that is named; no page says what an event without a time gives, so that is the vendor's.
     for (name, part) in [
         ("time:dayOfWeekName", r#""part":"weekday""#),
         ("time:monthName", r#""part":"month""#),
         ("time:millisecond", r#""call":"modulo""#),
+        ("time:weekOfYear", r#""part":"yearday""#),
     ] {
         let lowered = module(&format!("y := {name}(field=t, timezone=UTC)"));
         assert!(lowered.contains(part), "{name}: {lowered}");

@@ -14052,6 +14052,9 @@
     },
     "time:millisecond": {
      "else": "?"
+    },
+    "time:weekOfYear": {
+     "else": "?"
     }
    }
   },
@@ -14065,7 +14068,8 @@
    {
     "weekday": "?",
     "month": "?",
-    "ms": "?"
+    "ms": "?",
+    "week": "?"
    }
   ]
  },
