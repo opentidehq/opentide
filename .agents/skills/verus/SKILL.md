@@ -444,23 +444,8 @@ changes, under `PR gate`, and on every push and the nightly.
   yet moved) is formatted by `cargo xtask verusfmt`, never by hand.
 - **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks `Lint / Rust`
   (`RUSTDOCFLAGS=-D warnings`): write it as a code span (#3117, #3126).
-- **A token `n` ahead is at `pos + n`**, and the solver does not always see that `pos + 0` is `pos`:
-  a branch on `on(p, 0, ..)` that fails or runs long may need `assert(p@.pos + 0 == p@.pos)` first
-  (`opentide-datadog`'s `modifier_at`, `opentide-spl`'s `members`).
-- **Name the parts of a proof's tuple one by one** when they are numbers another lemma is about
-  (`let x = n as real; let y = v as real;`, not `let (x, y) = (n as real, v as real)`): the solver can
-  lose what a part is, and a later precondition then fails though each of its clauses holds
-  (`opentide-mir`'s `lemma_some_above`).
-- **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the
-  loop fixes it.
-- **A `Vec` used as a stack** (the open folds in `opentide-lsp`'s `blocks.rs` `fold_ends`): vstd's
-  `push` and `pop` specs are enough. The stack's own invariant is a plain `forall` over its
-  entries (`open@[k] < j`), and `pop` carries it from vstd's spec. A vector written in place with
-  `set` (`blocks.rs`'s `ends`) is different: state its invariant through a helper `spec fn`
-  (`end_ok(i, end, n)` under a `forall`) rather than an inline `match` in the trigger, and carry it
-  across the `set` with a short frame proof (`assert forall|i| ... by { if i != top { ... } }`).
-- **`Set::new`** builds a finite set and returns an `Option`; a predicate over a whole type is an
-  `ISet`.
+- **A proof that is right and still fails, or runs past its limit:**
+  [`references/solver.md`](references/solver.md).
 
 ## 4. Reviewing a verified module
 
