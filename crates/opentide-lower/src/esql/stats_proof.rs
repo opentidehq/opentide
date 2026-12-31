@@ -1951,6 +1951,95 @@ proof fn lemma_group_is(
     said
 }
 
+/// What the keys of a row that a `STATS` may read are.
+proof fn lemma_row_keys(t: Told, cols: Columns, of: Stats, rows: Table, row: Record)
+    requires
+        stats_row_ok(t, cols, of, rows, row),
+    ensures
+        forall|k: int|
+            0 <= k < of.by@.len() ==> key_ok(on(t, cols, row, (#[trigger] of.by@[k]).value)),
+{
+    hide(key_ok);
+    hide(on);
+    hide(arg_ok);
+    hide(only_ok);
+}
+
+/// The columns of a `STATS` that is ready have names.
+proof fn lemma_ready_titled(t: Told, cols: Columns, of: Stats)
+    requires
+        stats_ready(t, cols, of),
+    ensures
+        all_titled(t, of.by@),
+        all_titled(t, of.gives@),
+        names_differ(t, of.by@, of.gives@),
+{
+}
+
+/// The keys of a group are no lists.
+#[verifier::spinoff_prover]
+proof fn lemma_key_no_list(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    env: Env,
+    keys: means::Keyed,
+    groups: Seq<Group>,
+    g: int,
+)
+    requires
+        0 <= g < groups.len(),
+        is_grouped(rows, keys_by(env, keys, key_values(t, cols, of.by@)), groups),
+        keys.missing is None || keys.missing == Some(means::Choice::Set(MissingKey::Same)),
+        forall|k: int|
+            0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
+        keys.list == means::Choice::Set(ListKey::Each) || keys.list == means::Choice::Set(
+            ListKey::Whole,
+        ) && forall|i: int, k: int|
+            #![trigger rows[i], of.by@[k]]
+            0 <= i < rows.len() && 0 <= k < of.by@.len() ==> !(on(
+                t,
+                cols,
+                rows[i].row,
+                of.by@[k].value,
+            ) is List),
+    ensures
+        groups[g].values.len() == of.by@.len(),
+        forall|k: int|
+            0 <= k < groups[g].values.len() ==> !((#[trigger] groups[g].values[k]) is List),
+{
+    hide(on);
+    hide(stats_row_ok);
+    let group = groups[g];
+    let values = key_values(t, cols, of.by@);
+    let mine = keys_by(env, keys, values);
+    assert(group.rows.len() > 0);
+    let first = group.rows[0];
+    assert(group.rows.contains(first));
+    let row = rows[first].row;
+    assert(mine(row).contains(group.values));
+    let missing = match keys.missing {
+        Some(missing) => taken(env, missing),
+        None => MissingKey::Same,
+    };
+    let list = taken(env, keys.list);
+    lemma_key_parts(missing, list, values(row), group.values);
+    assert(stats_row_ok(t, cols, of, rows, rows[first].row));
+    lemma_row_keys(t, cols, of, rows, row);
+    assert forall|k: int| 0 <= k < group.values.len() implies !((
+    #[trigger] group.values[k]) is List) by {
+        let v = on(t, cols, row, of.by@[k].value);
+        assert(values(row)[k] == v);
+        assert(choices(v, list).contains(group.values[k]));
+        assert(key_ok(v));
+        if list is Whole {
+            assert(!(v is List));
+            assert(choices(v, ListKey::Each) =~= choices(v, list));
+        }
+    }
+}
+
 /// A `group` that [`is_stats_node`] gives what the `STATS` says of the rows that its input
 /// gives.
 #[verifier::rlimit(40)]
@@ -1985,6 +2074,16 @@ pub(super) proof fn lemma_stats_table(
             Flow { cols: stats_cols(t, cols, of), rows: out, series: false },
         ),
 {
+    hide(on);
+    hide(stats_row_ok);
+    hide(estimates_ok);
+    hide(stats_ready);
+    hide(stats_cols);
+    hide(group_values);
+    hide(agg_is);
+    hide(only_of);
+    hide(value_of);
+    lemma_ready_titled(t, cols, of);
     let (names, keys, aggs) = (p->Group_names, p->Group_keys, p->Group_aggs);
     let good = among(rows);
     let values = key_values(t, cols, of.by@);
@@ -2063,33 +2162,11 @@ pub(super) proof fn lemma_stats_table(
         if rows.len() == 0 && names.len() == 0 && none {
         } else {
             assert(is_grouped(rows, mine, groups));
-            assert(group.rows.len() > 0);
             assert forall|k: int| 0 <= k < group.rows.len() implies 0 <= #[trigger] group.rows[k]
                 < rows.len() by {
                 assert(groups[g].rows.contains(group.rows[k]));
             }
-            let first = group.rows[0];
-            assert(0 <= first < rows.len());
-            let row = rows[first].row;
-            assert(mine(row).contains(group.values));
-            let missing = match keys.missing {
-                Some(missing) => taken(w.env, missing),
-                None => MissingKey::Same,
-            };
-            let list = taken(w.env, keys.list);
-            lemma_key_parts(missing, list, values(row), group.values);
-            assert forall|k: int| 0 <= k < group.values.len() implies !((
-            #[trigger] group.values[k]) is List) by {
-                let v = on(t, cols, rows[first].row, of.by@[k].value);
-                assert(values(row)[k] == v);
-                assert(choices(v, list).contains(group.values[k]));
-                assert(stats_row_ok(t, cols, of, rows, rows[first].row));
-                assert(key_ok(v));
-                if list is Whole {
-                    assert(!(v is List));
-                    assert(choices(v, ListKey::Each) =~= choices(v, list));
-                }
-            }
+            lemma_key_no_list(t, cols, of, rows, w.env, keys, groups, g);
         }
         let vs = lemma_group_is(t, cols, of, rows, w, p, at, group, out[g]);
         assert(group_values(t, cols, rows, of.by@, of.gives@, group, vs));

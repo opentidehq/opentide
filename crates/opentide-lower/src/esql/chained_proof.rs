@@ -738,12 +738,14 @@ pub(super) open spec fn stood(
 }
 
 /// Whether the value of an expression is one that a column of Elasticsearch holds, and
-/// is the same whether or not the columns of a sort are in the row.
+/// is the same whether or not the columns of a sort are in the row, for each row that
+/// Elasticsearch can have.
 pub(super) open spec fn value_minds_no_sort(t: Told, cols: Columns, e: Expr) -> bool {
-    forall|row: Record| #[trigger]
-        value(asked(t, cols, row), e) == value(asked(t, cols, unsorted(row)), e) && flat(
-            value(asked(t, cols, row), e),
-        )
+    forall|row: Record|
+        tidy_row(cols, row) ==> #[trigger] value(asked(t, cols, row), e) == value(
+            asked(t, cols, unsorted(row)),
+            e,
+        ) && flat(value(asked(t, cols, row), e))
 }
 
 /// The same of each field of an `EVAL`, with the columns that it reads.
@@ -800,6 +802,7 @@ proof fn lemma_with_at(row: Record, name: Text, v: Value, s: Text)
 /// The row with one field set has what it had under every other name.
 proof fn lemma_field_at(t: Told, cols: Columns, name: Text, e: Expr, row: Record)
     requires
+        tidy_row(cols, row),
         value_minds_no_sort(t, cols, e),
     ensures
         forall|s: Text| #[trigger]

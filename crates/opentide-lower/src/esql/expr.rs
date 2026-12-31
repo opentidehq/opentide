@@ -50,7 +50,8 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::known_proof::{
-    forgotten, lemma_known_forget, lemma_known_more, lemma_known_push, lemma_known_replace,
+    forgotten, lemma_known_forget, lemma_known_less, lemma_known_more, lemma_known_push,
+    lemma_known_replace,
 };
 use super::lists::same_type;
 #[cfg(verus_keep_ghost)]
@@ -229,43 +230,25 @@ impl Columns {
             known_of(final(self).0@) == known_of(old(self).0@).remove(name@),
     )]
     pub(super) fn remove(&mut self, name: &str) {
-        let mut left = Self(Vec::new());
-        let mut i = 0;
-        proof! {
-            assert(known_of(self.0@.take(0)) == Map::<Text, meaning::Column>::empty());
-            assert(known_of(left.0@) =~= known_of(self.0@.take(0)).remove(name@));
-        }
+        let mut i = self.0.len();
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= self.0@.len(),
-                self.0@ == old(self).0@,
-                known_of(left.0@) == known_of(self.0@.take(i as int)).remove(name@),
-            decreases self.0@.len() - i,
+                known_of(self.0@).remove(name@) == known_of(old(self).0@).remove(name@),
+                forall|j: int| i <= j < self.0@.len() ==> (#[trigger] self.0@[j]).0@ != name@,
+            decreases i,
         ))]
-        while i < self.0.len() {
-            let (one, column) = &self.0[i];
-            proof! {
-                let all = self.0@;
-                assert(all.take(i + 1) =~= all.take(i as int).push(all[i as int]));
-                lemma_known_more(all.take(i as int), all[i as int]);
+        while i > 0 {
+            i -= 1;
+            if self.0[i].0.as_str() == name {
+                proof! { lemma_known_less(self.0@, i as int); }
+                self.0.remove(i);
             }
-            if one.as_str() != name && left.get(one).is_none() {
-                left.insert(
-                    one.clone(),
-                    Column {
-                        stored: column.stored.clone(),
-                        ty: column.ty,
-                        one: column.one,
-                    },
-                );
-            }
-            proof! {
-                assert(known_of(left.0@) =~= known_of(self.0@.take(i + 1)).remove(name@));
-            }
-            i += 1;
         }
-        proof! { assert(self.0@.take(i as int) =~= self.0@); }
-        *self = left;
+        proof! {
+            lemma_absent(self.0@, name@);
+            assert(known_of(self.0@).remove(name@) =~= known_of(self.0@));
+        }
     }
 
     /// Every name with its column, in no order that means anything.

@@ -145,6 +145,41 @@ pub(super) proof fn lemma_known_more(list: Seq<(String, Column)>, one: (String, 
     });
 }
 
+/// A list without one of its columns knows the columns of the other names as before.
+pub(super) proof fn lemma_known_less(list: Seq<(String, Column)>, i: int)
+    requires
+        0 <= i < list.len(),
+    ensures
+        known_of(list.remove(i)).remove(list[i].0@) == known_of(list).remove(list[i].0@),
+    decreases list.len(),
+{
+    let name = list[i].0@;
+    let less = list.remove(i);
+    let rest = list.drop_first();
+    if i == 0 {
+        assert(less =~= rest);
+        assert(known_of(list) == known_of(rest).insert(name, column_of(list[0].1)));
+        assert(known_of(less).remove(name) =~= known_of(list).remove(name));
+    } else {
+        lemma_known_less(rest, i - 1);
+        assert(rest[i - 1] == list[i]);
+        assert(less.drop_first() =~= rest.remove(i - 1));
+        assert(less[0] == list[0]);
+        let (a, b) = (known_of(rest.remove(i - 1)), known_of(rest));
+        let (first, column) = (list[0].0@, column_of(list[0].1));
+        assert(known_of(less) == a.insert(first, column));
+        assert(known_of(list) == b.insert(first, column));
+        assert(a.remove(name) == b.remove(name));
+        if first == name {
+            assert(a.insert(first, column).remove(name) =~= a.remove(name));
+            assert(b.insert(first, column).remove(name) =~= b.remove(name));
+        } else {
+            assert(a.insert(first, column).remove(name) =~= a.remove(name).insert(first, column));
+            assert(b.insert(first, column).remove(name) =~= b.remove(name).insert(first, column));
+        }
+    }
+}
+
 /// A list with every column forgotten knows the same names, each forgotten.
 pub(super) proof fn lemma_known_forget(a: Seq<(String, Column)>, b: Seq<(String, Column)>)
     requires
