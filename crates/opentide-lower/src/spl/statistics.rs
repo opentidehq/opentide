@@ -8,7 +8,7 @@ use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
 use super::stages::says;
 use super::table::{Column, Kind, Running, Table, number, own, whole};
-use super::{Lowering, plan, time};
+use super::{Lowering, plan};
 use crate::form::{
     Agg, Aggregate, Boxed, Choice, Constant, Frame, From as Who, Keys, Limit, Plan, Predicate,
     Term, Why, int,
@@ -452,18 +452,9 @@ impl Lowering<'_> {
         Ok(self.grouped(&names, made, events))
     }
 
-    /// The start of the span a time is in.
-    // unproved(pending #5244)
-    fn cut(&self, of: Term, span: &str) -> Option<Term> {
-        let (width, days) = time::span(span)?;
-        if !days {
-            return Some(Term::call("bin", vec![of]).with("width", width));
-        }
-        // Days begin where the user is.
-        (width == crate::form::Duration::seconds(86_400)).then(|| self.day(of, "%Y-%m-%d"))
-    }
-
-    // unproved(pending #5244)
+    /// `bin` of a number, and of a time that is not `_time`: [`binned`](super::binned) has the
+    /// rest.
+    // unproved(pending #5244): the text of a range of numbers has no lemma yet
     pub(super) fn bin(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let [option] = of.options.as_slice() else {
             return Err(table);

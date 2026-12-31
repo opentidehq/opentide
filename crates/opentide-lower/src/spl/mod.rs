@@ -17,6 +17,7 @@ mod alike;
 mod alike_reach;
 mod asked;
 mod assigned;
+mod binned;
 #[cfg(verus_keep_ghost)]
 mod cells;
 mod columns;

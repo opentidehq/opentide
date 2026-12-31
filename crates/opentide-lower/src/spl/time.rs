@@ -13,12 +13,7 @@ use super::times::{
     a_unit, after_part, along, asked, asked_time, carries, counted, digits_alone, first_part,
     gives_up, is_mark, lemma_along_end, lemma_along_given_up, lemma_along_start, lemma_along_step,
     lemma_along_unread, lemma_bin_carries, lemma_cut_moment, lemma_cut_once, lemma_dates,
-    lemma_day_carries, lemma_digits_word, lemma_fold_small, lemma_format_worth, lemma_from_now,
-    lemma_gives_up, lemma_leading_is, lemma_move_carries, lemma_not_digits, lemma_now_worth,
-    lemma_one_digit, lemma_parse_worth, lemma_past, lemma_read_value, lemma_seconds_off,
-    lemma_signed_digits, lemma_step_parses, lemma_too_many, lemma_unit_starts, lemma_unmarked_is,
-    lemma_whole_digits, lemma_wide, no_step, parses, past_digits, reachable, says_step, small,
-    start_in, step_of, takes, white_refused,
+    lemma_day_carries, lemma_digits_word, lemma_fold_small, lemma_format_worth, lemma_from_now, lemma_gives_up, lemma_leading_is, lemma_move_carries, lemma_not_digits, lemma_now_worth, lemma_one_digit, lemma_parse_worth, lemma_past, lemma_read_value, lemma_seconds_off, lemma_signed_digits, lemma_step_parses, lemma_too_many, lemma_unit_starts, lemma_unmarked_is, lemma_whole_digits, lemma_wide, no_step, parses, past_digits, reachable, says_step, small, start_in, step_of, takes, white_refused, lemma_format_none, lemma_parse_none,
 };
 use crate::cast::as_a;
 #[cfg(verus_keep_ghost)]
@@ -122,7 +117,7 @@ pub(super) fn characters(of: &str) -> Vec<char> {
     ensures
         r@ == small(of@.subrange(from as int, to as int)),
 )]
-fn lowered(of: &[char], from: usize, to: usize) -> String {
+pub(super) fn lowered(of: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -399,6 +394,14 @@ impl Lowering<'_> {
                     sc,
                     Held::Time(start_in(zone_of(on), format@, t)),
                 ),
+            forall|on: On, w: World, sc: Scope|
+                #![trigger self.timely(on, w), worth(w, of, sc, Held::Missing)]
+                self.timely(on, w) && worth(w, of, sc, Held::Missing) ==> worth(
+                    w,
+                    r,
+                    sc,
+                    Held::Missing,
+                ),
     )]
     pub(super) fn day(&self, of: Term, format: &str) -> Term {
         proof_decl! { let ghost given = of; }
@@ -450,6 +453,17 @@ impl Lowering<'_> {
                     shown,
                     start_in(zone, format@, t),
                 );
+            }
+            assert forall|on: On, w: World, sc: Scope|
+                #![trigger self.timely(on, w), worth(w, given, sc, Held::Missing)]
+                self.timely(on, w) && worth(w, given, sc, Held::Missing) implies worth(
+                w,
+                r,
+                sc,
+                Held::Missing,
+            ) by {
+                lemma_format_none(*self, on, w, sc, given, c1, f1, zj1, read, format@);
+                lemma_parse_none(*self, on, w, sc, read, c2, f2, zj2, r);
             }
         }
         r

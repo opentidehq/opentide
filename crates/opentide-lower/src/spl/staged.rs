@@ -36,6 +36,7 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
+use super::binned::{bin_in_reach, told_bin};
 use super::columns::texts_of;
 use super::converted::{dates_in_reach, told_convert, writes_the_zone};
 use super::counted::{stats_in_reach, told_stats};
@@ -90,6 +91,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Convert(words) => told_convert(cols, of, words@),
         Does::Unread => tells_unread(of),
         Does::Counts(counts) => told_stats(cols, of, counts),
+        Does::Bin(words) => told_bin(cols, of, words@),
         _ => false,
     }
 }
@@ -122,6 +124,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Makemv(makemv) => split_in_reach(s, cols, makemv, row),
         Does::Nomv(field) => nomv_in_reach(s, cols, field, row),
         Does::Convert(words) => dates_in_reach(s, cols, of, words@, row),
+        Does::Bin(words) => bin_in_reach(s, cols, of, words@, row),
         _ => true,
     }
 }
