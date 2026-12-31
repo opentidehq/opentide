@@ -1872,6 +1872,7 @@ fn the_default_of_a_parameter_in_backticks_names_no_field_of_any_function() {
     }
 }
 
+<<<<<<< HEAD
 #[test]
 fn parse_int_is_a_box_only_where_its_page_says_nothing() {
     // `0X`, a prefix before digits of another base and a `radix` that the query does not
@@ -1900,5 +1901,24 @@ fn parse_int_is_a_box_only_where_its_page_says_nothing() {
             "{query}: {lowered}"
         );
         assert!(!lowered.contains("\"index_of\""), "{query}: {lowered}");
+=======
+/// `groupBy()` of named fields with its default function is one node, which keeps 20,000
+/// groups unless the query says how many, and past them may count fewer events than a
+/// group has.
+#[test]
+fn a_grouping_that_counts_keeps_so_many_groups_and_counts_in_part_past_them() {
+    for (query, limit) in [
+        (
+            "groupBy(a)",
+            r#""max_groups":{"value":20000,"from":"default"}"#,
+        ),
+        ("groupBy([a, b], limit=7)", r#""max_groups":7,"#),
+        ("groupBy(a, limit=max)", r#""max_groups":1000000,"#),
+    ] {
+        let made = module(query);
+        assert!(made.contains(limit), "{query}: {made}");
+        assert!(made.contains(r#""past":"partial""#), "{query}: {made}");
+        assert!(made.contains(r#""missing_key":"same""#), "{query}: {made}");
+>>>>>>> origin/proof/cql-g4-aggregates
     }
 }
