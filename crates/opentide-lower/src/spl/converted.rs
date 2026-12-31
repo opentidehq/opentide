@@ -1144,10 +1144,8 @@ pub(super) fn dated(
     proof! {
         assert(format@ == time_format(*of));
         assert(told_convert(cols_of(from), *of, words@));
-        assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
-            flows(*lower, from, may) && reached(lower.whole(), cols_of(from), *of, may) && of.does == Does::Convert(*words)
-            implies flows(*lower, from, dated_rows(lower.whole(), cols_of(from), cs, time_format(*of), 0, may)) by {
-            lemma_begins(*lower, from, *of, *words, cs, may);
+        if of.does == Does::Convert(*words) {
+            lemma_none_so_far(*lower, from, *of, *words, cs);
         }
     }
     let mut table = table;
@@ -1181,30 +1179,77 @@ pub(super) fn dated(
             let c = cs[at as int];
             assert(c == Converted { ctime: true, from: source@, to: name@ });
             if speaks && of.does == Does::Convert(*words) {
-                assert(worth_of(*lower, before, c.from, made, date_of(format@, lower.whole()), is_told(lower.whole()))) by {
-                    lemma_read_worth(*lower, before, held, c.from, made, format@);
-                }
+                lemma_read_worth(*lower, before, held, c.from, made, format@);
                 lemma_so_far(*lower, from, before, table, *of, cs, at as nat, made);
             }
         }
         at += 1;
     }
     proof! {
-        assert forall|first: bool| #![trigger stage_said(*lower, from, *lower, table, *of, first)]
-            of.does == Does::Convert(*words) implies stage_said(*lower, from, *lower, table, *of, first) by {
-            lemma_goes_on_itself(*lower);
-            if speaks {
-                assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
-                    flows(*lower, from, may) && reached(lower.whole(), cols_of(from), *of, may) implies flows(*lower, table, given(lower.whole(), *of, first, may)) by {
-                    lemma_ends(*lower, cols_of(from), table, *of, first, *words, cs, may);
-                }
-            }
+        if of.does == Does::Convert(*words) {
+            lemma_all_so_far(*lower, from, table, *of, *words, cs);
         }
     }
     Ok(table)
 }
 
 verus! {
+
+/// Before the first function the rows are as they were.
+proof fn lemma_none_so_far(
+    me: Lowering,
+    from: Table,
+    of: Stage,
+    words: Vec<Word>,
+    cs: Seq<Converted>,
+)
+    requires
+        of.does == Does::Convert(words),
+        conversions(words@) == Some(cs),
+        cols_of(from) == converted_layout(cols_of(from), cs, 0),
+    ensures
+        dated_so_far(me, from, from, of, cs, 0),
+{
+    assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+        flows(me, from, may) && reached(me.whole(), cols_of(from), of, may) implies flows(
+        me,
+        from,
+        dated_rows(me.whole(), cols_of(from), cs, time_format(of), 0, may),
+    ) by {
+        lemma_begins(me, from, of, words, cs, may);
+    }
+}
+
+/// After the last one the stage is said.
+proof fn lemma_all_so_far(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    of: Stage,
+    words: Vec<Word>,
+    cs: Seq<Converted>,
+)
+    requires
+        of.does == Does::Convert(words),
+        conversions(words@) == Some(cs),
+        told_convert(cols_of(from), of, words@),
+        says_zone(me) ==> dated_so_far(me, from, to, of, cs, cs.len()),
+    ensures
+        forall|first: bool| #[trigger] stage_said(me, from, me, to, of, first),
+{
+    lemma_goes_on_itself(me);
+    if says_zone(me) {
+        assert forall|first: bool, may: spec_fn(Ground, Flow) -> bool|
+            #![trigger given(me.whole(), of, first, may)]
+            flows(me, from, may) && reached(me.whole(), cols_of(from), of, may) implies flows(
+            me,
+            to,
+            given(me.whole(), of, first, may),
+        ) by {
+            lemma_ends(me, cols_of(from), to, of, first, words, cs, may);
+        }
+    }
+}
 
 /// The term of a field's date is worth what a function gives of it.
 proof fn lemma_read_worth(
