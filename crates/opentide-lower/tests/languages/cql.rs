@@ -1922,3 +1922,28 @@ fn a_grouping_that_counts_keeps_so_many_groups_and_counts_in_part_past_them() {
         assert!(made.contains(r#""missing_key":"same""#), "{query}: {made}");
     }
 }
+
+#[test]
+fn the_names_and_the_millisecond_of_a_time_are_computed_where_there_is_one() {
+    // functions-time-dayofweekname, -monthname and -millisecond: of `@timestamp`, or the field
+    // that is named; no page says what an event without a time gives, so that is the vendor's.
+    for (name, part) in [
+        ("time:dayOfWeekName", r#""part":"weekday""#),
+        ("time:monthName", r#""part":"month""#),
+        ("time:millisecond", r#""call":"modulo""#),
+    ] {
+        let lowered = module(&format!("y := {name}(field=t, timezone=UTC)"));
+        assert!(lowered.contains(part), "{name}: {lowered}");
+        assert!(
+            lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{name}: {lowered}"
+        );
+        // Only the vendor reads the zone that a field names.
+        let zoned = module(&format!("y := {name}(timezoneField=z)"));
+        assert!(!zoned.contains(part), "{name}: {zoned}");
+        assert!(
+            zoned.contains(&format!("\"box\":\"{name}\"")),
+            "{name}: {zoned}"
+        );
+    }
+}

@@ -49,11 +49,15 @@ use super::{Columns, Lowerer};
 use opentide_cql::reading::Call;
 
 mod made;
+pub(super) mod shown;
 #[cfg(verus_keep_ghost)]
 use made::{
     lemma_edge_worth, lemma_nanos, lemma_now_worth, lemma_open_zone, lemma_part_worth,
     lemma_set_zone, lemma_window, reads_as,
 };
+pub(super) use shown::Shown;
+#[cfg(verus_keep_ghost)]
+use shown::{shown_part, timed_at};
 
 /// The column an event's time is in, as the vendor names it.
 pub(super) const TIMESTAMP: &str = "@timestamp";
@@ -166,31 +170,6 @@ fn strftime(java: &str) -> Option<String> {
     }
     year.then_some(out)
 }
-
-const WEEKDAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
 
 /// The greatest number that `formatTime()` takes for seconds.
 const LAST_SECONDS: i64 = 100_000_000_000;
@@ -495,7 +474,8 @@ impl Lowerer<'_> {
         r
     }
 
-    /// `time:year()` and the functions like it: a part of the time that a field holds.
+    /// `time:year()` and the functions like it: a part of the time that a field holds, the
+    /// name of its day or month, or its millisecond.
     #[expect(
         clippy::match_like_matches_macro,
         reason = "Verus has no `matches!` in code that it runs"
@@ -505,9 +485,9 @@ impl Lowerer<'_> {
             forall|q: Asked, w: World, s: Scope, v0: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, boxed, s, v0)]
                 self.place(*cols).sees(q, w, s) && worth(w, boxed, s, v0) ==> worth(w, r, s,
-                    match time_given(q, time_part(part), args_of(*call)) { Some(v) => v, None => v0 }),
+                    match time_given(q, shown_part(part), args_of(*call)) { Some(v) => v, None => v0 }),
     )]
-    pub(super) fn dated(&self, call: &Call, cols: &Columns, boxed: Term, part: DatePart) -> Term {
+    pub(super) fn dated(&self, call: &Call, cols: &Columns, boxed: Term, part: Shown) -> Term {
         let (name, hedged) = match field_or(call, "field", "@timestamp") {
             Named::Nothing => return boxed,
             Named::Field(name) => (name, false),
@@ -517,7 +497,7 @@ impl Lowerer<'_> {
             return boxed;
         };
         let by_day = match part {
-            DatePart::Day => true,
+            Shown::Date(DatePart::Day) => true,
             _ => false,
         };
         let written = match call.get("field") {
@@ -532,7 +512,7 @@ impl Lowerer<'_> {
         let again = time.again();
         let test = present(&self.s, again, call.at);
         proof_decl! { let ghost (when, copy) = (test, again); }
-        let counted = term(&self.s, part_term(time, part, zone), call.at);
+        let counted = term(&self.s, self.shown_term(time, part, zone, call.at), call.at);
         let missed = boxed.again();
         proof_decl! { let ghost (so, no, partly) = (counted, missed, counted); }
         let core = term(&self.s, chosen_if(test, counted, missed), call.at);
@@ -548,7 +528,7 @@ impl Lowerer<'_> {
             assert forall|q: Asked, w: World, s: Scope, v0: Value|
                 #![trigger self.place(*cols).sees(q, w, s), worth(w, other_box, s, v0)]
                 self.place(*cols).sees(q, w, s) && worth(w, other_box, s, v0) implies worth(w, r, s,
-                    match time_given(q, time_part(part), args_of(*call)) { Some(v) => v, None => v0 }) by {
+                    match time_given(q, shown_part(part), args_of(*call)) { Some(v) => v, None => v0 }) by {
                 if !(hedged && other(q, "parameter_default"@)) {
                     lemma_seen(self.place(*cols), q, w, s);
                     lemma_field_seen(self.place(*cols), q, w, s, name@);
@@ -576,12 +556,18 @@ impl Lowerer<'_> {
                         None => {},
                     }
                     assert(reads_as(w, zone_json, target));
-                    assert(worth(w, partly, s, part_value(nanos_of(f), part, target)));
-                    assert(worth(w, cored, s, if there(nanos_of(f)) { part_value(nanos_of(f), part, target) } else { v0 }));
+                    let shown = match time_millis(f) {
+                        Some(millis) => part_of(shown_part(part), millis, target),
+                        None => v0,
+                    };
                     if let Some(millis) = time_millis(f) {
-                        lemma_part_of(part, millis, target);
+                        assert(nanos_of(f) == timed_at(millis));
+                        assert(worth(w, partly, s, part_of(shown_part(part), millis, target)));
+                        assert(worth(w, cored, s, shown));
+                    } else {
+                        assert(worth(w, cored, s, shown));
                     }
-                    assert(worth(w, built_term, s, match time_given(q, time_part(part), args_of(*call)) { Some(v) => v, None => v0 }));
+                    assert(worth(w, built_term, s, match time_given(q, shown_part(part), args_of(*call)) { Some(v) => v, None => v0 }));
                 }
             }
         }
@@ -595,9 +581,6 @@ impl Lowerer<'_> {
     pub(super) fn timed(&mut self, call: &Call, cols: &Columns) -> Claim {
         let name = call.name.as_str();
         let made = match name {
-            "time:dayOfWeekName" => self.named_part(call, cols, "weekday", &WEEKDAYS),
-            "time:monthName" => self.named_part(call, cols, "month", &MONTHS),
-            "time:millisecond" => self.millisecond(call, cols),
             "time:weekOfYear" => self.week_of_year(call, cols),
             "formatTime" => self.format_time(call, cols),
             "parseTimestamp" => self.parse_timestamp(call, cols),
@@ -612,14 +595,6 @@ impl Lowerer<'_> {
             return parts.remove(0);
         }
         self.at(Term::call("concat", parts), at)
-    }
-
-    /// The time zone a function computes in.
-    pub(super) fn zone(&self, call: &Call) -> Option<Choice<String>> {
-        match call.get("timezone") {
-            None => Some(Choice::any(&self.profile.unknown("time_zone"))),
-            Some(zone) => Some(zone_of(&zone.literal()?)?.into()),
-        }
     }
 
     /// The time in a field: the event's, or the milliseconds another holds.
@@ -698,54 +673,6 @@ impl Lowerer<'_> {
             .with("to", "int")
             .with("unit", "1ms");
         Some((millis, Ty::Num))
-    }
-
-    fn texts(&self, of: &[&str], at: ByteSpan) -> Term {
-        let all = of.iter().map(|one| self.at(Term::text(one), at)).collect();
-        self.at(Term::call("list", all), at)
-    }
-
-    /// The name of the day or the month, in English.
-    fn named_part(
-        &mut self,
-        call: &Call,
-        cols: &Columns,
-        part: &str,
-        names: &[&str],
-    ) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "timezone", "as"]) {
-            return None;
-        }
-        let at = call.at;
-        let zone = self.zone(call)?;
-        let time = self.time_of(call, cols)?;
-        let number = Term::call("date_part", vec![time])
-            .with("part", part)
-            .with("zone", zone);
-        let number = self.at(number, at);
-        let one = self.whole(1, at);
-        let index = self.two("subtract", number, one, at);
-        let names = self.texts(names, at);
-        Some((Term::call("get", vec![names, index]), Ty::Str))
-    }
-
-    /// The milliseconds of a second, which no time zone changes.
-    fn millisecond(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "timezone", "as"]) {
-            return None;
-        }
-        if call.get("timezone").is_some() {
-            self.zone(call)?;
-        }
-        let at = call.at;
-        let time = self.time_of(call, cols)?;
-        let millis = Term::call("cast", vec![time])
-            .with("to", "int")
-            .with("unit", "1ms")
-            .with("fraction", "floor");
-        let millis = self.at(millis, at);
-        let of = Term::call("modulo", vec![millis, self.whole(1000, at)]).with("result", "floor");
-        Some((of, Ty::Num))
     }
 
     /// The week of ISO 8601: that of the Thursday of the same week, counted in

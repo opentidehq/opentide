@@ -66,8 +66,9 @@ use super::super::numbers::two::{first_of, lemma_one_of_pair, pair_of, second_of
 #[cfg(verus_keep_ghost)]
 use super::super::seen::{one_string, vendors};
 use super::super::steps::given;
+use super::super::times::Shown;
 #[cfg(verus_keep_ghost)]
-use super::super::times::time_part;
+use super::super::times::shown::shown_part;
 use super::super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::is_the_vendors;
@@ -93,7 +94,7 @@ pub(super) enum Leaf {
     /// `end()`.
     End,
     /// `time:year()` and the functions like it.
-    Time(DatePart),
+    Time(Shown),
     /// `round()`.
     Round,
     /// A `math:` function of one number.
@@ -139,24 +140,30 @@ spec fn is_math_of_one(name: Text) -> bool {
     is_math(name) && name != "math:mod"@ && name != "math:pow"@ && name != "math:arctan2"@
 }
 
-/// Which part of a time a function gives, of those that are a part of a date.
-spec fn date_part_of(name: Text) -> Option<DatePart> {
+/// Which part of a time a function gives.
+spec fn shown_of(name: Text) -> Option<Shown> {
     if name == "time:year"@ {
-        Some(DatePart::Year)
+        Some(Shown::Date(DatePart::Year))
     } else if name == "time:month"@ {
-        Some(DatePart::Month)
+        Some(Shown::Date(DatePart::Month))
     } else if name == "time:dayOfMonth"@ {
-        Some(DatePart::Day)
+        Some(Shown::Date(DatePart::Day))
     } else if name == "time:hour"@ {
-        Some(DatePart::Hour)
+        Some(Shown::Date(DatePart::Hour))
     } else if name == "time:minute"@ {
-        Some(DatePart::Minute)
+        Some(Shown::Date(DatePart::Minute))
     } else if name == "time:second"@ {
-        Some(DatePart::Second)
+        Some(Shown::Date(DatePart::Second))
     } else if name == "time:dayOfWeek"@ {
-        Some(DatePart::Weekday)
+        Some(Shown::Date(DatePart::Weekday))
     } else if name == "time:dayOfYear"@ {
-        Some(DatePart::Yearday)
+        Some(Shown::Date(DatePart::Yearday))
+    } else if name == "time:dayOfWeekName"@ {
+        Some(Shown::DayName)
+    } else if name == "time:monthName"@ {
+        Some(Shown::MonthName)
+    } else if name == "time:millisecond"@ {
+        Some(Shown::Millisecond)
     } else {
         None
     }
@@ -180,8 +187,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::End)
     } else if name == "round"@ {
         Some(Leaf::Round)
-    } else if date_part_of(name) is Some {
-        Some(Leaf::Time(date_part_of(name)->0))
+    } else if shown_of(name) is Some {
+        Some(Leaf::Time(shown_of(name)->0))
     } else if is_math_of_one(name) {
         Some(Leaf::Math)
     } else if name == "text:length"@ {
@@ -225,7 +232,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Now => Some(millis(Value::Time(q.now))),
         Leaf::Start => Some(window_value(q.start)),
         Leaf::End => Some(window_value(q.end)),
-        Leaf::Time(part) => time_given(q, time_part(part), args),
+        Leaf::Time(part) => time_given(q, shown_part(part), args),
         Leaf::Round => round_given(q, args),
         Leaf::Math | Leaf::Pair(_) => math_given(q, name, args),
         Leaf::Characters => text_length_given(q, args, depth),
@@ -405,9 +412,9 @@ proof fn lemma_text(name: Text)
 /// The parts of a time.
 proof fn lemma_part(name: Text)
     requires
-        date_part_of(name) is Some,
+        shown_of(name) is Some,
     ensures
-        leaf_of(name) == Some(Leaf::Time(date_part_of(name)->0)),
+        leaf_of(name) == Some(Leaf::Time(shown_of(name)->0)),
         is_said(name),
 {
     reveal(has);
@@ -418,7 +425,7 @@ proof fn lemma_part(name: Text)
         "time:dayOfWeek" "time:dayOfYear" "time:weekOfYear" "time:dayOfWeekName"
         "time:monthName"];
     assert(name.len() >= 9 && name[4] == ':');
-    assert(time_part_of(name) == Some(time_part(date_part_of(name)->0)));
+    assert(time_part_of(name) == Some(shown_part(shown_of(name)->0)));
 }
 
 /// The `math:` functions of one number.
@@ -703,21 +710,27 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
     } else if name == "round" {
         Some(Leaf::Round)
     } else if name == "time:year" {
-        Some(Leaf::Time(DatePart::Year))
+        Some(Leaf::Time(Shown::Date(DatePart::Year)))
     } else if name == "time:month" {
-        Some(Leaf::Time(DatePart::Month))
+        Some(Leaf::Time(Shown::Date(DatePart::Month)))
     } else if name == "time:dayOfMonth" {
-        Some(Leaf::Time(DatePart::Day))
+        Some(Leaf::Time(Shown::Date(DatePart::Day)))
     } else if name == "time:hour" {
-        Some(Leaf::Time(DatePart::Hour))
+        Some(Leaf::Time(Shown::Date(DatePart::Hour)))
     } else if name == "time:minute" {
-        Some(Leaf::Time(DatePart::Minute))
+        Some(Leaf::Time(Shown::Date(DatePart::Minute)))
     } else if name == "time:second" {
-        Some(Leaf::Time(DatePart::Second))
+        Some(Leaf::Time(Shown::Date(DatePart::Second)))
     } else if name == "time:dayOfWeek" {
-        Some(Leaf::Time(DatePart::Weekday))
+        Some(Leaf::Time(Shown::Date(DatePart::Weekday)))
     } else if name == "time:dayOfYear" {
-        Some(Leaf::Time(DatePart::Yearday))
+        Some(Leaf::Time(Shown::Date(DatePart::Yearday)))
+    } else if name == "time:dayOfWeekName" {
+        Some(Leaf::Time(Shown::DayName))
+    } else if name == "time:monthName" {
+        Some(Leaf::Time(Shown::MonthName))
+    } else if name == "time:millisecond" {
+        Some(Leaf::Time(Shown::Millisecond))
     } else if math_of_one(name) {
         Some(Leaf::Math)
     } else if name == "text:length" {
