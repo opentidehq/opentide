@@ -252,6 +252,11 @@ pub(super) open spec fn some_element(q: Asked, array: Text, hold: Holding) -> bo
     exists|i: int| (#[trigger] element(q, array, i)) matches Some(v) && hold(q, v)
 }
 
+/// Every element that an array has is a value.
+pub(super) open spec fn all_there(q: Asked, array: Text) -> bool {
+    forall|i: int| (#[trigger] element(q, array, i)) matches Some(v) ==> !(v is Missing)
+}
+
 /// `array:contains()` holds where some element is the text that it is given.
 proof fn lemma_contains(q: Asked, args: Seq<(Text, Arg)>, array: Text, text: Text, hold: Holding)
     requires
@@ -612,7 +617,7 @@ impl Lowerer<'_> {
         ensures
             final(self).as_before(*old(self)),
             forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s)
-                ==> true_when(w, r, s, some_element(q, name@, hold)),
+                ==> true_when(w, r, s, some_element(q, name@, hold)) && all_there(q, name@),
     )]
     pub(super) fn some_of_array(
         &mut self,
@@ -631,7 +636,7 @@ impl Lowerer<'_> {
         proof! {
             let place = old(self).place(*cols);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s)
-                implies true_when(w, r, s, some_element(q, name@, hold)) by {
+                implies true_when(w, r, s, some_element(q, name@, hold)) && all_there(q, name@) by {
                 let v = choose|v: Value| #[trigger] worth(w, of, s, v) && holds_elements(q, name@, v);
                 let one = |u: Value| hold(q, u);
                 assert(!hold(q, Value::Missing));

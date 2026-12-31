@@ -9,7 +9,7 @@
 #[cfg(verus_keep_ghost)]
 use super::{Asked, kind, open_name, read_as, unread, value_of};
 #[cfg(verus_keep_ghost)]
-use crate::eql::value::is_above_nought;
+use crate::eql::value::{is_above_nought, is_nought};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
@@ -1021,9 +1021,16 @@ pub open spec fn above(literal: Option<Written>) -> bool {
     literal matches Some(of) && is_above_nought(of)
 }
 
+/// Whether the query writes a number that is not below 0. A product or quotient of one
+/// below 0 may be so small that it is minus zero: `-1e-300 * 1e-300 - x == -0.0` finds
+/// `x` = 0 (measured).
+pub open spec fn not_below(literal: Option<Written>) -> bool {
+    literal matches Some(of) && (is_above_nought(of) || is_nought(of))
+}
+
 /// Whether an operator writes a sign, given whether its sides carry one and what
 /// literals they are. "A number above 0 leaves the sign as it is": the sign of
-/// the other side is kept, where it has one or both are literals.
+/// the other side is kept, where it has one or is a number not below 0.
 pub open spec fn may_write(
     op: Calc,
     a: bool,
@@ -1031,11 +1038,11 @@ pub open spec fn may_write(
     left: Option<Written>,
     right: Option<Written>,
 ) -> bool {
-    let by_above = above(right) && (a || left is Some);
+    let by_above = above(right) && (a || not_below(left));
     match op {
         Calc::Multiply => if by_above {
             a
-        } else if above(left) && (b || right is Some) {
+        } else if above(left) && (b || not_below(right)) {
             b
         } else {
             true
@@ -1317,6 +1324,49 @@ pub open spec fn places_from(name: Text, len: nat) -> nat {
     }
 }
 
+/// The names a script reads as more than a place.
+pub open spec fn needed(of: Expr) -> Seq<Text>
+    decreases of,
+{
+    match of.says {
+        Says::Field { name, .. } => seq![name@],
+        Says::Signed { of: x, .. } => needed(*x),
+        Says::Math(first, rest) => if too_long(rest@) {
+            Seq::empty()
+        } else {
+            needed(*first) + run_needed(rest@)
+        },
+        Says::Call { name, args, .. } => args_needed(args@, places_from(name@, args@.len())),
+        _ => Seq::empty(),
+    }
+}
+
+/// The same of the operands of a run.
+pub open spec fn run_needed(of: Seq<(Calc, Expr)>) -> Seq<Text>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        run_needed(of.drop_last()) + needed(of.last().1)
+    }
+}
+
+/// The same of some arguments, those from `from` on being places.
+pub open spec fn args_needed(of: Seq<Expr>, from: nat) -> Seq<Text>
+    decreases of,
+{
+    if of.len() == 0 {
+        Seq::empty()
+    } else {
+        args_needed(of.drop_last(), from) + if of.len() - 1 >= from {
+            Seq::empty()
+        } else {
+            needed(of.last())
+        }
+    }
+}
+
 /// Whether a script does not run for some picks: a field it reads has no value,
 /// other than as a place, or what it names on the way has none.
 pub open spec fn stops(q: Asked, of: Expr, picks: Seq<Value>, place: bool) -> bool
@@ -1399,9 +1449,11 @@ pub open spec fn some_argument_stops(
     }
 }
 
-/// A double of 0 with a sign: `-1.5 * 0` is `-0.0`.
-pub open spec fn with_zero(of: Value, minus: bool) -> Value {
-    if of == Value::Real(0u64) || of == Value::Real(0x8000_0000_0000_0000u64) {
+/// A number that is 0 with a sign: `-1.5 * 0` is `-0.0`. A sign is carried only where Java
+/// computes a double, also of what an event writes as a whole number.
+pub open spec fn signed_zero(of: Value, minus: bool) -> Value {
+    if of == Value::Real(0u64) || of == Value::Real(0x8000_0000_0000_0000u64) || of == Value::Int(0)
+        && minus {
         Value::Real(
             if minus {
                 0x8000_0000_0000_0000u64
@@ -1411,6 +1463,21 @@ pub open spec fn with_zero(of: Value, minus: bool) -> Value {
         )
     } else {
         of
+    }
+}
+
+/// The same of what a script computes, also of each of several values: no function gives
+/// several, but a box may.
+pub open spec fn with_zero(of: Value, minus: bool) -> Value {
+    match one(of) {
+        Value::List(items) if items.len() > 0 => Value::List(
+            items.map_values(|x: Value| signed_zero(one(x), minus)),
+        ),
+        v => if signed_zero(v, minus) == v {
+            of
+        } else {
+            signed_zero(v, minus)
+        },
     }
 }
 
@@ -1433,9 +1500,8 @@ pub open spec fn computed(q: Asked, of: Expr, picks: Seq<Value>) -> Value
             _ => if may(q, of) {
                 with_zero(worked(q, of, picks), minus(q, of, picks))
             } else {
-                // What the module computes, which is -0.0 only where a product
-                // is too small to be told from 0, as Java computes it too.
-                worked(q, of, picks)
+                // Where no sign is carried none can be minus zero.
+                with_zero(worked(q, of, picks), false)
             },
         }
     }

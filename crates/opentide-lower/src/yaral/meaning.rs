@@ -1158,14 +1158,16 @@ pub open spec fn call_storeys(call: Call) -> nat {
         || name == "strings.reverse"@ || name == "hash.sha256"@ {
         1
     } else if name == "arrays.max"@ || name == "arrays.index_to_str"@ || name
-        == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name == "math.ceil"@
-        || name == "math.floor"@ || name == "math.sqrt"@ || name == "math.pow"@ || name
-        == "re.regex"@ || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name
+        == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name == "cast.as_string"@
+        || name == "strings.coalesce"@ || name == "strings.split"@ || name == "math.ceil"@ || name
+        == "math.floor"@ || name == "math.sqrt"@ || name == "math.pow"@ || name == "re.regex"@
+        || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name
         == "timestamp.get_date"@ || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@
         || name == "timestamp.as_unix_seconds"@ || (name == "arrays.min"@ && one) {
         3
     } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
         || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
+        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ || name
         == "timestamp.get_week"@ {
         4
     } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@

@@ -58,22 +58,6 @@ impl Lowerer<'_> {
         self.up_to_gap(values, at)
     }
 
-    /// `array:exists()`: "at least one element" passes the condition.
-    // unproved(pending #5245)
-    pub(super) fn array_exists(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        let at = call.at;
-        let name = self.array(call, "array")?;
-        let element = self.name("element");
-        if !call.only(&["array", "condition", "var"]) {
-            return None;
-        }
-        let of = call.get("condition")?.clone();
-        let test = self.element_test(call, &of, &element, cols)?;
-        let test = self.at(test, at);
-        let list = self.elements(&name, cols, (0, None), at);
-        Some(Predicate::some(list, &element, test))
-    }
-
     /// A pipeline over one element, which goes by the name `var`.
     fn element_test(
         &mut self,

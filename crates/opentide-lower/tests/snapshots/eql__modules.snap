@@ -3807,7 +3807,7 @@ any where between~(s, "a", "x") == ""
 
 ## a missing place inside another function reads as its default
 any where length(substring("abc", ?gone)) == 3
-{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,46],"settle":{"as":"v1","some":{"choose":[[{"present":{"field":"gone"}},{"field":"gone"}]],"else":{"const":true}},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[27,32],"const":"abc"},{"at":[34,39],"choose":[[{"present":{"field":"gone"}},{"element":"v1"}]]}],"at":[17,40],"box":"substring","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],"at":[10,41],"call":"length","unit":"utf16"},"values":[{"const":3}]}}}}},"profile":"eql/1"}
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,46],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"length(substring(\"abc\", ?gone)) == 3"}],"at":[10,46],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
 
 ## a missing value that is no place leaves a function of it none
 any where length(concat(?gone)) == null
@@ -4160,3 +4160,119 @@ any where source.ip == "10.0.0.0/8"
 ## source.ip != "10.9.9.9" of ECS (opentide#5712)
 any where source.ip != "10.9.9.9"
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,33],"not":{"settle":{"missing":false,"op":"cidr","test":{"at":[10,19],"field":"source.ip"},"values":[{"const":"10.9.9.9"},{"const":"::ffff:a09:909"}]}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: substring("abc", ?gone) != 1
+any where substring("abc", ?gone) != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"substring(\"abc\", ?gone) != 1"}],"at":[10,38],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: not (substring("abc", ?gone) != 1)
+any where not (substring("abc", ?gone) != 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,44],"not":{"settle":{"at":[15,43],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"substring(\"abc\", ?gone) != 1"}],"at":[15,43],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: not (substring("abc", ?gone) == 1)
+any where not (substring("abc", ?gone) == 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,44],"not":{"settle":{"at":[15,43],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"substring(\"abc\", ?gone) == 1"}],"at":[15,43],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: length(substring("abc", ?gone)) != "3"
+any where length(substring("abc", ?gone)) != "3"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,48],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"length(substring(\"abc\", ?gone)) != \"3\""}],"at":[10,48],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: not (length(substring("abc", ?gone)) > "1")
+any where not (length(substring("abc", ?gone)) > "1")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,53],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,53],"not":{"settle":{"at":[15,52],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"length(substring(\"abc\", ?gone)) > \"1\""}],"at":[15,52],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: substring("abc", ?gone) < 1
+any where substring("abc", ?gone) < 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"substring(\"abc\", ?gone) < 1"}],"at":[10,37],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: substring("abc", ?gone) < "b"
+any where substring("abc", ?gone) < "b"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"substring(\"abc\", ?gone) < \"b\""}],"at":[10,39],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: substring("abc", ?gone) > "b"
+any where substring("abc", ?gone) > "b"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"substring(\"abc\", ?gone) > \"b\""}],"at":[10,39],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: not (substring("abc", ?gone) > "b")
+any where not (substring("abc", ?gone) > "b")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,45],"not":{"settle":{"at":[15,44],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"substring(\"abc\", ?gone) > \"b\""}],"at":[15,44],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: length(substring("abc", ?gone)) > 1
+any where length(substring("abc", ?gone)) > 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,45],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"length(substring(\"abc\", ?gone)) > 1"}],"at":[10,45],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: not (length(substring("abc", ?gone)) > 5)
+any where not (length(substring("abc", ?gone)) > 5)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,51],"not":{"settle":{"at":[15,50],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"length(substring(\"abc\", ?gone)) > 5"}],"at":[15,50],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: concat("a", ?gone) != 1
+any where concat("a", ?gone) != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,33],"not":{"settle":{"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[17,20],"const":"a"},{"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[22,27],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[22,27],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[22,27],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[22,27],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[22,27],"element":"v1"}],"call":"cast","to":"string"}}],"at":[10,28],"call":"concat"},"values":[{"const":1}]}}}}}}},"profile":"eql/1"}
+
+## a constant with a field no index has: not (concat("a", ?gone) < "b")
+any where not (concat("a", ?gone) < "b")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,40],"not":{"settle":{"at":[15,39],"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"lt","test":{"args":[{"at":[22,25],"const":"a"},{"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[27,32],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[27,32],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[27,32],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[27,32],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[27,32],"element":"v1"}],"call":"cast","to":"string"}}],"at":[15,33],"call":"concat"},"values":[{"const":"b"}]}}}}},{"any":[{"present":{"field":"gone"}},{"id":"eql:unmapped:gone","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}
+
+## a constant beside a number: -(-4503599627370496.0 * 4) == 18014398509481985
+any where -(-4503599627370496.0 * 4) == 18014398509481985
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,57],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,57],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(-4503599627370496.0 * 4) == 18014398509481985"}],"at":[10,57],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant beside a number: -(-4503599627370496.0 * 4) != 18014398509481985
+any where -(-4503599627370496.0 * 4) != 18014398509481985
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,57],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,57],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(-4503599627370496.0 * 4) != 18014398509481985"}],"at":[10,57],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant beside a number: not (-(-4503599627370496.0 * 4) == 18014398509481985)
+any where not (-(-4503599627370496.0 * 4) == 18014398509481985)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,63],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,63],"not":{"settle":{"at":[15,62],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(-4503599627370496.0 * 4) == 18014398509481985"}],"at":[15,62],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## a constant beside a number: -(-4503599627370496.0 * 4) < 18014398509481985
+any where -(-4503599627370496.0 * 4) < 18014398509481985
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,56],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,56],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(-4503599627370496.0 * 4) < 18014398509481985"}],"at":[10,56],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a constant beside a number: 0.02040816326530612 * 49 == 1
+any where 0.02040816326530612 * 49 == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"missing":false,"op":"eq","test":{"args":[{"at":[10,29],"const":0.02040816326530612,"type":"real"},{"at":[32,34],"const":49}],"at":[10,34],"call":"multiply"},"values":[{"const":1}]}}},"profile":"eql/1"}
+
+## a constant beside a number: 0.02040816326530612 * 49 != 1
+any where 0.02040816326530612 * 49 != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"not":{"settle":{"missing":false,"op":"eq","test":{"args":[{"at":[10,29],"const":0.02040816326530612,"type":"real"},{"at":[32,34],"const":49}],"at":[10,34],"call":"multiply"},"values":[{"const":1}]}}}}},"profile":"eql/1"}
+
+## a constant beside a number: 0.02040816326530612 * 49 < 1
+any where 0.02040816326530612 * 49 < 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,38],"settle":{"missing":false,"op":"lt","test":{"args":[{"at":[10,29],"const":0.02040816326530612,"type":"real"},{"at":[32,34],"const":49}],"at":[10,34],"call":"multiply"},"values":[{"const":1}]}},{"all":[{"settle":{"present":{"args":[{"at":[10,29],"const":0.02040816326530612,"type":"real"},{"at":[32,34],"const":49}],"at":[10,34],"call":"multiply"}}}]}]}}},"profile":"eql/1"}
+
+## a constant beside a number: not (0.02040816326530612 * 49 < 1)
+any where not (0.02040816326530612 * 49 < 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,44],"not":{"settle":{"at":[15,43],"settle":{"missing":false,"op":"lt","test":{"args":[{"at":[15,34],"const":0.02040816326530612,"type":"real"},{"at":[37,39],"const":49}],"at":[15,39],"call":"multiply"},"values":[{"const":1}]}}}},{"all":[{"settle":{"present":{"args":[{"at":[15,34],"const":0.02040816326530612,"type":"real"},{"at":[37,39],"const":49}],"at":[15,39],"call":"multiply"}}}]}]}}},"profile":"eql/1"}
+
+## a constant beside a number: 0.02040816326530612 * 49 == 2 - 1
+any where 0.02040816326530612 * 49 == 2 - 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,43],"missing":false,"op":"eq","test":{"args":[{"at":[10,29],"const":0.02040816326530612,"type":"real"},{"at":[32,34],"const":49}],"at":[10,34],"call":"multiply"},"values":[{"args":[{"at":[38,39],"const":2},{"at":[42,43],"const":1}],"at":[38,43],"call":"subtract"}]}}},"profile":"eql/1"}
+
+## a constant beside a number: 1 == 0.02040816326530612 * 49
+any where 1 == 0.02040816326530612 * 49
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"missing":false,"op":"eq","test":{"at":[10,11],"const":1},"values":[{"args":[{"at":[15,34],"const":0.02040816326530612,"type":"real"},{"at":[37,39],"const":49}],"at":[15,39],"call":"multiply"}]}}},"profile":"eql/1"}
+
+## a constant beside a number: 49 * 0.02040816326530612 >= 1
+any where 49 * 0.02040816326530612 >= 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,39],"settle":{"missing":false,"op":"ge","test":{"args":[{"at":[10,12],"const":49},{"at":[15,34],"const":0.02040816326530612,"type":"real"}],"at":[10,34],"call":"multiply"},"values":[{"const":1}]}},{"all":[{"settle":{"present":{"args":[{"at":[10,12],"const":49},{"at":[15,34],"const":0.02040816326530612,"type":"real"}],"at":[10,34],"call":"multiply"}}}]}]}}},"profile":"eql/1"}
+
+## a constant beside a number: 1.0 / 49 * 49 == 1
+any where 1.0 / 49 * 49 == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,28],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[10,13],"const":1.0,"type":"real"},{"at":[16,18],"const":49}],"call":"divide","result":"real"},{"at":[21,23],"const":49}],"at":[10,23],"call":"multiply"},"values":[{"const":1}]}}},"profile":"eql/1"}
+
+## a constant beside a number: length("") == -0.0
+any where length("") == -0.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,28],"lit":false}}},"profile":"eql/1"}
+
+## a constant beside a number: length("") != -0.0
+any where length("") != -0.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,28],"not":{"settle":{"lit":false}}}}},"profile":"eql/1"}
+
+## a constant beside a number: 2.5 * 2 == 5
+any where 2.5 * 2 == 5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,22],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,22],"missing":false,"op":"eq","test":{"args":[{"at":[10,13],"const":2.5,"type":"real"},{"at":[16,17],"const":2}],"at":[10,17],"call":"multiply"},"values":[{"const":5}]}}},"profile":"eql/1"}
+
+## a constant beside a number: length(?gone) + 1 - 2 == 3
+any where length(?gone) + 1 - 2 == 3
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[17,22],"element":"v1"}],"at":[10,23],"call":"length","unit":"utf16"},{"at":[26,27],"const":1}],"call":"add"},{"at":[30,31],"const":2}],"at":[10,31],"call":"subtract"},"values":[{"const":3}]}}}}},"profile":"eql/1"}
