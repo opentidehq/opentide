@@ -412,13 +412,12 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
             &&& meaning::has_row(name)
             &&& pending_name(name)
             &&& name.len() > 0 && name[0] != '?'
-            &&& name != "case"@ && !meaning::is_full_text(name) && name != "to_lower"@ && name
-                != "to_upper"@
+            &&& name != "case"@ && !meaning::is_full_text(name)
             &&& name != "abs"@ && name != "mv_sum"@ && name != "mv_min"@ && name != "mv_max"@
             &&& forall|each: bool, gives: Ty| #[trigger]
                 meaning::call_single(name, each, gives) == (!takes_lists(name) || each)
             &&& forall|types: Seq<Ty>|
-                !takes_lists(name) ==> !(#[trigger] meaning::call_of(name, types) is Null)
+                name != "coalesce"@ ==> !(#[trigger] meaning::call_of(name, types) is Null)
         },
 {
     reveal_strlit("acos");
@@ -496,11 +495,11 @@ proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
             &&& meaning::value(q, of) == after_row(c.name@, ty, given)
             &&& !takes_lists(c.name@) || (forall|i: int|
                 0 <= i < values.len() ==> !(#[trigger] values[i] is List)) ==> !(given is List)
-            &&& takes_lists(c.name@) && ty is Double ==> scalar_number(given)
+            &&& c.name@ == "coalesce"@ && ty is Double ==> scalar_number(given)
             &&& answer(q.env, meaning::upper(c.name@), values) == meaning::value(q, of)
         }),
 {
-    if takes_lists(c.name@) {
+    if c.name@ == "coalesce"@ {
         lemma_call_types(q, of, c);
     }
     lemma_row_called(c.name@, c.args@.len());
@@ -532,7 +531,7 @@ proof fn lemma_call_types(q: Asked, of: Expr, c: Call)
 /// Whether a term is what is written around the row of a call of this type, or around the
 /// box of the function.
 pub(super) open spec fn around_row(name: Text, ty: Ty, made: Term, r: Term) -> bool {
-    if takes_lists(name) && ty is Double {
+    if name == "coalesce"@ && ty is Double {
         widened_of(made, r)
     } else {
         r == made
@@ -855,7 +854,7 @@ proof fn lemma_row_call_worth(
         meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values)
     };
     assert(stays_worth(w, made, at, first));
-    if takes_lists(c.name@) && ty is Double {
+    if c.name@ == "coalesce"@ && ty is Double {
         assert(scalar_number(first));
         assert(meaning::as_double(first) == meaning::value(q, of));
         assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(

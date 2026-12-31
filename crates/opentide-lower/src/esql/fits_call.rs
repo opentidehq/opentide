@@ -73,7 +73,8 @@ pub open spec fn row_called(name: Text, args: nat) -> bool {
         || name == "sin"@ || name == "tan"@ || name == "sqrt"@ || name == "log10"@ || name
         == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@ || name
         == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
-        || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@)
+        || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@ || name == "to_lower"@
+        || name == "to_upper"@)
     ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
         || name == "right"@ || test_called(name))
     ||| args >= 1 && (name == "concat"@ || name == "coalesce"@)
@@ -85,9 +86,10 @@ pub open spec fn test_called(name: Text) -> bool {
         || name == "mv_intersects"@
 }
 
-/// The functions of [`row_called`] that give a list of a list.
+/// The functions of [`row_called`] that give a list of a list: `COALESCE` whole, and the
+/// casings each of it.
 pub open spec fn takes_lists(name: Text) -> bool {
-    name == "coalesce"@
+    name == "coalesce"@ || name == "to_lower"@ || name == "to_upper"@
 }
 
 /// Whether the row of such a function is what the meaning reads as its row, as
@@ -119,7 +121,7 @@ pub(super) open spec fn plain_function(name: Text) -> bool {
 /// What the meaning makes of what the row of such a function gives, where the call is of
 /// this type: a value of `COALESCE` is in the type of the first.
 pub open spec fn after_row(name: Text, ty: Ty, v: Value) -> Value {
-    if takes_lists(name) {
+    if name == "coalesce"@ {
         meaning::case_value(ty, v)
     } else {
         v
@@ -140,7 +142,9 @@ pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
         &&& !takes_lists(c.name@) || (forall|i: int|
             0 <= i < values.len() ==> !(#[trigger] values[i] is List)) ==> !(given is List)
         &&& meaning::held(given) == given
-        &&& takes_lists(c.name@) && meaning::type_of(q.cols, of) is Double ==> scalar_number(given)
+        &&& c.name@ == "coalesce"@ && meaning::type_of(q.cols, of) is Double ==> scalar_number(
+            given,
+        )
         &&& answer(q.env, meaning::upper(c.name@), values) == after_row(
             c.name@,
             meaning::type_of(q.cols, of),
@@ -286,7 +290,7 @@ pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
                 #[trigger] args[i],
             )
             // Elasticsearch works out a constant before it reads a row.
-        &&& takes_lists(name) ==> exists|i: int|
+        &&& name == "coalesce"@ ==> exists|i: int|
             0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
     }
     ||| rounding_proved(name, args)

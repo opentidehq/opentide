@@ -1613,8 +1613,10 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
 ///   aggregates are not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
+/// - A comparison with `TO_LOWER` or `TO_UPPER` on a side, which the engine may make another
+///   test of. As any other value the two are proved.
 /// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait. One of
-///   a casing has a call in it that does, though `one_of` proves it by itself
+///   a casing does, though `one_of` proves it by itself
 ///   (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
 ///   refuses it.
 /// - A list that holds more than numbers, truth values and texts that the query
@@ -1630,6 +1632,9 @@ pub(super) open spec fn agrees_compared_casing(
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
+        Says::Compare(_, left, right) => meaning::is_casing(*left) || meaning::is_casing(*right),
+        Says::In(x, _, values) => meaning::is_casing(*x) || exists|i: int|
+            0 <= i < values@.len() && meaning::is_casing(#[trigger] values@[i]),
         Says::Like(l) => super::like_proof::like_waits(l),
         Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),

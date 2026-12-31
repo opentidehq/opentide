@@ -899,26 +899,27 @@ proof fn lemma_proved_kind(of: Expr)
                     values@[i],
                 )
         },
-        of.says matches Says::Call(c) ==> !super::fits_call::call_pending(c) && !meaning::is_casing(
-            of,
-        ),
+        of.says matches Says::Call(c) ==> !super::fits_call::call_pending(c),
         !(of.says is Cast),
         of.says matches Says::Like(l) ==> {
             &&& !meaning::is_casing(*l.of)
             &&& meaning::patterns_read(l)
             &&& !meaning::row_free(*l.of)
         },
-        of.says matches Says::Compare(_, left, right) ==> proved(*left) && proved(*right),
+        of.says matches Says::Compare(_, left, right) ==> proved(*left) && proved(*right)
+            && !meaning::is_casing(*left) && !meaning::is_casing(*right),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
+    assert(!super::fits::waits(of));
 }
 
-/// An expression with no part that waits is no casing.
-pub(super) proof fn lemma_proved_no_casing(of: Expr)
+/// An `IN` with no part that waits is of no casing, and lists none.
+pub(super) proof fn lemma_proved_in(of: Expr)
     requires
         proved(of),
     ensures
-        !meaning::is_casing(of),
+        of.says matches Says::In(x, _, values) ==> !meaning::is_casing(*x) && forall|i: int|
+            0 <= i < values@.len() ==> !meaning::is_casing(#[trigger] values@[i]),
 {
     lemma_proved_kind(of);
 }
@@ -1135,7 +1136,7 @@ proof fn lemma_other_test(q: Asked, of: Expr)
     reveal(meaning::one_test);
 }
 
-/// A call of `TO_LOWER` or `TO_UPPER` waits, and what has an `IN` of one: a part that is
+/// An `IN` of `TO_LOWER` or `TO_UPPER` waits, and what compares it: a part that is
 /// [`super::fits::in_of_casing`] is no part with none that waits.
 pub(super) proof fn lemma_in_waits(of: Expr)
     requires

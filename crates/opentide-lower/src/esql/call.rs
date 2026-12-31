@@ -363,7 +363,7 @@ impl Lower<'_> {
         };
         proof_decl! { let ghost made = term; }
         // Its later values are in the type of the first (`meaning::case_value`).
-        let term = if is_takes_lists(function) && matches!(ty, Ty::Double) {
+        let term = if function == "coalesce" && matches!(ty, Ty::Double) {
             widened(term)
         } else {
             term
@@ -371,6 +371,7 @@ impl Lower<'_> {
         let r = Val { term, ty, one };
         proof! {
             reveal_strlit("function");
+            reveal_strlit("coalesce");
             assert(plain_function(function@));
             if all_proved(args@) && proved_name(function@, args@) {
                 lemma_row_call(*old(self), made, r, function@, args@, given, asked, stands);
@@ -668,6 +669,8 @@ fn is_row_called(name: &str, args: usize) -> bool {
         reveal_strlit("mv_avg");
         reveal_strlit("right");
         reveal_strlit("coalesce");
+        reveal_strlit("to_lower");
+        reveal_strlit("to_upper");
     }
     args == 1
         && (name == "acos"
@@ -689,7 +692,9 @@ fn is_row_called(name: &str, args: usize) -> bool {
             || name == "sha256"
             || name == "mv_count"
             || name == "signum"
-            || name == "mv_avg")
+            || name == "mv_avg"
+            || name == "to_lower"
+            || name == "to_upper")
         || args == 2
             && (name == "atan2"
                 || name == "pow"
@@ -728,8 +733,10 @@ fn is_test_called(name: &str) -> bool {
 fn is_takes_lists(name: &str) -> bool {
     proof! {
         reveal_strlit("coalesce");
+        reveal_strlit("to_lower");
+        reveal_strlit("to_upper");
     }
-    name == "coalesce"
+    name == "coalesce" || name == "to_lower" || name == "to_upper"
 }
 
 /// Whether a call names an option.
@@ -1356,7 +1363,7 @@ mod tests {
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
-        assert_eq!(names.len(), 27);
+        assert_eq!(names.len(), 29);
         let lists = names_in(spec_fn(include_str!("fits_call.rs"), "takes_lists"));
         let fixed = fixed_types();
         for name in &names {
@@ -1370,8 +1377,13 @@ mod tests {
             assert!(takes_all(template, args), "{name}");
             let gives = row.gives.as_deref().unwrap_or_default();
             if lists.contains(name) {
-                // A list of a list, of the type of the arguments.
-                assert_eq!(gives, "same*", "{name}");
+                // A list of a list, of the type of the arguments or a text.
+                let own = if name == "coalesce" {
+                    "same*"
+                } else {
+                    "keyword*"
+                };
+                assert_eq!(gives, own, "{name}");
             } else {
                 assert!(says_one(gives), "{name}");
                 assert_eq!(

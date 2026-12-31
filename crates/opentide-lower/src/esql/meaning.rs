@@ -114,6 +114,12 @@
 //!   `RIGHT("abc", -2147483648)` is `"abc"`, and here `""`.
 //! - `MV_INTERSECTS(x, x)` of one column that a row has no value of: the engine gives
 //!   `true`, and this file `false`, as both do of two columns that are null.
+//! - The order of a list that an event has for a column, and what a list of texts repeats:
+//!   the engine reads it from the index, which keeps it sorted, and of a `keyword` each
+//!   text once, and this file has it as the event writes it. Measured on 9.5.6: of
+//!   `"s": ["b", "a", "b"]` `s` is `["a", "b"]`, `MV_COUNT(s)` 2 and `MV_FIRST(s)` `"a"`,
+//!   and here `["b", "a", "b"]`, 3 and `"b"`: for `MV_FIRST`, `MV_LAST`, `MV_CONCAT` and
+//!   the like, and where a list is counted.
 //! - A list of an event that is empty, or that holds a null: the index keeps
 //!   neither. Measured on 9.5.6: of `"s": []` `MV_COUNT(s)` and
 //!   `MV_CONCAT(s, ",")` are null, and here 0 and `""`; of `"s": ["a", null]`

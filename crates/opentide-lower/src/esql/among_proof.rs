@@ -44,7 +44,7 @@ use super::compared_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    lemma_given_worth, lemma_proved_no_casing, lemma_stays_not, lemma_stays_truth_of, lemma_steady,
+    lemma_given_worth, lemma_proved_in, lemma_stays_not, lemma_stays_truth_of, lemma_steady,
 };
 #[cfg(verus_keep_ghost)]
 use super::expr::Lower;
@@ -233,9 +233,8 @@ pub(super) open spec fn not_ask(q: Asked, of: Expr) -> Value {
 }
 
 /// Whether an `IN` of one value takes a part for the engine's comparison of a
-/// casing beside a text, and what stands under that casing is proved. A casing
-/// is a call whose row is no box, and those wait (T3), so [`operands_proved`] holds of
-/// no `IN` that has one: this is what its comparison needs of it alone.
+/// casing beside a text, and what stands under that casing is proved. An `IN` of a casing
+/// waits ([`super::fits::waits`]): this is what its comparison needs of it alone.
 pub(super) open spec fn casing_reads_proved(of: Expr) -> bool {
     in_casing_read(of) ==> match of.says {
         Says::In(x, _, values) => reads_proved(in_casing_side(*x, values@[0])),
@@ -254,12 +253,12 @@ pub(super) open spec fn in_box(of: Expr) -> bool {
 
 /// What `one_of` needs of an `IN` for its predicate to be what `meaning` says: of
 /// one that the lowering gives to a casing (`in_handled`), what the casing reads
-/// is proved, and of any other that its operands are.
+/// is proved, and of any other that its operands are, none of them a casing.
 pub(super) open spec fn reads_proved_in(of: Expr, stands: Stands) -> bool {
     if in_handled(of, stands) {
         casing_reads_proved(of)
     } else {
-        operands_proved(of)
+        operands_proved(of) && (of.says is In ==> plain_in(of))
     }
 }
 
@@ -412,12 +411,11 @@ pub(super) proof fn lemma_proved_among(of: Expr, stands: Stands)
 {
     reveal_with_fuel(everywhere, 2);
     if let Says::In(x, _, values) = of.says {
-        lemma_proved_no_casing(*x);
+        lemma_proved_in(of);
         assert forall|i: int| 0 <= i < values@.len() implies !meaning::is_casing(
             #[trigger] values@[i],
         ) by {
             assert(proved(values@[i]));
-            lemma_proved_no_casing(values@[i]);
         }
     }
     if let Says::InTuples(operands, _) = of.says {
@@ -1457,6 +1455,7 @@ pub(super) proof fn lemma_truth_listed_plain(
     requires
         expr.says matches Says::In(xx, n, vv) && *xx == x && vv@ == values && n == negated,
         proved(x),
+        plain_in(expr),
         all_proved(values),
         keeps(before, mid),
         gives_expr(before, l, x, stands),
@@ -1516,8 +1515,7 @@ pub(super) proof fn lemma_truth_listed_plain(
         assert(equal_truth(q, l, vals, v, vs) == in_plain(q, x, values));
         assert(in_truth(q, expr) == meaning::negate_if(negated, in_plain(q, x, values)));
         assert(!meaning::lone_in(expr)) by {
-            // The rows of `TO_LOWER` and `TO_UPPER` are no boxes, and those calls wait.
-            lemma_proved_no_casing(x);
+            assert(!meaning::is_casing(x));
         }
         lemma_said_in(q, expr, whole);
     }
