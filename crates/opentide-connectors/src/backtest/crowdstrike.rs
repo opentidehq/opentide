@@ -1298,6 +1298,49 @@ mod tests {
         }
     }
 
+    /// A job of `backtest` whose stop goes to a port nothing listens on.
+    fn running(backtest: &CrowdstrikeBacktest, slots: &Arc<Semaphore>) -> Running {
+        let setup: opentide_core::json::Object = toml::from_str(
+            "ssl = true\napi = \"EU-1\"\nclient_id = \"c\"\n\
+             client_secret = \"$SECRET\"\ncustomer_id = \"0123456789ABCDEF-12\"\n",
+        )
+        .unwrap();
+        let env = crate::Environment::default().with("SECRET", "s");
+        let settings = crate::HttpSettings::default();
+        let tenant = Tenant::from_setup(
+            "crowdstrike",
+            "soc",
+            &setup,
+            &env,
+            crate::credentials::Mode::Required,
+            &settings,
+        )
+        .unwrap();
+        let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
+        Running(Some(Job {
+            backtest: backtest.clone(),
+            tenant,
+            http,
+            base: "http://127.0.0.1:9".into(),
+            url: "http://127.0.0.1:9/job".into(),
+            _slot: Arc::clone(slots).try_acquire_owned().unwrap(),
+        }))
+    }
+
+    /// The stops are spawned on this test's one thread, so none has run when
+    /// the list is read.
+    #[tokio::test]
+    async fn a_dropped_job_is_stopped_once_and_an_ended_one_never() {
+        let backtest = CrowdstrikeBacktest::new(Arc::new(TokenCache::new()));
+        let slots = Arc::new(Semaphore::new(2));
+        running(&backtest, &slots).ended();
+        assert_eq!(lock(&backtest.stops).len(), 0);
+        drop(running(&backtest, &slots));
+        drop(running(&backtest, &slots));
+        // The first is not finished, so the second leaves it in the list.
+        assert_eq!(lock(&backtest.stops).len(), 2);
+    }
+
     #[test]
     fn a_plain_name_is_a_field_name_and_nothing_else_is() {
         for plain in [

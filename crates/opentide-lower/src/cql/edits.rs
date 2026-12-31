@@ -299,9 +299,6 @@ impl Lowerer<'_> {
                 let decoded = self.coded(call, cols, boxed, hex);
                 Some((decoded, kind_of(&call.name)))
             }
-            "text:length" if self.by_row(call) => {
-                return Claim::Mine(self.row_value(call, cols));
-            }
             "replace" => self.replace(call, cols),
             "text:substring" => self.substring(call, cols),
             "text:trim" => self.trim(call, cols),

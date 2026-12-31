@@ -1,0 +1,35 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n    strings:\n        $a = /a{32767}b{,32767}/\n    condition:\n        $a\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_slow_pattern",
+        "severity": "warning",
+        "range": "2:8-2:10",
+        "message": "libyara: string `$a` may slow down scanning (it has no distinctive 2- to 4-byte atom)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:4-1:11 keyword",
+      "1:11-1:12 punctuation.delimiter",
+      "2:8-2:10 variable",
+      "2:11-2:12 operator",
+      "2:13-2:32 string",
+      "3:4-3:13 keyword",
+      "3:13-3:14 punctuation.delimiter",
+      "4:8-4:10 variable",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

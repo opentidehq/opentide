@@ -1625,6 +1625,34 @@ mod lint {
         );
     }
 
+    /// The editor asks for a linked object file by the file the link leads
+    /// to: the findings are those of the link, under the name the index has.
+    #[cfg(unix)]
+    #[test]
+    fn the_editor_lint_finds_a_linked_object_by_its_target() {
+        use opentide_workspace::fs::OsFs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = OsFs.resolve(dir.path());
+        std::fs::create_dir_all(root.join(".opentide")).unwrap();
+        std::fs::create_dir_all(root.join("objects/rules")).unwrap();
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        std::fs::write(root.join("objects/rules/a.yaml"), rule(U1, "a")).unwrap();
+        let target = root.join("shared/x.yaml");
+        std::fs::write(
+            &target,
+            format!("name: b\nmetadata:\n  uuid: {U2}\n  author: me\n"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target, root.join("objects/rules/b.yaml")).unwrap();
+        let workspace = Workspace::open_os(Some(root)).unwrap();
+        let found: Vec<String> = workspace
+            .editor_lint(Some(&[target]))
+            .iter()
+            .map(|finding| finding.path().to_owned())
+            .collect();
+        assert_eq!(found, ["objects/rules/b.yaml"]);
+    }
+
     /// The language server's lint (#926): `lint_file`'s findings on the
     /// files it names, or on every object file, in one run that reads the
     /// objects from the workspace's own parse.
@@ -1669,6 +1697,11 @@ mod lint {
         assert_eq!(shown(&on_disk), expected);
         assert_eq!(
             shown(&workspace.editor_lint(Some(std::slice::from_ref(&v2)))),
+            expected
+        );
+        // The workspace's own `lint_file` is the free one on its tree.
+        assert_eq!(
+            shown(&workspace.lint_file(&LintConfig::default(), &v2)),
             expected
         );
         // A run over every file places its findings in the parse's text: no

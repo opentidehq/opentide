@@ -3934,6 +3934,10 @@ mod unit {
         ] {
             assert_eq!(re2_groups(pattern), groups, "{pattern}");
         }
+        // Nested as deep as RE2 takes, each level a group and a sequence: the
+        // count reads it all.
+        let nested = format!("{}{}", "(x".repeat(900), ")".repeat(900));
+        assert_eq!(re2_groups(&nested), 900);
     }
 
     #[test]

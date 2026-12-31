@@ -1367,6 +1367,43 @@ mod tests {
     }
 
     #[test]
+    fn a_cron_rule_counts_nothing_where_the_replay_is_not_folded() {
+        let mut counting = extracted(Schedule::Cron {
+            expression: "0 * * * *".into(),
+            zone: "UTC".into(),
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        });
+        counting.model.dedup = Dedup::None;
+        let runs = [Run::at(ts("2026-12-01T01:00:00Z"), HOUR, Duration::ZERO)];
+        assert_eq!(bin_width(&counting, limits(), true, &runs), Some(HOUR));
+        assert_eq!(bin_width(&counting, limits(), false, &runs), None);
+    }
+
+    #[test]
+    fn a_rule_that_runs_every_zero_seconds_has_no_bin() {
+        let counting = interval(Duration::ZERO, 5 * MIN, Duration::ZERO);
+        assert_eq!(bin_width(&counting, limits(), true, &[]), None);
+    }
+
+    #[test]
+    fn a_native_cron_rule_is_planned_without_its_runs() {
+        let mut case = native_case();
+        // Its rows would fold, were they replayed.
+        case.shape = QueryShape::RowWise;
+        case.extracted.schedule = Schedule::Cron {
+            expression: "0 * * * *".into(),
+            zone: "UTC".into(),
+            lookback: HOUR,
+            delay: Duration::ZERO,
+            clock: Clock::Event,
+        };
+        case.no_runs = true;
+        assert_eq!(case.plan().kind, PlanKind::Native);
+    }
+
+    #[test]
     fn a_platform_span_shorter_than_a_bin_reads_rows() {
         let counting = interval(5 * MIN, 5 * MIN, Duration::ZERO);
         let mut limits = limits();
