@@ -1239,7 +1239,7 @@ fn names_it(of: &Expr, name: &str) -> bool {
     }
 }
 
-/// Whether an expression is an aggregate of the rows or of a column, by itself.
+/// Whether an expression is an aggregate of the rows or of one expression, by itself.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
@@ -1248,12 +1248,7 @@ fn names_it(of: &Expr, name: &str) -> bool {
 )]
 fn is_one_aggregate(of: &Expr) -> bool {
     match &of.says {
-        Says::Call(call) => {
-            matches!(call.kind, Kind::Aggregate)
-                && (call.args.is_empty()
-                    || call.args.len() == 1
-                        && matches!(call.args[0].says, Says::Star | Says::Name(Some(_))))
-        }
+        Says::Call(call) => matches!(call.kind, Kind::Aggregate) && call.args.len() <= 1,
         _ => false,
     }
 }

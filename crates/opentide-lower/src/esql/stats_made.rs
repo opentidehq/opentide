@@ -4,7 +4,8 @@
 //! Verus: proved in #5242
 //!
 //! [`Lower::aggregated`] is proved for `COUNT()`, `COUNT(*)`, `COUNT(x)`, `MIN(x)`,
-//! `MAX(x)`, `SUM(x)`, `AVG(x)`, `COUNT_DISTINCT(x)` and `VALUES(x)` of a column ([`is_ready`]): the
+//! `MAX(x)`, `SUM(x)`, `AVG(x)`, `COUNT_DISTINCT(x)` and `VALUES(x)` of an expression that reads a
+//! column ([`is_ready`]): the
 //! aggregate it adds is read as the call's, with the argument and the condition of the query's. What it makes of any other is
 //! [`Lower::aggregated_so`]'s, of which nothing is claimed.
 #[cfg(verus_keep_ghost)]
@@ -50,8 +51,8 @@ use super::stages::{Told, asked, title};
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type, name_of,
-    only_of, only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_ranked, value_of,
+    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type, only_of,
+    only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_ranked, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -253,15 +254,6 @@ proof fn lemma_written(name: Text, of: Agg)
         assert(all.len() == 3 && all[2].0 == "of"@);
         assert(all.drop_last() =~= two);
     }
-}
-
-/// A name does not wait.
-proof fn lemma_name_proved(of: Expr)
-    requires
-        name_of(of) is Some,
-    ensures
-        proved(of),
-{
 }
 
 /// Whether an aggregate is written as the one that a call stands for, under a name.
@@ -848,7 +840,6 @@ impl Lower<'_> {
             final(self).aggs->Some_0.made@ == old(self).aggs->Some_0.made@,
             exists|rows: Lower<'_>| #[trigger] of_rows(*old(self), rows)
                 && (proved(*of) ==> gives_expr(rows, r, *of, stands)),
-            of.says matches Says::Name(Some(_)) ==> const_of(r.term) is None,
     )]
     fn value_of_rows(&mut self, of: &Expr, stands: Stands) -> Val {
         proof_decl! { let ghost start = *self; }
@@ -987,8 +978,9 @@ impl Lower<'_> {
             let ghost rows = choose|rows: Lower<'_>| #[trigger] of_rows(start, rows)
                 && (proved(args@[0]) ==> gives_expr(rows, of, args@[0], stands));
         }
-        // What an aggregate gives of a constant is not what it gives of a column.
-        let read = (!of.literal() || matches!(of.ty, Ty::Null))
+        // What an aggregate gives of a constant is not what it gives of a column, nor of an
+        // expression that reads one and always has one value.
+        let read = (args[0].has_name || !of.literal() || matches!(of.ty, Ty::Null))
             && !matches!(of.ty, Ty::Vector | Ty::Summary);
         let least = function == "min";
         let ranked = (least || function == "max") && matches!(self.rank(&of), Rank::Own);
@@ -1050,7 +1042,7 @@ impl Lower<'_> {
                 let of = self.aggs->Some_0.made@.last().formal();
                 assert(!counts_rows(c));
                 assert(reads_one(c));
-                assert(proved(args@[0])) by { lemma_name_proved(args@[0]); }
+                assert(proved(args@[0]) && args@[0].has_name);
                 assert(is_plain(of, name@, word_of(c), Some(x)));
                 assert(of_rows(start, rows) && gives_expr(rows, read_as, args@[0], stands));
                 assert(middle.aggs->Some_0.made@ == start.aggs->Some_0.made@);

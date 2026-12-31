@@ -100,9 +100,17 @@ pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
     }
 }
 
-/// Whether an aggregate reads one column, and is one of those that are proved.
+/// Whether an aggregate may read an expression: a column, or anything that is computed of the
+/// columns of a row and is proved. Of a constant it waits.
+pub(super) open spec fn arg_proved(of: Expr) -> bool {
+    &&& proved(of) && !written_only(of)
+    &&& of.has_name && !row_free(of)
+    &&& !has_aggregate(of)
+}
+
+/// Whether an aggregate reads one expression, and is one of those that are proved.
 pub(super) open spec fn reads_one(c: Call) -> bool {
-    c.args@.len() == 1 && name_of(c.args@[0]) is Some && (c.name@ == "count"@ || ranks(c) || adds(c)
+    c.args@.len() == 1 && arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c)
         || differs(c) || gathers(c))
 }
 
@@ -110,7 +118,7 @@ pub(super) open spec fn reads_one(c: Call) -> bool {
 /// with a precision,
 /// `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `VARIANCE`, `PRESENT`, `ABSENT`,
 /// `FIRST`, `LAST`, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
-/// computes, and each of an expression that is no column.
+/// computes, and each of an expression that waits or that names no column.
 pub(super) open spec fn agg_proved(of: Expr) -> bool {
     of.says matches Says::Call(c) && c.kind is Aggregate && (counts_rows(c) || reads_one(c))
 }
@@ -297,6 +305,11 @@ pub(super) open spec fn found_in(
     Value::Int(different(present(read_of(true, rows, read, value))).len() as int)
 }
 
+/// What the proof asks of the values of a row's keys.
+pub(super) open spec fn keys_ok(t: Told, cols: Columns, of: Stats, row: Record) -> bool {
+    forall|k: int| 0 <= k < of.by@.len() ==> key_ok(on(t, cols, row, (#[trigger] of.by@[k]).value))
+}
+
 /// What the proof asks of a row that a `STATS` reads.
 pub(super) open spec fn stats_row_ok(
     t: Told,
@@ -305,8 +318,7 @@ pub(super) open spec fn stats_row_ok(
     rows: Table,
     row: Record,
 ) -> bool {
-    &&& forall|k: int|
-        0 <= k < of.by@.len() ==> key_ok(on(t, cols, row, (#[trigger] of.by@[k]).value))
+    &&& keys_ok(t, cols, of, row)
     &&& forall|k: int|
         0 <= k < of.by@.len() ==> covered(asked(t, cols, row), false, (#[trigger] of.by@[k]).value)
             && steady(asked(t, cols, row), plain(), of.by@[k].value)
@@ -822,43 +834,47 @@ proof fn lemma_no_empty(t: Told, a: Expr, e: Expr)
         !may_empty(t, a),
 {
     lemma_parts_of(a, e);
-    reveal_strlit("count");
-    reveal_strlit("min");
-    reveal_strlit("max");
     if a == e {
         let c = call_in(e);
         if counts_rows(c) {
             assert(!unfolded(t, c)) by {
-                letters!["present" "absent" "values" "sample" "first" "last" "earliest" "latest"
-                    "std_dev" "variance" "st_centroid_agg" "st_extent_agg" "top"];
+                letters!["count" "present" "absent" "values" "sample" "first" "last" "earliest"
+                    "latest" "std_dev" "variance" "st_centroid_agg" "st_extent_agg" "top"];
                 assert("count"@[0] == 'c');
             }
         } else {
-            assert(!row_free(c.args@[0]));
+            lemma_typed_reads_none(c.args@[0]);
         }
     }
 }
 
-/// The parts of an aggregate that is proved: itself, and what it reads, which is no call.
+/// A constant reads no row.
+proof fn lemma_typed_reads_none(of: Expr)
+    ensures
+        super::stages::typed_constant(of) ==> row_free(of),
+    decreases of,
+{
+    reveal_with_fuel(row_free, 3);
+}
+
+/// The parts of an aggregate that is proved: itself, and those of what it reads, of which
+/// none is an aggregate.
 proof fn lemma_parts_of(a: Expr, e: Expr)
     requires
         agg_proved(e),
         part_of(a, e),
     ensures
-        a == e || !(a.says is Call),
-        a == e ==> !(call_in(e).args@.len() > 0 && !counts_rows(call_in(e)) && !(call_in(
-            e,
-        ).args@[0].says is Name)),
+        a == e || !is_aggregate_call(a),
 {
-    reveal_strlit("count");
-    reveal_strlit("min");
-    reveal_strlit("max");
-    reveal_with_fuel(part_of, 3);
     if a != e {
         let c = call_in(e);
         let i = choose|i: int| 0 <= i < c.args@.len() && part_of(a, #[trigger] c.args@[i]);
         assert(part_of(a, c.args@[i]));
-        assert(a == c.args@[i]);
+        if counts_rows(c) {
+            assert(a == c.args@[i]);
+        } else {
+            assert(!has_aggregate(c.args@[0]));
+        }
     }
 }
 
@@ -1579,7 +1595,11 @@ proof fn lemma_agg_call(
     hide(steady);
     hide(estimates_ok);
     hide(only_ok);
-    hide(key_ok);
+    hide(keys_ok);
+    hide(proved);
+    hide(row_free);
+    hide(has_aggregate);
+    hide(typed);
     letters!["count" "min" "max" "present" "absent" "sum" "avg" "std_dev" "variance" "count_distinct" "median" "percentile"
         "median_absolute_deviation" "values"];
     assert("count"@[0] == 'c' && "min"@[1] == 'i' && "max"@[1] == 'a' && "min"@.len() == 3
@@ -2105,6 +2125,11 @@ spec fn row_said(t: Told, of: Stats, keys: Seq<Value>, given: Seq<Value>) -> Rec
     put_all(put_all(Seq::empty(), titles(t, of.by@), keys), titles(t, of.gives@), given)
 }
 
+/// The keys of a group as the module writes them.
+spec fn keys_written(keys: Seq<Value>) -> Seq<Value> {
+    keys.map_values(|v: Value| with_ints(v))
+}
+
 /// A row of the meaning, as the module writes it.
 proof fn lemma_shown_row(t: Told, of: Stats, keys: Seq<Value>, given: Seq<Value>)
     requires
@@ -2117,7 +2142,7 @@ proof fn lemma_shown_row(t: Told, of: Stats, keys: Seq<Value>, given: Seq<Value>
         rendered(row_said(t, of, keys, given), titles(t, of.by@)) == row_said(
             t,
             of,
-            keys.map_values(|v: Value| with_ints(v)),
+            keys_written(keys),
             given,
         ),
 {
@@ -2169,7 +2194,7 @@ proof fn lemma_table_said(
                 &&& bared(out[g].row) == row_said(
                     t,
                     of,
-                    groups[g].values.map_values(|v: Value| with_ints(v)),
+                    keys_written(groups[g].values),
                     gives_of[g],
                 )
             },
@@ -2274,14 +2299,14 @@ proof fn lemma_group_is(
     ensures
         row.behind == behind(those(rows, g.rows)),
         group_values(t, cols, rows, of.by@, of.gives@, g, values),
-        bared(row.row) == row_said(t, of, g.values.map_values(|v: Value| with_ints(v)), values),
+        bared(row.row) == row_said(t, of, keys_written(g.values), values),
         singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
 {
     let (names, aggs) = (p->Group_names, p->Group_aggs);
     let reads = Seq::new(of.gives@.len(), |i: int| value_of(t, cols, call_in(of.gives@[i].value)));
     let onlys = Seq::new(of.gives@.len(), |i: int| only_of(t, cols, of.gives@[i]));
     let keys = Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])));
-    let shown = g.values.map_values(|v: Value| with_ints(v));
+    let shown = keys_written(g.values);
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
         said.len() == aggs.len() && (forall|k: int|
@@ -2361,11 +2386,9 @@ proof fn lemma_row_keys(t: Told, cols: Columns, of: Stats, rows: Table, row: Rec
     requires
         stats_row_ok(t, cols, of, rows, row),
     ensures
-        forall|k: int|
-            0 <= k < of.by@.len() ==> key_ok(on(t, cols, row, (#[trigger] of.by@[k]).value)),
+        keys_ok(t, cols, of, row),
 {
-    hide(key_ok);
-    hide(on);
+    hide(keys_ok);
     hide(arg_ok);
     hide(only_ok);
     hide(covered);
@@ -2492,6 +2515,9 @@ pub(super) proof fn lemma_stats_table(
     hide(agg_is);
     hide(only_of);
     hide(value_of);
+    hide(bared);
+    hide(row_said);
+    hide(keys_written);
     lemma_ready_titled(t, cols, of);
     let (names, keys, aggs) = (p->Group_names, p->Group_keys, p->Group_aggs);
     let good = among(rows);
@@ -2546,24 +2572,14 @@ pub(super) proof fn lemma_stats_table(
             choose|vs: Seq<Value>|
                 {
                     &&& #[trigger] group_values(t, cols, rows, of.by@, of.gives@, groups[g], vs)
-                    &&& bared(out[g].row) == row_said(
-                        t,
-                        of,
-                        groups[g].values.map_values(|v: Value| with_ints(v)),
-                        vs,
-                    )
+                    &&& bared(out[g].row) == row_said(t, of, keys_written(groups[g].values), vs)
                 },
     );
     assert forall|g: int| 0 <= g < groups.len() implies {
         &&& (#[trigger] out[g]).behind == behind(those(rows, groups[g].rows))
         &&& group_values(t, cols, rows, of.by@, of.gives@, groups[g], gives_of[g])
         &&& groups[g].values.len() == of.by@.len()
-        &&& bared(out[g].row) == row_said(
-            t,
-            of,
-            groups[g].values.map_values(|v: Value| with_ints(v)),
-            gives_of[g],
-        )
+        &&& bared(out[g].row) == row_said(t, of, keys_written(groups[g].values), gives_of[g])
         &&& singles_hold(asked(t, stats_cols(t, cols, of), out[g].row))
     } by {
         let group = groups[g];
