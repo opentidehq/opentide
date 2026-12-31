@@ -2591,3 +2591,30 @@ rule r {
     $e
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,62],"input":{"at":[0,84],"input":{"at":[0,84],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[32,53],"field":"principal.hostname"},{"const":""}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,62],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[32,53],"field":"principal.hostname"},"values":[{"at":[55,61],"const":"^web"}]}}},"profile":"yaral/1"}
+
+## a text that a function gives is compared in any letter case
+rule r {
+  events:
+    strings.concat($e.principal.hostname, "-A") = "web-a" nocase
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,83],"input":{"at":[0,105],"input":{"at":[0,105],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[38,59],"field":"principal.hostname"},{"const":""}],"at":[38,59],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,83],"case":"ascii","missing":false,"op":"eq","test":{"args":[{"args":[{"at":[38,59],"field":"principal.hostname"}],"call":"cast","to":"string"},{"at":[61,65],"const":"-A"}],"at":[23,66],"call":"concat","missing":""},"values":[{"at":[69,76],"const":"web-a"}]}}},"profile":"yaral/1"}
+
+## a text that `if` gives is compared in any letter case
+rule r {
+  events:
+    if($e.target.port = 22, $e.principal.hostname, "none") = "web" nocase
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,92],"input":{"at":[0,114],"input":{"at":[0,114],"name":"events","node":"source"},"node":"map","set":[["target.port",{"args":[{"at":[26,40],"field":"target.port"},{"const":0}],"at":[26,40],"call":"coalesce"}],["principal.hostname",{"args":[{"at":[47,68],"field":"principal.hostname"},{"const":""}],"at":[47,68],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,92],"case":"ascii","missing":false,"op":"eq","test":{"at":[23,77],"choose":[[{"at":[26,45],"missing":false,"op":"eq","test":{"at":[26,40],"field":"target.port"},"values":[{"at":[43,45],"const":22}]},{"at":[47,68],"field":"principal.hostname"}]],"else":{"at":[70,76],"const":"none"}},"values":[{"at":[80,85],"const":"web"}]}}},"profile":"yaral/1"}
+
+## a date has no letters for nocase to ignore
+rule r {
+  events:
+    timestamp.get_date($e.metadata.event_timestamp.seconds) = $e.principal.hostname nocase
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,109],"input":{"at":[0,131],"input":{"at":[0,131],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[81,102],"field":"principal.hostname"},{"const":""}],"at":[81,102],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,109],"missing":false,"op":"eq","test":{"at":[23,78],"choose":[[{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"call":"type_of"},"values":[{"const":"int"}]},{"args":[{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"}],"call":"cast","to":"time","unit":"1s"}],"call":"format_time","format":"%Y-%m-%d","zone":"GMT"}]],"else":{"args":[{"args":[{"at":[42,77],"field":"$time"}],"at":[42,77],"call":"cast","to":"int","unit":"1s"},{"at":[23,78],"const":"timestamp.get_date($e.metadata.event_timestamp.seconds)"}],"at":[23,78],"box":"yaral","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}},"values":[{"at":[81,102],"field":"principal.hostname"}]}}},"profile":"yaral/1"}

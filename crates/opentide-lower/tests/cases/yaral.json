@@ -16214,5 +16214,89 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "a text that a function gives is compared in any letter case",
+  "query": "rule r {\n  events:\n    strings.concat($e.principal.hostname, \"-A\") = \"web-a\" nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `nocase` holds of the comparison, whatever gives the text.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a text that `if` gives is compared in any letter case",
+  "query": "rule r {\n  events:\n    if($e.target.port = 22, $e.principal.hostname, \"none\") = \"web\" nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `nocase` holds of the comparison, and `if` gives a text.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB",
+     "target.port": 22
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "WEB",
+     "target.port": 80
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db",
+     "target.port": 22
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a date has no letters for nocase to ignore",
+  "query": "rule r {\n  events:\n    timestamp.get_date($e.metadata.event_timestamp.seconds) = $e.principal.hostname nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: a date is digits and `-`, so `nocase` changes nothing.",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z",
+     "principal.hostname": "2025-12-28"
+    }
+   },
+   {
+    "time": "2025-12-28T13:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-28T13:45:00Z",
+     "principal.hostname": "2025-12-28"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  }
 ]
