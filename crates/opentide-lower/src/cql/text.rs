@@ -109,7 +109,7 @@ pub(super) fn pattern(of: &str) -> Pattern {
     } else if !some {
         proof! {
             assert(of@ =~= stars(of@.len()));
-            lemma_asks_any(of@.len());
+            lemma_asks_any(of@.len(), Case::Exact);
         }
         Pattern::Any
     } else if inner {
@@ -229,21 +229,21 @@ proof fn lemma_escaped(text: Text, case: Case)
 }
 
 /// Stars are read as runs.
-proof fn lemma_stars(n: nat)
+proof fn lemma_stars(n: nat, case: Case)
     ensures
-        meaning::pieces(stars(n), Case::Exact) == runs(n),
+        meaning::pieces(stars(n), case) == runs(n),
 {
-    assert(meaning::pieces(stars(n), Case::Exact) =~= runs(n));
+    assert(meaning::pieces(stars(n), case) =~= runs(n));
 }
 
 /// Stars around a text are runs around its characters.
-proof fn lemma_shape(before: nat, core: Text, behind: nat)
+proof fn lemma_shape(before: nat, core: Text, behind: nat, case: Case)
     ensures
-        meaning::pieces(stars(before) + core + stars(behind), Case::Exact) == runs(before)
-            + meaning::pieces(core, Case::Exact) + runs(behind),
+        meaning::pieces(stars(before) + core + stars(behind), case) == runs(before)
+            + meaning::pieces(core, case) + runs(behind),
 {
-    assert(meaning::pieces(stars(before) + core + stars(behind), Case::Exact) =~= runs(before)
-        + meaning::pieces(core, Case::Exact) + runs(behind));
+    assert(meaning::pieces(stars(before) + core + stars(behind), case) =~= runs(before)
+        + meaning::pieces(core, case) + runs(behind));
 }
 
 /// The characters of a text that has no star ask that a text starts with it.
@@ -313,14 +313,14 @@ pub(super) proof fn lemma_asks_whole(x: Text)
 }
 
 /// Stars alone ask nothing of a text.
-pub(super) proof fn lemma_asks_any(n: nat)
+pub(super) proof fn lemma_asks_any(n: nat, case: Case)
     requires
         n > 0,
     ensures
-        forall|s: Text| #[trigger] matched(s, meaning::pieces(stars(n), Case::Exact)),
+        forall|s: Text| #[trigger] matched(s, meaning::pieces(stars(n), case)),
 {
-    assert forall|s: Text| #[trigger] matched(s, meaning::pieces(stars(n), Case::Exact)) by {
-        lemma_stars(n);
+    assert forall|s: Text| #[trigger] matched(s, meaning::pieces(stars(n), case)) by {
+        lemma_stars(n, case);
         lemma_runs(s, n, Seq::empty());
         assert(runs(n) + Seq::<Piece>::empty() =~= runs(n));
         assert(s.skip(s.len() as int).len() == 0);
@@ -329,28 +329,28 @@ pub(super) proof fn lemma_asks_any(n: nat)
 }
 
 /// Runs of stars in a row ask what one asks.
-pub(super) proof fn lemma_runs_ask_one(before: nat, x: Text, behind: nat)
+pub(super) proof fn lemma_runs_ask_one(before: nat, x: Text, behind: nat, case: Case)
     requires
         before > 0,
         behind > 0,
     ensures
         forall|s: Text| #[trigger]
-            matched(s, meaning::pieces(stars(before) + x + stars(behind), Case::Exact)) == matched(
+            matched(s, meaning::pieces(stars(before) + x + stars(behind), case)) == matched(
                 s,
-                meaning::pieces(stars(1) + x + stars(1), Case::Exact),
+                meaning::pieces(stars(1) + x + stars(1), case),
             ),
 {
-    let inside = meaning::pieces(x, Case::Exact);
-    lemma_shape(before, x, behind);
-    lemma_shape(1, x, 1);
+    let inside = meaning::pieces(x, case);
+    lemma_shape(before, x, behind, case);
+    lemma_shape(1, x, 1, case);
     let many = inside + runs(behind);
     let few = inside + runs(1);
-    assert(meaning::pieces(stars(before) + x + stars(behind), Case::Exact) =~= runs(before) + many);
-    assert(meaning::pieces(stars(1) + x + stars(1), Case::Exact) =~= runs(1) + few);
+    assert(meaning::pieces(stars(before) + x + stars(behind), case) =~= runs(before) + many);
+    assert(meaning::pieces(stars(1) + x + stars(1), case) =~= runs(1) + few);
     assert forall|s: Text| #[trigger]
-        matched(s, meaning::pieces(stars(before) + x + stars(behind), Case::Exact)) == matched(
+        matched(s, meaning::pieces(stars(before) + x + stars(behind), case)) == matched(
             s,
-            meaning::pieces(stars(1) + x + stars(1), Case::Exact),
+            meaning::pieces(stars(1) + x + stars(1), case),
         ) by {
         lemma_runs(s, before, many);
         lemma_runs(s, 1, few);
@@ -419,7 +419,7 @@ pub(super) proof fn lemma_asks_part(before: nat, x: Text, behind: nat)
 {
     let all = meaning::pieces(stars(before) + x + stars(behind), Case::Exact);
     let rest = meaning::pieces(x, Case::Exact) + runs(behind);
-    lemma_shape(before, x, behind);
+    lemma_shape(before, x, behind, Case::Exact);
     assert(all =~= runs(before) + rest);
     assert forall|s: Text| #[trigger] matched(s, all) == contains(s, x) by {
         lemma_runs(s, before, rest);
@@ -445,7 +445,7 @@ proof fn lemma_asks_end(before: nat, x: Text)
 {
     let all = meaning::pieces(stars(before) + x, Case::Exact);
     let rest = meaning::pieces(x, Case::Exact);
-    lemma_shape(before, x, 0);
+    lemma_shape(before, x, 0, Case::Exact);
     assert(stars(before) + x + stars(0) =~= stars(before) + x);
     assert(all =~= runs(before) + rest);
     lemma_asks_whole(x);
@@ -467,7 +467,7 @@ proof fn lemma_asks_start(x: Text, behind: nat)
             matched(s, meaning::pieces(x + stars(behind), Case::Exact)) == starts(s, x),
 {
     let all = meaning::pieces(x + stars(behind), Case::Exact);
-    lemma_shape(0, x, behind);
+    lemma_shape(0, x, behind, Case::Exact);
     assert(stars(0) + x + stars(behind) =~= x + stars(behind));
     assert(all =~= meaning::pieces(x, Case::Exact) + runs(behind));
     assert forall|s: Text| #[trigger] matched(s, all) == starts(s, x) by {
