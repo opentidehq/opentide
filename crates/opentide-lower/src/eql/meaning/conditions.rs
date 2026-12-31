@@ -377,13 +377,28 @@ pub open spec fn unsure_text_order(q: Asked, left: Expr, sign: Sign, right: Expr
     &&& high_constant(q, right) && signed_field(bare(q, left)) is None
 }
 
+/// Whether it is the number 0 of a `double`, with either sign.
+pub open spec fn is_real_zero(v: Value) -> bool {
+    v matches Value::Real(bits) && (bits == 0 || bits == 0x8000_0000_0000_0000u64)
+}
+
+/// Whether a minus stands before what may be a whole number that a script computes, beside
+/// 0.0 or -0.0. Elasticsearch takes the minus over to the zero and tells the two apart: of an
+/// empty text, `-length(s) == 0.0` asks `length(s) == -0.0` and finds none, and
+/// `-length(s) == -0.0` finds it (measured). As it is written, `-0` is 0.
+pub open spec fn zero_turned(q: Asked, left: Expr, right: Expr) -> bool {
+    &&& negated_side(left) && signed_field(left) is None
+    &&& may_be_whole(number_kind(q, left))
+    &&& is_real_zero(planned(q, right))
+}
+
 /// Whether Elasticsearch may solve a side for what is multiplied in it beside a text, a
-/// truth value or a number the query does not write as a whole one, which is a box, also
-/// where no index has the field.
+/// truth value or a number the query does not write as a whole one, or takes a minus over
+/// to a zero ([`zero_turned`]). It is a box, also where no index has the field.
 pub open spec fn asked_beside(q: Asked, left: Expr, right: Expr) -> bool {
     &&& names_a_field(left) && !planned_null(right)
     &&& !(literal_in(right) matches Some(w) && w is Int)
-    &&& asks_under(q, left, right)
+    &&& asks_under(q, left, right) || zero_turned(q, left, right)
 }
 
 /// Whether a whole number may be 2^53 or further from 0, so that Java rounds it where it

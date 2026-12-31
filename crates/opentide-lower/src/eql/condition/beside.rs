@@ -368,6 +368,20 @@ impl Lower<'_> {
                 lemma_asks_unsigned(q, *left, *right);
             }
         }
+        proof! {
+            lemma_literal_planned_all(*right, literal.means());
+        }
+        // A minus goes over to 0.0, which then is another zero: `-length(s) == 0.0` finds no
+        // empty text.
+        if reads
+            && matches!(literal, Literal::Real(..))
+            && literal.is_zero()
+            && is_negated(left)
+            && !matches!(field.says, Says::Field { .. })
+            && matches!(self.kind(left), Kind::Whole | Kind::Unknown)
+        {
+            return true;
+        }
         // Nor is it said which side is solved for beside what is no whole number.
         reads
             && !matches!(literal, Literal::Int(_))
@@ -773,6 +787,19 @@ proof fn lemma_literal_planned(q: Asked, right: Expr, literal: Written)
 {
     lemma_literal_no_name(right);
     lemma_null_written(right);
+}
+
+/// The same whatever is asked.
+proof fn lemma_literal_planned_all(right: Expr, literal: Written)
+    requires
+        literal_in(right) == Some(literal),
+        !(literal is Null),
+    ensures
+        forall|q: Asked| #[trigger] planned(q, right) == itself(literal),
+{
+    assert forall|q: Asked| #[trigger] planned(q, right) == itself(literal) by {
+        lemma_literal_planned(q, right, literal);
+    }
 }
 
 /// What is not said is a box.
