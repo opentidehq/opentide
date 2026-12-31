@@ -14,7 +14,7 @@ use vstd::slice::slice_subrange;
 use super::catalogue::{
     enum_at, is_plain, meant, message_of, plain_at, zero_is_plain, zero_of_enum,
 };
-use super::catalogue::{field_of, has_field, nowhere, start_at, zero_at};
+use super::catalogue::{field_of, has_field, is_time, nowhere, start_at, zero_at};
 #[cfg(verus_keep_ghost)]
 use super::fits::{has, input_grows, source_root};
 #[cfg(verus_keep_ghost)]
@@ -31,9 +31,10 @@ use crate::eql::value::written as number;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
 pub(super) use opentide_yaral::reading::Step as Raw;
 
-use crate::form::{Constant, Plan, Predicate, Term};
+use crate::cast::{as_a, count};
+use crate::form::{Constant, Duration, Plan, Predicate, Term};
 use crate::profile::Profile;
-use crate::words::{DropKeep, Maps, Truth};
+use crate::words::{DropKeep, Fraction, Kind, Maps, Truth};
 
 /// One step of a path.
 #[verus_verify]
@@ -106,6 +107,23 @@ pub(super) struct Path {
     /// leaves each as it was: `steps` does not, as a column read in a copy of
     /// the event unnests nothing above a key.
     pub open: Vec<bool>,
+    /// Whether it reads the `seconds` of a time. Where the event has the time as one
+    /// value and no column of its seconds, they are that time's.
+    pub timed: bool,
+}
+
+#[verus_verify]
+impl Path {
+    /// The column of the time that it reads the seconds of, if that is what it reads.
+    #[verus_spec]
+    pub(super) fn time(&self) -> Option<String> {
+        let n = self.steps.len();
+        if self.timed && n > 0 {
+            Some(written(slice_subrange(self.steps.as_slice(), 0, n - 1)))
+        } else {
+            None
+        }
+    }
 }
 
 impl Path {
@@ -260,6 +278,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     let mut open: Vec<bool> = Vec::new();
     // Whether the value read is free text: a key of a map or of a label.
     let mut mapped = false;
+    let mut timed = false;
     let mut i = 0;
     proof! {
         assert(all_said(steps@) =~= Seq::empty());
@@ -295,6 +314,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         match &raw[i] {
             Raw::Name(name) => {
                 mapped = false;
+                timed = i > 0 && is_time(current) && name.as_str() == "seconds";
                 let (repeated, next) = field_of(current, name.as_str());
                 open.push(repeated);
                 push_step(
@@ -307,6 +327,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 current = next;
             }
             Raw::Key(key) => {
+                timed = false;
                 let label = has_field(current, "key")
                     && repeats_last(steps.as_slice())
                     && has_field(current, "value");
@@ -327,6 +348,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 mapped = true;
             }
             Raw::Number(n) => {
+                timed = false;
                 consume(&mut steps);
                 picked(&mut open);
                 push_step(&mut steps, Step::Index(*n));
@@ -344,6 +366,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         zero,
         list,
         open,
+        timed,
     }
 }
 
@@ -656,6 +679,53 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
     value
 }
 
+/// A value, or where there is none the whole seconds of the time that it is of.
+#[verus_verify]
+fn or_seconds(value: Term, time: Term, at: ByteSpan) -> Term {
+    let time = as_a(time, Kind::Time, None).at(at, &[]);
+    let seconds = count(time, Duration::seconds(1), Fraction::Floor).at(at, &[]);
+    call("coalesce", vec![value, seconds]).at(at, &[])
+}
+
+/// [`value_of`] for the steps behind a path's last list: of the `seconds` of a
+/// time (`timed`), also that time's.
+// unproved(pending #5246)
+#[verus_verify]
+fn value_behind(element: Option<&str>, steps: &[Step], timed: bool, at: ByteSpan) -> Term {
+    let value = value_of(element, steps, at);
+    if !timed || steps.is_empty() {
+        return value;
+    }
+    let time = value_of(element, slice_subrange(steps, 0, steps.len() - 1), at);
+    or_seconds(value, time, at)
+}
+
+/// The same behind a value: each step into it, one behind the other.
+// unproved(pending #5246)
+#[verus_verify]
+pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) -> Term {
+    let mut value = base;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        let time = if timed && i + 1 == steps.len() {
+            Some(value.again())
+        } else {
+            None
+        };
+        value = step_into(value, &steps[i], at);
+        if let Some(time) = time {
+            value = or_seconds(value, time, at);
+        }
+        i += 1;
+    }
+    value
+}
+
 /// The text of one that is there.
 #[verus_spec(r =>
     ensures
@@ -945,7 +1015,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
         let value = if last {
             Term::field(name.as_str(), None).at(at, &[])
         } else {
-            value_of(as_text(element.as_ref()), rest, at)
+            value_behind(as_text(element.as_ref()), rest, path.timed, at)
         };
         proof! { assert(name@ == read_name(all, whole)); }
         // A data table is not the UDM schema: its rows have their columns, so
@@ -1091,10 +1161,8 @@ impl Input {
             list = call("coalesce", vec![list, empty_list()]).at(at, &[]);
         }
         if !rest.is_empty() {
-            let mut value = Term::element("$value").at(at, &[]);
-            for step in rest {
-                value = step_into(value, step, at);
-            }
+            let element = Term::element("$value").at(at, &[]);
+            let mut value = steps_into(element, rest, path.timed, at);
             if let Some(zero) = path.zero.term(profile) {
                 value = call("coalesce", vec![value, zero]).at(at, &[]);
             }
@@ -1115,7 +1183,7 @@ impl Input {
         let lists = of
             .iter()
             .map(|path| {
-                let value = value_of(None, &path.steps, at);
+                let value = value_behind(None, &path.steps, path.timed, at);
                 if path.repeats() {
                     return call("coalesce", vec![value, empty_list()]).at(at, &[]);
                 }
@@ -1162,7 +1230,12 @@ impl Input {
         let rest = path.steps.get(from..).unwrap_or_default();
         match parts.first() {
             Some(first) => self.ask_graph(first),
-            None => self.ask_graph(&path.steps),
+            None => {
+                self.ask_graph(&path.steps);
+                if path.timed {
+                    self.ask_graph(path.steps.split_last().map_or(&[], |(_, time)| time));
+                }
+            }
         }
         let mut levels: Vec<(Term, String)> = Vec::new();
         for (n, part) in parts.iter().enumerate() {
@@ -1186,9 +1259,7 @@ impl Input {
             None => Term::field(&written(&path.steps), None),
         }
         .at(at, &[]);
-        for step in rest {
-            leaf = step_into(leaf, step, at);
-        }
+        leaf = steps_into(leaf, rest, path.timed, at);
         if let (false, Some(zero)) = (rest.is_empty(), path.zero.term(profile)) {
             leaf = call("coalesce", vec![leaf, zero]).at(at, &[]);
         }

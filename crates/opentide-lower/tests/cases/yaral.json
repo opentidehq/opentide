@@ -16392,5 +16392,205 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "the seconds of a time that is not the event's own",
+  "query": "rule r {\n  events:\n    $e.metadata.collected_timestamp.seconds = 1767258300\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `seconds` of a time is its whole seconds. An event as JSON has the time as one text: https://protobuf.dev/programming-guides/json/",
+  "events": [
+   {
+    "fields": {
+     "metadata.collected_timestamp": "2026-01-01T09:05:00.750Z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.collected_timestamp.seconds": 1767258300
+    }
+   },
+   {
+    "fields": {
+     "metadata.collected_timestamp": "2025-12-28T13:45:00Z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "the seconds of a time that is not there are zero",
+  "query": "rule r {\n  events:\n    $e.metadata.collected_timestamp.seconds = 0\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `seconds` of a time is its whole seconds. An event as JSON has the time as one text: https://protobuf.dev/programming-guides/json/",
+  "events": [
+   {
+    "fields": {
+     "metadata.collected_timestamp": "2026-01-01T09:05:00.750Z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.collected_timestamp.seconds": 1767258300
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the seconds of a time in a list of messages",
+  "query": "rule r {\n  events:\n    $e.about.artifact.first_seen_time.seconds = 1767258300\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `seconds` of a time is its whole seconds. An event as JSON has the time as one text: https://protobuf.dev/programming-guides/json/",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "artifact": {
+        "first_seen_time": "2025-12-28T13:45:00Z"
+       }
+      },
+      {
+       "artifact": {
+        "first_seen_time": "2026-01-01T09:05:00.750Z"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "artifact": {
+        "first_seen_time": "2025-12-28T13:45:00Z"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "any of the seconds of a time in a list of messages",
+  "query": "rule r {\n  events:\n    any $e.about.artifact.first_seen_time.seconds = 1767258300\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `seconds` of a time is its whole seconds. An event as JSON has the time as one text: https://protobuf.dev/programming-guides/json/",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "artifact": {
+        "first_seen_time": "2025-12-28T13:45:00Z"
+       }
+      },
+      {
+       "artifact": {
+        "first_seen_time": "2026-01-01T09:05:00.750Z"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "artifact": {
+        "first_seen_time": "2025-12-28T13:45:00Z"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the seconds of an entity's time",
+  "query": "rule r {\n  events:\n    $h = $e.principal.hostname\n    $h = $g.graph.entity.hostname\n    $g.graph.entity.artifact.first_seen_time.seconds = 1767258300\n  match:\n    $h by 1h\n  condition:\n    $e and $g\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `seconds` of a time is its whole seconds. An event as JSON has the time as one text: https://protobuf.dev/programming-guides/json/",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "b"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "c"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "a",
+      "entity.artifact.first_seen_time": "2026-01-01T09:05:00.750Z",
+      "metadata.interval.start_time": "2025-12-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-12-01T00:00:00Z"
+     },
+     {
+      "entity.hostname": "b",
+      "entity.artifact.first_seen_time.seconds": 1767258300,
+      "metadata.interval.start_time": "2025-12-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-12-01T00:00:00Z"
+     },
+     {
+      "entity.hostname": "c",
+      "entity.artifact.first_seen_time": "2025-12-28T13:45:00Z",
+      "metadata.interval.start_time": "2025-12-01T00:00:00Z",
+      "metadata.interval.end_time": "2026-12-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]

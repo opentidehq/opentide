@@ -1,0 +1,1 @@
+- **An explained YARA-L query reads the seconds of every time** ([#5246](https://github.com/opentidehq/opentide/issues/5246)). `$e.metadata.collected_timestamp.seconds`, or an entity's `artifact.first_seen_time.seconds`, was 0 for an event that has the time as one value, as in JSON. It is now the whole seconds of that time. `metadata.event_timestamp.seconds` was right already.

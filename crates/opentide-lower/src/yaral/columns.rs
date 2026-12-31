@@ -235,6 +235,7 @@ impl Lowering<'_, '_> {
                         zero: Zero::Open,
                         list: false,
                         open: vec![false],
+                        timed: false,
                     },
                 ))
             }
@@ -403,6 +404,9 @@ impl Lowering<'_, '_> {
         if matches!(self.inputs[input].source, Source::Graph | Source::Table(_)) {
             let column = one_of_reference(path);
             self.inputs[input].table.insert(column);
+            if let Some(time) = path.time() {
+                self.inputs[input].table.insert(time);
+            }
             proof! { assert(self.inputs@ =~= was.inputs@.update(input as int, self.inputs@[input as int])); }
         }
         proof_decl! {
