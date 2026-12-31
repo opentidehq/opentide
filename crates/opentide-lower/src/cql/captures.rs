@@ -4,9 +4,9 @@
 //! wherever the row is seen, also where the expression is a box, and that value is one
 //! that a field may hold.
 use opentide_core::ByteSpan;
+use opentide_cql::reading::{Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{arg_written, misfits};
-use opentide_cql::reading::{Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
