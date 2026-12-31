@@ -164,6 +164,7 @@ pub(super) open spec fn named_free(of: Expr) -> bool {
 ///   not refuse it, and beside a boolean of no known type `true` or `false`;
 /// - what the engine answers when it is asked of two values does not depend on
 ///   which of the two stands first, and is a truth value or none;
+/// - asked of two values of which one is null, it answers null;
 /// - an order is of two values that Elasticsearch orders ([`order_meets`]).
 #[verifier::opaque]
 pub(super) open spec fn agrees_compared(q: Asked, e: Expr) -> bool {
@@ -203,6 +204,9 @@ pub(super) open spec fn agrees_compared(q: Asked, e: Expr) -> bool {
             meaning::sign_of(op),
             seq![a, b],
         )
+        &&& a is Missing || b is Missing ==> meaning::as_truth(
+            meaning::boxed(q, meaning::sign_of(op), seq![a, b]),
+        ) is Unknown
         &&& (op is Eq || op is Ne) && meaning::asks_outright(ta, at, tb, bt) ==> {
             let said = one(meaning::boxed(q, "=="@, seq![a, b]));
             said is Bool || said is Missing
