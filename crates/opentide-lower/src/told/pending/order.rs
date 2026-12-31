@@ -49,7 +49,7 @@ pub open spec fn ties_broken(e: Env, site: Site, order: Seq<By>, all: Seq<Entry>
 }
 
 /// The same items in another order, mapped, are the same ones mapped.
-proof fn lemma_map_multiset<A, B>(a: Seq<A>, b: Seq<A>, f: spec_fn(A) -> B)
+pub(crate) proof fn lemma_map_multiset<A, B>(a: Seq<A>, b: Seq<A>, f: spec_fn(A) -> B)
     requires
         a.to_multiset() == b.to_multiset(),
     ensures

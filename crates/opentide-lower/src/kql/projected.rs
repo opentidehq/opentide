@@ -217,7 +217,104 @@ pub(in crate::kql) open spec fn has_text(of: Seq<String>, name: Text) -> bool {
     exists|j: int| 0 <= j < of.len() && (#[trigger] of[j])@ == name
 }
 
+/// One item more: each item is still set in its place, or stays.
+#[verifier::spinoff_prover]
+proof fn lemma_split_item(
+    set0: Seq<(String, Term)>,
+    stay0: Seq<String>,
+    of: Seq<Item>,
+    n: int,
+    made: Seq<(Term, Type)>,
+    kept: Seq<bool>,
+    more: (Term, Type),
+    plain: bool,
+    set: Seq<(String, Term)>,
+    stay: Seq<String>,
+    i: int,
+)
+    requires
+        0 <= n < of.len(),
+        split_so(set0, stay0, of.take(n), made, kept),
+        plain ==> is_plain(of[n]) && set == set0 && stay.len() == stay0.len() + 1
+            && stay.drop_last() == stay0 && stay.last()@ == item_name(of[n]),
+        !plain ==> stay == stay0 && set.len() == set0.len() + 1 && set.drop_last() == set0
+            && set.last().0@ == item_name(of[n]) && set.last().1 == more.0,
+        0 <= i <= n,
+    ensures
+        ({
+            let (all, now) = (of.take(n + 1), kept.push(plain));
+            if now[i] {
+                is_plain(all[i]) && has_text(stay, item_name(all[i]))
+            } else {
+                let k = set_before(now, i as nat) as int;
+                set[k].0@ == item_name(all[i]) && set[k].1 == made.push(more)[i].0
+            }
+        }),
+{
+    reveal(split_so);
+    let (few, all) = (of.take(n), of.take(n + 1));
+    let now = kept.push(plain);
+    assert(all[i] == of[i]);
+    lemma_set_before_more(kept, plain, i as nat);
+    if i < n {
+        assert(all[i] == few[i] && now[i] == kept[i]);
+        if kept[i] {
+            lemma_more_text(stay0, stay, item_name(all[i]));
+        } else {
+            lemma_set_before(kept, i as nat, kept.len());
+            let k = set_before(kept, i as nat) as int;
+            assert(set.len() > set0.len() ==> set.drop_last()[k] == set[k]);
+        }
+    } else if plain {
+        reveal(has_text);
+        assert(stay[stay.len() - 1]@ == item_name(all[i]));
+    }
+}
+
+/// One item more: each name that stays is still an item's.
+#[verifier::spinoff_prover]
+proof fn lemma_split_name(
+    set0: Seq<(String, Term)>,
+    stay0: Seq<String>,
+    of: Seq<Item>,
+    n: int,
+    made: Seq<(Term, Type)>,
+    kept: Seq<bool>,
+    more: (Term, Type),
+    plain: bool,
+    set: Seq<(String, Term)>,
+    stay: Seq<String>,
+    j: int,
+)
+    requires
+        0 <= n < of.len(),
+        split_so(set0, stay0, of.take(n), made, kept),
+        plain ==> is_plain(of[n]) && set == set0 && stay.len() == stay0.len() + 1
+            && stay.drop_last() == stay0 && stay.last()@ == item_name(of[n]),
+        !plain ==> stay == stay0 && set.len() == set0.len() + 1 && set.drop_last() == set0
+            && set.last().0@ == item_name(of[n]) && set.last().1 == more.0,
+        0 <= j < stay.len(),
+    ensures
+        from_item(of.take(n + 1), kept.push(plain), true, stay[j]@),
+{
+    reveal(split_so);
+    let (few, all) = (of.take(n), of.take(n + 1));
+    let now = kept.push(plain);
+    assert(all[n] == of[n]);
+    if j < stay0.len() {
+        assert(stay.len() > stay0.len() ==> stay.drop_last()[j] == stay[j]);
+        assert(stay[j] == stay0[j]);
+        let i = lemma_which_item(few, kept, true, stay0[j]@);
+        assert(all[i] == few[i] && now[i] == kept[i]);
+        lemma_is_item(all, now, i);
+    } else {
+        assert(now[n]);
+        lemma_is_item(all, now, n);
+    }
+}
+
 /// One item more, which stays or is set.
+#[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_split_more(
     set0: Seq<(String, Term)>,
     stay0: Seq<String>,
@@ -241,11 +338,10 @@ pub(in crate::kql) proof fn lemma_split_more(
         split_so(set, stay, of.take(n + 1), made.push(more), kept.push(plain)),
 {
     reveal(split_so);
-    let (few, all) = (of.take(n), of.take(n + 1));
+    let all = of.take(n + 1);
     let now = kept.push(plain);
     let made1 = made.push(more);
     lemma_set_before_more(kept, plain, kept.len());
-    assert(all[n] == of[n]);
     assert forall|i: int| 0 <= i < now.len() implies if #[trigger] now[i] {
         is_plain(all[i]) && has_text(stay, item_name(all[i]))
     } else {
@@ -254,20 +350,7 @@ pub(in crate::kql) proof fn lemma_split_more(
             i as nat,
         ) as int].1 == made1[i].0
     } by {
-        lemma_set_before_more(kept, plain, i as nat);
-        if i < n {
-            assert(all[i] == few[i] && now[i] == kept[i]);
-            if kept[i] {
-                lemma_more_text(stay0, stay, item_name(all[i]));
-            } else {
-                lemma_set_before(kept, i as nat, kept.len());
-                let k = set_before(kept, i as nat) as int;
-                assert(set.len() > set0.len() ==> set.drop_last()[k] == set[k]);
-            }
-        } else if plain {
-            reveal(has_text);
-            assert(stay[stay.len() - 1]@ == item_name(all[i]));
-        }
+        lemma_split_item(set0, stay0, of, n, made, kept, more, plain, set, stay, i);
     }
     assert forall|j: int| 0 <= j < stay.len() implies from_item(
         all,
@@ -275,16 +358,7 @@ pub(in crate::kql) proof fn lemma_split_more(
         true,
         (#[trigger] stay[j])@,
     ) by {
-        if j < stay0.len() {
-            assert(stay.len() > stay0.len() ==> stay.drop_last()[j] == stay[j]);
-            assert(stay[j] == stay0[j]);
-            let i = lemma_which_item(few, kept, true, stay0[j]@);
-            assert(all[i] == few[i] && now[i] == kept[i]);
-            lemma_is_item(all, now, i);
-        } else {
-            assert(now[n]);
-            lemma_is_item(all, now, n);
-        }
+        lemma_split_name(set0, stay0, of, n, made, kept, more, plain, set, stay, j);
     }
 }
 

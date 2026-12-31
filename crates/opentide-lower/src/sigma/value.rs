@@ -2006,6 +2006,38 @@ pub(super) fn base64_offsets(of: &[u8]) -> [String; 3] {
     [offset(of, 0, 0), offset(of, 1, 2), offset(of, 2, 3)]
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// The digits of a text behind some zeros, but for those that hold bits of what stands
+/// around it, are what is the same at that place.
+#[verifier::spinoff_prover]
+proof fn lemma_offset(of: Seq<u8>, before: int, all: Seq<u8>, made: Seq<char>, out: Seq<char>)
+    requires
+        0 <= before < 3,
+        all == Seq::new(before as nat, |i: int| 0u8) + of,
+        made.len() == digits(all.len() as int),
+        forall|k: int| 0 <= k < made.len() ==> #[trigger] made[k] == digit(six(all, k)),
+        ({
+            let from = digits(before);
+            let to = if all.len() % 3 == 0 || made.len() == 0 {
+                made.len() as int
+            } else {
+                made.len() - 1
+            };
+            out == if from <= to {
+                made.subrange(from, to)
+            } else {
+                Seq::empty()
+            }
+        }),
+    ensures
+        out == meaning::base64_offset(of, before),
+{
+    assert(out =~= meaning::base64_offset(of, before));
+}
+
+} // verus!
 /// The same for one of the places, from the first digit that is the text's own.
 #[verus_spec(r =>
     requires
@@ -2037,7 +2069,10 @@ fn offset(of: &[u8], before: usize, from: usize) -> String {
         digits.len() - 1
     };
     let out = some_of(&digits, from, to);
-    proof! { assert(out@ =~= meaning::base64_offset(of@, before as int)); }
+    proof! {
+        assert(all@ =~= Seq::new(before as nat, |i: int| 0u8) + of@);
+        lemma_offset(of@, before as int, all@, digits@, out@);
+    }
     out
 }
 

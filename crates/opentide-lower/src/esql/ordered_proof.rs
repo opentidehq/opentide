@@ -327,7 +327,55 @@ pub(super) open spec fn by_mapping_made(r: Predicate, left: Val, op: Compare, ri
         ) ==> stays_truth(w, r, at, by_mapping_said(w, op, mapping_of(left), a, b))
 }
 
+/// What is read as one of two predicates comes to what the one that is taken comes to.
+#[verifier::spinoff_prover]
+proof fn lemma_open_taken(
+    w: World,
+    of: means::Open<means::Predicate>,
+    why: Unknown,
+    first: Predicate,
+    other: Predicate,
+    here: Scope,
+    t: Truth,
+    u: Truth,
+)
+    requires
+        opens(of, why, first.formal(), other.formal()),
+        may_be(w, first, here, only(t)),
+        may_be(w, other, here, only(u)),
+    ensures
+        comes_to(
+            w,
+            means::Predicate::Open(of),
+            here,
+            only(
+                if second(w.env, why.name()) {
+                    u
+                } else {
+                    t
+                },
+            ),
+        ),
+{
+    let each = of.candidates->0;
+    let may = seq![only(t), only(u)];
+    assert forall|i: int| 0 <= i < each.len() implies comes_to(
+        w,
+        #[trigger] each[i],
+        here,
+        may[i],
+    ) by {
+        if i == 0 {
+            assert(says(first.formal(), each[0]));
+        } else {
+            assert(says(other.formal(), each[1]));
+        }
+    }
+    lemma_open_comes(w, of, here, may);
+}
+
 /// One of two predicates comes to what the one that is taken comes to.
+#[verifier::spinoff_prover]
 proof fn lemma_stays_open(
     w: World,
     r: Predicate,
@@ -379,23 +427,7 @@ proof fn lemma_stays_open(
             here,
             only(said),
         ) by {
-            let open = p->Open_0;
-            let of = open.candidates->0;
-            let may = seq![only(t), only(u)];
-            assert forall|i: int| 0 <= i < of.len() implies comes_to(
-                w,
-                #[trigger] of[i],
-                here,
-                may[i],
-            ) by {
-                if i == 0 {
-                    assert(says(first.formal(), of[0]));
-                } else {
-                    assert(says(other.formal(), of[1]));
-                }
-            }
-            lemma_open_comes(w, open, here, may);
-            assert(may[picked(w.env, open.id, 2)] == only(said));
+            lemma_open_taken(w, p->Open_0, why, first, other, here, t, u);
         }
     }
 }
