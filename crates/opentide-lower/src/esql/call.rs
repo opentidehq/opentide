@@ -1096,7 +1096,6 @@ mod tests {
             "to_aggregate_metric_double",
             "to_exponential_histogram",
             "to_tdigest",
-            "url_decode",
         ]
         .into_iter()
         .map(str::to_owned)
