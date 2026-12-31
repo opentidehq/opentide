@@ -46,7 +46,7 @@ use super::fields::{Raw, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     comes_from, fits, grows, input_grows, input_of, lemma_fits_fewer, lemma_input_named,
-    lemma_same_input, lemma_same_located, located, read_typing, unstripped,
+    lemma_same_input, lemma_same_located, located, proved_in, read_typing, unstripped,
 };
 use super::funcs::string_of;
 use super::kinds::Typed;
@@ -162,11 +162,13 @@ impl Lowering<'_, '_> {
         self.comparison_of(expr, ctx, depth)
     }
 
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    /// A call as a test. Proved where [`super::funcs::covered`] holds.
     #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(call) && call == *of,
         ensures
-            super::funcs::covered_truth(*expr, depth as nat) ==> gives_truth(
+            super::funcs::covered(*expr, depth as nat) && simple(*expr) ==> gives_truth(
                 *old(self),
                 *final(self),
                 r,
@@ -174,6 +176,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
+        decreases *expr, 7nat,
     )]
     pub(super) fn call_truth(&mut self, expr: &Part, of: &Call, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
@@ -236,7 +239,7 @@ impl Lowering<'_, '_> {
             proof! {
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
-                    of_values(*expr, depth as nat) && old(self).quantified is None && fits(*self, ctx, q, w, s)
+                    of_values(*expr, depth as nat) && proved_in(*old(self)) && fits(*self, ctx, q, w, s)
                         && ready(*old(self), ctx, q, *expr, depth as nat) implies true_when(
                     w,
                     r,
@@ -272,7 +275,7 @@ impl Lowering<'_, '_> {
             timed,
         );
         proof! {
-            if of_values(*expr, depth as nat) && old(self).quantified is None {
+            if of_values(*expr, depth as nat) && proved_in(*old(self)) {
                 let below = depth as nat + 1;
                 lemma_grows_on(*old(self), between, *self);
                 assert forall|q: Asked, w: World, s: Scope|
@@ -312,7 +315,7 @@ impl Lowering<'_, '_> {
         requires
             depth < NEST,
         ensures
-            of_values(*expr, depth as nat) && old(self).quantified is None ==> {
+            of_values(*expr, depth as nat) && proved_in(*old(self)) ==> {
                 &&& grows(*old(self), *final(self))
                 &&& forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*final(self), ctx, q, w, s), holds(q, *expr, depth as nat)]
@@ -332,7 +335,7 @@ impl Lowering<'_, '_> {
     fn enum_order(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let r = self.boxed_as(expr, "yaral.enum_order", ctx);
         proof! {
-            if of_values(*expr, depth as nat) && old(self).quantified is None {
+            if of_values(*expr, depth as nat) && proved_in(*old(self)) {
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
                     fits(*self, ctx, q, w, s) && orders_enums(q, *expr) && ready(

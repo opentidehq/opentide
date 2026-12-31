@@ -37,7 +37,7 @@ use super::expr::{
     lemma_same_ready, lemma_still, ready,
 };
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, grows, lemma_fits_fewer};
+use super::fits::{fits, grows, lemma_fits_fewer, proved_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
@@ -61,7 +61,9 @@ use crate::cql::terms::lemma_with_option;
 use crate::form::Value as _;
 use crate::form::{Constant, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{call_json, each, lemma_dressed_term, says_function, says_term, terms_say};
+use crate::made::{
+    call_json, each, lemma_dressed_term, plainly, says_function, says_term, terms_say,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::algebra::lemma_choose_gives;
 #[cfg(verus_keep_ghost)]
@@ -475,7 +477,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost bare = made; }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
-            if covered(*expr, depth as nat) && old(self).quantified is None {
+            if covered(*expr, depth as nat) && proved_in(*old(self)) {
                 let below = depth as nat + 1;
                 assert(covered_truth(children(*expr)[0], below));
                 assert(value_covered(children(*expr)[1], below));
@@ -519,6 +521,7 @@ impl Lowering<'_, '_> {
     /// One operator of two terms.
     #[verus_spec(r =>
         ensures
+            plainly(r.formal()),
             forall|w: World, s: Scope, u: Value, v: Value|
                 #![trigger worth(w, a, s, u), worth(w, b, s, v)]
                 worth(w, a, s, u) && worth(w, b, s, v) ==> worth(w, r, s, applied(operator, u, v)),
@@ -593,7 +596,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost zero = nothing; }
         let r = self.operated(Operator::Subtract, nothing, of, at);
         proof! {
-            if covered(*expr, depth as nat) && old(self).quantified is None {
+            if covered(*expr, depth as nat) && proved_in(*old(self)) {
                 let below = depth as nat + 1;
                 let part = children(*expr)[0];
                 assert(value_covered(part, below));
@@ -660,7 +663,7 @@ impl Lowering<'_, '_> {
         proof_decl! {
             let ghost was = *self;
             let ghost below = depth as nat + 1;
-            let ghost all = covered(*expr, depth as nat) && was.quantified is None;
+            let ghost all = covered(*expr, depth as nat) && proved_in(was);
         }
         proof! {
             lemma_child_below(*expr, 0);
@@ -683,7 +686,9 @@ impl Lowering<'_, '_> {
                 below == depth as nat + 1,
                 expr.is matches Kind::Math(one, more) && *one == *first && more@ == rest@,
                 i <= rest@.len(),
-                all ==> covered(*expr, depth as nat) && was.quantified is None && grows(was, *self),
+                all ==> covered(*expr, depth as nat) && proved_in(was) && grows(was, *self) && plainly(
+                    made.formal(),
+                ),
                 all ==> forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), meant(q, *first, below, None)]
                     fits(*self, ctx, q, w, s) && ready(was, ctx, q, *expr, depth as nat) ==> worth(
@@ -768,6 +773,7 @@ proof fn lemma_boxed_meant(
         depth < depth_limit(),
         is_boxed(part, depth),
         name == box_name(part),
+        plainly(r.formal()),
         simple(part) ==> grows(was, is),
         forall|q: Asked, w: World, s: Scope|
             #![trigger fits(is, ctx, q, w, s), box_value(q, name, part, false)]
@@ -813,7 +819,7 @@ proof fn lemma_choice_gives(
         part.is matches Kind::If(of) && of@ == parts,
         2 <= parts.len() <= 3,
         depth < depth_limit(),
-        states.0.quantified is None,
+        proved_in(states.0),
         gives_truth(states.0, states.1, made.0, parts[0], ctx, depth + 1),
         gives_value(states.1, states.2, made.1, parts[1], ctx, depth + 1),
         if parts.len() == 3 {
@@ -839,6 +845,7 @@ proof fn lemma_choice_gives(
     lemma_grows_on(first, second, is);
     lemma_grows_on(was, first, second);
     lemma_grows_on(was, first, is);
+    crate::made::lemma_dressed_plainly(r.formal(), bare.formal());
     assert forall|q: Asked, w: World, s: Scope|
         #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
         fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies worth(
