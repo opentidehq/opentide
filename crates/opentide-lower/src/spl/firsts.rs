@@ -83,11 +83,8 @@ proof fn lemma_reads_order(
         crate::made::nodes::says_order(j, of),
     ensures
         of matches means::Choice::Set(all) && all.len() == keys.len() && (forall|i: int|
-            0 <= i < keys.len() ==> says_term(
-                (#[trigger] keys[i]).0.formal(),
-                all[i].by,
-            )) && forall|e: opentide_semantics::env::Env| #[trigger]
-            directions(e, all) == ways(keys),
+            0 <= i < keys.len() ==> says_term((#[trigger] keys[i]).0.formal(), all[i].by))
+            && forall|e: opentide_semantics::env::Env| #[trigger] directions(e, all) == ways(keys),
 {
     let o = choose|o: crate::form::Order| #[trigger]
         o.formal() == j && o.0@.len() == keys.len() && forall|i: int|
@@ -179,8 +176,8 @@ pub(in crate::spl) proof fn lemma_reads_keep(
                 seq![("missing_key"@, missing.formal())]
             }) + seq![("order"@, order)],
         );
-    let of = seq![("input"@, input), ("n"@, n_of), ("per"@, formal::Json::List(per))] + (if per.len()
-        == 0 {
+    let of = seq![("input"@, input), ("n"@, n_of), ("per"@, formal::Json::List(per))] + (
+    if per.len() == 0 {
         Seq::empty()
     } else {
         seq![("missing_key"@, missing.formal())]
@@ -294,9 +291,10 @@ pub(in crate::spl) proof fn lemma_first_rows(
         }
     }
     assert(is_order(all, rows.len()));
-    assert forall|i: int, j: int|
-        #![trigger all[i], all[j]]
-        0 <= i < j < all.len() implies !after(all[i], all[j]) by {
+    assert forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len() implies !after(
+        all[i],
+        all[j],
+    ) by {
         if j < m {
             assert(0 <= left[i] < m && 0 <= left[j] < m);
             assert(out[left[i]] == rows[found[left[i]]]);
@@ -309,9 +307,8 @@ pub(in crate::spl) proof fn lemma_first_rows(
         }
     }
     assert(is_sorted(rows, all, by, values)) by {
-        assert forall|i: int, j: int|
-            #![trigger all[i], all[j]]
-            0 <= i < j < all.len() implies !(crate::told::rows::stands(
+        assert forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len() implies !(
+        crate::told::rows::stands(
             by,
             opentide_semantics::keys::as_keys(values(rows[all[i]].row)),
             opentide_semantics::keys::as_keys(values(rows[all[j]].row)),
@@ -531,9 +528,8 @@ pub(in crate::spl) proof fn lemma_first_each_told(
         let of_key = keys_by(w.env, on, part);
         let out = gives_table(w, p, at)->Ok_0;
         assert(directions(w.env, by) == ways(keys));
-        assert forall|r: Record| #[trigger] of_key(r).len() <= 1 && key_in(of_key(r)) == whole_key(
-            part(r),
-        ) by {
+        assert forall|r: Record| #[trigger]
+            of_key(r).len() <= 1 && key_in(of_key(r)) == whole_key(part(r)) by {
             lemma_whole_key(part(r));
         }
         assert forall|left: Seq<int>| #[trigger] may_run(g, order, values, out, left) implies more(
