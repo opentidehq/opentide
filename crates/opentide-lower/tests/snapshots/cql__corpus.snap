@@ -10,7 +10,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      7  open cql:sort_missing
      7  open cql:unicode_case
      6  open cql:false_positives
-     6  open cql:parameter_value
      6  open cql:sort_case
      6  open cql:sort_text
      5  box lower (unsupported)
@@ -22,6 +21,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      3  box round (unsupported)
      3  open cql:bucket_origin
      3  open cql:empty_bucket
+     3  open cql:parameter_value
      3  open cql:round_half
      3  open cql:split_empty
      2  box base64Decode (unsupported)

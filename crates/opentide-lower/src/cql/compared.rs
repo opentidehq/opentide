@@ -644,7 +644,7 @@ pub(super) open spec fn meant(op: Op) -> means::Op {
 }
 
 /// The definition reads such an operator as it is meant, in that letter case.
-proof fn lemma_read_as(op: Op, t: means::Test)
+pub(super) proof fn lemma_read_as(op: Op, t: means::Test)
     requires
         usual(op),
         op_says(op, t.op),
@@ -960,7 +960,13 @@ proof fn lemma_counted(v: Value)
 }
 
 /// Numbers are compared as `meaning` compares them.
-proof fn lemma_number_compare(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, u: Value)
+pub(super) proof fn lemma_number_compare(
+    e: Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    v: Value,
+    u: Value,
+)
     requires
         op is Eq || op is Lt || op is Le || op is Gt || op is Ge,
         one_string(v),
