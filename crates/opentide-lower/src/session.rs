@@ -290,6 +290,45 @@ impl Session<'_> {
         proof! { assert(self.large@.drop_last() =~= old(self).large@); }
     }
 
+    /// Takes the marks of what was too large, for a while.
+    #[verus_spec(r =>
+        ensures
+            r@ == old(self).large(),
+            final(self).large().len() == 0,
+            final(self).source() == old(self).source(),
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
+            final(self).speaks() == old(self).speaks(),
+    )]
+    pub(crate) fn take_large(&mut self) -> Vec<ByteSpan> {
+        let mut taken = Vec::new();
+        std::mem::swap(&mut taken, &mut self.large);
+        taken
+    }
+
+    /// Puts them back, before those that came since.
+    #[verus_spec(
+        ensures
+            final(self).large() == before@ + old(self).large(),
+            final(self).source() == old(self).source(),
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+            final(self).follows() == old(self).follows(),
+            final(self).speaks() == old(self).speaks(),
+    )]
+    pub(crate) fn again_large(&mut self, before: Vec<ByteSpan>) {
+        let mut all = before;
+        all.append(&mut self.large);
+        self.large = all;
+    }
+
     /// A part of the query that its module does not have, and why.
     #[verus_spec(
         ensures
