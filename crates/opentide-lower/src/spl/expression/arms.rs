@@ -6,16 +6,17 @@
 
 #[cfg(verus_keep_ghost)]
 use super::said::{
-    lemma_compare_said, lemma_field_said, lemma_macro_said, lemma_number_said, lemma_plus_said,
-    lemma_text_said, lemma_unread_said, lemma_value_at, lemma_value_said_stays,
+    lemma_compare_said, lemma_field_said, lemma_macro_said, lemma_minus_said, lemma_number_said,
+    lemma_plus_said, lemma_points_said, lemma_text_said, lemma_unread_said, lemma_value_at,
+    lemma_value_said_stays,
 };
-use super::{Made, Val, any_value, constant, macro_box, written};
+use super::{Made, Val, any_value, macro_box, written};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, lemma_cut_free_chain, lemma_uncovered, made_said};
 use crate::form::{Argument, Term};
 use crate::kuery::has_char;
 use crate::spl::plain::{Expr, Says};
-use crate::spl::table::{Kind, Table, whole};
+use crate::spl::table::{Kind, Table};
 use crate::spl::{Lowering, settled};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, worth};
@@ -42,42 +43,13 @@ impl Lowering<'_> {
             return Val::whole(0);
         };
         if has_char(name.as_str(), '.') {
-            proof! { lemma_uncovered(*self, *table, *of); }
-            return self.pointed(name.as_str(), table);
+            let r = self.pointed(name.as_str(), table);
+            proof! { lemma_points_said(*self, *table, *of, name@, r); }
+            return r;
         }
         let r = self.field(name.as_str(), table);
         proof! { lemma_field_said(*self, *table, *of, name@, r); }
         r
-    }
-
-    /// The fields that the points of a name put together.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    fn pointed(&self, name: &str, table: &Table) -> Val {
-        // What follows a point is a number where the whole rest reads as one: Splunk
-        // puts `n` and `2.5` together for `n.2.5`, never `n`, `2` and `5`.
-        let Some((first, mut rest)) = name.split_once('.') else {
-            return self.field(name, table);
-        };
-        let mut terms = vec![self.field(first, table).plain()];
-        loop {
-            let number = constant(rest);
-            if number.kind == Kind::Num {
-                terms.push(number.plain());
-                break;
-            }
-            match rest.split_once('.') {
-                Some((part, after)) => {
-                    terms.push(self.field(part, table).plain());
-                    rest = after;
-                }
-                None => {
-                    terms.push(self.field(rest, table).plain());
-                    break;
-                }
-            }
-        }
-        Val::made(Term::call("concat", terms), Kind::Str)
     }
 
     /// A number the search writes. One beyond what a module holds is recorded as a part that
@@ -200,26 +172,33 @@ impl Lowering<'_> {
     }
 
     /// `-a`.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         requires
             of.says matches Says::Minus(_),
         ensures
             final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(r)),
+        decreases *of, 1int,
     )]
     pub(super) fn minus_arm(&mut self, of: &Expr, table: &Table) -> Val {
         let Says::Minus(inner) = &of.says else {
-            return self.unknown(of, table);
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Val::whole(0);
         };
         let value = self.value(inner, table);
-        if let Some(n) = value.integer() {
-            return Val {
-                whole: true,
-                ..Val::made(whole(n.saturating_neg()), Kind::Num)
-            };
+        proof_decl! { let ghost before = *self; }
+        let r = self.less_than_zero(of.at.span, &value);
+        proof! {
+            self.lemma_aside_trans(before, *old(self));
+            if cut_free(*self, *old(self)) {
+                lemma_cut_free_chain(*old(self), before, *self);
+                lemma_minus_said(*old(self), *table, *of, **inner, value, r);
+            }
         }
-        self.negate(value)
+        r
     }
 
     /// `+a` is `a`, whatever it is.
@@ -247,7 +226,9 @@ impl Lowering<'_> {
                     kind: value.kind,
                     list: value.list,
                     types: value.types,
+                    check: value.check,
                     whole: value.whole,
+                    whole_of: value.whole_of,
                 };
                 proof! {
                     if cut_free(*self, *old(self)) {
@@ -270,30 +251,31 @@ impl Lowering<'_> {
     }
 
     /// Operands with `.`, `+` and the other joins between them.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         requires
             of.says matches Says::Chain(..),
         ensures
             final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn chain_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Chain(first, rest) = &of.says else {
-            return self.unknown(of, table).into();
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(Val::whole(0));
         };
-        let mut value = self.value(first, table);
-        for (join, side) in rest {
-            let right = self.value(side, table);
-            value = self.operate(of.at.span, *join, value, right);
-            let made = value.term.draft();
-            if super::parts(made) > 20_000 || super::levels(made) > super::DEEP {
-                // A chain too large for a module.
-                self.session.too_large(of.at.span);
-                return self.unknown(of, table).into();
+        proof! {
+            if rest@.len() == 0 {
+                lemma_uncovered(*old(self), *table, *of);
             }
         }
-        value.into()
+        match self.chain(of, first, rest.as_slice(), table) {
+            Some(value) => Made::Value(value),
+            None => Made::Value(self.unknown(of, table)),
+        }
     }
 
     /// `a IN (b, c)`.

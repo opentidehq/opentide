@@ -84,7 +84,7 @@ pub struct Lowered {
     pub large: Vec<ByteSpan>,
     /// Where the module has what holds for most rows alone: the language goes by the type
     /// that a value has in a row, and a module does not keep it (SPL's
-    /// `coalesce(a, "5") = b`). What is proved of a module is said of one with none.
+    /// `coalesce(a, "5") = b`, and `(a+b)/2`, as `a+b` may be a text). What is proved of a module is said of one with none.
     pub guessed: Vec<ByteSpan>,
 }
 

@@ -1,0 +1,194 @@
+//! What the module's numbers hold: Splunk computes in doubles, so whole numbers whose sum or
+//! product is beyond 64 bits give a double, where the module gives nothing, as for a time
+//! beyond the ones it has. Of a row with such a number nothing is said.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use super::{Meant, told_made};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::On;
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::as_number;
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::operators::{chained, is_single, joined_by, span};
+#[cfg(verus_keep_ghost)]
+use crate::spl::plain::{Expr, Join, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{Operation, arithmetic};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, one};
+use vstd::prelude::*;
+
+verus! {
+
+/// The number a value is, where it is one value.
+pub(in crate::spl) open spec fn number_in(a: Meant) -> Option<Value> {
+    if is_single(a) {
+        as_number(a)
+    } else {
+        None
+    }
+}
+
+/// The sum or the difference of two numbers as a module has it: a time and a number of
+/// seconds give a time.
+pub(in crate::spl) open spec fn sum_in(op: Operation, a: Meant, b: Meant) -> Value {
+    match (number_in(a), number_in(b)) {
+        (Some(x), Some(y)) => if one(a.v) is Time && !(one(b.v) is Time) {
+            arithmetic(op, one(a.v), span(y))
+        } else if one(b.v) is Time && !(one(a.v) is Time) && op is Add {
+            arithmetic(op, span(x), one(b.v))
+        } else {
+            arithmetic(op, x, y)
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// Whether what a join computes is one that the module's numbers and times hold.
+pub(in crate::spl) open spec fn reaches(join: Join, a: Meant, b: Meant) -> bool {
+    match (number_in(a), number_in(b)) {
+        (Some(x), Some(y)) => match join {
+            Join::Plus => !(sum_in(Operation::Add, a, b) is Missing),
+            Join::Minus => !(sum_in(Operation::Subtract, a, b) is Missing),
+            Join::Times => !(arithmetic(Operation::Multiply, x, y) is Missing),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+/// The same of `-a`.
+pub(in crate::spl) open spec fn negates(a: Meant) -> bool {
+    number_in(a) matches Some(x) ==> !(arithmetic(
+        Operation::Multiply,
+        x,
+        Value::Int(-1),
+    ) is Missing)
+}
+
+/// Two values with a join between them, and whether all that was computed for them is held.
+pub(in crate::spl) open spec fn join_reached(join: Join, a: (Meant, bool), b: (Meant, bool)) -> (
+    Meant,
+    bool,
+) {
+    (joined_by(join, a.0, b.0), a.1 && b.1 && reaches(join, a.0, b.0))
+}
+
+/// The operands of a chain, each with whether what it computes is held.
+pub(in crate::spl) open spec fn operands_reached(on: On, rest: Seq<(Join, Expr)>) -> Seq<
+    (Join, (Meant, bool)),
+> {
+    rest.map_values(|side: (Join, Expr)| (side.0, (told_made(on, side.1), true)))
+}
+
+/// Whether what the joins of a chain compute is held.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn chain_reached(
+    on: On,
+    first: Expr,
+    rest: Seq<(Join, Expr)>,
+) -> bool {
+    chained(
+        (told_made(on, first), true),
+        operands_reached(on, rest),
+        |join: Join, a: (Meant, bool), b: (Meant, bool)| join_reached(join, a, b),
+    ).1
+}
+
+/// Whether every number that an expression computes at a row is one that the module holds.
+pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
+        Says::Call(_, parts) => forall|i: int|
+            0 <= i < parts@.len() ==> in_reach(on, #[trigger] parts@[i]),
+        Says::Not(a) => in_reach(on, *a),
+        Says::Plus(a) => in_reach(on, *a),
+        Says::Minus(a) => in_reach(on, *a) && negates(told_made(on, *a)),
+        Says::Xor(a, b) => in_reach(on, *a) && in_reach(on, *b),
+        Says::Compare(_, _, a, b) => in_reach(on, *a) && in_reach(on, *b),
+        Says::Like(a, b) => in_reach(on, *a) && in_reach(on, *b),
+        Says::Among(a, items) => in_reach(on, *a) && forall|i: int|
+            0 <= i < items@.len() ==> in_reach(on, #[trigger] items@[i]),
+        Says::AmongMacro(a, _) => in_reach(on, *a),
+        Says::Chain(first, rest) => {
+            &&& in_reach(on, *first)
+            &&& forall|i: int| 0 <= i < rest@.len() ==> in_reach(on, (#[trigger] rest@[i]).1)
+            &&& chain_reached(on, *first, rest@)
+        },
+        Says::Name(_)
+        | Says::Field(_)
+        | Says::Number(_)
+        | Says::Text(_)
+        | Says::Macro(_)
+        | Says::Unread(..) => true,
+    }
+}
+
+/// [`in_reach`], kept apart so that a proof that puts parts together does not unfold it.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn told_reach(on: On, of: Expr) -> bool {
+    in_reach(on, of)
+}
+
+/// Where it holds of an expression it holds of its parts.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_reach_parts(on: On, of: Expr)
+    requires
+        told_reach(on, of),
+    ensures
+        match of.says {
+            Says::Not(a) => told_reach(on, *a),
+            Says::Plus(a) => told_reach(on, *a),
+            Says::Minus(a) => told_reach(on, *a) && negates(told_made(on, *a)),
+            Says::Xor(a, b) => told_reach(on, *a) && told_reach(on, *b),
+            Says::Compare(_, _, a, b) => told_reach(on, *a) && told_reach(on, *b),
+            _ => true,
+        },
+{
+    hide(negates);
+    reveal(told_reach);
+}
+
+/// The same of the operands of `AND`, `OR` and a chain.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_reach_part(on: On, of: Expr, i: int)
+    requires
+        told_reach(on, of),
+    ensures
+        match of.says {
+            Says::All(parts) => 0 <= i < parts@.len() ==> told_reach(on, parts@[i]),
+            Says::Any(parts) => 0 <= i < parts@.len() ==> told_reach(on, parts@[i]),
+            Says::Chain(first, rest) => told_reach(on, *first) && chain_reached(on, *first, rest@)
+                && (0 <= i < rest@.len() ==> told_reach(on, rest@[i].1)),
+            _ => true,
+        },
+{
+    reveal(told_reach);
+    assert(in_reach(on, of));
+    match of.says {
+        Says::All(parts) => {
+            if 0 <= i < parts@.len() {
+                assert(in_reach(on, parts@[i]));
+            }
+        },
+        Says::Any(parts) => {
+            if 0 <= i < parts@.len() {
+                assert(in_reach(on, parts@[i]));
+            }
+        },
+        Says::Chain(_, rest) => {
+            if 0 <= i < rest@.len() {
+                assert(in_reach(on, rest@[i].1));
+            }
+        },
+        _ => {},
+    }
+}
+
+} // verus!

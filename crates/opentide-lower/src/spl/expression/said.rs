@@ -3,16 +3,20 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::points::has_no_infinite;
+#[cfg(verus_keep_ghost)]
+use super::reach::{lemma_reach_parts, negates, told_reach};
+#[cfg(verus_keep_ghost)]
 use super::sides::{of_a_list, told_both, typed};
 #[cfg(verus_keep_ghost)]
 use super::{
     Made, Val, asked, held_by, made_said, told_condition, told_covered, told_known, told_made,
-    told_truth, told_val, value_said,
+    told_truth, told_type, told_val, value_said,
 };
 #[cfg(verus_keep_ghost)]
 use super::{
-    Meant, as_splunk_holds, as_tested, checked, compare_holds, fields_as_splunk, known, meant,
-    refused, test_said,
+    Meant, answers_no_span, as_splunk_holds, as_tested, checked, compare_holds, fields_as_splunk,
+    known, meant, no_span, refused, test_said,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Argument, Boxed, Op, Predicate, Term, Value as _};
@@ -30,7 +34,7 @@ use crate::spl::meaning::values::operators::{compared, holds, negated};
 use crate::spl::meaning::values::typing::{answers_as_splunk, column, elements_held};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::{
-    Ty, boxed, macro_args, macro_name, read_values, truth, unread_box,
+    Ty, boxed, macro_args, macro_name, name_made, read_values, truth, unread_box,
 };
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::{
@@ -80,14 +84,20 @@ pub(in crate::spl) proof fn lemma_value_at(me: Lowering, table: Table, of: Expr,
         r.kind == bare.kind,
         r.list == bare.list,
         r.types == bare.types,
+        r.check == bare.check,
+        r.whole_of == bare.whole_of,
     ensures
         value_said(me, table, of, r),
 {
     let cols = table.layout(me.elements());
     if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
-            asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
-        told_made(on, of).ty is Bool) by {
+            asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+            r,
+            w,
+            at,
+            told_made(on, of),
+        ) && !(told_made(on, of).ty is Bool) by {
             lemma_dressed_worth(w, r.term, bare.term, at, told_made(on, of).v);
         }
     }
@@ -113,8 +123,12 @@ pub(in crate::spl) proof fn lemma_value_said_stays(
     me.lemma_aside_elements(was);
     if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
-            asked(was, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
-        told_made(on, of).ty is Bool) by {
+            asked(was, table, on, w, at) && told_reach(on, of) implies told_val(
+            r,
+            w,
+            at,
+            told_made(on, of),
+        ) && !(told_made(on, of).ty is Bool) by {
             me.lemma_aside_fits(was, table, on, w, at);
             assert(asked(me, table, on, w, at));
         }
@@ -146,10 +160,12 @@ proof fn lemma_number_known(cols: Layout, of: Expr)
         of.says matches Says::Number(_),
     ensures
         told_known(cols, of) == column(Kind::Num, false),
+        told_type(of) is Num,
         !told_condition(of),
 {
     reveal(told_known);
     reveal(told_condition);
+    reveal(told_type);
 }
 
 /// A number the search writes, as the term of its value.
@@ -166,6 +182,8 @@ pub(in crate::spl) proof fn lemma_number_said(
         r.kind is Num,
         !r.list,
         r.types.num,
+        r.check is Num,
+        r.whole_of matches Some(n) ==> read_number(text) == Some(Value::Int(n as int)),
         plainly(r.term.formal()),
         read_number(text) matches Some(v) && (v is Int || v is Real) && forall|w: World, at: Scope|
          #[trigger]
@@ -179,13 +197,41 @@ pub(in crate::spl) proof fn lemma_number_said(
     assert(listed(v) == seq![v]);
     assert(held_by(Kind::Num, false, v));
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(told_made(
-        on,
-        of,
-    ).ty is Bool) by {
+        asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+        r,
+        w,
+        at,
+        told_made(on, of),
+    ) && !(told_made(on, of).ty is Bool) by {
         lemma_number_made(on, of, text);
         assert(worth(w, r.term, at, v));
     }
+}
+
+/// A text the search writes: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_text_made(on: On, of: Expr, text: Seq<char>)
+    requires
+        of.says matches Says::Text(t) && t@ == text,
+    ensures
+        told_made(on, of) == (Meant { v: Value::Str(text), ty: Ty::Str }),
+{
+    reveal(told_made);
+}
+
+/// A text the search writes: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_text_known(on: On, of: Expr, text: Seq<char>)
+    requires
+        of.says matches Says::Text(t) && t@ == text,
+    ensures
+        told_known(on.cols, of) == column(Kind::Str, false),
+        told_type(of) is Str,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
 }
 
 /// A text the search writes: what the meaning says of it.
@@ -196,11 +242,11 @@ proof fn lemma_text_is(on: On, of: Expr, text: Seq<char>)
     ensures
         told_made(on, of) == (Meant { v: Value::Str(text), ty: Ty::Str }),
         told_known(on.cols, of) == column(Kind::Str, false),
+        told_type(of) is Str,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
+    lemma_text_made(on, of, text);
+    lemma_text_known(on, of, text);
 }
 
 /// A text the search writes, as the term of it.
@@ -217,6 +263,8 @@ pub(in crate::spl) proof fn lemma_text_said(
         r.kind is Str,
         !r.list,
         r.types.text,
+        r.check is Str,
+        r.whole_of is None,
         plainly(r.term.formal()),
         forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, Value::Str(text)),
     ensures
@@ -227,10 +275,12 @@ pub(in crate::spl) proof fn lemma_text_said(
     let v = Value::Str(text);
     assert(listed(v) == seq![v]);
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(told_made(
-        on,
-        of,
-    ).ty is Bool) by {
+        asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+        r,
+        w,
+        at,
+        told_made(on, of),
+    ) && !(told_made(on, of).ty is Bool) by {
         lemma_text_is(on, of, text);
         assert(worth(w, r.term, at, v));
     }
@@ -239,6 +289,35 @@ pub(in crate::spl) proof fn lemma_text_said(
 /// Something that is asked of these columns.
 spec fn any_on(cols: Layout) -> On {
     On { cols, ..arbitrary() }
+}
+
+/// A name in quotes, or one with no point: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_field_made(on: On, of: Expr, name: Seq<char>)
+    requires
+        names(of, name),
+    ensures
+        told_made(on, of) == (Meant { v: field(on, name), ty: Ty::Field }),
+{
+    reveal(told_made);
+}
+
+/// A name in quotes, or one with no point: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_field_known(on: On, of: Expr, name: Seq<char>)
+    requires
+        names(of, name),
+    ensures
+        told_known(on.cols, of) == column(
+            known_of(on.cols, name).kind,
+            known_of(on.cols, name).list,
+        ),
+        told_type(of) is Field,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
 }
 
 /// A name in quotes, or one with no point: what the meaning says of it.
@@ -252,11 +331,11 @@ proof fn lemma_field_is(on: On, of: Expr, name: Seq<char>)
             known_of(on.cols, name).kind,
             known_of(on.cols, name).list,
         ),
+        told_type(of) is Field,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
+    lemma_field_made(on, of, name);
+    lemma_field_known(on, of, name);
 }
 
 /// Whether an expression is one field, by its name.
@@ -280,6 +359,8 @@ pub(in crate::spl) proof fn lemma_field_said(
     requires
         names(of, name),
         r.types.field,
+        r.check is Field,
+        r.whole_of is None,
         plainly(r.term.formal()),
         r.kind == known_of(table.layout(me.elements()), name).kind,
         r.list == known_of(table.layout(me.elements()), name).list,
@@ -291,10 +372,12 @@ pub(in crate::spl) proof fn lemma_field_said(
     let cols = table.layout(me.elements());
     lemma_field_is(any_on(cols), of, name);
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(told_made(
-        on,
-        of,
-    ).ty is Bool) by {
+        asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+        r,
+        w,
+        at,
+        told_made(on, of),
+    ) && !(told_made(on, of).ty is Bool) by {
         lemma_field_is(on, of, name);
         lemma_field_held(on, name);
         let v = field(on, name);
@@ -302,6 +385,63 @@ pub(in crate::spl) proof fn lemma_field_said(
         lemma_one_of_one(on, name);
         lemma_field_typed(on, w, at, name);
     }
+}
+
+/// A name with points is the text that its parts put together are.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_points_said(
+    me: Lowering,
+    table: Table,
+    of: Expr,
+    name: Seq<char>,
+    r: Val,
+)
+    requires
+        of.says matches Says::Name(n) && n@ == name,
+        name.contains('.'),
+        r.kind is Str && !r.list && r.check is Str,
+        has_no_infinite(name) ==> forall|on: On, w: World, at: Scope| #[trigger]
+            asked(me, table, on, w, at) ==> told_val(r, w, at, name_made(on, name)) && name_made(
+                on,
+                name,
+            ).ty is Str,
+    ensures
+        made_said(me, table, of, Made::Value(r)),
+{
+    reveal(told_covered);
+    reveal(told_known);
+    reveal(told_type);
+    reveal(told_condition);
+    reveal(told_made);
+}
+
+/// The value of a field is what the meaning has.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_field_told(
+    me: Lowering,
+    table: Table,
+    on: On,
+    w: World,
+    at: Scope,
+    name: Seq<char>,
+    r: Val,
+)
+    requires
+        asked(me, table, on, w, at),
+        r.types.field,
+        r.whole_of is None,
+        plainly(r.term.formal()),
+        r.kind == known_of(table.layout(me.elements()), name).kind,
+        r.list == known_of(table.layout(me.elements()), name).list,
+        worth(w, r.term, at, field(on, name)),
+    ensures
+        told_val(r, w, at, Meant { v: field(on, name), ty: Ty::Field }),
+{
+    lemma_field_held(on, name);
+    let v = field(on, name);
+    assert(can_hold(known_of(on.cols, name), v));
+    lemma_one_of_one(on, name);
+    lemma_field_typed(on, w, at, name);
 }
 
 /// What a field holds has the shape of a field's value.
@@ -386,12 +526,14 @@ proof fn lemma_plus_is(of: Expr, a: Expr)
         forall|cols: Layout| #[trigger] told_known(cols, of) == told_known(cols, a),
         forall|cols: Layout| #[trigger] told_covered(cols, of) == told_covered(cols, a),
         told_condition(of) == told_condition(a),
+        told_type(of) == told_type(a),
 {
     reveal(told_made);
     reveal(told_truth);
     reveal(told_known);
     reveal(told_covered);
     reveal(told_condition);
+    reveal(told_type);
 }
 
 /// `+a` is said of what is said of `a`.
@@ -410,23 +552,27 @@ pub(in crate::spl) proof fn lemma_plus_said(me: Lowering, table: Table, of: Expr
     match r {
         Made::Value(v) => {
             assert forall|on: On, w: World, at: Scope| #[trigger]
-                asked(me, table, on, w, at) && told_covered(cols, of) implies told_val(
-                v,
-                w,
-                at,
-                told_made(on, of),
-            ) && !(told_made(on, of).ty is Bool) by {
+                asked(me, table, on, w, at) && told_reach(on, of) && told_covered(
+                    cols,
+                    of,
+                ) implies told_val(v, w, at, told_made(on, of)) && !(told_made(
+                on,
+                of,
+            ).ty is Bool) by {
+                lemma_reach_parts(on, of);
                 assert(told_made(on, of) == told_made(on, a));
             }
         },
         Made::Test(t) => {
             assert forall|on: On, w: World, at: Scope| #[trigger]
-                asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
-                w,
-                t,
-                at,
-                told_truth(on, of),
-            ) && told_made(on, of).ty is Bool by {
+                asked(me, table, on, w, at) && told_reach(on, of) && told_covered(
+                    cols,
+                    of,
+                ) implies true_when(w, t, at, told_truth(on, of)) && told_made(
+                on,
+                of,
+            ).ty is Bool by {
+                lemma_reach_parts(on, of);
                 assert(told_made(on, of) == told_made(on, a));
                 assert(told_truth(on, of) == told_truth(on, a));
             }
@@ -452,12 +598,14 @@ proof fn lemma_minus_known(cols: Layout, of: Expr, a: Expr)
         of.says matches Says::Minus(x) && *x == a,
     ensures
         told_known(cols, of) == column(Kind::Num, false),
+        told_type(of) is Num,
         !told_condition(of),
         told_covered(cols, of) ==> told_covered(cols, a) && !told_condition(a),
 {
     reveal(told_known);
     reveal(told_covered);
     reveal(told_condition);
+    reveal(told_type);
 }
 
 /// `-a` is a value that is what `negated` gives of each value `a` may be.
@@ -475,8 +623,9 @@ pub(in crate::spl) proof fn lemma_minus_said(
         value_said(me, table, a, part),
         r.kind is Num,
         !r.list,
+        r.check is Num,
         forall|w: World, at: Scope, m: Meant| #[trigger]
-            told_val(part, w, at, m) ==> told_val(r, w, at, negated(m)),
+            told_val(part, w, at, m) && negates(m) ==> told_val(r, w, at, negated(m)),
     ensures
         made_said(me, table, of, Made::Value(r)),
 {
@@ -484,9 +633,14 @@ pub(in crate::spl) proof fn lemma_minus_said(
     lemma_minus_known(cols, of, a);
     if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
-            asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(
-        told_made(on, of).ty is Bool) by {
+            asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+            r,
+            w,
+            at,
+            told_made(on, of),
+        ) && !(told_made(on, of).ty is Bool) by {
             lemma_minus_made(on, of, a);
+            lemma_reach_parts(on, of);
             assert(told_val(part, w, at, told_made(on, a)));
         }
     }
@@ -606,6 +760,7 @@ pub(in crate::spl) proof fn lemma_box_worth(
 proof fn lemma_answer_is(e: Env, name: Seq<char>, args: Seq<Value>)
     requires
         answers_as_splunk(e),
+        answers_no_span(e),
     ensures
         held_by(Kind::Text, true, answer(e, name, args)),
         typed(Meant { v: answer(e, name, args), ty: Ty::Field }),
@@ -628,6 +783,7 @@ proof fn lemma_answer_is(e: Env, name: Seq<char>, args: Seq<Value>)
         let ask = opentide_semantics::env::Ask { call, args, inputs: Seq::empty(), site };
         assert((e.boxes)(ask) is Gives);
         assert(as_a_field(v));
+        assert(no_span(v));
         if let Value::List(items) = v {
             assert forall|i: int| 0 <= i < items.len() implies of_a_list(#[trigger] items[i]) by {
                 assert(listed(v)[i] == items[i]);
@@ -651,10 +807,11 @@ pub(in crate::spl) proof fn lemma_box_value(
     requires
         fits(on, w, at),
         answers_as_splunk(on.env),
+        answers_no_span(on.env),
         is_settled(of),
         args_give(w, of.args@, at, values),
         plainly(r.term.formal()),
-        r.kind is Text && r.list && r.types.field,
+        r.kind is Text && r.list && r.types.field && r.whole_of is None,
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
                 of,
@@ -706,6 +863,32 @@ pub(in crate::spl) proof fn lemma_plain_is(kind: Kind, list: bool, v: Value)
     }
 }
 
+/// `` `m` ``, a macro nobody gave: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_macro_made(on: On, of: Expr, called: Called)
+    requires
+        of.says matches Says::Macro(c) && c == called,
+    ensures
+        told_made(on, of) == boxed(on, macro_name(called), macro_args(on, called), false),
+{
+    reveal(told_made);
+}
+
+/// `` `m` ``, a macro nobody gave: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_macro_known(on: On, of: Expr, called: Called)
+    requires
+        of.says matches Says::Macro(c) && c == called,
+    ensures
+        told_known(on.cols, of) == column(Kind::Text, true),
+        told_type(of) is Any,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
+}
+
 /// `` `m` ``, a macro nobody gave: what the meaning says of it.
 #[verifier::spinoff_prover]
 proof fn lemma_macro_is(on: On, of: Expr, called: Called)
@@ -714,11 +897,11 @@ proof fn lemma_macro_is(on: On, of: Expr, called: Called)
     ensures
         told_made(on, of) == boxed(on, macro_name(called), macro_args(on, called), false),
         told_known(on.cols, of) == column(Kind::Text, true),
+        told_type(of) is Any,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
+    lemma_macro_made(on, of, called);
+    lemma_macro_known(on, of, called);
 }
 
 /// What the box of a macro is given.
@@ -776,7 +959,7 @@ pub(in crate::spl) proof fn lemma_macro_said(
         macro_asks(called, asks, seq![Argument::Row]),
         is_settled(asks),
         plainly(r.term.formal()),
-        r.kind is Text && r.list && r.types.field,
+        r.kind is Text && r.list && r.types.field && r.whole_of is None && r.check is Any,
         forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
                 asks,
@@ -788,14 +971,42 @@ pub(in crate::spl) proof fn lemma_macro_said(
     let cols = table.layout(me.elements());
     lemma_macro_is(any_on(cols), of, called);
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(told_made(
-        on,
-        of,
-    ).ty is Bool) by {
+        asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+        r,
+        w,
+        at,
+        told_made(on, of),
+    ) && !(told_made(on, of).ty is Bool) by {
         lemma_macro_is(on, of, called);
         lemma_macro_given(on, w, at, called, asks);
         lemma_box_value(on, w, at, r, asks, macro_args(on, called));
     }
+}
+
+/// A part that no module says: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_unread_made(on: On, of: Expr, name: Seq<char>, reads: Seq<Read>)
+    requires
+        of.says matches Says::Unread(n, parts) && n@ == name && parts@ == reads,
+    ensures
+        told_made(on, of) == unread_box(on, name, reads),
+{
+    reveal(told_made);
+}
+
+/// A part that no module says: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_unread_known(on: On, of: Expr, name: Seq<char>, reads: Seq<Read>)
+    requires
+        of.says matches Says::Unread(n, parts) && n@ == name && parts@ == reads,
+    ensures
+        told_known(on.cols, of) == column(Kind::Text, true),
+        told_type(of) is Any,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
 }
 
 /// A part that no module says: what the meaning says of it.
@@ -806,11 +1017,11 @@ proof fn lemma_unread_is(on: On, of: Expr, name: Seq<char>, reads: Seq<Read>)
     ensures
         told_made(on, of) == unread_box(on, name, reads),
         told_known(on.cols, of) == column(Kind::Text, true),
+        told_type(of) is Any,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
+    lemma_unread_made(on, of, name, reads);
+    lemma_unread_known(on, of, name, reads);
 }
 
 /// A part that no module says, as its box.
@@ -825,7 +1036,7 @@ pub(in crate::spl) proof fn lemma_unread_said(
 )
     requires
         of.says matches Says::Unread(n, parts) && n@ == name && parts@ == reads,
-        r.kind is Text && r.list,
+        r.kind is Text && r.list && r.check is Any,
         forall|on: On, w: World, at: Scope| #[trigger]
             asked(me, table, on, w, at) ==> told_val(r, w, at, unread_box(on, name, reads)),
     ensures
@@ -834,10 +1045,12 @@ pub(in crate::spl) proof fn lemma_unread_said(
     let cols = table.layout(me.elements());
     lemma_unread_is(any_on(cols), of, name, reads);
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) implies told_val(r, w, at, told_made(on, of)) && !(told_made(
-        on,
-        of,
-    ).ty is Bool) by {
+        asked(me, table, on, w, at) && told_reach(on, of) implies told_val(
+        r,
+        w,
+        at,
+        told_made(on, of),
+    ) && !(told_made(on, of).ty is Bool) by {
         lemma_unread_is(on, of, name, reads);
     }
 }
@@ -868,7 +1081,12 @@ pub(in crate::spl) proof fn lemma_truth_said(
     let cols = table.layout(me.elements());
     if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
-            asked(me, table, on, w, at) implies true_when(w, r, at, told_truth(on, of)) by {
+            asked(me, table, on, w, at) && told_reach(on, of) implies true_when(
+            w,
+            r,
+            at,
+            told_truth(on, of),
+        ) by {
             let m = told_made(on, of);
             assert(told_val(part, w, at, m));
             lemma_dressed_worth(w, term, part.term, at, m.v);
@@ -993,8 +1211,14 @@ pub(in crate::spl) proof fn lemma_xor_said(
     let cols = table.layout(me.elements());
     if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
-            asked(me, table, on, w, at) implies true_when(w, r, at, told_truth(on, of)) by {
+            asked(me, table, on, w, at) && told_reach(on, of) implies true_when(
+            w,
+            r,
+            at,
+            told_truth(on, of),
+        ) by {
             lemma_xor_is(on, cols, of, parts.0, parts.1);
+            lemma_reach_parts(on, of);
             let (x, y) = (told_truth(on, parts.0), told_truth(on, parts.1));
             assert(true_when(w, made.0, at, x));
             assert(true_when(w, made.1, at, y));
@@ -1053,6 +1277,7 @@ proof fn lemma_compare_type(cols: Layout, of: Expr, sign: Sign, a: Expr, b: Expr
         told_condition(of),
 {
     reveal(told_condition);
+    reveal(told_type);
 }
 
 /// It takes a comparison only where it takes both sides.
@@ -1108,9 +1333,14 @@ pub(in crate::spl) proof fn lemma_compare_said(
     lemma_compare_taken(cols, of, sign, parts.0, parts.1);
     if told_covered(cols, of) {
         assert forall|on: On, w: World, at: Scope| #[trigger]
-            asked(me, table, on, w, at) implies true_when(w, r, at, told_truth(on, of))
-            && told_made(on, of).ty is Bool by {
+            asked(me, table, on, w, at) && told_reach(on, of) implies true_when(
+            w,
+            r,
+            at,
+            told_truth(on, of),
+        ) && told_made(on, of).ty is Bool by {
             lemma_compare_made(on, of, sign, parts.0, parts.1);
+            lemma_reach_parts(on, of);
             lemma_truth_is(on, of);
             let (a, b) = (told_made(on, parts.0), told_made(on, parts.1));
             assert(told_both(made.0, made.1, w, at, a, b));
