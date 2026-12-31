@@ -67,6 +67,7 @@ pub(super) fn assignment(line: &Line) -> Option<(&Part, Sign, &Part)> {
 }
 
 /// A condition of `events`, and the inputs it reads.
+#[verus_verify]
 pub(super) struct Conjunct<'p> {
     pub(super) part: &'p Part,
     pub(super) reads: BTreeSet<usize>,
@@ -75,6 +76,7 @@ pub(super) struct Conjunct<'p> {
 }
 
 /// An equality between two inputs, the key of a join.
+#[verus_verify]
 pub(super) struct Pair {
     pub(super) left: usize,
     pub(super) right: usize,
@@ -352,6 +354,7 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
 }
 
 /// The inputs' filters, and the order in which they are joined.
+#[verus_verify]
 pub(super) struct Events<'p> {
     pub(super) filters: Vec<Vec<Predicate>>,
     /// Columns that stand for placeholders, set on an input in this order.
@@ -370,6 +373,8 @@ pub(super) struct Rest {
 }
 
 /// The window of `match`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone)]
 pub(super) struct Window {
     pub(super) seconds: i64,
@@ -377,6 +382,8 @@ pub(super) struct Window {
     pub(super) at: ByteSpan,
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum WindowKind {
     Tumbling,

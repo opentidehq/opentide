@@ -51,6 +51,7 @@ mod funcs;
 mod gathering;
 #[cfg(verus_keep_ghost)]
 mod grouped;
+mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
 #[cfg(verus_keep_ghost)]
@@ -61,6 +62,8 @@ mod laid;
 mod letters;
 #[cfg(verus_keep_ghost)]
 mod lines;
+#[cfg(verus_keep_ghost)]
+mod linked;
 mod listed;
 mod lists;
 #[cfg(verus_keep_ghost)]

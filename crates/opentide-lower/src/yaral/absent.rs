@@ -15,6 +15,7 @@
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
 
 use super::query::{Conjunct, Events};
 use super::{Ctx, Lowering, Placeholder};
@@ -43,6 +44,27 @@ impl Conjunct<'_> {
     }
 }
 
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// Whether a condition says something of both inputs: a variable that both
+    /// have by conditions of their own, a key of their join, or a condition that
+    /// needs one and the other.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn meets(&self, events: &Events, one: usize, other: usize) -> bool {
+        self.shared(one, other).next().is_some()
+            || events.pairs.iter().any(|pair| {
+                (pair.left, pair.right) == (one, other) || (pair.left, pair.right) == (other, one)
+            })
+            || events.wheres.iter().any(|conjunct| {
+                let needs = &conjunct.needs;
+                needs.iter().any(|set| {
+                    set.contains(&one) && needs.iter().any(|of| of != set && of.contains(&other))
+                })
+            })
+    }
+}
+
 impl Lowering<'_, '_> {
     /// Whether every input that has a variable may be absent.
     // unproved(pending #5246)
@@ -62,23 +84,6 @@ impl Lowering<'_, '_> {
                 matches!(by, (Some(one), Some(other)) if one != other)
             })
             .map(|(name, found)| (name, found))
-    }
-
-    /// Whether a condition says something of both inputs: a variable that both
-    /// have by conditions of their own, a key of their join, or a condition that
-    /// needs one and the other.
-    // unproved(pending #5246)
-    pub(super) fn meets(&self, events: &Events, one: usize, other: usize) -> bool {
-        self.shared(one, other).next().is_some()
-            || events.pairs.iter().any(|pair| {
-                (pair.left, pair.right) == (one, other) || (pair.left, pair.right) == (other, one)
-            })
-            || events.wheres.iter().any(|conjunct| {
-                let needs = &conjunct.needs;
-                needs.iter().any(|set| {
-                    set.contains(&one) && needs.iter().any(|of| of != set && of.contains(&other))
-                })
-            })
     }
 
     /// Whether two inputs that may be absent are tested against each other, and

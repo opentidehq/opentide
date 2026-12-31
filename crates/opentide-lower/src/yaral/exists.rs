@@ -320,12 +320,6 @@ impl Lowering<'_, '_> {
         self.optional = named.difference(&needed).copied().collect();
     }
 
-    /// Whether every input may have no event, so that no join can start from
-    /// one that has.
-    pub(super) fn all_optional(&self) -> bool {
-        self.inputs.len() > 1 && self.optional.len() == self.inputs.len()
-    }
-
     /// Whether a rule without `match` has to count, which makes its detections
     /// groups.
     // unproved(pending #5246)
@@ -433,6 +427,19 @@ impl Lowering<'_, '_> {
             return None;
         }
         Some(self.some_there(name.as_str(), at))
+    }
+
+    /// Whether every input may have no event, so that no join can start from
+    /// one that has.
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) && self.optional@ == Set::<usize>::empty() ==> !r,
+    )]
+    pub(super) fn all_optional(&self) -> bool {
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
+        self.inputs.len() > 1 && self.optional.len() == self.inputs.len()
     }
 
     /// Whether an input is one that every row has.
