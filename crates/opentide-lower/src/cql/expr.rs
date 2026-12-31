@@ -2,8 +2,9 @@
 //!
 //! What is proved: an expression as a value is worth what `meaning`'s `value` says of it,
 //! as a condition it holds exactly where `truth` says so, and the two conditions that `!`
-//! is made of are the two ways it may turn, wherever the row is seen. The calls inside it
-//! are stated under `pending_holds` and not proved yet.
+//! is made of are the two ways it may turn, wherever the row is seen. So is the call of a
+//! filter inside it, and what its box is told. The functions that give values are stated
+//! under `pending_holds` and not proved yet.
 
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call, Expr, Given, Kind, Operator, Parameter};

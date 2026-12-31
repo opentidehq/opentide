@@ -824,7 +824,6 @@ impl Lowerer<'_> {
             tests.push(test);
             i += 1;
         }
-        proof_decl! { let ghost given = tests@; }
         proof! {
             let said = |q: Asked| all_said(q, steps, depth);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies said(q) by {
@@ -833,28 +832,8 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let r = match tests.len() {
-            0 => Predicate::literal(Truth::True),
-            1 => tests.pop()?,
-            _ => Predicate::all(tests),
-        };
-        proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                true_when(w, r, s, pipeline_holds(q, *pipeline, depth)) by {
-                let hold = Seq::new(steps.len(), |j: int| step_holds(q, steps[j], depth));
-                assert forall|j: int| 0 <= j < steps.len() implies true_when(w, #[trigger] given[j], s, hold[j]) by {
-                    assert(tells_of(place, given[j], |q: Asked| step_holds(q, steps[j], depth)));
-                }
-                lemma_steps(q, *pipeline, depth, hold);
-                if steps.len() == 0 {
-                    lemma_literal_tells(w, opentide_semantics::truth::Truth::True, s);
-                } else if steps.len() == 1 {
-                    assert(r == given[0]);
-                } else {
-                    lemma_connected(w, r, given, true, s, hold);
-                }
-            }
-        }
+        proof_with! { Ghost(place), Ghost(*pipeline), Ghost(depth) }
+        let r = every_test(tests);
         Some(r)
     }
 
@@ -940,6 +919,46 @@ impl Lowerer<'_> {
         }
         Some(cond.test)
     }
+}
+
+/// The test of a pipeline of filters, from those of its stages: each has to hold.
+#[verus_spec(r =>
+    with Ghost(place): Ghost<Place>, Ghost(pipeline): Ghost<Pipeline>, Ghost(depth): Ghost<nat>
+    requires
+        tests@.len() == pipeline.steps@.len(),
+        forall|j: int| 0 <= j < tests@.len() ==> tells_of(place, #[trigger] tests@[j], |q: Asked| step_holds(q, pipeline.steps@[j], depth)),
+    ensures
+        tells_of(place, r, |q: Asked| pipeline_holds(q, pipeline, depth)),
+)]
+fn every_test(tests: Vec<Predicate>) -> Predicate {
+    proof_decl! {
+        let ghost given = tests@;
+        let ghost steps = pipeline.steps@;
+    }
+    let mut tests = tests;
+    let r = match tests.len() {
+        0 => Predicate::literal(Truth::True),
+        1 => tests.swap_remove(0),
+        _ => Predicate::all(tests),
+    };
+    proof! {
+        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+            true_when(w, r, s, pipeline_holds(q, pipeline, depth)) by {
+            let hold = Seq::new(steps.len(), |j: int| step_holds(q, steps[j], depth));
+            assert forall|j: int| 0 <= j < steps.len() implies true_when(w, #[trigger] given[j], s, hold[j]) by {
+                assert(tells_of(place, given[j], |q: Asked| step_holds(q, steps[j], depth)));
+            }
+            lemma_steps(q, pipeline, depth, hold);
+            if steps.len() == 0 {
+                lemma_literal_tells(w, opentide_semantics::truth::Truth::True, s);
+            } else if steps.len() == 1 {
+                assert(r == given[0]);
+            } else {
+                lemma_connected(w, r, given, true, s, hold);
+            }
+        }
+    }
+    r
 }
 
 verus! {
