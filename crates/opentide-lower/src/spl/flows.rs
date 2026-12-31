@@ -483,7 +483,7 @@ pub(in crate::spl) open spec fn is_among(
 }
 
 /// Each row of a plan is in a table that is allowed.
-proof fn lemma_among(
+pub(in crate::spl) proof fn lemma_among(
     g: Ground,
     of: Whole,
     cols: Layout,

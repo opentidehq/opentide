@@ -38,6 +38,7 @@ use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
 use super::columns::texts_of;
 use super::converted::{dates_in_reach, told_convert, writes_the_zone};
+use super::counted::{stats_in_reach, told_stats};
 use super::deduped::{dedup_in_reach, told_dedup};
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
@@ -88,6 +89,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Nomv(field) => told_nomv(cols, of, field),
         Does::Convert(words) => told_convert(cols, of, words@),
         Does::Unread => tells_unread(of),
+        Does::Counts(counts) => told_stats(cols, of, counts),
         _ => false,
     }
 }
@@ -124,14 +126,24 @@ pub(in crate::spl) open spec fn in_reach(
     }
 }
 
-/// The same of each row of each table that is allowed.
+/// Whether a table is one that a stage is proved for, beside what [`in_reach`] says of each row.
+pub(in crate::spl) open spec fn table_in_reach(
+    s: Searched,
+    cols: Layout,
+    of: Stage,
+    rows: Seq<Record>,
+) -> bool {
+    of.does matches Does::Counts(counts) ==> stats_in_reach(s, cols, counts, rows)
+}
+
+/// The same of each table that is allowed, and of each of its rows.
 pub(in crate::spl) open spec fn reached(
     whole: Whole,
     cols: Layout,
     of: Stage,
     may: spec_fn(Ground, Flow) -> bool,
 ) -> bool {
-    forall|g: Ground, f: Flow, i: int|
+    &&& forall|g: Ground, f: Flow, i: int|
         #![trigger may(g, f), f.rows[i]]
         may(g, f) && f.cols == cols && 0 <= i < f.rows.len() ==> in_reach(
             asks_of(g, whole),
@@ -139,6 +151,8 @@ pub(in crate::spl) open spec fn reached(
             of,
             f.rows[i],
         )
+    &&& forall|g: Ground, f: Flow| #[trigger]
+        may(g, f) && f.cols == cols ==> table_in_reach(asks_of(g, whole), cols, of, f.rows)
 }
 
 /// What a stage may give after a table that is allowed.

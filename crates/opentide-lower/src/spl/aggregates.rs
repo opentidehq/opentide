@@ -239,8 +239,11 @@ impl Lowering<'_> {
         let value = || of.plain();
         let time = of.kind == Kind::Time;
         match word {
-            "dc" | "distinct_count" => put(made, each(Agg::Distinct(value()))),
-            "estdc" => put(made, each(Agg::Distinct(value())).estimate(None)),
+            "dc" | "distinct_count" => put(made, each(Agg::Distinct(super::counted::texts(of)))),
+            "estdc" => put(
+                made,
+                each(Agg::Distinct(super::counted::texts(of))).estimate(None),
+            ),
             "sum" => put(made, each(Agg::Sum(value()))),
             "avg" | "mean" => put(made, each(Agg::Avg(value()))),
             "sumsq" => {
@@ -315,10 +318,7 @@ impl Lowering<'_> {
                 made.after.push((name.to_owned(), of));
             }
             "values" => {
-                let text = Term::call("cast", vec![value()])
-                    .with("to", "string")
-                    .with("lists", "each");
-                let term = if of.kind == Kind::Text { value() } else { text };
+                let term = super::counted::texts(of);
                 let order = Order(vec![(
                     Term::element("value"),
                     Choice::of(Dir::Asc),

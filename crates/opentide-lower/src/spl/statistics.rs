@@ -30,29 +30,35 @@ fn by(of: Option<&[String]>) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// A value as a key. Splunk compares keys as texts: a column of one type is
-/// compared so already.
+/// A value as a key. Splunk compares keys as texts; a time stays one.
+// unproved(pending #5244)
 fn key(of: &super::expression::Val) -> Term {
-    of.term.again()
+    if of.kind == Kind::Time {
+        of.term.again()
+    } else {
+        super::counted::texts(of)
+    }
+}
+
+/// What is known of a key's column after.
+// unproved(pending #5244)
+fn key_column(of: Column) -> Column {
+    let kind = match of.kind {
+        Kind::Num => Kind::Text,
+        kind => kind,
+    };
+    Column {
+        kind,
+        list: false,
+        ..of
+    }
 }
 
 /// The rows of a stats command by its keys, as texts.
 // unproved(pending #5244)
-fn sorted(keys: &[String], columns: &Columns) -> Running {
-    Running::By(
-        keys.iter()
-            .map(|name| {
-                let of = Term::field(&own(name), None);
-                let number = columns.get(name).is_some_and(|c| c.kind == Kind::Num);
-                let of = if number {
-                    Term::call("cast", vec![of]).with("to", "string")
-                } else {
-                    of
-                };
-                (of, false)
-            })
-            .collect(),
-    )
+fn sorted(keys: &[String]) -> Running {
+    let read = |name: &String| (Term::field(&own(name), None), false);
+    Running::By(keys.iter().map(read).collect())
 }
 
 /// The rows with what the aggregates are computed into.
@@ -99,7 +105,7 @@ impl Lowering<'_> {
         let mut columns = Columns::new();
         for name in names {
             let of = table.column(name);
-            columns.insert(name, Column { list: false, ..of });
+            columns.insert(name, key_column(of));
         }
         for (name, column) in &made.columns {
             columns.insert(name, *column);
@@ -118,7 +124,7 @@ impl Lowering<'_> {
         let aggs = std::mem::take(&mut made.all);
         let aggs = aggs.into_iter().map(named).collect();
         let plan = finished(table.plan.group(keys, aggs, empty), made);
-        let order = sorted(names, &columns);
+        let order = sorted(names);
         Table::of(plan, columns, order)
     }
 
@@ -303,7 +309,7 @@ impl Lowering<'_> {
         let mut columns = Columns::new();
         for name in names.iter().chain(&per) {
             let of = table.column(name);
-            columns.insert(name, Column { list: false, ..of });
+            columns.insert(name, key_column(of));
         }
         let keys: Vec<String> = per.iter().chain(&names).cloned().collect();
         let read = |name: &String| Term::field(&own(name), None);
@@ -314,7 +320,7 @@ impl Lowering<'_> {
             .iter()
             .map(|n| Predicate::present(self.field(n, &table).plain()));
         let there = there.collect();
-        let whole_of = per.iter().map(|n| self.field(n, &table).plain()).collect();
+        let whole_of = per.iter().map(|n| key(&self.field(n, &table))).collect();
         let keys = self.keys(&keys, &table);
         let plan = table.plan.window(
             Keys::by(whole_of, MissingKey::Alone),

@@ -1,0 +1,1134 @@
+//! What a table grouped by some fields says of the table before it.
+//!
+//! What is proved: where a node reads each key, and the field of each aggregate that goes by
+//! texts, as [`texts_read`] has them, its rows in the order of their keys are what Splunk gives of
+//! every table that is allowed before it ([`lemma_groups_flow`]).
+//!
+//! Only ghost code: a normal build has none of it.
+use opentide_semantics::env::{Scope, Table as Tuples, is_order, taken};
+use opentide_semantics::function::present;
+use opentide_semantics::json::as_text;
+use opentide_semantics::keys::Group;
+use opentide_semantics::meaning::{World, table as gives_table};
+use opentide_semantics::module as means;
+use opentide_semantics::value::{Key, Record, Text, Value, column as column_at, listed, one};
+use opentide_semantics::words::{Dir, ListKey, MissingKey, OnEmpty, Place};
+use vstd::prelude::*;
+
+use super::Lowering;
+use super::cells::{cell, is_plain_row, lemma_one_twice, lemma_reads_itself};
+use super::counted_rows::{
+    a_text, all_textual, is_texts, lemma_arranged_bag, lemma_ways_texts, rows_in_turn, textual,
+};
+use super::counted_said::{
+    asks_so, asks_told, columns_of, grouped_cols, is_simple, key_texts, lemma_ask_told,
+    lemma_out_row, most_values, rows_at, texts_found, told_groups, well,
+};
+use super::counted_table::{
+    are_out, few_texts, groups_so, has_said, is_row_of_group, key_values, lemma_grouped,
+    lemma_row_of_group, rows_textual, upwards,
+};
+use super::expression::texted::{in_order, per_each, text_at};
+use super::expression::{as_splunk_holds, as_tested};
+use super::flows::{
+    as_told, asks_of, cols_of, flow_in, flowing, flows, is_among, is_row, keys_known, lemma_a_flow,
+    lemma_among, lemma_asked, may_run, names, names_field, order_known, ways as ways_run,
+};
+use super::held::{Whole, is_flat};
+use super::meaning::stages::rows::{at as at_name, field_of};
+use super::meaning::stages::statistics::{
+    Asked, Function, How, Of, cells_of, grouped, names_of, read_of, texts_in, values_of,
+};
+use super::meaning::stages::{Flow, Searched, on_row};
+use super::meaning::{self, Layout, On, can_hold, column_of, known_of, place_of};
+use super::pins::{field_json, is_held, lemma_field_json};
+use super::renamed::lemma_known_held;
+use super::table::{Column, Kind, Running, Table, reads};
+use crate::form::Term;
+use crate::form::Value as _;
+use crate::made::{says_plan, says_term};
+use crate::told::plans::{Ground, ground, has_plans, lemma_table_of, table_of};
+use crate::told::repeated::{
+    all_single, by_value, each_told, is_group_row, is_group_table, lemma_repeated_group, pieces,
+    ways,
+};
+use crate::told::rows::{is_sorted, within};
+use crate::told::{gives, worth};
+
+verus! {
+
+// ---- What is read of a field
+/// The texts of a field, each value's: a time is its seconds.
+pub(in crate::spl) open spec fn texts_read(kind: Kind, v: Value) -> Value {
+    if kind is Str {
+        v
+    } else {
+        per_each(true, as_tested(kind, v), |s: Text| Value::Str(s))
+    }
+}
+
+/// Whether a term reads the texts of a field.
+pub(in crate::spl) open spec fn reads_texts(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    let kind = known_of(cols_of(from), name).kind;
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && in_order(as_tested(kind, meaning::field(on, name))) ==> worth(
+            w,
+            t,
+            at,
+            texts_read(kind, meaning::field(on, name)),
+        )
+}
+
+/// Whether it reads the field as it is.
+pub(in crate::spl) open spec fn reads_field(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) ==> worth(w, t, at, meaning::field(on, name))
+}
+
+/// One value of a field and its text.
+#[verifier::spinoff_prover]
+proof fn lemma_one_text_read(kind: Kind, x: Value)
+    requires
+        meaning::is_of(kind, x),
+        !(x is List) && !(x is Map) && !(x is Missing) && !(x is Bool) && !(x is Duration),
+    ensures
+        meaning::terms::text_of(x) is Some,
+        !(kind is Str) ==> meaning::terms::text_of(x) == Some(text_at(as_tested(kind, x))),
+        kind is Str ==> x is Str && meaning::terms::text_of(x) == Some(x->Str_0),
+        !(as_tested(kind, x) is List) && !(as_tested(kind, x) is Missing) && !(as_tested(
+            kind,
+            x,
+        ) is Map) && !(as_tested(kind, x) is Time),
+        !(as_tested(kind, x) is Bool) && !(as_tested(kind, x) is Duration),
+{
+    let y = as_tested(kind, x);
+    if x is Time {
+        super::compared::lemma_has_seconds(x);
+    }
+    assert(y == meaning::plain(x));
+    assert(one(y) == y);
+}
+
+/// Nothing is there of what is missing.
+proof fn lemma_none_there()
+    ensures
+        present(pieces(true, Value::Missing)) == Seq::<Value>::empty(),
+        texts_in(Seq::empty()) == Seq::<Text>::empty(),
+{
+    let there = |x: Value| !(x is Missing);
+    assert(pieces(true, Value::Missing) =~= seq![Value::Missing]);
+    let one = seq![Value::Missing];
+    assert(one.drop_last() =~= Seq::empty());
+    reveal_with_fuel(Seq::filter, 2);
+    assert(one.filter(there) =~= Seq::empty());
+    assert(present(one) =~= Seq::empty());
+    assert(texts_in(Seq::empty()) =~= Seq::empty());
+}
+
+/// What a column holds may be read as texts, and these are its texts.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_texts_read(of: Column, v: Value)
+    requires
+        is_held(of, v),
+    ensures
+        in_order(as_tested(of.kind, v)),
+        textual(v, texts_read(of.kind, v)),
+        texts_read(of.kind, v) is List ==> v is List,
+{
+    hide(text_at);
+    hide(meaning::terms::text_of);
+    hide(meaning::is_of);
+    let u = texts_read(of.kind, v);
+    lemma_none_there();
+    if v is Missing {
+        assert(as_tested(of.kind, v) is Missing);
+        assert(u is Missing);
+        assert(values_of(v) =~= Seq::empty());
+        assert(Seq::<Text>::empty().map_values(a_text()) =~= Seq::empty());
+    } else {
+        let items = listed(v);
+        assert(values_of(v) == items);
+        assert forall|i: int| 0 <= i < items.len() implies {
+            let x = #[trigger] items[i];
+            &&& meaning::terms::text_of(x) is Some
+            &&& pieces(true, u).len() == items.len()
+            &&& pieces(true, u)[i] == Value::Str(meaning::terms::text_of(x)->0)
+        } by {
+            let x = items[i];
+            assert(meaning::is_of(of.kind, x));
+            assert(!(x is List) && !(x is Map) && !(x is Missing));
+            if v is List {
+                assert(!(v->List_0[i] is Bool));
+                assert(!(of.kind is Time));
+            }
+            lemma_one_text_read(of.kind, x);
+            assert(as_text(as_tested(of.kind, x)) is Some) by {
+                reveal(meaning::terms::text_of);
+                lemma_one_text_read(of.kind, x);
+            }
+            reveal(text_at);
+        }
+        lemma_texts_there(items, pieces(true, u));
+        if v is List {
+            if items.len() == 1 {
+                reveal_with_fuel(one, 2);
+                assert(!(items[0] is List));
+                assert(one(v) == items[0]);
+            }
+            assert(items.len() > 1);
+            assert(!(of.kind is Time));
+            assert(as_tested(of.kind, v) == v);
+            assert forall|i: int| 0 <= i < items.len() implies super::expression::sides::of_a_list(
+                #[trigger] items[i],
+            ) by {
+                lemma_one_text_read(of.kind, items[i]);
+            }
+        } else {
+            assert(items[0] == v);
+            lemma_one_text_read(of.kind, v);
+        }
+    }
+}
+
+/// The texts of some values, where each has one.
+proof fn lemma_texts_there(items: Seq<Value>, made: Seq<Value>)
+    requires
+        made.len() == items.len(),
+        forall|i: int|
+            0 <= i < items.len() ==> meaning::terms::text_of(#[trigger] items[i]) is Some && made[i]
+                == Value::Str(meaning::terms::text_of(items[i])->0),
+    ensures
+        present(made) == texts_in(items).map_values(a_text()),
+{
+    hide(meaning::terms::text_of);
+    let some = |x: Value| meaning::terms::text_of(x) is Some;
+    let there = |x: Value| !(x is Missing);
+    lemma_all_kept(items, some);
+    assert forall|i: int| 0 <= i < made.len() implies there(#[trigger] made[i]) by {
+        assert(items[i] == items[i]);
+        assert(made[i] == Value::Str(meaning::terms::text_of(items[i])->0));
+    }
+    lemma_all_kept(made, there);
+    super::cells::lemma_same_filter(items, some, |x: Value| meaning::terms::text_of(x) is Some);
+    super::cells::lemma_same_filter(made, there, |v: Value| !(v is Missing));
+    assert(present(made) == made);
+    assert(texts_in(items).len() == items.len());
+    assert(made =~= texts_in(items).map_values(a_text()));
+}
+
+/// A filter that every item passes changes nothing.
+pub(in crate::spl) proof fn lemma_all_kept<T>(items: Seq<T>, keep: spec_fn(T) -> bool)
+    requires
+        forall|i: int| 0 <= i < items.len() ==> keep(#[trigger] items[i]),
+    ensures
+        items.filter(keep) == items,
+    decreases items.len(),
+{
+    reveal(Seq::filter);
+    if items.len() > 0 {
+        let front = items.drop_last();
+        assert forall|i: int| 0 <= i < front.len() implies keep(#[trigger] front[i]) by {
+            assert(front[i] == items[i]);
+        }
+        lemma_all_kept(front, keep);
+        assert(front.push(items.last()) =~= items);
+    }
+}
+
+// ---- What the node says
+/// What an aggregate reads of a row.
+pub(in crate::spl) open spec fn ask_read(cols: Layout, a: Asked, v: Value) -> Value {
+    if a.function is Count {
+        v
+    } else {
+        texts_read(meaning::stages::statistics::known_read(cols, a.of).kind, v)
+    }
+}
+
+/// Whether an aggregate of the module is the one that is asked, which reads `t`.
+pub(in crate::spl) open spec fn is_ask(ask: Asked, t: Option<Term>, a: means::Aggregate) -> bool {
+    &&& a.name == column_of(ask.name)
+    &&& a.condition is None && a.estimate is None
+    &&& if ask.of is Rows {
+        a.of is None && a.agg is Count && a.order is None
+    } else {
+        &&& a.each
+        &&& a.of matches Some(x) && t matches Some(t) && says_term(t.formal(), x)
+        &&& match ask.function {
+            Function::Count => a.agg is Count && a.order is None,
+            Function::Distinct => a.agg is Distinct && a.order is None,
+            _ => a.agg is Distincts && (forall|w: World| #[trigger] by_value(w, a)) && a.max is None
+                && a.empty == Some(Value::Missing),
+        }
+    }
+}
+
+/// Whether the terms of the aggregates read what they are asked.
+pub(in crate::spl) open spec fn asks_read(
+    me: Lowering,
+    from: Table,
+    asks: Seq<Asked>,
+    terms: Seq<Option<Term>>,
+) -> bool {
+    &&& terms.len() == asks.len()
+    &&& forall|j: int|
+        0 <= j < asks.len() ==> ((#[trigger] asks[j]).of matches Of::Field(name)
+            ==> terms[j] matches Some(t) && if asks[j].function is Count {
+            reads_field(me, from, name, t)
+        } else {
+            reads_texts(me, from, name, t)
+        })
+}
+
+/// Whether a plan is the node: the keys that `keys` read, and the aggregates that read `terms`.
+pub(in crate::spl) open spec fn is_groups(
+    from: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    keys: Seq<Term>,
+    terms: Seq<Option<Term>>,
+    p: means::Plan,
+) -> bool {
+    p matches means::Plan::Group { input, names, keys: held, aggs, max_groups, past, on_empty } && {
+        &&& says_plan(from.plan.formal(), *input)
+        &&& names == columns_of(by)
+        &&& held.terms.len() == by.len()
+        &&& forall|k: int|
+            0 <= k < by.len() ==> says_term(keys[k].formal(), #[trigger] held.terms[k])
+        &&& by.len() > 0 ==> held.missing == Some(means::Choice::Set(MissingKey::Drop))
+        &&& held.list == means::Choice::Set(ListKey::Every) || forall|k: int|
+            0 <= k < by.len() ==> !known_of(cols_of(from), #[trigger] by[k]).list
+        &&& max_groups is None
+        &&& by.len() == 0 ==> on_empty == Some(means::Choice::Set(OnEmpty::Row))
+        &&& aggs.len() == asks.len()
+        &&& forall|j: int| 0 <= j < asks.len() ==> is_ask(asks[j], terms[j], #[trigger] aggs[j])
+    }
+}
+
+/// Whether an order is that of the columns of some fields, upwards.
+pub(in crate::spl) open spec fn runs_by(order: Running, by: Seq<Text>) -> bool {
+    order matches Running::By(keys) && keys@.len() == by.len() && forall|k: int|
+        0 <= k < by.len() ==> {
+            &&& !(#[trigger] keys@[k]).1
+            &&& reads(keys@[k].0, column_of(by[k]))
+            &&& keys@[k].0.formal() == field_json(column_of(by[k]))
+        }
+}
+
+/// The keys of an order.
+spec fn run_keys(order: Running) -> Seq<(Term, bool)> {
+    match order {
+        Running::By(keys) => keys@,
+        Running::Unknown => Seq::empty(),
+    }
+}
+
+/// Its keys are known of each row.
+#[verifier::spinoff_prover]
+proof fn lemma_by_known(
+    all: crate::told::plans::Names,
+    order: Running,
+    by: Seq<Text>,
+    new: spec_fn(Ground, Record) -> Seq<Value>,
+)
+    requires
+        runs_by(order, by),
+        forall|g: Ground, row: Record| #[trigger] new(g, row) == key_values(by)(row),
+    ensures
+        order_known(all, order, new),
+{
+    let held = run_keys(order);
+    assert forall|w: World, here: Scope, k: int|
+        has_plans(w, all) && is_plain_row(here.row) && 0 <= k < held.len() implies #[trigger] worth(
+        w,
+        held[k].0,
+        here,
+        new(ground(w), here.row)[k],
+    ) by {
+        let n = column_of(by[k]);
+        lemma_reads_itself(here.row, n);
+        assert(reads(held[k].0, n));
+        assert(worth(w, held[k].0, here, one(column_at(Value::Map(here.row), n))));
+    }
+    assert forall|g: Ground, row: Record, k: int|
+        is_plain_row(row) && 0 <= k < held.len() implies is_flat(#[trigger] new(g, row)[k]) && one(
+        new(g, row)[k],
+    ) == new(g, row)[k] by {
+        let n = column_of(by[k]);
+        lemma_reads_itself(row, n);
+        lemma_one_twice(cell(row, n));
+    }
+    assert forall|g: Ground, a: Record, b: Record, k: int|
+        #![trigger new(g, a)[k], new(g, b)[k]]
+        is_plain_row(a) && is_plain_row(b) && 0 <= k < held.len() && (forall|name: Text|
+            names_field(held[k].0.formal(), name) ==> #[trigger] column_at(Value::Map(a), name)
+                == column_at(Value::Map(b), name)) implies new(g, a)[k] == new(g, b)[k] by {
+        let n = column_of(by[k]);
+        lemma_reads_itself(a, n);
+        lemma_reads_itself(b, n);
+        assert(held[k].0.formal() == field_json(n));
+        lemma_field_json(n);
+        assert(column_at(Value::Map(a), n) == column_at(Value::Map(b), n));
+    }
+    assert(keys_known(all, held, new));
+}
+
+// ---- One run
+/// What the keys read of a row.
+spec fn keys_read(s: Searched, cols: Layout, by: Seq<Text>) -> spec_fn(Record) -> Seq<Value> {
+    |row: Record|
+        Seq::new(
+            by.len(),
+            |k: int| texts_read(known_of(cols, by[k]).kind, field_of(s, cols, row, by[k])),
+        )
+}
+
+/// What a field holds in a row that an expression may be asked of.
+proof fn lemma_field_held(g: Ground, of: Whole, cols: Layout, row: Record, name: Text)
+    requires
+        is_row(g, of, cols, row),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        is_held(known_of(cols, name), field_of(asks_of(g, of), cols, row, name)),
+{
+    lemma_known_held(g, of, cols, row, name);
+    lemma_reads_itself(row, place_of(cols, name));
+}
+
+/// The rows of a table that hold what is known, as the keys read them.
+#[verifier::spinoff_prover]
+proof fn lemma_keys_read(g: Ground, of: Whole, cols: Layout, by: Seq<Text>, row: Record)
+    requires
+        is_row(g, of, cols, row),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        ({
+            let s = asks_of(g, of);
+            let u = keys_read(s, cols, by)(row);
+            &&& all_textual(cells_of(s, cols, by)(row), u)
+            &&& forall|k: int| 0 <= k < ways(u).len() ==> is_texts(by.len())(#[trigger] ways(u)[k])
+            &&& (forall|k: int| 0 <= k < by.len() ==> !known_of(cols, #[trigger] by[k]).list)
+                ==> all_single(u)
+        }),
+{
+    hide(is_row);
+    hide(texts_read);
+    hide(textual);
+    hide(is_held);
+    hide(field_of);
+    hide(known_of);
+    let s = asks_of(g, of);
+    let u = keys_read(s, cols, by)(row);
+    let cells = cells_of(s, cols, by)(row);
+    assert forall|k: int| 0 <= k < by.len() implies textual(#[trigger] cells[k], u[k]) && (
+    !known_of(cols, by[k]).list ==> !(u[k] is List)) by {
+        lemma_field_held(g, of, cols, row, by[k]);
+        lemma_texts_read(known_of(cols, by[k]), cells[k]);
+        reveal(is_held);
+    }
+    assert(all_textual(cells, u));
+    lemma_ways_texts(cells, u);
+    assert(cells.len() == by.len());
+    if forall|k: int| 0 <= k < by.len() ==> !known_of(cols, #[trigger] by[k]).list {
+        assert forall|k: int| 0 <= k < u.len() implies !(one(#[trigger] u[k]) is List) by {
+            assert(textual(cells[k], u[k]));
+            assert(!known_of(cols, by[k]).list);
+        }
+    }
+}
+
+/// The keys of the node on a row.
+#[verifier::spinoff_prover]
+proof fn lemma_key_gives(
+    me: Lowering,
+    from: Table,
+    w: World,
+    here: Scope,
+    by: Seq<Text>,
+    k: int,
+    t: Term,
+    x: means::Term,
+)
+    requires
+        has_plans(w, names(me)),
+        is_row(ground(w), me.whole(), cols_of(from), here.row),
+        me.elements() == Map::<Text, Text>::empty(),
+        0 <= k < by.len(),
+        reads_texts(me, from, by[k], t),
+        says_term(t.formal(), x),
+    ensures
+        gives(
+            w,
+            x,
+            here,
+            keys_read(asks_of(ground(w), me.whole()), cols_of(from), by)(here.row)[k],
+        ),
+{
+    hide(is_row);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let on = on_row(asks_of(g, of), cols, here.row);
+    lemma_asked(me, from, w, here);
+    assert(me.fits(from, on, w, here));
+    let kind = known_of(cols, by[k]);
+    lemma_field_held(g, of, cols, here.row, by[k]);
+    lemma_texts_read(kind, meaning::field(on, by[k]));
+    assert(worth(w, t, here, texts_read(kind.kind, meaning::field(on, by[k]))));
+}
+
+/// The aggregates of the node are those that are asked.
+#[verifier::spinoff_prover]
+proof fn lemma_ask_so(
+    me: Lowering,
+    from: Table,
+    w: World,
+    at: Scope,
+    asks: Seq<Asked>,
+    terms: Seq<Option<Term>>,
+    j: int,
+    a: means::Aggregate,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        0 <= j < asks.len(),
+        is_simple(asks[j]),
+        asks_read(me, from, asks, terms),
+        is_ask(asks[j], terms[j], a),
+        forall|row: Record| #[trigger]
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row),
+        forall|row: Record| #[trigger]
+            value(row) == ask_read(
+                cols_of(from),
+                asks[j],
+                read_of(asks_of(ground(w), me.whole()), cols_of(from), row, asks[j].of),
+            ),
+    ensures
+        asks_so(w, asks_of(ground(w), me.whole()), cols_of(from), asks[j], a, at, good, value),
+{
+    hide(is_row);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    let ask = asks[j];
+    if let Of::Field(name) = ask.of {
+        let t = terms[j]->0;
+        let x = a.of->0;
+        let known = known_of(cols, name);
+        assert forall|row: Record| #[trigger] good(row) implies is_held(
+            known,
+            read_of(s, cols, row, ask.of),
+        ) && textual(
+            read_of(s, cols, row, ask.of),
+            texts_read(known.kind, read_of(s, cols, row, ask.of)),
+        ) && in_order(as_tested(known.kind, read_of(s, cols, row, ask.of))) by {
+            lemma_field_held(g, of, cols, row, name);
+            lemma_texts_read(known, field_of(s, cols, row, name));
+        }
+        assert forall|there: Scope|
+            #![trigger within(there, at)]
+            within(there, at) && good(there.row) implies gives(w, x, there, value(there.row)) by {
+            let on = on_row(s, cols, there.row);
+            lemma_asked(me, from, w, there);
+            assert(me.fits(from, on, w, there));
+            assert(value(there.row) == ask_read(cols, ask, meaning::field(on, name)));
+            assert(worth(w, t, there, value(there.row)));
+        }
+        if ask.function is Count {
+            assert forall|row: Record| #[trigger] good(row) implies present(
+                pieces(true, value(row)),
+            ).len() == values_of(read_of(s, cols, row, ask.of)).len() by {
+                lemma_as_many(known, field_of(s, cols, row, name));
+            }
+        } else {
+            assert forall|row: Record| #[trigger] good(row) implies textual(
+                read_of(s, cols, row, ask.of),
+                value(row),
+            ) by {
+                assert(value(row) == texts_read(known.kind, read_of(s, cols, row, ask.of)));
+            }
+            if ask.function is Values {
+                assert(by_value(w, a));
+            }
+        }
+    }
+}
+
+/// As many values are there as the field has.
+proof fn lemma_as_many(of: Column, v: Value)
+    requires
+        is_held(of, v),
+    ensures
+        present(pieces(true, v)).len() == values_of(v).len(),
+{
+    let there = |x: Value| !(x is Missing);
+    if v is Missing {
+        assert(present(pieces(true, v)) =~= Seq::empty()) by {
+            reveal_with_fuel(Seq::filter, 2);
+            assert(pieces(true, v) =~= seq![Value::Missing]);
+            assert(seq![Value::Missing].drop_last() =~= Seq::empty());
+        }
+    } else {
+        let items = pieces(true, v);
+        assert forall|i: int| 0 <= i < items.len() implies there(#[trigger] items[i]) by {
+            assert(!(listed(v)[i] is Missing) && !(listed(v)[i] is List));
+        }
+        lemma_all_kept(items, there);
+    }
+}
+
+/// What the node gives in one run.
+#[verifier::spinoff_prover]
+proof fn lemma_group_node(
+    me: Lowering,
+    from: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    keys: Seq<Term>,
+    terms: Seq<Option<Term>>,
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    rows: Tuples,
+)
+    requires
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        told_groups(cols_of(from), by, asks),
+        keys.len() == by.len(),
+        forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
+        asks_read(me, from, asks, terms),
+        is_groups(from, by, asks, keys, terms, p),
+        gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
+            rows,
+        ),
+        forall|i: int|
+            0 <= i < rows.len() ==> is_row(
+                ground(w),
+                me.whole(),
+                cols_of(from),
+                (#[trigger] rows[i]).row,
+            ),
+    ensures
+        ({
+            let s = asks_of(ground(w), me.whole());
+            gives_table(w, p, at) matches Ok(out) && is_group_table(
+                rows,
+                p->Group_names,
+                p->Group_aggs,
+                keys_read(s, cols_of(from), by),
+                asks_told(s, cols_of(from), asks),
+                by.len() == 0,
+                is_texts(by.len()),
+                out,
+            )
+        }),
+{
+    hide(is_row);
+    hide(asks_so);
+    hide(asks_read);
+    hide(is_ask);
+    hide(is_simple);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    let good = |row: Record| is_row(g, of, cols, row);
+    let values = keys_read(s, cols, by);
+    let told = asks_told(s, cols, asks);
+    let fine = is_texts(by.len());
+    if let means::Plan::Group { input, names, keys: held, aggs, max_groups, past, on_empty } = p {
+        assert forall|row: Record| #[trigger] good(row) implies taken(w.env, held.list) is Every
+            || all_single(values(row)) by {
+            lemma_keys_read(g, of, cols, by, row);
+        }
+        assert forall|here: Scope, k: int|
+            within(here, at) && good(here.row) && 0 <= k
+                < held.terms.len() implies #[trigger] gives(
+            w,
+            held.terms[k],
+            here,
+            values(here.row)[k],
+        ) by {
+            assert(says_term(keys[k].formal(), held.terms[k]));
+            assert(reads_texts(me, from, by[k], keys[k]));
+            lemma_key_gives(me, from, w, here, by, k, keys[k], held.terms[k]);
+        }
+        assert forall|row: Record, k: int|
+            #![trigger ways(values(row))[k]]
+            good(row) && 0 <= k < ways(values(row)).len() implies fine(ways(values(row))[k]) by {
+            lemma_keys_read(g, of, cols, by, row);
+        }
+        assert(each_told(w, aggs, at, good, told)) by {
+            reveal(each_told);
+            assert forall|
+                k: int,
+                table: Tuples,
+                members: Seq<int>,
+                turn: opentide_semantics::env::Site,
+                here: Scope,
+            |
+                0 <= k < aggs.len() && within(here, at) && crate::told::repeated::all_in(
+                    table,
+                    members,
+                    good,
+                ) implies (#[trigger] opentide_semantics::aggregate::aggregate(
+                w.env,
+                opentide_semantics::meaning::agg(w, aggs[k]),
+                table,
+                members,
+                turn,
+                here,
+            ) matches Ok(v) && told(k, table, members, v)) by {
+                let value = |row: Record|
+                    ask_read(cols, asks[k], read_of(s, cols, row, asks[k].of));
+                assert(is_ask(asks[k], terms[k], aggs[k]));
+                assert(is_simple(asks[k]));
+                lemma_ask_so(me, from, w, at, asks, terms, k, aggs[k], good, value);
+                lemma_ask_told(
+                    w,
+                    s,
+                    cols,
+                    asks,
+                    k,
+                    aggs[k],
+                    at,
+                    good,
+                    value,
+                    table,
+                    members,
+                    turn,
+                    here,
+                );
+            }
+        }
+        lemma_repeated_group(w, p, at, values, told, good, fine, rows);
+    }
+}
+
+/// The rows that it gives are those of the groups, and rows that an expression may be asked of.
+#[verifier::spinoff_prover]
+proof fn lemma_group_rows(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    aggs: Seq<means::Aggregate>,
+    after: Layout,
+    before: Seq<Record>,
+    rows: Tuples,
+    groups: Seq<Group>,
+    out: Tuples,
+)
+    requires
+        told_groups(cols, by, asks),
+        grouped_cols(cols, by, asks, after),
+        cols.elements == Map::<Text, Text>::empty(),
+        aggs.len() == asks.len(),
+        forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == column_of(asks[j].name),
+        out.len() == groups.len(),
+        ({
+            let s = asks_of(g, of);
+            &&& groups_so(rows, by.len(), keys_read(s, cols, by), groups)
+            &&& few_texts(s, cols, asks, before)
+            &&& before.to_multiset() == rows_in_turn(rows).to_multiset()
+            &&& forall|k: int|
+                0 <= k < groups.len() ==> is_group_row(
+                    rows,
+                    columns_of(by),
+                    aggs,
+                    asks_told(s, cols, asks),
+                    groups[k],
+                    (#[trigger] out[k]).row,
+                )
+        }),
+    ensures
+        are_out(asks_of(g, of), cols, by, asks, rows, groups, rows_in_turn(out)),
+        forall|k: int| 0 <= k < out.len() ==> is_row(g, of, after, (#[trigger] out[k]).row),
+{
+    hide(is_row);
+    hide(told_groups);
+    hide(grouped_cols);
+    hide(is_group_row);
+    hide(is_row_of_group);
+    hide(groups_so);
+    hide(few_texts);
+    hide(texts_found);
+    hide(rows_at);
+    let s = asks_of(g, of);
+    let there = rows_in_turn(out);
+    assert forall|k: int| 0 <= k < groups.len() implies {
+        &&& has_said(s, cols, by, asks, rows, #[trigger] groups[k], there[k])
+        &&& is_row(g, of, after, there[k])
+    } by {
+        super::counted_table::lemma_group_fits(
+            s,
+            cols,
+            by,
+            asks,
+            rows,
+            before,
+            keys_read(s, cols, by),
+            groups,
+            k,
+        );
+        assert(there[k] == out[k].row);
+        let said = lemma_row_of_group(s, cols, by, asks, aggs, rows, groups[k], out[k].row);
+        let most = |j: int| texts_found(s, cols, rows_at(rows, groups[k].rows), asks[j].of).len();
+        reveal(is_row_of_group);
+        assert forall|j: int| 0 <= j < asks.len() implies well(asks[j], #[trigger] said[j], most(j))
+            && most(j) <= most_values() by {
+            assert(asks_told(s, cols, asks)(j, rows, groups[k].rows, said[j]));
+            assert(asks[j] == asks[j]);
+        }
+        assert(is_row_of_group(s, cols, by, asks, rows, groups[k], there[k], said));
+        lemma_out_row(
+            g,
+            of,
+            cols,
+            by,
+            asks,
+            after,
+            there[k],
+            key_texts(groups[k].values),
+            said,
+            most,
+        );
+    }
+    assert(there.len() == groups.len());
+    assert(are_out(s, cols, by, asks, rows, groups, there));
+    assert forall|k: int| 0 <= k < out.len() implies is_row(
+        g,
+        of,
+        after,
+        (#[trigger] out[k]).row,
+    ) by {
+        assert(groups[k] == groups[k]);
+        assert(there[k] == out[k].row);
+    }
+}
+
+// ---- The flow
+/// What the table after is: for one that is allowed before it, Splunk's groups of it.
+pub(in crate::spl) open spec fn groups_of(
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, after: Flow|
+        exists|before: Flow| #[trigger]
+            may(g, before) && before.cols == cols && grouped(
+                asks_of(g, of),
+                cols,
+                before.rows,
+                cells_of(asks_of(g, of), cols, by),
+                by,
+                asks,
+                How { all: false, once: false, chart: false },
+                after,
+            )
+}
+
+/// Whether no table that is allowed has more texts than can be counted.
+pub(in crate::spl) open spec fn all_few(
+    of: Whole,
+    cols: Layout,
+    asks: Seq<Asked>,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> bool {
+    forall|g: Ground, f: Flow| #[trigger]
+        may(g, f) && f.cols == cols ==> few_texts(asks_of(g, of), cols, asks, f.rows)
+}
+
+/// One order of the rows of the node.
+#[verifier::spinoff_prover]
+proof fn lemma_ordered_groups(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    after: Layout,
+    order: Running,
+    before: Seq<Record>,
+    rows: Tuples,
+    groups: Seq<Group>,
+    out: Tuples,
+    found: Seq<int>,
+    new: spec_fn(Ground, Record) -> Seq<Value>,
+)
+    requires
+        told_groups(cols, by, asks),
+        grouped_cols(cols, by, asks, after),
+        cols.elements == Map::<Text, Text>::empty(),
+        runs_by(order, by),
+        forall|g: Ground, row: Record| #[trigger] new(g, row) == key_values(by)(row),
+        forall|i: int| 0 <= i < rows.len() ==> is_row(g, of, cols, (#[trigger] rows[i]).row),
+        out.len() == groups.len(),
+        may_run(g, order, new, out, found),
+        ({
+            let s = asks_of(g, of);
+            &&& groups_so(rows, by.len(), keys_read(s, cols, by), groups)
+            &&& few_texts(s, cols, asks, before)
+            &&& before.to_multiset() == rows_in_turn(rows).to_multiset()
+            &&& are_out(s, cols, by, asks, rows, groups, rows_in_turn(out))
+        }),
+    ensures
+        grouped(
+            asks_of(g, of),
+            cols,
+            before,
+            cells_of(asks_of(g, of), cols, by),
+            by,
+            asks,
+            How { all: false, once: false, chart: false },
+            flow_in(after, out, found),
+        ),
+{
+    hide(is_row);
+    hide(told_groups);
+    hide(grouped_cols);
+    hide(groups_so);
+    hide(few_texts);
+    hide(are_out);
+    hide(grouped);
+    let s = asks_of(g, of);
+    let keys = run_keys(order);
+    assert(ways_run(keys) =~= upwards(by.len()));
+    assert(is_sorted(out, found, upwards(by.len()), key_values(by))) by {
+        let read = |row: Record| new(g, row);
+        assert(is_sorted(out, found, upwards(by.len()), read));
+        assert forall|row: Record| #[trigger] key_values(by)(row) == read(row) by {
+            assert(new(g, row) == key_values(by)(row));
+        }
+    }
+    assert(rows_textual(s, cols, by, rows, keys_read(s, cols, by))) by {
+        assert forall|i: int| 0 <= i < rows.len() implies all_textual(
+            cells_of(s, cols, by)((#[trigger] rows[i]).row),
+            keys_read(s, cols, by)(rows[i].row),
+        ) by {
+            lemma_keys_read(g, of, cols, by, rows[i].row);
+        }
+    }
+    lemma_grouped(
+        s,
+        cols,
+        by,
+        asks,
+        before,
+        flow_in(after, out, found),
+        rows,
+        keys_read(s, cols, by),
+        groups,
+        out,
+        found,
+    );
+}
+
+/// A table that is grouped so says what Splunk gives of each table before it.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_groups_flow(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    keys: Seq<Term>,
+    terms: Seq<Option<Term>>,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        flows(me, from, may),
+        told_groups(cols_of(from), by, asks),
+        grouped_cols(cols_of(from), by, asks, cols_of(to)),
+        all_few(me.whole(), cols_of(from), asks, may),
+        runs_by(to.order, by),
+        keys.len() == by.len(),
+        forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
+        asks_read(me, from, asks, terms),
+        forall|p: means::Plan| #[trigger]
+            says_plan(to.plan.formal(), p) ==> is_groups(from, by, asks, keys, terms, p),
+    ensures
+        flows(me, to, groups_of(me.whole(), cols_of(from), by, asks, may)),
+{
+    hide(is_row);
+    hide(told_groups);
+    hide(grouped_cols);
+    hide(few_texts);
+    hide(grouped);
+    hide(asks_read);
+    hide(is_ask);
+    hide(order_known);
+    hide(cols_of);
+    reveal(flows);
+    let (of, cols, all, after) = (me.whole(), cols_of(from), names(me), cols_of(to));
+    let more = groups_of(of, cols, by, asks, may);
+    assert(cols.elements == Map::<Text, Text>::empty()) by {
+        reveal(cols_of);
+    }
+    let values = choose|values: spec_fn(Ground, Record) -> Seq<Value>| #[trigger]
+        order_known(all, from.order, values) && table_of(
+            from.plan.formal(),
+            all,
+            as_told(of, cols, from.order, values, may),
+        );
+    let told = as_told(of, cols, from.order, values, may);
+    let new = |g: Ground, row: Record| key_values(by)(row);
+    lemma_by_known(all, to.order, by, new);
+    let next = as_told(of, after, to.order, new, more);
+    assert(table_of(to.plan.formal(), all, next)) by {
+        reveal(table_of);
+        assert forall|w: World, p: means::Plan, at: Scope|
+            has_plans(w, all) && #[trigger] says_plan(to.plan.formal(), p) implies (
+        #[trigger] gives_table(w, p, at) matches Ok(rows) && next(ground(w), rows)) by {
+            let g = ground(w);
+            assert(is_groups(from, by, asks, keys, terms, p));
+            let input = *p->Group_input;
+            lemma_table_of(w, from.plan.formal(), input, at.part(0), all, told);
+            let rows = gives_table(w, input, at.part(0))->Ok_0;
+            assert(flowing(g, of, cols, from.order, values, may, rows));
+            lemma_group_node(me, from, by, asks, keys, terms, w, p, at, rows);
+            let out = gives_table(w, p, at)->Ok_0;
+            assert forall|j: int| 0 <= j < asks.len() implies (#[trigger] p->Group_aggs[j]).name
+                == column_of(asks[j].name) by {
+                assert(is_ask(asks[j], terms[j], p->Group_aggs[j]));
+                reveal(is_ask);
+            }
+            lemma_groups_flowing(
+                g,
+                of,
+                cols,
+                by,
+                asks,
+                p->Group_aggs,
+                after,
+                from.order,
+                values,
+                to.order,
+                new,
+                may,
+                rows,
+                out,
+            );
+        }
+    }
+}
+
+/// The rows of the node are such a table's in every order that its keys allow.
+#[verifier::spinoff_prover]
+proof fn lemma_groups_flowing(
+    g: Ground,
+    of: Whole,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    aggs: Seq<means::Aggregate>,
+    after: Layout,
+    was: Running,
+    values: spec_fn(Ground, Record) -> Seq<Value>,
+    order: Running,
+    new: spec_fn(Ground, Record) -> Seq<Value>,
+    may: spec_fn(Ground, Flow) -> bool,
+    rows: Tuples,
+    out: Tuples,
+)
+    requires
+        told_groups(cols, by, asks),
+        grouped_cols(cols, by, asks, after),
+        cols.elements == Map::<Text, Text>::empty(),
+        aggs.len() == asks.len(),
+        forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == column_of(asks[j].name),
+        all_few(of, cols, asks, may),
+        runs_by(order, by),
+        forall|g: Ground, row: Record| #[trigger] new(g, row) == key_values(by)(row),
+        flowing(g, of, cols, was, values, may, rows),
+        is_group_table(
+            rows,
+            columns_of(by),
+            aggs,
+            keys_read(asks_of(g, of), cols, by),
+            asks_told(asks_of(g, of), cols, asks),
+            by.len() == 0,
+            is_texts(by.len()),
+            out,
+        ),
+    ensures
+        flowing(g, of, after, order, new, groups_of(of, cols, by, asks, may), out),
+{
+    hide(is_row);
+    hide(told_groups);
+    hide(grouped_cols);
+    hide(few_texts);
+    hide(are_out);
+    hide(grouped);
+    hide(is_group_row);
+    let s = asks_of(g, of);
+    let found = lemma_a_flow(g, of, cols, was, values, may, rows);
+    let before = flow_in(cols, rows, found);
+    lemma_arranged_bag(rows, found);
+    assert(may(g, before) && before.cols == cols);
+    let groups = choose|groups: Seq<Group>|
+        #![trigger groups.len()]
+        {
+            &&& out.len() == groups.len()
+            &&& if rows.len() == 0 && columns_of(by).len() == 0 && by.len() == 0 {
+                groups == seq![Group { values: Seq::empty(), rows: Seq::empty() }]
+            } else {
+                crate::told::repeated::are_groups(
+                    groups,
+                    |k: Seq<Key>|
+                        crate::told::repeated::rows_of(
+                            crate::told::repeated::ways_of(rows, keys_read(s, cols, by)),
+                            rows.len(),
+                            k,
+                        ),
+                    is_texts(by.len()),
+                )
+            }
+            &&& forall|k: int|
+                0 <= k < groups.len() ==> is_group_row(
+                    rows,
+                    columns_of(by),
+                    aggs,
+                    asks_told(s, cols, asks),
+                    groups[k],
+                    (#[trigger] out[k]).row,
+                )
+        };
+    assert(groups_so(rows, by.len(), keys_read(s, cols, by), groups));
+    lemma_group_rows(g, of, cols, by, asks, aggs, after, before.rows, rows, groups, out);
+    let more = groups_of(of, cols, by, asks, may);
+    assert forall|found: Seq<int>| #[trigger] may_run(g, order, new, out, found) implies more(
+        g,
+        flow_in(after, out, found),
+    ) by {
+        lemma_ordered_groups(
+            g,
+            of,
+            cols,
+            by,
+            asks,
+            after,
+            order,
+            before.rows,
+            rows,
+            groups,
+            out,
+            found,
+            new,
+        );
+    }
+}
+
+} // verus!

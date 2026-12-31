@@ -332,7 +332,7 @@ pub proof fn lemma_same_visible(a: Record, b: Record)
 }
 
 /// What a search sees under a name.
-proof fn lemma_shown(row: Record)
+pub proof fn lemma_shown(row: Record)
     requires
         is_plain_row(row),
     ensures

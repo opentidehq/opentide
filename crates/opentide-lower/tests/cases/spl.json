@@ -9503,5 +9503,67 @@
       {"id": "2", "v": "c"},
       {"id": "3", "v": ""}
     ]
+  },
+  {
+    "name": "stats: a number and its text are one key",
+    "query": "index=main | eval k=if(i=1,5,n) | stats count by k",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: a key and a distinct value are texts",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "n": "7"}},
+      {"fields": {"index": "main", "i": "2", "n": "5"}},
+      {"fields": {"index": "main", "i": "3", "n": "10"}},
+      {"fields": {"index": "main", "i": "4"}}
+    ],
+    "rows": [
+      {"k": "10", "count": 1},
+      {"k": "5", "count": 2}
+    ]
+  },
+  {
+    "name": "stats: a number and its text are one value",
+    "query": "index=main | eval k=if(i=1,5,n) | stats count dc(k) as d values(k) as v by h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "command::stats", "aggregate::count", "option::stats:by", "aggregate::dc", "aggregate::values"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: a key and a distinct value are texts",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "n": "5"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "n": "10"}},
+      {"fields": {"index": "main", "i": "4", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "count": 3, "d": 2, "v": ["10", "5"]},
+      {"h": "b", "count": 1, "d": 0}
+    ]
+  },
+  {
+    "name": "stats: keys of several values, one of them twice",
+    "query": "index=main | makemv delim=\",\" l | makemv delim=\",\" m | stats count dc(m) as d values(m) as v by l",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::stats", "aggregate::count", "aggregate::dc", "aggregate::values", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: an event is in the group of each value, as often as it has it",
+    "events": [
+      {"fields": {"index": "main", "l": "a,b,a", "m": "x,y"}},
+      {"fields": {"index": "main", "l": "b", "m": "y,z"}}
+    ],
+    "rows": [
+      {"l": "a", "count": 2, "d": 2, "v": ["x", "y"]},
+      {"l": "b", "count": 2, "d": 3, "v": ["x", "y", "z"]}
+    ]
+  },
+  {
+    "name": "stats: no event, and no by",
+    "query": "index=main x=1 | stats count dc(u) as d",
+    "covers": ["command::search", "command::stats", "aggregate::count", "aggregate::dc"],
+    "says": "hand",
+    "source": "rows by hand, from what `stats_command` of the meaning says: without `by` there is one row, also of no event",
+    "events": [
+      {"fields": {"index": "main", "u": "a"}}
+    ],
+    "rows": [
+      {"count": 0, "d": 0}
+    ]
   }
 ]
