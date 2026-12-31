@@ -664,17 +664,23 @@ pub open spec fn minus_zero() -> Value {
     Value::Real(0x8000_0000_0000_0000u64)
 }
 
-/// Whether a value of a field is beside minus zero as a sign says, by Java's
-/// order, in which it is below 0. A field "is taken to hold no minus zero": one that
-/// an event has is read as 0, so nothing is equal to minus zero, what is below 0 is
-/// below it, and the rest is above it.
-pub open spec fn beside_minus_zero(sign: Sign) -> spec_fn(Value) -> bool {
-    |one: Value|
-        is_numeric(one) && match sign {
-            Sign::Eq | Sign::Ne => false,
-            Sign::Lt | Sign::Le => is_below(one) && one != minus_zero(),
-            _ => !is_below(one) || one == minus_zero(),
-        }
+/// Whether a field is beside minus zero as a sign says, by Java's order, in which it
+/// is below 0. A field "is taken to hold no minus zero": one that an event has is read
+/// as 0. So nothing is equal to minus zero, a number is below it where it is below 0,
+/// and above it where it is not.
+pub open spec fn beside_minus_zero(q: Asked, v: Value, sign: Sign) -> bool {
+    match sign {
+        Sign::Eq => false,
+        Sign::Ne => true,
+        Sign::Lt | Sign::Le => compared(
+            q.env,
+            q.own,
+            opentide_semantics::module::Op::Lt,
+            v,
+            Value::Real(0u64),
+        ),
+        _ => compared(q.env, q.own, opentide_semantics::module::Op::Ge, v, Value::Real(0u64)),
+    }
 }
 
 // A side beside a literal.
@@ -683,8 +689,9 @@ pub open spec fn beside_minus_zero(sign: Sign) -> spec_fn(Value) -> bool {
 pub open spec fn of_index(q: Asked, name: Text, ty: Ty, sign: Sign, literal: Written) -> bool {
     let v = value_of(q, name);
     let of = readings(q, name, ty, literal);
-    if ty is Double && of == seq![Stands::Value(minus_zero())] {
-        some_value(v, beside_minus_zero(sign)) != (sign is Ne)
+    let held = indexed_as(field_kind(q, name, ty), literal);
+    if ty is Double && held is Real && itself(held) == minus_zero() {
+        beside_minus_zero(q, v, sign)
     } else {
         match sign {
             Sign::Eq => is_literal(q.env, q.own, v, ty, itself(literal), of),

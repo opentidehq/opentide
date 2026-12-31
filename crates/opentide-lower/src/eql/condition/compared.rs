@@ -10,6 +10,8 @@ use super::connected::{answers, lemma_is};
 use super::kinds::is_sound;
 use super::kinds::{Kind, Over, as_indexed, is_above_zero, reads_minus_zero, unsigned};
 #[cfg(verus_keep_ghost)]
+use super::listed::lemma_pair;
+#[cfg(verus_keep_ghost)]
 use super::nulls::{field_name, one_names, sign_of};
 #[cfg(verus_keep_ghost)]
 use super::planned::lemma_scaled_none;
@@ -19,9 +21,9 @@ use super::planned::{
     holds_in, lemma_compare_answer, lemma_literals_values, lemma_numbers, lemma_units,
     order_of_numbers, order_of_units,
 };
-#[cfg(verus_keep_ghost)]
-use super::script::went_on;
 use super::script::{Number, signed};
+#[cfg(verus_keep_ghost)]
+use super::script::{all_optional, views, went_on};
 #[cfg(verus_keep_ghost)]
 use super::script::{columns_of, keeps_sound};
 #[cfg(verus_keep_ghost)]
@@ -297,8 +299,50 @@ fn fold_number(node: &Expr) -> Option<Folded> {
 
 /// Whether only the index says what a field is beside such a reading, also of an
 /// event that has no value of it.
-const fn is_only_asked(of: &Reading) -> bool {
-    matches!(of, Reading::Moment(_) | Reading::Unread)
+#[verus_spec(r => ensures r == is_asked(*of, ordering))]
+const fn is_only_asked(of: &Reading, ordering: bool) -> bool {
+    match of {
+        Reading::Unread => true,
+        Reading::Moment(_) => !ordering,
+        Reading::Network(_) | Reading::Version => ordering,
+        _ => false,
+    }
+}
+
+/// The optional field whose mapping is asked first, where only the index says what it
+/// is beside one of the readings.
+#[verus_spec(r =>
+    requires
+        left.says is Field,
+    ensures
+        r matches Some(name) ==> (left.says matches Says::Field { name: own, optional } && optional
+            && name@ == own@),
+        r is None ==> (left.says matches Says::Field { optional, .. } && (!optional || forall|i: int|
+            0 <= i < readings@.len() ==> !is_asked(#[trigger] readings@[i], ordering))),
+)]
+fn asked_where_mapped(left: &Expr, readings: &[Reading], ordering: bool) -> Option<String> {
+    let Says::Field {
+        name,
+        optional: true,
+    } = &left.says
+    else {
+        return None;
+    };
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= readings@.len(),
+            left.says matches Says::Field { name: own, optional } && optional && own@ == name@,
+            forall|i: int| 0 <= i < n ==> !is_asked(#[trigger] readings@[i], ordering),
+        decreases readings@.len() - n,
+    ))]
+    while n < readings.len() {
+        if is_only_asked(&readings[n], ordering) {
+            return Some(name.clone());
+        }
+        n += 1;
+    }
+    None
 }
 
 /// The order of `<`, `<=`, `>` or `>=`.
@@ -840,31 +884,211 @@ impl Lower<'_> {
         {
             return self.not_followed(left, right, sign);
         }
-        let kind = self.kind(left);
-        if is_minus_zero(&literal) && is_field(left) && kind == Kind::Unknown {
-            return self.not_followed(left, right, sign);
+        if is_field(left) {
+            if is_minus_zero(&literal) && self.kind(left) == Kind::Unknown {
+                return self.not_followed(left, right, sign);
+            }
+            return self.beside_field(left, right, sign, literal);
         }
-        let literal = if is_field(left) {
-            as_indexed(kind, literal)
-        } else {
-            literal
-        };
-        self.beside_indexed(left, right, sign, literal)
+        self.beside_computed(left, right, sign, literal)
     }
 
-    /// The same beside a literal as the index has it, whatever stood before it settled.
-    // unproved(pending #5241): it is the end of `beside_value`, whose contract stands for it
-    #[verus_verify(external_body)]
-    fn beside_indexed(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
-        // Beside a whole number of the index -0.0 is 0, and beside a `float` a number just
-        // below 0 is -0.0.
+    /// A field beside any literal but `null`, as the index has it: also a text beside a
+    /// `double`, a number that a `float` rounds, minus zero, and an optional field in an
+    /// order. Of one that no index has, `==` is false, `!=` is true and an order has no
+    /// answer.
+    #[verus_spec(r =>
+        requires
+            left.says is Field,
+            !names_a_field(*right),
+            !(literal.means() is Null),
+            is_sound(literal),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !(number_kind(q, *left) is Unknown
+                    && is_minus_zero_written(literal.means())),
+        ensures
+            followed(*old(self), *final(self)),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> answers(
+                    w,
+                    r,
+                    at,
+                    field_answer(q, *left, sign, literal.means()),
+                ),
+    )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    fn beside_field(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        let kind = self.kind(left);
+        proof_decl! { let ghost written = literal.means(); }
+        let literal = as_indexed(kind, literal);
+        proof_decl! { let ghost held = literal.means(); }
+        // Beside a `float` a number just below 0 is -0.0.
         let minus = is_minus_zero(&literal);
         let literal = if minus {
             Literal::Real(0.0, "0.0".to_owned())
         } else {
             literal
         };
-        self.start(!is_field(left));
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies held == indexed_as(
+                    field_kind(q, field_name(*left), type_in(q, *left)),
+                    written,
+                ) && !(held is Null) && (minus ==> type_in(q, *left) is Double) by {
+                lemma_field_kind(q, *left);
+                lemma_held(q, field_name(*left), type_in(q, *left), written);
+            }
+        }
+        self.start(false);
+        proof_decl! { let ghost start = *self; }
+        let of = self.value(left);
+        proof_decl! { let ghost term = of.term; }
+        let readings = self.readings(&of, &literal);
+        proof_decl! { let ghost (read, made) = (*self, readings@); }
+        let ordering = !matches!(sign, Sign::Eq | Sign::Ne);
+        // What only the index says is not asked where no index has the field.
+        let name = asked_where_mapped(left, &readings, ordering);
+        proof_decl! { let ghost named = name; }
+        if !ordering {
+            let is = if minus {
+                self.never(left)
+            } else {
+                equal(&of, &literal, readings)
+            };
+            proof_decl! { let ghost (last, asker) = (is, *self); }
+            let is = self.where_mapped(name, is);
+            proof_decl! { let ghost all = is; }
+            let is = self.answered(is, false);
+            proof_decl! { let ghost was = is; }
+            let r = Self::turned(is, matches!(sign, Sign::Ne));
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                    old(self).fits(q, w, at) implies answers(
+                        w,
+                        r,
+                        at,
+                        field_answer(q, *left, sign, written),
+                    ) by {
+                    assert(start.fits(q, w, at));
+                    assert(read.fits(q, w, at) && asker.fits(q, w, at));
+                    let (field, ty) = (field_name(*left), type_in(q, *left));
+                    let v = value_of(q, field);
+                    let ss = beside(literal.means(), ty);
+                    assert(worth(w, term, at, v));
+                    let is_so = !minus && is_literal(q.env, q.own, v, ty, itself(held), ss);
+                    assert(true_when(w, last, at, is_so));
+                    lemma_mapped_first(q, *left, named);
+                    let both = (named is None || mapped_in(q, *left)) && is_so;
+                    assert(true_when(w, all, at, both));
+                    if named is None && !mapped_in(q, *left) && !minus {
+                        lemma_nothing_said(q.env, q.own, MeansValue::Time(q.now), v, ty, order_of(sign), itself(held), made, ss, false, second(q.env, open_name("version"@)));
+                    }
+                    lemma_field_is(q, *left, sign, written);
+                    assert(both == (mapped_in(q, *left) && is_so));
+                    assert(answers(w, was, at, Some(both)));
+                }
+            }
+            return r;
+        }
+        let order = match (minus, sign) {
+            (false, _) => order(sign),
+            (true, Sign::Lt | Sign::Le) => Order::Lt,
+            (true, _) => Order::Ge,
+        };
+        let version = self.unknown("version", None);
+        let is = ordered(&of, order, &literal, readings, &version);
+        proof_decl! { let ghost (last, asker) = (is, *self); }
+        let is = self.where_mapped(name, is);
+        proof_decl! { let ghost all = is; }
+        let found_one = self.answered(is, true);
+        proof_decl! { let ghost was = found_one; }
+        proof! { assert(one_names(seq![left, right])); }
+        let r = self.of_constants(found_one, &[left, right], false);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies answers(
+                    w,
+                    r,
+                    at,
+                    field_answer(q, *left, sign, written),
+                ) by {
+                assert(start.fits(q, w, at));
+                assert(read.fits(q, w, at) && asker.fits(q, w, at));
+                let (field, ty) = (field_name(*left), type_in(q, *left));
+                let v = value_of(q, field);
+                let ss = beside(literal.means(), ty);
+                let as_version = second(q.env, open_name("version"@));
+                assert(worth(w, term, at, v));
+                let is_so = is_ranged(q.env, q.own, MeansValue::Time(q.now), v, ty, order, itself(literal.means()), ss, as_version);
+                assert(true_when(w, last, at, is_so));
+                lemma_mapped_first(q, *left, named);
+                let both = (named is None || mapped_in(q, *left)) && is_so;
+                assert(true_when(w, all, at, both));
+                if named is None && !mapped_in(q, *left) {
+                    lemma_nothing_said(q.env, q.own, MeansValue::Time(q.now), v, ty, order, itself(literal.means()), made, ss, true, as_version);
+                }
+                if minus {
+                    assert(ss =~= seq![Stands::Value(MeansValue::Real(0u64))]);
+                    assert(is_beside(q.env, q.own, MeansValue::Time(q.now), v, ty, order, itself(literal.means()), ss[0]) == compared(q.env, q.own, op_of(order), v, MeansValue::Real(0u64)));
+                }
+                lemma_field_is(q, *left, sign, written);
+                lemma_field_reads(start, read, *left, q);
+                assert(answers(w, was, at, if mapped_in(q, *left) { Some(is_so) } else { None }));
+            }
+        }
+        r
+    }
+
+    /// What holds of a field, and only where an index has it where it is named here.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope, holds: bool|
+                #![trigger self.fits(q, w, at), true_when(w, is, at, holds)]
+                self.fits(q, w, at) && true_when(w, is, at, holds) ==> true_when(
+                    w,
+                    r,
+                    at,
+                    (name matches Some(field) ==> any_mapped(q, seq![field])) && holds,
+                ),
+    )]
+    fn where_mapped(&self, name: Option<String>, is: Predicate) -> Predicate {
+        let Some(name) = name else {
+            return is;
+        };
+        proof_decl! { let ghost last = is; }
+        let names = [name];
+        let has = self.mapped(&names);
+        proof_decl! { let ghost first = has; }
+        let r = Predicate::all(vec![has, is]);
+        proof! {
+            assert(names@ =~= seq![name]);
+            assert forall|q: Asked, w: World, at: Scope, holds: bool|
+                #![trigger self.fits(q, w, at), true_when(w, last, at, holds)]
+                self.fits(q, w, at) && true_when(w, last, at, holds) implies true_when(
+                    w,
+                    r,
+                    at,
+                    any_mapped(q, seq![name]) && holds,
+                ) by {
+                lemma_pair(w, r, seq![first, last], at, any_mapped(q, seq![name]), holds);
+            }
+        }
+        r
+    }
+
+    /// What a script computes beside a literal, whatever stood before it settled.
+    // unproved(pending #5241): it is the end of `beside_value`, whose contract stands for it
+    #[verus_verify(external_body)]
+    fn beside_computed(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        let minus = is_minus_zero(&literal);
+        let literal = if minus {
+            Literal::Real(0.0, "0.0".to_owned())
+        } else {
+            literal
+        };
+        self.start(true);
         self.reads.signs = literal.is_zero();
         let Number {
             val: of,
@@ -878,20 +1102,7 @@ impl Lower<'_> {
         }
         let readings = self.readings(&of, &literal);
         if matches!(sign, Sign::Eq | Sign::Ne) {
-            // What only the index can say is not asked where no index has the field:
-            // it is equal to nothing there.
-            let unmapped = match &left.says {
-                Says::Field {
-                    name,
-                    optional: true,
-                } if readings.iter().any(is_only_asked) => Some(name.clone()),
-                _ => None,
-            };
             let is = equal(&of, &literal, readings);
-            let is = match unmapped {
-                Some(name) => Predicate::all(vec![self.mapped(&[name]), is]),
-                None => is,
-            };
             let holds = match zeros {
                 Some(zeros) => Predicate::all(vec![is, signed(zeros, minus)]),
                 None if minus => self.never(left),
@@ -1876,6 +2087,170 @@ spec fn found(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
     of_index(q, field_name(of), type_in(q, of), sign, literal)
 }
 
+/// Whether only the index says what a field is beside such a reading.
+spec fn is_asked(of: Reading, ordering: bool) -> bool {
+    match of {
+        Reading::Unread => true,
+        Reading::Moment(_) => !ordering,
+        Reading::Network(_) | Reading::Version => ordering,
+        _ => false,
+    }
+}
+
+/// What a field beside a literal answers: what the index finds where one has it, and
+/// else what `null` is beside the literal.
+spec fn field_answer(q: Asked, of: Expr, sign: Sign, literal: Written) -> Option<bool> {
+    if mapped_in(q, of) {
+        Some(found(q, of, sign, literal))
+    } else if is_order(sign) {
+        None
+    } else {
+        Some(sign is Ne)
+    }
+}
+
+/// A literal as the index has it is no `null`, and is minus zero only beside a double.
+proof fn lemma_held(q: Asked, name: Seq<char>, ty: Ty, of: Written)
+    requires
+        !(of is Null),
+        !(field_kind(q, name, ty) is Unknown && is_minus_zero_written(of)),
+    ensures
+        !(indexed_as(field_kind(q, name, ty), of) is Null),
+        is_minus_zero_written(indexed_as(field_kind(q, name, ty), of)) ==> ty is Double,
+{
+}
+
+/// The mapping of a field that is optional is what `mapped_in` says.
+proof fn lemma_mapped_first(q: Asked, of: Expr, named: Option<String>)
+    requires
+        of.says is Field,
+        named matches Some(name) ==> (of.says matches Says::Field { name: own, .. } && name@
+            == own@),
+    ensures
+        of.says matches Says::Field { name, optional } && mapped_in(q, of) == (!optional
+            || is_mapped(q, name@)),
+        named matches Some(name) ==> any_mapped(q, seq![name]) == is_mapped(q, field_name(of)),
+{
+    lemma_field_bare(q, of);
+    if let Some(name) = named {
+        let all = seq![name];
+        assert(all[0]@ == field_name(of));
+        if is_mapped(q, field_name(of)) {
+            assert(is_mapped(q, all[0]@));
+        }
+    }
+}
+
+/// A value that is not there is what no reading finds that the module itself compares.
+proof fn lemma_nothing_said(
+    e: Env,
+    own: Map<Seq<char>, Seq<char>>,
+    now: MeansValue,
+    v: MeansValue,
+    ty: Ty,
+    order: Order,
+    literal: MeansValue,
+    made: Seq<Reading>,
+    of: Seq<Stands>,
+    ordering: bool,
+    as_version: bool,
+)
+    requires
+        !there(v),
+        all_stand(made, of),
+        forall|i: int| 0 <= i < made.len() ==> !is_asked(#[trigger] made[i], ordering),
+    ensures
+        !ordering ==> !is_literal(e, own, v, ty, literal, of),
+        ordering ==> !is_ranged(e, own, now, v, ty, order, literal, of, as_version),
+{
+    reveal(stands);
+    assert forall|op: means::Op, other: MeansValue| !#[trigger] compared(e, own, op, v, other) by {}
+    assert forall|i: int| 0 <= i < of.len() implies (!ordering ==> !is_one(
+        e,
+        own,
+        v,
+        ty,
+        literal,
+        #[trigger] of[i],
+    )) && (ordering ==> !is_beside(e, own, now, v, ty, order, literal, of[i]) && !(
+    of[i] is Version)) by {
+        assert(stands(made[i], of[i]));
+        assert(!is_asked(made[i], ordering));
+    }
+}
+
+/// What the index finds of a field, minus zero beside a double and the rest.
+proof fn lemma_field_is(q: Asked, of: Expr, sign: Sign, literal: Written)
+    requires
+        of.says is Field,
+        !(literal is Null),
+    ensures
+        ({
+            let (name, ty) = (field_name(of), type_in(q, of));
+            let v = value_of(q, name);
+            let held = indexed_as(field_kind(q, name, ty), literal);
+            let all = beside(held, ty);
+            found(q, of, sign, literal) == if ty is Double && is_minus_zero_written(held) {
+                meaning::conditions::beside_minus_zero(q, v, sign)
+            } else {
+                match sign {
+                    Sign::Eq => is_literal(q.env, q.own, v, ty, itself(held), all),
+                    Sign::Ne => !is_literal(q.env, q.own, v, ty, itself(held), all),
+                    _ => is_ranged(
+                        q.env,
+                        q.own,
+                        MeansValue::Time(q.now),
+                        v,
+                        ty,
+                        order_of(sign),
+                        itself(held),
+                        all,
+                        second(q.env, open_name("version"@)),
+                    ),
+                }
+            }
+        }),
+{
+    hide(is_literal);
+    hide(is_ranged);
+    hide(indexed_as);
+    hide(beside);
+    hide(field_kind);
+    hide(type_in);
+    hide(meaning::conditions::beside_minus_zero);
+    let (name, ty) = (field_name(of), type_in(q, of));
+    lemma_converted(q, name, ty, value_of(q, name), sign, literal);
+}
+
+/// What a field reads is itself, optional or sure.
+proof fn lemma_field_reads(start: Lower, read: Lower, of: Expr, q: Asked)
+    requires
+        of.says is Field,
+        start.reads.optional@.len() == 0,
+        !start.reads.sure,
+        went_on(start, read, reads(of)),
+    ensures
+        of.says matches Says::Field { optional, .. } && read.reads.sure == !optional && (optional
+            ==> read.reads.optional@.len() > 0 && any_mapped(q, read.reads.optional@) == mapped_in(
+            q,
+            of,
+        )),
+{
+    lemma_field_bare(q, of);
+    reveal_with_fuel(all_optional, 2);
+    let all = reads(of);
+    let names = read.reads.optional@;
+    if let Says::Field { name, optional } = of.says {
+        assert(all =~= seq![(name@, optional)]);
+        assert(all[0].1 == optional);
+        if optional {
+            assert(views(names) =~= seq![name@]);
+            assert(names.len() == 1);
+            assert(views(names)[0] == names[0]@);
+        }
+    }
+}
+
 /// Whether it is a text that Java reads as minus zero.
 spec fn is_minus_zero_text(of: Written) -> bool {
     of matches Written::Text(text) && is_text_of_minus_zero(text)
@@ -2021,16 +2396,7 @@ proof fn lemma_of_index(q: Asked, name: Seq<char>, ty: Ty, sign: Sign, of: Writt
             }
         }),
 {
-    let all = meaning::conditions::readings(q, name, ty, of);
-    let held = indexed_as(field_kind(q, name, ty), of);
     lemma_indexed(field_kind(q, name, ty), of, ty);
-    if ty is Double && all == seq![Stands::Value(meaning::conditions::minus_zero())] {
-        assert(all[0] == Stands::Value(meaning::conditions::minus_zero()));
-        assert(field_kind(q, name, ty) is Double);
-        assert(!(held is Text));
-        assert(all[0] == Stands::Value(itself(held)));
-        assert(false);
-    }
 }
 
 /// A field that is not optional is read and makes the script sure.
