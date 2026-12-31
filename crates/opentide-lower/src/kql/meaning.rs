@@ -141,12 +141,15 @@ pub(super) ghost struct Asked {
     /// the query names gives those whose source has its name.
     pub(super) events: Seq<Event>,
     /// The columns of each table that the catalogue publishes, with their
-    /// types; none of a table it does not know.
+    /// types; none of a table it does not know, or knows only in part.
     pub(super) catalog: spec_fn(Text) -> Option<Seq<(Text, Type)>>,
     /// The columns of an event that are the module's own, by their names in
     /// KQL ("fields": `TimeGenerated`, or `Timestamp` in advanced hunting, is
     /// `$time`, `Type` is `$source`).
     pub(super) fields: Map<Text, Text>,
+    /// The names that the query, or who reads its rows, writes. What a column
+    /// of another name holds nobody can tell.
+    pub(super) names: vstd::set::Set<Text>,
 }
 
 /// One row of a side of a `join`, with what is known of its columns.

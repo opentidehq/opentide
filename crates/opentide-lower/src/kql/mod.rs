@@ -13,6 +13,10 @@
 //! `read` makes the parser's tree into plain data (`tree`), and the lowering
 //! reads that and the text alone.
 //!
+//! What is proved: the module of a whole query (`Kql::lower`) gives only rows that KQL's
+//! meaning allows (`sourced::answers`), for a table of the workspace and the stages that
+//! `staged::covers_stage` names; the other sources and stages come next.
+//!
 //! Verus: pending #5243
 
 mod aggregate;
@@ -43,6 +47,10 @@ mod read;
 mod rows;
 mod scalar;
 mod searched;
+#[cfg(verus_keep_ghost)]
+mod sourced;
+#[cfg(verus_keep_ghost)]
+mod staged;
 mod tabular;
 mod texts;
 mod told_calls;
@@ -65,6 +73,8 @@ use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, Dir, Place};
 use copies::Copies;
 use kinds::Kinds;
+#[cfg(verus_keep_ghost)]
+use sourced::{answers, lemma_answers};
 use tree::{Expr, Let};
 use types::{Columns, Table, Type};
 
@@ -205,6 +215,8 @@ fn fits(of: &Json) -> bool {
 }
 
 /// Whether a name of a query is of something that reads the order of the rows.
+// unproved(pending #5243): the order of rows
+#[verus_verify(external_body)]
 fn reads_order(names: &BTreeSet<String>) -> bool {
     names.iter().any(|name| {
         matches!(name.as_str(), "take" | "limit" | "scan" | "prev" | "next")
@@ -287,7 +299,16 @@ struct Made {
     copies: Copies,
 }
 
+#[verus_verify]
 impl<'q> Kql<'q> {
+    #[verus_spec(r =>
+        ensures
+            r.s == s,
+            r.catalog == catalog,
+            r.names == names,
+            r.level == 0,
+            r.work == 0,
+    )]
     fn new(s: Session<'q>, source: &'q str, catalog: CatalogRef, names: BTreeSet<String>) -> Self {
         Self {
             s,
@@ -311,43 +332,173 @@ impl<'q> Kql<'q> {
     }
 
     /// The query's module; none where its names stand for too much.
-    fn lower(mut self, query: &tree::Query) -> Option<Result<Lowered, Refused>> {
-        self.bound.extend(query.parameters.iter().cloned());
-        self.declare(&query.own, 0);
-        for at in &query.before {
-            self.s
-                .leave_out(*at, "a rule's rows are those of its last query");
-        }
-        let table = self.tabular(&query.body);
+    #[verus_spec(r =>
+        ensures
+            r matches Some(r) ==> answers(self, *query, r),
+    )]
+    fn lower(self, query: &tree::Query) -> Option<Result<Lowered, Refused>> {
+        let mut k = self;
+        bind_all(&mut k.bound, &query.parameters);
+        k.declare(&query.own, 0);
+        k.leave_out_all(queries_before(&query.before));
+        proof_decl! { let ghost begun = k; }
+        let table = k.tabular(&query.body);
+        proof_decl! { let ghost from = table; }
         let table = Self::unordered(table);
-        if self.is_too_much() {
+        if k.is_too_much() {
             return None;
         }
-        self.unused();
-        self.say_ignored(&table.plan);
-        Some(self.s.finish_boxing(table.plan))
+        proof_decl! { let ghost (done, made) = (k, table); }
+        let nothing = lets_unused(&mut k.lets, &k.used);
+        k.leave_out_all(nothing);
+        let apart = ignored_apart(&k.s, &table.plan, &mut k.ignored);
+        k.leave_out_all(apart);
+        let r = k.s.finish_boxing(table.plan);
+        proof! { lemma_answers(self, begun, done, from, made, *query, r); }
+        Some(r)
+    }
+
+    /// Leaves out some parts of the query, each with why.
+    #[verus_spec(
+        ensures
+            *final(self) == (Kql { s: final(self).s, ..*old(self) }),
+            final(self).s.named() == old(self).s.named(),
+            final(self).s.large() == old(self).s.large(),
+            final(self).s.cuts() == old(self).s.cuts(),
+            final(self).s.follows() == old(self).s.follows(),
+    )]
+    fn leave_out_all(&mut self, parts: Vec<(ByteSpan, &'static str)>) {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                *self == (Kql { s: self.s, ..*old(self) }),
+                self.s.named() == old(self).s.named(),
+                self.s.large() == old(self).s.large(),
+                self.s.cuts() == old(self).s.cuts(),
+                self.s.follows() == old(self).s.follows(),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            let (at, because) = parts[i];
+            self.s.leave_out(at, because);
+            i += 1;
+        }
     }
 
     /// The `let`s of the query, or of a function that is entered, which stand in
     /// so many expansions. None of them is made yet.
+    #[verus_spec(
+        ensures
+            final(self).s == old(self).s,
+            final(self).work >= old(self).work,
+            final(self).level == old(self).level,
+            final(self).catalog == old(self).catalog,
+            final(self).names == old(self).names,
+    )]
     fn declare(&mut self, lets: &[Rc<Let>], depth: usize) {
-        // Each looks for itself among those before it.
-        let among = self.depths.len() + lets.len();
-        self.takes(lets.len() * (1 + among / 8));
-        for one in lets {
-            let at = one.at.start;
-            self.lets.push((one.name.clone(), one.at));
-            self.bound.insert(one.name.clone());
-            self.made.retain(|(of, _)| *of != at);
-            if depth > 0 {
-                match self.depths.iter_mut().find(|(of, _)| *of == at) {
-                    Some(entry) => entry.1 = depth,
-                    None => self.depths.push((at, depth)),
-                }
-            }
+        self.takes(work_of_lets(lets, &self.depths));
+        bind_lets(lets, &mut self.lets, &mut self.bound);
+        forget_lets(lets, &mut self.made);
+        set_depths(lets, depth, &mut self.depths);
+    }
+}
+
+/// The names of the query's parameters are bound.
+// unproved(no-promise): which names are bound only says what a box is told of
+#[verus_verify(external_body)]
+fn bind_all(bound: &mut BTreeSet<String>, names: &[String]) {
+    bound.extend(names.iter().cloned());
+}
+
+/// The queries before the last, which a rule does not run for its rows.
+// unproved(no-promise): what is left out is for a person
+#[verus_verify(external_body)]
+fn queries_before(of: &[ByteSpan]) -> Vec<(ByteSpan, &'static str)> {
+    let because = "a rule's rows are those of its last query";
+    of.iter().map(|at| (*at, because)).collect()
+}
+
+/// What it takes to go through some `let`s: each looks for itself among those before it.
+// unproved(no-promise): a count that a limit reads
+#[verus_verify(external_body)]
+fn work_of_lets(lets: &[Rc<Let>], depths: &[(usize, usize)]) -> usize {
+    let among = depths.len() + lets.len();
+    lets.len() * (1 + among / 8)
+}
+
+/// The names of some `let`s are bound.
+// unproved(no-promise): which `let`s there are only says what a box is told of
+#[verus_verify(external_body)]
+fn bind_lets(lets: &[Rc<Let>], all: &mut Vec<(String, ByteSpan)>, bound: &mut BTreeSet<String>) {
+    for one in lets {
+        all.push((one.name.clone(), one.at));
+        bound.insert(one.name.clone());
+    }
+}
+
+/// What some `let`s became before is not what they are now.
+// unproved(pending #5243): the tables of `let`s
+#[verus_verify(external_body)]
+fn forget_lets(lets: &[Rc<Let>], made: &mut Vec<(usize, Made)>) {
+    for one in lets {
+        made.retain(|(of, _)| *of != one.at.start);
+    }
+}
+
+/// In how many expansions some `let`s stand.
+// unproved(pending #5243): the functions of the query
+#[verus_verify(external_body)]
+fn set_depths(lets: &[Rc<Let>], depth: usize, depths: &mut Vec<(usize, usize)>) {
+    if depth == 0 {
+        return;
+    }
+    for one in lets {
+        let at = one.at.start;
+        match depths.iter_mut().find(|(of, _)| *of == at) {
+            Some(entry) => entry.1 = depth,
+            None => depths.push((at, depth)),
         }
     }
+}
 
+/// The `let`s that nothing uses.
+// unproved(no-promise): what is left out is for a person
+#[verus_verify(external_body)]
+fn lets_unused(
+    lets: &mut Vec<(String, ByteSpan)>,
+    used: &BTreeSet<usize>,
+) -> Vec<(ByteSpan, &'static str)> {
+    std::mem::take(lets)
+        .into_iter()
+        .filter(|(_, at)| !used.contains(&at.start))
+        .map(|(_, at)| (at, "nothing uses this `let`"))
+        .collect()
+}
+
+/// The ignored values that no part of the module has.
+// unproved(no-promise): what is left out is for a person
+#[verus_verify(external_body)]
+fn ignored_apart(
+    s: &Session<'_>,
+    main: &Plan,
+    ignored: &mut Vec<Ignored>,
+) -> Vec<(ByteSpan, &'static str)> {
+    if ignored.is_empty() {
+        return Vec::new();
+    }
+    let mut kept = BTreeSet::new();
+    for plan in s.drafts().chain([main.draft()]) {
+        places(plan, &mut kept);
+    }
+    std::mem::take(ignored)
+        .into_iter()
+        .filter(|one| !kept.contains(&(one.at.start, one.at.end)))
+        .map(|one| (one.outer, one.because))
+        .collect()
+}
+
+impl Kql<'_> {
     fn depth(&self, of: &Let) -> usize {
         let at = of.at.start;
         let found = self.depths.iter().find(|(one, _)| *one == at);
@@ -381,15 +532,6 @@ impl<'q> Kql<'q> {
         })
     }
 
-    /// Says which `let`s nothing uses.
-    fn unused(&mut self) {
-        for (_, at) in std::mem::take(&mut self.lets) {
-            if !self.used.contains(&at.start) {
-                self.s.leave_out(at, "nothing uses this `let`");
-            }
-        }
-    }
-
     /// An answer does not depend on a value, whatever is in it: the expression,
     /// and the arguments and `let`s that its names stand for.
     fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
@@ -405,22 +547,6 @@ impl<'q> Kql<'q> {
             outer: at,
             because,
         }));
-    }
-
-    /// Says which of the ignored values no part of the module has.
-    fn say_ignored(&mut self, main: &Plan) {
-        if self.ignored.is_empty() {
-            return;
-        }
-        let mut kept = BTreeSet::new();
-        for plan in self.s.drafts().chain([main.draft()]) {
-            places(plan, &mut kept);
-        }
-        for one in std::mem::take(&mut self.ignored) {
-            if !kept.contains(&(one.at.start, one.at.end)) {
-                self.s.leave_out(one.outer, one.because);
-            }
-        }
     }
 
     /// Counts the columns of a table that are looked for, one after another,
@@ -451,8 +577,8 @@ impl Kql<'_> {
     /// Counts what is made for a name.
     #[verus_spec(
         ensures
+            *final(self) == (Kql { work: final(self).work, ..*old(self) }),
             final(self).work >= old(self).work,
-            final(self).s == old(self).s,
     )]
     fn takes(&mut self, parts: usize) {
         self.work = self.work.saturating_add(parts);
