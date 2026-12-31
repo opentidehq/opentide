@@ -52,8 +52,8 @@ use super::compared::lemma_one_passes;
 use super::meaning::captures::{groups_named, numbered};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, LONGEST, all_flags, behind, closing, found, known_flags, module_flags, name_length,
-    open_name, plain_groups, quote_ends, read_pattern, starts_insensitive,
+    self, Asked, LONGEST, all_flags, behind, closing, found, known_flags, module_flags,
+    name_length, open_name, plain_groups, quote_ends, read_pattern, starts_insensitive,
 };
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
@@ -274,7 +274,10 @@ fn quoted_to(s: &[char], start: usize) -> usize {
         names_fit(r.1@, numbered(s@.skip(from as int), 0, 0), s@.len() <= LONGEST),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-#[expect(clippy::too_many_lines, reason = "one walk, and most of it is its proof")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk, and most of it is its proof"
+)]
 fn named_groups(s: &[char], from: usize) -> (Option<String>, Vec<(String, u32)>) {
     let mut out = String::new();
     let mut groups = Vec::new();

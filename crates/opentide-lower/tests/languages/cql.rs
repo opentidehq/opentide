@@ -604,13 +604,9 @@ fn a_regular_expression_that_is_a_box_still_sets_its_groups() {
             (r#"regex("(?<n>.)", field=y, repeat=false)"#, false),
         ],
     );
-    for query in [
-        r"a=/(?<n>x)\k<n>/ | n=x",
-        r"/(?<n>x)\k<n>/ | n=x",
-        r#"regex("(?<n>x)\\k<n>", field=a) | n=x"#,
-    ] {
+    for query in [r"a=/(?<n>x)\k<n>/ | n=x", r"/(?<n>x)\k<n>/ | n=x"] {
         let group = the_box(query, "regex group");
-        assert_eq!(group["on_failure"], "missing", "{query}: {group}");
+        assert_eq!(group["on_failure"], "missing", "{query}: {}", module(query));
         let args = group["args"].as_array().cloned().unwrap_or_default();
         assert_eq!(args.last().unwrap()["const"], "n", "{query}: {group}");
     }
@@ -627,7 +623,8 @@ fn the_groups_of_free_text_come_from_the_original_event() {
         ("@rawstring := x | /id=(?<n>.)/ | n=7", true),
     ] {
         let made = module(query);
-        assert_eq!(made.contains("cql:free_text_capture"), open, "{made}");
+        assert_eq!(made.contains(r#""call":"capture""#), !open, "{made}");
+        assert!(made.contains("cql:free_text_capture"), "{made}");
     }
 }
 

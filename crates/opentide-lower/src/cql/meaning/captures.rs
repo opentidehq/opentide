@@ -27,8 +27,8 @@ use super::super::stages::read::filters::Captures;
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, DEPTH, Event, all_flags, args_of, argument, column_of, dialect, field, form_args, found,
-    known_flags, module_flags, name_length, open_name, quote_ends, read_pattern, regex_case,
-    room, starts_insensitive,
+    known_flags, module_flags, name_length, open_name, quote_ends, read_pattern, regex_case, room,
+    starts_insensitive,
 };
 
 verus! {
@@ -178,9 +178,7 @@ pub open spec fn free_groups_of(pattern: Text, flags: Text) -> Captures {
 
 /// Those of one that is a box.
 pub open spec fn boxed_groups(pattern: Text, at: ByteSpan) -> Captures {
-    groups_named(pattern).map_values(
-        |g: (Text, nat)| (g.0, |q: Asked| unsaid_group(q, g.0, at)),
-    )
+    groups_named(pattern).map_values(|g: (Text, nat)| (g.0, |q: Asked| unsaid_group(q, g.0, at)))
 }
 
 /// Whether an expression is one that is read, and not a box.

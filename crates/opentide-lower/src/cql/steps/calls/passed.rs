@@ -13,11 +13,11 @@ use opentide_semantics::meaning::World;
 
 use super::super::super::DEPTH;
 #[cfg(verus_keep_ghost)]
+use super::super::super::captures::lemma_groups_fit;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::bridge::lemma_true_there;
 #[cfg(verus_keep_ghost)]
 use super::super::super::lemma_plans_vendors;
-#[cfg(verus_keep_ghost)]
-use super::super::super::captures::lemma_groups_fit;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::captures::regex_groups;
 #[cfg(verus_keep_ghost)]
@@ -67,8 +67,11 @@ proof fn lemma_says_regex(call: Call, depth: nat)
         meaning::binds(call.name@, args_of(call)),
     ensures
         forall|q: Asked|
-            regex_said(q, args_of(call), false) is Some ==> #[trigger] says_call(call, false, depth)(q)
-                == regex_said(q, args_of(call), false)->0,
+            regex_said(q, args_of(call), false) is Some ==> #[trigger] says_call(
+                call,
+                false,
+                depth,
+            )(q) == regex_said(q, args_of(call), false)->0,
 {
     reveal_strlit("test");
     reveal_strlit("in");

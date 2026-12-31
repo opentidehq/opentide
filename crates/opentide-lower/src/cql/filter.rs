@@ -55,18 +55,18 @@ use crate::told::{
 use crate::words::{As, Case, Truth, Wildcards};
 
 #[cfg(verus_keep_ghost)]
+use super::captures::{lemma_more_groups, takes_groups};
+#[cfg(verus_keep_ghost)]
 use super::compared::{
     as_texts, lemma_any_passes, lemma_one_passes, lemma_text_compare, lemma_written, meant, text_is,
 };
-#[cfg(verus_keep_ghost)]
-use super::captures::{lemma_more_groups, takes_groups};
 pub(super) use super::compared::{number, text_test};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::meaning::captures::{
     compared_groups, field_groups, free_groups, groups_in, named_groups,
 };
-#[cfg(verus_keep_ghost)]
-use super::meaning;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, compared, counted, equals, field, found, free, holds, needed_number, open_name, ordered,

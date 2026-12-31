@@ -35,11 +35,11 @@ use vstd::prelude::*;
 use crate::called::{
     calls, comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_option, made_call,
 };
-#[cfg(verus_keep_ghost)]
-use crate::form::{Unknown, Value as _};
+use crate::form::{Argument, Boxed, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Choice, Predicate};
-use crate::form::{Argument, Boxed, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, argument_says, box_says, call_json, cases_say, each, put_in, says, says_term,
@@ -68,6 +68,7 @@ use super::flow::columns::settled;
 use super::flow::filters::captures_fit;
 #[cfg(verus_keep_ghost)]
 use super::flow::{Says, Shape, asked, fit, holds_field, sound, vendors};
+use super::given::is_ticked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::captures::{
     boxed_groups, first_group, free_group, free_groups_of, groups_named, groups_of, regex_groups,
@@ -78,18 +79,17 @@ use super::meaning::{
     self, Asked, Layout, all_flags, args_of, argument, field, field_of, form_args, found,
     known_flags, literal as literal_text, literal_of, open_name, regex_case, regex_said,
 };
+use super::passing::turned_on;
 #[cfg(verus_keep_ghost)]
 use super::passing::{lemma_binds, passes_as};
-use super::passing::turned_on;
 use super::patterns::{Regexp, regexp};
-use super::given::is_ticked;
-use super::steps::given;
 #[cfg(verus_keep_ghost)]
 use super::patterns::{open_case, reads, two_cases};
 #[cfg(verus_keep_ghost)]
 use super::seen::{Place, lemma_answer_one_string, lemma_field_seen, lemma_seen, one_string};
 #[cfg(verus_keep_ghost)]
 use super::stages::read::filters::Captures;
+use super::steps::given;
 use super::{Columns, Event, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::{lemma_columns_of, lemma_event_kept};
@@ -152,7 +152,10 @@ pub(super) proof fn lemma_groups_fit(
             has_plans(w, names) && sound(ground(w), query, cols, row) implies settled(
             says(asked(ground(w), query, cols, row)),
         ) && one_string(says(asked(ground(w), query, cols, row))) by {
-            let here = Scope { row, ..Scope::empty(Site { run: RunId::Nth(0), way: Seq::empty() }) };
+            let here = Scope {
+                row,
+                ..Scope::empty(Site { run: RunId::Nth(0), way: Seq::empty() })
+            };
             let s = Shape {
                 query,
                 cols,
@@ -404,11 +407,25 @@ proof fn lemma_group_worth(
         worth(w, r, s, first_group(q, v, pattern, flags, group as nat)),
 {
     let to = first_group(q, v, pattern, flags, group as nat);
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, s, to) by {
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        s,
+        to,
+    ) by {
         let args = seq![of];
         let deep = lemma_called(r.formal(), "capture"@, each(args), x);
         let f = x->Call_0;
-        lemma_group_read(r.formal(), each(args), re.pattern@, letters, re.flags@, group as nat, deep, f);
+        lemma_group_read(
+            r.formal(),
+            each(args),
+            re.pattern@,
+            letters,
+            re.flags@,
+            group as nat,
+            deep,
+            f,
+        );
         lemma_case_asked(q, re, pattern, flags, letters, f->Capture_case);
         lemma_group_comes(w.env, f, group as nat, v, to);
         crate::called::lemma_arguments_give(w, args, x->Call_1, s, seq![v]);
@@ -578,7 +595,10 @@ impl Lowerer<'_> {
                 }
             }
         }
-        if matches!(cols.event, Event::Lost) || cols.made.contains(RAW) || cols.element(RAW).is_some() {
+        if matches!(cols.event, Event::Lost)
+            || cols.made.contains(RAW)
+            || cols.element(RAW).is_some()
+        {
             return elsewhere;
         }
         let read = self.read(RAW, cols, at).0;
@@ -743,11 +763,16 @@ proof fn lemma_either_case(
         worth(w, then, s, a),
         worth(w, other, s, b),
     ensures
-        worth(w, r, s, if is {
-            a
-        } else {
-            b
-        }),
+        worth(
+            w,
+            r,
+            s,
+            if is {
+                a
+            } else {
+                b
+            },
+        ),
 {
     let v = if is {
         a
@@ -829,11 +854,7 @@ spec fn searches(call: Call, of: Searches) -> bool {
     &&& meaning::binds("regex"@, args_of(call))
     &&& reads(of.re, of.pattern@, of.flags@)
     &&& known_flags(of.flags@)
-    &&& regex_groups(call) == groups_of(
-        of.pattern@,
-        of.flags@,
-        |q: Asked| field(q, of.field@),
-    )
+    &&& regex_groups(call) == groups_of(of.pattern@, of.flags@, |q: Asked| field(q, of.field@))
     &&& forall|q: Asked| #[trigger]
         regex_said(q, args_of(call), false) == Some(
             !of.strict || found(q, field(q, of.field@), of.pattern@, of.flags@),
