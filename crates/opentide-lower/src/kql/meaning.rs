@@ -431,7 +431,7 @@ pub(super) open spec fn argument_type(q: Asked, e: Expr, i: int) -> Type
 /// The type of a call: a function of the query's own gives its body's, a
 /// function of KQL what its page or its row says.
 pub(super) open spec fn call_type(q: Asked, e: Expr) -> Type
-    decreases e, 0nat, 1nat,
+    decreases e, 0nat, 2nat,
 {
     match e.says {
         Says::Call(c) => match own_function(c) {
@@ -443,19 +443,10 @@ pub(super) open spec fn call_type(q: Asked, e: Expr) -> Type
                 _ => Type::Unknown,
             },
             None => {
-                let types = Seq::new(
-                    c.args@.len(),
-                    |i: int|
-                        if 0 <= i < c.args@.len() {
-                            argument_type(q, e, i)
-                        } else {
-                            Type::Unknown
-                        },
-                );
                 calls::builtin_type(
                     q.rows,
                     c.name@,
-                    types,
+                    argument_types(q, e),
                     if c.args@.len() > 0 {
                         constant_argument(q, c, 0)
                     } else {
@@ -1244,7 +1235,9 @@ pub(super) open spec fn arguments(q: Asked, e: Expr) -> Seq<Comes>
 }
 
 /// The type of each.
-pub(super) open spec fn argument_types(q: Asked, e: Expr) -> Seq<Type> {
+pub(super) open spec fn argument_types(q: Asked, e: Expr) -> Seq<Type>
+    decreases e, 0nat, 1nat,
+{
     match e.says {
         Says::Call(c) => Seq::new(c.args@.len(), |i: int| argument_type(q, e, i)),
         _ => Seq::empty(),
