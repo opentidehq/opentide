@@ -35,9 +35,9 @@ use super::super::super::expr::filters;
 use super::super::super::filter::lemma_connected;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    all_said, array_name, bound as bound_to, call_said, captures, condition_said, element, exists_said, literal_of,
-    names_an_element, passed_by, passes_condition, pipeline_holds, some_meets, step_holds,
-    step_said,
+    all_said, array_name, bound as bound_to, call_said, captures, condition_said, element,
+    exists_said, literal_of, names_an_element, passed_by, passes_condition, pipeline_holds,
+    some_meets, step_holds, step_said,
 };
 use super::super::super::passing::turned_on;
 #[cfg(verus_keep_ghost)]
