@@ -325,9 +325,10 @@ mod tests {
     use super::expr::ecs_ty;
     use super::profile;
     use super::value::{Ty, address, number};
-    use crate::form::Constant;
-    use crate::profile::Lowers;
+    use crate::form::{Constant, Term};
+    use crate::profile::{Given, Lowers};
     use crate::told::filled::{is_tidy, is_tidy_test};
+    use opentide_mir::Kind;
 
     /// What the proof takes of the profile's data (`fits::rows_hold`).
     #[test]
@@ -346,6 +347,24 @@ mod tests {
                 .rows()
                 .any(|(of, name, _)| of == "operator" && name == operator);
             assert!(written, "operator {operator}");
+            // What `call::rows` claims of these two (`fits_call::plain_operator`).
+            let row = profile().row("operator", operator).expect("a row");
+            assert!(matches!(row.lowers, Lowers::Term(_)), "operator {operator}");
+            let given: Vec<Given> = (0..if operator == "neg" { 1 } else { 2 })
+                .map(|_| Given {
+                    term: Term::field("a", None),
+                    test: None,
+                })
+                .collect();
+            let filled = row.fill(&given).expect("each hole is filled");
+            let Kind::Object(members) = &filled.kind else {
+                panic!("operator {operator} is an object");
+            };
+            let keys: Vec<&str> = members.iter().map(|(key, _)| key.as_str()).collect();
+            assert!(keys.starts_with(&["call", "args"]), "{keys:?}");
+            for key in ["row", "const", "field", "bool"] {
+                assert!(!keys.contains(&key), "operator {operator}: {keys:?}");
+            }
         }
     }
 
