@@ -87,6 +87,7 @@ mod stats_made;
 mod stats_proof;
 #[cfg(verus_keep_ghost)]
 mod stats_values;
+mod stats_whole;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_proof;

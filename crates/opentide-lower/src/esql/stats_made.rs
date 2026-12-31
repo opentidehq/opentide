@@ -8,7 +8,7 @@
 //! the argument and the condition of the query's. What it makes of any other is
 //! [`Lower::aggregated_so`]'s, of which nothing is claimed.
 #[cfg(verus_keep_ghost)]
-use super::fits::{covered, fits, said_of, singles_hold, steady, steady_under};
+use super::fits::{covered, fits, said_of, singles_hold, steady, steady_under, written_only};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Columns, kept};
 #[cfg(verus_keep_ghost)]
@@ -62,7 +62,7 @@ use crate::form::{Agg, Aggregate, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{aggregate_json, aggregate_says, lemma_aggregate_says, says_aggregate};
 #[cfg(verus_keep_ghost)]
-use crate::made::{says, says_term};
+use crate::made::{put_in, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{comes_to, may_be, only as exact};
 #[cfg(verus_keep_ghost)]
@@ -156,7 +156,7 @@ pub(super) open spec fn adds_call(
     } else {
         type_of(cols_of(before.aggs->Some_0.env), c.args@[0])
     }
-    &&& column_in(r.term) matches Some(name) && reads_call(
+    &&& column_in(r.term) matches Some(name) && written_call(
         before,
         after.aggs->Some_0.made@.last().formal(),
         name,
@@ -237,6 +237,80 @@ proof fn lemma_name_proved(of: Expr)
 {
 }
 
+/// Whether an aggregate is written as the one that a call stands for, under a name.
+pub(super) open spec fn written_call(
+    l: Lower<'_>,
+    of: Written,
+    name: Text,
+    only: Option<Predicate>,
+    c: Call,
+    stands: Stands,
+) -> bool {
+    &&& get(of, "where"@) == match only {
+        Some(p) => Some(p.formal()),
+        None => None,
+    }
+    &&& if counts_rows(c) {
+        is_plain(of, name, c.name@, None)
+    } else {
+        exists|rows: Lower<'_>, v: Val|
+            of_rows(l, rows) && #[trigger] is_plain(of, name, c.name@, Some(v.term.formal()))
+                && #[trigger] gives_expr(rows, v, c.args@[0], stands)
+    }
+}
+
+/// It is read as the call's.
+pub(super) proof fn lemma_written_reads(
+    l: Lower<'_>,
+    of: Written,
+    name: Text,
+    only: Option<Predicate>,
+    c: Call,
+    stands: Stands,
+)
+    requires
+        l.aggs is Some,
+        is_ready(*l.aggs->Some_0, c),
+        written_call(l, of, name, only, c, stands),
+    ensures
+        reads_call(l, of, name, only, c, stands),
+{
+    if counts_rows(c) {
+        lemma_plain_reads(l, l, of, name, c.name@, None, only, c, stands);
+    } else {
+        let (rows, v) = choose|rows: Lower<'_>, v: Val|
+            of_rows(l, rows) && #[trigger] is_plain(of, name, c.name@, Some(v.term.formal()))
+                && #[trigger] gives_expr(rows, v, c.args@[0], stands);
+        lemma_plain_reads(l, rows, of, name, c.name@, Some(v), only, c, stands);
+    }
+}
+
+/// Under another name it is the same.
+pub(super) proof fn lemma_written_renamed(
+    l: Lower<'_>,
+    of: Written,
+    name: Text,
+    only: Option<Predicate>,
+    c: Call,
+    stands: Stands,
+    other: Text,
+    r: Written,
+)
+    requires
+        written_call(l, of, name, only, c, stands),
+        put_in(of, "name"@, Written::Str(other), r),
+    ensures
+        written_call(l, r, other, only, c, stands),
+{
+    letters!["name" "agg" "of" "elements" "where" "skip_missing" "empty" "order" "max" "estimate"];
+    if !counts_rows(c) {
+        let (rows, v) = choose|rows: Lower<'_>, v: Val|
+            of_rows(l, rows) && #[trigger] is_plain(of, name, c.name@, Some(v.term.formal()))
+                && #[trigger] gives_expr(rows, v, c.args@[0], stands);
+        assert(is_plain(r, other, c.name@, Some(v.term.formal())));
+    }
+}
+
 /// The aggregate that such names say is the call's.
 proof fn lemma_plain_reads(
     before: Lower<'_>,
@@ -245,6 +319,7 @@ proof fn lemma_plain_reads(
     name: Text,
     word: Text,
     v: Option<Val>,
+    only: Option<Predicate>,
     c: Call,
     stands: Stands,
 )
@@ -263,12 +338,12 @@ proof fn lemma_plain_reads(
         ),
         v is None <==> counts_rows(c),
         v matches Some(v) ==> of_rows(before, rows) && gives_expr(rows, v, c.args@[0], stands),
-        get(of, "where"@) == match before.aggs->Some_0.only {
+        get(of, "where"@) == match only {
             Some(p) => Some(p.formal()),
             None => None,
         },
     ensures
-        reads_call(before, of, name, before.aggs->Some_0.only, c, stands),
+        reads_call(before, of, name, only, c, stands),
 {
     letters!["count" "min" "max" "distinct" "sum" "avg"];
     assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3 && "distinct"@.len() == 8);
@@ -276,7 +351,7 @@ proof fn lemma_plain_reads(
         == 'i' && "max"@[1] == 'a');
     assert forall|a: means::Aggregate| #[trigger] says_aggregate(of, a) implies {
         &&& a.name == name && agg_is(c, a) && is_loose(a)
-        &&& match before.aggs->Some_0.only {
+        &&& match only {
             Some(p) => a.condition matches Some(x) && says(p.formal(), x),
             None => a.condition is None,
         }
@@ -332,6 +407,39 @@ proof fn lemma_worth_here(
     assert(worth(w, v.term, here, super::meaning::value(q, of)));
 }
 
+/// A value that is said to be no list is none, where the two agree on it.
+pub(super) proof fn lemma_one_here(l: Lower<'_>, v: Val, of: Expr, h: How, w: World, here: Scope)
+    requires
+        is_read(h, w),
+        l.aggs is None,
+        h.t.text == l.text@,
+        gives_expr(l, v, of, plain()),
+        !written_only(of),
+        v.one,
+        singles_hold(asked(h.t, cols_of(l.env), here.row)),
+        covered(asked(h.t, cols_of(l.env), here.row), false, of),
+        steady(asked(h.t, cols_of(l.env), here.row), plain(), of),
+    ensures
+        !(on(h.t, cols_of(l.env), here.row, of) is List),
+{
+    let q = asked(h.t, cols_of(l.env), here.row);
+    assert(fits(l, q, w, here));
+    assert(stays_worth(w, v.term, here, super::meaning::value(q, of)));
+}
+
+/// Whether an aggregate reads of each row what that of a field does.
+pub(super) open spec fn reads_as_of(
+    w: World,
+    a: means::Aggregate,
+    at: Scope,
+    t: Told,
+    cols: Columns,
+    f: Field,
+    rows: Table,
+) -> bool {
+    reads_as(w, a, at, value_of(t, cols, call_in(f.value)), only_of(t, cols, f), among(rows))
+}
+
 /// A predicate tells of a row whether the condition keeps it, where the two agree on it.
 proof fn lemma_tells_here(
     l: Lower<'_>,
@@ -376,7 +484,7 @@ proof fn lemma_tells_here(
 
 /// What an aggregate reads of each row, where the lowering and the meaning agree on it.
 #[verifier::spinoff_prover]
-proof fn lemma_reads_value(
+pub(super) proof fn lemma_reads_value(
     l: Lower<'_>,
     v: Val,
     of: Expr,
@@ -596,6 +704,12 @@ pub(super) proof fn lemma_call_reads(
     hide(truth_of);
     hide(stats_ready);
     hide(stats_row_ok);
+    hide(covered);
+    hide(steady);
+    hide(steady_under);
+    hide(said_of);
+    hide(kept);
+    hide(singles_hold);
     let cols = cols_of(l.aggs->Some_0.env);
     let f = stats.gives@[i];
     let c = call_in(f.value);
@@ -827,7 +941,7 @@ impl Lower<'_> {
                     assert(counts_rows(c));
                     let of = self.aggs->Some_0.made@.last().formal();
                     assert(is_plain(of, name@, "count"@, None));
-                    lemma_plain_reads(start, start, of, name@, "count"@, None, c, stands);
+
                     assert(aggs_grow(start, *self, 1));
                 }
             }
@@ -873,7 +987,7 @@ impl Lower<'_> {
                 assert(reads_one(c));
                 assert(proved(args@[0])) by { lemma_name_proved(args@[0]); }
                 assert(is_plain(of, name@, function@, Some(x)));
-                lemma_plain_reads(start, rows, of, name@, function@, Some(read_as), c, stands);
+                assert(of_rows(start, rows) && gives_expr(rows, read_as, args@[0], stands));
                 assert(middle.aggs->Some_0.made@ == start.aggs->Some_0.made@);
                 assert(aggs_grow(start, *self, 1));
             }

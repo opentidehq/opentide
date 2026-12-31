@@ -1,8 +1,8 @@
 //! What a `group` of the module gives of the rows a `STATS` reads: the rows that
 //! [`stages::stats_command`](super::stages::stats_command) says.
 //!
-//! The part of the language it is proved for is [`stats_ready`]: keys that are columns
-//! under their own names, and fields that are each one aggregate of [`agg_proved`]. What it
+//! The part of the language it is proved for is [`stats_ready`]: keys that are
+//! columns or computed of the row, and fields that are each one aggregate of [`agg_proved`]. What it
 //! asks of the rows is [`stats_row_ok`].
 //!
 //! Only ghost code: a normal build has none of it.
@@ -117,10 +117,17 @@ pub(super) open spec fn rows_cols(t: Told, cols: Columns, of: Stats) -> Columns 
     key_columns(t, cols, of.by@, false, cols)
 }
 
-/// Whether a key is a column under its own name.
+/// Whether a key has a name and is an expression that is proved: a column, or anything that
+/// is computed of the row, and no aggregate.
 pub(super) open spec fn key_ready(t: Told, cols: Columns, f: Field) -> bool {
-    name_of(f.value) matches Some(n) && title(t, f) matches Some(name) && stored(cols, n)
-        == doubled(name) && typed(cols, f.value)
+    &&& title(t, f) is Some
+    &&& proved(f.value) && typed(cols, f.value) && !written_only(f.value)
+    &&& !super::stages::is_aggregate_call(f.value) && !is_categorize(f.value)
+}
+
+/// Whether an expression is `CATEGORIZE`, which reads the values of all the rows.
+pub(super) open spec fn is_categorize(of: Expr) -> bool {
+    of.says matches Says::Call(c) && c.name@ == "categorize"@
 }
 
 /// Whether a field is one aggregate that is proved, with a condition that is proved or
@@ -151,11 +158,12 @@ pub(super) open spec fn stats_ready(t: Told, cols: Columns, of: Stats) -> bool {
 }
 
 /// What the proof asks of a key's value on a row: no list with a null or a list in it, and
-/// no `double` that is a whole number, which the module's `group` writes as a whole number
-/// (`with_ints`: 1.0 as 1).
+/// no -0.0, which Elasticsearch has a group of its own for and the module has with 0.0.
 pub(super) open spec fn key_ok(v: Value) -> bool {
     forall|c: Value| #[trigger]
-        choices(v, ListKey::Each).contains(c) ==> !(c is List) && with_ints(c) == c
+        choices(v, ListKey::Each).contains(c) ==> !(c is List) && c != Value::Real(
+            0x8000_0000_0000_0000u64,
+        )
 }
 
 /// What it asks of the column that an aggregate reads: the lowering and the meaning agree
@@ -226,22 +234,44 @@ pub(super) open spec fn bared(row: Record) -> Record {
     row.filter(|c: (Text, Value)| !(c.1 is Missing))
 }
 
-/// Whether some rows are these, but for the columns that are null.
-pub(super) open spec fn alike_rows(rows: Table, bare: Table) -> bool {
+/// Whether a column is that of a key.
+pub(super) open spec fn is_key(keys: Seq<Text>, name: Text) -> bool {
+    exists|k: int| 0 <= k < keys.len() && doubled(#[trigger] keys[k]) == name
+}
+
+/// A row as the module's `group` writes it: a key that is a whole number is one, whatever its
+/// type (`with_ints`: the double 1.0 as 1, which is equal to it).
+pub(super) open spec fn rendered(row: Record, keys: Seq<Text>) -> Record {
+    row.map_values(
+        |c: (Text, Value)|
+            if is_key(keys, c.0) {
+                (c.0, with_ints(c.1))
+            } else {
+                c
+            },
+    )
+}
+
+/// Whether some rows are these, but for the columns that are null and for how a key that is
+/// a whole number is written.
+pub(super) open spec fn alike_rows(rows: Table, bare: Table, keys: Seq<Text>) -> bool {
     &&& rows.len() == bare.len()
     &&& forall|i: int|
-        0 <= i < rows.len() ==> (#[trigger] bare[i]).row == bared(rows[i].row) && bare[i].behind
-            == rows[i].behind
+        0 <= i < rows.len() ==> rendered((#[trigger] bare[i]).row, keys) == bared(rows[i].row)
+            && bare[i].behind == rows[i].behind
 }
 
 /// `STATS`: from the table its input gives to one of the rows that
-/// [`stages::stats_command`](super::stages::stats_command) says, but for the columns that
-/// are null.
+/// [`stages::stats_command`](super::stages::stats_command) says, as [`alike_rows`] has them.
 pub(super) open spec fn stats_step(t: Told, of: Stats) -> spec_fn(Flow, Flow) -> bool {
     |before: Flow, after: Flow|
         exists|bare: Flow| #[trigger]
             stats_command(t, of.by@, of.gives@, before, bare) && after.cols == bare.cols
-                && after.series == bare.series && alike_rows(after.rows, bare.rows)
+                && after.series == bare.series && alike_rows(
+                after.rows,
+                bare.rows,
+                titles(t, of.by@),
+            )
 }
 
 /// A record without a name.
@@ -433,6 +463,93 @@ proof fn lemma_bared_with(r: Record, name: Text, v: Value)
                 assert(bared(row) =~= put(bared(r), name, v));
             },
         }
+    }
+}
+
+/// A key as the module writes it, or a column as it is.
+spec fn written_as(keys: Seq<Text>, name: Text, v: Value) -> Value {
+    if is_key(keys, name) {
+        with_ints(v)
+    } else {
+        v
+    }
+}
+
+/// A row that lacks a name, or has a column set, is written so.
+proof fn lemma_rendered_with(r: Record, keys: Seq<Text>, name: Text, v: Value)
+    ensures
+        rendered(without(r, name), keys) == without(rendered(r, keys), name),
+        rendered(with(r, name, v), keys) == with(
+            rendered(r, keys),
+            name,
+            written_as(keys, name, v),
+        ),
+    decreases r.len(),
+{
+    let seen = rendered(r, keys);
+    if r.len() == 0 {
+        assert(rendered(without(r, name), keys) =~= without(seen, name));
+        assert(rendered(with(r, name, v), keys) =~= with(seen, name, written_as(keys, name, v)));
+    } else {
+        let less = r.drop_last();
+        lemma_rendered_with(less, keys, name, v);
+        assert(seen.drop_last() =~= rendered(less, keys));
+        assert(seen.last().0 == r.last().0);
+        assert(rendered(without(r, name), keys) =~= without(seen, name));
+        assert(rendered(with(r, name, v), keys) =~= with(seen, name, written_as(keys, name, v)));
+    }
+}
+
+/// The same of several columns, all of them keys or none.
+proof fn lemma_rendered_all(
+    r: Record,
+    keys: Seq<Text>,
+    names: Seq<Text>,
+    values: Seq<Value>,
+    inside: bool,
+)
+    requires
+        names.len() == values.len(),
+        forall|i: int|
+            0 <= i < names.len() ==> is_key(keys, doubled(#[trigger] names[i])) == inside,
+    ensures
+        rendered(put_all(r, names, values), keys) == put_all(
+            rendered(r, keys),
+            names,
+            if inside {
+                values.map_values(|v: Value| with_ints(v))
+            } else {
+                values
+            },
+        ),
+    decreases names.len(),
+{
+    let shown = if inside {
+        values.map_values(|v: Value| with_ints(v))
+    } else {
+        values
+    };
+    if names.len() > 0 {
+        let (fewer, less) = (names.drop_last(), values.drop_last());
+        assert forall|i: int| 0 <= i < fewer.len() implies is_key(
+            keys,
+            doubled(#[trigger] fewer[i]),
+        ) == inside by {
+            assert(fewer[i] == names[i]);
+        }
+        lemma_rendered_all(r, keys, fewer, less, inside);
+        assert(shown.drop_last() =~= if inside {
+            less.map_values(|v: Value| with_ints(v))
+        } else {
+            less
+        });
+        let before = put_all(r, fewer, less);
+        let (name, v) = (doubled(names.last()), values.last());
+        assert(names.last() == names[names.len() - 1]);
+        assert(shown.last() == written_as(keys, name, v));
+        lemma_rendered_with(before, keys, name, v);
+        lemma_put(before, name, v);
+        lemma_put(rendered(before, keys), name, shown.last());
     }
 }
 
@@ -1443,7 +1560,132 @@ pub(super) open spec fn is_stats_node(
     }
 }
 
-/// The row of a group is that of the `STATS`, but for the columns that are null.
+/// The row of a group: its keys, then what its aggregates give.
+spec fn row_said(t: Told, of: Stats, keys: Seq<Value>, given: Seq<Value>) -> Record {
+    put_all(put_all(Seq::empty(), titles(t, of.by@), keys), titles(t, of.gives@), given)
+}
+
+/// A row of the meaning, as the module writes it.
+proof fn lemma_shown_row(t: Told, of: Stats, keys: Seq<Value>, given: Seq<Value>)
+    requires
+        all_titled(t, of.by@),
+        all_titled(t, of.gives@),
+        names_differ(t, of.by@, of.gives@),
+        keys.len() == of.by@.len(),
+        given.len() == of.gives@.len(),
+    ensures
+        rendered(row_said(t, of, keys, given), titles(t, of.by@)) == row_said(
+            t,
+            of,
+            keys.map_values(|v: Value| with_ints(v)),
+            given,
+        ),
+{
+    let (by, gives) = (titles(t, of.by@), titles(t, of.gives@));
+    assert forall|i: int| 0 <= i < by.len() implies is_key(by, doubled(#[trigger] by[i])) by {}
+    assert forall|i: int| 0 <= i < gives.len() implies !is_key(
+        by,
+        doubled(#[trigger] gives[i]),
+    ) by {
+        assert forall|k: int| 0 <= k < by.len() implies doubled(#[trigger] by[k]) != doubled(
+            gives[i],
+        ) by {
+            assert(title(t, of.by@[k]) is Some && title(t, of.gives@[i]) is Some);
+            assert(title(t, of.by@[k]) != title(t, of.gives@[i]));
+            if doubled(by[k]) == doubled(gives[i]) {
+                super::columns_proof::lemma_doubled_one(by[k], gives[i]);
+            }
+        }
+    }
+    lemma_rendered_all(Seq::empty(), by, by, keys, true);
+    assert(rendered(Seq::empty(), by) =~= Seq::<(Text, Value)>::empty());
+    lemma_rendered_all(put_all(Seq::empty(), by, keys), by, gives, given, false);
+}
+
+/// Rows that are each that of a group are those of the `STATS`.
+#[verifier::spinoff_prover]
+proof fn lemma_table_said(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    groups: Seq<Group>,
+    out: Table,
+    gives_of: Seq<Seq<Value>>,
+    series: bool,
+)
+    requires
+        all_titled(t, of.by@),
+        all_titled(t, of.gives@),
+        names_differ(t, of.by@, of.gives@),
+        stats_groups(t, cols, rows, of.by@, of.gives@, groups),
+        out.len() == groups.len(),
+        gives_of.len() == groups.len(),
+        forall|g: int|
+            0 <= g < groups.len() ==> {
+                &&& (#[trigger] out[g]).behind == behind(those(rows, groups[g].rows))
+                &&& groups[g].values.len() == of.by@.len()
+                &&& group_values(t, cols, rows, of.by@, of.gives@, groups[g], gives_of[g])
+                &&& bared(out[g].row) == row_said(
+                    t,
+                    of,
+                    groups[g].values.map_values(|v: Value| with_ints(v)),
+                    gives_of[g],
+                )
+            },
+    ensures
+        stats_step(t, of)(
+            Flow { cols, rows, series },
+            Flow { cols: stats_cols(t, cols, of), rows: out, series: false },
+        ),
+{
+    hide(stats_groups);
+    hide(rendered);
+    hide(bared);
+    let bare = Seq::new(
+        groups.len(),
+        |g: int| Tuple { row: row_said(t, of, groups[g].values, gives_of[g]), ..out[g] },
+    );
+    let before = Flow { cols, rows, series };
+    let after = Flow { cols: stats_cols(t, cols, of), rows: bare, series: false };
+    assert forall|g: int| 0 <= g < groups.len() implies {
+        &&& (#[trigger] after.rows[g]).behind == behind(those(before.rows, groups[g].rows))
+        &&& exists|vs: Seq<Value>|
+            {
+                &&& #[trigger] group_values(t, cols, rows, of.by@, of.gives@, groups[g], vs)
+                &&& after.rows[g].row == put_all(
+                    put_all(Seq::empty(), titles(t, of.by@), groups[g].values),
+                    titles(t, of.gives@),
+                    vs,
+                )
+            }
+    } by {
+        assert(after.rows[g] == bare[g] && bare[g].row == row_said(
+            t,
+            of,
+            groups[g].values,
+            gives_of[g],
+        ));
+        assert(bare[g].behind == out[g].behind);
+        assert(group_values(t, cols, rows, of.by@, of.gives@, groups[g], gives_of[g]));
+    }
+    assert(stats_groups(t, before.cols, before.rows, of.by@, of.gives@, groups));
+    assert(after.rows.len() == groups.len());
+    assert(stats_command(t, of.by@, of.gives@, before, after));
+    assert(alike_rows(out, bare, titles(t, of.by@))) by {
+        assert forall|g: int| 0 <= g < out.len() implies rendered(
+            (#[trigger] bare[g]).row,
+            titles(t, of.by@),
+        ) == bared(out[g].row) && bare[g].behind == out[g].behind by {
+            assert(out[g].behind == behind(those(rows, groups[g].rows)));
+            assert(group_values(t, cols, rows, of.by@, of.gives@, groups[g], gives_of[g]));
+            lemma_shown_row(t, of, groups[g].values, gives_of[g]);
+        }
+    }
+}
+
+/// The row of a group is that of the `STATS`, but for the columns that are null and for how
+/// its keys are written.
 #[verifier::spinoff_prover]
 proof fn lemma_group_is(
     t: Told,
@@ -1463,10 +1705,7 @@ proof fn lemma_group_is(
         is_stats_node(t, cols, of, rows, w, p, at),
         forall|k: int| 0 <= k < g.rows.len() ==> 0 <= #[trigger] g.rows[k] < rows.len(),
         g.values.len() == of.by@.len(),
-        forall|k: int|
-            0 <= k < g.values.len() ==> !((#[trigger] g.values[k]) is List) && with_ints(
-                g.values[k],
-            ) == g.values[k],
+        forall|k: int| 0 <= k < g.values.len() ==> !((#[trigger] g.values[k]) is List),
         is_row_each(
             w.env,
             rows,
@@ -1480,17 +1719,14 @@ proof fn lemma_group_is(
     ensures
         row.behind == behind(those(rows, g.rows)),
         group_values(t, cols, rows, of.by@, of.gives@, g, values),
-        bared(row.row) == put_all(
-            put_all(Seq::empty(), titles(t, of.by@), g.values),
-            titles(t, of.gives@),
-            values,
-        ),
+        bared(row.row) == row_said(t, of, g.values.map_values(|v: Value| with_ints(v)), values),
         singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
 {
     let (names, aggs) = (p->Group_names, p->Group_aggs);
     let reads = Seq::new(of.gives@.len(), |i: int| value_of(t, cols, call_in(of.gives@[i].value)));
     let onlys = Seq::new(of.gives@.len(), |i: int| only_of(t, cols, of.gives@[i]));
     let keys = Seq::new(names.len(), |c: int| (names[c], with_ints(g.values[c])));
+    let shown = g.values.map_values(|v: Value| with_ints(v));
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
         said.len() == aggs.len() && (forall|k: int|
@@ -1527,12 +1763,12 @@ proof fn lemma_group_is(
     }
     assert forall|i: int| 0 <= i < keys.len() implies #[trigger] keys[i] == (
         doubled(titles(t, of.by@)[i]),
-        g.values[i],
+        shown[i],
     ) by {
         assert(title(t, of.by@[i]) is Some);
         assert(names[i] == doubled(title(t, of.by@[i])->Some_0));
     }
-    lemma_bared_over(Seq::empty(), keys, titles(t, of.by@), g.values);
+    lemma_bared_over(Seq::empty(), keys, titles(t, of.by@), shown);
     assert forall|i: int| 0 <= i < more.len() implies #[trigger] more[i] == (
         doubled(titles(t, of.gives@)[i]),
         said[i],
@@ -1543,7 +1779,7 @@ proof fn lemma_group_is(
     lemma_bared_over(over(Seq::empty(), keys), more, titles(t, of.gives@), said);
     assert(no_lists(keys)) by {
         assert forall|i: int| 0 <= i < keys.len() implies !((#[trigger] keys[i]).1 is List) by {
-            assert(keys[i].1 == g.values[i]);
+            assert(!(g.values[i] is List));
         }
     }
     assert(no_lists(more)) by {
@@ -1640,20 +1876,22 @@ pub(super) proof fn lemma_stats_table(
             choose|vs: Seq<Value>|
                 {
                     &&& #[trigger] group_values(t, cols, rows, of.by@, of.gives@, groups[g], vs)
-                    &&& bared(out[g].row) == put_all(
-                        put_all(Seq::empty(), titles(t, of.by@), groups[g].values),
-                        titles(t, of.gives@),
+                    &&& bared(out[g].row) == row_said(
+                        t,
+                        of,
+                        groups[g].values.map_values(|v: Value| with_ints(v)),
                         vs,
                     )
                 },
     );
-    let bare = Seq::new(groups.len(), |g: int| Tuple { row: bared(out[g].row), ..out[g] });
     assert forall|g: int| 0 <= g < groups.len() implies {
         &&& (#[trigger] out[g]).behind == behind(those(rows, groups[g].rows))
         &&& group_values(t, cols, rows, of.by@, of.gives@, groups[g], gives_of[g])
-        &&& bared(out[g].row) == put_all(
-            put_all(Seq::empty(), titles(t, of.by@), groups[g].values),
-            titles(t, of.gives@),
+        &&& groups[g].values.len() == of.by@.len()
+        &&& bared(out[g].row) == row_said(
+            t,
+            of,
+            groups[g].values.map_values(|v: Value| with_ints(v)),
             gives_of[g],
         )
         &&& singles_hold(asked(t, stats_cols(t, cols, of), out[g].row))
@@ -1679,8 +1917,7 @@ pub(super) proof fn lemma_stats_table(
             let list = taken(w.env, keys.list);
             lemma_key_parts(missing, list, values(row), group.values);
             assert forall|k: int| 0 <= k < group.values.len() implies !((
-            #[trigger] group.values[k]) is List) && with_ints(group.values[k])
-                == group.values[k] by {
+            #[trigger] group.values[k]) is List) by {
                 let v = on(t, cols, rows[first].row, of.by@[k].value);
                 assert(values(row)[k] == v);
                 assert(choices(v, list).contains(group.values[k]));
@@ -1695,26 +1932,7 @@ pub(super) proof fn lemma_stats_table(
         let vs = lemma_group_is(t, cols, of, rows, w, p, at, group, out[g]);
         assert(group_values(t, cols, rows, of.by@, of.gives@, group, vs));
     }
-    let before = Flow { cols, rows, series };
-    let after = Flow { cols: stats_cols(t, cols, of), rows: bare, series: false };
-    assert(stats_groups(t, before.cols, before.rows, of.by@, of.gives@, groups));
-    assert forall|g: int| 0 <= g < groups.len() implies {
-        &&& (#[trigger] after.rows[g]).behind == behind(those(before.rows, groups[g].rows))
-        &&& exists|vs: Seq<Value>|
-            {
-                &&& #[trigger] group_values(t, cols, rows, of.by@, of.gives@, groups[g], vs)
-                &&& after.rows[g].row == put_all(
-                    put_all(Seq::empty(), titles(t, of.by@), groups[g].values),
-                    titles(t, of.gives@),
-                    vs,
-                )
-            }
-    } by {
-        assert(bare[g].row == bared(out[g].row) && bare[g].behind == out[g].behind);
-        assert(group_values(t, cols, rows, of.by@, of.gives@, groups[g], gives_of[g]));
-    }
-    assert(stats_command(t, of.by@, of.gives@, before, after));
-    assert(alike_rows(out, bare));
+    lemma_table_said(t, cols, of, rows, groups, out, gives_of, series);
     assert(singles(t, stats_cols(t, cols, of), out)) by {
         assert forall|k: int| 0 <= k < out.len() implies singles_hold(
             asked(t, stats_cols(t, cols, of), (#[trigger] out[k]).row),

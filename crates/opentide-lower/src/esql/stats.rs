@@ -9,14 +9,13 @@ use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats};
 
 use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by, some_of_it};
 use super::stats_made::{is_computed, is_name_or_constant};
+use super::stats_whole::keyed;
 use super::value::{Ty, Val, stored};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
     copy, int,
 };
-use crate::words::{
-    Dir, Elements, ListKey, Method, MissingKey, OfOne, OnEmpty, Over, Place, Truth,
-};
+use crate::words::{Dir, Elements, Method, MissingKey, OfOne, OnEmpty, Over, Place, Truth};
 
 /// How close `COUNT_DISTINCT` is where the query does not say.
 const PRECISION: i64 = 3000;
@@ -37,7 +36,7 @@ const REPLACED: &str = "another field of the same name is the column";
 impl Lower<'_> {
     /// A field of `STATS` with a condition that no aggregate of it reads.
     // unproved(pending #5242)
-    fn unfiltered(
+    pub(super) fn unfiltered(
         &mut self,
         value: &mut Val,
         only: Predicate,
@@ -477,9 +476,9 @@ impl Lower<'_> {
         }
     }
 
-    /// `STATS`.
+    /// A `STATS` that [`Lower::stats`] does not make one node of.
     // unproved(pending #5242)
-    pub fn stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
+    pub(super) fn stats_so(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
         if self.env.series {
             return None;
         }
@@ -680,15 +679,6 @@ pub fn end(of: Val, greatest: bool) -> Term {
     let at = Term::constant(Constant::Int(if greatest { -1 } else { 0 }));
     let sorted = some_of_it(Term::call("list_sort", vec![of.term]), of.ty).term;
     Term::call("get", vec![sorted, at])
-}
-
-fn keyed(keys: Vec<(String, Term)>, lists: bool) -> Keys<(String, Term)> {
-    if keys.is_empty() {
-        Keys::None
-    } else {
-        let lists = lists.then(|| ListKey::Each.into());
-        Keys::By(keys, MissingKey::Same.into(), lists)
-    }
 }
 
 /// The aggregates under the names the query gives them, where each output is one
