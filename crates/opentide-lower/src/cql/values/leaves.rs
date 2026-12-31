@@ -38,7 +38,9 @@ use super::super::expr::Ty;
 use super::super::expr::{has_value, vendors_worth};
 use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::numbers::{is_math, math_given, math_of, round_given, round_of};
+use super::super::meaning::numbers::{
+    duration_given, is_math, math_given, math_of, round_given, round_of,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::texts::{
     base64_given, cluster_length, groups_that_match, hex_given, length_given, plain_replacement,
@@ -54,6 +56,7 @@ use super::super::meaning::values::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, args_of, argument, expr_arg, millis, room};
+use super::super::numbers::lasting::lasting;
 use super::super::numbers::two::{Pair, pair};
 #[cfg(verus_keep_ghost)]
 use super::super::numbers::two::{first_of, lemma_one_of_pair, pair_of, second_of};
@@ -104,6 +107,8 @@ pub(super) enum Leaf {
     Replace,
     /// A `math:` function of two numbers.
     Pair(Pair),
+    /// `duration()`.
+    Lasting,
 }
 
 /// What a parameter writes where a whole number is asked for.
@@ -176,6 +181,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Part)
     } else if name == "replace"@ {
         Some(Leaf::Replace)
+    } else if name == "duration"@ {
+        Some(Leaf::Lasting)
     } else if pair_of(name) is Some {
         Some(Leaf::Pair(pair_of(name)->0))
     } else {
@@ -203,6 +210,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Trim => trim_given(q, args, depth),
         Leaf::Part => split_string_given(q, args),
         Leaf::Replace => replace_given(q, args),
+        Leaf::Lasting => duration_given(q, args),
     }
 }
 
@@ -292,6 +300,7 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
         Leaf::Part => of == "field"@ || of == "by"@ || of == "index"@,
         Leaf::Replace => of == "field"@ || of == "regex"@ || of == "replacement"@ || of == "with"@
             || of == "flags"@,
+        Leaf::Lasting => of == "duration"@,
         Leaf::Pair(pair) => of == first_of(pair) || of == second_of(pair),
     }
 }
@@ -674,6 +683,8 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Part)
     } else if name == "replace" {
         Some(Leaf::Replace)
+    } else if name == "duration" {
+        Some(Leaf::Lasting)
     } else {
         let of = pair(name)?;
         Some(Leaf::Pair(of))
@@ -894,6 +905,25 @@ fn fits_replace(call: &Call) -> bool {
     call.only(&of)
 }
 
+/// The same of `duration()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Lasting),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_lasting(call: &Call) -> bool {
+    let of = ["duration", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "duration"@ && n[1]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
 /// The same of a `math:` function of two numbers.
 #[verus_spec(r =>
     requires
@@ -937,6 +967,7 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Trim => fits_mode(call),
         Leaf::Part => fits_parts(call),
         Leaf::Replace => fits_replace(call),
+        Leaf::Lasting => fits_lasting(call),
         Leaf::Pair(pair) => fits_pair(call, pair),
     }
 }
@@ -1180,6 +1211,13 @@ impl Lowerer<'_> {
             Leaf::Part => self.split_part(call, cols, boxed),
             Leaf::Replace => self.replace(call, cols, boxed),
             Leaf::Pair(pair) => self.math_two(pair, call, cols, boxed),
+            Leaf::Lasting => match lasting(call) {
+                Some(millis) => {
+                    ty = Ty::Num;
+                    self.whole(millis, call.at)
+                }
+                None => boxed,
+            },
             Leaf::Now
             | Leaf::Start
             | Leaf::End

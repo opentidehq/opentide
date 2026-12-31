@@ -1648,6 +1648,31 @@ fn a_function_of_two_numbers_asks_the_vendor_where_the_numbers_give_none() {
 }
 
 #[test]
+fn a_duration_is_the_milliseconds_it_writes_or_the_vendors() {
+    for (written, millis) in [
+        ("1m", Some("60000")),
+        ("2 h", Some("7200000")),
+        ("5ms", Some("5")),
+        ("3quarters", Some("23328000000")),
+        // No unit, two spaces, a unit of the calendar, and more than 64 bits hold.
+        ("5", None),
+        ("2  h", None),
+        ("1d@d", None),
+        ("300000000000years", None),
+        ("99999999999999999999ms", None),
+    ] {
+        let lowered = module(&format!("y := duration(\"{written}\")"));
+        let own = millis.is_some_and(|n| lowered.contains(&format!(r#""const":{n}"#)));
+        assert_eq!(own, millis.is_some(), "{written}: {lowered}");
+        assert_eq!(
+            lowered.contains(r#""box":"duration""#),
+            !own,
+            "{written}: {lowered}"
+        );
+    }
+}
+
+#[test]
 fn a_replacement_by_a_group_is_the_vendors_where_a_match_may_lack_the_group() {
     for (call, own) in [
         (

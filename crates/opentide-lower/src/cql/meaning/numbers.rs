@@ -13,13 +13,17 @@ use opentide_semantics::number::{
     whole,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{decimal, is_number as writes_number, joined, leading, read_number};
+use opentide_semantics::text::{
+    decimal, fits, is_number as writes_number, joined, leading, read_number,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Fraction, Half, Kind as Cast, Whole};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::texts::written_of;
 #[cfg(verus_keep_ghost)]
 use super::values::{all_items, field_value, literal_or, named_value, written_int};
 #[cfg(verus_keep_ghost)]
@@ -453,11 +457,15 @@ pub open spec fn duration_millis(s: Text) -> Option<int> {
 }
 
 /// `duration()` (functions-duration): "the number of milliseconds" of a span
-/// that the query writes.
+/// that the query writes. No page says what it is of one past what 64 bits hold.
 pub open spec fn duration_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    match literal_of(q, args, "duration"@) {
+    match written_of(args, "duration"@) {
         Some(s) => match duration_millis(s) {
-            Some(n) => Some(int_value(n)),
+            Some(n) => if fits(n) {
+                Some(Value::Int(n))
+            } else {
+                None
+            },
             None => None,
         },
         None => None,

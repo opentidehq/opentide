@@ -54,6 +54,7 @@ use super::{Columns, Lowerer};
 use crate::cast;
 use opentide_cql::reading::{Arg, Call};
 
+pub(super) mod lasting;
 pub(super) mod made;
 pub(super) mod two;
 #[cfg(verus_keep_ghost)]
@@ -626,7 +627,6 @@ impl Lowerer<'_> {
         let made = match call.name.as_str() {
             "parseInt" => self.parse_int(call, cols),
             "shannonEntropy" => self.shannon_entropy(call, cols).map(|term| (term, Ty::Num)),
-            "duration" => self.duration(call),
             "format" => self.format(call, cols),
             "subnet" => self.subnet(call, cols),
             "geohash" => self.geohash(call, cols),
@@ -635,15 +635,6 @@ impl Lowerer<'_> {
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// `duration()`: the milliseconds it writes.
-    fn duration(&mut self, call: &Call) -> Option<(Term, Ty)> {
-        if !call.only(&["duration", "as"]) {
-            return None;
-        }
-        let of = call.literal("duration")?;
-        Some((self.constant_millis(&of, call.at)?, Ty::Num))
     }
 
     /// `parseInt()` in base 10. A module has no function that reads the digits
