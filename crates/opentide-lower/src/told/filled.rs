@@ -225,6 +225,24 @@ pub proof fn lemma_row_plainly(t: formal::Json, given: Seq<Given>, r: Term)
     node::lemma_tidy_plainly(t, formals(given));
 }
 
+/// A row that is a term and no hole, filled, has the shape of a term whatever it is
+/// filled with, and no key that the row has not.
+pub proof fn lemma_row_keys(t: formal::Json, given: Seq<Given>, r: Term)
+    requires
+        tidy(t),
+        t is Object,
+        hole_of(t) is None,
+        get(t, "row"@) is None,
+        r.formal() == filling(t, given),
+    ensures
+        plainly(r.formal()),
+        forall|key: Seq<char>| get(t, key) is None ==> #[trigger] get(r.formal(), key) is None,
+{
+    shape::lemma_filling(t, Spot::Term, Seq::empty(), given);
+    node::lemma_tidy_plainly(t, formals(given));
+    shape::lemma_filled_object(t, formals(given));
+}
+
 /// The same read as a predicate.
 pub open spec fn row_pred(t: formal::Json, args: nat) -> means::Predicate {
     choose|p: means::Predicate| says(filled_with(t, references(args)), p)

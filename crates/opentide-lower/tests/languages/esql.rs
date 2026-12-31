@@ -302,6 +302,21 @@ fn a_subquery_keeps_to_itself() {
     assert_eq!(nulled(eval), 0);
 }
 
+/// `-x` and `%` are written as the profile's row says, and where that is too large the
+/// engine is asked for the operator.
+#[test]
+fn an_operator_over_an_operand_too_large_to_write_is_asked_of_the_engine() {
+    let module = |items: usize, before: &str, after: &str| {
+        let list = vec!["1"; items].join(",");
+        let query = format!("FROM t | EVAL x = {before}[{list}]{after}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    for (before, after, asked) in [("-", "", r#""box":"-""#), ("", " % 2", r#""box":"%""#)] {
+        assert!(!module(10, before, after).contains(asked), "{asked}");
+        assert!(module(64_000, before, after).contains(asked), "{asked}");
+    }
+}
+
 /// A box of a call says that its arguments decide it, unless the function reads
 /// more: then it says so, or has the event's row among its arguments.
 #[test]

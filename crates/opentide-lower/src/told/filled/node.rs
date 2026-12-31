@@ -222,7 +222,7 @@ pub proof fn lemma_tidy_plainly(t: formal::Json, of: Seq<formal::Json>)
         tidy_at(t, Spot::Term, Seq::empty()),
         get(t, "row"@) is None,
         hole_of(t) matches Some(Hole::Term(n)) ==> n < of.len(),
-        forall|i: int| 0 <= i < of.len() ==> plainly(#[trigger] of[i]),
+        hole_of(t) is Some ==> forall|i: int| 0 <= i < of.len() ==> plainly(#[trigger] of[i]),
     ensures
         plainly(filled_with(t, of)),
 {
