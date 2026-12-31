@@ -11,34 +11,16 @@ use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline, Stage};
 
 use crate::esql::value::stored;
-use crate::form::{Choice, Constant, From, Limit, Op, Predicate, Term};
-use crate::words::{As, DropKeep, Maps, Truth};
+use crate::form::{Choice, Op, Predicate, Term};
+use crate::words::{DropKeep, Maps, Truth};
 
+use super::elements::{ELEMENTS, flat};
 use super::expr::Ty;
-use super::filter::regexp;
 use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer};
 
-/// How many elements of an event's array the module reads.
-pub(super) const ELEMENTS: u32 = 16;
-
-/// The name of an array written `name[]`: a flat one.
-pub(super) fn flat(written: &str) -> Option<String> {
-    let name = written.strip_suffix("[]")?;
-    let name = name
-        .strip_prefix('`')
-        .and_then(|n| n.strip_suffix('`'))
-        .unwrap_or(name);
-    (!name.is_empty() && !name.contains("[]") && !name.contains('`')).then(|| name.to_owned())
-}
-
 impl Lowerer<'_> {
-    /// The array a parameter names.
-    pub(super) fn array(&self, call: &Call, parameter: &str) -> Option<String> {
-        flat(&call.literal(parameter)?)
-    }
-
     /// The elements of an array from one place on, up to the first gap, and to
     /// another place where one is given. An event without them has none.
     pub(super) fn elements(
@@ -48,13 +30,13 @@ impl Lowerer<'_> {
         (from, to): (u32, Option<u32>),
         at: ByteSpan,
     ) -> Term {
+        if from == 0 && to.is_none() {
+            return self.all_elements(name, cols, at);
+        }
         if cols.lists.contains(name) {
             let list = self.at(Term::field(&listed(name), None), at);
             let none = self.at(Term::call("list", Vec::new()), at);
             let list = self.at(Term::call("coalesce", vec![list, none]), at);
-            if from == 0 && to.is_none() {
-                return list;
-            }
             let count = to.map_or(i64::from(i32::MAX), |to| {
                 i64::from(to.saturating_sub(from)) + 1
             });
@@ -66,14 +48,7 @@ impl Lowerer<'_> {
         let end = match to.map(|to| to.saturating_add(1)) {
             Some(end) if end <= past => end,
             _ => {
-                if !self.arrays {
-                    self.arrays = true;
-                    self.s.bound(
-                        "array elements",
-                        Limit::by(From::Default, ELEMENTS),
-                        "An array of an event is a field for each element. The module reads this many of them, and an array may have more.",
-                    );
-                }
+                self.bounded();
                 past
             }
         };
@@ -83,71 +58,17 @@ impl Lowerer<'_> {
         self.up_to_gap(values, at)
     }
 
-    /// The values up to the first that is missing, as a list.
-    pub(super) fn up_to_gap(&self, values: Vec<Term>, at: ByteSpan) -> Term {
-        let mut there = Vec::new();
-        for value in &values {
-            let present = self.at(Predicate::present(value.again()), at);
-            there.push(self.at(Term::bool(present), at));
-        }
-        there.push(self.at(Term::constant(Constant::Bool(false)), at));
-        let no = self.at(Term::constant(Constant::Bool(false)), at);
-        let there = self.at(Term::call("list", there), at);
-        let gap = self.at(Term::call("index_of", vec![there, no]), at);
-        let values = self.at(Term::call("list", values), at);
-        let first = self.whole(0, at);
-        self.at(Term::call("slice", vec![values, first, gap]), at)
-    }
-
-    /// `array:contains()`, `array:regex()` and `array:exists()`.
+    /// `array:exists()`: "at least one element" passes the condition.
     // unproved(pending #5245)
-    pub(super) fn array_test(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
+    pub(super) fn array_exists(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let at = call.at;
         let name = self.array(call, "array")?;
         let element = self.name("element");
-        let test = match call.name.as_str() {
-            "array:contains" => {
-                if !call.only(&["array", "value"]) {
-                    return None;
-                }
-                let value = call.get("value")?;
-                // The value is a text, and a parameter's is its answer.
-                let value = match value.literal() {
-                    Some(text) => self.at(Term::text(&text), value.at),
-                    None => match value.expr().map(|e| &e.is) {
-                        Some(Kind::Parameter(_)) => {
-                            let value = value.clone();
-                            self.arg_value(&value, cols).0
-                        }
-                        _ => return None,
-                    },
-                };
-                let held = self.at(Term::element(&element), at);
-                Predicate::test(held, Op::Eq(None), vec![value], Truth::False).converted(As::Str)
-            }
-            "array:regex" => {
-                if !call.only(&["array", "regex", "flags"]) {
-                    return None;
-                }
-                let flags = match call.get("flags") {
-                    Some(flags) => flags.literal()?,
-                    None => String::new(),
-                };
-                let re = regexp(&call.literal("regex")?, &flags)?;
-                if !re.groups.is_empty() {
-                    return None;
-                }
-                let held = self.at(Term::element(&element), at);
-                self.regex_test(held, &re, false)
-            }
-            _ => {
-                if !call.only(&["array", "condition", "var"]) {
-                    return None;
-                }
-                let of = call.get("condition")?.clone();
-                self.element_test(call, &of, &element, cols)?
-            }
-        };
+        if !call.only(&["array", "condition", "var"]) {
+            return None;
+        }
+        let of = call.get("condition")?.clone();
+        let test = self.element_test(call, &of, &element, cols)?;
         let test = self.at(test, at);
         let list = self.elements(&name, cols, (0, None), at);
         Some(Predicate::some(list, &element, test))

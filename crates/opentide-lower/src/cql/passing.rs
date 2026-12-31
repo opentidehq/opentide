@@ -1515,7 +1515,7 @@ impl Lowerer<'_> {
         ensures
             forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Str(text@)),
     )]
-    fn text_value(&self, text: &str, at: ByteSpan) -> Term {
+    pub(super) fn text_value(&self, text: &str, at: ByteSpan) -> Term {
         let made = Term::text(text);
         let r = placed::term(&self.s, made, at);
         proof! {
