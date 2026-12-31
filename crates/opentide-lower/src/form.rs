@@ -2957,6 +2957,27 @@ impl Plan {
         r
     }
 
+    /// Each row with new columns, and without some of its own, by name and by pattern.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            is_node(r.formal(), "map"@, if like@.len() == 0 {
+                seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("drop"@, each(drop@))]
+            } else {
+                seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("drop"@, each(drop@)), ("drop_like"@, each(like@))]
+            }),
+    )]
+    pub fn moving_all(self, set: Vec<(String, Term)>, drop: Vec<String>, like: Vec<String>) -> Self {
+        proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("drop"@, each(drop@))], each(like@)); }
+        let map = self.moving(set, drop);
+        if like.is_empty() {
+            return map;
+        }
+        let r = map.with("drop_like", names(like));
+        proof! { assert(of + seq![("drop_like"@, more)] =~= seq![of[0], of[1], of[2], ("drop_like"@, more)]); }
+        r
+    }
+
     /// Each row with new columns and only these of its own, by name and by pattern.
     #[must_use]
     #[verus_spec(r =>

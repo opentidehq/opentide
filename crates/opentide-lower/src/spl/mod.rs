@@ -57,10 +57,12 @@ mod filled;
 mod firsts;
 #[cfg(verus_keep_ghost)]
 mod flows;
+mod flattened;
 mod found;
 mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
+mod joined;
 mod kept;
 mod listed;
 mod looked;
@@ -71,6 +73,7 @@ mod mapped;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod partners;
 mod pins;
 mod place;
 mod plain;
@@ -85,6 +88,8 @@ mod search;
 mod searched;
 #[cfg(verus_keep_ghost)]
 mod sets;
+#[cfg(verus_keep_ghost)]
+mod shuffled;
 mod sorted;
 #[cfg(verus_keep_ghost)]
 mod staged;
