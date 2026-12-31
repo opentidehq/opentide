@@ -2,8 +2,10 @@
 //! the counts, the least and the greatest of some values are those of [`stages`](super::stages).
 //!
 //! Only ghost code: a normal build has none of it.
+use opentide_semantics::aggregate::{mean, sort_of, sum, summed, total};
 use opentide_semantics::env::{Table, is_order};
 use opentide_semantics::function::{extreme, present};
+use opentide_semantics::number::{clocked, fraction, operand};
 use opentide_semantics::value::{
     Order, Record, Value, key, keys, lemma_one_is_settled, listed, one, turned,
 };
@@ -11,7 +13,7 @@ use vstd::multiset::group_multiset_axioms;
 use vstd::prelude::*;
 use vstd::seq_lib::group_to_multiset_ensures;
 
-use super::stages::{as_sorted, compared_values, is_extreme, read_values, reordered};
+use super::stages::{as_sorted, compared_values, is_extreme, is_sum, read_values, reordered};
 use crate::told::groups::each::{elements_of, read_of};
 use crate::told::rows::{lemma_key_chain, lemma_key_turn};
 
@@ -344,6 +346,165 @@ pub(super) proof fn lemma_extreme_taken(of: Seq<Value>, taken: Seq<Value>, great
         }
         assert(v == of[i]);
     }
+}
+
+// Sums -------------------------------------------------------------------------------
+/// Whether a value is a number.
+pub(super) open spec fn is_number(v: Value) -> bool {
+    v is Int || v is Real
+}
+
+/// One fraction more in a sum of some.
+spec fn plus(a: (int, int), b: (int, int)) -> (int, int) {
+    (a.0 * b.1 + b.0 * a.1, a.1 * b.1)
+}
+
+/// Which of two is added first changes nothing, not even how the fraction is written.
+proof fn lemma_plus_turn(a: (int, int), b: (int, int), c: (int, int))
+    ensures
+        plus(plus(a, b), c) == plus(plus(a, c), b),
+{
+    let ((n, d), (m, e), (k, f)) = (a, b, c);
+    assert((n * e + m * d) * f == (n * e) * f + (m * d) * f) by (nonlinear_arith);
+    assert((n * f + k * d) * e == (n * f) * e + (k * d) * e) by (nonlinear_arith);
+    assert((n * e) * f == (n * f) * e) by (nonlinear_arith);
+    assert((m * d) * f == m * (d * f)) by (nonlinear_arith);
+    assert(k * (d * e) == (k * d) * e) by (nonlinear_arith);
+    assert((d * e) * f == (d * f) * e) by (nonlinear_arith);
+}
+
+/// The sum of some values is that of all but one and it.
+proof fn lemma_sum_less(of: Seq<Value>, j: int)
+    requires
+        0 <= j < of.len(),
+    ensures
+        sum(of) == plus(sum(of.remove(j)), fraction(of[j])),
+    decreases of.len(),
+{
+    let last = of.len() - 1;
+    if j == last {
+        assert(of.remove(j) =~= of.drop_last());
+    } else {
+        let less = of.drop_last();
+        lemma_sum_less(less, j);
+        assert(of.remove(j).drop_last() =~= less.remove(j));
+        assert(of.remove(j).last() == of.last());
+        lemma_plus_turn(sum(less.remove(j)), fraction(of[j]), fraction(of.last()));
+    }
+}
+
+/// The sum of some values is the same in any order.
+proof fn lemma_sum_taken(a: Seq<Value>, b: Seq<Value>)
+    requires
+        a.to_multiset() == b.to_multiset(),
+    ensures
+        sum(a) == sum(b),
+        a.len() == b.len(),
+    decreases a.len(),
+{
+    broadcast use group_to_multiset_ensures, group_multiset_axioms;
+
+    assert(a.to_multiset().len() == a.len() && b.to_multiset().len() == b.len());
+    if a.len() > 0 {
+        let x = b.last();
+        assert(b[b.len() - 1] == x && b.contains(x));
+        assert(a.to_multiset().count(x) > 0);
+        assert(a.contains(x));
+        let j = choose|j: int| 0 <= j < a.len() && a[j] == x;
+        assert(b.remove(b.len() - 1) =~= b.drop_last());
+        assert(a.remove(j).to_multiset() =~= a.to_multiset().remove(x));
+        assert(b.drop_last().to_multiset() =~= b.to_multiset().remove(x));
+        lemma_sum_taken(a.remove(j), b.drop_last());
+        lemma_sum_less(a, j);
+        assert(sum(b) == plus(sum(b.drop_last()), fraction(x)));
+    }
+}
+
+/// What a sum is of, of numbers, is those numbers.
+proof fn lemma_summed(of: Seq<Value>)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> is_number(#[trigger] of[i]),
+    ensures
+        summed(of) == of,
+{
+    let read = of.map_values(
+        |v: Value|
+            match operand(v) {
+                Some(v) => v,
+                None => Value::Missing,
+            },
+    );
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] read[i] == of[i] && !(
+    read[i] is Missing) by {
+        assert(is_number(of[i]));
+        assert(one(of[i]) == of[i]);
+    }
+    assert(read =~= of);
+    lemma_all_present(read);
+}
+
+/// The sum and the mean of some numbers in another order are theirs.
+pub(super) proof fn lemma_added_taken(of: Seq<Value>, taken: Seq<Value>, whole: bool)
+    requires
+        taken.to_multiset() == of.to_multiset(),
+        forall|j: int| 0 <= j < of.len() ==> (#[trigger] of[j]) is Int || of[j] is Real && !whole,
+    ensures
+        summed(taken) == taken,
+        total(taken) == total(of),
+        mean(taken) == mean(of),
+        taken.len() == of.len(),
+{
+    broadcast use group_to_multiset_ensures, group_multiset_axioms;
+
+    lemma_sum_taken(taken, of);
+    assert forall|j: int| 0 <= j < taken.len() implies of.contains(#[trigger] taken[j]) by {
+        assert(taken.contains(taken[j]));
+        assert(taken.to_multiset().count(taken[j]) > 0);
+    }
+    assert forall|j: int| 0 <= j < of.len() implies taken.contains(#[trigger] of[j]) by {
+        assert(of.contains(of[j]));
+        assert(of.to_multiset().count(of[j]) > 0);
+    }
+    assert forall|j: int| 0 <= j < taken.len() implies is_number(#[trigger] taken[j]) by {
+        assert(of.contains(taken[j]));
+    }
+    lemma_summed(taken);
+    assert(sort_of(taken) == sort_of(of)) by {
+        if forall|j: int| 0 <= j < of.len() ==> (#[trigger] of[j]) is Int {
+            assert forall|j: int| 0 <= j < taken.len() implies (#[trigger] taken[j]) is Int by {
+                assert(of.contains(taken[j]));
+            }
+        } else {
+            let j = choose|j: int| 0 <= j < of.len() && !((#[trigger] of[j]) is Int);
+            assert(taken.contains(of[j]));
+            let k = choose|k: int| 0 <= k < taken.len() && taken[k] == of[j];
+            assert(!(taken[k] is Int));
+            assert forall|i: int| 0 <= i < taken.len() implies !clocked(#[trigger] taken[i]) by {
+                assert(is_number(taken[i]));
+            }
+            assert forall|i: int| 0 <= i < of.len() implies !clocked(#[trigger] of[i]) by {}
+        }
+    }
+}
+
+/// `SUM` is the exact sum, and null past a `long`.
+pub(super) proof fn lemma_is_sum(values: Seq<Value>, whole: bool)
+    requires
+        forall|j: int|
+            0 <= j < values.len() ==> (#[trigger] values[j]) is Int || values[j] is Real && !whole,
+    ensures
+        is_sum(
+            values,
+            whole,
+            if values.len() == 0 {
+                Value::Missing
+            } else {
+                total(values)
+            },
+        ),
+        !(total(values) is List),
+        !(mean(values) is List),
+{
 }
 
 } // verus!

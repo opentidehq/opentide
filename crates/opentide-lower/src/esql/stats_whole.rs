@@ -49,8 +49,9 @@ use super::stats_made::{
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    agg_proved, call_in, counts_rows, field_ready, is_stats_node, key_ready, lemma_stats_table,
-    name_of, reads_one, rows_cols, stats_cols, stats_ready, stats_row_ok, stats_step,
+    agg_proved, call_in, counts_rows, field_ready, given_type, is_stats_node, key_ready,
+    lemma_stats_table, name_of, reads_one, rows_cols, stats_cols, stats_ready, stats_row_ok,
+    stats_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -323,11 +324,7 @@ proof fn lemma_one_more(
             field_made(start, l3.aggs->Some_0.made@.last().formal(), name, f),
         r.one,
         column_in(r.term) is Some,
-        r.ty == if c.name@ == "count"@ {
-            super::value::Ty::Long
-        } else {
-            type_of(cols_of(start.aggs->Some_0.env), c.args@[0])
-        },
+        r.ty == given_type(cols_of(start.aggs->Some_0.env), c),
 {
     lemma_same_rows(l2, start);
     lemma_same_rows(l0, start);
@@ -363,11 +360,7 @@ proof fn lemma_over_types(cols: meaning::Columns, beside: meaning::Columns, f: F
         ),
     ensures
         super::stages::over_single(beside, f.value),
-        super::stages::over_type(beside, f.value) == if call_in(f.value).name@ == "count"@ {
-            super::value::Ty::Long
-        } else {
-            type_of(cols, call_in(f.value).args@[0])
-        },
+        super::stages::over_type(beside, f.value) == given_type(cols, call_in(f.value)),
 {
     letters!["count" "min" "max" "count_distinct" "avg" "median" "percentile" "std_dev" "variance"
         "weighted_avg" "median_absolute_deviation" "sum" "present" "absent"];

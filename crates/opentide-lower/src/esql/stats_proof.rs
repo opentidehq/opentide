@@ -23,7 +23,7 @@ use super::evaluated_proof::plain;
 use super::fits::{
     covered, proved, said_of, said_single, singles_hold, steady, steady_under, typed, written_only,
 };
-use super::meaning::{Columns, kept, row_free, stored, type_of};
+use super::meaning::{Columns, kept, number_type, row_free, stored, type_of, whole_type};
 use super::staged::{How, singles};
 use super::stages::{
     Flow, Told, all_titled, as_sorted, asked, asks_order, call_is, column_of_rows, empties,
@@ -69,12 +69,32 @@ pub(super) open spec fn ranks(c: Call) -> bool {
     c.name@ == "min"@ || c.name@ == "max"@
 }
 
-/// Whether an aggregate reads one column, and is one of those that are proved.
-pub(super) open spec fn reads_one(c: Call) -> bool {
-    c.args@.len() == 1 && name_of(c.args@[0]) is Some && (c.name@ == "count"@ || ranks(c))
+/// Whether an aggregate is `SUM` or `AVG`.
+pub(super) open spec fn adds(c: Call) -> bool {
+    c.name@ == "sum"@ || c.name@ == "avg"@
 }
 
-/// The aggregates that are proved. The others wait: `COUNT_DISTINCT`, `SUM`, `AVG`,
+/// The type of what one of the aggregates that are proved gives.
+pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
+    if c.name@ == "count"@ {
+        Ty::Long
+    } else if c.name@ == "avg"@ {
+        Ty::Double
+    } else if c.name@ == "sum"@ && whole_type(type_of(cols, c.args@[0])) {
+        Ty::Long
+    } else {
+        type_of(cols, c.args@[0])
+    }
+}
+
+/// Whether an aggregate reads one column, and is one of those that are proved.
+pub(super) open spec fn reads_one(c: Call) -> bool {
+    c.args@.len() == 1 && name_of(c.args@[0]) is Some && (c.name@ == "count"@ || ranks(c) || adds(
+        c,
+    ))
+}
+
+/// The aggregates that are proved. The others wait: `COUNT_DISTINCT`,
 /// `VALUES`, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `VARIANCE`, `PRESENT`, `ABSENT`,
 /// `FIRST`, `LAST`, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
 /// computes, and each of an expression that is no column.
@@ -145,6 +165,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
         &&& ranks(call_in(f.value)) ==> type_ranked(ty)
+        &&& adds(call_in(f.value)) ==> number_type(ty)
     }
 }
 
@@ -183,6 +204,8 @@ pub(super) open spec fn arg_ok(
     &&& flat(v)
     &&& one(on(t, rows_cols(t, cols, of), keyed_row(t, cols, rows, of.by@, row), x)) == one(v)
     &&& ranks(c) ==> forall|e: Value| #[trigger] listed(one(v)).contains(e) ==> as_sorted(e) == e
+    &&& adds(c) ==> forall|e: Value| #[trigger]
+        listed(one(v)).contains(e) ==> e is Int || e is Real && !whole_type(type_of(cols, x))
 }
 
 /// What it asks of the condition of an aggregate: the lowering and the meaning agree on it,
@@ -866,6 +889,8 @@ pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
     &&& c.name@ == "count"@ ==> a.agg is Count
     &&& c.name@ == "min"@ ==> a.agg is Min
     &&& c.name@ == "max"@ ==> a.agg is Max
+    &&& c.name@ == "sum"@ ==> a.agg is Sum
+    &&& c.name@ == "avg"@ ==> a.agg is Avg
     &&& !counts_rows(c) ==> a.each
 }
 
@@ -1166,6 +1191,28 @@ proof fn lemma_agg_call(
             lemma_extreme_taken(values, there, greatest);
             assert(!asks_order(t, kc, x));
             assert(is_extreme(values, greatest, v));
+        } else if adds(c) {
+            let whole = whole_type(type_of(cols, x));
+            let number = |e: Value| e is Int || e is Real && !whole;
+            assert forall|k: int, e: Value|
+                0 <= k < each.len() && #[trigger] listed(one(#[trigger] each[k])).contains(
+                    e,
+                ) implies number(e) by {
+                assert(one(each[k]) == one(value(rows[read[k]].row)));
+                assert(stats_row_ok(t, cols, of, rows, rows[read[k]].row));
+                assert(arg_ok(t, cols, of, rows, c, rows[read[k]].row));
+            }
+            lemma_read_each(each, number);
+            super::stats_values::lemma_added_taken(values, there, whole);
+            assert(v == if values.len() == 0 {
+                Value::Missing
+            } else if a.agg is Sum {
+                opentide_semantics::aggregate::total(values)
+            } else {
+                opentide_semantics::aggregate::mean(values)
+            });
+            super::stats_values::lemma_is_sum(values, whole);
+            assert(!(v is List));
         } else {
             assert(v == Value::Int(values.len() as int));
         }

@@ -3,8 +3,8 @@
 //!
 //! Verus: proved in #5242
 //!
-//! [`Lower::aggregated`] is proved for `COUNT()`, `COUNT(*)`, `COUNT(x)`, `MIN(x)` and
-//! `MAX(x)` of a column ([`is_ready`]): the aggregate it adds is read as the call's, with
+//! [`Lower::aggregated`] is proved for `COUNT()`, `COUNT(*)`, `COUNT(x)`, `MIN(x)`,
+//! `MAX(x)`, `SUM(x)` and `AVG(x)` of a column ([`is_ready`]): the aggregate it adds is read as the call's, with
 //! the argument and the condition of the query's. What it makes of any other is
 //! [`Lower::aggregated_so`]'s, of which nothing is claimed.
 #[cfg(verus_keep_ghost)]
@@ -41,7 +41,7 @@ use super::fits::{
     cols_of, column_in, const_of, extends, gives_expr, keeps, proved, truth_of, typed,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::type_of;
+use super::meaning::{number_type, type_of};
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, is_read, singles};
 #[cfg(verus_keep_ghost)]
@@ -50,8 +50,8 @@ use super::stages::{Told, asked, title};
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    agg_is, arg_ok, call_in, counts_rows, field_ready, name_of, only_of, only_ok, ranks, reads_one,
-    stats_ready, stats_row_ok, type_ranked, value_of,
+    adds, agg_is, arg_ok, call_in, counts_rows, field_ready, given_type, name_of, only_of, only_ok,
+    ranks, reads_one, stats_ready, stats_row_ok, type_ranked, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -110,6 +110,7 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
         &&& typed(cols, x)
         &&& !(type_of(cols, x) is Vector || type_of(cols, x) is Summary)
         &&& ranks(c) ==> type_ranked(type_of(cols, x))
+        &&& adds(c) ==> number_type(type_of(cols, x))
     }
 }
 
@@ -151,11 +152,7 @@ pub(super) open spec fn adds_call(
 ) -> bool {
     &&& aggs_grow(before, after, 1)
     &&& r.one && const_of(r.term) is None
-    &&& r.ty == if c.name@ == "count"@ {
-        Ty::Long
-    } else {
-        type_of(cols_of(before.aggs->Some_0.env), c.args@[0])
-    }
+    &&& r.ty == given_type(cols_of(before.aggs->Some_0.env), c)
     &&& column_in(r.term) matches Some(name) && written_call(
         before,
         after.aggs->Some_0.made@.last().formal(),
@@ -180,12 +177,14 @@ pub(super) open spec fn is_plain(of: Written, name: Text, word: Text, x: Option<
 /// What an aggregate is written with, of those that are proved.
 proof fn lemma_written(name: Text, of: Agg)
     requires
-        of is Rows || of is Count || of is Min || of is Max,
+        of is Rows || of is Count || of is Min || of is Max || of is Sum || of is Avg,
     ensures
         ({
             let j = aggregate_json(name, of);
             let x = match of {
-                Agg::Count(x) | Agg::Min(x) | Agg::Max(x) => Some(x.formal()),
+                Agg::Count(x) | Agg::Min(x) | Agg::Max(x) | Agg::Sum(x) | Agg::Avg(x) => Some(
+                    x.formal(),
+                ),
                 _ => None,
             };
             &&& j is Object
@@ -199,6 +198,10 @@ proof fn lemma_written(name: Text, of: Agg)
                                 "min"@
                             } else if of is Max {
                                 "max"@
+                            } else if of is Sum {
+                                "sum"@
+                            } else if of is Avg {
+                                "avg"@
                             } else {
                                 "count"@
                             },
@@ -913,10 +916,11 @@ impl Lower<'_> {
         proof_decl! { let ghost start = *self; }
         proof! {
             reveal_strlit("each");
-            letters!["count" "min" "max" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing" "empty"
-                "order" "estimate"];
+            letters!["count" "min" "max" "sum" "avg" "name" "agg" "of" "elements" "at" "via" "written" "where" "skip_missing"
+                "empty" "order" "estimate"];
             assert("count"@.len() == 5 && "min"@.len() == 3 && "max"@.len() == 3);
-            assert("min"@[1] == 'i' && "max"@[1] == 'a');
+            assert("min"@[1] == 'i' && "max"@[1] == 'a' && "sum"@[0] == 's' && "avg"@[0] == 'a');
+            assert("sum"@.len() == 3 && "avg"@.len() == 3 && "min"@[0] == 'm' && "max"@[0] == 'm');
         }
         let place = self.s.place(at);
         let counts = function == "count";
@@ -959,13 +963,27 @@ impl Lower<'_> {
             && !matches!(of.ty, Ty::Vector | Ty::Summary);
         let least = function == "min";
         let ranked = (least || function == "max") && matches!(self.rank(&of), Rank::Own);
-        if !read || !(counts || ranked) {
+        let sums = function == "sum";
+        let means = function == "avg";
+        let whole = matches!(of.ty, Ty::Int | Ty::Long);
+        let added = (sums || means) && (whole || matches!(of.ty, Ty::Double));
+        if !read || !(counts || ranked || added) {
             return self.otherwise(function, args, Some(of), at, stands);
         }
-        let ty = if counts { Ty::Long } else { of.ty };
+        let ty = if counts || sums && whole {
+            Ty::Long
+        } else if means {
+            Ty::Double
+        } else {
+            of.ty
+        };
         let term = of.term.again();
         let agg = if counts {
             Agg::Count(term)
+        } else if sums {
+            Agg::Sum(term)
+        } else if means {
+            Agg::Avg(term)
         } else if least {
             Agg::Min(term)
         } else {
@@ -1019,10 +1037,11 @@ impl Lower<'_> {
 #[verus_verify]
 #[verus_spec(r =>
     ensures
-        function@ == "count"@ || function@ == "min"@ || function@ == "max"@ ==> r >= 1,
+        function@ == "count"@ || function@ == "min"@ || function@ == "max"@
+            || function@ == "sum"@ || function@ == "avg"@ ==> r >= 1,
 )]
 fn takes(function: &str) -> usize {
-    proof! { letters!["count" "min" "max" "count_distinct" "percentile" "weighted_avg" "first" "last" "top"]; }
+    proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top"]; }
     if function == "count_distinct"
         || function == "percentile"
         || function == "weighted_avg"
