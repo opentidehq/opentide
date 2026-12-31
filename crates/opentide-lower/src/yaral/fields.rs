@@ -937,6 +937,8 @@ fn or_seconds(value: Term, time: Term, at: ByteSpan) -> Term {
 
 /// [`value_of`] for the steps behind a path's last list: of the `seconds` of a
 /// time (`timed`), also that time's.
+///
+/// As there, only a path of fields is proved, and of a time's seconds nothing: pending (#5246).
 #[verus_spec(r =>
     ensures
         all_fields(steps@) && !timed ==> plainly(r.formal()) && forall|w: World, s: Scope|
