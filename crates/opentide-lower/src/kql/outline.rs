@@ -110,3 +110,38 @@ fn pairs_keys(of: &Expr) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use opentide_kql::Dialect;
+
+    use super::*;
+
+    /// What the session is told of a query's connectives, each as the text it is at.
+    fn told(query: &str) -> Vec<String> {
+        let file = super::super::read::parsed(query, Dialect::Sentinel).expect("a query");
+        let mut session = Session::new(super::super::profile().unwrap(), query);
+        draw(&mut session, &file);
+        let text = |at: (usize, usize)| query.get(at.0..at.1).unwrap_or_default();
+        let shapes = session.outline().shapes.iter();
+        shapes
+            .map(|one| {
+                let of: Vec<&str> = one.of.iter().map(|&at| text(at)).collect();
+                format!("{:?} {} of {}", one.what, text(one.at), of.join(" | "))
+            })
+            .collect()
+    }
+
+    /// Each `and`, `or` and `not()` is told once, a chain as one, whatever its parentheses.
+    #[test]
+    fn every_connective_is_told_from_the_tree() {
+        assert_eq!(
+            told("T | where (a or b) or not(c and d)"),
+            [
+                "Any (a or b) or not(c and d) of a | b | not(c and d)",
+                "Not not(c and d) of c and d",
+                "All c and d of c | d",
+            ]
+        );
+    }
+}

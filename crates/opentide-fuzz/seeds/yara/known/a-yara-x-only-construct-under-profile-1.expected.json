@@ -1,0 +1,45 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "harfanglab",
+      "profile": "file"
+    },
+    "text": "rule r {\n    condition:\n        with x = 1 : ( x == 1 )\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_meta_missing",
+        "severity": "warning",
+        "range": "0:5-0:6",
+        "message": "HarfangLab recommends meta `context` on every non-private rule"
+      },
+      {
+        "code": "yara_x_only_syntax",
+        "severity": "error",
+        "range": "2:8-2:31",
+        "message": "The `with` statement is YARA-X syntax, which HarfangLab's agents refuse: they run YARA 4.5, 4.3 or 4.2"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:4-1:13 keyword",
+      "1:13-1:14 punctuation.delimiter",
+      "2:8-2:12 keyword",
+      "2:13-2:14 variable",
+      "2:15-2:16 operator",
+      "2:17-2:18 number",
+      "2:19-2:20 punctuation.delimiter",
+      "2:21-2:22 punctuation.bracket",
+      "2:23-2:24 variable",
+      "2:25-2:27 operator",
+      "2:28-2:29 number",
+      "2:30-2:31 punctuation.bracket",
+      "3:0-3:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

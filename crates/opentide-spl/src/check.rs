@@ -962,7 +962,9 @@ fn closed_early(
     closing.sort_unstable();
     let mut told = std::collections::BTreeSet::new();
     for search in nested {
-        let first = closing.partition_point(|(start, _)| *start < search.start());
+        // No closing token starts where a search does, which is at its `[`.
+        let (Ok(first) | Err(first)) =
+            closing.binary_search_by_key(&search.start(), |&(start, _)| start);
         if let Some(&(start, end)) = closing.get(first)
             && end <= search.end()
             && told.insert(start)
@@ -987,7 +989,7 @@ fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<
     let mut in_directives = Vec::new();
     for node in &index.nodes {
         let kind = node.kind();
-        let nested = || node.text_range().start() < subsearch_end;
+        let nested = || TextRange::up_to(subsearch_end).contains(node.text_range().start());
         match kind {
             K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND => {
                 if let Some(clause) =

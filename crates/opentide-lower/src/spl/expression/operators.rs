@@ -5,12 +5,11 @@ use super::sides::told_both;
 use super::sides::{Ask, by_lists, compared_as, plainly_asked, weighed};
 #[cfg(verus_keep_ghost)]
 use super::{Meant, compare_holds, cut_free};
-use super::{Val, constant, is, parts};
-use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
+use super::{Val, is};
+use crate::form::{Choice, Op, Predicate, Term};
 use crate::spl::Lowering;
-use crate::spl::plain::{Join, Sign};
-use crate::spl::table::{Kind, seconds};
-use crate::spl::time;
+use crate::spl::plain::Sign;
+use crate::spl::table::Kind;
 #[cfg(verus_keep_ghost)]
 use crate::told::true_when;
 use crate::words::{As, Case, Elements, Truth, Wildcards};
@@ -21,112 +20,8 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
 use vstd::prelude::*;
 
-/// How large a term may be to be written twice.
-const TWICE: usize = 400;
-
 #[verus_verify]
 impl Lowering<'_> {
-    /// The value of two with a join between them.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
-        ensures
-            final(self).stays_but_aside(*old(self)),
-    )]
-    pub(super) fn operate(&mut self, at: ByteSpan, join: Join, left: Val, right: Val) -> Val {
-        let concat =
-            |left: &Val, right: &Val| Term::call("concat", vec![left.plain(), right.plain()]);
-        match join {
-            Join::Point => Val::made(concat(&left, &right), Kind::Str),
-            Join::Plus => {
-                let numeric = |v: &Val| matches!(v.kind, Kind::Num | Kind::Time);
-                if numeric(&left) && numeric(&right) {
-                    self.arithmetic("add", left, right)
-                } else if numeric(&left) || numeric(&right) {
-                    // A number and what is none give nothing.
-                    self.arithmetic("add", left, right)
-                } else if left.wants_text() || right.wants_text() {
-                    Val::made(concat(&left, &right), Kind::Str)
-                } else if parts(left.term.draft()) + parts(right.term.draft()) > TWICE {
-                    // Each side is written twice below, and that is too large.
-                    // A sum too large for a module.
-                    self.session.too_large(at);
-                    Val::made(
-                        Term::boxed(Boxed::new(
-                            "+",
-                            Why::Unsupported,
-                            vec![Argument::Of(left.plain()), Argument::Of(right.plain())],
-                        )),
-                        Kind::Text,
-                    )
-                } else {
-                    // Two numbers are added, and anything else is put together.
-                    let texts = concat(&left, &right);
-                    let sum = self.arithmetic("add", left, right);
-                    let either = Term::call("coalesce", vec![sum.plain(), texts]);
-                    Val::made(either, Kind::Text)
-                }
-            }
-            Join::Minus => self.arithmetic("subtract", left, right),
-            Join::Times => self.arithmetic("multiply", left, right),
-            Join::Over => self.arithmetic("divide", left, right),
-            Join::Modulo => self.arithmetic("modulo", left, right),
-        }
-    }
-
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
-        ensures
-            final(self).stays_but_aside(*old(self)),
-    )]
-    pub(super) fn arithmetic(&mut self, what: &str, left: Val, right: Val) -> Val {
-        let add = matches!(what, "add" | "subtract");
-        match (left.kind, right.kind) {
-            (Kind::Time, Kind::Time) if what == "subtract" => {
-                let between = Term::call(what, vec![left.term, right.term]);
-                return Val::made(seconds(between), Kind::Num);
-            }
-            (Kind::Time, Kind::Num) if add => {
-                let by = match right.integer() {
-                    Some(n) => time::length(n),
-                    None => time::lasting(right.term),
-                };
-                return Val::made(Term::call(what, vec![left.term, by]), Kind::Time);
-            }
-            (Kind::Num, Kind::Time) if what == "add" => {
-                return self.arithmetic(what, right, left);
-            }
-            _ => {}
-        }
-        // A time has whole seconds here, or as many digits as it needs.
-        let exact = |v: &Val| v.whole || v.kind == Kind::Time;
-        if !(exact(&left) && exact(&right)) {
-            self.digits();
-        }
-        let of = Term::call(what, vec![left.plain(), right.plain()]);
-        let of = match what {
-            "divide" => of.with("result", "real"),
-            "modulo" => of.with("result", "floor"),
-            _ => of,
-        };
-        Val {
-            whole: left.whole && right.whole && what != "divide",
-            ..Val::made(of, Kind::Num)
-        }
-    }
-
-    /// `-a`: the number that is `0` less than it.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
-        ensures
-            final(self).stays_but_aside(*old(self)),
-    )]
-    pub(super) fn negate(&mut self, value: Val) -> Val {
-        self.arithmetic("subtract", constant("0"), value)
-    }
-
     /// Two values compared, at a place of the search.
     #[verus_spec(r =>
         ensures

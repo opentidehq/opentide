@@ -335,6 +335,7 @@ proof fn lemma_inputs_read(
 }
 
 /// What each step finds is read under the keys that it has.
+#[verifier::spinoff_prover]
 proof fn lemma_rows_read(
     work: Work,
     w: World,

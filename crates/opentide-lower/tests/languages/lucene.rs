@@ -152,27 +152,33 @@ fn wordless_groups(groups: usize) -> String {
 }
 
 /// Whether a group is a clause is worked out once, so ten times the groups take
-/// about ten times as long, not a hundred.
+/// about ten times as long, not a hundred. The shorter query is lowered ten
+/// times, so that both sides run as long and a busy machine interrupts them
+/// alike, and the two take turns: they take about the same, and a quadratic
+/// lowering would take ten times as long.
 #[test]
 fn nesting_is_linear() {
-    let takes = |groups: usize| {
-        let query = wordless_groups(groups);
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                lower(&query, Context::default()).unwrap();
-                start.elapsed()
-            })
-            .min()
-            .unwrap()
+    let takes = |query: &str, times: usize| {
+        let start = std::time::Instant::now();
+        for _ in 0..times {
+            lower(query, Context::default()).unwrap();
+        }
+        start.elapsed()
     };
     // Both past what a module holds, and on a stack that holds the longer one.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(16 << 20)
             .spawn_scoped(scope, || {
-                let (short, long) = (takes(40), takes(400));
-                assert!(long < short * 40, "40: {short:?}, 400: {long:?}");
+                let (short, long) = (wordless_groups(40), wordless_groups(400));
+                let (short, long) = (0..3)
+                    .map(|_| (takes(&short, 10), takes(&long, 1)))
+                    .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+                    .unwrap();
+                assert!(
+                    long < short * 4,
+                    "ten of 40: {short:?}, one of 400: {long:?}"
+                );
             })
             .unwrap()
             .join()

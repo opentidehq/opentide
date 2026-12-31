@@ -2936,6 +2936,23 @@ mod tests {
         }
     }
 
+    /// A vertical tab and a no-break space are blanks to the tuning's check and
+    /// none to the lexer: the refusal still names the tuned rule's condition.
+    #[test]
+    fn a_tuning_behind_a_space_the_lexer_does_not_read_is_named() {
+        for text in ["\u{b}or m", "\u{a0}and m"] {
+            assert_eq!(
+                debug_refusal(text),
+                Some((
+                    "unexpected token after 'tuned_rule_condition', expecting 'or', 'and'"
+                        .to_owned(),
+                    0
+                )),
+                "{text:?}"
+            );
+        }
+    }
+
     /// Found by review (#1404): the hovered token was found with rowan's
     /// `token_at_offset`, which recurses once per tree level. On a tree
     /// 50,000 levels deep (built by hand: the parser stops near 2,050) that

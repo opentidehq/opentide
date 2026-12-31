@@ -6401,6 +6401,50 @@
   }
  },
  {
+  "name": "a cut to one place, of a negative number, to none and of a whole number",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(8.7, 1) = 8.7\n    math.round(0 - 1.2567, 2) = 0 - 1.25\n    math.round(10.7, 0) = 10\n    math.round($e.target.port, 2) = 443\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 443
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:round_digits": 1
+   }
+  }
+ },
+ {
+  "name": "rounding the same",
+  "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(8.7, 1) = 8.7\n    math.round(0 - 1.2567, 2) = 0 - 1.26\n    math.round(10.7, 0) = 11\n    math.round($e.target.port, 2) = 443\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "target.port": 443
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:round_digits": 0
+   }
+  }
+ },
+ {
   "name": "a timestamp to the granularities",
   "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    timestamp.get_timestamp(1708598631, \"SECOND\", \"GMT\") = \"2024-02-22 10:43:51\"\n    timestamp.get_timestamp(1708598631, \"MINUTE\", \"GMT\") = \"2024-02-22 10:43\"\n    timestamp.get_timestamp(1708598631, \"HOUR\", \"GMT\") = \"2024-02-22 10\"\n    timestamp.get_timestamp(1708598631, \"DATE\", \"GMT\") = \"2024-02-22\"\n    timestamp.get_timestamp(1708598631, \"WEEK\", \"GMT\") = \"2024-02-18\"\n    timestamp.get_timestamp(1708598631, \"MONTH\", \"GMT\") = \"2024-02\"\n    timestamp.get_timestamp(1708598631, \"YEAR\", \"GMT\") = \"2024\"\n  condition:\n    $e\n}",
   "covers": [
@@ -16164,6 +16208,90 @@
    {
     "fields": {
      "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a text that a function gives is compared in any letter case",
+  "query": "rule r {\n  events:\n    strings.concat($e.principal.hostname, \"-A\") = \"web-a\" nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `nocase` holds of the comparison, whatever gives the text.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a text that `if` gives is compared in any letter case",
+  "query": "rule r {\n  events:\n    if($e.target.port = 22, $e.principal.hostname, \"none\") = \"web\" nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: `nocase` holds of the comparison, and `if` gives a text.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB",
+     "target.port": 22
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "WEB",
+     "target.port": 80
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db",
+     "target.port": 22
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a date has no letters for nocase to ignore",
+  "query": "rule r {\n  events:\n    timestamp.get_date($e.metadata.event_timestamp.seconds) = $e.principal.hostname nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: a date is digits and `-`, so `nocase` changes nothing.",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z",
+     "principal.hostname": "2025-12-28"
+    }
+   },
+   {
+    "time": "2025-12-28T13:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-28T13:45:00Z",
+     "principal.hostname": "2025-12-28"
     }
    }
   ],

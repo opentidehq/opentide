@@ -1,0 +1,36 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "datadog",
+      "profile": "file"
+    },
+    "text": "foo&&bar @a:x||y env:prod",
+    "diagnostics": [
+      {
+        "code": "datadog_symbol_operator",
+        "severity": "warning",
+        "range": "0:0-0:8",
+        "message": "`&&` touches a term (`foo&&bar`): Datadog reads it as AND between free-text words (`a&&b`) but as part of a field's value (`@pa:y&&x` matches only `y&&x`); put spaces around it (`a AND b`), or escape it (`\\&\\&`) to search for it"
+      },
+      {
+        "code": "datadog_symbol_operator",
+        "severity": "warning",
+        "range": "0:12-0:16",
+        "message": "`||` touches a term (`x||y`), where Datadog does not read it as OR (`a||b` does not match `a`): put spaces around it (`a OR b`), or escape it (`\\|\\|`) to search for it"
+      }
+    ],
+    "tokens": [
+      "0:0-0:8 string",
+      "0:9-0:11 property",
+      "0:11-0:12 operator",
+      "0:12-0:16 string",
+      "0:17-0:20 property",
+      "0:20-0:21 operator",
+      "0:21-0:25 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

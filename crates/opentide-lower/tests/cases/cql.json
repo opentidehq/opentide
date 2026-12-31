@@ -5970,6 +5970,40 @@
   ]
  },
  {
+  "name": "test of a bare word reads the field of that name",
+  "query": "test(expression=enabled)",
+  "covers": [
+   "function::test"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-test.html",
+  "events": [
+   {
+    "fields": {
+     "enabled": "true"
+    }
+   },
+   {
+    "fields": {
+     "enabled": "false"
+    }
+   },
+   {
+    "fields": {
+     "enabled": "yes"
+    }
+   },
+   {
+    "fields": {
+     "other": "true"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "test keeps the events its expression is true for",
   "query": "test(a > b)",
   "covers": [
