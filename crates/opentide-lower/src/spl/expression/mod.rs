@@ -6,15 +6,23 @@
 
 mod arms;
 mod calls;
+mod chain;
 mod conditions;
 mod connected;
 mod covers;
+mod joins;
 mod lists;
 mod numbers;
 mod operators;
 #[cfg(verus_keep_ghost)]
+mod ordered;
+mod points;
+#[cfg(verus_keep_ghost)]
+mod reach;
+#[cfg(verus_keep_ghost)]
 mod said;
 mod sides;
+mod sums;
 mod texts;
 mod times;
 
@@ -29,7 +37,7 @@ use super::meaning::can_hold;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::operators::compared;
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::typing::{answers_as_splunk, checked, column};
+use super::meaning::values::typing::{Checked, answers_as_splunk, checked, column};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
     Made as Meant, Ty, known, made as meant, read_before, read_values, refused, truth, unread_box,
@@ -68,12 +76,17 @@ use opentide_semantics::value::{Value, column as column_at, one as alone};
 #[cfg(verus_keep_ghost)]
 use opentide_spec::std_specs::trimmed;
 #[cfg(verus_keep_ghost)]
+use points::has_no_infinite;
+#[cfg(verus_keep_ghost)]
+use reach::told_reach;
+#[cfg(verus_keep_ghost)]
 use said::{
     args_give, lemma_box_value, lemma_field_plain, lemma_one_more_arg, lemma_truth_said,
     lemma_value_at, lemma_xor_said, read_args,
 };
 #[cfg(verus_keep_ghost)]
 use sides::typed;
+use sums::Check;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
@@ -163,9 +176,10 @@ pub(in crate::spl) open spec fn no_time(v: Value) -> bool {
 pub(in crate::spl) open spec fn told_val(v: Val, w: World, at: Scope, a: Meant) -> bool {
     &&& plainly(v.term.formal())
     &&& worth(w, v.term, at, a.v)
-    &&& has(v.types, a.ty)
+    &&& has(v.types, a.ty) || (a.v is Missing && !(a.ty is Bool))
     &&& held_by(v.kind, v.list, a.v)
     &&& typed(a)
+    &&& v.whole_of matches Some(n) ==> a.v == Value::Int(n as int)
 }
 
 /// Whether a value is one that a column of this kind can hold: a time only in one of times,
@@ -205,14 +219,16 @@ pub(in crate::spl) open spec fn is_covered(of: Expr) -> bool
     match of.says {
         Says::Field(_) | Says::Number(_) | Says::Text(_) | Says::Macro(_) => true,
         Says::Unread(_, _) => true,
-        Says::Name(name) => !name@.contains('.'),
+        Says::Name(name) => !name@.contains('.') || has_no_infinite(name@),
         Says::All(parts) => forall|i: int|
             0 <= i < parts@.len() ==> is_covered(#[trigger] parts@[i]),
         Says::Any(parts) => forall|i: int|
             0 <= i < parts@.len() ==> is_covered(#[trigger] parts@[i]),
-        Says::Not(a) | Says::Plus(a) => is_covered(*a),
+        Says::Not(a) | Says::Plus(a) | Says::Minus(a) => is_covered(*a),
+        Says::Chain(first, rest) => rest@.len() > 0 && is_covered(*first) && forall|i: int|
+            0 <= i < rest@.len() ==> is_covered((#[trigger] rest@[i]).1),
         Says::Xor(a, b) | Says::Compare(_, _, a, b) => is_covered(*a) && is_covered(*b),
-        Says::Minus(_) | Says::Chain(_, _) | Says::Call(_, _) => false,
+        Says::Call(_, _) => false,
         Says::Among(_, _) | Says::AmongMacro(_, _) | Says::Like(_, _) => false,
     }
 }
@@ -234,6 +250,12 @@ pub(in crate::spl) open spec fn told_condition(of: Expr) -> bool {
     checked(of).0 is Bool
 }
 
+/// The type that Splunk's check finds before there is a row, kept apart as [`told_made`] is.
+#[verifier::opaque]
+pub(in crate::spl) open spec fn told_type(of: Expr) -> Checked {
+    checked(of).0
+}
+
 /// Whether `on` is asked of this place, by an environment whose answers are Splunk's:
 /// texts, numbers and lists of them. `typing` proves that there is one.
 pub(in crate::spl) open spec fn asked(
@@ -243,22 +265,43 @@ pub(in crate::spl) open spec fn asked(
     w: World,
     at: Scope,
 ) -> bool {
-    me.fits(table, on, w, at) && answers_as_splunk(on.env) && fields_as_splunk(on)
+    &&& me.fits(table, on, w, at)
+    &&& answers_as_splunk(on.env)
+    &&& fields_as_splunk(on)
+    &&& answers_no_span(on.env)
+}
+
+/// Whether no answer of Splunk's own, to a box that says nothing of its answer, is or has a
+/// length of time, which Splunk has as its seconds.
+pub(in crate::spl) open spec fn answers_no_span(e: opentide_semantics::env::Env) -> bool {
+    forall|a: opentide_semantics::env::Ask|
+        a.call.holds is None && #[trigger] (e.boxes)(a) is Gives ==> no_span((e.boxes)(a)->Gives_0)
+}
+
+/// Whether a value is no length of time and has none in it.
+pub(in crate::spl) open spec fn no_span(v: Value) -> bool {
+    match v {
+        Value::Duration(_) => false,
+        Value::List(items) => forall|i: int|
+            0 <= i < items.len() ==> !(#[trigger] items[i] is Duration),
+        _ => true,
+    }
 }
 
 /// Whether the fields hold what Splunk's do: texts and numbers, and never `true` or `false`,
-/// which are texts there. A module of a row that has one may take it for 1 or 0.
+/// which are texts there, nor a length of time, which is a number. A module of a row that has
+/// one may take it for 1 or 0, or move a time by it.
 pub(in crate::spl) open spec fn fields_as_splunk(on: meaning::On) -> bool {
     forall|name: Seq<char>| as_splunk_holds(#[trigger] meaning::field(on, name))
 }
 
-/// Whether a value is no truth value, has none in it, and is no list that is too long to
-/// count.
+/// Whether a value is no truth value nor a length of time, has none in it, and is no list
+/// that is too long to count.
 pub(in crate::spl) open spec fn as_splunk_holds(v: Value) -> bool {
     match v {
-        Value::Bool(_) => false,
+        Value::Bool(_) | Value::Duration(_) => false,
         Value::List(items) => items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
-            0 <= i < items.len() ==> !(#[trigger] items[i] is Bool),
+            0 <= i < items.len() ==> !(#[trigger] items[i] is Bool) && !(items[i] is Duration),
         _ => true,
     }
 }
@@ -290,11 +333,14 @@ pub(in crate::spl) open spec fn value_said(me: Lowering, table: Table, of: Expr,
         &&& !told_condition(of)
         &&& r.kind == told_known(cols, of).kind
         &&& r.list == told_known(cols, of).list
+        &&& r.check.says() == told_type(of)
         &&& forall|on: meaning::On, w: World, at: Scope| #[trigger]
-            asked(me, table, on, w, at) ==> told_val(r, w, at, told_made(on, of)) && !(told_made(
-                on,
-                of,
-            ).ty is Bool)
+            asked(me, table, on, w, at) && told_reach(on, of) ==> told_val(
+                r,
+                w,
+                at,
+                told_made(on, of),
+            ) && !(told_made(on, of).ty is Bool)
     }
 }
 
@@ -314,7 +360,12 @@ pub(in crate::spl) open spec fn test_said(
 ) -> bool {
     told_covered(table.layout(me.elements()), of) ==> forall|on: meaning::On, w: World, at: Scope|
      #[trigger]
-        asked(me, table, on, w, at) ==> true_when(w, r, at, told_truth(on, of))
+        asked(me, table, on, w, at) && told_reach(on, of) ==> true_when(
+            w,
+            r,
+            at,
+            told_truth(on, of),
+        )
 }
 
 /// What [`Lowering::made`] ensures of what it makes, where it cut no part: a value as
@@ -327,7 +378,7 @@ pub(in crate::spl) open spec fn made_said(me: Lowering, table: Table, of: Expr, 
             &&& told_condition(of)
             &&& test_said(me, table, of, t)
             &&& forall|on: meaning::On, w: World, at: Scope| #[trigger]
-                asked(me, table, on, w, at) ==> told_made(on, of).ty is Bool
+                asked(me, table, on, w, at) && told_reach(on, of) ==> told_made(on, of).ty is Bool
         },
     }
 }
@@ -462,8 +513,12 @@ pub(super) struct Val {
     /// The types it may have when the search runs: `coalesce(a,"5")` is a field's or a
     /// text, by the row.
     pub types: Types,
+    /// The type that Splunk's check gives it before there is a row.
+    pub check: Check,
     /// A number with no digits after its point.
     pub whole: bool,
+    /// The whole number it is, where the search writes one.
+    pub whole_of: Option<i64>,
 }
 
 /// What an expression makes: Splunk keeps values and conditions apart.
@@ -478,6 +533,11 @@ impl Val {
     #[verus_spec(r =>
         ensures
             r.term == term && r.kind == kind && !r.list && !r.whole && r.types == types_of(kind),
+            r.check == (match kind {
+                Kind::Str => Check::Str,
+                Kind::Num | Kind::Time => Check::Num,
+                Kind::Text => Check::Any,
+            }) && r.whole_of is None,
     )]
     pub(super) fn made(term: Term, kind: Kind) -> Self {
         Self {
@@ -485,14 +545,20 @@ impl Val {
             kind,
             list: false,
             types: Types::of(kind),
+            check: match kind {
+                Kind::Str => Check::Str,
+                Kind::Num | Kind::Time => Check::Num,
+                Kind::Text => Check::Any,
+            },
             whole: false,
+            whole_of: None,
         }
     }
 
     /// A whole number that is written.
     #[verus_spec(r =>
         ensures
-            r.kind is Num && !r.list && r.whole,
+            r.kind is Num && !r.list && r.whole && r.check is Num && r.whole_of == Some(n),
             r.types == (Types { field: false, num: true, text: false }),
             plainly(r.term.formal()),
             forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, Value::Int(n as int)),
@@ -500,6 +566,7 @@ impl Val {
     pub(super) fn whole(n: i64) -> Self {
         Self {
             whole: true,
+            whole_of: Some(n),
             types: Types::number_only(),
             ..Self::made(whole(n), Kind::Num)
         }
@@ -512,7 +579,9 @@ impl Val {
             kind: self.kind,
             list,
             types: self.types,
+            check: self.check,
             whole: self.whole,
+            whole_of: self.whole_of,
         }
     }
 }
@@ -610,12 +679,31 @@ pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
 /// around the expression some of them.
 const DEEP: usize = 36;
 
+/// How large a term may be to be written twice.
+const TWICE: usize = 400;
+
 /// Whether a draft nests deeper than an expression may.
-// unproved(trusted): nothing is claimed of it, so what follows holds for either answer.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
 #[verus_verify(external_body)]
 #[verus_spec]
 fn is_too_deep(of: &Json) -> bool {
     levels(of) > DEEP
+}
+
+/// Whether two drafts are together too large to be written twice.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
+#[verus_verify(external_body)]
+#[verus_spec]
+fn is_too_large_twice(one: &Json, other: &Json) -> bool {
+    parts(one) + parts(other) > TWICE
+}
+
+/// Whether a chain has become too large or too deep for a module.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
+#[verus_verify(external_body)]
+#[verus_spec]
+fn is_too_large(of: &Json) -> bool {
+    parts(of) > 20_000 || levels(of) > DEEP
 }
 
 // unproved(pending #5244)
@@ -642,6 +730,7 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             r.types == (Types { field: true, num: false, text: false }) && !r.whole,
+            r.check is Field && r.whole_of is None,
             plainly(r.term.formal()),
             r.kind == meaning::known_of(table.layout(self.elements()), name@).kind,
             r.list == meaning::known_of(table.layout(self.elements()), name@).list,
@@ -666,6 +755,7 @@ impl Lowering<'_> {
                 }
                 return Val {
                     types: Types::field_only(),
+                    check: Check::Field,
                     ..Val::made(term, Kind::Text)
                 };
             }
@@ -686,7 +776,9 @@ impl Lowering<'_> {
             kind: column.kind,
             list: column.list,
             types: Types::field_only(),
+            check: Check::Field,
             whole: false,
+            whole_of: None,
         }
     }
 }
@@ -711,7 +803,7 @@ impl Lowering<'_> {
     /// The box of a part that no module says, of what is read there.
     #[verus_spec(r =>
         ensures
-            r.kind is Text && r.list && r.types.field,
+            r.kind is Text && r.list && r.types.field && r.check is Any && r.whole_of is None,
             forall|on: meaning::On, w: World, at: Scope| #[trigger]
                 asked(*self, *table, on, w, at) ==> told_val(r, w, at, unread_box(on, name@, reads@)),
     )]
@@ -748,7 +840,9 @@ impl Lowering<'_> {
             kind: Kind::Text,
             list: true,
             types: Types { field: true, num: false, text: false },
+            check: Check::Any,
             whole: false,
+            whole_of: None,
         }),
 )]
 fn any_value(term: Term) -> Val {
@@ -1158,7 +1252,9 @@ impl Lowering<'_> {
                     kind: value.kind,
                     list: value.list,
                     types: value.types,
+                    check: value.check,
                     whole: value.whole,
+                    whole_of: value.whole_of,
                 };
                 proof! {
                     if cut_free(*self, *old(self)) {
@@ -1189,10 +1285,7 @@ impl Lowering<'_> {
     )]
     fn unary(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
-            Says::Minus(_) => {
-                proof! { lemma_uncovered(*self, *table, *of); }
-                Made::Value(self.minus_arm(of, table))
-            }
+            Says::Minus(_) => Made::Value(self.minus_arm(of, table)),
             // Splunk: `+lower(n)` is the text itself, `+l` the list.
             _ => self.plus_arm(of, table),
         }
@@ -1211,7 +1304,7 @@ impl Lowering<'_> {
     )]
     fn binary(&mut self, of: &Expr, table: &Table) -> Made {
         proof! {
-            if !(of.says is Compare) {
+            if !(of.says is Compare) && !(of.says is Chain) {
                 lemma_uncovered(*self, *table, *of);
             }
         }
@@ -1293,12 +1386,15 @@ pub(in crate::spl) open spec fn written_as(r: Val, text: Seq<char>) -> bool {
             &&& r.types == (Types { field: false, num: true, text: false })
             &&& r.whole == (v is Int)
             &&& v is Int || v is Real
+            &&& r.whole_of matches Some(n) ==> v == Value::Int(n as int)
+            &&& r.check is Num
             &&& forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, v)
         },
         None => {
             &&& r.kind is Str
             &&& r.types == (Types { field: false, num: false, text: true })
             &&& !r.whole
+            &&& r.check is Str && r.whole_of is None
             &&& forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, Value::Str(text))
         },
     }
@@ -1423,4 +1519,41 @@ pub(super) fn macro_box(of: &Called, mut args: Vec<Argument>) -> Boxed {
     name.push_str(&of.name);
     name.push_str("`");
     Boxed::new(&name, Why::Unresolved, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A term of so many calls, one in the other: each adds two levels.
+    fn nested(calls: usize) -> Term {
+        (0..calls).fold(Term::field("a", None), |of, _| {
+            Term::call("floor", vec![of])
+        })
+    }
+
+    /// A call of so many fields.
+    fn wide(fields: usize) -> Term {
+        let all = (0..fields).map(|_| Term::field("a", None)).collect();
+        Term::call("concat", all)
+    }
+
+    #[test]
+    fn a_term_may_nest_as_deep_as_an_expression() {
+        assert_eq!(levels(nested(0).draft()), 1);
+        assert_eq!(levels(nested(3).draft()), 7);
+        assert!(!is_too_deep(nested(17).draft()) && !is_too_large(nested(17).draft()));
+        assert!(is_too_deep(nested(18).draft()) && is_too_large(nested(18).draft()));
+    }
+
+    #[test]
+    fn a_term_has_so_many_parts() {
+        assert_eq!(parts(wide(0).draft()), 3);
+        assert_eq!(parts(wide(5).draft()), 13);
+        let (half, more) = (wide(98), wide(99));
+        assert_eq!(parts(half.draft()), 199);
+        assert!(!is_too_large_twice(half.draft(), more.draft()));
+        assert!(is_too_large_twice(more.draft(), more.draft()));
+        assert!(!is_too_large(wide(9_998).draft()) && is_too_large(wide(9_999).draft()));
+    }
 }

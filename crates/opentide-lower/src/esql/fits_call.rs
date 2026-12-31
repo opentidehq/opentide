@@ -3,17 +3,23 @@
 //!
 //! A call is lowered by what its row says: a term or a test (`filled`), code
 //! (`coded`), or a box. What is proved is the call of a function whose row is a
-//! box ([`call_pending`] is every other).
+//! box, and of those whose row is a term that [`row_called`] names
+//! ([`call_pending`] is every other).
 //!
 //! Only ghost code: a normal build has none of it.
 
 use opentide_esql::reading::{Call, Expr, Says};
+use opentide_semantics::canonical::get;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 use super::call_proof::{gives_maybe_list, read_ty, word_of};
-use super::meaning::{self, has_row};
+use super::meaning::{self, Asked, has_row};
+use super::value::Ty;
+use crate::fill::hole_of;
 use crate::profile::{EntrySays, LowersSays, ProfileSays, SignatureSays};
+use crate::told::answer;
+use crate::told::filled::tidy;
 
 verus! {
 
@@ -28,6 +34,79 @@ pub open spec fn row_for(name: Text) -> Option<EntrySays> {
     } else {
         None
     }
+}
+
+/// The row of an operator.
+pub open spec fn row_of_operator(name: Text) -> Option<EntrySays> {
+    if esql_says().rows.contains_key(("operator"@, name)) {
+        Some(esql_says().rows[("operator"@, name)])
+    } else {
+        None
+    }
+}
+
+/// Whether an operator's row is what the meaning reads as its row (`meaning::row_of`): a
+/// tidy call, which says nothing of an argument that is absent.
+pub open spec fn plain_operator(name: Text) -> bool {
+    row_of_operator(name) matches Some(e) && {
+        let t = meaning::row_of("operator"@, name);
+        &&& e.lowers == LowersSays::Term(t)
+        &&& !meaning::row_is_test("operator"@, name)
+        &&& e.absent is None
+        &&& tidy(t)
+        &&& t is Object
+        &&& hole_of(t) is None
+        &&& get(t, "row"@) is None
+        &&& get(t, "const"@) is None
+        &&& get(t, "field"@) is None
+        &&& get(t, "bool"@) is None
+    }
+}
+
+/// The calls that are proved of a function whose row is a term: the row is a call that
+/// reads each argument once, and it gives one value of a type of its own.
+pub open spec fn row_called(name: Text, args: nat) -> bool {
+    ||| args == 1 && (name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@
+        || name == "sin"@ || name == "tan"@ || name == "sqrt"@ || name == "log10"@ || name
+        == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@ || name
+        == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
+        || name == "mv_count"@)
+    ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@)
+    ||| args >= 1 && name == "concat"@
+}
+
+/// Whether the row of such a function is what the meaning reads as its row, as
+/// [`plain_operator`] says of an operator, and says of its type what the meaning does.
+pub(super) open spec fn plain_function(name: Text) -> bool {
+    row_for(name) matches Some(e) && {
+        let t = meaning::row_of("function"@, name);
+        &&& e.lowers == LowersSays::Term(t)
+        &&& !meaning::row_is_test("function"@, name)
+        &&& e.absent is None
+        &&& tidy(t)
+        &&& t is Object
+        &&& hole_of(t) is None
+        &&& get(t, "row"@) is None
+        &&& get(t, "const"@) is None
+        &&& get(t, "field"@) is None
+        &&& get(t, "bool"@) is None
+        &&& word_of(boxed_gives(e)) != "same"@
+        &&& forall|types: Seq<Ty>| #[trigger]
+            meaning::call_of(name, types) == read_ty(word_of(boxed_gives(e)))
+    }
+}
+
+/// What the proof of such a call takes of the values it is asked for: the row gives no
+/// list, and the engine asked for the function itself, where the row's expression is too
+/// large to be written, answers what the row gives.
+#[verifier::opaque]
+pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (row_called(c.name@, c.args@.len()) ==> {
+        let values = meaning::values_to(q, of, c.args@.len());
+        let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
+        &&& !(given is List)
+        &&& answer(q.env, meaning::upper(c.name@), values) == given
+    })
 }
 
 /// The functions whose row is code, with the aggregates. `Lower::coded` lowers
@@ -53,8 +132,8 @@ pub open spec fn typed_by_arguments(name: Text) -> bool {
     name == "to_counter"@ || name == "to_gauge"@
 }
 
-/// The functions whose lowering is not proved: a term, a test, or code, and those
-/// that are typed by their arguments.
+/// The functions that are no box: a term, a test, or code, and those that are typed by
+/// their arguments. Of these only the calls of [`row_called`] are proved.
 pub open spec fn pending_name(name: Text) -> bool {
     has_row(name) || coded_name(name) || typed_by_arguments(name)
 }
@@ -87,16 +166,24 @@ pub open spec fn box_row(name: Text) -> bool {
 }
 
 /// Whether a call is left out of the theorem: it is not of the catalogue's scalar
-/// functions, or its row is not a box (a term, a test, code, or none).
-pub open spec fn call_pending(c: Call) -> bool {
-    !(c.kind is Scalar) || pending_name(c.name@) || !box_row(c.name@)
+/// functions, or its row is neither a box nor one of the terms of [`row_called`].
+pub(super) open spec fn call_pending(c: Call) -> bool {
+    !(c.kind is Scalar) || !(proved_name(c.name@, c.args@))
+}
+
+/// Whether the call of a function by this name with these arguments is proved.
+pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
+    ||| !pending_name(name) && box_row(name)
+    ||| row_called(name, args.len()) && forall|i: int|
+        0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
 }
 
 /// A call of a function whose row is a box (and is no [`pending_name`]) is of one
 /// that reads its arguments alone and answers alike for the same ones, which is
 /// what the meaning takes every call to be that is no function of its own; and
-/// its name is no parameter's. A test of the profile holds that of each row
-/// (`each_row_of_a_function_that_is_a_box_is_as_the_proof_reads_it`).
+/// its name is no parameter's. Not every row is such a box: the calls of those that are
+/// not are left out, and a test names each of them
+/// (`the_calls_of_boxes_that_the_proof_leaves_out_are_these` in `call.rs`).
 #[verifier::opaque]
 pub(super) open spec fn agrees_calls(of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (!pending_name(c.name@) && box_row(c.name@) ==> {

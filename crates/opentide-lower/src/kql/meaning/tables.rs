@@ -59,7 +59,7 @@ use opentide_semantics::number::fraction;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, key, with};
+use opentide_semantics::value::{Record, Text, Value, column, key, one, over, with};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -73,13 +73,13 @@ pub(super) mod grouped;
 #[cfg(verus_keep_ghost)]
 pub(super) mod joined;
 #[cfg(verus_keep_ghost)]
-pub(super) mod named;
+pub(in crate::kql) mod named;
 #[cfg(verus_keep_ghost)]
 pub(super) mod parsed;
 #[cfg(verus_keep_ghost)]
-pub(super) mod rows;
+pub(in crate::kql) mod rows;
 #[cfg(verus_keep_ghost)]
-pub(super) mod shapes;
+pub(in crate::kql) mod shapes;
 
 #[cfg(verus_keep_ghost)]
 use finds::{own_table, searched_name, tag_first};
@@ -201,20 +201,113 @@ pub(in crate::kql) open spec fn query(q: Asked, of: Query) -> Rows {
 }
 
 // ------------------------------------------------------------------ the tables a pipeline begins with
+/// A column of a table as an event's row gives it: its name, the row's column that
+/// has its value, and whether it is a text.
+pub(in crate::kql) ghost struct Kept {
+    /// Its name.
+    pub(in crate::kql) name: Text,
+    /// The column of the event's row.
+    pub(in crate::kql) of: Text,
+    /// Whether it is a `string`.
+    pub(in crate::kql) is_text: bool,
+}
+
+/// The value that such a column has: "a `string` is never null", so an absent text
+/// is "".
+pub(in crate::kql) open spec fn kept_value(k: Kept, row: Record) -> Value {
+    let held = one(column(Value::Map(row), k.of));
+    if k.is_text && held is Missing {
+        Value::Str(Seq::empty())
+    } else {
+        held
+    }
+}
+
+/// The name that a table has the time of its events under: "`Timestamp`" in
+/// advanced hunting, where the table has it, else "`TimeGenerated`".
+pub(in crate::kql) open spec fn clock_name(q: Asked, columns: Seq<(Text, Type)>) -> Text {
+    if q.fields.dom().contains("Timestamp"@) && has_column(columns, "Timestamp"@) {
+        "Timestamp"@
+    } else {
+        "TimeGenerated"@
+    }
+}
+
+/// The module's own column that a table has under this name, where it has it and
+/// the query names it.
+pub(in crate::kql) open spec fn own_kept(q: Asked, columns: Seq<(Text, Type)>, name: Text) -> Seq<
+    Kept,
+> {
+    if q.names.contains(name) && has_column(columns, name) && q.fields.dom().contains(name) {
+        seq![Kept { name, of: q.fields[name], is_text: false }]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The texts among the first `n` columns that the query names. `Type` is the name
+/// of the table, which each event has.
+pub(in crate::kql) open spec fn texts_kept(q: Asked, columns: Seq<(Text, Type)>, n: nat) -> Seq<
+    Kept,
+>
+    decreases n,
+{
+    if 0 < n <= columns.len() {
+        let before = texts_kept(q, columns, (n - 1) as nat);
+        let (name, ty) = columns[n - 1];
+        if ty == Type::Str && q.names.contains(name) && name != "Type"@ {
+            before.push(Kept { name, of: name, is_text: true })
+        } else {
+            before
+        }
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The columns that KQL has otherwise than the event: the time and the table's name
+/// under KQL's names, and the texts.
+pub(in crate::kql) open spec fn all_kept(q: Asked, columns: Seq<(Text, Type)>) -> Seq<Kept> {
+    own_kept(q, columns, clock_name(q, columns)) + own_kept(q, columns, "Type"@) + texts_kept(
+        q,
+        columns,
+        columns.len(),
+    )
+}
+
+/// The row of an event as KQL has it. Of a column that the query does not name,
+/// nobody can tell what it holds, so it is as the event has it.
+pub(in crate::kql) open spec fn as_kql_has(kept: Seq<Kept>, row: Record) -> Record {
+    over(row, Seq::new(kept.len(), |k: int| (kept[k].name, kept_value(kept[k], row))))
+}
+
 /// A table of the workspace: the events whose source has its name, in every
 /// order. The catalogue says its columns, and of a table it does not know none
 /// is known.
 pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
-    let known = (q.catalog)(name);
-    Tabled {
-        columns: match known {
-            Some(c) => c,
-            None => Seq::empty(),
+    match (q.catalog)(name) {
+        Some(columns) => Tabled {
+            columns,
+            open: false,
+            stored: Map::empty(),
+            may: in_any_order(
+                exactly(
+                    Ok(
+                        events_of(q.events, name).map_values(
+                            |row: Record| as_kql_has(all_kept(q, columns), row),
+                        ),
+                    ),
+                ),
+            ),
+            given: q.given,
         },
-        open: known is None,
-        stored: q.fields,
-        may: in_any_order(exactly(Ok(events_of(q.events, name)))),
-        given: q.given,
+        None => Tabled {
+            columns: Seq::empty(),
+            open: true,
+            stored: q.fields,
+            may: in_any_order(exactly(Ok(events_of(q.events, name)))),
+            given: q.given,
+        },
     }
 }
 

@@ -48,51 +48,103 @@ pub(super) struct Copies {
     others: BTreeSet<String>,
 }
 
+verus! {
+
 impl Copies {
+    /// Whether no column is in the rows for its copies alone.
+    pub(in crate::kql) closed spec fn keeps_none(self) -> bool {
+        self.kept@.len() == 0
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Copies {
+    /// Of a table of which nothing is known.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none(),
+    )]
+    pub(super) fn none() -> Self {
+        Self {
+            of: Vec::new(),
+            kept: Vec::new(),
+            wanted: Rc::default(),
+            lists: false,
+            others: BTreeSet::new(),
+        }
+    }
+
     /// Of a table as it came: every column has its lists.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none(),
+    )]
     pub(super) fn of_source() -> Self {
         Self {
             lists: true,
-            ..Self::default()
+            ..Self::none()
         }
-    }
-
-    /// Whether a list of one is told from its element in the column that has this
-    /// one's value as it came.
-    pub(super) fn has_list(&self, name: &str) -> bool {
-        self.lists != self.others.contains(self.source(name))
-    }
-
-    /// Says whether a column has its lists.
-    pub(super) fn says(&mut self, name: &str, has_list: bool) {
-        if self.lists == has_list {
-            self.others.remove(name);
-        } else {
-            self.others.insert(name.to_owned());
-        }
-    }
-
-    /// The column that has this one's value as it came: itself, or what it copies.
-    pub(super) fn source<'a>(&'a self, name: &'a str) -> &'a str {
-        let found = self.of.iter().find(|(copy, _)| copy == name);
-        found.map_or(name, |(_, source)| source)
     }
 
     /// Says which columns the stages from here on make rows of.
+    #[verus_spec(
+        ensures
+            final(self).keeps_none() == old(self).keeps_none(),
+    )]
     pub(super) fn want(&mut self, wanted: &Rc<BTreeSet<String>>) {
         self.wanted = Rc::clone(wanted);
     }
 
+    /// Takes the columns out that are in the rows for a copy: all of them, or those
+    /// that have no copy left.
+    #[verus_spec(r =>
+        ensures
+            old(self).keeps_none() ==> r@.len() == 0 && *final(self) == *old(self),
+    )]
+    pub(super) fn let_go(&mut self, all: bool) -> Vec<String> {
+        if self.kept.is_empty() {
+            return Vec::new();
+        }
+        self.gone(all)
+    }
+
+    // unproved(pending #5243): no stage that is covered keeps a column for a copy
+    #[verus_verify(external_body)]
+    fn gone(&mut self, all: bool) -> Vec<String> {
+        let (gone, kept) = std::mem::take(&mut self.kept)
+            .into_iter()
+            .partition(|kept| all || self.of.iter().all(|(_, source)| source != kept));
+        self.kept = kept;
+        for name in &gone {
+            self.forget(name);
+        }
+        gone
+    }
+
     /// A column has another value now, which may have been read from a list of one.
+    #[verus_spec(
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none(),
+    )]
     pub(super) fn forget(&mut self, name: &str) {
-        self.says(name, false);
-        self.of
-            .retain(|(copy, source)| copy != name && source != name);
+        set_apart(&mut self.of, self.lists, &mut self.others, name);
+        if !self.kept.is_empty() {
+            self.keep_no_more(name);
+        }
+    }
+
+    // unproved(pending #5243): no stage that is covered keeps a column for a copy
+    #[verus_verify(external_body)]
+    fn keep_no_more(&mut self, name: &str) {
         self.kept.retain(|kept| kept != name);
     }
 
     /// What columns set to these terms get. A hidden column is no source: the
     /// stages after it take its name for others.
+    // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+    #[verus_verify(external_body)]
     pub(super) fn made(&self, set: &[(String, Term)]) -> Vec<(String, Gets)> {
         set.iter()
             .map(|(name, term)| {
@@ -106,6 +158,44 @@ impl Copies {
             .collect()
     }
 
+    /// The copies after a stage that sets columns, and leaves all the others.
+    #[verus_spec(
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none(),
+    )]
+    pub(super) fn all_stay(&mut self, made: Vec<(String, Gets)>) {
+        if self.kept.is_empty() {
+            follow_all(&mut self.of, self.lists, &mut self.others, made);
+        } else {
+            self.kept_all_stay(made);
+        }
+    }
+
+    // unproved(pending #5243): no stage that is covered keeps a column for a copy
+    #[verus_verify(external_body)]
+    fn kept_all_stay(&mut self, made: Vec<(String, Gets)>) {
+        self.after(made, |_| true);
+    }
+}
+
+impl Copies {
+    /// Whether a list of one is told from its element in the column that has this
+    /// one's value as it came.
+    pub(super) fn has_list(&self, name: &str) -> bool {
+        self.lists != self.others.contains(self.source(name))
+    }
+
+    /// Says whether a column has its lists.
+    pub(super) fn says(&mut self, name: &str, has_list: bool) {
+        say(self.lists, &mut self.others, name, has_list);
+    }
+
+    /// The column that has this one's value as it came: itself, or what it copies.
+    pub(super) fn source<'a>(&'a self, name: &'a str) -> &'a str {
+        let found = self.of.iter().find(|(copy, _)| copy == name);
+        found.map_or(name, |(_, source)| source)
+    }
+
     /// The copies after a stage that sets columns, and leaves of the others those
     /// that `stays` holds of. It gives the columns that have to stay all the same,
     /// for a copy whose list is made rows of later.
@@ -115,52 +205,89 @@ impl Copies {
         stays: impl Fn(&str) -> bool,
     ) -> Vec<String> {
         let set: BTreeSet<String> = made.iter().map(|(name, _)| name.clone()).collect();
-        self.of
-            .retain(|(copy, _)| !set.contains(copy) && stays(copy));
-        for (name, gets) in made {
-            self.says(&name, matches!(gets, Gets::List));
-            if let Gets::Copy(source) = gets {
-                self.of.push((name, source));
-            }
-        }
-        let mut held: Vec<String> = Vec::new();
-        let wanted = &self.wanted;
-        self.of.retain(|(copy, source)| {
-            if set.contains(source) {
-                return false;
-            }
-            if stays(source) {
-                return true;
-            }
-            if !wanted.contains(copy) {
-                return false;
-            }
-            if !held.contains(source) {
-                held.push(source.clone());
-            }
-            true
-        });
+        let (of, others) = (&mut self.of, &mut self.others);
+        let held = follow(of, self.lists, others, &self.wanted, made, &stays);
         self.kept.retain(|kept| !set.contains(kept) && stays(kept));
         self.kept.extend(held.iter().cloned());
         held
     }
+}
 
-    /// Takes the columns out that are in the rows for a copy: all of them, or those
-    /// that have no copy left.
-    pub(super) fn let_go(&mut self, all: bool) -> Vec<String> {
-        let (gone, kept) = std::mem::take(&mut self.kept)
-            .into_iter()
-            .partition(|kept| all || self.of.iter().all(|(_, source)| source != kept));
-        self.kept = kept;
-        for name in &gone {
-            self.forget(name);
-        }
-        gone
+/// Says whether a column has its lists, where the others have them or not.
+fn say(lists: bool, others: &mut BTreeSet<String>, name: &str, has_list: bool) {
+    if lists == has_list {
+        others.remove(name);
+    } else {
+        others.insert(name.to_owned());
     }
+}
+
+/// A column is no copy and has none, and has no list.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn set_apart(
+    of: &mut Vec<(String, String)>,
+    lists: bool,
+    others: &mut BTreeSet<String>,
+    name: &str,
+) {
+    say(lists, others, name, false);
+    of.retain(|(copy, source)| copy != name && source != name);
+}
+
+/// [`follow`], where every other column stays.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn follow_all(
+    of: &mut Vec<(String, String)>,
+    lists: bool,
+    others: &mut BTreeSet<String>,
+    made: Vec<(String, Gets)>,
+) {
+    follow(of, lists, others, &BTreeSet::new(), made, &|_| true);
+}
+
+/// The copies after a stage that makes columns, and leaves of the others those that `stays`
+/// holds of. It gives the sources that do not stay, of copies that are wanted.
+fn follow(
+    of: &mut Vec<(String, String)>,
+    lists: bool,
+    others: &mut BTreeSet<String>,
+    wanted: &BTreeSet<String>,
+    made: Vec<(String, Gets)>,
+    stays: &impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let set: BTreeSet<String> = made.iter().map(|(name, _)| name.clone()).collect();
+    of.retain(|(copy, _)| !set.contains(copy) && stays(copy));
+    for (name, gets) in made {
+        say(lists, others, &name, matches!(gets, Gets::List));
+        if let Gets::Copy(source) = gets {
+            of.push((name, source));
+        }
+    }
+    let mut held: Vec<String> = Vec::new();
+    of.retain(|(copy, source)| {
+        if set.contains(source) {
+            return false;
+        }
+        if stays(source) {
+            return true;
+        }
+        if !wanted.contains(copy) {
+            return false;
+        }
+        if !held.contains(source) {
+            held.push(source.clone());
+        }
+        true
+    });
+    held
 }
 
 /// The columns whose lists some stage makes rows of, by each name that they have on
 /// the way there.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
 pub(super) fn wanted(stages: &[Stage]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for stage in stages.iter().rev() {
@@ -210,5 +337,79 @@ fn named(mut of: &Expr) -> Option<&str> {
             },
             _ => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(of: &str) -> String {
+        of.to_owned()
+    }
+
+    fn some() -> Copies {
+        let mut some = Copies::of_source();
+        some.of = vec![(text("f"), text("d")), (text("g"), text("e"))];
+        some
+    }
+
+    /// A column that is set anew has no list, is no copy, and has none.
+    #[test]
+    fn a_column_set_anew_is_no_copy_and_has_none() {
+        let mut table = some();
+        table.forget("d");
+        assert!(!table.has_list("d") && table.has_list("e"));
+        assert_eq!(table.of, [(text("g"), text("e"))]);
+        table.forget("g");
+        assert!(table.of.is_empty());
+        table.kept = vec![text("a"), text("b")];
+        table.forget("a");
+        assert_eq!(table.kept, [text("b")]);
+    }
+
+    /// Where every other column stays, the copies are those that `after` leaves, with a
+    /// column there for a copy or without one.
+    #[test]
+    fn the_copies_where_all_stay_are_those_of_any_stage() {
+        let made = || {
+            vec![
+                (text("d"), Gets::Value),
+                (text("h"), Gets::Copy(text("e"))),
+                (text("l"), Gets::List),
+            ]
+        };
+        for kept in [vec![], vec![text("e"), text("d")]] {
+            let (mut one, mut other) = (some(), some());
+            (one.kept, other.kept) = (kept.clone(), kept);
+            one.all_stay(made());
+            let held = other.after(made(), |_| true);
+            assert!(held.is_empty());
+            assert_eq!(one.of, [(text("g"), text("e")), (text("h"), text("e"))]);
+            assert_eq!(one.of, other.of);
+            assert_eq!(one.kept, other.kept);
+            assert_eq!(one.others, other.others);
+            assert!(!one.has_list("d") && one.has_list("l") && one.has_list("h"));
+        }
+    }
+
+    /// What a set column gets is told by its term: a column's own value, but for a hidden
+    /// one's, a value that shows a list of one, or any other.
+    #[test]
+    fn what_a_column_gets_is_told_by_its_term() {
+        let field = |name: &str| (text("x"), Term::field(name, None));
+        let get = Term::call("get", vec![Term::field("d", None), Term::text("k")]);
+        let sum = Term::call("lower", vec![Term::field("d", None)]);
+        let set = [
+            field("f"),
+            field("sort::1"),
+            (text("y"), get),
+            (text("z"), sum),
+        ];
+        let made = some().made(&set);
+        assert!(matches!(&made[0], (x, Gets::Copy(d)) if x == "x" && d == "d"));
+        assert!(matches!(made[1].1, Gets::Value));
+        assert!(matches!(made[2].1, Gets::List));
+        assert!(matches!(made[3].1, Gets::Value));
     }
 }

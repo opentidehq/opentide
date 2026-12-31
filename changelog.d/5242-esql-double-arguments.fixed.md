@@ -1,0 +1,1 @@
+- **ES|QL's `POW` always gives a `double`** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). `POW(10, 20)` was null, because no `long` holds the result, and is `1.0E20` in Elasticsearch. `COS`, `SIN`, `TAN`, `SQRT`, `LOG10` and `ATAN2` round a `long` past 2^53 to a `double` first, as Elasticsearch does.

@@ -43,6 +43,7 @@ mod setup;
 mod shape;
 #[cfg(verus_keep_ghost)]
 mod spelled;
+mod stamps;
 mod tail;
 mod times;
 mod trims;
