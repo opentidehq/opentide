@@ -11,6 +11,9 @@
 //! placeholder is asked for only where that is one value (`says_line`). [`lemma_linked_lines`] and
 //! [`lemma_window_lines`] are the theorems of `linked` and `by_window` with that.
 //!
+//! That no test is left out follows from how `Lowering::sort_lines` sorts the lines
+//! ([`lemma_sorted_lines`]), if `definitions` used just the lines that assign a placeholder.
+//!
 //! Not proved: that the lowering hands the lines on so, which needs `Lowering::definitions` and
 //! which inputs a line is said of. Left out: a placeholder that is assigned from a function, a data
 //! table's column, another placeholder, or a field without a variable; a search whose setting
@@ -54,6 +57,7 @@ use super::meaning::stages::reads::{match_by, named, sides, uses, variables};
 use super::members::{each_holds, lemma_key_equal, member_of, options_of, row_of_member, stands};
 use super::paired::{Link, spine, vars_of};
 use super::query::{Events, Window};
+use super::sorting::{Place, Sorting, among, filters_on, sorts};
 use super::spans::Lie;
 use super::windowed::starts_some;
 use crate::made::says_plan;
@@ -1456,6 +1460,102 @@ pub(super) proof fn lemma_window_lines(
         p,
         at,
     );
+}
+
+/// Whether an input is one of the joins.
+pub(super) open spec fn is_joined(chain: Chained, k: usize) -> bool {
+    exists|a: int| 0 <= a < chain.len() && (#[trigger] chain[a]).0 == k
+}
+
+/// Which line of the query each filter, key and condition of the joins is of, from how
+/// `Lowering::sort_lines` sorted the lines: `at` is the place in the query of each line it was
+/// given, `had` what `definitions` had made.
+pub(super) open spec fn lines_of(
+    of: Lines,
+    by: Sorting,
+    at: Seq<int>,
+    chain: Chained,
+    feds: Seq<Fed>,
+    had: Events,
+    now: Events,
+) -> bool {
+    let filters = |a: int| had.filters@[chain[a].0 as int]@.len() as int;
+    &&& forall|a: int, g: int|
+        0 <= a < chain.len() && 0 <= g < by.filters[chain[a].0 as int].len() ==> filters(a) + g
+            < feds[a].tests.len() && (of.filters)(a, filters(a) + g) == Sifts::Line(
+            at[#[trigger] by.filters[chain[a].0 as int][g]],
+        )
+    &&& forall|g: int|
+        0 <= g < by.pairs.len() ==> (of.pairs)(had.pairs@.len() + g) == at[#[trigger] by.pairs[g]]
+    &&& forall|g: int|
+        0 <= g < by.wheres.len() ==> exists|k: int, h: int|
+            0 < k < chain.len() && 0 <= h < chain[k].1@.len() && #[trigger] (of.wheres)(k, h)
+                == at[#[trigger] by.wheres[g]]
+}
+
+/// No test of the query is left out, where `Lowering::sort_lines` sorted the lines and
+/// `definitions` used those that assign a placeholder: each is a filter, a key or a condition.
+pub(super) proof fn lemma_sorted_lines(
+    ctx: Ctx,
+    lines: Seq<&Part>,
+    at: Seq<int>,
+    used: Seq<bool>,
+    had: Events,
+    now: Events,
+    by: Sorting,
+    chain: Chained,
+    feds: Seq<Fed>,
+    of: Lines,
+    i: int,
+)
+    requires
+        sorts(lines, used, lines.len() as int, had, now, by),
+        at.len() == lines.len(),
+        forall|e: int| #[trigger] is_line(ctx.query, e) ==> at.contains(e),
+        forall|n: int| 0 <= n < at.len() ==> used[n] == !is_test(ctx.query, #[trigger] at[n]),
+        forall|n: int|
+            0 <= n < lines.len() ==> (#[trigger] by.places[n] matches Place::Below(on) ==> on.len()
+                > 0 && on[0] < had.filters@.len()),
+        forall|k: usize| k < had.filters@.len() ==> #[trigger] is_joined(chain, k),
+        feds.len() == chain.len(),
+        lines_of(of, by, at, chain, feds, had, now),
+        is_test(ctx.query, i),
+    ensures
+        sifted_by(feds, of, Sifts::Line(i)) || (exists|m: int|
+            0 <= m < now.pairs@.len() && #[trigger] (of.pairs)(m) == i) || exists|k: int, g: int|
+            0 < k < chain.len() && 0 <= g < chain[k].1@.len() && #[trigger] (of.wheres)(k, g) == i,
+{
+    assert(is_line(ctx.query, i));
+    let n = choose|n: int| 0 <= n < at.len() && at[n] == i;
+    assert(!used[n]);
+    match by.places[n] {
+        Place::Used => {},
+        Place::Below(on) => {
+            let k = on[0];
+            assert(among(on, k as int));
+            assert(is_joined(chain, k));
+            assert(filters_on(by.places, k as int)(n));
+            assert(by.filters[k as int].contains(n));
+            let g = choose|g: int|
+                0 <= g < by.filters[k as int].len() && by.filters[k as int][g] == n;
+            let a = choose|a: int| 0 <= a < chain.len() && (#[trigger] chain[a]).0 == k;
+            let h = had.filters@[k as int]@.len() as int + g;
+            assert(at[by.filters[chain[a].0 as int][g]] == i);
+            assert((of.filters)(a, h) == Sifts::Line(i));
+        },
+        Place::Key => {
+            let key = |i: int| by.places[i] is Key;
+            assert(key(n));
+            let g = choose|g: int| 0 <= g < by.pairs.len() && by.pairs[g] == n;
+            assert((of.pairs)(had.pairs@.len() + g) == i);
+        },
+        Place::Where => {
+            let other = |i: int| by.places[i] is Where;
+            assert(other(n));
+            let g = choose|g: int| 0 <= g < by.wheres.len() && by.wheres[g] == n;
+            assert(at[by.wheres[g]] == i);
+        },
+    }
 }
 
 /// The rule of two events that share an address, one of them a login: `$e1.principal.ip = $ip`,
