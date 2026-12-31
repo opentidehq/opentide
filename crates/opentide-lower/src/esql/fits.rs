@@ -52,8 +52,7 @@
 //! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, `CASE` of two arguments or more
 //! (`case_proof`), the comparisons of a
 //! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`), of two
-//! values (`equal`) and the `IN` of values (`one_of`). `comparison` is proved for
-//! `==` and `!=`: the order of two values is not (`ordered`).
+//! values (`equal`, `ordered`) and the `IN` of values (`one_of`).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -1374,7 +1373,6 @@ pub(super) open spec fn agrees_compared_casing(
 ///
 /// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
 ///   aggregates are not proved.
-/// - An order: `ordered` is not proved. `==` and `!=` are, by `comparison`.
 /// - An `AND`, `OR` or `NOT` with a comparison in it: what `contradict`,
 ///   `shares` and `lone` find of it is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
@@ -1400,7 +1398,6 @@ pub(super) open spec fn agrees_compared_casing(
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
-        Says::Compare(op, ..) => !(op is Eq || op is Ne),
         // What an `AND` says of a column and what one `OR` shares are read of the
         // comparisons in it, which no proof here follows yet.
         Says::All(_) | Says::Any(_) | Says::Not(_) => holds_comparison(of),
@@ -1918,6 +1915,7 @@ pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
 /// value of the type is left to the engine's refusal.
 pub(super) open spec fn gives_converted(of: Val, to: Ty, r: Val) -> bool {
     &&& r.one == of.one || r.one
+    &&& r.ty == of.ty || r.ty == to
     &&& plainly(of.term.formal()) ==> plainly(
         r.term.formal(),
     )
