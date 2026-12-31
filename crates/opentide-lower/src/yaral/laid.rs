@@ -12,34 +12,43 @@ use opentide_semantics::env::{Scope, Stop, Table};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, one};
+use opentide_semantics::value::{Record, Text, Value, one};
 use opentide_yaral::reading::Path;
 use vstd::prelude::*;
 
+use super::beside::{
+    answers, beside, gives_some, lemma_own_has, lemma_own_push, lemma_reading_plain, own_of,
+};
 use super::event_rows::{
     Layout, event_shaped, has_no_element, laid, lemma_among, lists_at, many, opens_well,
     reads_well, whole_of,
 };
-use super::fields::{Input, Raw, Source};
+use super::fields::{Input, Raw, Source, picks_beside};
 use super::fits::own_root;
 use super::meaning::asked::{Asked, From, Root, Step, Typing};
-use super::meaning::fields::{rootless, start, step_of, steps_of, zero};
-use super::meaning::stages::copies::copies_of;
+use super::meaning::fields::{
+    dotted, elements, has_key, item, keyed, looked, own_column, root_of, rootless, start, step_of,
+    stepped, steps_of, takes_list, zero,
+};
+use super::meaning::stages::copies::{Copy, along, copies_from, copies_of, path_copies};
 use super::node_rows::{
     all_lists, chained, copied_plainly, copies_by, event_of, last_of, lemma_lists_from,
     lemma_meant_copies, lemma_unnested_rows, level_as, lists_read, made_as, reading_right,
     rows_of_event,
 };
-use super::opened::{each_of, is_list, last_open, lists_from};
-use super::own::{column_read, lemma_steps_between, names_only, repeated_at};
+use super::opened::{each_of, is_list, last_open, lemma_each_itself, lists_from};
+use super::own::{
+    cell_of, column_read, lemma_steps_between, lemma_walked_places, names_only, repeated_at,
+};
 use super::spelled::unique::reader_steps;
-use super::spelled::walked;
+use super::spelled::{all_said, walked};
 use super::unnested::{
-    Reading, column_of, depth_of, element_of, lemma_column_unique, lemma_depth,
+    Reading, column_of, depth_of, element_of, filling, lemma_column_unique, lemma_depth,
     lemma_element_unique, level_of, readable, source_of, stem_of,
 };
 use crate::form::Term;
 use crate::made::says_plan;
+use crate::told::worth;
 
 verus! {
 
@@ -640,11 +649,162 @@ pub(super) proof fn lemma_opens_meant(depths: Depths, l: Layout, read: Seq<Path>
     }
 }
 
-/// The rows of an input that `fields::Input::read` made of paths of names, whose node is
+/// Whether the meaning makes no copy of an event for a path: it is the event's own id or
+/// time, it has a key, or each repeated field on its way has a place behind it.
+pub(super) open spec fn copies_none(from: From, path: Path) -> bool {
+    let under = rootless(steps_of(path));
+    ||| from is Stage || from is Table
+    ||| has_key(under)
+    ||| own_column(from, steps_of(path)) is Some
+    ||| none_opened(start(root_of(from, steps_of(path))), under)
+}
+
+/// A path with a place or a key for which `Input::read` unnests nothing is one for which the
+/// meaning makes no copy.
+pub(super) proof fn lemma_beside_none(
+    from: From,
+    path: Path,
+    raw: Seq<Raw>,
+    typed: Seq<super::fields::Step>,
+)
+    requires
+        raw.map_values(|step: Raw| step_of(step)) == rootless(steps_of(path)),
+        all_said(typed) == walked(root_of(from, steps_of(path)), raw).steps,
+        picks_beside(typed, false),
+    ensures
+        copies_none(from, path),
+{
+    let root = root_of(from, steps_of(path));
+    let under = rootless(steps_of(path));
+    if !has_key(under) {
+        assert forall|k: int| 0 <= k < raw.len() implies !((#[trigger] raw[k]) is Key) by {
+            assert(under[k] == step_of(raw[k]));
+        }
+        lemma_walked_places(root, raw);
+        assert forall|k: int|
+            0 <= k < under.len() && #[trigger] repeated_at(
+                start(root),
+                under,
+                k,
+            ) implies takes_list(under.skip(k + 1)) by {
+            assert(all_said(typed)[k] == super::spelled::said(typed[k]));
+            assert(!(typed[k] matches super::fields::Step::Field { repeated, .. } && repeated));
+            assert(under[k + 1] == step_of(raw[k + 1]));
+        }
+        assert(none_opened(start(root), under));
+    }
+}
+
+/// Whether each repeated field among some steps is taken as the list it is.
+pub(super) open spec fn none_opened(of: Typing, steps: Seq<Step>) -> bool {
+    forall|k: int|
+        0 <= k < steps.len() && #[trigger] repeated_at(of, steps, k) ==> takes_list(
+            steps.skip(k + 1),
+        )
+}
+
+/// The paths of some for which the meaning makes copies.
+pub(super) open spec fn copying(from: From, read: Seq<Path>) -> Seq<Path> {
+    read.filter(|p: Path| !copies_none(from, p))
+}
+
+/// A walk that takes each list as it is leaves a copy as it was.
+proof fn lemma_along_none(
+    copy: Copy,
+    of: Typing,
+    value: Value,
+    before: Text,
+    names: Seq<Text>,
+    steps: Seq<Step>,
+)
+    requires
+        none_opened(of, steps),
+    ensures
+        along(copy, of, value, before, names, steps) == seq![copy],
+    decreases steps.len(),
+{
+    if steps.len() > 0 {
+        let (next, repeated) = stepped(of, steps[0]);
+        let rest = steps.skip(1);
+        assert(steps.take(0) =~= Seq::<Step>::empty());
+        assert(repeated_at(of, steps, 0) == repeated);
+        assert forall|k: int|
+            0 <= k < rest.len() && #[trigger] repeated_at(next, rest, k) implies takes_list(
+            rest.skip(k + 1),
+        ) by {
+            assert(steps.take(k + 1)[0] == steps[0]);
+            assert(steps.take(k + 1).skip(1) =~= rest.take(k));
+            assert(rest[k] == steps[k + 1]);
+            assert(repeated_at(of, steps, k + 1));
+            assert(steps.skip(k + 2) =~= rest.skip(k + 1));
+        }
+        let none = Seq::<char>::empty();
+        match steps[0] {
+            Step::Name(name) => {
+                let full = dotted(before, name);
+                let down = names.push(name);
+                let items = elements(looked(value, full));
+                if repeated {
+                    assert(takes_list(steps.skip(0int + 1)));
+                    lemma_along_none(copy, next, Value::List(items), none, down, rest);
+                } else {
+                    lemma_along_none(copy, next, value, full, down, rest);
+                }
+            },
+            Step::Key(key) => {
+                lemma_along_none(copy, next, keyed(looked(value, before), key), none, names, rest);
+            },
+            Step::Place(at) => {
+                let picked = item(elements(looked(value, before)), at);
+                lemma_along_none(copy, next, picked, none, names, rest);
+            },
+        }
+    }
+}
+
+/// The copies for some paths are those for the ones of them that make any.
+proof fn lemma_copies_of_copying(from: From, e: Record, read: Seq<Path>, first: Copy)
+    ensures
+        copies_from(from, e, read, first) == copies_from(from, e, copying(from, read), first),
+    decreases read.len(),
+{
+    reveal(Seq::filter);
+    if read.len() > 0 {
+        let (less, path) = (read.drop_last(), read.last());
+        lemma_copies_of_copying(from, e, less, first);
+        let cs = copies_from(from, e, less, first);
+        if copies_none(from, path) {
+            let f = |c: Copy| path_copies(from, e, read.last(), c);
+            assert forall|i: int| 0 <= i < cs.len() implies #[trigger] f(cs[i]) == seq![cs[i]] by {
+                if none_opened(start(root_of(from, steps_of(path))), rootless(steps_of(path))) {
+                    lemma_along_none(
+                        cs[i],
+                        start(root_of(from, steps_of(path))),
+                        Value::Map(e),
+                        Seq::empty(),
+                        Seq::empty(),
+                        rootless(steps_of(path)),
+                    );
+                }
+            }
+            lemma_each_itself(cs, f);
+        } else {
+            let kept = copying(from, less).push(path);
+            assert(kept.drop_last() =~= copying(from, less));
+            assert(copying(from, read) == kept);
+        }
+    } else {
+        assert(copying(from, read) =~= Seq::empty());
+    }
+}
+
+/// The rows of an input that `fields::Input::read` made of paths, whose node is
 /// `j` over that of its source (`fields::Input::plan`): it stops where its source does,
 /// and else has, for each event of the source in turn, one row for each copy that the
-/// meaning makes of the event for the paths `read`, as often, in which each path that the
-/// input has a column for has the value that it has in the copy.
+/// meaning makes of the event for the paths `read`, as often, in which each path of names
+/// that the input has a column for has the value that it has in the copy. Of a path in
+/// `read` for which the meaning makes no copy nothing is asked, and of the column of one
+/// with a place or a key nothing is said.
 pub(super) proof fn lemma_input_copies(
     q: Asked,
     w: World,
@@ -660,10 +820,13 @@ pub(super) proof fn lemma_input_copies(
         q.env == w.env,
         one(zero(q, Typing::Unknown)) == zero(q, Typing::Unknown),
         laid_out(input.depths@, message_at(input.source)),
-        opens_for(input.depths@, message_at(input.source), unders(read)),
+        opens_for(input.depths@, message_at(input.source), unders(copying(came, read))),
         forall|i: int|
-            0 <= i < read.len() ==> copied_plainly(came, own_root(input.source), #[trigger] read[i])
-                && reader_steps(rootless(steps_of(read[i]))),
+            0 <= i < read.len() ==> copies_none(came, #[trigger] read[i]) || copied_plainly(
+                came,
+                own_root(input.source),
+                read[i],
+            ) && reader_steps(rootless(steps_of(read[i]))),
         chained(
             input.depths@,
             j,
@@ -680,7 +843,7 @@ pub(super) proof fn lemma_input_copies(
             Ok(events) => {
                 let l = out.0;
                 let n = l.reads.len() as int;
-                let gives = event_of(q, l, n, many(l, n));
+                let gives = event_of(w, at, l, input.depths@, n, many(l, n));
                 &&& table(w, p, at) == Ok::<Table, Stop>(each_of(events, gives))
                 &&& forall|i: int|
                     0 <= i < events.len() && event_shaped(l, events[i].row) && has_no_element(
@@ -702,15 +865,19 @@ pub(super) proof fn lemma_input_copies(
     let root = own_root(input.source);
     let l = choose|l: Layout| l.of == of && laid(l) && #[trigger] made_as(input.depths@, l);
     let source = lemma_unnested_rows(q, w, l, input.depths@, root, came, from, j, p, at);
-    assert forall|i: int| 0 <= i < read.len() implies names_only(
-        rootless(steps_of(#[trigger] read[i])),
-    ) && reader_steps(rootless(steps_of(read[i]))) by {
-        assert(copied_plainly(came, root, read[i]));
+    let some = copying(came, read);
+    assert forall|i: int| 0 <= i < some.len() implies copied_plainly(came, root, #[trigger] some[i])
+        && names_only(rootless(steps_of(some[i]))) && reader_steps(rootless(steps_of(some[i]))) by {
+        read.lemma_filter_contains_rev(|p: Path| !copies_none(came, p), some[i]);
+        let k = choose|k: int| 0 <= k < read.len() && read[k] == some[i];
+        assert(copies_none(came, read[k]) || copied_plainly(came, root, read[k]));
+        read.lemma_filter_pred(|p: Path| !copies_none(came, p), i);
     }
-    lemma_opens_meant(input.depths@, l, read);
+    lemma_opens_meant(input.depths@, l, some);
     assert forall|e: Record| #[trigger]
         copies_by(l, e).to_multiset() == copies_of(came, e, read).to_multiset() by {
-        lemma_meant_copies(l, root, came, e, read);
+        lemma_meant_copies(l, root, came, e, some);
+        lemma_copies_of_copying(came, e, read, Map::empty());
     }
     (l, source)
 }
@@ -924,19 +1091,126 @@ pub(super) proof fn lemma_set_more(
     ) by {
         assert(level_as(a[e], of, l.reads[e], l.lists[e]));
         if e == d {
-            assert forall|i: int| 0 <= i < m.reads[d].len() implies (#[trigger] b[d].0@[i]).0@
-                == column_of(of, m.reads[d][i]) && reading_right(
-                of,
-                b[d].0@[i].1,
-                m.reads[d][i],
-            ) by {
+            let one = b[d].0@.last();
+            lemma_reading_plain(of, r);
+            assert(b[d].0@ =~= a[d].0@.push(one));
+            lemma_own_push(a[d].0@, one);
+            let (own, was) = (own_of(b[d].0@), own_of(a[d].0@));
+            assert forall|i: int| 0 <= i < m.reads[d].len() implies (#[trigger] own[i]).0@
+                == column_of(of, m.reads[d][i]) && reading_right(of, own[i].1, m.reads[d][i]) by {
                 if i < l.reads[d].len() {
+                    assert(own[i] == was[i]);
+                }
+            }
+            assert forall|i: int|
+                0 <= i < b[d].0@.len() && beside((#[trigger] b[d].0@[i]).0@) implies answers(
+                b[d].0@[i].1,
+            ) by {
+                if i < a[d].0@.len() {
                     assert(b[d].0@[i] == a[d].0@[i]);
                 }
             }
         }
     }
     assert(made_as(b, m));
+}
+
+/// So does one column more of a path with a place or a key, that always has some value.
+pub(super) proof fn lemma_set_beside(
+    a: Depths,
+    b: Depths,
+    of: Typing,
+    d: int,
+    name: Text,
+    term: Term,
+)
+    requires
+        0 <= d < a.len(),
+        b.len() == a.len(),
+        forall|e: int| 0 <= e < a.len() && e != d ==> #[trigger] b[e] == a[e],
+        b[d].1@ == a[d].1@,
+        b[d].0@.len() == a[d].0@.len() + 1,
+        forall|i: int| 0 <= i < a[d].0@.len() ==> #[trigger] b[d].0@[i] == a[d].0@[i],
+        b[d].0@[a[d].0@.len() as int].0@ == name,
+        b[d].0@[a[d].0@.len() as int].1 == term,
+        laid_out(a, of),
+        beside(name),
+        answers(term),
+    ensures
+        laid_out(b, of),
+{
+    let l = choose|l: Layout| l.of == of && laid(l) && #[trigger] made_as(a, l);
+    assert forall|e: int| 0 <= e < b.len() implies level_as(
+        #[trigger] b[e],
+        of,
+        l.reads[e],
+        l.lists[e],
+    ) by {
+        assert(level_as(a[e], of, l.reads[e], l.lists[e]));
+        if e == d {
+            let one = b[d].0@.last();
+            assert(b[d].0@ =~= a[d].0@.push(one));
+            lemma_own_push(a[d].0@, one);
+            assert forall|i: int|
+                0 <= i < b[d].0@.len() && beside((#[trigger] b[d].0@[i]).0@) implies answers(
+                b[d].0@[i].1,
+            ) by {
+                if i < a[d].0@.len() {
+                    assert(b[d].0@[i] == a[d].0@[i]);
+                }
+            }
+        }
+    }
+    assert(made_as(b, l));
+}
+
+/// Each column of a layout has some value, whatever the row.
+pub(super) proof fn lemma_laid_gives(q: Asked, w: World, depths: Depths, of: Typing)
+    requires
+        q.env == w.env,
+        laid_out(depths, of),
+    ensures
+        forall|d: int, k: int, s: Scope|
+            #![trigger gives_some(w, depths[d].0@[k].1, s)]
+            0 <= d < depths.len() && 0 <= k < depths[d].0@.len() ==> gives_some(
+                w,
+                depths[d].0@[k].1,
+                s,
+            ),
+{
+    let l = choose|l: Layout| l.of == of && laid(l) && #[trigger] made_as(depths, l);
+    assert forall|d: int, k: int, s: Scope|
+        #![trigger gives_some(w, depths[d].0@[k].1, s)]
+        0 <= d < depths.len() && 0 <= k < depths[d].0@.len() implies gives_some(
+        w,
+        depths[d].0@[k].1,
+        s,
+    ) by {
+        let set = depths[d].0@;
+        assert(level_as(depths[d], of, l.reads[d], l.lists[d]));
+        if beside(set[k].0@) {
+            assert(answers(set[k].1));
+        } else {
+            lemma_own_has(set);
+            let own = own_of(set);
+            assert(own.contains(set[k]));
+            let i = choose|i: int| 0 <= i < own.len() && own[i] == set[k];
+            let r = l.reads[d][i];
+            assert(own[i].0@ == column_of(of, r));
+            assert(worth(w, set[k].1, s, filling(q, of, r, cell_of(s, source_of(of, r)))));
+        }
+    }
+}
+
+/// Where nothing more is unnested, what is unnested is still what the paths go through.
+pub(super) proof fn lemma_opens_for_kept(now: Depths, was: Depths, of: Typing, read: Seq<Seq<Step>>)
+    requires
+        opens_more(now, was),
+        opens_more_none(now, was),
+        opens_for(was, of, read),
+    ensures
+        opens_for(now, of, read),
+{
 }
 
 /// One list more that is unnested leaves it a layout.
@@ -969,7 +1243,13 @@ pub(super) proof fn lemma_open_more(
     let m = Layout { of, reads: l.reads, lists: l.lists.update(d, l.lists[d].push(list)) };
     let w = whole_of(list);
     assert(level_as(a[d], of, l.reads[d], l.lists[d]));
-    let i = choose|i: int| 0 <= i < a[d].0@.len() && (#[trigger] a[d].0@[i]).0@ == column;
+    let n = choose|n: int| 0 <= n < a[d].0@.len() && (#[trigger] a[d].0@[n]).0@ == column;
+    lemma_reading_plain(of, w);
+    lemma_own_has(a[d].0@);
+    let own = own_of(a[d].0@);
+    assert(own.contains(a[d].0@[n]));
+    let i = choose|i: int| 0 <= i < own.len() && own[i] == a[d].0@[n];
+    assert(own[i].0@ == column_of(of, l.reads[d][i]));
     assert(reads_well(l, d, l.reads[d][i]));
     lemma_column_unique(of, l.reads[d][i], w);
     assert(l.reads[d].contains(w));

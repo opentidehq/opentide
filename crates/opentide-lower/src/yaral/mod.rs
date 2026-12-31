@@ -15,6 +15,8 @@ mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
 mod arrays;
+#[cfg(verus_keep_ghost)]
+mod beside;
 mod boxed;
 mod boxes;
 mod captures;
@@ -60,6 +62,7 @@ mod own_rows;
 mod page;
 mod parts;
 mod patterns;
+mod picks;
 mod plans;
 mod quantify;
 mod query;
