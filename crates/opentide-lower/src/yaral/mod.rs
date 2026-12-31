@@ -16,6 +16,7 @@ mod boxed;
 mod boxes;
 mod catalogue;
 mod clauses;
+mod coded;
 mod columns;
 mod compare;
 mod exists;

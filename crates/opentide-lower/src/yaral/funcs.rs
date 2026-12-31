@@ -22,7 +22,6 @@ use opentide_yaral::reading::Argument as Written;
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
 use super::NEST;
 use super::aggs::AGGREGATES;
 #[cfg(verus_keep_ghost)]
@@ -30,6 +29,9 @@ use super::boxes::{
     box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, lemma_simple_has_no_each,
     readable, readable_one, simple,
 };
+#[cfg(verus_keep_ghost)]
+use super::coded::{as_flagged, speaks_of, terms_of};
+use super::coded::{cut_at, first_written, in_a_row, text_or_default};
 use super::expr::is_literal;
 #[cfg(verus_keep_ghost)]
 use super::expr::{
@@ -48,8 +50,9 @@ use super::meaning::asked::{Asked, Defined, defined};
 use super::meaning::fields::column_value;
 #[cfg(verus_keep_ghost)]
 use super::meaning::functions::{
-    argument, call_value, coded, folded, found_in, has_metric_argument, letter_case,
-    metric_argument, takes, tests_text, text_or, vendor_told,
+    argument, as_string, call_value, coalesce, coded, coded_of, concat, folded, found_in,
+    has_metric_argument, letter_case, literal_at, metric_argument, settings_written, split_text,
+    takes, tests_text, text_or, vendor_told,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -63,6 +66,8 @@ use super::parts::{children, lemma_child_below, preorder, takes_list_of, values_
 use super::patterns::{groups, patterns_of, replacement};
 use super::times::zone_of;
 use super::{Ctx, Lowering};
+#[cfg(verus_keep_ghost)]
+use crate::called::all_worth;
 #[cfg(verus_keep_ghost)]
 use crate::fill::{Hole, expression_gives, has, number};
 use crate::form::{
@@ -264,15 +269,32 @@ pub(super) open spec fn is_boxed(call: Call) -> bool {
     }
 }
 
+/// Whether a part is a string literal that has a text.
+spec fn is_text(part: Part) -> bool {
+    part.is matches Kind::Text(readings) && (readings@.len() == 1 || readings@.len() == 2)
+}
+
+/// Whether a call is one of the functions of texts that [`super::coded`] makes, written
+/// as it takes them. For later: `strings.split` by `""`.
+pub(super) open spec fn of_texts(part: Part, call: Call, depth: nat) -> bool {
+    let (name, many) = (call.name@, call.args@.len());
+    &&& !refused(call)
+    &&& ((name == "strings.concat"@ || name == "strings.coalesce"@) && many > 0) || (name
+        == "cast.as_string"@ && 1 <= many <= 2) || (name == "strings.split"@ && (many == 1 || (many
+        == 2 && depth + 1 < depth_limit() && (children(part)[1].is matches Kind::Text(readings)
+        && readings@.len() == 1 && readings@[0]@.len() > 0))))
+}
+
 /// Whether [`Lowering::call_value`] and [`Lowering::call_truth_of`] are proved of a
-/// call: one that is a box, and one whose row in the profile is an expression or a test
-/// of values, where each argument is proved. For later: `re.regex`, `math.log`, the functions of
+/// call: one that is a box, one whose row in the profile is an expression or a test
+/// of values, and a function of texts that is made in code, where each argument is proved. For later: `re.regex`, `math.log`, the functions of
 /// arrays, and those that the profile leaves to code and to the vendor.
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 1nat,
 {
     part.is matches Kind::Call(call) && (is_boxed(call) || (match defined(call.name@) {
         Some(Defined::Value(_)) | Some(Defined::Test(_)) => true,
+        Some(Defined::Here) => of_texts(part, call, depth),
         _ => false,
     } && call.name@ != "re.regex"@ && call.name@ != "math.log"@ && !takes_list_of(call.name@)
         && forall|i: int|
@@ -284,16 +306,24 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 
 /// What a call needs beside what its arguments need: a box is asked of all that the
 /// meaning tells it, and a test stands in a rule, as a search's own setting may have it
-/// ignore case.
-pub(super) open spec fn call_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
+/// ignore case. `cast.as_string` is asked of a value that its page speaks of.
+pub(super) open spec fn call_ready(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    depth: nat,
+) -> bool {
     part.is matches Kind::Call(call) ==> {
         &&& is_boxed(call) ==> readable(l, ctx, q, part, false)
         &&& defined(call.name@) matches Some(Defined::Test(_)) ==> !q.search
+        &&& call.name@ == "cast.as_string"@ && defined(call.name@) == Some(Defined::Here)
+            ==> speaks_of(values_at(q, part, depth + 1))
     }
 }
 
 /// The values of the arguments of a call that has no word, name or `*`.
-spec fn values_at(q: Asked, part: Part, below: nat) -> Seq<Has> {
+pub(super) open spec fn values_at(q: Asked, part: Part, below: nat) -> Seq<Has> {
     Seq::new(children(part).len(), |i: int| meant(q, children(part)[i], below, None))
 }
 
@@ -542,6 +572,208 @@ proof fn lemma_row_meant(q: Asked, part: Part, call: Call, depth: nat)
         }
         assert(args =~= values_at(q, part, depth + 1));
         lemma_row_given(q, call, args, boxed_as(q, "yaral"@, part));
+    }
+}
+
+/// What a function of texts gives, of the values of its arguments.
+spec fn texts_give(name: Seq<char>, args: Seq<Has>) -> Has {
+    if name == "strings.concat"@ {
+        concat(args)
+    } else if name == "strings.coalesce"@ {
+        coalesce(args)
+    } else if name == "strings.split"@ {
+        split_text(args)
+    } else {
+        as_string(args)
+    }
+}
+
+/// The names of the functions that are made in code differ.
+proof fn lemma_text_names(call: Call, name: Seq<char>)
+    requires
+        call.name@ == name,
+        name == "strings.concat"@ || name == "strings.coalesce"@ || name == "strings.split"@ || name
+            == "cast.as_string"@,
+    ensures
+        name != "re.regex"@,
+        !takes_list_of(name),
+        name != "strings.split"@ ==> settings_written(call),
+        name == "strings.split"@ && literal_at(call, 1) ==> settings_written(call),
+        forall|q: Asked, args: Seq<Has>, unknown: Has| #[trigger]
+            coded_of(q, call, args, unknown) == texts_give(name, args),
+{
+    reveal_strlit("strings.concat");
+    reveal_strlit("strings.coalesce");
+    reveal_strlit("strings.split");
+    reveal_strlit("cast.as_string");
+    reveal_strlit("re.regex");
+    reveal_strlit("re.capture");
+    reveal_strlit("re.capture_all");
+    reveal_strlit("re.replace");
+    reveal_strlit("group");
+    reveal_strlit("arrays.");
+    reveal_strlit("arrays.length");
+    reveal_strlit("arrays.min");
+    reveal_strlit("arrays.join_string");
+    reveal_strlit("strings.trim");
+    reveal_strlit("strings.ltrim");
+    reveal_strlit("strings.rtrim");
+    reveal_strlit("math.round");
+    reveal_strlit("timestamp.as_unix_seconds");
+    reveal_strlit("timestamp.get_timestamp");
+    reveal_strlit("timestamp.get_");
+    assert(name[0] == 's' || name[0] == 'c');
+    assert("timestamp.get_"@[0] == 't' && "arrays."@[0] == 'a');
+    assert(name.len() == 14 || name.len() == 16 || name.len() == 13);
+    assert(name[8] == 'c' || name[8] == 's' || name[5] == 'a');
+}
+
+/// The meaning of a function of texts.
+#[verifier::spinoff_prover]
+proof fn lemma_texts_meant(q: Asked, part: Part, call: Call, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+        !is_boxed(call),
+        of_texts(part, call, depth),
+        defined(call.name@) == Some(Defined::Here),
+    ensures
+        meant(q, part, depth, None) == texts_give(call.name@, values_at(q, part, depth + 1)),
+{
+    hide(field_here);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    hide(coded_of);
+    hide(texts_give);
+    hide(found_in);
+    hide(row_value);
+    hide(row_truth);
+    lemma_text_names(call, call.name@);
+    lemma_asked_of(q, part, call, depth);
+    lemma_arguments(call);
+    let args = all_given(q, part, call, depth);
+    assert forall|i: int| 0 <= i < args.len() implies args[i] == values_at(
+        q,
+        part,
+        depth + 1,
+    )[i] by {
+        lemma_given(q, part, call, i, depth);
+    }
+    assert(args =~= values_at(q, part, depth + 1));
+    if call.name@ == "strings.split"@ && call.args@.len() == 2 {
+        assert(!metric_argument(call, 1));
+        assert(children(part)[1] == values_of(call.args@)[1]);
+        assert(literal_at(call, 1));
+    }
+    assert(settings_written(call));
+}
+
+/// The value of a string literal that is asked for.
+proof fn lemma_text_meant(q: Asked, part: Part, depth: nat)
+    requires
+        is_text(part),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+    ensures
+        meant(q, part, depth, None) is Str,
+        part.is matches Kind::Text(readings) ==> (readings@.len() == 1 ==> meant(
+            q,
+            part,
+            depth,
+            None,
+        ) == Has::Str(readings@[0]@)),
+{
+    hide(call_value);
+    hide(field_here);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    assert(meant(q, part, depth, None) == leaf(q, part, depth, None));
+}
+
+/// A term that is worth what a function of texts gives of any values is worth what the
+/// meaning says of the call.
+#[verifier::spinoff_prover]
+proof fn lemma_texts_call(
+    was: Lowering,
+    is: Lowering,
+    given: Seq<Given>,
+    literal: Seq<bool>,
+    bare: Term,
+    r: Term,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        grows(was, is),
+        carries(was, is, given, part, ctx, depth + 1),
+        !is_boxed(call),
+        of_texts(part, call, depth),
+        defined(call.name@) == Some(Defined::Here),
+        literal.len() == children(part).len(),
+        forall|i: int|
+            0 <= i < literal.len() && #[trigger] literal[i] ==> is_text(children(part)[i]) && depth
+                + 1 < depth_limit(),
+        plainly(bare.formal()),
+        plainly(r.formal()),
+        dressed(r.formal(), bare.formal()),
+        forall|w: World, at: Scope, values: Seq<Has>| #[trigger]
+            all_worth(w, terms_of(given), at, values) && as_flagged(literal, values) && (call.name@
+                == "cast.as_string"@ ==> speaks_of(values)) && (call.name@ == "strings.split"@
+                && call.args@.len() == 2 ==> (children(part)[1].is matches Kind::Text(readings)
+                && values[1] == Has::Str(readings@[0]@))) ==> worth(
+                w,
+                bare,
+                at,
+                texts_give(call.name@, values),
+            ),
+    ensures
+        gives_value(was, is, r, part, ctx, depth),
+{
+    hide(meant);
+    hide(texts_give);
+    hide(speaks_of);
+    lemma_text_names(call, call.name@);
+    lemma_arguments(call);
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies worth(
+        w,
+        r,
+        s,
+        meant(q, part, depth, None),
+    ) by {
+        let args = values_at(q, part, depth + 1);
+        lemma_texts_meant(q, part, call, depth);
+        lemma_carried(was, is, given, part, ctx, depth, q, w, s);
+        assert(elsewhere(s, s));
+        assert forall|i: int| 0 <= i < args.len() implies worth(
+            w,
+            #[trigger] terms_of(given)[i],
+            s,
+            args[i],
+        ) by {
+            assert(terms_of(given)[i] == given[i].term);
+            assert(stays_worth(w, given[i].term, s, args[i]));
+        }
+        assert(all_worth(w, terms_of(given), s, args));
+        assert forall|i: int|
+            0 <= i < args.len() && is_text(children(part)[i]) && depth + 1 < depth_limit() implies (
+        #[trigger] args[i]) is Str && (children(part)[i].is matches Kind::Text(readings) ==> (
+        readings@.len() == 1 ==> args[i] == Has::Str(readings@[0]@))) by {
+            lemma_child_below(part, i);
+            assert(ready(was, ctx, q, children(part)[i], depth + 1));
+            lemma_text_meant(q, children(part)[i], depth + 1);
+        }
+        assert(as_flagged(literal, args));
+        assert(call_ready(was, ctx, q, part, depth));
+        lemma_placed_worth(w, r, bare, s, meant(q, part, depth, None));
     }
 }
 
@@ -877,7 +1109,13 @@ impl Lowering<'_, '_> {
         if call.args.len() <= ARGUMENTS {
             if let Some(row) = row {
                 match &row.lowers {
-                    Lowers::Box(_) | Lowers::Code(_) => {
+                    Lowers::Code(_) => {
+                        return match self.text_code(expr, call, ctx, depth) {
+                            Some(r) => r,
+                            None => self.call_elsewhere(expr, call, row, ctx, depth),
+                        };
+                    }
+                    Lowers::Box(_) => {
                         return self.call_elsewhere(expr, call, row, ctx, depth);
                     }
                     Lowers::Test(_) => {
@@ -1098,6 +1336,79 @@ impl Lowering<'_, '_> {
         Some(r)
     }
 
+    /// A function of texts that is made in code, where the call is written as it takes
+    /// them ([`super::coded`]).
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+        ensures
+            covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(*old(self)) && defined(
+                call.name@,
+            ) == Some(Defined::Here) ==> r is Some && gives_value(
+                *old(self),
+                *final(self),
+                r->0,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 4nat,
+    )]
+    fn text_code(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Option<Term> {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost all = covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was)
+                && defined(call.name@) == Some(Defined::Here);
+        }
+        if metric_arguments(call) || call.nocase {
+            return None;
+        }
+        let name = call.name.as_str();
+        let concat = name == "strings.concat";
+        let coalesce = name == "strings.coalesce";
+        let split = name == "strings.split";
+        let cast = name == "cast.as_string";
+        let args = arguments(call);
+        proof! {
+            lemma_arguments(*call);
+            if all {
+                lemma_text_names(*call, name@);
+            }
+        }
+        if args.is_empty() || !(concat || coalesce || split || cast) || (cast && args.len() > 2) {
+            return None;
+        }
+        let by = if split {
+            delimiter(&args)?
+        } else {
+            String::new()
+        };
+        let literal = literals(&args, depth);
+        let at = expr.at;
+        let given = self.givens(expr, call, ctx, depth);
+        if given.len() != literal.len() {
+            return None;
+        }
+        let made = if concat {
+            in_a_row(&given, &literal)
+        } else if coalesce {
+            first_written(&given, &literal)
+        } else if split {
+            cut_at(&given, &literal, &by)
+        } else {
+            text_or_default(&given, &literal)
+        };
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if all {
+                lemma_texts_call(was, *self, given@, literal@, first, r, *expr, *call, ctx, depth as nat);
+            }
+        }
+        Some(r)
+    }
+
     /// The test of a filled row with the letter case that it goes by: of a rule's,
     /// which has no `nocase`, the row's own.
     #[verus_spec(r =>
@@ -1217,6 +1528,65 @@ impl Lowering<'_, '_> {
         }
         out
     }
+}
+
+/// The delimiter of `strings.split`: "The default delimiter is a comma". There is none
+/// where it is `""`, or no literal with one reading.
+#[verus_spec(r =>
+    ensures
+        r matches Some(by) ==> by@.len() > 0 && (args@.len() == 1 && by@ == seq![','] || (args@.len()
+            == 2 && (args@[1].1.is matches Kind::Text(readings) && readings@.len() == 1 && readings@[0]@
+            == by@))),
+        args@.len() == 1 ==> r is Some,
+        args@.len() == 2 && (args@[1].1.is matches Kind::Text(readings) && readings@.len() == 1
+            && readings@[0]@.len() > 0) ==> r is Some,
+)]
+fn delimiter(args: &[(Option<&str>, &Part)]) -> Option<String> {
+    if args.len() == 1 {
+        proof! {
+            reveal_strlit(",");
+            assert(","@ =~= seq![',']);
+        }
+        return Some(",".to_owned());
+    }
+    if args.len() != 2 {
+        return None;
+    }
+    let by = string_of(args[1].1)?;
+    if by.is_empty() { None } else { Some(by) }
+}
+
+/// Which arguments are texts for sure: the string literals, but for one so deep that it is
+/// a box.
+#[verus_spec(r =>
+    requires
+        depth < NEST,
+    ensures
+        r@.len() == args@.len(),
+        forall|i: int|
+            0 <= i < r@.len() && #[trigger] r@[i] ==> is_text(*args@[i].1) && depth + 1 < depth_limit(),
+)]
+fn literals(args: &[(Option<&str>, &Part)], depth: u32) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            depth < NEST,
+            i <= args@.len(),
+            out@.len() == i,
+            forall|k: int|
+                0 <= k < i && #[trigger] out@[k] ==> is_text(*args@[k].1) && depth + 1 < depth_limit(),
+        decreases args@.len() - i,
+    ))]
+    while i < args.len() {
+        let text = match &args[i].1.is {
+            Kind::Text(readings) => readings.len() == 1 || readings.len() == 2,
+            _ => false,
+        };
+        out.push(text && depth + 1 < NEST);
+        i += 1;
+    }
+    out
 }
 
 /// The text of a call's second argument, where the query writes one.
@@ -1505,11 +1875,6 @@ impl Lowering<'_, '_> {
         let text = |t: &str| Term::text(t).at(place, &[]);
         let number = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
-        let ne_empty = |t: Term| {
-            Predicate::test(t, crate::form::Op::Eq(None), vec![text("")], Truth::False)
-                .negated()
-                .at(place, &[])
-        };
         Some(match name {
             "re.capture" | "re.capture_all" => {
                 let [(_, of), (_, pattern)] = args.as_slice() else {
@@ -1640,60 +2005,22 @@ impl Lowering<'_, '_> {
                     )
                 }
             }
-            "strings.concat" => {
-                let parts = args
-                    .iter()
-                    .map(|(_, a)| {
-                        // What is no string literal is made a text: its type
-                        // is not sure to be one.
-                        let text = matches!(a.is, Kind::Text(_));
-                        let value = self.value(a, ctx, depth + 1);
-                        if text {
-                            value
-                        } else {
-                            call_of("cast", vec![value]).with("to", "string")
-                        }
-                    })
-                    .collect();
-                call_of("concat", parts)
-            }
-            "strings.coalesce" => {
-                let mut cases = Vec::new();
-                for value in values(self) {
-                    cases.push((ne_empty(value.again()), value));
-                }
-                Term::choose(cases, Some(text("")))
-            }
+            // By `""`: each character.
             "strings.split" => {
-                let (of, delimiter) = match args.as_slice() {
-                    [(_, of)] => (of, ",".to_owned()),
-                    [(_, of), (_, d)] => (of, string_of(d)?),
-                    _ => return None,
+                let [(_, of), (_, delimiter)] = args.as_slice() else {
+                    return None;
                 };
-                let of = self.value(of, ctx, depth + 1);
-                if delimiter.is_empty() {
-                    call_of("capture", vec![of])
-                        .with("pattern", "(?s).")
-                        .with("dialect", "re2")
-                        .with("case", "exact")
-                        .with("group", 0u32)
-                        .with("all", true)
-                        .with("no_match", "empty")
-                } else {
-                    call_of("split", vec![of, text(&delimiter)])
-                }
-            }
-            "cast.as_string" => {
-                let mut all = values(self).into_iter();
-                let of = all.next()?;
-                let default = all.next().unwrap_or_else(|| text(""));
-                if all.next().is_some() {
+                if !string_of(delimiter)?.is_empty() {
                     return None;
                 }
-                call_of(
-                    "coalesce",
-                    vec![call_of("cast", vec![of]).with("to", "string"), default],
-                )
+                let of = self.value(of, ctx, depth + 1);
+                call_of("capture", vec![of])
+                    .with("pattern", "(?s).")
+                    .with("dialect", "re2")
+                    .with("case", "exact")
+                    .with("group", 0u32)
+                    .with("all", true)
+                    .with("no_match", "empty")
             }
             "arrays.join_string" => {
                 let (of, delimiter) = match args.as_slice() {
