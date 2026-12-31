@@ -23,7 +23,6 @@ use opentide_semantics::text::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, key, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -271,7 +270,14 @@ pub open spec fn join(args: Seq<Value>) -> Value {
 /// no example has white space that the argument does not name" (profile, open
 /// `trimmed_space`).
 pub open spec fn trims(q: Asked, cutset: Text, c: char) -> bool {
-    cutset.contains(c) || (crate::told::second(q.env, "yaral:trimmed_space"@) && unicode_space(c))
+    cutset.contains(c) || (crate::told::second(q.env, "yaral:trimmed_space"@)
+        && white_space().contains(c))
+}
+
+/// White space: no page says which characters are. These are the ones that Unicode gives
+/// the property `White_Space`, which its stability policy keeps as they are.
+pub open spec fn white_space() -> Text {
+    "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"@
 }
 
 /// `strings.trim`, `ltrim` and `rtrim`: leading, trailing, or both.

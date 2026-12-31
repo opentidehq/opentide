@@ -1153,6 +1153,8 @@ mod tests {
             format!("strings.to_lower({text})"),
             format!("strings.to_upper({text})"),
             format!("strings.trim({text}, \"a\")"),
+            format!("strings.ltrim({text}, \"\")"),
+            format!("strings.rtrim({text}, \"a\")"),
             format!("strings.url_decode({text})"),
             format!("timestamp.as_unix_seconds({text})"),
             "timestamp.current_seconds()".to_owned(),

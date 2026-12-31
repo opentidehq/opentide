@@ -431,7 +431,7 @@ fn as_texts(given: &[Given], literal: &[bool]) -> Vec<Term> {
 verus! {
 
 /// The same draft is worth the same.
-proof fn lemma_same_worth(w: World, a: Term, b: Term, at: Scope, v: Value)
+pub(super) proof fn lemma_same_worth(w: World, a: Term, b: Term, at: Scope, v: Value)
     requires
         a.formal() == b.formal(),
         worth(w, a, at, v),
@@ -553,7 +553,7 @@ pub(super) fn first_written(given: &[Given], literal: &[bool]) -> Term {
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) && (literal ==> v is Str)
             ==> worth(w, r, at, Value::Str(text_of(one(v)))),
 )]
-fn text_at(of: &Term, literal: bool) -> Term {
+pub(super) fn text_at(of: &Term, literal: bool) -> Term {
     let again = of.again();
     proof_decl! { let ghost value = again; }
     if literal {

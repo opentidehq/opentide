@@ -189,6 +189,9 @@ fn above_arguments(call: &Call) -> usize {
         || name == "cast.as_float"
         || name == "math.is_increasing"
         || name == "strings.count_substrings"
+        || name == "strings.trim"
+        || name == "strings.ltrim"
+        || name == "strings.rtrim"
         || name == "timestamp.get_week"
     {
         4

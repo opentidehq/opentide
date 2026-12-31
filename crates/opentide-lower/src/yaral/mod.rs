@@ -43,6 +43,7 @@ mod shape;
 mod spelled;
 mod tail;
 mod times;
+mod trims;
 mod variables;
 mod words;
 

@@ -1167,6 +1167,7 @@ pub open spec fn call_storeys(call: Call) -> nat {
         3
     } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
         || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
+        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ || name
         == "timestamp.get_week"@ {
         4
     } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
