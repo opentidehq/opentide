@@ -94,8 +94,18 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
     }
 }
 
-/// What the named groups of a filter function add.
-pub uninterp spec fn call_captures(query: Text, call: Call, depth: nat) -> Captures;
+/// What the named groups of a filter function add. Only `regex()` and the expression of
+/// `test()` can write a regular expression with groups that are fields.
+pub open spec fn call_captures(query: Text, call: Call, depth: nat) -> Captures {
+    if call.name@ == "regex"@ || call.name@ == "test"@ {
+        groups_of_call(query, call, depth)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The same of those two: what the contract of `regex()` is to say.
+pub uninterp spec fn groups_of_call(query: Text, call: Call, depth: nat) -> Captures;
 
 // ---- What the catalogue says of a function
 /// The parameter that `field =~ f()` gives the field to: the function's `field` or

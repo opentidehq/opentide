@@ -630,7 +630,7 @@ impl Lowerer<'_> {
             let op = Op::Glob(Choice::of(Case::Exact), Wildcards::Star);
             let r = self.search(row, op, glob.as_str(), at);
             proof! {
-                text::lemma_runs_ask_one((from + 1) as nat, core@, (letters@.len() - to + 1) as nat);
+                text::lemma_runs_ask_one((from + 1) as nat, core@, (letters@.len() - to + 1) as nat, Case::Exact);
                 assert forall|w: World, s: Scope, v: Value|
                     #![trigger worth(w, row, s, v)]
                     worth(w, row, s, v) implies true_when(w, r, s, meaning::all_stars(value@)
@@ -1254,7 +1254,7 @@ proof fn lemma_connected(
         r.0 < r.1 ==> letters@[r.0 as int] != '*',
         r.0 == r.1 ==> meaning::all_stars(letters@),
 )]
-fn trimmed(letters: &[char]) -> (usize, usize) {
+pub(super) fn trimmed(letters: &[char]) -> (usize, usize) {
     let mut from = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -1343,7 +1343,7 @@ pub(super) closed spec fn event_value(q: Asked) -> Value {
 }
 
 /// Its elements are the values that free text reads.
-proof fn lemma_event_values(q: Asked)
+pub(super) proof fn lemma_event_values(q: Asked)
     requires
         !(q.cols.event is Lost),
     ensures
@@ -1434,7 +1434,7 @@ proof fn lemma_as_dressed(w: World, r: Predicate, made: Predicate, s: Scope, hol
 }
 
 /// What a predicate tells, it tells with who wrote it beside it.
-proof fn lemma_as_marked(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
+pub(super) proof fn lemma_as_marked(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
     requires
         get(made.formal(), "from"@) is None,
         put_in(made.formal(), "from"@, From::Default.formal(), r.formal()),
@@ -1474,7 +1474,7 @@ proof fn lemma_star_filter(of: Place, q: Asked, w: World, s: Scope, name: Text, 
     assert(meaning::all_stars("*"@));
     if sign is Like {
         assert(meaning::anywhere("*"@) =~= text::stars(3));
-        text::lemma_asks_any(3);
+        text::lemma_asks_any(3, Case::Exact);
         lemma_one_is_settled(v);
         assert(as_text(v) is Some <==> there(v));
     }
@@ -1494,7 +1494,7 @@ proof fn lemma_star_matches()
     )) by {
         reveal_with_fuel(pieces, 3);
     }
-    text::lemma_asks_any(1);
+    text::lemma_asks_any(1, Case::Exact);
 }
 
 /// The glob `*` meets every text.
@@ -1658,7 +1658,7 @@ proof fn lemma_searched(of: Seq<Value>, op: means::Op, x: Text, p: Text)
 }
 
 /// A text without the stars at its ends.
-proof fn lemma_trimmed(of: Text, from: int, to: int)
+pub(super) proof fn lemma_trimmed(of: Text, from: int, to: int)
     requires
         0 <= from < to <= of.len(),
         forall|i: int| 0 <= i < from ==> #[trigger] of[i] == '*',

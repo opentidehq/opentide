@@ -58,7 +58,9 @@ pub(super) use chain::staged;
 pub(super) use fields::{all_free, by_bit, flags_given, own_names_all, widths_given};
 #[cfg(verus_keep_ghost)]
 pub(super) use fields::{as_flags, as_widths, flag_open};
-pub(super) use written::{each_once, field_written, given, names_written, switched, text_written};
+pub(super) use written::{
+    each_once, field_written, given, items_in, names_written, switched, text_written,
+};
 
 verus! {
 

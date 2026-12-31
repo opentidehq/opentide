@@ -3,6 +3,7 @@
 //!
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
+mod passed;
 mod pending;
 
 use super::super::given::in_backticks;
