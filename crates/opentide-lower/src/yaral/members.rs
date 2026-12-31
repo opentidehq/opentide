@@ -358,6 +358,51 @@ pub(super) open spec fn row_of_member(
         joint(vars, own, vars.len() as int)(t, m.picks) && m == member_of(ctx, m.picks)
 }
 
+/// Rows that are those of the picks that pass every join are those of the members.
+pub(super) proof fn lemma_members_rows(
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    vars: Seq<Text>,
+    rows: Seq<Tuple>,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    hold: spec_fn(Text, Bound) -> bool,
+    meets: spec_fn(int, Picks) -> bool,
+)
+    requires
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        vars.no_duplicates(),
+        vars.to_set() == variables(ctx.query).to_set(),
+        matched(
+            rows,
+            chosen(vars, sifted_of(options_of(ctx, keep), hold), meets, vars.len() as int),
+            joint(vars, own, vars.len() as int),
+        ),
+        forall|p: Picks| #[trigger]
+            all_picks(vars, options_of(ctx, keep)).contains(p) ==> (each_holds(vars, hold)(p)
+                && passes_upto(vars, meets, vars.len() as int)(p)) == stands(
+                ctx,
+                member_of(ctx, p),
+            ),
+    ensures
+        matched(rows, joined(ctx, keep), row_of_member(ctx, vars, own)),
+{
+    let n = vars.len() as int;
+    lemma_joined_members(ctx, keep, vars, hold, meets);
+    let picks = chosen(vars, sifted_of(options_of(ctx, keep), hold), meets, n);
+    let is = joint(vars, own, n);
+    let ps = choose|ps: Seq<Picks>| #[trigger]
+        along(rows, ps, is) && ps.to_multiset() == picks.to_multiset();
+    let make = |p: Picks| member_of(ctx, p);
+    let ms = ps.map_values(make);
+    let full = row_of_member(ctx, vars, own);
+    assert forall|i: int| 0 <= i < rows.len() implies full(#[trigger] rows[i], ms[i]) by {
+        assert(is(rows[i], ps[i]));
+    }
+    assert(along(rows, ms, full));
+    lemma_map_multiset(ps, picks, make);
+}
+
 /// The rows of the joins of a query whose events all have to be there are the members of
 /// `joined`: one for each, as often, that is made of the rows of its events. The premises are
 /// those of [`lemma_spine_rows`] and of [`lemma_joined_members`].
@@ -405,20 +450,8 @@ pub(super) proof fn lemma_events_rows(
     let n = links.len() as int;
     let of = sifted_of(options_of(ctx, keep), hold);
     lemma_spine_rows(w, links, n, j, p, at, s, of, own, meets);
-    lemma_joined_members(ctx, keep, vars, hold, meets);
     if let Ok(rows) = table(w, p, at) {
-        let picks = chosen(vars, of, meets, n);
-        let is = joint(vars, own, n);
-        let ps = choose|ps: Seq<Picks>| #[trigger]
-            along(rows, ps, is) && ps.to_multiset() == picks.to_multiset();
-        let make = |p: Picks| member_of(ctx, p);
-        let ms = ps.map_values(make);
-        let full = row_of_member(ctx, vars, own);
-        assert forall|i: int| 0 <= i < rows.len() implies full(#[trigger] rows[i], ms[i]) by {
-            assert(is(rows[i], ps[i]));
-        }
-        assert(along(rows, ms, full));
-        lemma_map_multiset(ps, picks, make);
+        lemma_members_rows(ctx, keep, vars, rows, own, hold, meets);
     }
 }
 

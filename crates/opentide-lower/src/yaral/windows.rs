@@ -320,6 +320,25 @@ pub(super) open spec fn hops_over(
         says_plan(j, p) ==> is_hop_over(p, from, column, seconds, ids)
 }
 
+/// Such a plan is read as one over the other's.
+pub(super) proof fn lemma_hop_reads(
+    j: formal::Json,
+    from: formal::Json,
+    column: Text,
+    seconds: int,
+    ids: (Text, Text),
+    p: means::Plan,
+)
+    requires
+        hops_over(j, from, column, seconds, ids),
+        0 < seconds && nanos(seconds) <= i64::MAX,
+        says_plan(j, p),
+    ensures
+        p matches means::Plan::Hop { input, .. } && says_plan(from, *input),
+{
+    assert(is_hop_over(p, from, column, seconds, ids));
+}
+
 /// An open object with an example is one.
 proof fn lemma_shown(why: Unknown, first: formal::Json, v: formal::Json, r: formal::Json)
     requires

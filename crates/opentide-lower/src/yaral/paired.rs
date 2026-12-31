@@ -337,18 +337,15 @@ pub(super) open spec fn pass(
         0 <= k < tests.len() ==> true_when(w, #[trigger] tests[k], between(at, left, right), true)
 }
 
-/// Whether the keys and tests of a join tell of the row of some picks and the row of one more
-/// variable's event whether the picks may have it: each key has a value on its side, each test
-/// is true or not, and they pass where the picks with it do.
-pub(super) open spec fn link_told(
+/// Whether the keys and tests of a join are told of the row of some picks and the row of one more
+/// variable's event: each key has a value on its side, and each test is true or not.
+pub(super) open spec fn link_tells(
     w: World,
     keys: Seq<(Term, Term)>,
     tests: Seq<Predicate>,
     at: Scope,
     is_left: spec_fn(Tuple, Picks) -> bool,
     is_right: spec_fn(Tuple, Bound) -> bool,
-    var: Text,
-    meets: spec_fn(Picks) -> bool,
 ) -> bool {
     &&& forall|t: Tuple, p: Picks, k: int|
         #![trigger is_left(t, p), keys[k]]
@@ -364,12 +361,31 @@ pub(super) open spec fn link_told(
             keys[k].1,
             Scope { row: u.row, ..at },
         )
+    &&& forall|t: Tuple, p: Picks, u: Tuple, b: Bound, k: int|
+        #![trigger is_left(t, p), is_right(u, b), tests[k]]
+        is_left(t, p) && is_right(u, b) && 0 <= k < tests.len() ==> decided(
+            w,
+            tests[k],
+            between(at, t.row, u.row),
+        )
+}
+
+/// Whether they tell whether the picks may have the event: they pass where the picks with it
+/// do.
+pub(super) open spec fn link_told(
+    w: World,
+    keys: Seq<(Term, Term)>,
+    tests: Seq<Predicate>,
+    at: Scope,
+    is_left: spec_fn(Tuple, Picks) -> bool,
+    is_right: spec_fn(Tuple, Bound) -> bool,
+    var: Text,
+    meets: spec_fn(Picks) -> bool,
+) -> bool {
+    &&& link_tells(w, keys, tests, at, is_left, is_right)
     &&& forall|t: Tuple, p: Picks, u: Tuple, b: Bound| #[trigger]
-        is_left(t, p) && #[trigger] is_right(u, b) ==> {
-            &&& forall|k: int|
-                0 <= k < tests.len() ==> decided(w, #[trigger] tests[k], between(at, t.row, u.row))
-            &&& pass(w, keys, tests, at, t.row, u.row) == meets(p.insert(var, b))
-        }
+        is_left(t, p) && #[trigger] is_right(u, b) ==> pass(w, keys, tests, at, t.row, u.row)
+            == meets(p.insert(var, b))
 }
 
 /// Whether a test is told true or told not to be.
@@ -477,8 +493,6 @@ pub(super) proof fn lemma_link_table(
     s: Scope,
     is_left: spec_fn(Tuple, Picks) -> bool,
     is_right: spec_fn(Tuple, Bound) -> bool,
-    var: Text,
-    meets: spec_fn(Picks) -> bool,
     a: Table,
     b: Table,
     ys: Seq<Picks>,
@@ -489,7 +503,7 @@ pub(super) proof fn lemma_link_table(
         joins(j, kind, left, right, keys, tests),
         says_plan(j, p),
         within(at, s),
-        link_told(w, keys, tests, s, is_left, is_right, var, meets),
+        link_tells(w, keys, tests, s, is_left, is_right),
         table(w, *p->Join_left, at.part(0)) == Ok::<Table, Stop>(a),
         table(w, *p->Join_right, at.part(1)) == Ok::<Table, Stop>(b),
         along(a, ys, is_left),
@@ -726,8 +740,6 @@ pub(super) proof fn lemma_link_rows(
             s,
             is_left,
             is_right,
-            var,
-            meets,
             a,
             b,
             ys,
@@ -858,24 +870,10 @@ pub(super) proof fn lemma_spine_rows(
     decreases n,
 {
     let vars = vars_of(links);
-    let is = joint(vars, own, n);
     if n == 1 {
         if let Ok(rows) = table(w, p, at) {
-            let var = vars[0];
-            assert(links[0].var == var);
-            let ones = |u: Tuple, b: Bound| own(0, u, b);
-            assert(matched(rows, of(var), ones));
-            let zs = choose|zs: Seq<Bound>| #[trigger]
-                along(rows, zs, ones) && zs.to_multiset() == of(var).to_multiset();
-            let put = |b: Bound| Map::<Text, Bound>::empty().insert(var, b);
-            let ps = zs.map_values(put);
-            assert forall|i: int| 0 <= i < rows.len() implies is(#[trigger] rows[i], ps[i]) by {
-                assert(ones(rows[i], zs[i]));
-                assert(own(0, rows[i], zs[i]));
-            }
-            assert(along(rows, ps, is));
-            crate::told::pending::order::lemma_map_multiset(zs, of(var), put);
-            lemma_first_chosen(vars, of, meets);
+            assert(links[0].var == vars[0]);
+            lemma_first_rows(vars, of, own, meets, rows);
         }
     } else {
         let link = links[n - 1];
@@ -926,6 +924,37 @@ pub(super) proof fn lemma_spine_rows(
         );
         lemma_chosen_step(vars, of, meets, n - 1);
     }
+}
+
+/// The rows of the first variable are those of the picks of it.
+pub(super) proof fn lemma_first_rows(
+    vars: Seq<Text>,
+    of: spec_fn(Text) -> Seq<Bound>,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    meets: spec_fn(int, Picks) -> bool,
+    rows: Table,
+)
+    requires
+        vars.len() > 0,
+        matched(rows, of(vars[0]), |u: Tuple, b: Bound| own(0, u, b)),
+        forall|q: Picks| #[trigger] meets(0, q),
+    ensures
+        matched(rows, chosen(vars, of, meets, 1), joint(vars, own, 1)),
+{
+    let var = vars[0];
+    let is = joint(vars, own, 1);
+    let ones = |u: Tuple, b: Bound| own(0, u, b);
+    let zs = choose|zs: Seq<Bound>| #[trigger]
+        along(rows, zs, ones) && zs.to_multiset() == of(var).to_multiset();
+    let put = |b: Bound| Map::<Text, Bound>::empty().insert(var, b);
+    let ps = zs.map_values(put);
+    assert forall|i: int| 0 <= i < rows.len() implies is(#[trigger] rows[i], ps[i]) by {
+        assert(ones(rows[i], zs[i]));
+        assert(own(0, rows[i], zs[i]));
+    }
+    assert(along(rows, ps, is));
+    crate::told::pending::order::lemma_map_multiset(zs, of(var), put);
+    lemma_first_chosen(vars, of, meets);
 }
 
 /// Of one variable all its rows are chosen.

@@ -21,6 +21,8 @@ mod arrays;
 mod beside;
 mod boxed;
 mod boxes;
+#[cfg(verus_keep_ghost)]
+mod by_window;
 mod captures;
 mod carried;
 mod catalogue;
@@ -118,6 +120,8 @@ mod trims;
 #[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
+#[cfg(verus_keep_ghost)]
+mod windowed;
 mod windows;
 mod words;
 
