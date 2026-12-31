@@ -144,13 +144,12 @@ impl Kql<'_> {
             other => other,
         };
         let (agg, value, ty) = match (which, first) {
-            ("count", first) => {
-                let agg = match first {
-                    Some((term, _)) => Agg::Count(term),
-                    None => Agg::Rows,
-                };
-                (Aggregate::new(&column, agg), read(&column), Type::Long)
-            }
+            // Kusto takes `count(x)`, and counts the rows where `x` is null too.
+            ("count", _) => (
+                Aggregate::new(&column, Agg::Rows),
+                read(&column),
+                Type::Long,
+            ),
             ("dcount" | "count_distinct", Some((term, _))) => {
                 let agg = Aggregate::new(&column, Agg::Distinct(term));
                 let agg = if which == "dcount" {
