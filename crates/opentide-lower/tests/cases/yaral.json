@@ -2456,6 +2456,37 @@
   }
  },
  {
+  "name": "log of a number that has none",
+  "query": "rule r {\n  events:\n    math.log($e.network.sent_bytes) = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.log"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 0
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 10
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:log_domain": {
+     "value": 1
+    }
+   }
+  }
+ },
+ {
   "name": "round to a whole number",
   "query": "rule r {\n  events:\n    math.round($e.network.sent_bytes) = 3\n  condition:\n    $e\n}",
   "covers": [
@@ -2978,6 +3009,84 @@
     "time": "2025-12-28T13:45:00Z",
     "fields": {
      "metadata.event_timestamp": "2025-12-28T13:45:00Z"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a timestamp as text in a format and a zone of the query's",
+  "query": "rule r {\n  events:\n    timestamp.get_timestamp($e.metadata.event_timestamp.seconds, \"%Y/%m/%d %H-%M %%\", \"America/New_York\") = \"2025/12/28 20-45 %\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_timestamp"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z"
+    }
+   },
+   {
+    "time": "2025-12-29T01:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-29T01:45:00Z"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the day of a timestamp in a zone where it is the day before",
+  "query": "rule r {\n  events:\n    timestamp.get_date($e.metadata.event_timestamp.seconds, \"America/New_York\") = \"2025-12-28\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_date"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z"
+    }
+   },
+   {
+    "time": "2025-12-29T01:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-29T01:45:00Z"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the weekday of a timestamp in a zone where it is the day before",
+  "query": "rule r {\n  events:\n    timestamp.get_day_of_week($e.metadata.event_timestamp.seconds, \"America/New_York\") = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_day_of_week"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z"
+    }
+   },
+   {
+    "time": "2025-12-29T01:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-29T01:45:00Z"
     }
    }
   ],
@@ -15909,6 +16018,89 @@
   ],
   "ids": [
    "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression that ignores case by itself",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, `(?i)^web`)\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression that ignores case twice",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, `(?i)^web`) nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression literal in a function",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, /^web/)\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
    "b"
   ]
  }

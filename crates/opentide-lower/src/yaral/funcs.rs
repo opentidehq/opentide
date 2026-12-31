@@ -36,6 +36,14 @@ use super::captures::{found, groups_in, is_said, swapped};
 #[cfg(verus_keep_ghost)]
 use super::coded::{as_flagged, speaks_of, terms_of};
 use super::coded::{cut_at, first_written, in_a_row, text_or_default};
+#[cfg(verus_keep_ghost)]
+use super::compare::single;
+#[cfg(verus_keep_ghost)]
+use super::dates::{
+    dated, format_text, is_dated, is_second, is_written, lemma_default_setting, reads_zone,
+    zone_at, zone_text,
+};
+use super::dates::{format_of, timed};
 use super::expr::is_literal;
 use super::expr::regex_literal;
 #[cfg(verus_keep_ghost)]
@@ -50,24 +58,31 @@ use super::fits::{
 };
 use super::kinds::{behind_flag, pattern_cased, put_case};
 #[cfg(verus_keep_ghost)]
+use super::kinds::{case_taken, is_read, without_letters};
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::column_value;
 #[cfg(verus_keep_ghost)]
 use super::meaning::functions::{
     argument, as_string, call_value, capture, coalesce, coded, coded_of, concat, folded, found_in,
-    has_metric_argument, letter_case, literal_at, metric_argument, names_groups, replace, replaces,
-    settings_written, split_text, takes, tests_text, text_or, trim, vendor_told,
+    has_metric_argument, letter_case, literal_at, math_log, math_round, metric_argument,
+    names_groups, replace, replaces, settings_written, split_text, takes, tests_text, text_or,
+    time_part, trim, vendor_told,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     boxed_as, boxed_as_at, calculated, called, counted, depth_limit, each_list, eaches_of,
-    field_here, given, held, holds, leaf, nested, tested, towers, value_in as meant,
+    field_here, given, held, holds, leaf, literal_found, nested, tested, towers, value_in as meant,
 };
-use super::numbers::Half;
+#[cfg(verus_keep_ghost)]
+use super::numbers::rounds;
+use super::numbers::{logarithm, nearest};
 use super::parts::takes_list;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, preorder, takes_list_of, values_of};
+#[cfg(verus_keep_ghost)]
+use super::patterns::found_alike;
 use super::patterns::{groups, patterns_of};
 use super::times::zone_of;
 use super::trims::trimmed;
@@ -223,6 +238,48 @@ pub(super) fn string_of(part: &Part) -> Option<String> {
     }
 }
 
+/// The names of the functions of texts, letter by letter.
+#[cfg(verus_keep_ghost)]
+macro_rules! name_letters {
+    () => {
+        verus_proof_expr! {{
+            reveal_strlit("strings.split");
+            reveal_strlit("strings.trim");
+            reveal_strlit("strings.ltrim");
+            reveal_strlit("strings.rtrim");
+            reveal_strlit("cast.as_string");
+            reveal_strlit("strings.concat");
+            reveal_strlit("strings.coalesce");
+            reveal_strlit("re.capture");
+            reveal_strlit("re.capture_all");
+            reveal_strlit("re.replace");
+            reveal_strlit("math.round");
+            reveal_strlit("math.log");
+            reveal_strlit("timestamp.get_date");
+            reveal_strlit("timestamp.get_hour");
+            reveal_strlit("timestamp.get_minute");
+            reveal_strlit("timestamp.get_day_of_week");
+            reveal_strlit("timestamp.get_timestamp");
+        }}
+    };
+}
+
+/// The names of the open values, letter by letter.
+#[cfg(verus_keep_ghost)]
+macro_rules! open_letters {
+    () => {
+        verus_proof_expr! {{
+            reveal_strlit("yaral");
+            reveal_strlit("trimmed_space");
+            reveal_strlit("yaral:trimmed_space");
+            reveal_strlit("round_half");
+            reveal_strlit("log_domain");
+            reveal_strlit("yaral:log_domain");
+            reveal_strlit("yaral:round_half");
+        }}
+    };
+}
+
 verus! {
 
 /// What the view of a name is.
@@ -269,8 +326,8 @@ pub(super) open spec fn refused(call: Call) -> bool {
 pub(super) open spec fn is_boxed(call: Call) -> bool {
     call.args@.len() > 32 || match defined(call.name@) {
         None | Some(Defined::Nothing) => true,
-        Some(Defined::Value(row)) | Some(Defined::Test(row)) => refused(call) || (call.name@
-            != "re.regex"@ && !takes(row, call.args@.len())),
+        Some(Defined::Value(row)) => refused(call) || call.nocase || !takes(row, call.args@.len()),
+        Some(Defined::Test(row)) => refused(call) || !takes(row, call.args@.len()),
         _ => false,
     }
 }
@@ -285,6 +342,14 @@ spec fn is_text(part: Part) -> bool {
 pub(super) open spec fn one_text(part: Part) -> Option<Seq<char>> {
     match part.is {
         Kind::Regex(pattern) => Some(pattern@),
+        Kind::Text(readings) if readings@.len() == 1 => Some(readings@[0]@),
+        _ => None,
+    }
+}
+
+/// The text of a string literal with one reading.
+pub(super) open spec fn string_text(part: Part) -> Option<Seq<char>> {
+    match part.is {
         Kind::Text(readings) if readings@.len() == 1 => Some(readings@[0]@),
         _ => None,
     }
@@ -332,13 +397,39 @@ pub(super) open spec fn of_texts(part: Part, call: Call, depth: nat) -> bool {
         < depth_limit() && (children(part)[1].is matches Kind::Text(readings) && readings@.len()
         == 1)) || (name == "strings.split"@ && (many == 1 || (many == 2 && depth + 1 < depth_limit()
         && (children(part)[1].is matches Kind::Text(readings) && readings@.len() == 1
-        && readings@[0]@.len() > 0)))) || of_regex(part, call, depth)
+        && readings@[0]@.len() > 0)))) || of_regex(part, call, depth) || ((name == "math.round"@
+        || name == "math.log"@) && many == 1) || of_date(part, call, depth)
+}
+
+/// Whether a call is one of the functions of a time that [`super::dates`] makes, with a
+/// format whose elements the page shows and a zone that has a name in the module. For later:
+/// `WEEK`, and a zone that the vendor does not take.
+pub(super) open spec fn of_date(part: Part, call: Call, depth: nat) -> bool {
+    let (name, many) = (call.name@, call.args@.len());
+    let last = zone_at(name);
+    &&& is_dated(name)
+    &&& 1 <= many <= last + 1
+    &&& many > 1 ==> depth + 1 < depth_limit()
+    &&& name == "timestamp.get_timestamp"@ && many > 1 ==> (string_text(
+        children(part)[1],
+    ) matches Some(said) && is_written(said))
+    &&& many > last ==> (string_text(children(part)[last]) matches Some(zone) && (zone_text(
+        zone,
+    ) matches Some(by) && by.len() > 0))
+}
+
+/// Whether a call is `re.regex` with a regular expression that the query writes.
+pub(super) open spec fn matches_literal(part: Part, call: Call, depth: nat) -> bool {
+    &&& depth + 1 < depth_limit()
+    &&& call.name@ == "re.regex"@
+    &&& call.args@.len() == 2
+    &&& one_text(children(part)[1]) is Some
 }
 
 /// Whether [`Lowering::call_value`] and [`Lowering::call_truth_of`] are proved of a
 /// call: one that is a box, one whose row in the profile is an expression or a test
 /// of values, and a function of texts that is made in code, where each argument is proved.
-/// For later: `re.regex`, `math.log`, the functions of arrays, and those that the profile leaves to code and to the vendor.
+/// For later: `re.regex` with `nocase` and a pattern of the event, the functions of arrays, and those that the profile leaves to code and to the vendor.
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 1nat,
 {
@@ -346,7 +437,7 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
         Some(Defined::Value(_)) | Some(Defined::Test(_)) => true,
         Some(Defined::Here) => of_texts(part, call, depth),
         _ => false,
-    } && call.name@ != "re.regex"@ && call.name@ != "math.log"@ && !takes_list_of(call.name@)
+    } && (call.nocase ==> matches_literal(part, call, depth)) && !takes_list_of(call.name@)
         && forall|i: int|
         0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> value_covered(
             #[trigger] children(part)[i],
@@ -372,6 +463,21 @@ pub(super) open spec fn call_ready(
             ==> speaks_of(values_at(q, part, depth + 1))
         &&& is_regex(call.name@) && defined(call.name@) == Some(Defined::Here) ==> !q.search
             && reads_texts(call.name@, values_at(q, part, depth + 1))
+        &&& call.name@ == "math.round"@ && defined(call.name@) == Some(Defined::Here) ==> rounds(
+            argument(values_at(q, part, depth + 1), 0),
+        )
+        &&& is_dated(call.name@) && defined(call.name@) == Some(Defined::Here) ==> {
+            let values = values_at(q, part, depth + 1);
+            let last = zone_at(call.name@);
+            &&& is_second(values)
+            &&& !(children(part)[0].is is Int) ==> readable(l, ctx, q, part, false)
+            &&& children(part)[0].is is Int ==> argument(values, 0) is Int
+            &&& children(part).len() > last ==> (string_text(children(part)[last]) matches Some(
+                zone,
+            ) && (zone_text(zone) matches Some(by) ==> reads_zone(zone, by)))
+        }
+        &&& call.nocase && call.name@ == "re.regex"@ ==> single(values_at(q, part, depth + 1)[0])
+            && (one_text(children(part)[1]) matches Some(pattern) ==> found_alike(pattern))
     }
 }
 
@@ -496,7 +602,7 @@ proof fn lemma_row_given(q: Asked, call: Call, args: Seq<Has>, unknown: Has)
     requires
         !is_boxed(call),
         args.len() == call.args@.len(),
-        call.name@ != "re.regex"@,
+        !call.nocase,
         defined(call.name@) matches Some(Defined::Test(_)) ==> !q.search,
     ensures
         defined(call.name@) matches Some(Defined::Value(row)) ==> call_value(q, call, args, unknown)
@@ -603,7 +709,7 @@ proof fn lemma_row_meant(q: Asked, part: Part, call: Call, depth: nat)
         depth < depth_limit(),
         !q.totals.dom().contains(part.at),
         !is_boxed(call),
-        call.name@ != "re.regex"@,
+        !call.nocase,
         !takes_list_of(call.name@),
         defined(call.name@) matches Some(Defined::Test(_)) ==> !q.search,
     ensures
@@ -640,6 +746,78 @@ proof fn lemma_row_meant(q: Asked, part: Part, call: Call, depth: nat)
     }
 }
 
+/// The meaning of `re.regex` with `nocase` and a pattern that the query writes.
+#[verifier::spinoff_prover]
+proof fn lemma_regex_meant(q: Asked, part: Part, call: Call, pattern: Seq<char>, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        depth + 1 < depth_limit(),
+        !q.totals.dom().contains(part.at),
+        !q.totals.dom().contains(children(part)[1].at),
+        !is_boxed(call),
+        call.nocase,
+        call.args@.len() == 2,
+        children(part).len() == 2,
+        !takes_list_of(call.name@),
+        call.name@ == "re.regex"@,
+        one_text(children(part)[1]) == Some(pattern),
+        defined(call.name@) matches Some(Defined::Test(_)),
+    ensures
+        meant(q, part, depth, None) == Has::Bool(
+            literal_found(pattern, values_at(q, part, depth + 1)[0], letter_case(q, true)),
+        ),
+{
+    hide(call_value);
+    hide(field_here);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    lemma_asked_of(q, part, call, depth);
+    lemma_arguments(call);
+    let args = all_given(q, part, call, depth);
+    assert forall|i: int| 0 <= i < args.len() implies args[i] == values_at(
+        q,
+        part,
+        depth + 1,
+    )[i] by {
+        lemma_given(q, part, call, i, depth);
+    }
+    assert(args =~= values_at(q, part, depth + 1));
+    lemma_text_meant(q, children(part)[1], depth + 1);
+    lemma_one_again(args[0]);
+    assert(one(args[1]) == Has::Str(pattern));
+    assert(text_or(args, 1, Seq::empty()) == pattern);
+    lemma_regex_value(q, call, args, boxed_as(q, "yaral"@, part), pattern);
+}
+
+/// What `re.regex` with `nocase` gives of the values of its arguments.
+#[verifier::spinoff_prover]
+proof fn lemma_regex_value(q: Asked, call: Call, args: Seq<Has>, unknown: Has, pattern: Seq<char>)
+    requires
+        !is_boxed(call),
+        call.nocase,
+        args.len() == 2,
+        call.args@.len() == 2,
+        call.name@ == "re.regex"@,
+        text_or(args, 1, Seq::empty()) == pattern,
+        one(one(args[0])) == one(args[0]),
+        defined(call.name@) matches Some(Defined::Test(_)),
+    ensures
+        call_value(q, call, args, unknown) == Has::Bool(
+            literal_found(pattern, args[0], letter_case(q, true)),
+        ),
+{
+    hide(coded);
+    hide(letter_case);
+    hide(vendor_told);
+    hide(folded);
+    hide(tests_text);
+    hide(takes);
+    hide(row_value);
+    hide(row_truth);
+}
+
 /// What a function of texts gives, of the values of its arguments.
 spec fn texts_give(q: Asked, name: Seq<char>, args: Seq<Has>, unknown: Has) -> Has {
     if name == "re.capture"@ || name == "re.capture_all"@ {
@@ -649,6 +827,12 @@ spec fn texts_give(q: Asked, name: Seq<char>, args: Seq<Has>, unknown: Has) -> H
             name == "re.capture_all"@,
             unknown,
         )
+    } else if name == "math.round"@ {
+        math_round(q, args, unknown)
+    } else if name == "math.log"@ {
+        math_log(q, args)
+    } else if is_dated(name) {
+        time_part(name, args, unknown)
     } else if name == "re.replace"@ {
         replace(
             argument(args, 0),
@@ -683,6 +867,21 @@ spec fn set_to(part: Part, name: Seq<char>, by: Seq<char>, new: Seq<char>) -> bo
     )[1].is matches Kind::Text(readings) && readings@.len() == 1 && readings@[0]@ == by)
     &&& is_regex(name) ==> many >= 2 && one_text(children(part)[1]) == Some(by)
     &&& name == "re.replace"@ ==> many == 3 && one_text(children(part)[2]) == Some(new)
+    &&& is_dated(name) ==> {
+        &&& name == "timestamp.get_timestamp"@ ==> new == format_text(
+            if many > 1 {
+                string_text(children(part)[1])->0
+            } else {
+                "%F %T"@
+            },
+        )
+        &&& if many > zone_at(name) {
+            string_text(children(part)[zone_at(name)]) matches Some(zone) && zone_text(zone)
+                == Some(by)
+        } else {
+            by == "GMT"@
+        }
+    }
 }
 
 /// Whether a function of texts with a setting is asked of these values.
@@ -691,7 +890,26 @@ spec fn takes_these(name: Seq<char>, values: Seq<Has>, by: Seq<char>, new: Seq<c
     &&& name == "strings.split"@ ==> text_or(values, 1, seq![',']) == by
     &&& is_trim(name) || is_regex(name) ==> text_or(values, 1, Seq::empty()) == by
     &&& is_regex(name) ==> reads_texts(name, values)
+    &&& name == "math.round"@ || name == "math.log"@ ==> values.len() == 1
+    &&& name == "math.round"@ ==> rounds(argument(values, 0))
     &&& name == "re.replace"@ ==> text_or(values, 2, Seq::empty()) == new
+    &&& is_dated(name) ==> dated(name, values, by, new)
+}
+
+/// Whether what a function of a time gives of a value that is no whole number is worth the
+/// vendor's answer. There is none of the others, nor where the query writes the number.
+spec fn other_worth(
+    w: World,
+    name: Seq<char>,
+    other: Option<Term>,
+    at: Scope,
+    values: Seq<Has>,
+    unknown: Has,
+) -> bool {
+    match other {
+        Some(own) => worth(w, own, at, unknown),
+        None => is_dated(name) ==> argument(values, 0) is Int,
+    }
 }
 
 /// Whether a text is one that the term of a function takes as its setting.
@@ -702,12 +920,25 @@ spec fn takes_setting(name: Seq<char>, by: Seq<char>, new: Seq<char>) -> bool {
         name == "re.capture_all"@,
     ) matches Some(groups) && groups <= 1 && by.len() > 0)
     &&& name == "re.replace"@ ==> replaces(by, new)
+    &&& is_dated(name) ==> by.len() > 0
 }
 
 /// Whether a function of texts is made in code by a term of its own.
 spec fn is_made(name: Seq<char>) -> bool {
     name == "strings.concat"@ || name == "strings.coalesce"@ || name == "strings.split"@ || name
-        == "cast.as_string"@ || is_trim(name) || is_regex(name)
+        == "cast.as_string"@ || is_trim(name) || is_regex(name) || name == "math.round"@ || name
+        == "math.log"@ || is_dated(name)
+}
+
+/// The open value that a function's term may have.
+spec fn open_of(name: Seq<char>) -> Seq<char> {
+    if name == "math.round"@ {
+        "yaral:round_half"@
+    } else if name == "math.log"@ {
+        "yaral:log_domain"@
+    } else {
+        "yaral:trimmed_space"@
+    }
 }
 
 /// The names of the functions that are made in code differ.
@@ -718,11 +949,30 @@ proof fn lemma_text_names(call: Call, name: Seq<char>)
     ensures
         name != "re.regex"@,
         !takes_list_of(name),
-        (literal_at(call, 1) || !(name == "strings.split"@ || is_trim(name) || is_regex(name))) && (
-        literal_at(call, 2) || name != "re.replace"@) ==> settings_written(call),
+        (literal_at(call, 1) || !(name == "strings.split"@ || name == "math.round"@ || is_trim(name)
+            || is_regex(name) || is_dated(name))) && (literal_at(call, 2) || !(name == "re.replace"@
+            || name == "timestamp.get_timestamp"@)) ==> settings_written(call),
         forall|q: Asked, args: Seq<Has>, unknown: Has| #[trigger]
             coded_of(q, call, args, unknown) == texts_give(q, name, args, unknown),
 {
+    lemma_settings_of(call, name);
+    lemma_coded_of(call, name);
+}
+
+/// Which arguments of the functions that are made in code are settings.
+#[verifier::spinoff_prover]
+proof fn lemma_settings_of(call: Call, name: Seq<char>)
+    requires
+        call.name@ == name,
+        is_made(name),
+    ensures
+        name != "re.regex"@,
+        !takes_list_of(name),
+        (literal_at(call, 1) || !(name == "strings.split"@ || name == "math.round"@ || is_trim(name)
+            || is_regex(name) || is_dated(name))) && (literal_at(call, 2) || !(name == "re.replace"@
+            || name == "timestamp.get_timestamp"@)) ==> settings_written(call),
+{
+    hide(literal_at);
     reveal_strlit("strings.concat");
     reveal_strlit("strings.coalesce");
     reveal_strlit("strings.split");
@@ -740,14 +990,79 @@ proof fn lemma_text_names(call: Call, name: Seq<char>)
     reveal_strlit("strings.ltrim");
     reveal_strlit("strings.rtrim");
     reveal_strlit("math.round");
+    reveal_strlit("math.log");
     reveal_strlit("timestamp.as_unix_seconds");
     reveal_strlit("timestamp.get_timestamp");
     reveal_strlit("timestamp.get_");
-    assert(name[0] == 's' || name[0] == 'c' || name[0] == 'r');
+    reveal_strlit("timestamp.get_date");
+    reveal_strlit("timestamp.get_hour");
+    reveal_strlit("timestamp.get_minute");
+    reveal_strlit("timestamp.get_day_of_week");
+    if is_dated(name) {
+        assert(name.subrange(0, 14) =~= "timestamp.get_"@);
+    }
+    assert(name[0] == 's' || name[0] == 'c' || name[0] == 'r' || name[0] == 'm' || name[0] == 't');
     assert("re.regex"@.len() == 8);
     assert("timestamp.get_"@[0] == 't' && "arrays."@[0] == 'a');
-    assert(name[0] == 'r' || name[8] == 'c' || name[8] == 's' || name[5] == 'a' || name[8] == 't'
-        || name[9] == 't');
+    assert(name[0] == 'r' || name[0] == 'm' || name[0] == 't' || name[8] == 'c' || name[8] == 's'
+        || name[5] == 'a' || name[8] == 't' || name[9] == 't');
+}
+
+/// What the functions that are made in code give.
+#[verifier::spinoff_prover]
+proof fn lemma_coded_of(call: Call, name: Seq<char>)
+    requires
+        call.name@ == name,
+        is_made(name),
+    ensures
+        forall|q: Asked, args: Seq<Has>, unknown: Has| #[trigger]
+            coded_of(q, call, args, unknown) == texts_give(q, name, args, unknown),
+{
+    hide(capture);
+    hide(replace);
+    hide(concat);
+    hide(coalesce);
+    hide(split_text);
+    hide(as_string);
+    hide(trim);
+    hide(math_round);
+    hide(math_log);
+    hide(time_part);
+    hide(text_or);
+    hide(argument);
+    reveal_strlit("strings.concat");
+    reveal_strlit("strings.coalesce");
+    reveal_strlit("strings.split");
+    reveal_strlit("cast.as_string");
+    reveal_strlit("re.regex");
+    reveal_strlit("re.capture");
+    reveal_strlit("re.capture_all");
+    reveal_strlit("re.replace");
+    reveal_strlit("group");
+    reveal_strlit("arrays.");
+    reveal_strlit("arrays.length");
+    reveal_strlit("arrays.min");
+    reveal_strlit("arrays.join_string");
+    reveal_strlit("strings.trim");
+    reveal_strlit("strings.ltrim");
+    reveal_strlit("strings.rtrim");
+    reveal_strlit("math.round");
+    reveal_strlit("math.log");
+    reveal_strlit("timestamp.as_unix_seconds");
+    reveal_strlit("timestamp.get_timestamp");
+    reveal_strlit("timestamp.get_");
+    reveal_strlit("timestamp.get_date");
+    reveal_strlit("timestamp.get_hour");
+    reveal_strlit("timestamp.get_minute");
+    reveal_strlit("timestamp.get_day_of_week");
+    if is_dated(name) {
+        assert(name.subrange(0, 14) =~= "timestamp.get_"@);
+    }
+    assert(name[0] == 's' || name[0] == 'c' || name[0] == 'r' || name[0] == 'm' || name[0] == 't');
+    assert("re.regex"@.len() == 8);
+    assert("timestamp.get_"@[0] == 't' && "arrays."@[0] == 'a');
+    assert(name[0] == 'r' || name[0] == 'm' || name[0] == 't' || name[8] == 'c' || name[8] == 's'
+        || name[5] == 'a' || name[8] == 't' || name[9] == 't');
 }
 
 /// The meaning of a function of texts.
@@ -789,13 +1104,15 @@ proof fn lemma_texts_meant(q: Asked, part: Part, call: Call, depth: nat)
         lemma_given(q, part, call, i, depth);
     }
     assert(args =~= values_at(q, part, depth + 1));
-    if (call.name@ == "strings.split"@ || is_trim(call.name@) || is_regex(call.name@))
-        && call.args@.len() >= 2 {
+    if (call.name@ == "strings.split"@ || is_trim(call.name@) || is_regex(call.name@) || is_dated(
+        call.name@,
+    )) && call.args@.len() >= 2 {
         assert(!metric_argument(call, 1));
         assert(children(part)[1] == values_of(call.args@)[1]);
         assert(literal_at(call, 1));
     }
-    if call.name@ == "re.replace"@ {
+    if call.name@ == "re.replace"@ || (call.name@ == "timestamp.get_timestamp"@ && call.args@.len()
+        == 3) {
         assert(!metric_argument(call, 2));
         assert(children(part)[2] == values_of(call.args@)[2]);
         assert(literal_at(call, 2));
@@ -829,6 +1146,94 @@ proof fn lemma_text_meant(q: Asked, part: Part, depth: nat)
     assert(meant(q, part, depth, None) == leaf(q, part, depth, None));
 }
 
+/// A function of texts is asked of values that its term takes.
+#[verifier::spinoff_prover]
+proof fn lemma_text_takes(
+    was: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    call: Call,
+    by: Seq<char>,
+    new: Seq<char>,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        children(part).len() == call.args@.len(),
+        of_texts(part, call, depth),
+        !is_dated(call.name@),
+        defined(call.name@) == Some(Defined::Here),
+        call_ready(was, ctx, q, part, depth),
+        set_to(part, call.name@, by, new),
+        forall|i: int|
+            0 <= i < children(part).len() && is_text(children(part)[i]) && depth + 1 < depth_limit()
+                ==> (#[trigger] values_at(q, part, depth + 1)[i]) is Str && (one_text(
+                children(part)[i],
+            ) matches Some(text) ==> values_at(q, part, depth + 1)[i] == Has::Str(text)),
+    ensures
+        takes_these(call.name@, values_at(q, part, depth + 1), by, new),
+{
+    hide(meant);
+    hide(speaks_of);
+    name_letters!();
+    let args = values_at(q, part, depth + 1);
+    if args.len() >= 2 {
+        lemma_one_again(args[1]);
+        assert(is_text(children(part)[1]) && depth + 1 < depth_limit() ==> args[1] is Str);
+    }
+    if args.len() == 3 {
+        lemma_one_again(args[2]);
+        assert(is_text(children(part)[2]) && depth + 1 < depth_limit() ==> args[2] is Str);
+    }
+}
+
+/// And so is one of a time.
+#[verifier::spinoff_prover]
+proof fn lemma_dated_takes(
+    was: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    call: Call,
+    by: Seq<char>,
+    new: Seq<char>,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        children(part).len() == call.args@.len(),
+        of_texts(part, call, depth),
+        is_dated(call.name@),
+        defined(call.name@) == Some(Defined::Here),
+        call_ready(was, ctx, q, part, depth),
+        set_to(part, call.name@, by, new),
+        forall|i: int|
+            0 <= i < children(part).len() && is_text(children(part)[i]) && depth + 1 < depth_limit()
+                ==> (#[trigger] values_at(q, part, depth + 1)[i]) is Str && (one_text(
+                children(part)[i],
+            ) matches Some(text) ==> values_at(q, part, depth + 1)[i] == Has::Str(text)),
+    ensures
+        takes_these(call.name@, values_at(q, part, depth + 1), by, new),
+        !(children(part)[0].is is Int) || argument(values_at(q, part, depth + 1), 0) is Int,
+{
+    hide(meant);
+    hide(reads_zone);
+    hide(is_written);
+    hide(format_text);
+    name_letters!();
+    lemma_default_setting();
+    let args = values_at(q, part, depth + 1);
+    if args.len() >= 2 {
+        lemma_one_again(args[1]);
+        assert(is_text(children(part)[1]) && depth + 1 < depth_limit() ==> args[1] is Str);
+    }
+    if args.len() == 3 {
+        lemma_one_again(args[2]);
+        assert(is_text(children(part)[2]) && depth + 1 < depth_limit() ==> args[2] is Str);
+    }
+}
+
 /// A term that is worth what a function of texts gives of any values is worth what the
 /// meaning says of the call.
 #[verifier::spinoff_prover]
@@ -845,6 +1250,7 @@ proof fn lemma_texts_call(
     call: Call,
     ctx: Ctx,
     depth: nat,
+    other: Option<Term>,
 )
     requires
         part.is == Kind::Call(call),
@@ -853,6 +1259,15 @@ proof fn lemma_texts_call(
         carries(was, is, given, part, ctx, depth + 1),
         !is_boxed(call),
         of_texts(part, call, depth),
+        other is Some == (is_dated(call.name@) && !(children(part)[0].is is Int)),
+        other matches Some(own) ==> forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
+            fits(is, ctx, q, w, s) && readable(was, ctx, q, part, false) ==> worth(
+                w,
+                own,
+                s,
+                box_value(q, "yaral"@, part, false),
+            ),
         defined(call.name@) == Some(Defined::Here),
         literal.len() == children(part).len(),
         forall|i: int|
@@ -870,10 +1285,12 @@ proof fn lemma_texts_call(
             unknown: Has,
         |
             #![trigger all_worth(w, terms_of(given), at, values), texts_give(q, call.name@, values, unknown)]
-            q.env == w.env && all_worth(w, terms_of(given), at, values) && as_flagged(
-                literal,
+            q.env == w.env && other_worth(w, call.name@, other, at, values, unknown) && all_worth(
+                w,
+                terms_of(given),
+                at,
                 values,
-            ) && takes_these(call.name@, values, by, new) ==> worth(
+            ) && as_flagged(literal, values) && takes_these(call.name@, values, by, new) ==> worth(
                 w,
                 bare,
                 at,
@@ -919,16 +1336,90 @@ proof fn lemma_texts_call(
         }
         assert(as_flagged(literal, args));
         assert(call_ready(was, ctx, q, part, depth));
-        if args.len() >= 2 {
-            lemma_one_again(args[1]);
-            assert(is_text(children(part)[1]) && depth + 1 < depth_limit() ==> args[1] is Str);
+        if is_dated(call.name@) {
+            lemma_dated_takes(was, ctx, q, part, call, by, new, depth);
+            if other is Some {
+                lemma_box_value(q, "yaral"@, part, false);
+                assert(worth(w, other->0, s, box_value(q, "yaral"@, part, false)));
+            }
+        } else {
+            lemma_text_takes(was, ctx, q, part, call, by, new, depth);
         }
-        if args.len() == 3 {
-            lemma_one_again(args[2]);
-            assert(is_text(children(part)[2]) && depth + 1 < depth_limit() ==> args[2] is Str);
-        }
-        assert(takes_these(call.name@, args, by, new));
+        assert(other_worth(w, call.name@, other, s, args, boxed_as(q, "yaral"@, part)));
         lemma_placed_worth(w, r, bare, s, meant(q, part, depth, None));
+    }
+}
+
+/// Terms are worth the arguments of a call after its box is made too, and the box is worth
+/// what the vendor answers.
+#[verifier::spinoff_prover]
+proof fn lemma_boxed_after(
+    was: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    given: Seq<Given>,
+    other: Term,
+    part: Part,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        simple(part),
+        grows(was, mid),
+        grows(mid, is),
+        carries(was, mid, given, part, ctx, depth + 1),
+        forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
+            fits(is, ctx, q, w, s) && readable(mid, ctx, q, part, false) ==> worth(
+                w,
+                other,
+                s,
+                box_value(q, "yaral"@, part, false),
+            ),
+    ensures
+        grows(was, is),
+        carries(was, is, given, part, ctx, depth + 1),
+        forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
+            fits(is, ctx, q, w, s) && readable(was, ctx, q, part, false) ==> worth(
+                w,
+                other,
+                s,
+                box_value(q, "yaral"@, part, false),
+            ),
+{
+    hide(meant);
+    let below = depth + 1;
+    lemma_grows_on(was, mid, is);
+    assert forall|q: Asked, w: World, s: Scope, i: int|
+        #![trigger fits(is, ctx, q, w, s), worth(w, given[i].term, s, meant(q, children(part)[i], below, None))]
+        fits(is, ctx, q, w, s) && 0 <= i < given.len() && ready(
+            was,
+            ctx,
+            q,
+            children(part)[i],
+            below,
+        ) implies worth(w, given[i].term, s, meant(q, children(part)[i], below, None)) by {
+        lemma_fits_fewer(mid, is, ctx, q, w, s);
+    }
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
+        fits(is, ctx, q, w, s) && readable(was, ctx, q, part, false) implies worth(
+        w,
+        other,
+        s,
+        box_value(q, "yaral"@, part, false),
+    ) by {
+        assert(readable(mid, ctx, q, part, false)) by {
+            assert forall|k: int| 1 <= k < preorder(part).len() implies readable_one(
+                mid,
+                ctx,
+                q,
+                #[trigger] preorder(part)[k],
+            ) by {
+                lemma_same_readable(was, mid, ctx, q, preorder(part)[k]);
+            }
+        }
     }
 }
 
@@ -1088,9 +1579,8 @@ proof fn lemma_filled_call(
         carries(was, is, given, part, ctx, depth + 1),
         rows_hold(*was.profile),
         defined(call.name@) == Some(Defined::Value(row)),
-        call.name@ != "math.log"@,
         !is_boxed(call),
-        call.name@ != "re.regex"@,
+        !call.nocase,
         !takes_list_of(call.name@),
         expression_gives(row, None, given, bare.formal()),
         plainly(bare.formal()) ==> plainly(r.formal()),
@@ -1156,7 +1646,7 @@ proof fn lemma_filled_test(
         rows_hold(*was.profile),
         defined(call.name@) == Some(Defined::Test(row)),
         !is_boxed(call),
-        call.name@ != "re.regex"@,
+        !call.nocase,
         !takes_list_of(call.name@),
         !was.search ==> expression_gives(row, None, given, bare.formal()),
         dressed(r.formal(), bare.formal()),
@@ -1427,6 +1917,10 @@ impl Lowering<'_, '_> {
             },
         decreases *expr, 4nat,
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
+    )]
     fn test_row(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Option<Predicate> {
         proof_decl! {
             let ghost was = *self;
@@ -1459,8 +1953,10 @@ impl Lowering<'_, '_> {
             }
             return None;
         }
-        if regex {
-            return self.regex_call(expr, call, ctx, depth);
+        if regex && (call.nocase || self.search) {
+            if let Some(r) = self.regex_call(expr, call, ctx, depth) {
+                return Some(r);
+            }
         }
         let at = expr.at;
         let given = self.givens(expr, call, ctx, depth);
@@ -1539,13 +2035,32 @@ impl Lowering<'_, '_> {
                 assert(given@.len() > 0 && plainly(given@[0].term.formal()));
             }
         }
-        let why = self.profile.unknown("trimmed_space");
+        proof_decl! { let ghost mid = *self; }
+        // "An integer representing the number of seconds past Unix epoch": no page says what
+        // another value gives, which is the box of the call.
+        let other = if of_time(name) && !matches!(args[0].1.is, Kind::Int(_)) {
+            Some(self.boxed_term(expr, "yaral", Why::Unsupported, ctx))
+        } else {
+            None
+        };
         proof! {
-            reveal_strlit("yaral");
-            reveal_strlit("trimmed_space");
-            reveal_strlit("yaral:trimmed_space");
+            if all && other is Some {
+                lemma_boxed_after(was, mid, *self, given@, other->0, *expr, ctx, depth as nat);
+            }
+        }
+        let why = self.profile.unknown(if name == "math.round" {
+            "round_half"
+        } else if name == "math.log" {
+            "log_domain"
+        } else {
+            "trimmed_space"
+        });
+        proof! {
+            open_letters!();
+            reveal_strlit("math.round");
+            reveal_strlit("math.log");
             if self.profile.says().language == "yaral"@ {
-                assert(why.name() =~= "yaral:trimmed_space"@);
+                assert(why.name() =~= open_of(name@));
             }
         }
         // A search's own setting may have it ignore letter case; a rule's call has none.
@@ -1554,12 +2069,12 @@ impl Lowering<'_, '_> {
         } else {
             None
         };
-        let made = text_term(name, &given, &literal, (&by, &new), &why, open);
+        let made = made_term(name, &given, &literal, (&by, &new), &why, open, other);
         proof_decl! { let ghost first = made; }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
             if all {
-                lemma_texts_call(was, *self, given@, literal@, by@, new@, first, r, *expr, *call, ctx, depth as nat);
+                lemma_texts_call(was, *self, given@, literal@, by@, new@, first, r, *expr, *call, ctx, depth as nat, other);
             }
         }
         Some(r)
@@ -1686,29 +2201,11 @@ impl Lowering<'_, '_> {
     }
 }
 
-/// The names of the functions of texts, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! name_letters {
-    () => {
-        verus_proof_expr! {{
-            reveal_strlit("strings.split");
-            reveal_strlit("strings.trim");
-            reveal_strlit("strings.ltrim");
-            reveal_strlit("strings.rtrim");
-            reveal_strlit("cast.as_string");
-            reveal_strlit("strings.concat");
-            reveal_strlit("strings.coalesce");
-            reveal_strlit("re.capture");
-            reveal_strlit("re.capture_all");
-            reveal_strlit("re.replace");
-        }}
-    };
-}
-
 /// The settings of a function of texts, `""` where it has none; none where the function is
 /// not one that is made here, or is not written as it takes its arguments.
 #[verus_spec(r =>
     ensures
+        r is Some ==> (name@ == "math.round"@ || name@ == "math.log"@ ==> args@.len() == 1),
         r is Some ==> args@.len() > 0 && is_made(name@) && (name@ == "cast.as_string"@ ==> args@.len() <= 2),
         r matches Some((by, new)) ==> takes_setting(name@, by@, new@),
         forall|part: Part, call: Call, depth: nat|
@@ -1757,7 +2254,10 @@ fn setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String
         } else {
             None
         }
-    } else if (name == "cast.as_string" && args.len() <= 2)
+    } else if of_time(name) {
+        date_setting(name, args)
+    } else if ((name == "math.round" || name == "math.log") && args.len() == 1)
+        || (name == "cast.as_string" && args.len() <= 2)
         || name == "strings.concat"
         || name == "strings.coalesce"
     {
@@ -1769,6 +2269,91 @@ fn setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String
     } else {
         None
     }
+}
+
+/// Whether a function of a time is made in code by a term of its own.
+#[verus_spec(r =>
+    ensures
+        r == is_dated(name@),
+)]
+fn of_time(name: &str) -> bool {
+    name == "timestamp.get_date"
+        || name == "timestamp.get_hour"
+        || name == "timestamp.get_minute"
+        || name == "timestamp.get_day_of_week"
+        || name == "timestamp.get_timestamp"
+}
+
+/// The zone and the format of a function of a time.
+#[verus_spec(r =>
+    requires
+        is_dated(name@),
+    ensures
+        r matches Some((by, new)) ==> args@.len() > 0 && by@.len() > 0,
+        forall|part: Part, call: Call, depth: nat|
+            #![trigger of_date(part, call, depth)]
+            of_date(part, call, depth) && call.name@ == name@ && call.args@.len() == args@.len() && children(
+                part,
+            ).len() == args@.len() && (forall|i: int| 0 <= i < args@.len() ==> *(#[trigger] args@[i]).1 == children(
+                part,
+            )[i]) ==> (r matches Some((by, new)) && set_to(part, name@, by@, new@)),
+)]
+fn date_setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String)> {
+    proof! {
+        name_letters!();
+        reveal_strlit("GMT");
+    }
+    let stamps = name == "timestamp.get_timestamp";
+    let last = if stamps { 2 } else { 1 };
+    if args.is_empty() || args.len() > last + 1 {
+        return None;
+    }
+    proof! {
+        assert forall|part: Part, call: Call, depth: nat|
+            #![trigger of_date(part, call, depth)]
+            of_date(part, call, depth) && call.name@ == name@ && call.args@.len() == args@.len() && children(
+                part,
+            ).len() == args@.len() && (forall|i: int| 0 <= i < args@.len() ==> *(#[trigger] args@[i]).1 == children(
+                part,
+            )[i]) implies (args@.len() > 1 ==> string_text(*args@[1].1) is Some && (stamps ==> is_written(string_text(*args@[1].1)->0)))
+                && (args@.len() > last ==> string_text(*args@[last as int].1) is Some && zone_text(string_text(*args@[last as int].1)->0) is Some) by {
+            if args@.len() > 1 {
+                assert(*args@[1].1 == children(part)[1]);
+            }
+            if args@.len() > 2 {
+                assert(*args@[2].1 == children(part)[2]);
+            }
+        }
+    }
+    let new = if !stamps {
+        String::new()
+    } else if args.len() > 1 {
+        format_of(&string_of(args[1].1)?)?
+    } else {
+        "%F %T".to_owned()
+    };
+    let by = if args.len() > last {
+        zone_of(&string_of(args[last].1)?)?
+    } else {
+        "GMT".to_owned()
+    };
+    proof! {
+        assert forall|part: Part, call: Call, depth: nat|
+            #![trigger of_date(part, call, depth)]
+            of_date(part, call, depth) && call.name@ == name@ && call.args@.len() == args@.len() && children(
+                part,
+            ).len() == args@.len() && (forall|i: int| 0 <= i < args@.len() ==> *(#[trigger] args@[i]).1 == children(
+                part,
+            )[i]) implies by@.len() > 0 && set_to(part, name@, by@, new@) by {
+            if args@.len() > 1 {
+                assert(*args@[1].1 == children(part)[1]);
+            }
+            if args@.len() > 2 {
+                assert(*args@[2].1 == children(part)[2]);
+            }
+        }
+    }
+    if by.is_empty() { None } else { Some((by, new)) }
 }
 
 /// The text of a string literal with one reading, or of a regular expression.
@@ -1786,7 +2371,7 @@ fn text_of_one(part: &Part) -> Option<String> {
     }
 }
 
-/// The term of a function of texts. `open` is the letter case that a search leaves open.
+/// The term of a function of texts or of a time. `open` is the letter case that a search leaves open.
 #[verus_spec(r =>
     requires
         given@.len() > 0,
@@ -1796,7 +2381,73 @@ fn text_of_one(part: &Part) -> Option<String> {
         takes_setting(name@, setting.0@, setting.1@),
     ensures
         plainly(given@[0].term.formal()) ==> plainly(r.formal()),
-        plainly(given@[0].term.formal()) && why.name() == "yaral:trimmed_space"@ && (open is None
+        plainly(given@[0].term.formal()) && why.name() == open_of(name@) && (open is None
+            || !is_regex(name@)) ==> forall|
+            q: Asked,
+            w: World,
+            at: Scope,
+            values: Seq<Has>,
+            unknown: Has,
+        |
+            #![trigger all_worth(w, terms_of(given@), at, values), texts_give(q, name@, values, unknown)]
+            q.env == w.env && other_worth(w, name@, other, at, values, unknown) && all_worth(w, terms_of(given@), at, values) && as_flagged(literal@, values)
+                && takes_these(name@, values, setting.0@, setting.1@) ==> worth(
+                w,
+                r,
+                at,
+                texts_give(q, name@, values, unknown),
+            ),
+)]
+fn made_term(
+    name: &str,
+    given: &[Given],
+    literal: &[bool],
+    setting: (&str, &str),
+    why: &Unknown,
+    open: Option<Choice<Case>>,
+    other: Option<Term>,
+) -> Term {
+    if of_time(name) {
+        let (by, new) = setting;
+        let r = timed(given, name, by, new, other);
+        proof! {
+            name_letters!();
+            assert forall|
+                q: Asked,
+                w: World,
+                at: Scope,
+                values: Seq<Has>,
+                unknown: Has,
+            |
+                #![trigger all_worth(w, terms_of(given@), at, values), texts_give(q, name@, values, unknown)]
+                other_worth(w, name@, other, at, values, unknown) && all_worth(w, terms_of(given@), at, values)
+                    && takes_these(name@, values, by@, new@) implies worth(
+                w,
+                r,
+                at,
+                texts_give(q, name@, values, unknown),
+            ) by {
+                assert(texts_give(q, name@, values, unknown) == time_part(name@, values, unknown));
+            }
+        }
+        r
+    } else {
+        text_term(name, given, literal, setting, why, open)
+    }
+}
+
+/// The term of a function of texts. `open` is the letter case that a search leaves open.
+#[verus_spec(r =>
+    requires
+        given@.len() > 0,
+        literal@.len() == given@.len(),
+        is_made(name@),
+        !is_dated(name@),
+        name@ == "cast.as_string"@ ==> given@.len() <= 2,
+        takes_setting(name@, setting.0@, setting.1@),
+    ensures
+        plainly(given@[0].term.formal()) ==> plainly(r.formal()),
+        plainly(given@[0].term.formal()) && why.name() == open_of(name@) && (open is None
             || !is_regex(name@)) ==> forall|
             q: Asked,
             w: World,
@@ -1835,6 +2486,10 @@ fn text_term(
         trimmed(given, literal, by, true, false, why)
     } else if name == "strings.rtrim" {
         trimmed(given, literal, by, false, true, why)
+    } else if name == "math.round" {
+        nearest(given, why)
+    } else if name == "math.log" {
+        logarithm(given, why)
     } else if name == "re.replace" {
         swapped(given, by, new, open)
     } else if name == "re.capture" || name == "re.capture_all" {
@@ -2050,28 +2705,78 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// `re.regex` with a pattern that the query writes, or with any other.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    /// `re.regex` with a pattern that the query writes, where something says how it takes
+    /// letter case: `nocase`, or a search. None with any other pattern.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+            call.nocase || old(self).search,
+            !has_metric_argument(*call),
+        ensures
+            covered(*expr, depth as nat) && simple(*expr) && !is_boxed(*call) && call.name@ == "re.regex"@
+                && proved_in(*old(self)) && (defined(call.name@) matches Some(Defined::Test(_))) ==> match r {
+                Some(test) => tests(*old(self), *final(self), test, *expr, ctx, depth as nat),
+                None => *final(self) == *old(self) && !call.nocase,
+            },
+        decreases *expr, 3nat,
+    )]
     fn regex_call(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Option<Predicate> {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost all = covered(*expr, depth as nat) && simple(*expr) && !is_boxed(*call)
+                && call.name@ == "re.regex"@ && proved_in(was) && (defined(call.name@) matches Some(Defined::Test(_)));
+        }
         let at = expr.at;
         let args = arguments(call);
-        if let [(_, of), (_, pattern)] = args.as_slice()
-            && let Some(patterns) = patterns_of(pattern)
-        {
-            let of = self.value(of, ctx, depth + 1);
-            let case =
-                self.case_of_letters(patterns.first().map_or("", String::as_str), call.nocase);
-            let made = self.pattern(of, &patterns, case, at, false);
-            return Some(made.at(self.session.place(at), self.session.via()));
-        }
-        let given = self.givens(expr, call, ctx, depth);
-        let Some(filled) = self.profile.row("function", &call.name)?.fill(&given) else {
-            self.session.too_large(at);
+        proof! { lemma_arguments(*call); }
+        if args.len() != 2 {
             return None;
-        };
-        let made = Predicate::from_json(self.cased_test(filled, call));
-        Some(made.at(self.session.place(at), self.session.via()))
+        }
+        let of = args[0].1;
+        let patterns = patterns_of(args[1].1)?;
+        if patterns.is_empty() {
+            return None;
+        }
+        proof! {
+            lemma_child_below(*expr, 0);
+            lemma_child_below(*expr, 1);
+            assert(children(*expr)[0] == *of);
+            assert(children(*expr)[1] == *args@[1].1);
+        }
+        let value = self.value(of, ctx, depth + 1);
+        proof_decl! { let ghost read = value; }
+        let case = self.case_of_letters(patterns[0].as_str(), call.nocase);
+        proof_decl! { let ghost letters = case; }
+        let made = self.pattern(value, &patterns, case, at, false);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if all {
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
+                    fits(*self, ctx, q, w, s) && ready(was, ctx, q, *expr, depth as nat)
+                        implies meant(q, *expr, depth as nat, None) is Bool && true_when(w, r, s, meant(q, *expr, depth as nat, None) == Has::Bool(true)) by {
+                    assert(call_ready(was, ctx, q, *expr, depth as nat));
+                    let below = depth as nat + 1;
+                    let v = values_at(q, *expr, below)[0];
+                    let pattern = patterns@[0]@;
+                    assert(ready(was, ctx, q, *of, below));
+                    assert(ready(was, ctx, q, children(*expr)[1], below));
+                    assert(worth(w, read, s, v));
+                    lemma_regex_meant(q, *expr, *call, pattern, depth as nat);
+                    let asked = letter_case(q, true);
+                    let by = if without_letters(pattern) { Case::Exact } else { asked };
+                    assert(is_read(letters) ==> case_taken(letters, w.env) == by);
+                    assert(literal_found(pattern, v, by) == literal_found(pattern, v, asked));
+                    assert(true_when(w, bare, s, literal_found(pattern, v, by) != false));
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, literal_found(pattern, v, asked)) by {
+                        lemma_dressed(r.formal(), bare.formal(), p);
+                    }
+                }
+            }
+        }
+        Some(r)
     }
 
     /// The arguments of a function of arrays as terms. Both sides of `arrays.concat` are
@@ -2378,7 +3083,7 @@ impl Lowering<'_, '_> {
                 }
                 let mut made = call_of("round", vec![of.again()]).with(
                     "half",
-                    Choice::open(&self.profile.unknown("round_half"), Half::Away, Half::Even),
+                    Choice::open(&self.profile.unknown("round_half"), "away", "even"),
                 );
                 if let Some(digits) = digits {
                     let (value, _) = digits.as_constant()?;
@@ -2399,13 +3104,8 @@ impl Lowering<'_, '_> {
                 }
                 call_of("coalesce", vec![made, number(0)])
             }
-            "timestamp.get_date"
-            | "timestamp.get_day_of_week"
-            | "timestamp.get_hour"
-            | "timestamp.get_minute"
-            | "timestamp.get_week"
-            | "timestamp.get_timestamp" => {
-                return self.of_time(expr, name, &args, ctx, depth, place);
+            "timestamp.get_week" | "timestamp.get_timestamp" => {
+                return self.of_week(expr, name, &args, ctx, depth, place);
             }
             "timestamp.as_unix_seconds" => {
                 let (of, zone) = match args.as_slice() {
@@ -2468,7 +3168,7 @@ mod tests {
             }
             match &row.lowers {
                 Lowers::Term(template) => {
-                    assert!(is_tidy(template) || name == "math.log", "{name}");
+                    assert!(is_tidy(template), "{name}");
                     assert!(under(template.as_json(), "row").is_none(), "{name}");
                     assert!(row.absent.is_none(), "{name}");
                 }
