@@ -59,7 +59,7 @@ mod ordered;
 mod parted;
 mod points;
 #[cfg(verus_keep_ghost)]
-mod reach;
+pub(super) mod reach;
 mod replaced;
 #[cfg(verus_keep_ghost)]
 mod replaced_said;

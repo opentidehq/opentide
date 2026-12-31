@@ -12,10 +12,16 @@
 
 mod aggregates;
 mod asked;
+#[cfg(verus_keep_ghost)]
+mod cells;
 mod columns;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod covers_commands;
 mod cuts;
 mod expression;
+#[cfg(verus_keep_ghost)]
+mod flows;
 #[cfg(verus_keep_ghost)]
 mod held;
 mod listed;
@@ -30,6 +36,8 @@ mod refused;
 mod search;
 #[cfg(verus_keep_ghost)]
 mod sets;
+#[cfg(verus_keep_ghost)]
+mod staged;
 mod stages;
 mod statistics;
 mod table;
@@ -731,6 +739,7 @@ impl Lowering<'_> {
 }
 
 /// What a stage makes.
+#[verus_verify]
 struct Made {
     table: Table,
     /// Why the module does not have the stage, where it does not.

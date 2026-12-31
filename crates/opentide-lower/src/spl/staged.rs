@@ -1,0 +1,243 @@
+//! What a stage of a search promises, and the stages of which it is proved.
+//!
+//! The promise is [`stage_said`]. A stage is asked of the lowering `was` and a table `from`, and
+//! leaves the lowering `me` and a table `to`. Where it is of a kind that is proved
+//! ([`told_stage`]), the lowering goes on from what it was ([`goes_on`]), and where nothing was
+//! cut or guessed on the way, for every `may` with
+//! - `flows(was, from, may)`: what is said of the table before ([`flows`](super::flows)), and
+//! - `reached(.., may)`: each row that the stage asks is within what the expressions are proved
+//!   for,
+//!
+//! it gives `flows(me, to, given(.., may))`: the table after is one that the meaning's
+//! [`command`] allows after a table that `may` allows. A stage that is not proved promises
+//! nothing: `told_stage` is false of it.
+//!
+//! So a pipeline is a walk. With `may` the tables that `stages::run` allows of the first `n`
+//! stages, `given` is, by `stages::lemma_step_as_it_is` and `stages::lemma_one_more`, no more
+//! than what it allows of the first `n + 1`; `flows::lemma_wider_flow` puts that in. Between
+//! stages [`lemma_at`] and `flows::lemma_eased` carry the table over its place in the search and a
+//! plan that gets a name.
+//!
+//! To prove another command:
+//! 1. say in [`told_stage`] which stages of it are proved, for the columns before it;
+//! 2. say in [`in_reach`] what it needs of a row, if it asks an expression of it;
+//! 3. give its lowering a contract that is [`stage_said`], and send it there from
+//!    `Lowering::stage`, by what the stage does.
+//!
+//! [`lemma_where`] is the example.
+//!
+//! Only ghost code: a normal build has none of it.
+use opentide_semantics::env::Scope;
+use opentide_semantics::meaning::World;
+use opentide_semantics::module as means;
+use opentide_semantics::value::{Record, Text};
+use vstd::prelude::*;
+
+use super::Lowering;
+use super::expression::reach::told_reach;
+use super::expression::{cut_free, test_said, told_covered, told_truth};
+use super::flows::{
+    asks_of, cols_of, flows, goes_on, is_among, is_row, lemma_aside_goes_on, lemma_asked,
+    lemma_filtered_flow, lemma_flows_on, lemma_placed_flow, names,
+};
+use super::held::Whole;
+use super::meaning::Layout;
+use super::meaning::stages::rows::{same_rows, where_refused};
+use super::meaning::stages::{Flow, Searched, command, on_row};
+use super::plain::{Does, Expr, Stage};
+use super::table::Table;
+use crate::form::{Predicate, Value as _};
+use crate::made::{dressed, says, says_plan};
+use crate::told::plans::{Ground, ground, has_plans};
+use crate::told::true_when;
+
+verus! {
+
+// ---- The promise
+/// Whether something is said of a stage, where the columns before it are `cols`.
+pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
+    match of.does {
+        Does::Where(Some(c)) => told_where(cols, c),
+        _ => false,
+    }
+}
+
+/// Whether a row is one that the expressions of a stage are proved for.
+pub(in crate::spl) open spec fn in_reach(
+    s: Searched,
+    cols: Layout,
+    of: Stage,
+    row: Record,
+) -> bool {
+    match of.does {
+        Does::Where(Some(c)) => told_reach(on_row(s, cols, row), c),
+        _ => true,
+    }
+}
+
+/// The same of each row of each table that is allowed.
+pub(in crate::spl) open spec fn reached(
+    whole: Whole,
+    cols: Layout,
+    of: Stage,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> bool {
+    forall|g: Ground, f: Flow, i: int|
+        #![trigger may(g, f), f.rows[i]]
+        may(g, f) && f.cols == cols && 0 <= i < f.rows.len() ==> in_reach(
+            asks_of(g, whole),
+            cols,
+            of,
+            f.rows[i],
+        )
+}
+
+/// What a stage may give after a table that is allowed.
+pub(in crate::spl) open spec fn given(
+    whole: Whole,
+    of: Stage,
+    first: bool,
+    may: spec_fn(Ground, Flow) -> bool,
+) -> spec_fn(Ground, Flow) -> bool {
+    |g: Ground, after: Flow|
+        exists|before: Flow| #[trigger]
+            may(g, before) && command(asks_of(g, whole), of, first, before, after)
+}
+
+/// What a stage promises, as the head of this module says.
+pub(in crate::spl) open spec fn stage_said(
+    was: Lowering,
+    from: Table,
+    me: Lowering,
+    to: Table,
+    of: Stage,
+    first: bool,
+) -> bool {
+    told_stage(cols_of(from), of) ==> {
+        &&& goes_on(me, was)
+        &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+            flows(was, from, may) && reached(was.whole(), cols_of(from), of, may) ==> flows(
+                me,
+                to,
+                given(was.whole(), of, first, may),
+            )
+    }
+}
+
+// ---- Between two stages
+/// A table with its place in the search is the table.
+pub(in crate::spl) proof fn lemma_at(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    may: spec_fn(Ground, Flow) -> bool,
+)
+    requires
+        flows(me, from, may),
+        dressed(to.plan.formal(), from.plan.formal()),
+        to == (Table { plan: to.plan, ..from }),
+    ensures
+        flows(me, to, may),
+{
+    lemma_placed_flow(me, from, me, to, may);
+}
+
+// ---- where
+/// Whether something is said of a `where`: Splunk takes its condition as one, and it is of the
+/// kinds that are proved.
+pub(in crate::spl) open spec fn told_where(cols: Layout, of: Expr) -> bool {
+    told_covered(cols, of) && !where_refused(cols, of)
+}
+
+/// The rows for which a condition holds.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_where(
+    was: Lowering,
+    from: Table,
+    me: Lowering,
+    to: Table,
+    of: Stage,
+    first: bool,
+    c: Expr,
+    test: Predicate,
+)
+    requires
+        me.stays_but_aside(was),
+        of.does == Does::Where(Some(c)),
+        cut_free(me, was) ==> test_said(was, from, c, test),
+        to == (Table { plan: to.plan, ..from }),
+        forall|p: means::Plan| #[trigger]
+            says_plan(to.plan.formal(), p) ==> (p matches means::Plan::Filter { input, condition }
+                && says_plan(from.plan.formal(), *input) && says(test.formal(), condition)),
+    ensures
+        stage_said(was, from, me, to, of, first),
+{
+    lemma_aside_goes_on(me, was);
+    let (whole, cols) = (was.whole(), cols_of(from));
+    if told_stage(cols, of) && cut_free(me, was) {
+        assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
+            flows(was, from, may) && reached(whole, cols, of, may) implies flows(
+            me,
+            to,
+            given(whole, of, first, may),
+        ) by {
+            let holds = |g: Ground, row: Record|
+                told_truth(on_row(asks_of(g, whole), cols, row), c);
+            let more = given(whole, of, first, may);
+            assert(was.elements() == Map::<Text, Text>::empty()) by {
+                reveal(flows);
+            }
+            assert forall|w: World, here: Scope|
+                has_plans(w, names(was)) && is_row(ground(w), whole, cols, here.row) && is_among(
+                    may,
+                    ground(w),
+                    cols,
+                    here.row,
+                ) implies #[trigger] true_when(w, test, here, holds(ground(w), here.row)) by {
+                let g = ground(w);
+                let f = choose|f: Flow| #[trigger]
+                    may(g, f) && f.cols == cols && f.rows.contains(here.row);
+                let i = choose|i: int| 0 <= i < f.rows.len() && f.rows[i] == here.row;
+                assert(in_reach(asks_of(g, whole), cols, of, f.rows[i]));
+                lemma_asked(was, from, w, here);
+            }
+            assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies more(
+                g,
+                Flow { rows: f.rows.filter(|row: Record| holds(g, row)), cols: f.cols },
+            ) by {
+                let after = Flow { rows: f.rows.filter(|row: Record| holds(g, row)), cols: f.cols };
+                let s = asks_of(g, whole);
+                assert(command(s, of, first, f, after)) by {
+                    lemma_where_command(s, of, c, first, f, after, |row: Record| holds(g, row));
+                }
+            }
+            lemma_filtered_flow(was, from, to, test, holds, may, more);
+            lemma_flows_on(me, was, to, more);
+        }
+    }
+}
+
+/// What a `where` gives.
+proof fn lemma_where_command(
+    s: Searched,
+    of: Stage,
+    c: Expr,
+    first: bool,
+    before: Flow,
+    after: Flow,
+    keep: spec_fn(Record) -> bool,
+)
+    requires
+        of.does == Does::Where(Some(c)),
+        forall|row: Record| #[trigger] keep(row) == told_truth(on_row(s, before.cols, row), c),
+        after == (Flow { rows: before.rows.filter(keep), cols: before.cols }),
+    ensures
+        command(s, of, first, before, after),
+{
+    reveal(told_truth);
+    let truly = |row: Record| super::meaning::values::truth(on_row(s, before.cols, row), c);
+    super::cells::lemma_same_filter(before.rows, keep, truly);
+    assert(same_rows(after.cols, after.rows, before.rows.filter(truly)));
+}
+
+} // verus!

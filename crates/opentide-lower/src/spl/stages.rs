@@ -2,8 +2,12 @@
 
 use super::columns::Columns;
 use super::expression::{groups, is, macro_box, matches, swapped, timed, unless_empty};
+#[cfg(verus_keep_ghost)]
+use super::flows::cols_of;
 use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested, Word, WordKind};
 use super::read::{flag, quoted, unescaped};
+#[cfg(verus_keep_ghost)]
+use super::staged::{lemma_where, stage_said, told_stage};
 use super::statistics::glob;
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
 use super::{Lowering, Made, plan};
@@ -14,6 +18,7 @@ use crate::profile::Lowers;
 use crate::words::{
     As, BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
 };
+use vstd::prelude::*;
 
 /// `limits.conf`, `[subsearch] maxout`.
 pub(super) const MOST_OF_A_SUBSEARCH: u32 = 10_000;
@@ -44,10 +49,57 @@ const WRITES: [&str; 7] = [
     "sendemail",
 ];
 
+#[verus_verify]
 impl Lowering<'_> {
     /// One stage over the rows before it.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            stage_said(*old(self), table, *final(self), r.table, *of, first),
+    )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
+        let done = match &of.does {
+            Does::Where(_) => self.where_stage(of, table),
+            _ => Err(table),
+        };
+        match done {
+            Ok(table) => Made {
+                table,
+                left_out: None,
+            },
+            Err(table) => self.other_stage(of, table, first),
+        }
+    }
+
+    /// `where`: the rows for which its condition is true. Without a condition the table is as it
+    /// was.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Ok(to) => forall|first: bool| stage_said(*old(self), table, *final(self), to, *of, first),
+                Err(from) => !told_stage(cols_of(table), *of),
+            },
+    )]
+    fn where_stage(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let Does::Where(Some(test)) = &of.does else {
+            return Err(table);
+        };
+        proof_decl! { let ghost from = table; }
+        proof_decl! { let ghost c = *test; }
+        let test = self.test(test, &table);
+        proof_decl! { let ghost told = test; }
+        let to = table.filtered(test);
+        proof! {
+            assert forall|first: bool| stage_said(*old(self), from, *self, to, *of, first) by {
+                lemma_where(*old(self), from, *self, to, *of, first, c, told);
+            }
+        }
+        Ok(to)
+    }
+
+    /// A stage of a kind of which nothing is promised.
+    // unproved(pending #5244)
+    #[verus_verify(external_body)]
+    fn other_stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         let name = of.name.as_str();
         match &of.does {
             Does::Search(search) => {
@@ -81,7 +133,9 @@ impl Lowering<'_> {
         }
         self.box_stage(name, of, table, first).into()
     }
+}
 
+impl Lowering<'_> {
     /// Whether the profile has every option a stage writes, as one the code
     /// reads or one that changes nothing.
     // unproved(pending #5244)
@@ -221,13 +275,6 @@ impl Lowering<'_> {
     ) -> Result<Made, Table> {
         let option = |name: &str| option(of, name);
         let made = match name {
-            "where" => {
-                let Does::Where(Some(test)) = &of.does else {
-                    return Err(table);
-                };
-                let test = self.test(test, &table);
-                table.with(|plan| plan.filter(test))
-            }
             "eval" => self.eval(of, table)?,
             "stats" | "chart" if first => return Err(table),
             "stats" | "chart" => self.stats(of, table)?,
