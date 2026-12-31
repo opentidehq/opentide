@@ -115,7 +115,7 @@ fn is_column(of: &Term, name: &str) -> bool {
     ensures
         order@.len() == 0 ==> r@.len() == 0,
 )]
-fn sorted_by(order: &[(String, Dir, Place)]) -> Vec<String> {
+pub(super) fn sorted_by(order: &[(String, Dir, Place)]) -> Vec<String> {
     if order.is_empty() {
         return Vec::new();
     }

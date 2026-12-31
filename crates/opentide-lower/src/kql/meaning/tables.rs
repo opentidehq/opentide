@@ -1028,45 +1028,70 @@ pub(in crate::kql) open spec fn fewer(
             ),
         )
     } else {
-        let left = before.columns.filter(|c: (Text, Type)| names_among(of, c.0) == keep);
-        let named = Seq::new(
-            of.len(),
-            |i: int|
-                match of[i] {
-                    super::super::tree::Column::Named(n) => n@,
-                    _ => Seq::empty(),
-                },
-        );
+        let left = before.columns.filter(is_left(of, keep));
+        let named = listed_names(of);
         Tabled {
             columns: left,
             open: before.open && !keep,
             may: then(
                 before.may,
-                |rows: Seq<Record>|
-                    exactly(
-                        Ok(
-                            rows.map_values(
-                                |r: Record|
-                                    if keep {
-                                        only_columns(
-                                            before.stored,
-                                            r,
-                                            if before.open {
-                                                named
-                                            } else {
-                                                names_of(left)
-                                            },
-                                        )
-                                    } else {
-                                        dropped(before.stored, r, left, before.columns, named)
-                                    },
+                if keep {
+                    kept_alone(
+                        before.stored,
+                        if before.open {
+                            named
+                        } else {
+                            names_of(left)
+                        },
+                    )
+                } else {
+                    |rows: Seq<Record>|
+                        exactly(
+                            Ok(
+                                rows.map_values(
+                                    |r: Record|
+                                        dropped(before.stored, r, left, before.columns, named),
+                                ),
                             ),
-                        ),
-                    ),
+                        )
+                },
             ),
             ..before
         }
     }
+}
+
+/// Whether `project-away` (`keep` false) or `project-keep` leaves a column.
+pub(in crate::kql) open spec fn is_left(of: Seq<super::super::tree::Column>, keep: bool) -> spec_fn(
+    (Text, Type),
+) -> bool {
+    |c: (Text, Type)| names_among(of, c.0) == keep
+}
+
+/// The names that they list, with an empty one for a pattern.
+pub(in crate::kql) open spec fn listed_names(of: Seq<super::super::tree::Column>) -> Seq<Text> {
+    Seq::new(
+        of.len(),
+        |i: int|
+            match of[i] {
+                super::super::tree::Column::Named(n) => n@,
+                _ => Seq::empty(),
+            },
+    )
+}
+
+/// Each row with the columns of these names alone. As after a `project`, a row may lack one
+/// that is null ([`named::same_but_nulls`]).
+pub(in crate::kql) open spec fn kept_alone(stored: Map<Text, Text>, names: Seq<Text>) -> spec_fn(
+    Seq<Record>,
+) -> Rows {
+    |rows: Seq<Record>|
+        |f: Fate<Seq<Record>>|
+            f matches Ok(out) && out.len() == rows.len() && forall|i: int|
+                0 <= i < rows.len() ==> named::same_but_nulls(
+                    #[trigger] out[i],
+                    only_columns(stored, rows[i], names),
+                )
 }
 
 /// A row without the known columns that are not `left`, nor the names `named`.
@@ -1091,17 +1116,6 @@ pub(in crate::kql) open spec fn dropped(
 /// "`project-rename`": each new name has the value of its old one, all at
 /// once, as measured (`project-rename a=b, b=a` swaps them).
 pub(in crate::kql) open spec fn renamed(before: Tabled, pairs: Seq<(String, String)>) -> Tabled {
-    let new_of = |name: Text|
-        if exists|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name {
-            pairs[choose|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name].0@
-        } else {
-            name
-        };
-    let gone = |name: Text|
-        (exists|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name) && !(exists|
-            j: int,
-        |
-            0 <= j < pairs.len() && (#[trigger] pairs[j]).0@ == name);
     let stored = before.stored.restrict(
         before.stored.dom().filter(
             |k: Text|
@@ -1110,17 +1124,43 @@ pub(in crate::kql) open spec fn renamed(before: Tabled, pairs: Seq<(String, Stri
         ),
     );
     Tabled {
-        columns: before.columns.map_values(|c: (Text, Type)| (new_of(c.0), c.1)),
+        columns: before.columns.map_values(with_new_name(pairs)),
         stored,
-        may: then(
-            before.may,
-            |rows: Seq<Record>|
-                exactly(
-                    Ok(rows.map_values(|r: Record| renamed_row(before.stored, stored, r, pairs))),
-                ),
-        ),
+        may: then(before.may, renamed_rows(before.stored, stored, pairs)),
         ..before
     }
+}
+
+/// The name of a column after a rename.
+pub(in crate::kql) open spec fn new_name(pairs: Seq<(String, String)>, name: Text) -> Text {
+    if exists|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name {
+        pairs[choose|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name].0@
+    } else {
+        name
+    }
+}
+
+/// A column with its name after a rename.
+pub(in crate::kql) open spec fn with_new_name(pairs: Seq<(String, String)>) -> spec_fn(
+    (Text, Type),
+) -> (Text, Type) {
+    |c: (Text, Type)| (new_name(pairs, c.0), c.1)
+}
+
+/// Each row with its columns renamed. A list of one may be read as its element, as where
+/// `extend` gives a column the value of another ([`named::same_but_nulls`]).
+pub(in crate::kql) open spec fn renamed_rows(
+    old: Map<Text, Text>,
+    new: Map<Text, Text>,
+    pairs: Seq<(String, String)>,
+) -> spec_fn(Seq<Record>) -> Rows {
+    |rows: Seq<Record>|
+        |f: Fate<Seq<Record>>|
+            f matches Ok(out) && out.len() == rows.len() && forall|i: int|
+                0 <= i < rows.len() ==> named::same_but_nulls(
+                    #[trigger] out[i],
+                    renamed_row(old, new, rows[i], pairs),
+                )
 }
 
 /// A row with its columns renamed: each old one gone, each new one with the
