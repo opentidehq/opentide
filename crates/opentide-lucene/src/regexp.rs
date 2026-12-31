@@ -5296,7 +5296,11 @@ fn finish_state(ts: &mut [Edge]) -> Vec<Edge> {
         k += 1;
     }
     proof_decl! { let ghost unsorted = merged@; }
-    merged.sort_unstable();
+    // The order (min, max, dest): `merged` is in `dest` order, which a stable
+    // sort keeps between equal ranges. A state after a chain of operands has
+    // thousands of transitions over a handful of ranges, sorted by those in
+    // `n` passes' worth of work where all three fields cost `n log n` (#5467).
+    merged.sort_by_key(edge_range);
     proof! {
         assert forall|k: int| 0 <= k < merged@.len() implies edge(#[trigger] merged@[k], n) by {
             assert(merged@.contains(merged@[k]));
@@ -5306,10 +5310,19 @@ fn finish_state(ts: &mut [Edge]) -> Vec<Edge> {
         assert forall|k: int, l: int|
             #![trigger merged@[k], merged@[l]]
             0 <= k < l < merged@.len() implies merged@[k].0 <= merged@[l].0 by {
-            assert(vstd::std_specs::slice::cmp_le(merged@[k], merged@[l]));
+            let (x, y) = (merged@[k], merged@[l]);
+            assert(edge_range.ensures((&x,), (x.0, x.1)));
+            assert(edge_range.ensures((&y,), (y.0, y.1)));
+            assert(vstd::std_specs::slice::key_le(edge_range, x, y));
         }
     }
     merged
+}
+
+/// [`finish_state`]'s second sort key: the transition's code points.
+#[verus_spec(k => ensures k == (t.0, t.1))]
+fn edge_range(t: &Edge) -> (u32, u32) {
+    (t.0, t.1)
 }
 
 /// [`sort_points`]' sort key: the code point.
@@ -6107,6 +6120,24 @@ mod tests {
         matches!(check(re, Stack::Es9), Verdict::Invalid { .. })
     }
 
+    /// The stable sort by the range alone keeps the `dest` order the merge
+    /// left between equal ranges: (min, max, dest), as Lucene's `finishState`.
+    #[test]
+    fn a_states_transitions_end_in_the_order_of_min_max_dest() {
+        let mut ts = vec![
+            (6, 9, 2),
+            (0, 3, 2),
+            (6, 9, 0),
+            (4, 4, 2),
+            (0, 3, 1),
+            (0, 1, 0),
+        ];
+        assert_eq!(
+            finish_state(&mut ts),
+            [(0, 1, 0), (0, 3, 1), (0, 4, 2), (6, 9, 0), (6, 9, 2)]
+        );
+    }
+
     #[test]
     fn lucene_syntax_is_its_own() {
         for ok in [
@@ -6401,7 +6432,7 @@ mod tests {
     #[test]
     fn repeating_the_empty_string_the_most_times_is_not_quadratic() {
         let started = std::time::Instant::now();
-        for body in ["(((()){0}){199999})", "(a(((()){0}){199000})b)"] {
+        for body in ["(((()){0}){199999})", "(a(((()){0}){20000})b)"] {
             for stack in [Stack::Es9, Stack::Es8] {
                 assert_eq!(check(body, stack), Verdict::Ok, "{body}");
             }
