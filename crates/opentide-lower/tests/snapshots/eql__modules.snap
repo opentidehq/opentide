@@ -679,7 +679,7 @@ any where n / 2 == 3
 
 ## n / 2.0 == 3.5
 any where n / 2.0 == 3.5
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,24],"settle":{"as":"v1","some":{"field":"n"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,11],"element":"v1"},{"at":[14,17],"const":2.0,"type":"real"}],"at":[10,17],"call":"divide","result":"real"},"values":[{"const":3.5,"type":"real"}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,24],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"n / 2.0 == 3.5"}],"at":[10,24],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
 
 ## modulo(n, 2) == 1
 any where modulo(n, 2) == 1
@@ -1075,7 +1075,7 @@ any where n % -4 == -3
 
 ## n * 1.5 == 10.5
 any where n * 1.5 == 10.5
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"settle":{"as":"v1","some":{"field":"n"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,11],"element":"v1"},{"at":[14,17],"const":1.5,"type":"real"}],"at":[10,17],"call":"multiply"},"values":[{"const":10.5,"type":"real"}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"n * 1.5 == 10.5"}],"at":[10,25],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
 
 ## n + d == 9.5
 any where n + d == 9.5
@@ -2859,7 +2859,7 @@ any where divide(n, 2) == 3
 
 ## divide(n, 2.0) == 3.5
 any where divide(n, 2.0) == 3.5
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"as":"v1","some":{"field":"n"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[17,18],"element":"v1"},{"at":[20,23],"const":2.0,"type":"real"}],"at":[10,24],"call":"divide","result":"real"},"values":[{"const":3.5,"type":"real"}]}}}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"divide(n, 2.0) == 3.5"}],"at":[10,31],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
 
 ## modulo(n, 4) == 3
 any where modulo(n, 4) == 3
@@ -4276,3 +4276,263 @@ any where 2.5 * 2 == 5
 ## a constant beside a number: length(?gone) + 1 - 2 == 3
 any where length(?gone) + 1 - 2 == 3
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"args":[{"at":[17,22],"element":"v1"}],"at":[10,23],"call":"length","unit":"utf16"},{"at":[26,27],"const":1}],"call":"add"},{"at":[30,31],"const":2}],"at":[10,31],"call":"subtract"},"values":[{"const":3}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * event.risk_score_norm < 0
+any where event.risk_score * event.risk_score_norm < 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,54],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,54],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"as":"v2","some":{"field":"event.risk_score_norm"},"where":{"any":[{"missing":false,"op":"lt","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,50],"element":"v2"}],"at":[10,50],"call":"multiply"},"values":[{"const":0}]},{"all":[{"missing":false,"op":"eq","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,50],"element":"v2"}],"at":[10,50],"call":"multiply"},"values":[{"const":0}]},{"missing":false,"op":"eq","test":{"args":[{"choose":[[{"missing":false,"op":"lt","test":{"at":[10,26],"element":"v1"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}},{"choose":[[{"missing":false,"op":"lt","test":{"at":[29,50],"element":"v2"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}}],"call":"multiply"},"values":[{"const":-1}]}]}]}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * event.risk_score_norm >= 0
+any where event.risk_score * event.risk_score_norm >= 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,55],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,55],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"as":"v2","some":{"field":"event.risk_score_norm"},"where":{"any":[{"missing":false,"op":"gt","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,50],"element":"v2"}],"at":[10,50],"call":"multiply"},"values":[{"const":0}]},{"all":[{"missing":false,"op":"eq","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,50],"element":"v2"}],"at":[10,50],"call":"multiply"},"values":[{"const":0}]},{"missing":false,"op":"eq","test":{"args":[{"choose":[[{"missing":false,"op":"lt","test":{"at":[10,26],"element":"v1"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}},{"choose":[[{"missing":false,"op":"lt","test":{"at":[29,50],"element":"v2"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}}],"call":"multiply"},"values":[{"const":1}]}]}]}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * event.risk_score_norm <= 0
+any where event.risk_score * event.risk_score_norm <= 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,55],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,55],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"as":"v2","some":{"field":"event.risk_score_norm"},"where":{"missing":false,"op":"le","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,50],"element":"v2"}],"at":[10,50],"call":"multiply"},"values":[{"const":0}]}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * event.risk_score_norm > 0
+any where event.risk_score * event.risk_score_norm > 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,54],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,54],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"as":"v2","some":{"field":"event.risk_score_norm"},"where":{"missing":false,"op":"gt","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,50],"element":"v2"}],"at":[10,50],"call":"multiply"},"values":[{"const":0}]}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * -2.0 * event.risk_score_norm == 0
+any where event.risk_score * -2.0 * event.risk_score_norm == 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,62],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,62],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"as":"v2","some":{"field":"event.risk_score_norm"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[10,26],"element":"v1"},{"at":[29,33],"const":-2.0,"type":"real"}],"call":"multiply"},{"at":[36,57],"element":"v2"}],"at":[10,57],"call":"multiply"},"values":[{"const":0}]},{"missing":false,"op":"eq","test":{"args":[{"args":[{"choose":[[{"missing":false,"op":"lt","test":{"at":[10,26],"element":"v1"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}},{"const":-1}],"call":"multiply"},{"choose":[[{"missing":false,"op":"lt","test":{"at":[36,57],"element":"v2"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}}],"call":"multiply"},"values":[{"const":1}]}]}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score_norm / -7.0 == 0
+any where event.risk_score_norm / -7.0 == 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,43],"settle":{"as":"v1","some":{"field":"event.risk_score_norm"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"at":[10,31],"element":"v1"},{"at":[34,38],"const":-7.0,"type":"real"}],"at":[10,38],"call":"divide","result":"real"},"values":[{"const":0}]},{"missing":false,"op":"eq","test":{"args":[{"choose":[[{"missing":false,"op":"lt","test":{"at":[10,31],"element":"v1"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}},{"const":-1}],"call":"multiply"},"values":[{"const":1}]}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * event.risk_score_norm * 2 * event.risk_score_norm * -1 * event.risk_score_norm * 1.5 * 1 * 3 * 1 * -1 == 0
+any where event.risk_score * event.risk_score_norm * 2 * event.risk_score_norm * -1 * event.risk_score_norm * 1.5 * 1 * 3 * 1 * -1 == 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,135],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,135],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"as":"v2","some":{"field":"event.risk_score_norm"},"where":{"as":"v3","some":{"field":"event.risk_score_norm"},"where":{"as":"v4","some":{"args":[{"args":[{"args":[{"args":[{"args":[{"at":[10,26],"element":"v1"},{"at":[29,50],"element":"v2"}],"call":"multiply"},{"at":[53,54],"const":2}],"call":"multiply"},{"at":[57,78],"element":"v3"}],"call":"multiply"},{"at":[81,83],"const":-1}],"call":"multiply"}],"call":"list"},"where":{"as":"v5","some":{"args":[{"args":[{"args":[{"args":[{"choose":[[{"missing":false,"op":"lt","test":{"at":[10,26],"element":"v1"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}},{"choose":[[{"missing":false,"op":"lt","test":{"at":[29,50],"element":"v2"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}}],"call":"multiply"},{"choose":[[{"missing":false,"op":"lt","test":{"at":[57,78],"element":"v3"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}}],"call":"multiply"},{"const":-1}],"call":"multiply"}],"call":"list"},"where":{"as":"v6","some":{"field":"event.risk_score_norm"},"where":{"as":"v7","some":{"args":[{"args":[{"args":[{"args":[{"args":[{"element":"v4"},{"at":[86,107],"element":"v6"}],"call":"multiply"},{"at":[110,113],"const":1.5,"type":"real"}],"call":"multiply"},{"at":[116,117],"const":1}],"call":"multiply"},{"at":[120,121],"const":3}],"call":"multiply"}],"call":"list"},"where":{"as":"v8","some":{"args":[{"args":[{"element":"v5"},{"choose":[[{"missing":false,"op":"lt","test":{"at":[86,107],"element":"v6"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}}],"call":"multiply"}],"call":"list"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"args":[{"element":"v7"},{"at":[124,125],"const":1}],"call":"multiply"},{"at":[128,130],"const":-1}],"at":[10,130],"call":"multiply"},"values":[{"const":0}]},{"missing":false,"op":"eq","test":{"args":[{"element":"v8"},{"const":-1}],"call":"multiply"},"values":[{"const":1}]}]}}}}}}}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * 1e-200 * 1e-200 >= 0
+any where event.risk_score * 1e-200 * 1e-200 >= 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,49],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"any":[{"missing":false,"op":"gt","test":{"args":[{"args":[{"at":[10,26],"element":"v1"},{"at":[29,35],"const":1e-200,"type":"real"}],"call":"multiply"},{"at":[38,44],"const":1e-200,"type":"real"}],"at":[10,44],"call":"multiply"},"values":[{"const":0}]},{"all":[{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[10,26],"element":"v1"},{"at":[29,35],"const":1e-200,"type":"real"}],"call":"multiply"},{"at":[38,44],"const":1e-200,"type":"real"}],"at":[10,44],"call":"multiply"},"values":[{"const":0}]},{"missing":false,"op":"eq","test":{"args":[{"choose":[[{"missing":false,"op":"lt","test":{"at":[10,26],"element":"v1"},"values":[{"const":0}]},{"const":-1}]],"else":{"const":1}},{"const":1}],"call":"multiply"},"values":[{"const":1}]}]}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score * 1.5 == 10.5
+any where event.risk_score * 1.5 == 10.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,32],"const":1.5,"type":"real"}],"at":[10,32],"call":"multiply"},"values":[{"const":10.5,"type":"real"}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: event.risk_score / 2.0 == 3.5
+any where event.risk_score / 2.0 == 3.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,26],"element":"v1"},{"at":[29,32],"const":2.0,"type":"real"}],"at":[10,32],"call":"divide","result":"real"},"values":[{"const":3.5,"type":"real"}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: divide(event.risk_score, 2.0) == 3.5
+any where divide(event.risk_score, 2.0) == 3.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,46],"settle":{"as":"v1","some":{"field":"event.risk_score"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[17,33],"element":"v1"},{"at":[35,38],"const":2.0,"type":"real"}],"at":[10,39],"call":"divide","result":"real"},"values":[{"const":3.5,"type":"real"}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: process.pid % 2.0 == 1
+any where process.pid % 2.0 == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,32],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid % 2.0 == 1"}],"at":[10,32],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: not (process.pid % 2.0 == 1)
+any where not (process.pid % 2.0 == 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"not":{"settle":{"at":[15,37],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid % 2.0 == 1"}],"at":[15,37],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: process.pid - 9007199254740992.0 == 0
+any where process.pid - 9007199254740992.0 == 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,47],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid - 9007199254740992.0 == 0"}],"at":[10,47],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: process.pid - 1.0 != 9007199254740991
+any where process.pid - 1.0 != 9007199254740991
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,47],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid - 1.0 != 9007199254740991"}],"at":[10,47],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: 9007199254740993 % 2.0 == 1
+any where 9007199254740993 % 2.0 == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"9007199254740993 % 2.0 == 1"}],"at":[10,37],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: subtract(9007199254740993, 1.0) == 9007199254740991
+any where subtract(9007199254740993, 1.0) == 9007199254740991
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,61],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,61],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"subtract(9007199254740993, 1.0) == 9007199254740991"}],"at":[10,61],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: process.pid % 2 == 1
+any where process.pid % 2 == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,30],"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,21],"element":"v1"},{"at":[24,25],"const":2}],"at":[10,25],"call":"modulo","result":"truncate"},"values":[{"const":1}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: process.pid + indexOf("2.5", "b") <= 4
+any where process.pid + indexOf("2.5", "b") <= 4
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,48],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid + indexOf(\"2.5\", \"b\") <= 4"}],"at":[10,48],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: not (process.pid + indexOf("2.5", "b") <= 4)
+any where not (process.pid + indexOf("2.5", "b") <= 4)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,54],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,54],"not":{"settle":{"at":[15,53],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid + indexOf(\"2.5\", \"b\") <= 4"}],"at":[15,53],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: n == 9007199254740993 % 2.0
+any where n == 9007199254740993 % 2.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"n == 9007199254740993 % 2.0"}],"at":[10,37],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: length(process.name) * 1.5 == 1.5
+any where length(process.name) * 1.5 == 1.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,43],"settle":{"as":"v1","some":{"field":"process.name"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[17,29],"element":"v1"}],"at":[10,30],"call":"length","unit":"utf16"},{"at":[33,36],"const":1.5,"type":"real"}],"at":[10,36],"call":"multiply"},"values":[{"const":1.5,"type":"real"}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: gen_ai.request.temperature - 9007199254740993 == 0
+any where gen_ai.request.temperature - 9007199254740993 == 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,60],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,60],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"gen_ai.request.temperature - 9007199254740993 == 0"}],"at":[10,60],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: gen_ai.request.temperature * 2 == 3
+any where gen_ai.request.temperature * 2 == 3
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,45],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,45],"missing":false,"op":"eq","test":{"at":[10,36],"field":"gen_ai.request.temperature"},"values":[{"const":1.5,"type":"real"}]}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) == 1
+any where string(process.name) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) == 1"}],"at":[10,35],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) != 1
+any where string(process.name) != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) != 1"}],"at":[10,35],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: not (string(process.name) == 1)
+any where not (string(process.name) == 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,41],"not":{"settle":{"at":[15,40],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) == 1"}],"at":[15,40],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) > 0
+any where string(process.name) > 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) > 0"}],"at":[10,34],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: 1 == string(process.name)
+any where 1 == string(process.name)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"1 == string(process.name)"}],"at":[10,35],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(string(process.name)) == 1
+any where string(string(process.name)) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,43],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(string(process.name)) == 1"}],"at":[10,43],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: +string(process.name) == 1
+any where +string(process.name) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"+string(process.name) == 1"}],"at":[10,36],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(xk) == 1
+any where string(xk) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,25],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(xk) == 1"}],"at":[10,25],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) == "1"
+any where string(process.name) == "1"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"as":"v1","some":{"field":"process.name"},"where":{"missing":false,"op":"eq","test":{"at":[17,29],"element":"v1"},"values":[{"const":"1"}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: concat(process.name) == 1
+any where concat(process.name) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"as":"v1","some":{"field":"process.name"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[17,29],"element":"v1"}],"at":[10,30],"call":"concat"},"values":[{"const":1}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) == -0.0
+any where number(process.name) == -0.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) == -0.0"}],"at":[10,38],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) == 0
+any where number(process.name) == 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) == 0"}],"at":[10,35],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) != 0
+any where number(process.name) != 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) != 0"}],"at":[10,35],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) >= 0
+any where number(process.name) >= 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) >= 0"}],"at":[10,35],"box":">=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) < 0
+any where number(process.name) < 0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) < 0"}],"at":[10,34],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: -number(process.name) == 0.0
+any where -number(process.name) == 0.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-number(process.name) == 0.0"}],"at":[10,38],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) - 0 == -0.0
+any where number(process.name) - 0 == -0.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,42],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) - 0 == -0.0"}],"at":[10,42],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) == 1
+any where number(process.name) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,35],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) == 1"}],"at":[10,35],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (process.pid % 2.0) in (1)
+any where (process.pid % 2.0) in (1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(process.pid % 2.0) in (1)"}],"at":[10,36],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (process.pid % 2.0) not in (1)
+any where (process.pid % 2.0) not in (1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"not":{"settle":{"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(process.pid % 2.0) not in (1)"}],"at":[10,40],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (process.pid - 9007199254740992.0) in (0)
+any where (process.pid - 9007199254740992.0) in (0)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,51],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(process.pid - 9007199254740992.0) in (0)"}],"at":[10,51],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (9007199254740993 % 2.0) in (0)
+any where (9007199254740993 % 2.0) in (0)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,41],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(9007199254740993 % 2.0) in (0)"}],"at":[10,41],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (9007199254740993 % 2.0) in (1)
+any where (9007199254740993 % 2.0) in (1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,41],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,41],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(9007199254740993 % 2.0) in (1)"}],"at":[10,41],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (process.pid % 2.0) in (1, 5)
+any where (process.pid % 2.0) in (1, 5)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(process.pid % 2.0) in (1, 5)"}],"at":[10,39],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (process.pid % 2.0) in (1, null)
+any where (process.pid % 2.0) in (1, null)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,42],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(process.pid % 2.0) in (1, null)"}],"at":[10,42],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (process.pid % 2) in (1)
+any where (process.pid % 2) in (1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[11,22],"element":"v1"},{"at":[25,26],"const":2}],"at":[11,26],"call":"modulo","result":"truncate"},"values":[{"const":1}]}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: process.pid + -indexOf("2.5", "b") <= 4
+any where process.pid + -indexOf("2.5", "b") <= 4
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,49],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid + -indexOf(\"2.5\", \"b\") <= 4"}],"at":[10,49],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: process.pid + length(string(indexOf("a", "b"))) <= 4
+any where process.pid + length(string(indexOf("a", "b"))) <= 4
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,62],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,62],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid + length(string(indexOf(\"a\", \"b\"))) <= 4"}],"at":[10,62],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: not (add(-indexOf("a", "b"), process.pid) <= 4)
+any where not (add(-indexOf("a", "b"), process.pid) <= 4)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,57],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,57],"not":{"settle":{"at":[15,56],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"add(-indexOf(\"a\", \"b\"), process.pid) <= 4"}],"at":[15,56],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) in (0)
+any where number(process.name) in (0)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) in (0)"}],"at":[10,37],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: (-number(process.name)) in (0)
+any where (-number(process.name)) in (0)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(-number(process.name)) in (0)"}],"at":[10,40],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) in (-0.0)
+any where number(process.name) in (-0.0)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) in (-0.0)"}],"at":[10,40],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number("-0.0") in (0)
+any where number("-0.0") in (0)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(\"-0.0\") in (0)"}],"at":[10,31],"box":"in","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: number(process.name) == 1 - 1
+any where number(process.name) == 1 - 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"number(process.name) == 1 - 1"}],"at":[10,39],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: length(process.name) - 1 == number("-0.0")
+any where length(process.name) - 1 == number("-0.0")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,52],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,52],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"length(process.name) - 1 == number(\"-0.0\")"}],"at":[10,52],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: gen_ai.request.temperature - 1.5 == number("-0.0")
+any where gen_ai.request.temperature - 1.5 == number("-0.0")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,60],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,60],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"gen_ai.request.temperature - 1.5 == number(\"-0.0\")"}],"at":[10,60],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) == 1.0
+any where string(process.name) == 1.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) == 1.0"}],"at":[10,37],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) != 1.0
+any where string(process.name) != 1.0
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) != 1.0"}],"at":[10,37],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) <= true
+any where string(process.name) <= true
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) <= true"}],"at":[10,38],"box":"<=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: not (string(process.name) > false)
+any where not (string(process.name) > false)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,44],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,44],"not":{"settle":{"at":[15,43],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"string(process.name) > false"}],"at":[15,43],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## Java's arithmetic: string(process.name) in ("1")
+any where string(process.name) in ("1")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"missing":false,"op":"eq","test":{"at":[17,29],"field":"process.name"},"values":[{"const":"1"}]}}},"profile":"eql/1"}

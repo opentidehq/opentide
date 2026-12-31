@@ -1222,7 +1222,9 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ("custom.field in (-0.0, 1)", true),
         ("(custom.field * 1) in (0.3)", true),
         ("(custom.field * 1) in (3.0)", false),
-        ("(custom.field * 1.0) in (0.3)", false),
+        // It may be a `long` that a double can't hold, which Java rounds first (#5855).
+        ("(custom.field * 1.0) in (0.3)", true),
+        ("(event.risk_score * 1.0) in (3.0)", false),
         ("(custom.field * event.risk_score) in (0.3)", true),
         ("2 / event.risk_score < 4", true),
         ("event.risk_score * (48 + 1) == 1", true),

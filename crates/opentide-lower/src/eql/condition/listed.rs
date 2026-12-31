@@ -3193,26 +3193,20 @@ proof fn lemma_bare_scaled(q: Asked, of: Expr)
     }
 }
 
-/// A list of a field the index rounds, under `in`, is a box.
-proof fn lemma_scaled_listed(q: Asked, whole: Expr, node: Expr, left: Expr)
+/// A list of what the index rounds, or Java works out otherwise, is a box under `in`.
+proof fn lemma_scaled_listed(q: Asked, whole: Expr, node: Expr)
     requires
-        node.says matches Says::Among { of, how, .. } && how is In && left == bare(q, *of),
-        left.says is Field,
-        anywhere(left, scaled_field(q)),
+        node.says matches Says::Among { of, how, .. } && how is In && anywhere(
+            *of,
+            scaled_field(q),
+        ),
     ensures
-        node.says matches Says::Among { negated, how, values, .. } && meaning::conditions::answer(
+        node.says matches Says::Among { negated, how, .. } && meaning::conditions::answer(
             q,
             whole,
             node,
         ) == Some(asked(q, text_of_how(how), node.at) != negated),
 {
-    let (of, negated, how, values) = match node.says {
-        Says::Among { of, negated, how, values } => (of, negated, how, values),
-        _ => arbitrary(),
-    };
-    lemma_bare_scaled(q, *of);
-    assert(listed_box(q, how, *of, values@));
-    assert(!ored_box(q, whole, how, *of, values@));
     assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(
         q,
         whole,
@@ -3648,7 +3642,8 @@ impl Lower<'_> {
         values: &[Expr],
     ) -> Cond {
         proof_decl! { let ghost (of, start) = (*left, *self); }
-        // What reads a `scaled_float` under `in`: the index rounds each number.
+        // What reads a `scaled_float` under `in`, of which the index rounds each number, or
+        // what Java works out otherwise.
         let scaled_any = self.reads_scaled(left);
         let scaled_in = matches!(how, How::In) && scaled_any;
         // The index is asked about a field, also where the query writes `+f` or
@@ -3668,7 +3663,7 @@ impl Lower<'_> {
                     asked_of == of && !(bare(q, of).says is Field)
                 } by {}
         }
-        if scaled_in && matches!(left.says, Says::Field { .. }) {
+        if scaled_in {
             let r = self.boxed_list(left, negate, how, values, false);
             proof! {
                 assert forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
@@ -3678,9 +3673,8 @@ impl Lower<'_> {
                         && node.at == old(self).asking && old(self).fits(q, w, at)
                         && old(self).merged.is_of(whole)
                         implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
-                    assert(asked_of == bare(q, of));
-                    lemma_bare_scaled(q, of);
-                    lemma_scaled_listed(q, whole, node, asked_of);
+                    assert(anywhere(of, scaled_field(q)));
+                    lemma_scaled_listed(q, whole, node);
                 }
             }
             return r;
@@ -3695,7 +3689,7 @@ impl Lower<'_> {
             lemma_read_from(values@, literals, texts);
         }
         let null = any_null(values);
-        if null && !scaled_in {
+        if null {
             // Elasticsearch takes `null` among the values of `in`, and among
             // those of `:` and `in~` beside a computed text. Else the query fails.
             let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
