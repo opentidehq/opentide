@@ -32,6 +32,8 @@ mod counted_rows;
 #[cfg(verus_keep_ghost)]
 mod counted_said;
 #[cfg(verus_keep_ghost)]
+mod counted_sums;
+#[cfg(verus_keep_ghost)]
 mod counted_table;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;

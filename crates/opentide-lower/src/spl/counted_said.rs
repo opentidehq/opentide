@@ -26,16 +26,17 @@ use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, lemma_ways_texts, rows_in_turn, textual,
 };
+use super::counted_sums::{is_ready, lemma_averaged, lemma_outermost, lemma_summed};
 use super::flows::{asks_of, is_row};
 use super::held::{Whole, is_flat, laid_out};
 use super::meaning::stages::rows::{at as at_name, field_of, shown};
 use super::meaning::stages::statistics::{
     Asked, Function, How, Of, all_groups, asks_honest, cells_of, gives as gives_of, grouped,
-    groups_layout, groups_order, has_all, has_keys, held_in, keys_said, members, names_of,
-    only_has, read_of, texts_in, values_of,
+    groups_layout, groups_order, has_all, has_keys, held_in, keys_said, known_read, members,
+    names_of, only_has, read_of, texts_in, values_of,
 };
 use super::meaning::stages::{Flow, Searched, on_row};
-use super::meaning::{Layout, column_of, known_of, place_of};
+use super::meaning::{Layout, column_of, is_time, known_of, place_of};
 use super::table::{Clock, Column, Kind};
 use crate::told::arranged::{arranged, lemma_order_has};
 use crate::told::groups::key_columns;
@@ -50,14 +51,29 @@ use crate::told::{gives, worth};
 verus! {
 
 // ---- What is asked
-/// Whether an aggregate is one that is proved: `count`, and `count`, `dc` and `values` of a
-/// field.
+/// Whether an aggregate is of a kind that is proved: `count`, and `count`, `dc`, `values`, `sum`,
+/// `avg`, `min` and `max` of a field.
 pub(in crate::spl) open spec fn is_simple(a: Asked) -> bool {
     match a.function {
         Function::Count => a.of is Rows || a.of is Field,
         Function::Distinct | Function::Values => a.of is Field,
+        Function::Sum | Function::Mean | Function::Least | Function::Greatest => a.of is Field,
         _ => false,
     }
+}
+
+/// Whether an aggregate reads the values as they are, and not their texts.
+pub(in crate::spl) open spec fn is_raw(f: Function) -> bool {
+    f is Count || f is Sum || f is Mean || f is Least || f is Greatest
+}
+
+/// Whether an aggregate is proved of these columns: a time has no sum and no mean here, and the
+/// least and the greatest are of times or of numbers.
+pub(in crate::spl) open spec fn is_told(cols: Layout, a: Asked) -> bool {
+    let kind = known_read(cols, a.of).kind;
+    &&& is_simple(a)
+    &&& a.function is Sum || a.function is Mean ==> !(kind is Time)
+    &&& a.function is Least || a.function is Greatest ==> kind is Time || kind is Num
 }
 
 /// Whether the keys and the aggregates of a table are such that it is proved: no key is a time,
@@ -66,10 +82,15 @@ pub(in crate::spl) open spec fn told_groups(cols: Layout, by: Seq<Text>, asks: S
     &&& keys_said(by)
     &&& names_of(asks).no_duplicates()
     &&& forall|j: int|
-        0 <= j < asks.len() ==> is_simple(#[trigger] asks[j]) && !by.contains(asks[j].name)
+        0 <= j < asks.len() ==> is_told(cols, #[trigger] asks[j]) && !by.contains(asks[j].name)
     &&& forall|i: int| 0 <= i < by.len() ==> !(known_of(cols, #[trigger] by[i]).kind is Time)
     &&& by.len() == 0 ==> exists|j: int|
-        0 <= j < asks.len() && !((#[trigger] asks[j]).function is Values)
+        0 <= j < asks.len() && counts_always((#[trigger] asks[j]).function)
+}
+
+/// Whether a function gives a number of no value too.
+pub(in crate::spl) open spec fn counts_always(f: Function) -> bool {
+    f is Count || f is Distinct
 }
 
 /// What is known of a key's column.
@@ -86,12 +107,19 @@ pub(in crate::spl) open spec fn key_column(was: Column) -> Column {
 }
 
 /// What is known of an aggregate's column.
-pub(in crate::spl) open spec fn ask_column(f: Function) -> Column {
-    if f is Values {
+pub(in crate::spl) open spec fn ask_column(cols: Layout, a: Asked) -> Column {
+    if a.function is Values {
         Column { kind: Kind::Text, list: true, evaluated: false }
+    } else if is_timed(cols, a) {
+        Column { kind: Kind::Time, list: false, evaluated: false }
     } else {
         Column { kind: Kind::Num, list: false, evaluated: false }
     }
+}
+
+/// Whether an aggregate gives a time: the least or the greatest one.
+pub(in crate::spl) open spec fn is_timed(cols: Layout, a: Asked) -> bool {
+    (a.function is Least || a.function is Greatest) && known_read(cols, a.of).kind is Time
 }
 
 /// What is known of the columns after.
@@ -111,9 +139,7 @@ pub(in crate::spl) open spec fn grouped_cols(
     &&& forall|i: int|
         0 <= i < by.len() ==> after.known[#[trigger] by[i]] == key_column(known_of(cols, by[i]))
     &&& forall|j: int|
-        0 <= j < asks.len() ==> after.known[(#[trigger] asks[j]).name] == ask_column(
-            asks[j].function,
-        )
+        0 <= j < asks.len() ==> after.known[(#[trigger] asks[j]).name] == ask_column(cols, asks[j])
 }
 
 // ---- What the aggregates say
@@ -123,11 +149,15 @@ pub(in crate::spl) open spec fn most_values() -> int {
 }
 
 /// Whether a value is as a column of an aggregate holds it.
-pub(in crate::spl) open spec fn well(a: Asked, v: Value, most: nat) -> bool {
+pub(in crate::spl) open spec fn well(cols: Layout, a: Asked, v: Value, most: nat) -> bool {
     if a.function is Values {
         some_texts(v, most)
-    } else {
+    } else if counts_always(a.function) {
         v is Int
+    } else if is_timed(cols, a) {
+        v is Missing || is_time(v)
+    } else {
+        v is Missing || v is Int || v is Real
     }
 }
 
@@ -146,13 +176,21 @@ pub(in crate::spl) open spec fn rows_at(table: Tuples, members: Seq<int>) -> Seq
     members.map_values(|i: int| table[i].row)
 }
 
-/// What is said of each aggregate of the node: it is what Splunk's gives of the same rows.
+/// What is said of each aggregate of the node: it is what Splunk's gives of the same rows, where
+/// it is ready for them.
 pub(in crate::spl) open spec fn asks_told(s: Searched, cols: Layout, asks: Seq<Asked>) -> Told {
     |k: int, table: Tuples, members: Seq<int>, v: Value|
         {
             let rows = rows_at(table, members);
-            &&& gives_of(s, cols, rows, false, asks[k], one(v))
-            &&& well(asks[k], v, texts_found(s, cols, rows, asks[k].of).len())
+            &&& is_ready(asks[k], held_in(s, cols, rows, asks[k].of)) ==> gives_of(
+                s,
+                cols,
+                rows,
+                false,
+                asks[k],
+                one(v),
+            )
+            &&& well(cols, asks[k], v, texts_found(s, cols, rows, asks[k].of).len())
         }
 }
 
@@ -168,19 +206,32 @@ pub(in crate::spl) open spec fn asks_so(
     good: spec_fn(Record) -> bool,
     value: spec_fn(Record) -> Value,
 ) -> bool {
-    &&& is_simple(ask)
+    &&& is_told(cols, ask)
     &&& a.condition is None && a.estimate is None
     &&& if ask.of is Rows {
         a.of is None && a.agg is Count && a.order is None
     } else {
-        &&& a.each
+        &&& is_raw(ask.function) || a.each
         &&& a.of matches Some(x) && forall|there: Scope|
             #![trigger within(there, at)]
             within(there, at) && good(there.row) ==> gives(w, x, there, value(there.row))
         &&& match ask.function {
-            Function::Count => a.agg is Count && a.order is None && forall|row: Record| #[trigger]
-                good(row) ==> opentide_semantics::function::present(pieces(true, value(row))).len()
-                    == values_of(read_of(s, cols, row, ask.of)).len(),
+            Function::Count => a.agg is Count && a.order is None && reads_items(
+                s,
+                cols,
+                ask,
+                a.each,
+                good,
+                value,
+            ),
+            Function::Sum => a.agg is Sum && a.order is None && a.empty == Some(Value::Missing)
+                && reads_items(s, cols, ask, a.each, good, value),
+            Function::Mean => a.agg is Avg && a.order is None && a.empty == Some(Value::Missing)
+                && reads_items(s, cols, ask, a.each, good, value),
+            Function::Least => a.agg is Min && a.order is None && a.empty == Some(Value::Missing)
+                && reads_items(s, cols, ask, a.each, good, value),
+            Function::Greatest => a.agg is Max && a.order is None && a.empty == Some(Value::Missing)
+                && reads_items(s, cols, ask, a.each, good, value),
             Function::Distinct => a.agg is Distinct && a.order is None && forall|row: Record|
              #[trigger]
                 good(row) ==> textual(read_of(s, cols, row, ask.of), value(row)),
@@ -192,45 +243,40 @@ pub(in crate::spl) open spec fn asks_so(
     }
 }
 
-/// The values of the rows, one row after another: as many are there.
-proof fn lemma_read_many(
+/// Whether an aggregate may read a value: `sum` and `avg` no time, `min` and `max` what the
+/// column is known to hold.
+pub(in crate::spl) open spec fn may_read_one(cols: Layout, ask: Asked, x: Value) -> bool {
+    match ask.function {
+        Function::Sum | Function::Mean => !opentide_semantics::number::clocked(one(x)),
+        Function::Least | Function::Greatest => if is_timed(cols, ask) {
+            is_time(x)
+        } else {
+            x is Int || x is Real
+        },
+        _ => true,
+    }
+}
+
+/// Whether it may read some.
+pub(in crate::spl) open spec fn may_read(cols: Layout, ask: Asked, items: Seq<Value>) -> bool {
+    forall|i: int| 0 <= i < items.len() ==> may_read_one(cols, ask, #[trigger] items[i])
+}
+
+/// Whether what an aggregate reads of a row is what Splunk's does.
+pub(in crate::spl) open spec fn reads_items(
     s: Searched,
     cols: Layout,
-    of: Of,
-    table: Tuples,
-    members: Seq<int>,
+    ask: Asked,
+    each: bool,
     good: spec_fn(Record) -> bool,
     value: spec_fn(Record) -> Value,
-)
-    requires
-        all_in(table, members, good),
-        forall|row: Record| #[trigger]
-            good(row) ==> opentide_semantics::function::present(pieces(true, value(row))).len()
-                == values_of(read_of(s, cols, row, of)).len(),
-    ensures
-        opentide_semantics::function::present(read_by(table, members, true, value)).len()
-            == held_in(s, cols, rows_at(table, members), of).len(),
-    decreases members.len(),
-{
-    let there = |v: Value| !(v is Missing);
-    if members.len() > 0 {
-        let front = members.drop_last();
-        assert(all_in(table, front, good)) by {
-            assert forall|k: int| 0 <= k < front.len() implies 0 <= #[trigger] front[k]
-                < table.len() by {
-                assert(front[k] == members[k]);
-            }
+) -> bool {
+    forall|row: Record| #[trigger]
+        good(row) ==> {
+            let items = values_of(read_of(s, cols, row, ask.of));
+            &&& opentide_semantics::function::present(pieces(each, value(row))) == items
+            &&& may_read(cols, ask, items)
         }
-        lemma_read_many(s, cols, of, table, front, good, value);
-        assert(rows_at(table, members).drop_last() =~= rows_at(table, front));
-        let row = table[members.last()].row;
-        assert(0 <= members[members.len() - 1] < table.len());
-        assert(good(row));
-        lemma_present_add(read_by(table, front, true, value), pieces(true, value(row)));
-    } else {
-        reveal(Seq::filter);
-        assert(rows_at(table, members) =~= Seq::empty());
-    }
 }
 
 /// What is there of two lists.
@@ -261,6 +307,68 @@ pub(in crate::spl) proof fn lemma_texts_add(a: Seq<Value>, b: Seq<Value>)
         has,
         |x: Value| super::meaning::terms::text_of(x) is Some,
     );
+}
+
+/// The values of the rows, one row after another: they are Splunk's, and each is one that the
+/// aggregate may read.
+proof fn lemma_read_items(
+    s: Searched,
+    cols: Layout,
+    ask: Asked,
+    each: bool,
+    table: Tuples,
+    members: Seq<int>,
+    good: spec_fn(Record) -> bool,
+    value: spec_fn(Record) -> Value,
+)
+    requires
+        all_in(table, members, good),
+        reads_items(s, cols, ask, each, good, value),
+    ensures
+        opentide_semantics::function::present(read_by(table, members, each, value)) == held_in(
+            s,
+            cols,
+            rows_at(table, members),
+            ask.of,
+        ),
+        may_read(cols, ask, held_in(s, cols, rows_at(table, members), ask.of)),
+    decreases members.len(),
+{
+    if members.len() > 0 {
+        let front = members.drop_last();
+        assert(all_in(table, front, good)) by {
+            assert forall|k: int| 0 <= k < front.len() implies 0 <= #[trigger] front[k]
+                < table.len() by {
+                assert(front[k] == members[k]);
+            }
+        }
+        lemma_read_items(s, cols, ask, each, table, front, good, value);
+        let rows = rows_at(table, members);
+        assert(rows.drop_last() =~= rows_at(table, front));
+        let row = table[members.last()].row;
+        assert(rows.last() == row);
+        assert(0 <= members[members.len() - 1] < table.len());
+        assert(good(row));
+        lemma_present_add(read_by(table, front, each, value), pieces(each, value(row)));
+        let (a, b) = (
+            held_in(s, cols, rows_at(table, front), ask.of),
+            values_of(read_of(s, cols, row, ask.of)),
+        );
+        assert forall|i: int| 0 <= i < (a + b).len() implies may_read_one(
+            cols,
+            ask,
+            #[trigger] (a + b)[i],
+        ) by {
+            if i < a.len() {
+                assert((a + b)[i] == a[i]);
+            } else {
+                assert((a + b)[i] == b[i - a.len()]);
+            }
+        }
+    } else {
+        reveal(Seq::filter);
+        assert(rows_at(table, members) =~= Seq::empty());
+    }
 }
 
 /// The values of the rows, one row after another: they are the texts of Splunk's.
@@ -368,10 +476,38 @@ pub(in crate::spl) proof fn lemma_ask_told(
     match ask.function {
         Function::Count => {
             if !(ask.of is Rows) {
-                lemma_read_many(s, cols, ask.of, table, members, good, value);
+                lemma_read_items(s, cols, ask, a.each, table, members, good, value);
                 lemma_counted(w.env, a, items, v);
             }
             assert(gives_of(s, cols, rows, false, ask, one(v))) by {
+                reveal(gives_of);
+            }
+        },
+        Function::Sum => {
+            lemma_read_items(s, cols, ask, a.each, table, members, good, value);
+            lemma_summed(w.env, a, items, v);
+            assert(is_ready(ask, held) ==> gives_of(s, cols, rows, false, ask, one(v))) by {
+                reveal(gives_of);
+            }
+        },
+        Function::Mean => {
+            lemma_read_items(s, cols, ask, a.each, table, members, good, value);
+            lemma_averaged(w.env, a, items, v);
+            assert(is_ready(ask, held) ==> gives_of(s, cols, rows, false, ask, one(v))) by {
+                reveal(gives_of);
+            }
+        },
+        Function::Least => {
+            lemma_read_items(s, cols, ask, a.each, table, members, good, value);
+            lemma_outermost(w.env, a, items, false, v);
+            assert(is_ready(ask, held) ==> gives_of(s, cols, rows, false, ask, one(v))) by {
+                reveal(gives_of);
+            }
+        },
+        Function::Greatest => {
+            lemma_read_items(s, cols, ask, a.each, table, members, good, value);
+            lemma_outermost(w.env, a, items, true, v);
+            assert(is_ready(ask, held) ==> gives_of(s, cols, rows, false, ask, one(v))) by {
                 reveal(gives_of);
             }
         },
@@ -503,9 +639,9 @@ pub(in crate::spl) proof fn lemma_same_texts(a: Seq<Text>, b: Seq<Text>)
 }
 
 /// What an aggregate gives is no list in a list.
-proof fn lemma_well_flat(a: Asked, v: Value, most: nat)
+proof fn lemma_well_flat(cols: Layout, a: Asked, v: Value, most: nat)
     requires
-        well(a, v, most),
+        well(cols, a, v, most),
     ensures
         is_flat(one(v)),
 {
@@ -538,7 +674,7 @@ pub(in crate::spl) proof fn lemma_group_cells(
         told_groups(cols, by, asks),
         is_texts(by.len())(k),
         said.len() == asks.len(),
-        forall|j: int| 0 <= j < asks.len() ==> well(asks[j], #[trigger] said[j], most(j)),
+        forall|j: int| 0 <= j < asks.len() ==> well(cols, asks[j], #[trigger] said[j], most(j)),
     ensures
         is_out(
             over(
@@ -573,8 +709,8 @@ pub(in crate::spl) proof fn lemma_group_cells(
     lemma_over_cells(none, first);
     let mid = over(none, first);
     assert forall|j: int| 0 <= j < more.len() implies is_flat(one((#[trigger] more[j]).1)) by {
-        assert(well(asks[j], said[j], most(j)));
-        lemma_well_flat(asks[j], said[j], most(j));
+        assert(well(cols, asks[j], said[j], most(j)));
+        lemma_well_flat(cols, asks[j], said[j], most(j));
     }
     assert forall|i: int, j: int| 0 <= i < j < more.len() implies (#[trigger] more[i]).0 != (
     #[trigger] more[j]).0 by {
@@ -651,7 +787,7 @@ pub(in crate::spl) proof fn lemma_out_row(
         is_out(row, by, asks, k, said),
         said.len() == asks.len(),
         forall|j: int|
-            0 <= j < asks.len() ==> well(asks[j], #[trigger] said[j], most(j)) && most(j)
+            0 <= j < asks.len() ==> well(cols, asks[j], #[trigger] said[j], most(j)) && most(j)
                 <= most_values(),
     ensures
         is_row(g, of, after, row),
@@ -704,7 +840,7 @@ pub(in crate::spl) proof fn lemma_known_cell(
         is_out(row, by, asks, k, said),
         said.len() == asks.len(),
         forall|j: int|
-            0 <= j < asks.len() ==> well(asks[j], #[trigger] said[j], most(j)) && most(j)
+            0 <= j < asks.len() ==> well(cols, asks[j], #[trigger] said[j], most(j)) && most(j)
                 <= most_values(),
     ensures
         ({
@@ -725,8 +861,8 @@ pub(in crate::spl) proof fn lemma_known_cell(
         let j = choose|j: int| 0 <= j < asks.len() && names_of(asks)[j] == name;
         assert(asks[j].name == name);
         assert(v == said[j]);
-        assert(well(asks[j], said[j], most(j)));
-        assert(after.known[asks[j].name] == ask_column(asks[j].function));
+        assert(well(cols, asks[j], said[j], most(j)));
+        assert(after.known[asks[j].name] == ask_column(cols, asks[j]));
         assert(names_of(asks).to_set().contains(name));
         if let Value::List(items) = v {
             if items.len() == 1 {
