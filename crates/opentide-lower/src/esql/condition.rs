@@ -58,7 +58,7 @@ use vstd::prelude::*;
 /// A literal beside an operand.
 pub(super) enum Written {
     Text(String),
-    /// A text beside a column of no known type.
+    /// A text beside an operand of no known type, or of versions.
     Open(String),
     Number(Number),
     /// An address, an IPv4 one as the IPv6 one it maps to.
@@ -1202,9 +1202,9 @@ impl Lower<'_> {
             Some((of, text)) => (of, Compare::Eq, text),
             None => against(part)?,
         };
-        let (ty, column) = match &of.says {
-            Says::Name(Some(name)) => (self.env.column(name).ty, true),
-            _ => (Ty::Unknown, false),
+        let ty = match &of.says {
+            Says::Name(Some(name)) => self.env.column(name).ty,
+            _ => Ty::Unknown,
         };
         if matches!(ty, Ty::Time) {
             return None;
@@ -1215,9 +1215,11 @@ impl Lower<'_> {
             _ => Written::Number(number_of(literal)?),
         };
         let written = match written {
-            // Only a text has a `LIKE`.
+            // Only a text has a `LIKE` or a letter case.
             Written::Text(text)
-                if column && matches!(ty, Ty::Unknown) && !matches!(part.says, Says::Like(_)) =>
+                if matches!(ty, Ty::Unknown | Ty::Version)
+                    && !matches!(part.says, Says::Like(_))
+                    && self.cased(of).is_none() =>
             {
                 Written::Open(text)
             }
@@ -1657,17 +1659,25 @@ fn number_of(literal: &Expr) -> Option<Number> {
     match &literal.says {
         Says::Number(written) => Some(Number {
             real: number_written(written)?,
-            whole: written.parse().ok(),
+            whole: written.parse().ok().filter(is_held),
         }),
         Says::Minus(of) => {
             let of = number_of(of)?;
             Some(Number {
                 real: -of.real,
-                whole: of.whole.map(|whole| -whole),
+                whole: of.whole.map(|whole| -whole).filter(is_held),
             })
         }
         _ => None,
     }
+}
+
+/// Whether a `long` or an `unsigned_long` holds a whole number: any other is a
+/// `double` to the engine.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn is_held(whole: &i128) -> bool {
+    (i128::from(i64::MIN)..=i128::from(u64::MAX)).contains(whole)
 }
 
 /// The number a text writes.
@@ -1691,6 +1701,8 @@ fn literals_order(a: Number, b: Number) -> Option<Ordering> {
 /// boolean and a version as well as a text; and a number may be a `long` or a
 /// `double`, which holds no whole number past 2^53. One type that lets the value
 /// stand is enough: a contradiction that the engine does not find would lose rows.
+/// Of a boolean only its own words are read so. The engine takes every other text for
+/// `false` beside one, and `b == "x" AND b == "y"` is a contradiction here.
 // unproved(library): std's reading of an address, and the order of doubles.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn cannot_stand(value: &Written, operator: Compare, limit: &Written) -> bool {
