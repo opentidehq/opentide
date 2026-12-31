@@ -476,9 +476,10 @@ fn a_casing_over_a_condition_compared_with_a_computed_text_translates() {
 
 /// `"10.0.0.0"` is an address and a version, `"2024-01-01"` a date and one, and a
 /// version is not ordered as a text is: only the mapping says which a value that
-/// is no address and no date has.
+/// is no address and no date has. A `version` column orders what is no version after
+/// all that are, so `"1.2.x"` has another place in it too. `"abc"` has the same in both.
 #[test]
-fn the_order_of_a_text_that_is_also_a_version_goes_by_the_mapping() {
+fn the_order_of_a_text_that_a_version_orders_otherwise_goes_by_the_mapping() {
     for (query, open) in [
         (r#"v < "10.0.0.0""#, true),
         (r#""10.0.0.0" >= v"#, true),
@@ -488,11 +489,15 @@ fn the_order_of_a_text_that_is_also_a_version_goes_by_the_mapping() {
         (r#"v < "fe80::1""#, false),
         (r#"v < "2024-01-01""#, true),
         (r#"v < "10-abc""#, true),
-        (r#"v < "10..1""#, false),
-        (r#"v < ".1""#, false),
-        (r#"v < "1.""#, false),
-        (r#"v < "-1""#, false),
-        (r#"v < "1a""#, false),
+        (r#"v < "10..1""#, true),
+        (r#"v < ".1""#, true),
+        (r#"v < "1.""#, true),
+        (r#"v < "-1""#, true),
+        (r#"v < "1a""#, true),
+        (r#"v < "1.2.x""#, true),
+        (r#"v > """#, true),
+        (r#"v < "v1.2""#, false),
+        (r#"v < "abc""#, false),
     ] {
         let query = format!("FROM t | WHERE {query}");
         let module = lower(&query, Context::default()).unwrap().module.write();

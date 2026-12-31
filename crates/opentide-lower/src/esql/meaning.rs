@@ -1045,26 +1045,18 @@ pub open spec fn asks_outright(ta: Ty, a_text: Option<Text>, tb: Ty, b_text: Opt
     ||| tb is Unknown && b_text is None && (a_text matches Some(s) && finer(s))
 }
 
-/// Whether a text is numbers with dots between them.
-pub open spec fn dotted_numbers(s: Text) -> bool {
-    &&& s.len() > 0 && s[0] != '.' && s.last() != '.'
-    &&& forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]) == '.' || ('0' <= s[i] && s[i] <= '9')
-    &&& !exists|i: int| 0 <= i && i + 2 <= s.len() && #[trigger] s.subrange(i, i + 2) == ".."@
-}
-
-/// Whether a text could be a version: numbers with dots between them, one number
-/// too, and after `-` or `+` anything (`"10"`, `"1.2.3"`, `"1.0.0-beta"`). A
-/// `version` orders such texts by their numbers and a `keyword` by their
-/// characters, so `"9" < "10"` holds for the one and not for the other.
-pub open spec fn version_like(s: Text) -> bool {
-    exists|n: int|
-        0 < n <= s.len() && (n == s.len() || s[n] == '-' || s[n] == '+')
-            && #[trigger] dotted_numbers(s.take(n))
+/// Whether a `version` column may order a text otherwise than a `keyword` does. A
+/// `version` orders the versions by their numbers (`"9" < "10"`), and what is no
+/// version (`"1.2.x"`, `""`) by its characters, after every one that is. A version
+/// begins with a digit, so a text whose first character comes after the digits
+/// stands after all of them either way, and any other may not.
+pub open spec fn version_ordered(s: Text) -> bool {
+    s.len() == 0 || s[0] <= '9'
 }
 
 /// Whether only the mapping says in which order two sides are compared: both have
-/// a type only it says, or one has and the other is a text that could be a
-/// version. "A text that is a date or an address is that where the value is one."
+/// a type only it says, or one has and the other is a text that a `version` may order
+/// otherwise ([`version_ordered`]). "A text that is a date or an address is that where the value is one."
 pub open spec fn order_by_mapping(
     a: Value,
     ta: Ty,
@@ -1074,9 +1066,9 @@ pub open spec fn order_by_mapping(
     b_text: Option<Text>,
 ) -> bool {
     ||| ta is Unknown && tb is Unknown
-    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && version_like(s)
+    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && version_ordered(s)
         && beside_unknown(a, s) is Str)
-    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && version_like(s)
+    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && version_ordered(s)
         && beside_unknown(b, s) is Str)
 }
 
@@ -4057,7 +4049,7 @@ pub open spec fn both_stand(
         match (c, d) {
             (Value::Str(a), Value::Str(b)) if t is Unknown => if one_in_a_type(q, op, a, b) {
                 Truth::True
-            } else if ordered && (version_like(a) || version_like(b)) && second(
+            } else if ordered && (version_ordered(a) || version_ordered(b)) && second(
                 q.env,
                 "esql:mapping:"@ + stored(q.cols, name.1),
             ) {

@@ -38,7 +38,7 @@ use super::ordered_proof::{
 use super::same::lowered;
 #[cfg(verus_keep_ghost)]
 use super::value::address_of;
-use super::value::{Ty, Val, address, version_like};
+use super::value::{Ty, Val, address, version_ordered};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term};
@@ -261,7 +261,7 @@ impl Lower<'_> {
         let as_time = instant(says).is_some();
         let as_address = address(says).is_some();
         let four = is_ipv4(says);
-        let mapped = version_like(says);
+        let mapped = version_ordered(says);
         let mut r = if mapped {
             self.by_mapping(&left, operator, &right)
         } else {

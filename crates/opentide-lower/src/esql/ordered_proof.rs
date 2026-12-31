@@ -1272,7 +1272,7 @@ pub(super) proof fn lemma_orders_beside(
 // A text beside a type that only the mapping says -----------------------------------------
 /// An order beside a text, the text read as no date and no address.
 pub(super) open spec fn said_plain(q: Asked, op: Compare, a: Value, s: Text, l: Text) -> Truth {
-    if meaning::version_like(s) && second(q.env, l) {
+    if meaning::version_ordered(s) && second(q.env, l) {
         ordered_box(q.env, op, a, Value::Str(s))
     } else {
         meaning::meet(q, op, a, Value::Str(s))
@@ -1331,7 +1331,7 @@ proof fn lemma_said_plain(
     requires
         !(op is Eq || op is Ne),
         text_of(right) is Some,
-        mapped == meaning::version_like(text_of(right)->0),
+        mapped == meaning::version_ordered(text_of(right)->0),
         made_plain(r, left, op, right, mapped),
         asked(q, w),
         held(w, at, left, a),
@@ -1342,7 +1342,7 @@ proof fn lemma_said_plain(
 {
     hide(meaning::meet);
     hide(order_said);
-    hide(meaning::version_like);
+    hide(meaning::version_ordered);
     lemma_meet_order(q, w, op, a, b);
 }
 
@@ -1355,9 +1355,8 @@ pub(super) proof fn lemma_beside_no_time(
     mapped: bool,
 )
     requires
-        text_of(right) matches Some(s) && instant_in(s) is None && mapped == meaning::version_like(
-            s,
-        ),
+        text_of(right) matches Some(s) && instant_in(s) is None && mapped
+            == meaning::version_ordered(s),
         !(op is Eq || op is Ne) ==> made_plain(plain, left, op, right, mapped),
     ensures
         !(op is Eq || op is Ne) ==> says_dated(plain, left, op, right),
@@ -1424,9 +1423,8 @@ pub(super) proof fn lemma_beside_time(
 )
     requires
         left.ty is Unknown,
-        text_of(right) matches Some(s) && instant_in(s) is Some && mapped == meaning::version_like(
-            s,
-        ),
+        text_of(right) matches Some(s) && instant_in(s) is Some && mapped
+            == meaning::version_ordered(s),
         !(op is Eq || op is Ne) ==> made_plain(plain, left, op, right, mapped),
         gives_converted(right, Ty::Time, read),
         !(op is Eq || op is Ne) ==> tested_order(typed, left, op, read),
@@ -1515,7 +1513,7 @@ proof fn lemma_beside_whole(
         },
 {
     hide(meaning::meet);
-    hide(meaning::version_like);
+    hide(meaning::version_ordered);
     reveal(meaning::compared);
     lemma_finer(s);
 }
