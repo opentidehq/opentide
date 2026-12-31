@@ -170,7 +170,7 @@ spec fn ranks_of(x: Val, a: Meant) -> Value {
 
 #[verus_spec(r => ensures r == itself(*x))]
 fn is_its_rank(x: &Val) -> bool {
-    !x.list && !x.types.field && !(x.textual() && x.numeric())
+    !(x.list || x.types.field || x.textual() && x.numeric())
 }
 
 /// Whether only a row says how some value of these is read.

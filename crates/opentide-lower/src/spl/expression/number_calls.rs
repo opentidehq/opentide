@@ -106,6 +106,32 @@ fn one_of_these(name: &str) -> Option<Of> {
     }
 }
 
+/// Whether `round` to so many digits is proved.
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus has no contract for `contains`"
+)]
+#[verus_spec(r => ensures r == (0 <= n <= 18))]
+fn is_few(n: i64) -> bool {
+    0 <= n && n <= 18
+}
+
+/// So many digits.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "no more than 18"
+)]
+#[verus_spec(r =>
+    requires
+        0 <= n <= 18,
+    ensures
+        r == n,
+)]
+fn few(n: i64) -> u32 {
+    n as u32
+}
+
 /// What a function of one number does, by its name and what is written.
 #[verus_spec(r =>
     ensures
@@ -115,7 +141,7 @@ fn one_of_these(name: &str) -> Option<Of> {
 pub(super) fn how_of(name: &str, args: &[Expr]) -> Option<How> {
     if name == "round" && args.len() == 2 {
         return match place(&args[1]) {
-            Some(n) if 0 <= n && n <= 18 => Some(How::Round(n as u32)),
+            Some(n) if is_few(n) => Some(How::Round(few(n))),
             _ => {
                 proof! { letters!["round" "log" "atan2" "pi"]; }
                 None
@@ -143,10 +169,9 @@ pub(super) fn how_of(name: &str, args: &[Expr]) -> Option<How> {
     if name == "log" {
         return Some(How::Log(10));
     }
-    match one_of_these(name) {
-        Some(of) => Some(How::One(of)),
-        None => {
-            proof! {
+    let found = one_of_these(name);
+    proof! {
+        if found is None {
                 assert(!How::One(Of::Size).names(name@, args@));
                 assert(!How::One(Of::Down).names(name@, args@));
                 assert(!How::One(Of::Up).names(name@, args@));
@@ -158,10 +183,9 @@ pub(super) fn how_of(name: &str, args: &[Expr]) -> Option<How> {
                 assert(!How::One(Of::Asin).names(name@, args@));
                 assert(!How::One(Of::Acos).names(name@, args@));
                 assert(!How::One(Of::Atan).names(name@, args@));
-            }
-            None
         }
     }
+    Some(How::One(found?))
 }
 
 verus! {
@@ -450,26 +474,7 @@ impl Lowering<'_> {
                 lemma_cut_free_chain(start, first, second);
                 lemma_value_said_stays(first, start, *table, *x, along);
                 let args = seq![*y, *x];
-                let cols = table.layout(start.elements());
-                letters!["atan2"];
-                if told_covered(cols, *of) {
-                    lemma_argument_taken(cols, *of, "atan2"@, args, 0);
-                    lemma_argument_taken(cols, *of, "atan2"@, args, 1);
-                    assert forall|on: On, w: World, at: Scope| #[trigger] asked(start, *table, on, w, at) && told_reach(on, *of) implies ({
-                        let made = given("atan2"@, args.map_values(|e: Expr| told_made(on, e)), args);
-                        made is Some && super::numbers_said::is_numeric(made->0) && plainly(r.term.formal()) && worth(w, r.term, at, made->0.v)
-                    }) by {
-                        let (p, q) = (told_made(on, *y), told_made(on, *x));
-                        lemma_reach_part(on, *of, 0);
-                        lemma_reach_part(on, *of, 1);
-                        assert(told_val(up, w, at, p) && told_val(along, w, at, q));
-                        lemma_plain_side(up, one, w, at, p);
-                        lemma_plain_side(along, other, w, at, q);
-                        lemma_angle_given(up, along, w, at, p, q);
-                        assert(two_worth(w, one, other, at, side(p), side(q)));
-                        super::numbers_said::lemma_two_given(args.map_values(|e: Expr| told_made(on, e)), args);
-                    }
-                }
+                lemma_angle_worth(start, *table, *of, args, (up, along), (one, other), r);
                 lemma_number_said(start, *table, *of, ("atan2"@, args), r);
             }
         }
@@ -478,6 +483,81 @@ impl Lowering<'_> {
 }
 
 verus! {
+
+/// What `atan2` of two terms is worth is what the meaning gives.
+#[verifier::spinoff_prover]
+proof fn lemma_angle_worth(
+    me: Lowering,
+    table: Table,
+    of: Expr,
+    args: Seq<Expr>,
+    vals: (Val, Val),
+    terms: (Term, Term),
+    r: Val,
+)
+    requires
+        calls_it(of, "atan2"@, args),
+        args.len() == 2,
+        super::value_said(me, table, args[0], vals.0),
+        super::value_said(me, table, args[1], vals.1),
+        !may_be_text(vals.0),
+        !may_be_text(vals.1),
+        plainly(r.term.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger]
+            worth(w, vals.0.term, at, v) ==> worth(
+                w,
+                terms.0,
+                at,
+                super::as_tested(vals.0.kind, v),
+            ),
+        forall|w: World, at: Scope, v: Value| #[trigger]
+            worth(w, vals.1.term, at, v) ==> worth(
+                w,
+                terms.1,
+                at,
+                super::as_tested(vals.1.kind, v),
+            ),
+        forall|w: World, at: Scope, a: Value, b: Value| #[trigger]
+            two_worth(w, terms.0, terms.1, at, a, b) ==> worth(
+                w,
+                r.term,
+                at,
+                super::numbered::angle_of(a, b),
+            ),
+    ensures
+        told_covered(table.layout(me.elements()), of) ==> super::numbers_said::is_worth_given(
+            me,
+            table,
+            of,
+            ("atan2"@, args),
+            r,
+        ),
+{
+    hide(given);
+    let cols = table.layout(me.elements());
+    if told_covered(cols, of) {
+        lemma_argument_taken(cols, of, "atan2"@, args, 0);
+        lemma_argument_taken(cols, of, "atan2"@, args, 1);
+        assert forall|on: On, w: World, at: Scope| #[trigger]
+            asked(me, table, on, w, at) && told_reach(on, of) implies ({
+            let made = given("atan2"@, args.map_values(|e: Expr| told_made(on, e)), args);
+            made is Some && super::numbers_said::is_numeric(made->0) && plainly(r.term.formal())
+                && worth(w, r.term, at, made->0.v)
+        }) by {
+            let values = args.map_values(|e: Expr| told_made(on, e));
+            let (p, q) = (told_made(on, args[0]), told_made(on, args[1]));
+            assert(values[0] == p && values[1] == q);
+            lemma_reach_part(on, of, 0);
+            lemma_reach_part(on, of, 1);
+            assert(told_val(vals.0, w, at, p) && told_val(vals.1, w, at, q));
+            lemma_plain_side(vals.0, terms.0, w, at, p);
+            lemma_plain_side(vals.1, terms.1, w, at, q);
+            lemma_angle_given(vals.0, vals.1, w, at, p, q);
+            assert(two_worth(w, terms.0, terms.1, at, side(p), side(q)));
+            super::numbers_said::lemma_two_given(values, args);
+        }
+    }
+}
 
 /// The name and the arguments of a call.
 spec fn called_as(of: Expr) -> (Text, Seq<Expr>) {
