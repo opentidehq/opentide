@@ -25,6 +25,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      3  open cql:round_half
      3  open cql:split_empty
      2  box base64Decode (unsupported)
+     2  box format (unsupported)
      2  box match (unsupported)
      2  box parseInt (unsupported)
      2  box parseJson (unsupported)
@@ -40,7 +41,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box capture (unsupported)
      1  box communityId (unsupported)
      1  box defineTable (unsupported)
-     1  box format (unsupported)
      1  box formatDuration (unsupported)
      1  box math:floor (unsupported)
      1  box parseHexString (unsupported)

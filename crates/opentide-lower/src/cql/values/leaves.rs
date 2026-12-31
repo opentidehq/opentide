@@ -61,7 +61,7 @@ use super::super::meaning::values::{
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, args_of, argument, expr_arg, literal_of, millis, other, room};
-use super::super::numbers::formats::Formatted;
+use super::super::numbers::formats::asks_box;
 use super::super::numbers::lasting::lasting;
 use super::super::numbers::two::{Pair, pair};
 #[cfg(verus_keep_ghost)]
@@ -1292,37 +1292,16 @@ impl Lowerer<'_> {
                 let boxed = self.boxed_worth(call, cols);
                 (self.of_an_expression(leaf, call, cols, boxed), Ty::Any)
             }
-            Leaf::Format => match self.format_term(call, cols) {
-                // A conversion that is not proved yet.
-                Formatted::Pending => return self.other_worth(call, cols),
-                Formatted::Unsaid => (self.boxed_worth(call, cols), Ty::Any),
+            Leaf::Format => {
+                let of = self.format_term(call, cols);
                 // The box is made only where it is used: making one asks for the whole row.
-                Formatted::Said(made, true) => {
-                    proof_decl! { let ghost built = made; }
-                    let boxed = self.boxed_worth(call, cols);
-                    proof_decl! { let ghost asked = boxed; }
-                    let r = self.hedged(made, true, boxed, cols, call.at);
-                    proof! {
-                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                            worth(w, r, s, call_value(q, *call, depth)) && one_string(call_value(q, *call, depth)) by {
-                            assert(worth(w, asked, s, vendors_worth(*call, depth)(q)));
-                            if !other(q, "parameter_default"@) {
-                                assert(format_given(q, args) matches Some(v) && worth(w, built, s, v));
-                            }
-                        }
-                    }
-                    (r, Ty::Str)
-                }
-                Formatted::Said(made, false) => {
-                    proof! {
-                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                            worth(w, made, s, call_value(q, *call, depth)) && one_string(call_value(q, *call, depth)) by {
-                            assert(format_given(q, args) matches Some(v) && worth(w, made, s, v));
-                        }
-                    }
-                    (made, Ty::Str)
-                }
-            },
+                let boxed = if asks_box(&of) {
+                    Some(self.boxed_worth(call, cols))
+                } else {
+                    None
+                };
+                self.format_value(of, boxed, call, cols)
+            }
             Leaf::Count | Leaf::Joined | Leaf::Parameter => {
                 let boxed = self.boxed_worth(call, cols);
                 self.of_more(leaf, call, cols, boxed)
