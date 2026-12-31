@@ -8,8 +8,6 @@
 //!
 //! An optional field (`?user.id`) that no index has is `null` when the query is
 //! planned, and most comparisons of it leave neither true nor false: [`Cond`].
-//!
-//! Verus: pending #5241
 
 mod asked;
 mod before;
