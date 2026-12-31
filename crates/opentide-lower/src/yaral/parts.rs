@@ -9,7 +9,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The values of the arguments that have one, in their order.
-pub(super) open spec fn values_of(args: Seq<Argument>) -> Seq<Part>
+pub open spec fn values_of(args: Seq<Argument>) -> Seq<Part>
     decreases args.len(),
 {
     if args.len() == 0 {
@@ -23,13 +23,13 @@ pub(super) open spec fn values_of(args: Seq<Argument>) -> Seq<Part>
 }
 
 /// Whether a part is a data table's column.
-pub(super) open spec fn is_column(part: Part) -> bool {
+pub open spec fn is_column(part: Part) -> bool {
     part.is is Column
 }
 
 /// The parts right under a part, in their order. A column right under `in` is
 /// left out.
-pub(super) open spec fn children(part: Part) -> Seq<Part> {
+pub open spec fn children(part: Part) -> Seq<Part> {
     match part.is {
         Kind::And(of) => of@,
         Kind::Or(of) => of@,
@@ -202,7 +202,7 @@ pub(super) open spec fn pointed(parts: Seq<&Part>) -> Seq<Part> {
     ensures
         pointed(final(out)@) == pointed(old(out)@) + children(*part),
 )]
-fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
+pub(super) fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
     proof! { broadcast use lemma_pointed_push; }
     proof_decl! { let ghost was = pointed(out@); }
     match &part.is {

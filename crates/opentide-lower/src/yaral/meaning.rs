@@ -48,6 +48,9 @@ use fields::{
 #[cfg(verus_keep_ghost)]
 use functions::{call_value, found_in, group, letter_case, text_of};
 
+#[cfg(verus_keep_ghost)]
+use super::parts::children;
+
 pub mod asked;
 pub mod facts;
 pub mod fields;
@@ -60,6 +63,11 @@ verus! {
 /// vendor's. What is deeper is a box.
 pub open spec fn depth_limit() -> nat {
     10
+}
+
+/// The most terms above one another in arithmetic, a limit of ours too.
+pub open spec fn height_limit() -> nat {
+    22
 }
 
 /// The text of the query at a place, which a box is told.
@@ -1140,13 +1148,65 @@ pub open spec fn listed_parts(q: Asked, part: Part, depth: nat, bound: Option<Va
     }
 }
 
-/// A chain of arithmetic. More than 40 operands is past a limit of ours.
+/// What a part takes of the room for terms above one another, but for the parts in
+/// it: a chain nests one term for each operator, and a call may be two.
+pub open spec fn storeys(part: Part) -> nat {
+    match part.is {
+        Kind::Math(_, rest) => rest@.len(),
+        Kind::Call(_) => 2,
+        _ => 1,
+    }
+}
+
+/// How many terms a part puts above one another, `depth` parts deep. One that is a
+/// box is one term, whatever is in it.
+pub open spec fn reach(part: Part, depth: nat) -> nat
+    decreases part, 1nat, 0nat,
+{
+    if depth >= depth_limit() {
+        1
+    } else {
+        let own = storeys(part) + reach_under(part, depth, children(part).len());
+        if part.is is Math && (storeys(part) >= 40 || own > height_limit()) {
+            1
+        } else {
+            own
+        }
+    }
+}
+
+/// The most that one of the first `n` parts right under a part does.
+pub open spec fn reach_under(part: Part, depth: nat, n: nat) -> nat
+    decreases part, 0nat, n,
+{
+    if 0 < n <= children(part).len() && is_smaller_than(children(part)[n - 1], part) {
+        let last = reach(children(part)[n - 1], depth + 1);
+        let before = reach_under(part, depth, (n - 1) as nat);
+        if last > before {
+            last
+        } else {
+            before
+        }
+    } else {
+        0
+    }
+}
+
+/// Whether a chain puts more terms above one another than a limit of ours.
+pub open spec fn towers(part: Part, depth: nat) -> bool {
+    storeys(part) + reach_under(part, depth, children(part).len()) > height_limit()
+}
+
+/// A chain of arithmetic. More than 40 operands is past a limit of ours, and so is
+/// one that nests too far ([`towers`]), whose box has a name of its own.
 pub open spec fn chain(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
     decreases part, 1nat,
 {
     match part.is {
         Kind::Math(first, rest) => if rest@.len() >= 40 {
             boxed_at(q, part, bound)
+        } else if towers(part, depth) {
+            boxed_as_at(q, "yaral.nesting"@, part, bound)
         } else {
             calculated(
                 value_in(q, *first, depth + 1, bound),

@@ -208,7 +208,7 @@ proof fn lemma_division(e: Env, f: means::Function, a: Value, b: Value)
 }
 
 /// A call with an option is read as its name says.
-proof fn lemma_with_option(
+pub(crate) proof fn lemma_with_option(
     first: Term,
     r: Term,
     name: Seq<char>,
