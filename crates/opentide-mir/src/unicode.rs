@@ -218,6 +218,77 @@ pub(crate) fn fellows(c: char) -> Vec<char> {
     out
 }
 
+/// Whether a character is found under another letter case, in ASCII or in Unicode's
+/// simple folding: some other character is folded to the same one.
+#[verus_spec(r =>
+    ensures
+        !r ==> forall|x: char| #[trigger] formal::simple_fold(x) == formal::simple_fold(c) ==> x == c,
+        !r ==> forall|x: char| #[trigger] ascii_lower(x) == ascii_lower(c) ==> x == c,
+)]
+pub fn has_case(c: char) -> bool {
+    if c.is_ascii_alphabetic() {
+        return true;
+    }
+    let all = fellows(c);
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] all@[j] == c,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] != c {
+            return true;
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|x: char| #[trigger] formal::simple_fold(x) == formal::simple_fold(c) implies x == c by {
+            assert(all@.contains(x));
+        }
+    }
+    false
+}
+
+/// Whether the characters that ASCII takes for the same letter are those that
+/// Unicode's simple folding does. Of the letters A to Z only K and S have another:
+/// the Kelvin sign and the long s.
+#[verus_spec(r =>
+    ensures
+        r ==> forall|x: char| (#[trigger] formal::simple_fold(x) == formal::simple_fold(c)) == (
+            ascii_lower(x) == ascii_lower(c)),
+)]
+pub fn folds_as_ascii(c: char) -> bool {
+    let (low, high) = (c.to_ascii_lowercase(), c.to_ascii_uppercase());
+    let all = fellows(c);
+    let (mut has_low, mut has_high) = (false, false);
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] all@[j] == low || all@[j] == high,
+            has_low ==> all@.contains(low),
+            has_high ==> all@.contains(high),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        let x = all[i];
+        proof! { assert(all@[i as int] == x); }
+        if x == low {
+            has_low = true;
+        }
+        if x == high {
+            has_high = true;
+        }
+        if x != low && x != high {
+            return false;
+        }
+        i += 1;
+    }
+    has_low && has_high
+}
+
 /// The one character a character is mapped to, or itself.
 #[verus_spec(r =>
     ensures
@@ -593,4 +664,29 @@ pub fn cased(s: &[char], full: bool, upper: bool) -> Vec<char> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{folds_as_ascii, has_case};
+
+    #[test]
+    fn a_character_has_a_case_where_another_folds_to_it() {
+        for c in ['a', 'Z', 'k', 'é', 'Σ', 'ß', 'ſ', '\u{212a}'] {
+            assert!(has_case(c), "{c:?}");
+        }
+        for c in ['1', '-', ' ', '中', 'ا', 'ª'] {
+            assert!(!has_case(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn only_k_and_s_fold_to_more_in_unicode_than_in_ascii() {
+        for c in '\0'..='\x7f' {
+            assert_eq!(folds_as_ascii(c), !"kKsS".contains(c), "{c:?}");
+        }
+        for (c, alike) in [('é', false), ('中', true), ('\u{212a}', false)] {
+            assert_eq!(folds_as_ascii(c), alike, "{c:?}");
+        }
+    }
 }
