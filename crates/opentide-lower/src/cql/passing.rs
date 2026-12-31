@@ -1598,15 +1598,14 @@ fn in_given(call: &Call) -> Option<(String, &Arg, bool)> {
     Some((field, list, ignore))
 }
 
-/// What `cidr()` is given: its field, the argument with its subnets, and their texts
-/// with their places.
+/// What `cidr()` is given: its field, and the texts of its subnets with their places.
 #[verus_spec(r =>
     ensures
-        r matches Some(of) ==> !call.stray && meaning::binds("cidr"@, args_of(*call)) && subnets_read(*call, of.0@, *of.1, of.2@)
-            && of.3@.len() == of.2@.len(),
+        r matches Some(of) ==> !call.stray && meaning::binds("cidr"@, args_of(*call)) && subnets_read(*call, of.0@, argument(args_of(*call), "subnet"@)->0, of.1@)
+            && of.2@.len() == of.1@.len(),
         r is None ==> cidr_left(*call),
 )]
-fn cidr_given(call: &Call) -> Option<(String, &Arg, Vec<String>, Vec<ByteSpan>)> {
+fn cidr_given(call: &Call) -> Option<(String, Vec<String>, Vec<ByteSpan>)> {
     let parameters = ["field", "subnet", "negate"];
     if !call.only(&parameters) {
         proof! {
@@ -1628,23 +1627,27 @@ fn cidr_given(call: &Call) -> Option<(String, &Arg, Vec<String>, Vec<ByteSpan>)>
         proof! { lemma_cidr_left(*call); }
         return None;
     };
-    let Some(list) = given(call, "subnet") else {
-        proof! { lemma_cidr_left(*call); }
-        return None;
-    };
+    let found = given(call, "subnet");
+    proof! {
+        if found is None {
+            lemma_cidr_left(*call);
+        }
+    }
+    let list = found?;
     let items = list.parts();
     proof! {
         assert(items@.map_values(|a: &Arg| *a) == items_of(*list));
         assert(items@.len() == items_of(*list).len());
     }
-    let Some((texts, places, _)) = all_written(&items) else {
-        proof! {
+    let found = all_written(&items);
+    proof! {
+        if found is None {
             let i = choose|i: int| 0 <= i < items@.len() && unwritten(*(#[trigger] items@[i]));
             assert(items_of(*list)[i] == *items@[i]);
             lemma_cidr_left(*call);
         }
-        return None;
-    };
+    }
+    let (texts, places, _) = found?;
     if texts.is_empty() {
         proof! { lemma_cidr_left(*call); }
         return None;
@@ -1662,7 +1665,7 @@ fn cidr_given(call: &Call) -> Option<(String, &Arg, Vec<String>, Vec<ByteSpan>)>
             assert(items_of(*list)[i] == *items@[i]);
         }
     }
-    Some((field, list, texts, places))
+    Some((field, texts, places))
 }
 
 /// What `wildcard()` is given: its pattern, whether that is a parameter's `*`, and its
@@ -1883,16 +1886,17 @@ impl Lowerer<'_> {
         let (field, list, ignore) = in_given(call)?;
         let items = list.parts();
         proof! { assert(items@.map_values(|a: &Arg| *a) == items_of(*list)); }
-        let Some((texts, places, parameter)) = all_written(&items) else {
-            proof! {
+        let found = all_written(&items);
+        proof! {
+            if found is None {
                 let i = choose|i: int| 0 <= i < items@.len() && unwritten(*(#[trigger] items@[i]));
                 assert(items_of(*list)[i] == *items@[i]);
                 assert forall|q: Asked| (#[trigger] in_said(q, args_of(*call))) is None by {
                     assert(settled(items_of(*list)[i]) ==> literal(q, items_of(*list)[i]) is None);
                 }
             }
-            return None;
-        };
+        }
+        let (texts, places, parameter) = found?;
         if texts.is_empty() {
             return None;
         }
@@ -1983,10 +1987,13 @@ impl Lowerer<'_> {
             r is None ==> leaves(self.place(*cols), *call, "cidr"@, |q: Asked| cidr_said(q, args_of(*call))),
     )]
     pub(super) fn cidr(&self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        let Some((field, list, texts, places)) = cidr_given(call) else {
-            proof! { reveal(cidr_left); }
-            return None;
-        };
+        let found = cidr_given(call);
+        proof! {
+            if found is None {
+                reveal(cidr_left);
+            }
+        }
+        let (field, texts, places) = found?;
         let terms = self.text_values(&places, &texts, false);
         proof_decl! { let ghost values = terms@; }
         let read = self.read(&field, cols, call.at).0;
@@ -2000,7 +2007,7 @@ impl Lowerer<'_> {
         };
         let test = tested(read, Op::Cidr, terms, how);
         proof! {
-            lemma_subnets(self.place(*cols), *call, field@, *list, texts@, values, tested_term, how, test);
+            lemma_subnets(self.place(*cols), *call, field@, argument(args_of(*call), "subnet"@)->0, texts@, values, tested_term, how, test);
         }
         Some(test)
     }
@@ -2096,16 +2103,16 @@ impl Lowerer<'_> {
         }
         let names = match given(call, "field") {
             Some(list) => {
-                let Some(names) = fields_in(list) else {
-                    proof! {
+                let found = fields_in(list);
+                proof! {
+                    if found is None {
                         assert(wild_fields(*call) == items_of(*list));
                         let i = choose|i: int| 0 <= i < items_of(*list).len() && unnamed(#[trigger] items_of(*list)[i]);
                         assert(unnamed(wild_fields(*call)[i]));
+                        lemma_wild_unnamed(*call, pattern@, ignore, everything);
                     }
-                    proof! { lemma_wild_unnamed(*call, pattern@, ignore, everything); }
-                    return None;
-                };
-                names
+                }
+                found?
             }
             None => Vec::new(),
         };
@@ -2115,10 +2122,13 @@ impl Lowerer<'_> {
                 proof! { lemma_wild_stars(self.place(*cols), *call, pattern@, ignore, everything, r); }
                 return Some(r);
             }
-            let Some(row) = self.event(cols, call.at) else {
-                proof! { lemma_wild_gone(self.place(*cols), *call, pattern@, ignore, everything); }
-                return None;
-            };
+            let found = self.event(cols, call.at);
+            proof! {
+                if found is None {
+                    lemma_wild_gone(self.place(*cols), *call, pattern@, ignore, everything);
+                }
+            }
+            let row = found?;
             proof_decl! { let ghost tested_term = row; }
             let written = Self::looked(&pattern);
             let r = if ignore {
