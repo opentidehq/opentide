@@ -685,10 +685,29 @@ fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
         "x=a | case { y=1 | z := 1 ; * | z := 2 }",
         r#"sort(n) | case { x=a | y := 1 | z := "k" ; * | y := 2 }"#,
         "sort(n) | x match { a => y := 1 | z := 2 ; * => y := 3 }",
+        r#"sort(n) | case { x=a | y := n | z := m | w := "k" ; * | y := m }"#,
+        "sort(n) | x match { a => y := 1 | z := m ; * => y := 3 }",
+        r#"sort(n) | case { x=a | y := lower(n) | z := "k" | w := m ; * | y := upper(m) | z := n }"#,
+        "sort(n) | x match { a => y := lower(n) | z := 2 ; * => y := 3 }",
     ] {
         let made = module(query);
         assert!(!made.contains(r#""union""#), "{query}: {made}");
         assert!(!made.contains("row_number"), "{query}: {made}");
+    }
+}
+
+/// An assignment after another reads the event that the other one changed, so a copy of a
+/// field that the branch has set, or a computed value after the first assignment, is read
+/// branch by branch and not by one `map` over the event as it came.
+#[test]
+fn a_value_that_may_read_what_the_branch_set_is_read_branch_by_branch() {
+    for query in [
+        "case { x=a | y := n | z := y ; * }",
+        r#"case { x=a | y := "k" | z := lower(y) ; * }"#,
+        r#"case { x=a | y := "k" | y := n ; * }"#,
+    ] {
+        let made = module(query);
+        assert!(made.contains(r#""union""#), "{query}: {made}");
     }
 }
 
@@ -883,6 +902,39 @@ fn group_by_keeps_the_events_of_head_only_where_every_parameter_is_read() {
             ("groupBy(u, function=head(limit=1))", false),
             ("groupBy(u, function=head(limit=1, other=2))", true),
             ("groupBy(u, function=head(limit=1), other=2)", true),
+        ],
+    );
+}
+
+/// `count()` written out is the default of `groupBy()`: one node, with no `on_empty`, which a
+/// grouping with keys has no use for.
+#[test]
+fn group_by_with_count_written_out_is_the_node_of_its_default() {
+    for query in [
+        "groupBy(u)",
+        "groupBy(u, function=count())",
+        "groupBy(u, function=[count()])",
+    ] {
+        let written = module(query);
+        assert!(written.contains(r#""node":"group""#), "{query}: {written}");
+        assert!(!written.contains("on_empty"), "{query}: {written}");
+    }
+}
+
+/// A count, a number or an array under the name of a key would take the key's place, so the
+/// call is asked of the vendor. A text collected from the key's own field is the key.
+#[test]
+fn group_by_gives_no_column_the_name_of_a_key() {
+    boxes(
+        "groupBy",
+        &[
+            ("groupBy(_count)", true),
+            ("groupBy([u, _count])", true),
+            ("groupBy(u, function=count(as=u))", true),
+            ("groupBy(u, function=sum(n, as=u))", true),
+            ("groupBy(u, function=array:union(v, as=u))", true),
+            ("groupBy(u, function=collect([u]))", false),
+            ("groupBy([u, u])", false),
         ],
     );
 }
@@ -1920,5 +1972,81 @@ fn a_grouping_that_counts_keeps_so_many_groups_and_counts_in_part_past_them() {
         assert!(made.contains(limit), "{query}: {made}");
         assert!(made.contains(r#""past":"partial""#), "{query}: {made}");
         assert!(made.contains(r#""missing_key":"same""#), "{query}: {made}");
+    }
+}
+
+/// Of `%d`, `%i`, `%x` and `%X` the page says what `,`, `0` with a width, a width of
+/// zeros and the length `h` write. What it does not say is the vendor's: blanks, a
+/// `0` without a width, `,` in hexadecimal and the length `l`. So is a number that
+/// is none or that the length does not hold, which is asked for where an event has it.
+#[test]
+fn a_whole_number_of_format_is_written_as_its_page_says() {
+    for of in ["%,05d", "%hd", "%hx", "%08hX", "%,i", "%05d"] {
+        let lowered = module(&format!("y := format(\"{of}\", field=a)"));
+        assert!(lowered.contains("\"format_number\""), "{of}: {lowered}");
+        // The box is the value of an event whose number is not one of these.
+        assert!(lowered.contains("\"box\":\"format\""), "{of}: {lowered}");
+    }
+    for of in ["%0d", "%5d", "%,x", "%lx", "%x %lx", "%+d"] {
+        let lowered = module(&format!("y := format(\"{of}\", field=[a, a])"));
+        assert!(lowered.contains("\"box\":\"format\""), "{of}: {lowered}");
+        assert!(!lowered.contains("\"format_number\""), "{of}: {lowered}");
+    }
+}
+
+/// A format that is a saved search's parameter is its default, or `*`; where the vendor
+/// says `*` for a parameter that has a default, the text is `*`.
+#[test]
+fn a_format_may_be_the_parameter_of_a_saved_search() {
+    let lowered = module(r#"y := format(?{p="<%s>"}, field=a)"#);
+    assert!(lowered.contains("cql:parameter_default"), "{lowered}");
+    assert!(!lowered.contains("\"box\":\"format\""), "{lowered}");
+    let lowered = module("y := format(?p, field=a)");
+    assert!(lowered.contains("\"const\":\"*\""), "{lowered}");
+    assert!(!lowered.contains("\"box\":\"format\""), "{lowered}");
+}
+
+/// A `%s` that the page of `format()` gives no meaning is the vendor's: `,` groups
+/// the digits of a number, and the page lists the length `h` for a whole number only,
+/// and no length `l`. A field that no `%` reads changes nothing in the text.
+#[test]
+fn a_specifier_that_the_page_gives_no_meaning_is_the_vendors_call() {
+    let boxed = |query: &str| {
+        let module = lower(query, &Definitions::default())
+            .unwrap()
+            .module
+            .write();
+        module.contains(r#""box":"format""#)
+    };
+    for of in ["%,s", "%,.4s", "%hs", "%ls", "%lx"] {
+        assert!(boxed(&format!("y := format(\"{of}\", field=a)")), "{of}");
+    }
+    assert!(!boxed(r#"y := format("%.4s", field=a)"#));
+    assert!(!boxed(r#"y := format("%s", field=[a, b])"#));
+}
+
+#[test]
+fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_one() {
+    // functions-time-dayofweekname, -monthname, -millisecond and -weekofyear: of `@timestamp`, or the field
+    // that is named; no page says what an event without a time gives, so that is the vendor's.
+    for (name, part) in [
+        ("time:dayOfWeekName", r#""part":"weekday""#),
+        ("time:monthName", r#""part":"month""#),
+        ("time:millisecond", r#""call":"modulo""#),
+        ("time:weekOfYear", r#""part":"yearday""#),
+    ] {
+        let lowered = module(&format!("y := {name}(field=t, timezone=UTC)"));
+        assert!(lowered.contains(part), "{name}: {lowered}");
+        assert!(
+            lowered.contains(&format!("\"box\":\"{name}\"")),
+            "{name}: {lowered}"
+        );
+        // Only the vendor reads the zone that a field names.
+        let zoned = module(&format!("y := {name}(timezoneField=z)"));
+        assert!(!zoned.contains(part), "{name}: {zoned}");
+        assert!(
+            zoned.contains(&format!("\"box\":\"{name}\"")),
+            "{name}: {zoned}"
+        );
     }
 }

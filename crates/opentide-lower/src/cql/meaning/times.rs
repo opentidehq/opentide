@@ -30,6 +30,8 @@ use opentide_semantics::zone::{ahead, shown_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::numbers::double;
+#[cfg(verus_keep_ghost)]
 use super::values::{field_value, literal_or, named_value};
 #[cfg(verus_keep_ghost)]
 use super::{Asked, argument, counted, field, flag, literal_of, open_name};
@@ -242,24 +244,45 @@ pub open spec fn as_millis(n: int, unit: Text) -> Option<int> {
     }
 }
 
-/// `formatTime()` of a value: no value for what is no number, the vendor's
-/// answer for one with a fraction.
-pub open spec fn format_time_of(f: Text, unit: Text, zone: Text, v: Value) -> Option<Value> {
-    if number(v) is None {
-        Some(Value::Missing)
-    } else {
-        match whole(v) {
-            Some(n) => match as_millis(n, unit) {
-                Some(millis) => {
-                    let at = millis * 1_000_000;
-                    match stamped(f, civil(zone, at), zone, at) {
-                        Some(t) => Some(Value::Str(t)),
-                        None => None,
-                    }
-                },
-                None => None,
+/// A format on the clocks of a zone at a time.
+pub open spec fn stamped_at(f: Text, zone: Text, at: int) -> Option<Text> {
+    stamped(f, civil(zone, at), zone, at)
+}
+
+/// The time, in nanoseconds, that `formatTime` reads in a value: a whole number
+/// of the unit, whose time fits 64 bits. No page says what the vendor does with
+/// another number.
+pub open spec fn time_at(v: Value, unit: Text) -> Option<int> {
+    match time_millis(v) {
+        Some(n) => match as_millis(n, unit) {
+            Some(millis) => if fits(millis * 1_000_000) {
+                Some(millis * 1_000_000)
+            } else {
+                None
             },
             None => None,
+        },
+        None => None,
+    }
+}
+
+/// `formatTime()` of a value: no value for what is no number, and the vendor's
+/// answer for a format with a letter that is not said, for a number with a
+/// fraction and for one beyond the times of 64 bits.
+pub open spec fn format_time_of(f: Text, unit: Text, zone: Text, v: Value) -> Option<Value> {
+    if stamped_at(f, zone, 0) is None {
+        None
+    } else {
+        match time_at(v, unit) {
+            Some(at) => match stamped_at(f, zone, at) {
+                Some(t) => Some(Value::Str(t)),
+                None => None,
+            },
+            None => if double(v) is Missing {
+                Some(Value::Missing)
+            } else {
+                None
+            },
         }
     }
 }
@@ -278,31 +301,45 @@ pub open spec fn names_the_zone(f: Text) -> bool
     }
 }
 
+/// The text of a parameter that the query writes, or what it is when left out.
+pub open spec fn written_or_left(args: Seq<(Text, Arg)>, name: Text, left_out: Text) -> Option<
+    Text,
+> {
+    if argument(args, name) is Some {
+        written_literal(args, name)
+    } else {
+        Some(left_out)
+    }
+}
+
+/// Whether `formatTime`'s `locale` is one that writes English: "such as US or
+/// en_GB", and the `en` and `en_US` of its examples. What another writes is not
+/// said here.
+pub open spec fn writes_english(args: Seq<(Text, Arg)>) -> bool {
+    argument(args, "locale"@) is Some ==> {
+        ||| written_literal(args, "locale"@) == Some("en"@)
+        ||| written_literal(args, "locale"@) == Some("en_US"@)
+        ||| written_literal(args, "locale"@) == Some("en_GB"@)
+        ||| written_literal(args, "locale"@) == Some("US"@)
+    }
+}
+
 /// The `formatTime()` function: on `@timestamp`, in UTC and with the unit
-/// `auto` when it says none. A `locale` other than English has no meaning, and
-/// neither has the name of a zone that the call writes otherwise than `UTC`:
-/// the page's `%Z` is `UTC` and its `%c` writes `Z`, so what `timezone=Z` or
-/// `GMT` is called is not said.
+/// `auto` when it says none. A `format`, `unit`, `timezone` or `locale` that a
+/// parameter gives is the vendor's. A `locale` other than English has no
+/// meaning, and neither has the name of a zone that the call writes otherwise
+/// than `UTC`: the page's `%Z` is `UTC` and its `%c` writes `Z`, so what
+/// `timezone=Z` or `GMT` is called is not said.
 pub open spec fn format_time_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    let english = match argument(args, "locale"@) {
-        Some(_) => literal_of(q, args, "locale"@) == Some("en"@) || literal_of(q, args, "locale"@)
-            == Some("en_US"@),
-        None => true,
-    };
     match (
-        literal_of(q, args, "format"@),
-        literal_or(q, args, "unit"@, "auto"@),
-        literal_or(q, args, "timezone"@, "UTC"@),
+        written_literal(args, "format"@),
+        written_or_left(args, "unit"@, "auto"@),
+        written_or_left(args, "timezone"@, "UTC"@),
         field_value(q, args, "field"@, "@timestamp"@),
     ) {
-        (Some(f), Some(unit), Some(zone), Some(v)) => match zone_of(zone) {
-            Some(zone) => if english && (unit == "auto"@ || unit == "seconds"@ || unit
-                == "milliseconds"@) && (!names_the_zone(f) || literal_or(
-                q,
-                args,
-                "timezone"@,
-                "UTC"@,
-            ) == Some("UTC"@)) {
+        (Some(f), Some(unit), Some(written), Some(v)) => match zone_of(written) {
+            Some(zone) => if writes_english(args) && (unit == "auto"@ || unit == "seconds"@ || unit
+                == "milliseconds"@) && (!names_the_zone(f) || written == "UTC"@) {
                 format_time_of(f, unit, zone, v)
             } else {
                 None

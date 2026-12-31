@@ -1,14 +1,15 @@
-//! `groupBy()` by named fields with its default function, `count()`: the form that half of
-//! the vendor's published queries use.
+//! `groupBy()` by named fields that counts the rows, with its default function or `count()`
+//! written out (`group_counts`): the form that half of the vendor's published queries use.
 //!
 //! It is one `group` node, which `cql::flow::aggregates::groups` says is what `meaning`'s
 //! `group_by` says: a key for each field, its text, so 5 and "5" are one and the events that
 //! lack a field are a group; a count of rows; and the limit of groups, the query's or the
 //! page's 20,000, past which a group may count fewer events than it has.
 //!
-//! Every other form goes to `aggregate_rest`, which is not proved yet: another function, a
-//! field that holds a number (its key stays a number, and that two numbers have two texts is
-//! not proved), a field named twice or named `_count`, and `groupBy([])`.
+//! `groupBy([])` that counts is `ungrouped`. Every other form goes to `aggregate_rest`, which
+//! is not proved yet: another function, a field that holds a number (its key stays a number,
+//! and that two numbers have two texts is not proved), and a field named twice or named
+//! `_count`.
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
@@ -48,7 +49,7 @@ use super::super::super::read::{known_number, lemma_known_number};
 use super::super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::aggregates::{
-    alone, called_reading, count_read, gathered, group_by_read, number_in,
+    alone, called_reading, function_read, gathered, group_by_read, number_in,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::calls::aggregate_means;
@@ -56,13 +57,16 @@ use super::super::super::stages::read::calls::aggregate_means;
 use super::super::super::stages::read::columns::{of_parameters, once_each, spelled};
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::orders::counted;
-use super::super::super::{Flow, Lowerer};
+use super::super::super::{DEPTH, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::chain::staged;
 use super::super::folds::grouped_columns;
 #[cfg(verus_keep_ghost)]
 use super::super::sorts::lemma_no_count;
 use super::super::written::{each_once, given, names_written, text_written};
+use super::group_counts::writes_count;
+#[cfg(verus_keep_ghost)]
+use super::group_counts::{lemma_count_function, lemma_grouped_reading};
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps (functions-groupby).
 #[verus_verify]
@@ -84,7 +88,7 @@ const MOST: u32 = 1_000_000;
                 Some(1000000),
             ) == Some(n as nat),
 )]
-fn groups_written(arg: &Arg) -> Option<u32> {
+pub(super) fn groups_written(arg: &Arg) -> Option<u32> {
     proof! { reveal_strlit("max"); }
     let text = text_written(arg)?;
     if text.as_str() == "max" {
@@ -345,7 +349,7 @@ impl Lowerer<'_> {
         pairs
     }
 
-    /// `groupBy()` by named fields with its default function. Where the call is not of that
+    /// `groupBy()` by named fields that counts the rows. Where the call is not of that
     /// form, the flow is as it was.
     #[verus_spec(r =>
         requires
@@ -367,6 +371,7 @@ impl Lowerer<'_> {
             !r ==> *final(flow) == *old(flow),
     )]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    #[expect(clippy::collapsible_if, reason = "what Verus reads")]
     pub(in crate::cql) fn group_count_step(
         &self,
         call: &Call,
@@ -379,14 +384,19 @@ impl Lowerer<'_> {
             reveal_strlit("function");
             reveal_strlit("_count");
         }
-        let parameters = ["field", "limit"];
+        let parameters = ["field", "function", "limit"];
         if call.stray || !each_once(call, &parameters) {
             return false;
         }
         proof! {
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "limit"@]);
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "function"@, "limit"@]);
         }
-        if given(call, "function").is_some() || given(call, "field").is_none() {
+        if let Some(of) = given(call, "function") {
+            if self.depth >= DEPTH || !writes_count(of) {
+                return false;
+            }
+        }
+        if given(call, "field").is_none() {
             return false;
         }
         let Some(names) = names_written(call, "field") else {
@@ -477,8 +487,8 @@ impl Lowerer<'_> {
         flow.aggregated = true;
         proof! {
             let args = args_of(*call);
-            let inner = count_read(Seq::empty(), false);
-            assert(inner is Some);
+            lemma_count_function(layout, args, self.depth as nat);
+            let inner = function_read(layout, args, self.depth as nat);
             let t = flow.shape(query);
             assert(t.cols == flow.cols.layout());
             assert forall|c: Text| #[trigger] t.cols.made.contains(c) <==> c == tally() || exists|f: int|
@@ -502,17 +512,6 @@ impl Lowerer<'_> {
                 assert(flow.cols.kept().0.contains("_count"@));
             }
             // The call has a reading, and it is that of `group_by`.
-            assert(of_parameters(args, seq!["field"@, "function"@, "limit"@])) by {
-                assert forall|i: int| 0 <= i < args.len() implies seq![
-                    "field"@,
-                    "function"@,
-                    "limit"@,
-                ].contains((#[trigger] args[i]).0) by {
-                    assert(seq!["field"@, "limit"@].contains(args[i].0));
-                    assert(seq!["field"@, "function"@, "limit"@][0] == "field"@);
-                    assert(seq!["field"@, "function"@, "limit"@][2] == "limit"@);
-                }
-            }
             assert(number_in(
                 args,
                 "limit"@,
@@ -524,12 +523,7 @@ impl Lowerer<'_> {
             let read = group_by_read(layout, args, call.stray, self.depth as nat);
             assert(read is Some);
             let reading = read->Some_0;
-            assert forall|q: crate::cql::stages::Asked, before: crate::cql::stages::Events, after: crate::cql::stages::Events|
-                aggregates::group_by(q, before, fields, counting(q), _most as nat, after)
-                    implies #[trigger] (reading.gives)(q, before, after) by {
-                let one = inner->Some_0;
-                assert(crate::cql::stages::read::aggregates::as_function(q, one) =~= counting(q));
-            }
+            lemma_grouped_reading(inner->Some_0, fields, _most as nat, reading);
             lemma_grouped_flows(
                 node,
                 under,

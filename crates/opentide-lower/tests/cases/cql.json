@@ -6295,6 +6295,139 @@
   ]
  },
  {
+  "name": "groupBy of no field is one group of all events",
+  "query": "groupBy([])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "groupBy of a field named twice",
+  "query": "groupBy([u, u])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "groupBy with count() written out counts as the default does",
+  "query": "groupBy(u, function=count())",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   },
+   {
+    "u": "b",
+    "_count": 1
+   },
+   {
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "groupBy with a list of count() alone counts as the default does",
+  "query": "groupBy(u, function=[count()])",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 1
+   },
+   {
+    "u": "b",
+    "_count": 2
+   }
+  ]
+ },
+ {
   "name": "a search with no aggregate keeps every event for the rule",
   "query": "n=*",
   "covers": [
@@ -7988,6 +8121,63 @@
   ]
  },
  {
+  "name": "format pads grouped digits with zeros and writes 32 bits under h",
+  "query": "y := format(\"%,07d|%,07i|%hx|%hX|%08hx\", field=[n, n, m, m, n])",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "n": "-1234",
+     "m": "-1"
+    }
+   },
+   {
+    "fields": {
+     "n": "1234567",
+     "m": "255"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "-1234",
+    "m": "-1",
+    "y": "-01,234|-01,234|ffffffff|FFFFFFFF|fffffb2e"
+   },
+   {
+    "n": "1234567",
+    "m": "255",
+    "y": "1,234,567|1,234,567|ff|FF|0012d687"
+   }
+  ]
+ },
+ {
+  "name": "format writes a new line for %n and no character at a bare point",
+  "query": "y := format(\"[%.s]%n%s\", field=[a, a])",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "a": "abc"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "abc",
+    "y": "[]\nabc"
+   }
+  ]
+ },
+ {
   "name": "format takes a field by its number",
   "query": "y := format(\"%2$s/%1$s\", field=[a, b])",
   "covers": [
@@ -9268,6 +9458,46 @@
   "rows": [
    {
     "y": "2026-01-01 15:04:05 UTC|03:04 pm|1767279845|1767279845678|678|15|1|01/01/26"
+   }
+  ]
+ },
+ {
+  "name": "formatTime reads en_US and writes a time in Z, as its page's example does",
+  "query": "fmt := formatTime(\"%Y/%m/%d %H:%M:%S\", field=@timestamp, locale=en_US, timezone=Z)",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "time": "2021-11-26T06:54:45Z",
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "fmt": "2021/11/26 06:54:45"
+   }
+  ]
+ },
+ {
+  "name": "formatTime writes the century, the hour of twelve and the date and time",
+  "query": "y := formatTime(\"%C|%l|%c\")",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "time": "2026-01-01T15:04:05.678Z",
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "y": "20|3|Thu Jan 01 15:04:05 UTC 2026"
    }
   ]
  },
@@ -10988,6 +11218,105 @@
    {
     "url": "HTTP://b",
     "kind": "web"
+   }
+  ]
+ },
+ {
+  "name": "a branch that copies several fields gives each what the event came with",
+  "query": "case { x=a | y:=n | z:=m | w:=\"k\" ; * | y:=m }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1",
+     "m": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "m": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": "1",
+    "m": "2",
+    "y": "1",
+    "z": "2",
+    "w": "k"
+   },
+   {
+    "x": "a",
+    "n": "1",
+    "y": "1",
+    "w": "k"
+   },
+   {
+    "x": "b",
+    "m": "2",
+    "y": "2"
+   }
+  ]
+ },
+ {
+  "name": "a branch that computes a value and then assigns literals and copies gives each what the event came with",
+  "query": "case { x=a | y:=lower(n) | z:=\"k\" | w:=m ; * | y:=upper(m) }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "AB",
+     "m": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "m": "cd"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": "AB",
+    "m": "2",
+    "y": "ab",
+    "z": "k",
+    "w": "2"
+   },
+   {
+    "x": "a",
+    "z": "k"
+   },
+   {
+    "x": "b",
+    "m": "cd",
+    "y": "CD"
    }
   ]
  },
@@ -14042,6 +14371,22 @@
     "fields": {}
    }
   ],
+  "environment": {
+   "boxes": {
+    "time:dayOfWeekName": {
+     "else": "?"
+    },
+    "time:monthName": {
+     "else": "?"
+    },
+    "time:millisecond": {
+     "else": "?"
+    },
+    "time:weekOfYear": {
+     "else": "?"
+    }
+   }
+  },
   "rows": [
    {
     "weekday": "Wednesday",
@@ -14049,7 +14394,12 @@
     "ms": 312,
     "week": 35
    },
-   {}
+   {
+    "weekday": "?",
+    "month": "?",
+    "ms": "?",
+    "week": "?"
+   }
   ]
  },
  {
@@ -22861,6 +23211,84 @@
     "n": "2",
     "y": 2
    }
+  ]
+ },
+ {
+  "name": "a list of functions of no event, where a count of none gives no row",
+  "query": "stats([count(), sum(n), max(n)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): a count and a sum of no event may give no row",
+  "events": [],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
+ },
+ {
+  "name": "a list of functions of no event, where a count of none is zero",
+  "query": "[count(), max(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): a count of no event may be 0",
+  "events": [],
+  "rows": [
+   {
+    "_count": 0
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 0
+   }
+  }
+ },
+ {
+  "name": "a count of a field that no event has stays 0 in a list",
+  "query": "[count(x, as=x), count()]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): there are events, so each count is a row",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": 0,
+    "_count": 1
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
+ },
+ {
+  "name": "a list of no function is one empty row",
+  "query": "stats([])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"the total output is the Cartesian product of all of the subaggregators' outputs\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): of no output it is one empty row",
+  "events": [],
+  "rows": [
+   {}
   ]
  }
 ]

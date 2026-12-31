@@ -1,14 +1,13 @@
-//! Sort(), table(), head() and tail(): the stages and calls that are not proved yet, each behind a contract
-//! that is stated under `pending_holds` and not proved. Its family's proof takes the entries over and
-//! deletes this file.
+//! `head()` and `tail()` where `steps/calls/ends.rs` does not prove them: behind a contract that
+//! is stated under `pending_holds` and not proved.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// Stated and not proved yet: `head()` and `tail()`, and a `sort()` or a `table()` that
-    /// `steps/calls/orders.rs` does not prove: one whose last key is the time, or a box.
+    /// Stated and not proved yet: `head()` and `tail()` where a stage changed the rows or
+    /// assigned `@timestamp`, so that the columns do not say where each row has its time.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
@@ -26,11 +25,11 @@ impl Lowerer<'_> {
                 (sort_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    pub(in crate::cql) fn sort_rest(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        match call.name.as_str() {
-            "sort" => self.sort(call, flow, at),
-            "table" => self.table(call, flow, at),
-            _ => self.ends(call, flow, at),
+    pub(in crate::cql) fn ends_rest(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        if self.lower_ends(call, flow, at) {
+            flow.aggregated = true;
+            return;
         }
+        self.box_call(call, flow, at);
     }
 }
