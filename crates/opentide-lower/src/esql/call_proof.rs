@@ -1085,6 +1085,10 @@ proof fn lemma_exclusive(name: Text)
     reveal_strlit("abs");
     reveal_strlit("mv_sum");
     reveal_strlit("mv_append");
+    reveal_strlit("split");
+    reveal_strlit("mv_dedupe");
+    reveal_strlit("mv_intersection");
+    reveal_strlit("mv_difference");
     reveal_strlit("to_string");
     reveal_strlit("to_text");
     reveal_strlit("to_version");

@@ -76,9 +76,10 @@ pub open spec fn row_called(name: Text, args: nat) -> bool {
         == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@ || name
         == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
         || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@ || name == "to_lower"@
-        || name == "to_upper"@ || narrows(name))
+        || name == "to_upper"@ || name == "mv_dedupe"@ || narrows(name))
     ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
         || name == "right"@ || name == "clamp_max"@ || name == "clamp_min"@ || name == "mv_append"@
+        || name == "split"@ || name == "mv_intersection"@ || name == "mv_difference"@
         || test_called(name))
     ||| args == 3 && name == "clamp"@
     ||| args >= 1 && (name == "concat"@ || name == "coalesce"@)
@@ -99,12 +100,18 @@ pub open spec fn counts_dates(name: Text) -> bool {
 /// The functions of [`row_called`] whose row gives a list for one value too, or for none:
 /// a column holds the value or null ([`super::settled::settled`]).
 pub open spec fn makes_lists(name: Text) -> bool {
-    converts(name)
+    converts(name) || lists_some(name)
+}
+
+/// The functions of [`row_called`] that give some values of a list, or the pieces of a text.
+pub open spec fn lists_some(name: Text) -> bool {
+    name == "split"@ || name == "mv_dedupe"@ || name == "mv_intersection"@ || name
+        == "mv_difference"@
 }
 
 /// The functions of [`row_called`] that may give a list of no list.
 pub open spec fn never_one(name: Text) -> bool {
-    name == "mv_append"@
+    name == "mv_append"@ || lists_some(name)
 }
 
 /// The functions of [`row_called`] whose row is a test, each of two arguments.
@@ -134,7 +141,7 @@ pub open spec fn narrows(name: Text) -> bool {
 /// The functions of [`row_called`] whose type is their arguments', `null` where each is.
 #[verifier::opaque]
 pub open spec fn typed_as_given(name: Text) -> bool {
-    cast_whole(name) || narrows(name) || name == "mv_append"@
+    cast_whole(name) || narrows(name) || (never_one(name) && name != "split"@)
 }
 
 /// The type of a call of [`row_called`] whose row says it gives this, of arguments of these

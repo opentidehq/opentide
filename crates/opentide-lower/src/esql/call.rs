@@ -28,9 +28,9 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
-    always_coded, box_row, code_type, coded_called, converts, esql_says, narrows, pending_name,
-    plain_function, plain_operator, plain_signature, proved_name, rounding_rows, row_called,
-    takes_lists, test_called,
+    always_coded, box_row, code_type, coded_called, converts, esql_says, lists_some, narrows,
+    never_one, pending_name, plain_function, plain_operator, plain_signature, proved_name,
+    rounding_rows, row_called, takes_lists, test_called,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -412,13 +412,15 @@ impl Lower<'_> {
     fn row_call(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
         let values = self.values(args, stands);
         proof_decl! { let ghost given = values@; }
-        let one = function != "mv_append" && (!is_takes_lists(function) || all_one(&values));
+        let one = !is_never_one(function) && (!is_takes_lists(function) || all_one(&values));
         // A date is counted from 1970.
         let dated =
             (function == "to_long" || function == "to_double") && matches!(values[0].ty, Ty::Time);
         let (gives, filled) = match rows().row("function", function) {
             Some(row) if dated => (gives_of(row), None),
-            Some(row) if is_converts(function) => (gives_of(row), row_settled(row, &values, one)),
+            Some(row) if is_converts(function) || is_lists_some(function) => {
+                (gives_of(row), row_settled(row, &values, one))
+            }
             Some(row) => (gives_of(row), row_holding(row, &values)),
             None => ("", None),
         };
@@ -827,6 +829,7 @@ fn is_row_called(name: &str, args: usize) -> bool {
                 || name == "mv_avg"
                 || name == "to_lower"
                 || name == "to_upper"
+                || name == "mv_dedupe"
                 || is_narrowed(name))
         || args == 2
             && (name == "atan2"
@@ -837,6 +840,9 @@ fn is_row_called(name: &str, args: usize) -> bool {
                 || name == "clamp_max"
                 || name == "clamp_min"
                 || name == "mv_append"
+                || name == "split"
+                || name == "mv_intersection"
+                || name == "mv_difference"
                 || is_test_called(name))
         || args == 3 && name == "clamp"
         || args >= 1 && (name == "concat" || name == "coalesce")
@@ -1005,6 +1011,31 @@ fn is_takes_lists(name: &str) -> bool {
         reveal_strlit("to_upper");
     }
     name == "coalesce" || name == "to_lower" || name == "to_upper" || is_converts(name)
+}
+
+/// Whether a function gives some values of a list ([`lists_some`]).
+#[verus_spec(r =>
+    ensures
+        r == lists_some(name@),
+)]
+fn is_lists_some(name: &str) -> bool {
+    proof! {
+        reveal_strlit("split");
+        reveal_strlit("mv_dedupe");
+        reveal_strlit("mv_intersection");
+        reveal_strlit("mv_difference");
+    }
+    name == "split" || name == "mv_dedupe" || name == "mv_intersection" || name == "mv_difference"
+}
+
+/// Whether a function may give a list of no list ([`never_one`]).
+#[verus_spec(r =>
+    ensures
+        r == never_one(name@),
+)]
+fn is_never_one(name: &str) -> bool {
+    proof! { reveal_strlit("mv_append"); }
+    name == "mv_append" || is_lists_some(name)
 }
 
 /// Whether a function converts each value of a list ([`converts`]).
@@ -1670,12 +1701,14 @@ mod tests {
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
-        assert_eq!(names.len(), 33);
+        assert_eq!(names.len(), 37);
         let lists = names_in(spec_fn(include_str!("fits_call.rs"), "takes_lists"));
         let fixed = fixed_types();
         let narrowed = names_in(spec_fn(include_str!("fits_call.rs"), "narrows"));
         let converts = names_in(spec_fn(include_str!("fits_call.rs"), "converts"));
         assert_eq!(converts.len(), 10);
+        let some = names_in(spec_fn(include_str!("fits_call.rs"), "lists_some"));
+        assert_eq!(some.len(), 4);
         for name in names.iter().chain(&narrowed).chain(&converts) {
             let args = (1..=3).find(|n| is_row_called(name, *n)).expect("a call");
             let row = crate::esql::profile().row("function", name).expect("a row");
@@ -1702,7 +1735,9 @@ mod tests {
                     "keyword*"
                 };
                 assert_eq!(gives, own, "{name}");
-            } else if name == "mv_append" {
+            } else if name == "split" {
+                assert_eq!(gives, "keyword[]", "{name}");
+            } else if name == "mv_append" || some.contains(name) {
                 assert_eq!(gives, "same[]", "{name}");
             } else if name.starts_with("clamp") || narrowed.contains(name) {
                 assert_eq!(gives, "same", "{name}");
