@@ -1,0 +1,41 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n    strings:\n        $a = /a{,}b{ , }c{1,}/\n    condition:\n        $a\n}\n",
+    "diagnostics": [
+      {
+        "code": "yara_regexp",
+        "severity": "error",
+        "range": "2:15-2:16",
+        "message": "invalid regular expression: YARA-X requires `{` to be escaped outside a repetition (`\\{`)"
+      },
+      {
+        "code": "yara_regexp",
+        "severity": "error",
+        "range": "2:19-2:20",
+        "message": "invalid regular expression: YARA-X requires `{` to be escaped outside a repetition (`\\{`)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:4-1:11 keyword",
+      "1:11-1:12 punctuation.delimiter",
+      "2:8-2:10 variable",
+      "2:11-2:12 operator",
+      "2:13-2:30 string",
+      "3:4-3:13 keyword",
+      "3:13-3:14 punctuation.delimiter",
+      "4:8-4:10 variable",
+      "5:0-5:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
