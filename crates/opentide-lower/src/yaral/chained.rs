@@ -250,7 +250,10 @@ pub(super) proof fn lemma_falls_once(c: Conjunct, order: Seq<usize>, n: int) -> 
 }
 
 /// What the joins ask of the conditions of a chain (`linked::wheres_told`), where each pair of
-/// rows that a join meets fits what the conditions ask of the events and copies behind it.
+/// rows that a join meets fits what the conditions ask of the events and copies behind it. That
+/// is asked only of a join that has a condition, and only of the columns whose event is one of
+/// the pair's (`fits::stands_here`): `ask` is told the events up to this join, so a condition
+/// whose parts are readable there reads no column that a later join adds.
 pub(super) proof fn lemma_wheres_told(
     was: Lowering,
     is: Lowering,
@@ -271,7 +274,11 @@ pub(super) proof fn lemma_wheres_told(
             holds(ask(p), part_at(events, lines_of(events, order, i), g), 0)),
         forall|i: int, t: Tuple, p: Picks, u: Tuple, b: Bound|
             #![trigger joint(vars, own, i)(t, p), own(i, u, b)]
-            0 < i < chain.len() && joint(vars, own, i)(t, p) && own(i, u, b) ==> fits(
+            0 < i < chain.len() && chain[i].1@.len() > 0 && joint(vars, own, i)(t, p) && own(
+                i,
+                u,
+                b,
+            ) ==> fits(
                 is,
                 Ctx::Where { right: order[i] },
                 ask(p.insert(vars[i], b)),

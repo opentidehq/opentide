@@ -335,8 +335,12 @@ pub(super) proof fn lemma_line_beside(
     assert(super::fits::fits_tables(next, Ctx::Above, r, w, now)) by {
         assert forall|table: Text, name: Text|
             #![trigger column_value(r, table, name)]
-            input_of(next, "%"@ + table) matches Some(i) ==> super::fits::here(Ctx::Above, i)
-                ==> has(next.inputs@[i], name) ==> gives(
+            input_of(next, "%"@ + table) matches Some(i) ==> super::fits::stands_here(
+                next,
+                Ctx::Above,
+                r,
+                i,
+            ) ==> has(next.inputs@[i], name) ==> gives(
                 w,
                 read_term(next, i, name, Ctx::Above),
                 now,
@@ -346,7 +350,8 @@ pub(super) proof fn lemma_line_beside(
             assert(column_value(r, table, name) == column_value(q, table, name));
             if let Some(i) = input_of(l, "%"@ + table) {
                 assert(input_of(next, "%"@ + table) == Some(i));
-                if has(l.inputs@[i], name) {
+                assert(seen(r, l.inputs@[i].var@) == seen(q, l.inputs@[i].var@));
+                if super::fits::stands_here(next, Ctx::Above, r, i) && has(l.inputs@[i], name) {
                     assert(gives(
                         w,
                         read_term(l, i, name, Ctx::Above),
@@ -361,9 +366,9 @@ pub(super) proof fn lemma_line_beside(
     assert(super::fits::fits_own(next, Ctx::Above, r, w, now)) by {
         assert forall|i: int, name: Text|
             #![trigger read_term(next, i, name, Ctx::Above)]
-            0 <= i < next.inputs@.len() && super::fits::here(Ctx::Above, i) && super::fits::has_own(
-                next.inputs@[i].source,
-            ) && (name == "$id"@ || name == "$time"@) implies gives(
+            0 <= i < next.inputs@.len() && super::fits::stands_here(next, Ctx::Above, r, i)
+                && super::fits::has_own(next.inputs@[i].source) && (name == "$id"@ || name
+                == "$time"@) implies gives(
             w,
             read_term(next, i, name, Ctx::Above),
             now,
@@ -467,6 +472,7 @@ proof fn lemma_path_beside(
         path_fits(l, Ctx::Above, q, w, s, path, all),
         next == defining(l, next),
         leaves_room(l, x),
+        forall|name: Text| #[trigger] seen(r, name) == seen(q, name),
         field_value(r, path) == field_value(q, path),
         whole(r, path) == whole(q, path),
         is_input(l, input_of(l, path.of@)),
@@ -484,6 +490,7 @@ proof fn lemma_path_beside(
     assert(plain(next, path) == plain(l, path));
     if let Some((i, steps)) = located(l, path) {
         let name = read_name(steps, all);
+        assert(seen(r, l.inputs@[i].var@) == seen(q, l.inputs@[i].var@));
         assert(carried_name(next, i, name) == carried_name(l, i, name));
         assert(path_value(r, path, all, steps) == path_value(q, path, all, steps));
     }
@@ -505,6 +512,7 @@ proof fn lemma_stage_beside(
         stage_fits(l, Ctx::Above, q, w, s, path),
         next == defining(l, next),
         leaves_room(l, x),
+        forall|name: Text| #[trigger] seen(r, name) == seen(q, name),
         field_value(r, path) == field_value(q, path),
         is_input(l, input_of(l, path.of@)),
         forall|name: Text, was: Value|
@@ -522,6 +530,7 @@ proof fn lemma_stage_beside(
     if let Some((i, steps)) = located(l, path) {
         let name = written_as(steps);
         let source = l.inputs@[i].source;
+        assert(seen(r, l.inputs@[i].var@) == seen(q, l.inputs@[i].var@));
         assert(carried_name(next, i, name) == carried_name(l, i, name));
         assert(is_bound_of(next, source, name) == is_bound_of(l, source, name));
     }

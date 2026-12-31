@@ -21,7 +21,7 @@ use super::counts::{are_named, id_of, lemma_ids_read, picks_one};
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value, lemma_still, ready};
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, has_own, placeholder_input, read_term};
+use super::fits::{fits, has_own, placeholder_input, read_term, stands_here};
 #[cfg(verus_keep_ghost)]
 use super::grouped::{are_keyed, bounds, key_at, keyed_as, keyed_in, match_key, rows_fit};
 #[cfg(verus_keep_ghost)]
@@ -264,7 +264,7 @@ pub(super) open spec fn are_ids(
 }
 
 /// On a row that fits what the pages ask of it, such a key is worth the id of the event that
-/// the row has of its variable.
+/// the row has of its variable, or of one that may be absent (`stands_here`).
 pub(super) proof fn lemma_id_worth(
     l: Lowering,
     keys: Seq<(String, Term)>,
@@ -278,6 +278,7 @@ pub(super) proof fn lemma_id_worth(
         are_ids(l, keys, of, l.inputs@.len()),
         0 <= c < of.len(),
         fits(l, Level::Above, q, w, s),
+        stands_here(l, Level::Above, q, of[c]),
     ensures
         worth(w, keys[c].1, s, looked(record(seen(q, l.inputs@[of[c]].var@)), "$id"@)),
 {

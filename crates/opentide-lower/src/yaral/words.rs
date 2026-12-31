@@ -130,7 +130,7 @@ pub(super) open spec fn field_ready(q: Asked, name: Text) -> bool {
 pub(super) open spec fn word_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
     part.is matches Kind::Compare(left, _, right, _) && {
         &&& !q.totals.dom().contains(left.at) && !q.totals.dom().contains(right.at)
-        &&& bare_ready(l, ctx)
+        &&& bare_ready(l, ctx) && bare_here(ctx, q)
         &&& left.is matches Kind::Word(name) && (grouped_names(name@) matches Some(names)
             ==> forall|k: int| 0 <= k < names.len() ==> field_ready(q, #[trigger] names[k]))
     }
@@ -140,6 +140,11 @@ pub(super) open spec fn word_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) 
 pub(super) open spec fn bare_ready(l: Lowering, ctx: Ctx) -> bool {
     &&& l.search && !(ctx is Grouped)
     &&& input_of(l, Seq::empty()) matches Some(i) && here(ctx, i) && l.inputs@[i].source is Events
+}
+
+/// Whether the event of those fields is there, where the row may have no columns of it.
+pub(super) open spec fn bare_here(ctx: Ctx, q: Asked) -> bool {
+    ctx is Where || ctx is Above ==> seen(q, Seq::empty()).there
 }
 
 /// The fields and the text of a grouped field beside a text that is not empty.
@@ -167,7 +172,7 @@ pub(super) open spec fn tells_word(
 ) -> bool {
     forall|q: Asked, w: World, s: Scope|
         #![trigger fits(is, ctx, q, w, s), grouped_holds(q, names, Value::Str(text), false, letter_case(q, nocase))]
-        fits(is, ctx, q, w, s) && bare_ready(was, ctx) && (forall|k: int|
+        fits(is, ctx, q, w, s) && bare_ready(was, ctx) && bare_here(ctx, q) && (forall|k: int|
             0 <= k < names.len() ==> field_ready(q, #[trigger] names[k])) ==> true_when(
             w,
             r,
@@ -639,7 +644,7 @@ impl Lowering<'_, '_> {
                 grows(*old(self), *self),
                 forall|q: Asked, w: World, s: Scope, k: int|
                     #![trigger fits(*self, ctx, q, w, s), field_hit(q, names[k], value@, nocase)]
-                    fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && 0 <= k < i && field_ready(q, names[k])
+                    fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && bare_here(ctx, q) && 0 <= k < i && field_ready(q, names[k])
                         ==> true_when(w, tests@[k], s, field_hit(q, names[k], value@, nocase)),
             decreases fields@.len() - i,
         ))]
@@ -659,7 +664,7 @@ impl Lowering<'_, '_> {
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, k: int|
                     #![trigger fits(*self, ctx, q, w, s), field_hit(q, names[k], value@, nocase)]
-                    fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && 0 <= k < i + 1 && field_ready(q, names[k])
+                    fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && bare_here(ctx, q) && 0 <= k < i + 1 && field_ready(q, names[k])
                         implies true_when(w, tests@[k], s, field_hit(q, names[k], value@, nocase)) by {
                     if k < i {
                         lemma_fits_fewer(before, *self, ctx, q, w, s);
@@ -678,7 +683,7 @@ impl Lowering<'_, '_> {
         proof! {
             assert forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*self, ctx, q, w, s), grouped_holds(q, names, Value::Str(value@), false, letter_case(q, nocase))]
-                fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && (forall|k: int|
+                fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && bare_here(ctx, q) && (forall|k: int|
                     0 <= k < names.len() ==> field_ready(q, #[trigger] names[k]))
                     implies true_when(w, bare, s, grouped_holds(q, names, Value::Str(value@), false, letter_case(q, nocase))) by {
                 lemma_grouped(q, names, value@, nocase);
@@ -717,7 +722,7 @@ impl Lowering<'_, '_> {
         proof! {
             assert forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*self, ctx, q, w, s), grouped_holds(q, names, Value::Str(value@), false, letter_case(q, nocase))]
-                fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && (forall|k: int|
+                fits(*self, ctx, q, w, s) && bare_ready(*old(self), ctx) && bare_here(ctx, q) && (forall|k: int|
                     0 <= k < names.len() ==> field_ready(q, #[trigger] names[k]))
                     implies true_when(w, r, s, !grouped_holds(q, names, Value::Str(value@), false, letter_case(q, nocase))) by {
                 let so = grouped_holds(q, names, Value::Str(value@), false, letter_case(q, nocase));
@@ -737,7 +742,7 @@ impl Lowering<'_, '_> {
             grows(*old(self), *final(self)),
             forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*final(self), ctx, q, w, s), field_hit(q, name@, text@, nocase)]
-                fits(*final(self), ctx, q, w, s) && bare_ready(*old(self), ctx) && input_of(*old(self), Seq::empty())
+                fits(*final(self), ctx, q, w, s) && bare_ready(*old(self), ctx) && bare_here(ctx, q) && input_of(*old(self), Seq::empty())
                     == Some(input as int) && field_ready(q, name@) ==> true_when(w, r, s, field_hit(q, name@, text@, nocase)),
     )]
     #[cfg_attr(
@@ -814,7 +819,7 @@ impl Lowering<'_, '_> {
                     lemma_walked_take(Root::Udm, named, k + 1);
                     assert forall|q: Asked, w: World, s: Scope|
                         #![trigger fits(*self, ctx, q, w, s), field_hit(q, name@, text@, nocase)]
-                        fits(*self, ctx, q, w, s) && bare_ready(was, ctx) && input_of(was, Seq::empty())
+                        fits(*self, ctx, q, w, s) && bare_ready(was, ctx) && bare_here(ctx, q) && input_of(was, Seq::empty())
                             == Some(input as int) && field_ready(q, name@) implies true_when(w, r, s, field_hit(q, name@, text@, nocase)) by {
                         let k = k as int;
                         let event = record(seen(q, Seq::empty()));
@@ -860,7 +865,7 @@ impl Lowering<'_, '_> {
             let of = WrittenPath { of: was.inputs@[input as int].var, steps: raw, known: true };
             assert forall|q: Asked, w: World, s: Scope|
                 #![trigger fits(*self, ctx, q, w, s), field_hit(q, name@, text@, nocase)]
-                fits(*self, ctx, q, w, s) && bare_ready(was, ctx) && input_of(was, Seq::empty())
+                fits(*self, ctx, q, w, s) && bare_ready(was, ctx) && bare_here(ctx, q) && input_of(was, Seq::empty())
                     == Some(input as int) && field_ready(q, name@) implies true_when(w, r, s, field_hit(q, name@, text@, nocase)) by {
                 assert(k == under.len());
                 lemma_input_there(was, Seq::empty(), 0);
