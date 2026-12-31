@@ -272,8 +272,9 @@ pub(super) open spec fn reads_proved_in(of: Expr, stands: Stands) -> bool {
 ///   comparison with it for null
 ///   ([#5738](https://github.com/opentidehq/opentide/issues/5738)). `NOT ("a" IN (s, t))`
 ///   keeps a row where `s` is `["b", "c"]` and `t` is `"d"`.
-/// - No value of a `NOT IN` is null on every row: the engine takes the whole for null, also
-///   where another value is the one asked for (#5738).
+/// - No value of the list is null on every row. Under a `NOT`, compared with a condition and
+///   as `NOT IN` the engine takes such an `IN` for null, also where another value is the one
+///   asked for (#5738).
 /// - Each value is read as `==` reads it ([`agrees_pair`]), and the engine says
 ///   how they compare with a boolean or a null, and that a null compares as null.
 /// - An expression that names a column reads the row (`has_name`).
@@ -291,11 +292,11 @@ pub(super) open spec fn reads_proved_in(of: Expr, stands: Stands) -> bool {
 ///   is never answered and the proof of `InTuples` claims nothing of the vendor.
 #[verifier::opaque]
 pub(super) open spec fn agrees_among(q: Asked, of: Expr) -> bool {
-    &&& of.says matches Says::In(x, negated, values) ==> {
+    &&& of.says matches Says::In(x, _, values) ==> {
         &&& values@.len() > 0
         &&& !written_only(*x)
         &&& forall|i: int| 0 <= i < values@.len() ==> !written_only(#[trigger] values@[i])
-        &&& negated ==> !super::fits::lists_null(q, of)
+        &&& !super::fits::lists_null(q, of)
         &&& forall|i: int|
             0 <= i < values@.len() ==> values@.len() > 1 ==> !(one(
                 meaning::value(q, #[trigger] values@[i]),

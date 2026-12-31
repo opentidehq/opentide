@@ -408,7 +408,6 @@ pub(super) proof fn lemma_truth_dressed(
     hide(super::fits::fits);
     hide(super::fits::steady_under);
     hide(super::fits::everywhere);
-    hide(super::fits::waits);
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, stands.choosing, expr) && steady_under(q, stands, expr)
             && !super::fits::written_only(expr) implies #[trigger] stays_truth(
@@ -1163,7 +1162,7 @@ pub(super) proof fn lemma_in_waits(of: Expr)
 
 /// So such a part is no `IN` of a casing that says one text twice, compared with
 /// `true` or not.
-proof fn lemma_no_lone(of: Expr)
+pub(super) proof fn lemma_no_lone(of: Expr)
     requires
         proved(of),
     ensures
@@ -1451,7 +1450,7 @@ proof fn lemma_negation_compare(q: Asked, of: Expr)
             reveal(meaning::one_test);
             assert(!super::compared_said::casing_branch(q, op, *left, *right));
             assert(!super::compared_said::bool_quirk(q, op, *left, *right));
-            super::compared_said::lemma_no_lone(of);
+            lemma_no_lone(of);
             super::compared_said::lemma_negation_generic(q, of, op, *left, *right);
             super::compared_said::lemma_holds_generic(q, of, op, *left, *right);
         },
