@@ -182,12 +182,16 @@ impl Lowering<'_, '_> {
         (several.any(|group| group.len() > TOGETHER) || copies > COPIES)
             .then_some("many absent events joined with each other")
     }
+}
 
-    /// The joins, one after another, each a chain of inputs. Where there are
-    /// several chains, each is made of the rows so far, and all their rows
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The joins of [`Self::chains`] where an event may be absent. Where there
+    /// are several chains, each is made of the rows so far, and all their rows
     /// together are what the next has: see [`Self::keeps`].
-    // unproved(pending #5246)
-    pub(super) fn chains(&mut self, events: &Events, order: &[usize]) -> Vec<Vec<Chain>> {
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn chains_apart(&mut self, events: &Events, order: &[usize]) -> Vec<Vec<Chain>> {
         let mut groups = if self.all_optional() {
             Vec::new()
         } else {
@@ -222,7 +226,9 @@ impl Lowering<'_, '_> {
         }
         out
     }
+}
 
+impl Lowering<'_, '_> {
     /// The conditions on several inputs that the join of `input` with those that
     /// are `there` can test: with the last that has to be there, or with each
     /// that may be absent.

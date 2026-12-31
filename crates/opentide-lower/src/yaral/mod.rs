@@ -26,6 +26,7 @@ mod by_window;
 mod captures;
 mod carried;
 mod catalogue;
+mod chained;
 #[cfg(verus_keep_ghost)]
 mod chosen;
 mod clauses;
