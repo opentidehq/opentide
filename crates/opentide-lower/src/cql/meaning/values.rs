@@ -38,8 +38,8 @@ use super::times::{format_time_given, parse_timestamp_given, time_given, time_pa
 use super::{
     Asked, DEPTH, ELEMENTS, Ty, arg_truth, arg_value, args_of, argument, array_name, column_of,
     dialect, element, element_field, expr_arg, field, field_named, field_of, flag, form_args,
-    items_of, list_column, literal, literal_of, millis, module_flags, open_name, room, takes_field, ticked, told_value,
-    unsaid_value,
+    items_of, list_column, literal, literal_of, millis, module_flags, open_name, parameter_of,
+    room, takes_field, ticked, told_value, unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, there};
@@ -269,9 +269,13 @@ pub open spec fn takes(name: Text, args: Seq<(Text, Arg)>) -> bool {
         0 <= i < j < args.len() ==> (#[trigger] args[i]).0 != (#[trigger] args[j]).0
 }
 
-/// Whether `as`, where there is one, is a name.
+/// Whether `as`, where there is one, is a name. A saved search's `?p` is none: which column
+/// is written is then known when the query runs.
 pub open spec fn named_as(q: Asked, args: Seq<(Text, Arg)>) -> bool {
-    argument(args, "as"@) is Some ==> field_of(q, args, "as"@) is Some
+    argument(args, "as"@) matches Some(arg) ==> parameter_of(arg) is None && field_named(
+        q,
+        arg,
+    ) is Some
 }
 
 /// The values of the arguments in the order written: what a box of a call is
@@ -283,12 +287,9 @@ pub open spec fn named_as(q: Asked, args: Seq<(Text, Arg)>) -> bool {
 /// bare word behind another parameter its own text; a pattern in the place of a field, `{ … }` and `name: { … }` the vendor's answer for that
 /// form, asked of the event and the form's text; `field := value` the value;
 /// and the attributes behind a `{ … }` nothing.
-pub open spec fn arg_values(
-    q: Asked,
-    function: Text,
-    args: Seq<(Text, Arg)>,
-    depth: nat,
-) -> Seq<Value>
+pub open spec fn arg_values(q: Asked, function: Text, args: Seq<(Text, Arg)>, depth: nat) -> Seq<
+    Value,
+>
     decreases room(depth), 0nat, 0nat,
 {
     if depth >= DEPTH {

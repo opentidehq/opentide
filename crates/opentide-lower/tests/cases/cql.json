@@ -22452,5 +22452,44 @@
     }
    }
   }
+ },
+ {
+  "name": "lower in a locale is the vendor's, of the field it names",
+  "query": "y := lower(field=x, locale=\"tr\") | table([n, y])",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "x": "I"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "lower": {
+     "else": "?"
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": "1",
+    "y": "?"
+   },
+   {
+    "n": "2",
+    "y": "?"
+   }
+  ]
  }
 ]

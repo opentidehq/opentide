@@ -58,8 +58,8 @@ use super::meaning::numbers::double;
 use super::meaning::values::{arg_values, call_value, gives_number, vendors_value};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, Ty as Kinds, applied, args_of, argument, boolean, calculates, call_said, chained, counted,
-    counts, equal, expr_arg, expression_holds, field, folded, form_args, gives, is_filter,
+    self, Asked, Ty as Kinds, applied, args_of, argument, boolean, calculates, call_said, chained,
+    counted, counts, equal, expr_arg, expression_holds, field, folded, form_args, gives, is_filter,
     is_number, measured, needed_number, negation, of_a_call, ordered, other, parameter_text, room,
     takes_field, truth, unsaid, unsaid_value, written_number,
 };
@@ -1735,7 +1735,7 @@ impl Lowerer<'_> {
             crate::cql::steps::pending_holds(),
         ensures
             final(self).as_before(*old(self)),
-            !super::asks::is_list(*arg) ==> has_value(old(self).place(*cols), r.0, r.1, |q: Asked| meaning::arg_value(q, *arg, old(self).depth as nat)),
+            has_value(old(self).place(*cols), r.0, r.1, |q: Asked| meaning::arg_value(q, *arg, old(self).depth as nat)),
         decreases room(old(self).depth as nat), 10nat,
     )]
     pub(super) fn arg_text(&mut self, arg: &Arg, cols: &Columns) -> (Term, Ty) {
@@ -1757,7 +1757,7 @@ impl Lowerer<'_> {
             crate::cql::steps::pending_holds(),
         ensures
             final(self).as_before(*old(self)),
-            !super::asks::is_list(*arg) ==> has_value(old(self).place(*cols), r.0, r.1, |q: Asked| expr_arg(q, *arg, old(self).depth as nat)),
+            has_value(old(self).place(*cols), r.0, r.1, |q: Asked| expr_arg(q, *arg, old(self).depth as nat)),
         decreases room(old(self).depth as nat), 11nat,
     )]
     pub(super) fn arg_value(&mut self, arg: &Arg, cols: &Columns) -> (Term, Ty) {
@@ -1787,7 +1787,7 @@ impl Lowerer<'_> {
         ensures
             final(self).as_before(*old(self)),
             has_value(old(self).place(*cols), r.0, r.1, worth_in_expression(*call, old(self).depth as nat)),
-        decreases room(old(self).depth as nat), 5nat,
+        decreases room(old(self).depth as nat), 7nat,
     )]
     fn call_worth(&mut self, call: &Call, cols: &Columns) -> (Term, Ty) {
         if given(call, "as").is_none() {
@@ -1825,27 +1825,6 @@ impl Lowerer<'_> {
                 assert(values(q) == arg_values(q, call.name@, args_of(*call), depth));
             }
         }
-        r
-    }
-
-    /// Stated and not proved yet: what a function gives, where that is said here; where it
-    /// is not, the call is the vendor's. Its arguments stand one deeper than the call.
-    // unproved(pending #5245): stated under `pending_holds`
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            crate::cql::steps::pending_holds(),
-            old(self).depth < DEPTH,
-        ensures
-            final(self).as_before(*old(self)),
-            r matches Some(v) ==> has_value(old(self).place(*cols), v.0, v.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),
-            r is None ==> forall|q: Asked| q.cols == cols.layout() ==>
-                #[trigger] call_value(q, *call, old(self).depth as nat) == vendors_worth(*call, old(self).depth as nat)(q),
-    )]
-    pub(super) fn function_worth(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        self.depth += 1;
-        let r = self.function_value(call, cols);
-        self.depth -= 1;
         r
     }
 
@@ -2004,13 +1983,7 @@ impl Lowerer<'_> {
                 argument_worth(w, r, s, meaning::told_value(q, names, *value, old(self).depth as nat + 1)),
         decreases room(old(self).depth as nat), 2nat,
     )]
-    fn argument_told(
-        &mut self,
-        name: &str,
-        names: bool,
-        value: &Arg,
-        cols: &Columns,
-    ) -> Argument {
+    fn argument_told(&mut self, name: &str, names: bool, value: &Arg, cols: &Columns) -> Argument {
         self.depth += 1;
         let of = self.arg_told(value, names, cols);
         self.depth -= 1;
