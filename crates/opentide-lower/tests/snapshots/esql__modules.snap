@@ -2537,6 +2537,14 @@ FROM kd | DROP a*, id
 FROM kd | DROP *b*, id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"input":{"at":[10,22],"drop":["id"],"drop_like":["*b*"],"input":{"at":[0,7],"name":"kd","node":"source"},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]},"node":"map","set":[["@timestamp",{"field":"$time"}]]}},"profile":"esql/1"}
 
+## KEEP of a star in backquotes and then a star keeps the names that begin so
+FROM kd | KEEP id, ab, b | EVAL `a*` = 1 | KEEP id, `a*`*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[43,57],"input":{"at":[27,40],"input":{"at":[10,24],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":["ab","b","id"],"node":"map","set":[]},"node":"map","set":[["a*",{"at":[39,40],"const":1}]]},"keep":["a*","id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## DROP of a star in backquotes and then a star drops the names that begin so
+FROM kd | KEEP id, ab, b | EVAL `a*` = 1 | DROP `a*`*
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[43,53],"drop":["a*"],"input":{"at":[27,40],"input":{"at":[10,24],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":["ab","b","id"],"node":"map","set":[]},"node":"map","set":[["a*",{"at":[39,40],"const":1}]]},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
 ## columns by pattern: KEEP a*, b* | DROP *b
 FROM kd | KEEP a*, b* | DROP *b
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[24,31],"drop":[],"drop_like":["*b"],"input":{"at":[10,21],"input":{"at":[0,7],"name":"kd","node":"source"},"keep":[],"keep_like":["a*","b*"],"node":"map","set":[]},"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}

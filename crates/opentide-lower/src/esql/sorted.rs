@@ -440,8 +440,9 @@ proof fn lemma_keep_members(node: Json, input: Json, count: Json, order: Order)
     assert(each(Keys::<Term>::None.of()) == Json::List(Seq::empty())) by {
         assert(each(Keys::<Term>::None.of())->List_0 =~= Seq::empty());
     }
-    assert(seq![("input"@, input), ("n"@, count), ("per"@, each(Keys::<Term>::None.of()))]
-        + Keys::<Term>::None.options() + seq![("order"@, order.chosen())] =~= seq![
+    assert(seq![("input"@, input), ("n"@, count), ("per"@, each(Keys::<Term>::None.of()))] + Keys::<
+        Term,
+    >::None.options() + seq![("order"@, order.chosen())] =~= seq![
         ("input"@, input),
         ("n"@, count),
         ("per"@, Json::List(Seq::empty())),

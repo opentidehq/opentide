@@ -84,7 +84,8 @@ pub(super) open spec fn turned(by: Turns, may: spec_fn(Flow) -> bool) -> spec_fn
 /// place of a null.
 pub(super) open spec fn order_says(of: Order, by: Turns) -> bool {
     &&& of.0@.len() == by.len()
-    &&& forall|i: int| #![trigger of.0@[i]]
+    &&& forall|i: int|
+        #![trigger of.0@[i]]
         0 <= i < by.len() ==> {
             &&& forall|x: means::Term| #[trigger]
                 says_term(of.0@[i].0.formal(), x) ==> x == means::Term::Field(by[i].0, None)
@@ -229,8 +230,8 @@ proof fn lemma_again_order(found: Seq<int>, again: Seq<int>, len: nat)
             assert(0 <= again[i] < m);
         }
     }
-    assert forall|i: int, j: int| 0 <= i < j < len implies #[trigger] whole[i] != #[trigger] whole[
-        j] by {
+    assert forall|i: int, j: int| 0 <= i < j < len implies #[trigger] whole[i]
+        != #[trigger] whole[j] by {
         let a = if i < m {
             again[i]
         } else {
@@ -280,9 +281,8 @@ proof fn lemma_again_sorted(
     let out = first_in(rows, found, n);
     let whole = first_again(found, again);
     let m = again.len() as int;
-    assert forall|i: int, j: int|
-        #![trigger whole[i], whole[j]]
-        0 <= i < j < whole.len() implies !(crate::told::rows::stands(
+    assert forall|i: int, j: int| #![trigger whole[i], whole[j]] 0 <= i < j < whole.len() implies !(
+    crate::told::rows::stands(
         ways,
         as_keys(values(rows[whole[i]].row)),
         as_keys(values(rows[whole[j]].row)),
@@ -383,7 +383,8 @@ pub(super) proof fn lemma_gives_first(
         let rows = table(w, q, at.part(0))->Ok_0;
         let values = turn_values(by);
         assert forall|here: Scope, k: int|
-            crate::told::rows::within(here, at) && 0 <= k < keys.len() implies #[trigger] term_gives(
+            crate::told::rows::within(here, at) && 0 <= k
+                < keys.len() implies #[trigger] term_gives(
             w,
             keys[k].by,
             here,
@@ -491,8 +492,10 @@ pub(super) proof fn lemma_gives_limit(
         lemma_limit_number(h.t, before.cols, count, n as int);
         assert(may(before) && limit_step(h.t, count)(before, f));
     }
-    assert forall|f: Flow| f.cols == cols && f.series == series && turned(by, a)(f) implies
-        #[trigger] turned(by, b)(f) by {
+    assert forall|f: Flow|
+        f.cols == cols && f.series == series && turned(by, a)(f) implies #[trigger] turned(by, b)(
+        f,
+    ) by {
         assert forall|found: Seq<int>| #[trigger] allowed(by, f.rows, found) implies b(
             Flow { rows: in_turn(f.rows, found), ..f },
         ) by {
@@ -525,8 +528,11 @@ pub(super) proof fn lemma_gives_uncut(
     assert forall|f: Flow| #[trigger] may(f) implies next(f) by {
         assert(first_step(n)(f, f));
     }
-    assert forall|f: Flow| f.cols == cols && f.series == series && turned(by, may)(f) implies
-        #[trigger] turned(by, next)(f) by {
+    assert forall|f: Flow|
+        f.cols == cols && f.series == series && turned(by, may)(f) implies #[trigger] turned(
+        by,
+        next,
+    )(f) by {
         assert forall|found: Seq<int>| #[trigger] allowed(by, f.rows, found) implies next(
             Flow { rows: in_turn(f.rows, found), ..f },
         ) by {
@@ -554,8 +560,7 @@ pub(super) proof fn lemma_limit_bounds(
 {
     assert forall|f: Flow| #[trigger] then(may, limit_step(t, count))(f) implies f.rows.len() <= n
         && (most matches Some(m) ==> f.rows.len() <= m) by {
-        let before = choose|before: Flow| #[trigger]
-            may(before) && limit_step(t, count)(before, f);
+        let before = choose|before: Flow| #[trigger] may(before) && limit_step(t, count)(before, f);
         lemma_limit_number(t, before.cols, count, n as int);
     }
 }

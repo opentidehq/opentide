@@ -24,6 +24,8 @@ mod cased;
 mod cased_proof;
 mod coded;
 mod columns;
+#[cfg(verus_keep_ghost)]
+mod columns_proof;
 mod compared;
 #[cfg(verus_keep_ghost)]
 mod compared_proof;

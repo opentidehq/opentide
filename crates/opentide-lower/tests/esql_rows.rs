@@ -129,3 +129,26 @@ fn a_case_may_have_several_values_where_one_of_its_values_may() {
     assert!(several("CASE(k > 1, \"a\", y)"));
     assert!(!several("CASE(k > 1, \"b\", \"a\")"));
 }
+
+/// A star in backquotes is a character, which a module's pattern of names cannot say: of the
+/// columns of an index, which nobody listed, `KEEP` and `DROP` with one are asked of the engine.
+/// Elasticsearch 9.5.6 keeps `id` and `a*` of the first, and drops only `a*` in the second. So is
+/// a `$` right behind a star.
+#[test]
+fn a_pattern_with_a_star_in_backquotes_is_asked_of_the_engine() {
+    for (command, called) in [
+        ("KEEP id, `a*`*", "KEEP"),
+        ("DROP `a*`*", "DROP"),
+        ("KEEP id, *`$x`", "KEEP"),
+        ("DROP *`$x`", "DROP"),
+    ] {
+        let made = module(&format!("FROM t | EVAL `a*` = 1 | {command}"));
+        let asked = format!("\"box\":\"{called}\"");
+        assert!(made.contains(&asked), "{command}: {made}");
+        assert!(!made.contains("_like"), "{command}: {made}");
+        let known = module(&format!("ROW ab = 1, `a*` = 1, id = 2 | {command}"));
+        assert!(!known.contains(&asked), "{command}: {known}");
+    }
+    let plain = module("FROM t | DROP a*b*");
+    assert!(plain.contains(r#""drop_like":["a*b*"]"#), "{plain}");
+}
