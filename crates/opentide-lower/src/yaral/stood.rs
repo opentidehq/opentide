@@ -17,10 +17,11 @@
 //!
 //! Not proved: that the lowering hands the lines on so, which needs the columns and the tests that
 //! `Lowering::definitions` writes for its lines, and the inputs that a line of placeholders alone
-//! is said of. Left out: a placeholder that is assigned from a function, a data
-//! table's column, another placeholder, or a field without a variable; a search whose setting
-//! ignores case; a field that has no value; entities, which their intervals hold (`times_fit`);
-//! one event for two variables where the environment forbids it (`apart`); and the window of a pivot.
+//! is said of. Left out: a line that is an `and` (`$e1.a = "x" and $e1.b = "y"`; the same on two
+//! lines is in); a placeholder that is assigned from a function, a data table's column, another
+//! placeholder, or a field without a variable; a search whose setting ignores case; a field that
+//! has no value; entities, which their intervals hold (`times_fit`); one event for two variables
+//! where the environment forbids it (`apart`); and the window of a pivot.
 //!
 //! Ghost only.
 
@@ -117,10 +118,12 @@ pub(super) open spec fn is_test(query: Query, i: int) -> bool {
 }
 
 /// Whether each line assigns a placeholder from one field, or assigns nothing and names only
-/// placeholders that such a line assigns.
+/// placeholders that such a line assigns. A line that is an `and` is neither: the lowering makes
+/// one test of each side of it (`expr::conjuncts_of`), and [`handed`] asks one of each line.
 pub(super) open spec fn plain_lines(query: Query) -> bool {
     forall|i: int| #[trigger]
         is_test(query, i) ==> {
+            &&& !(line_at(query, i).is is And)
             &&& sides(line_at(query, i)).len() == 0
             &&& forall|k: int|
                 0 <= k < named(line_at(query, i)).len() ==> assigns(
