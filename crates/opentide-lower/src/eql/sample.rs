@@ -7,7 +7,7 @@
 #[cfg(verus_keep_ghost)]
 mod asks;
 #[cfg(verus_keep_ghost)]
-mod claims;
+pub(super) mod claims;
 #[cfg(verus_keep_ghost)]
 mod found;
 #[cfg(verus_keep_ghost)]
@@ -57,25 +57,22 @@ use super::steps::{
     By, KeyAsked, KeyedCategory, may_be_missing, missing_key, name_of, need_alike, of_keys,
 };
 #[cfg(verus_keep_ghost)]
-use super::whole::is_deep;
-#[cfg(verus_keep_ghost)]
 use super::whole::joined::are_read;
 #[cfg(verus_keep_ghost)]
+use super::whole::{is_asked_whole, is_deep};
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Choice, Order, Plan, Sequence, Step, Term, Why};
+use crate::form::{Choice, Order, Plan, Sequence, Step, Term};
 #[cfg(verus_keep_ghost)]
-use crate::kuery::reads_all;
-#[cfg(verus_keep_ghost)]
-use crate::made::nodes::{lemma_box_keys, lemma_box_node, lemma_box_says, says_order};
+use crate::made::nodes::says_order;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each as each_of, lemma_dressed_plan, says_plan};
-use crate::words::{BoxRows, Dir, ListKey, PickKind, Place, StepTies};
+use crate::words::{Dir, ListKey, PickKind, Place, StepTies};
 #[cfg(verus_keep_ghost)]
 use asks::lemma_step_known;
 #[cfg(verus_keep_ghost)]
 use claims::{
-    finds_sample, is_boxed_sample, is_claimed_sample, is_found_sample, is_left_out_sample,
-    is_regular_sample,
+    finds_sample, is_claimed_sample, is_found_sample, is_left_out_sample, is_regular_sample,
 };
 #[cfg(verus_keep_ghost)]
 use joined::{is_step_of_sample, lemma_sample_run};
@@ -183,7 +180,12 @@ impl Work<'_, '_> {
             old(self).lower.renamed is None,
         ensures
             final(self).goes_on(*old(self)),
-            is_left_out_sample(*old(self), *sample) && is_boxed_sample(old(self).names(), r)
+            is_left_out_sample(*old(self), *sample) && is_asked_whole(
+                r,
+                old(self).names(),
+                "sample"@,
+                sample.text@,
+            )
                 || finds_sample(
                 *old(self),
                 r,
@@ -449,49 +451,15 @@ impl Work<'_, '_> {
     #[verus_spec(r =>
         ensures
             *final(self) == *old(self),
-            is_boxed_sample(old(self).names(), r),
+            is_asked_whole(
+                r,
+                old(self).names(),
+                "sample"@,
+                sample.text@,
+            ),
     )]
     fn unread_sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
-        let of = Argument::Of(Term::text(&sample.text));
-        let of = Boxed::new("sample", Why::Unsupported, vec![of]);
-        proof_decl! { let ghost called = of; }
-        let inputs = vec![self.source()];
-        proof_decl! { let ghost over = inputs@; }
-        let plan = Plan::boxed(of, inputs, BoxRows::Any);
-        proof_decl! { let ghost node = plan; }
-        let r = self.placed(plan, at);
-        proof! {
-            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies (
-            p matches means::Plan::Opaque { call, inputs, rows, sets } && call.name == "sample"@
-                && call.args.len() == 1 && inputs.len() == 1 && reads_all(inputs[0], self.names())
-                && rows == BoxRows::Any && sets is None) by {
-                lemma_dressed_plan(r.formal(), node.formal(), p);
-                let box_of = called.says().insert(1, ("inputs"@, each_of(over))).push(
-                    ("rows"@, BoxRows::Any.formal()),
-                );
-                assert(box_of + Seq::<(Seq<char>, formal::Json)>::empty() =~= box_of);
-                lemma_box_says(
-                    called,
-                    each_of(over),
-                    BoxRows::Any.formal(),
-                    None,
-                    node.formal(),
-                    p,
-                );
-                BoxRows::Any.lemma_reads();
-                lemma_box_keys(called);
-                lemma_box_node(
-                    called.says(),
-                    each_of(over),
-                    BoxRows::Any.formal(),
-                    None,
-                    node.formal(),
-                );
-                assert(over.len() == 1);
-                assert(each_of(over)->List_0[0] == over[0].formal());
-            }
-        }
-        r
+        self.asked_whole("sample", &sample.text, at)
     }
 }
 
