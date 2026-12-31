@@ -28,7 +28,7 @@ use super::carried::above;
 use super::carried::under;
 use super::coded::or_else;
 #[cfg(verus_keep_ghost)]
-use super::columns::{lemma_placed, reads};
+use super::columns::{lemma_placed, none_optional, reads};
 #[cfg(verus_keep_ghost)]
 use super::conditions::{is_sifted, tests_of};
 use super::exists::ROW;
@@ -44,6 +44,8 @@ use super::found::{lemma_sifted_alike, sets_of, stands_over};
 use super::funcs::duration;
 #[cfg(verus_keep_ghost)]
 use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
+#[cfg(verus_keep_ghost)]
+use super::joins::{events_at, may_time};
 #[cfg(verus_keep_ghost)]
 use super::keyed::are_ids;
 use super::query::{
@@ -301,21 +303,6 @@ impl Lowering<'_, '_> {
             return too_tall(at);
         }
         plan
-    }
-
-    /// The input whose window is that of the groups: one that is there in every row, or the one
-    /// the joins gave a window.
-    // unproved(pending #5246): which input it is; what is proved of its columns holds of any
-    fn timed_first(&self) -> usize {
-        let timed: Vec<usize> = (0..self.inputs.len())
-            .filter(|i| self.has_time(*i))
-            .collect();
-        timed
-            .iter()
-            .find(|i| !self.optional.contains(i))
-            .or(timed.first())
-            .copied()
-            .unwrap_or(0)
     }
 }
 
@@ -602,6 +589,42 @@ impl Lowering<'_, '_> {
         let node = plan.map(set);
         proof! { assert(is_node(node.formal(), "map"@, set_members(from, all))); }
         node.at(at, &[])
+    }
+
+    /// The input whose window is that of the groups: the first with a time that is there in every
+    /// row, or the first that the joins gave a window.
+    #[verus_spec(r =>
+        ensures
+            forall|i: int| 0 <= i < self.inputs@.len() && #[trigger] events_at(*self, i) ==> may_time(*self, r as int)
+                && (none_optional(*self, i) ==> none_optional(*self, r as int) && r <= i),
+    )]
+    fn timed_first(&self) -> usize {
+        let mut any: Option<usize> = None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.inputs@.len(),
+                forall|k: int| 0 <= k < i && #[trigger] events_at(*self, k) ==> any is Some
+                    && !none_optional(*self, k),
+                any matches Some(k) ==> may_time(*self, k as int),
+            decreases self.inputs@.len() - i,
+        ))]
+        while i < self.inputs.len() {
+            if self.has_time(i) {
+                proof! {
+                    broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+                    assert(self.optional@.contains(i) ==> !none_optional(*self, i as int));
+                }
+                if !self.optional.contains(&i) {
+                    return i;
+                }
+                if any.is_none() {
+                    any = Some(i);
+                }
+            }
+            i += 1;
+        }
+        any.unwrap_or(0)
     }
 
     /// The columns and the aggregates of what `condition` counts, in the order they were asked
