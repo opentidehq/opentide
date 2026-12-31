@@ -11,6 +11,7 @@
 //! Verus: pending #5245
 
 mod aggregate;
+mod among;
 mod array;
 mod asks;
 mod branch;
@@ -22,6 +23,7 @@ pub mod columns;
 mod compared;
 mod correlate;
 mod edits;
+mod elements;
 mod expr;
 mod expressed;
 mod fields;
@@ -32,6 +34,7 @@ mod given;
 mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
+mod holding;
 mod join;
 mod json;
 mod matches;
@@ -53,7 +56,7 @@ pub mod stages;
 mod stats;
 mod steps;
 mod strings;
-mod terms;
+pub(crate) mod terms;
 mod text;
 mod texts;
 mod times;
@@ -728,6 +731,38 @@ impl Columns {
             }
         }
         None
+    }
+
+    /// Whether a name of the query stands for this element of the module.
+    #[verus_spec(r =>
+        ensures
+            !r ==> forall|name: Text| #[trigger] self.layout().elements.contains_key(name)
+                ==> self.layout().elements[name] != element@,
+    )]
+    fn uses(&self, element: &str) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.elements@.len(),
+                forall|name: Text| #[trigger] elements_of(self.elements@.take(i as int)).contains_key(name)
+                    ==> elements_of(self.elements@.take(i as int))[name] != element@,
+            decreases self.elements@.len() - i
+        ))]
+        while i < self.elements.len() {
+            if self.elements[i].element.as_str() == element {
+                return true;
+            }
+            proof! {
+                let to = self.elements@.take(i + 1);
+                assert(to.drop_last() =~= self.elements@.take(i as int));
+                assert(to.last() == self.elements@[i as int]);
+                assert(elements_of(to) == elements_of(to.drop_last()).insert(to.last().name@, to.last().element@));
+                assert(to.last().element@ != element@);
+            }
+            i += 1;
+        }
+        proof! { assert(self.elements@.take(i as int) =~= self.elements@); }
+        false
     }
 
     /// Inside a list function, a name stands for the element it looks at.

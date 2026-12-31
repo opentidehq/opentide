@@ -7,13 +7,11 @@
 //! scope that [`fits`] the state, and for an expression that is [`covered`].
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
-//! [`covered`]. Waiting are calls, the orders (`<`, `<=`, `>`, `>=`), `LIKE` and
+//! [`covered`]. Waiting are calls, `LIKE` and
 //! `RLIKE` as `like_proof::like_waits` says, `IN` of values and of a query, a list
 //! that holds more than plain values, casts, chains of operators with an
-//! `unsigned_long` operand, a chain or `-x` of constants alone but `-` before a
-//! number that the lowering reads, and an `AND`, an `OR` or a `NOT` with a
-//! comparison in it (what `contradict` and `shares` find of the comparisons is not
-//! proved yet). `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR` are proved but beside
+//! `unsigned_long` operand, and a chain or `-x` of constants alone but `-` before a
+//! number that the lowering reads. `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR` are proved but beside
 //! a column of a type that only the mapping says, which
 //! `matched_proof::agrees_matched` leaves out. An expression beside the aggregates
 //! of a `STATS` is not covered, nor is `*` or a map of options.
@@ -38,7 +36,11 @@
 //! - an `AND`, `OR` or `NOT` where what `shares`, `contradict` and `lone` find is
 //!   not what the meaning does, or where the two see different parts that are
 //!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
-//!   `choosing`).
+//!   `choosing`);
+//! - an `AND` of which Elasticsearch works out more before it reads a row than the
+//!   meaning says, where that shows: under `NOT`, as a value, and beside `IS NULL`
+//!   (`before_rows`). What it works out across two `WHERE`s or through a column that an
+//!   `EVAL` copies is in no theorem.
 //!
 //! The other `agrees_…` of [`covered`] are about what waits: chains (`chain`,
 //! `chain_types`), casts and conversions to a period (`cast`, `period`), calls
@@ -52,8 +54,7 @@
 //! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, `CASE` of two arguments or more
 //! (`case_proof`), the comparisons of a
 //! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`), of two
-//! values (`equal`) and the `IN` of values (`one_of`). `comparison` is proved for
-//! `==` and `!=`: the order of two values is not (`ordered`).
+//! values (`equal`, `ordered`) and the `IN` of values (`one_of`).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -1300,6 +1301,186 @@ pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
         )
 }
 
+// What the engine works out before it reads a row ----------------------------------------
+/// Whether an expression reads no column of this name.
+pub(super) open spec fn reads_no(of: Expr, name: Text) -> bool {
+    everywhere(of, |e: Expr| meaning::column_name(e) != Some(name))
+}
+
+/// Whether two expressions read a column both.
+pub(super) open spec fn meet_in_a_column(a: Expr, b: Expr) -> bool {
+    exists|name: Text| !#[trigger] reads_no(a, name) && !reads_no(b, name)
+}
+
+/// Whether an expression is a `LIKE` or `RLIKE` with a pattern that one text alone
+/// matches, or that is no text: the engine makes `==` of it.
+pub(super) open spec fn spells_one(of: Expr) -> bool {
+    of.says matches Says::Like(like) && !(meaning::patterns_read(like) && forall|i: int|
+        0 <= i < like.patterns@.len() ==> meaning::only_text(
+            #[trigger] meaning::pattern_texts(like)[i],
+            like.is_regex,
+        ) is None)
+}
+
+/// Whether a part of an `AND` is a test of one column that the engine reads as it stands:
+/// a comparison with a constant, `NOT` of `==`, `IS NOT NULL`, a pattern of more than one
+/// text ([`spells_one`]) or its `NOT`, or an `AND` of such.
+pub(super) open spec fn plain_test(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Compare(_, left, right) => {
+            ||| meaning::column_name(*left) is Some && meaning::row_free(*right)
+            ||| meaning::column_name(*right) is Some && meaning::row_free(*left)
+        },
+        Says::IsNull(x, not) => not && meaning::column_name(*x) is Some,
+        Says::Like(like) => meaning::column_name(*like.of) is Some && !spells_one(of),
+        Says::Not(x) => match x.says {
+            Says::Not(y) => plain_test(*y),
+            Says::Compare(op, _, _) => op is Eq && plain_test(*x),
+            Says::Like(_) => plain_test(*x),
+            _ => false,
+        },
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> plain_test(#[trigger] parts@[i]),
+        _ => false,
+    }
+}
+
+/// Whether nothing in an expression is an equality, a pattern that is one
+/// ([`spells_one`]) or asks for null.
+pub(super) open spec fn no_equality(of: Expr) -> bool {
+    everywhere(
+        of,
+        |e: Expr|
+            !(spells_one(e) || e.says is In || e.says is InTuples || e.says is InQuery
+                || e.says is IsNull || (e.says matches Says::Compare(op, _, _) && (op is Eq
+                || op is Ne))),
+    )
+}
+
+/// Whether two texts that differ are one value of some type.
+pub(super) open spec fn one_value(a: Text, b: Text) -> bool {
+    let word = |s: Text| fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@;
+    ||| meaning::dated(a) is Some && meaning::dated(b) is Some
+    ||| meaning::addressed(a) is Some && meaning::addressed(b) is Some
+    ||| word(a) && word(b)
+}
+
+/// Whether what the engine finds in the parts of an `AND` before it reads a row is what
+/// `meaning` finds ([`meaning::facts`]). It rewrites more than `meaning` says: `NOT (n !=
+/// 1) AND n == 2`, `n + 1 == 2 AND n == 2` and `n == 1 AND (n == 2 OR n == 2)` are
+/// contradictions to it. So the parts that read one column are plain tests of it
+/// ([`plain_test`]), or have no equality ([`no_equality`]). And of a column whose type
+/// only the mapping says, no two texts are asked for that may be one value or two dates:
+/// `k == "::1" AND k == "0::1"` is a contradiction of a `keyword` and none of an `ip`.
+pub(super) open spec fn found_as_meant(q: Asked, of: Expr) -> bool {
+    of.says matches Says::All(parts) ==> {
+        &&& forall|i: int, j: int|
+            0 <= i < j < parts@.len() && #[trigger] meet_in_a_column(parts@[i], parts@[j]) ==> {
+                ||| plain_test(parts@[i]) && plain_test(parts@[j])
+                ||| no_equality(parts@[i]) && no_equality(parts@[j])
+            }
+        &&& ({
+            let said = meaning::facts(q, of);
+            forall|i: int, j: int|
+                0 <= i < said.len() && 0 <= j < said.len() && (#[trigger] said[i]).op is Eq
+                    && said[i].name == (#[trigger] said[j]).name && said[i].name.0.len() == 0
+                    && meaning::column_type(q.cols, said[i].name.1) is Unknown ==> match (
+                    said[i].constant,
+                    said[j].constant,
+                ) {
+                    (Value::Str(a), Value::Str(b)) => a == b || !one_value(a, b),
+                    _ => true,
+                }
+        })
+    }
+}
+
+/// Whether a part of an `AND` comes down to `x IS NULL`, as far as the engine may see.
+pub(super) open spec fn asks_null(q: Asked, of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::IsNull(_, not) => !not,
+        Says::Not(x) => match x.says {
+            Says::Not(y) => asks_null(q, *y),
+            Says::IsNull(_, not) => not,
+            _ => false,
+        },
+        Says::Compare(_, left, right) => asks_null(q, *left) || asks_null(q, *right),
+        Says::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && asks_null(q, #[trigger] parts@[i]),
+        Says::Any(parts) => exists|i: int|
+            0 <= i < parts@.len() && asks_null(q, #[trigger] parts@[i]) && forall|j: int|
+                0 <= j < parts@.len() && j != i ==> meaning::null_for_all(q, #[trigger] parts@[j])
+                    || meaning::simplified(q, parts@[j], false) || meaning::decided(
+                    q,
+                    parts@[j],
+                    false,
+                ) || asks_null(q, parts@[j]),
+        _ => false,
+    }
+}
+
+/// Whether an expression has an `OR` among the parts of its `AND`s.
+pub(super) open spec fn holds_or(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Any(_) => true,
+        Says::All(parts) => exists|i: int| 0 <= i < parts@.len() && holds_or(#[trigger] parts@[i]),
+        Says::Not(x) => match x.says {
+            Says::Not(y) => holds_or(*y),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Whether nothing in an expression asks for null.
+pub(super) open spec fn asks_no_null(of: Expr) -> bool {
+    everywhere(
+        of,
+        |e: Expr|
+            !(e.says matches Says::IsNull(_, false)) && !(e.says matches Says::Not(x)
+                && x.says is IsNull),
+    )
+}
+
+/// What the engine works out before it reads a row, beyond what `meaning` says
+/// ([#5738](https://github.com/opentidehq/opentide/issues/5738), measured on
+/// Elasticsearch 9.5.6). It tells false from null for a row without the column, which
+/// shows of an `AND` that is a value or stands in anything but `AND` and `OR`: a `WHERE`
+/// drops the row either way. There [`found_as_meant`] holds.
+///
+/// Where rows are chosen, the engine also reads null for `x` in every part beside `x IS
+/// NULL`, and drops what is null from an `OR`: `n IS NULL AND NOT (n == 1 OR m == 1)`
+/// keeps a row without `n`, and `NOT (n IS NULL AND n == 1)` none. So no other part reads
+/// a column that such a part ([`asks_null`]) does. And as the engine makes `A OR (B AND
+/// C)` of `(A OR B) AND (A OR C)`, which may leave `x IS NULL` by itself, two `OR`s that
+/// read one column do not ask for null.
+///
+/// This is of one condition. The engine joins two `WHERE`s in a row, and reads a column
+/// that an `EVAL` copies as the one it copies, before it looks: a contradiction across
+/// those is not said here or by the theorem of a stage.
+#[verifier::opaque]
+pub(super) open spec fn agrees_before_rows(q: Asked, choosing: bool, of: Expr) -> bool {
+    &&& if choosing {
+        of.says is All || of.says is Any || everywhere(of, |e: Expr| found_as_meant(q, e))
+    } else {
+        found_as_meant(q, of)
+    }
+    &&& choosing ==> (of.says matches Says::All(parts) ==> forall|i: int, j: int|
+        0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && #[trigger] meet_in_a_column(
+            parts@[i],
+            parts@[j],
+        ) ==> {
+            &&& !asks_null(q, parts@[i])
+            &&& holds_or(parts@[i]) && holds_or(parts@[j]) ==> asks_no_null(parts@[i])
+        })
+}
+
 /// Whether the lowering gives this expression what `meaning` does, where it
 /// stands among the conditions that choose rows or not.
 pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
@@ -1327,6 +1508,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_among(q, e)
                 &&& agrees_compared(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
+                &&& agrees_before_rows(q, choosing, e)
             },
     )
 }
@@ -1374,9 +1556,6 @@ pub(super) open spec fn agrees_compared_casing(
 ///
 /// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
 ///   aggregates are not proved.
-/// - An order: `ordered` is not proved. `==` and `!=` are, by `comparison`.
-/// - An `AND`, `OR` or `NOT` with a comparison in it: what `contradict`,
-///   `shares` and `lone` find of it is not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
 /// - `IN`, with values or a query: `one_of` keeps `truth_of` of an `IN` of values only where
 ///   `reads_proved_in` holds: its operands are `proved` (`operands_proved`), or, of an `IN` of
@@ -1400,10 +1579,6 @@ pub(super) open spec fn agrees_compared_casing(
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
-        Says::Compare(op, ..) => !(op is Eq || op is Ne),
-        // What an `AND` says of a column and what one `OR` shares are read of the
-        // comparisons in it, which no proof here follows yet.
-        Says::All(_) | Says::Any(_) | Says::Not(_) => holds_comparison(of),
         Says::Like(l) => super::like_proof::like_waits(l),
         Says::In(..) | Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
@@ -1412,22 +1587,6 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::Minus(x) => meaning::row_free(of) && !(x.says matches Says::Number(s) && !refused(
             seq!['-'] + s@,
         )),
-        _ => false,
-    }
-}
-
-/// Whether an `AND`, an `OR` or a `NOT` has a comparison among its parts, through
-/// the connectives.
-pub(super) open spec fn holds_comparison(of: Expr) -> bool
-    decreases of,
-{
-    match of.says {
-        Says::Compare(..) => true,
-        Says::All(parts) => exists|i: int|
-            0 <= i < parts@.len() && holds_comparison(#[trigger] parts@[i]),
-        Says::Any(parts) => exists|i: int|
-            0 <= i < parts@.len() && holds_comparison(#[trigger] parts@[i]),
-        Says::Not(x) => holds_comparison(*x),
         _ => false,
     }
 }
@@ -1918,6 +2077,7 @@ pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
 /// value of the type is left to the engine's refusal.
 pub(super) open spec fn gives_converted(of: Val, to: Ty, r: Val) -> bool {
     &&& r.one == of.one || r.one
+    &&& r.ty == of.ty || r.ty == to
     &&& plainly(of.term.formal()) ==> plainly(
         r.term.formal(),
     )

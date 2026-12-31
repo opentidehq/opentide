@@ -1962,6 +1962,129 @@
   ]
  },
  {
+  "name": "text contains, of two literals",
+  "query": "text:contains(\"foobar\", substring=\"oba\")",
+  "covers": [
+   "function::text:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-contains.html",
+  "events": [
+   {
+    "fields": {
+     "s": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "text contains, not there",
+  "query": "text:contains(\"foobar\", substring=\"abo\")",
+  "covers": [
+   "function::text:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-contains.html",
+  "events": [
+   {
+    "fields": {
+     "s": "x"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "text starts with a field",
+  "query": "text:startsWith(string=\"C:/Windows/x.exe\", substring=file)",
+  "covers": [
+   "function::text:startsWith"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-startswith.html",
+  "events": [
+   {
+    "fields": {
+     "file": "C:/Windows"
+    }
+   },
+   {
+    "fields": {
+     "file": "C:/Docs"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "text does not start with",
+  "query": "!text:startsWith(string=hostname, substring=\"web-\")",
+  "covers": [
+   "function::text:startsWith"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-startswith.html",
+  "events": [
+   {
+    "fields": {
+     "hostname": "web-1"
+    }
+   },
+   {
+    "fields": {
+     "hostname": "webapp"
+    }
+   },
+   {
+    "fields": {
+     "hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "text ends with the digits of a number",
+  "query": "text:endsWith(string=n, substring=5)",
+  "covers": [
+   "function::text:endsWith"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-text-endswith.html",
+  "events": [
+   {
+    "fields": {
+     "n": 15
+    }
+   },
+   {
+    "fields": {
+     "n": "25"
+    }
+   },
+   {
+    "fields": {
+     "n": 51
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
   "name": "regex filters and adds a column",
   "query": "regex(\"user=(?<u>\\w+)\", field=m) | u=bob",
   "covers": [
@@ -21914,5 +22037,112 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "array:contains finds the exact value of the page's example",
+  "query": "array:contains(\"incidents[]\", value=\"Cozy Bear\")",
+  "covers": [
+   "function::array:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html",
+  "events": [
+   {
+    "fields": {
+     "host": "v1",
+     "incidents[0]": "Evil Bear",
+     "incidents[1]": "Cozy Bear"
+    }
+   },
+   {
+    "fields": {
+     "host": "v15",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cozy Bears"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "array:regex finds the start of an element, as the page's example",
+  "query": "array:regex(\"incidents[]\", regex=\"^Cozy Bear.*\")",
+  "covers": [
+   "function::array:regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-regex.html",
+  "events": [
+   {
+    "fields": {
+     "host": "v1",
+     "incidents[0]": "Evil Bear",
+     "incidents[1]": "Cozy Bear"
+    }
+   },
+   {
+    "fields": {
+     "host": "v15",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cozy Bears"
+    }
+   },
+   {
+    "fields": {
+     "host": "v22",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cold Bears"
+    }
+   },
+   {
+    "fields": {
+     "host": "v4",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cozy Bearskins"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "array:contains takes the stated default of a parameter",
+  "query": "array:contains(\"x[]\", value=?{p=b})",
+  "covers": [
+   "function::array:contains",
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
  }
 ]

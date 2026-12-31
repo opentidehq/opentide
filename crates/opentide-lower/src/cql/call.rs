@@ -8,11 +8,11 @@ use opentide_cql::catalog::Function;
 use opentide_cql::reading::{Call, Kind};
 use opentide_mir::Kind as Is;
 
-use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Why, under};
+use crate::form::{Argument, Boxed, Constant, Plan, Term, Why, under};
 use crate::profile::{Lowers, Signature};
-use crate::words::{BoxRows, Case, Truth};
+use crate::words::BoxRows;
 
-use super::filter::{Cond, RAW, number, text_test};
+use super::filter::{Cond, RAW, number};
 use super::text::{self};
 use super::{Columns, Flow, Lowerer};
 
@@ -208,26 +208,17 @@ impl Lowerer<'_> {
         }
         let at = call.at;
         let test = match call.name.as_str() {
-            "test" => {
-                if !call.only(&["expression"]) {
-                    return None;
-                }
-                let expression = call.get("expression")?.expr()?.clone();
-                // A filter passes only what is true, and the call has a
-                // place of its own.
-                let inner = self.predicate(&expression, cols);
-                Cond::of(Predicate::settle(inner))
-            }
+            "test" => Cond::of(self.test_holds(call, cols)?),
             "in" => Cond::of(self.in_values(call, cols)?),
             "wildcard" => Cond::of(self.wildcard(call, cols)?),
             "cidr" => Cond::of(self.cidr(call, cols)?),
             "text:contains" | "text:startsWith" | "text:endsWith" => {
-                Cond::of(self.text_test(call, cols)?)
+                Cond::of(self.text_holds(call, cols)?)
             }
             "regex" => self.regex(call, cols)?,
-            "array:contains" | "array:regex" | "array:exists" => {
-                Cond::of(self.array_test(call, cols)?)
-            }
+            "array:contains" => Cond::of(self.array_contains(call, cols)?),
+            "array:regex" => Cond::of(self.array_regex(call, cols)?),
+            "array:exists" => Cond::of(self.array_exists(call, cols)?),
             _ => return None,
         };
         let extracts = test.extracts;
@@ -235,22 +226,6 @@ impl Lowerer<'_> {
             test: self.at(test.test, at),
             extracts,
         })
-    }
-
-    fn text_test(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        if !call.only(&["string", "substring"]) {
-            return None;
-        }
-        let string = call.get("string")?.clone();
-        let substring = call.get("substring")?.clone();
-        let of = self.arg_value(&string, cols).0;
-        let value = self.arg_value(&substring, cols).0;
-        let op = match call.name.as_str() {
-            "text:startsWith" => Op::Prefix(Case::Exact.into()),
-            "text:endsWith" => Op::Suffix(Case::Exact.into()),
-            _ => Op::Contains(Case::Exact.into()),
-        };
-        Some(text_test(of, op, vec![value], Truth::False))
     }
 
     /// `createEvents()` with nothing before it makes the events itself.

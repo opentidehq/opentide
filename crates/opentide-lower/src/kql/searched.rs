@@ -36,6 +36,13 @@ use vstd::utf8::is_ascii_chars;
 use super::compared::one_text;
 use super::compared::{folds, has_run_time_list, settled};
 use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without_flag};
+#[cfg(verus_keep_ghost)]
+use super::found::{
+    all_plain_texts, are_plain, finds, found_says, is_open_text, lemma_found, lemma_found_unsaid,
+    lemma_plain_written,
+};
+#[cfg(verus_keep_ghost)]
+use super::listed::are_texts;
 use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::{
@@ -272,6 +279,7 @@ fn negates(written: &str) -> bool {
             values@[0],
             r,
         ),
+        op is Listed ==> found_says(profile.says().rows, written@, tested, values@, matching, r),
 )]
 pub(super) fn on_text(
     profile: &Profile,
@@ -309,11 +317,17 @@ pub(super) fn on_text(
         // Every row has the empty text in it.
         if searched && has_empty_one(&values) {
             let r = settled(profile, tested, values, !negated).written(written);
-            proof! { lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r); }
+            proof! {
+                lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r);
+                lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+            }
             return r;
         }
         let r = in_row(tested.0, operator, values, negated).written(written);
-        proof! { lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r); }
+        proof! {
+            lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r);
+            lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+        }
         return r;
     }
     // A needle that the query writes and that is not of ASCII: Kusto makes both texts
@@ -390,7 +404,10 @@ pub(super) fn on_text(
         Emptied::Settled(values) => {
             let test = settled(profile, tested, values, !negated);
             let r = with_present(present, negated, test.written(written));
-            proof! { lemma_settled_unsaid(profile.says().rows, op, written@, (x, tl), input, texts, matching, r); }
+            proof! {
+                lemma_settled_unsaid(profile.says().rows, op, written@, (x, tl), input, texts, matching, r);
+                lemma_found_unsaid(profile.says().rows, written@, (x, tl), input, texts, matching, r);
+            }
             return r;
         }
         Emptied::Left(values, or_empty) => (values, or_empty),
@@ -417,6 +434,9 @@ pub(super) fn on_text(
     proof_decl! { let ghost a3 = test.formal(); }
     let r = with_present(present, negated, joined(negated, test, or_empty));
     proof! {
+        if op is Listed {
+            lemma_searched(profile.says().rows, op, written@, (x, tl), input, texts, read, needles, matching, how, here, open, a1, a2, a3, run_time, r);
+        }
         reveal(text_says);
         if values_len_one(input, matching) {
             assert forall|q: Asked, w: World, at: Scope, a: Comes, s: Text|
@@ -705,6 +725,7 @@ fn only_empty(of: &Term) -> bool {
 #[verus_spec(r =>
     ensures
         forall|s: Text| #[trigger] one_text(values@, s) ==> r == (s.len() == 0),
+        all_plain_texts(values@) ==> !r,
 )]
 fn has_empty_one(values: &[Term]) -> bool {
     let mut i = 0;
@@ -761,6 +782,8 @@ enum Emptied {
         matching is Any ==> (r matches Emptied::Settled(of) ==> of@ == values@ && forall|s: Text| #[trigger] one_text(values@, s) ==> s.len() == 0),
         matching is Any && (exists|s: Text| #[trigger] one_text(values@, s) && s.len() > 0) ==> (r matches Emptied::Left(left, open)
             && left@ == values@ && open is None),
+        all_plain_texts(values@) && values@.len() > 0 ==> (r matches Emptied::Left(left, open)
+            && left@ == values@ && open is None),
 )]
 fn emptied(values: Vec<Term>, matching: Quantor, missing: Truth) -> Emptied {
     match matching {
@@ -793,6 +816,7 @@ fn emptied(values: Vec<Term>, matching: Quantor, missing: Truth) -> Emptied {
         forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).formal()),
     ensures
         forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal()),
+        all_plain_texts(values@) ==> r@ == values@,
 )]
 fn not_only_empty(values: Vec<Term>) -> Vec<Term> {
     let mut left: Vec<Term> = Vec::with_capacity(values.len());
@@ -802,13 +826,21 @@ fn not_only_empty(values: Vec<Term>) -> Vec<Term> {
             iter.seq() == all,
             forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).formal()),
             forall|i: int| 0 <= i < left@.len() ==> plainly((#[trigger] left@[i]).formal()),
+            all_plain_texts(all) ==> left@ == all.take(iter.index() as int),
     ))]
     for value in values {
         proof! { assert(value == all[iter.index() as int]); }
+        proof! {
+            if all_plain_texts(all) {
+                assert(constant_in(all[iter.index() as int]) is Some);
+                assert(all.take(iter.index() as int).push(value) =~= all.take(iter.index() + 1));
+            }
+        }
         if !only_empty(&value) {
             left.push(value);
         }
     }
+    proof! { assert(all.take(all.len() as int) =~= all); }
     left
 }
 
@@ -816,6 +848,7 @@ fn not_only_empty(values: Vec<Term>) -> Vec<Term> {
 #[verus_spec(r =>
     ensures
         forall|s: Text| #[trigger] one_text(values@, s) ==> r@.len() == 0,
+        all_plain_texts(values@) ==> r@.len() == 0,
 )]
 fn not_known(values: &[Term]) -> Vec<Term> {
     let mut open: Vec<Term> = Vec::new();
@@ -824,6 +857,7 @@ fn not_known(values: &[Term]) -> Vec<Term> {
         invariant
             i <= values@.len(),
             forall|s: Text| #[trigger] one_text(values@, s) ==> open@.len() == 0,
+            all_plain_texts(values@) ==> open@.len() == 0,
         decreases values@.len() - i,
     ))]
     while i < values.len() {
@@ -1200,6 +1234,7 @@ pub(super) open spec fn begins_with(text: Text, with: Text) -> bool {
 // ------------------------------------------------------------------ what the code makes
 /// The letter case a test takes, where it can be said.
 pub(super) open spec fn case_of(values: Seq<Term>, case: Choice<Case>, exact: bool) -> bool {
+    &&& !exact && all_plain_texts(values) ==> case.formal() == MeansCase::Ascii.formal()
     &&& exact ==> case.formal() == MeansCase::Exact.formal()
     &&& !exact ==> forall|s: Text| #[trigger]
         one_text(values, s) && is_ascii_chars(s) ==> case.formal() == MeansCase::Ascii.formal()
@@ -1232,7 +1267,7 @@ pub(super) open spec fn operator_as(op: TextOp, values: Seq<Term>, of: Op, searc
         TextOp::Word(part, exact) => searched && (of matches Op::Word(case, tokenizer, in_it)
             && case_of(values, case, exact) && in_it == part && tokenizer.formal()
             == formal::Json::Str("letters_digits"@)),
-        TextOp::Listed => searched && of is Word,
+        TextOp::Listed => searched && finds(op, of, values),
         TextOp::Regex => false,
     }
 }
@@ -1360,6 +1395,81 @@ proof fn lemma_text_unsaid(
     reveal(text_says);
 }
 
+/// The test made of several texts, where nothing else is said beside it.
+proof fn lemma_searched(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    tested: (Term, Type),
+    input: Seq<(Term, Type)>,
+    texts: Seq<Term>,
+    read: Term,
+    needles: Seq<Term>,
+    matching: Quantor,
+    how: Op,
+    here: Option<Predicate>,
+    open: Option<Predicate>,
+    first: formal::Json,
+    second: formal::Json,
+    third: formal::Json,
+    run_time: bool,
+    r: Predicate,
+)
+    requires
+        op is Listed,
+        texts.len() == input.len(),
+        forall|i: int|
+            0 <= i < texts.len() && input[i].1 == Type::Str ==> #[trigger] texts[i] == input[i].0,
+        finds(op, how, texts),
+        all_plain_texts(texts) && texts.len() > 0 ==> needles == texts && open is None,
+        tested.1 == Type::Str ==> here is None,
+        run_time ==> exists|i: int| 0 <= i < input.len() && loose((#[trigger] input[i]).1),
+        forall|q: Asked, w: World, at: Scope, a: Comes|
+            q.rows == rows && is_open_text(tested) && #[trigger] asks(q, w, at)
+                && #[trigger] worth_any(w, tested.0, at, a) ==> worth_any(w, read, at, a),
+        !negated_as(written) ==> compares(
+            first,
+            read.formal(),
+            how,
+            each(needles),
+            Truth::False.formal(),
+        ),
+        !run_time ==> put_in(first, "match"@, matching.formal(), second),
+        crate::made::dressed(third, second),
+        !negated_as(written) && here is None && open is None ==> r.formal() == third,
+    ensures
+        found_says(rows, written, tested, input, matching, r),
+{
+    if negated_as(written) || tested.1 != Type::Str || texts.len() == 0 || !all_plain_texts(texts)
+        || run_time {
+        reveal(found_says);
+        assert forall|ss: Seq<Text>| #[trigger]
+            are_texts(input, ss) && are_plain(ss) && input.len() > 0 implies all_plain_texts(texts)
+            && !run_time by {
+            lemma_plain_written(input, texts, ss);
+            if run_time {
+                let i = choose|i: int| 0 <= i < input.len() && loose((#[trigger] input[i]).1);
+                assert(input[i].1 == Type::Str);
+            }
+        }
+    } else {
+        lemma_found(
+            rows,
+            written,
+            tested,
+            input,
+            read,
+            needles,
+            matching,
+            how,
+            first,
+            second,
+            third,
+            r,
+        );
+    }
+}
+
 /// Nothing is said of a row.
 proof fn lemma_row_unsaid(
     rows: RowsSay,
@@ -1422,7 +1532,12 @@ spec fn means_of(op: Op) -> means::Op {
 }
 
 /// The test that a string operator is.
-spec fn text_shape(how: means::Op, case: MeansCase, missing: Truth, negated: bool) -> means::Test {
+pub(super) open spec fn text_shape(
+    how: means::Op,
+    case: MeansCase,
+    missing: Truth,
+    negated: bool,
+) -> means::Test {
     means::Test {
         test: means::Term::Now,
         op: how,
@@ -1546,7 +1661,7 @@ proof fn lemma_yes()
 
 /// What the test of a text against one that is written comes to is what KQL's
 /// operator does.
-proof fn lemma_text_close(
+pub(super) proof fn lemma_text_close(
     q: Asked,
     written: Text,
     a: Comes,

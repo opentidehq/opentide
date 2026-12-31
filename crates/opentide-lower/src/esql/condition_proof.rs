@@ -406,6 +406,8 @@ pub(super) proof fn lemma_truth_dressed(
     hide(super::fits::covered);
     hide(super::fits::fits);
     hide(super::fits::steady_under);
+    hide(super::fits::everywhere);
+    hide(super::fits::waits);
     assert forall|q: Asked, w: World, at: Scope|
         fits(l, q, w, at) && covered(q, stands.choosing, expr) && steady_under(q, stands, expr)
             && !super::fits::written_only(expr) implies #[trigger] stays_truth(
@@ -904,8 +906,7 @@ proof fn lemma_proved_kind(of: Expr)
                     l.is_regex,
                 ) && meaning::only_text(meaning::pattern_texts(l)[i], l.is_regex) is None
         },
-        of.says matches Says::Compare(op, left, right) ==> (op is Eq || op is Ne) && proved(*left)
-            && proved(*right),
+        of.says matches Says::Compare(_, left, right) ==> proved(*left) && proved(*right),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
 }
@@ -929,24 +930,18 @@ proof fn lemma_proved_part(of: Expr, parts: Seq<Expr>, i: int)
         0 <= i < parts.len(),
     ensures
         proved(parts[i]),
-        !(parts[i].says is Compare),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
-    reveal_with_fuel(super::fits::holds_comparison, 2);
     assert(!super::fits::waits(of));
-    assert(!super::fits::holds_comparison(of));
     match of.says {
         Says::All(list) => {
             assert(parts =~= list@);
-            assert(!super::fits::holds_comparison(list@[i]));
         },
         Says::Any(list) => {
             assert(parts =~= list@);
-            assert(!super::fits::holds_comparison(list@[i]));
         },
         _ => {},
     }
-    assert(!super::fits::holds_comparison(parts[i]));
 }
 
 /// The same of what a `NOT` stands over.
@@ -956,13 +951,9 @@ proof fn lemma_proved_not(of: Expr, x: Expr)
         of.says matches Says::Not(y) && *y == x,
     ensures
         proved(x),
-        !(x.says is Compare),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
-    reveal_with_fuel(super::fits::holds_comparison, 2);
     assert(!super::fits::waits(of));
-    assert(!super::fits::holds_comparison(of));
-    assert(!super::fits::holds_comparison(x));
 }
 
 /// Such a condition is no test of a casing, and is left as none.
@@ -1169,43 +1160,61 @@ proof fn lemma_plain_part(q: Asked, parts: Seq<Expr>, i: int)
     reveal(meaning::one_of_several_others);
 }
 
-/// It says nothing of a column, so it is never a contradiction.
+/// What reads no row is of no column.
+proof fn lemma_free_subject(of: Expr)
+    requires
+        meaning::row_free(of),
+    ensures
+        meaning::subject(of) is None,
+    decreases of,
+{
+    if let Says::Call(c) = of.says {
+        if meaning::is_casing(of) {
+            assert(meaning::row_free(c.args@[0]));
+            lemma_free_subject(c.args@[0]);
+        }
+    }
+}
+
+/// What reads no row says nothing of a column, so it is never a contradiction.
 #[verifier::spinoff_prover]
 proof fn lemma_no_facts(q: Asked, of: Expr)
     requires
-        proved(of),
-        !(of.says is Compare),
+        meaning::row_free(of),
     ensures
         meaning::facts(q, of) == Seq::<meaning::Fact>::empty(),
         !meaning::contradicted(q, meaning::facts(q, of)),
     decreases of, 1nat, 0nat,
 {
     hide(meaning::value);
-    lemma_proved_kind(of);
     match of.says {
         Says::All(parts) => {
             lemma_no_facts_to(q, of, parts@.len());
         },
         Says::Not(x) => match x.says {
             Says::Not(y) => {
-                lemma_proved_not(of, *x);
-                lemma_proved_not(*x, *y);
+                assert(meaning::row_free(*x));
                 lemma_no_facts(q, *y);
             },
             _ => {},
         },
         Says::Any(parts) => {
             if parts@.len() == 2 {
-                lemma_proved_part(of, parts@, 0);
-                lemma_proved_part(of, parts@, 1);
                 lemma_no_facts(q, parts@[0]);
                 lemma_no_facts(q, parts@[1]);
             }
         },
+        Says::Compare(_, left, right) => {
+            lemma_free_subject(*left);
+            lemma_free_subject(*right);
+            lemma_no_facts(q, *left);
+            lemma_no_facts(q, *right);
+        },
+        Says::In(x, _, _) => {
+            lemma_free_subject(*x);
+        },
         Says::Like(like) => {
-            if like.patterns@.len() == 1 {
-                assert(meaning::only_text(meaning::pattern_texts(like)[0], like.is_regex) is None);
-            }
+            lemma_free_subject(*like.of);
         },
         _ => {},
     }
@@ -1215,7 +1224,7 @@ proof fn lemma_no_facts(q: Asked, of: Expr)
 
 proof fn lemma_no_facts_to(q: Asked, of: Expr, n: nat)
     requires
-        proved(of),
+        meaning::row_free(of),
         of.says matches Says::All(parts) && n <= parts@.len(),
     ensures
         meaning::facts_to(q, of, n) == Seq::<meaning::Fact>::empty(),
@@ -1224,8 +1233,115 @@ proof fn lemma_no_facts_to(q: Asked, of: Expr, n: nat)
     if n > 0 {
         let parts = super::fits::parts_of(of);
         lemma_no_facts_to(q, of, (n - 1) as nat);
-        lemma_proved_part(of, parts, n - 1);
+        assert(meaning::row_free(parts[n - 1]));
         lemma_no_facts(q, parts[n - 1]);
+        assert(meaning::facts_to(q, of, n) =~= Seq::<meaning::Fact>::empty());
+    }
+}
+
+/// What folds to a constant holds as that.
+proof fn lemma_folds_holds(q: Asked, of: Expr, to: bool)
+    requires
+        meaning::folds(q, of, to),
+    ensures
+        meaning::row_free(of),
+        meaning::holds(q, of) == meaning::said(to),
+{
+}
+
+/// What is worked out to `true` before a row is read says nothing of a column either:
+/// a comparison that reads a row is not worked out.
+#[verifier::spinoff_prover]
+proof fn lemma_true_no_facts(q: Asked, choosing: bool, of: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        meaning::decided(q, of, true),
+    ensures
+        meaning::facts(q, of) == Seq::<meaning::Fact>::empty(),
+    decreases of, 1nat, 0nat,
+{
+    hide(meaning::value);
+    hide(covered);
+    if meaning::row_free(of) {
+        lemma_no_facts(q, of);
+        return;
+    }
+    match of.says {
+        Says::All(parts) => {
+            lemma_true_no_facts_to(q, choosing, of, parts@.len());
+        },
+        Says::Not(x) => match x.says {
+            Says::Not(y) => {
+                lemma_proved_not(of, *x);
+                lemma_proved_not(*x, *y);
+                lemma_covered_not(q, choosing, of, *x);
+                lemma_covered_not(q, choosing, *x, *y);
+                assert(meaning::decided(q, *x, false));
+                if meaning::row_free(*x) {
+                    lemma_no_facts(q, *y);
+                } else {
+                    lemma_true_no_facts(q, choosing, *y);
+                }
+            },
+            _ => {},
+        },
+        Says::Any(parts) => {
+            if parts@.len() == 2 {
+                assert(joins(of, parts@, false));
+                lemma_proved_part(of, parts@, 0);
+                lemma_proved_part(of, parts@, 1);
+                lemma_covered_part(q, choosing, of, parts@, false, 0);
+                lemma_covered_part(q, choosing, of, parts@, false, 1);
+                // The part that is left is the one worked out.
+                let k = choose|k: int|
+                    0 <= k < parts@.len() && meaning::decided(q, #[trigger] parts@[k], true);
+                assert(k == 0 || k == 1);
+                if meaning::folds(q, parts@[1], false) {
+                    lemma_constant(q, choosing, parts@[1]);
+                    lemma_folds_holds(q, parts@[1], false);
+                    if meaning::decided(q, parts@[1], true) {
+                        assert(meaning::holds(q, parts@[1]) == meaning::said(true));
+                        assert(false);
+                    }
+                    assert(k == 0);
+                    lemma_true_no_facts(q, choosing, parts@[0]);
+                } else if meaning::folds(q, parts@[0], false) {
+                    lemma_constant(q, choosing, parts@[0]);
+                    lemma_folds_holds(q, parts@[0], false);
+                    if meaning::decided(q, parts@[0], true) {
+                        assert(meaning::holds(q, parts@[0]) == meaning::said(true));
+                        assert(false);
+                    }
+                    assert(k == 1);
+                    lemma_true_no_facts(q, choosing, parts@[1]);
+                }
+            }
+        },
+        _ => {},
+    }
+    assert(meaning::facts(q, of) =~= Seq::<meaning::Fact>::empty());
+}
+
+proof fn lemma_true_no_facts_to(q: Asked, choosing: bool, of: Expr, n: nat)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        !meaning::row_free(of),
+        meaning::decided(q, of, true),
+        of.says matches Says::All(parts) && n <= parts@.len(),
+    ensures
+        meaning::facts_to(q, of, n) == Seq::<meaning::Fact>::empty(),
+    decreases of, 0nat, n,
+{
+    if n > 0 {
+        let parts = super::fits::parts_of(of);
+        lemma_true_no_facts_to(q, choosing, of, (n - 1) as nat);
+        lemma_proved_part(of, parts, n - 1);
+        assert(joins(of, parts, true));
+        lemma_covered_part(q, choosing, of, parts, true, n - 1);
+        assert(meaning::decided(q, parts[n - 1], true));
+        lemma_true_no_facts(q, choosing, parts[n - 1]);
         assert(meaning::facts_to(q, of, n) =~= Seq::<meaning::Fact>::empty());
     }
 }
@@ -1346,11 +1462,12 @@ pub(super) open spec fn held_truths(q: Asked, parts: Seq<Expr>) -> Seq<Truth> {
     Seq::new(parts.len(), |i: int| meaning::holds(q, parts[i]))
 }
 
-/// The value of an `AND` is `all` of what its parts hold.
+/// The value of an `AND` that reads no row is `all` of what its parts hold.
 #[verifier::spinoff_prover]
 proof fn lemma_holds_all(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         proved(of),
+        meaning::row_free(of),
         of.says matches Says::All(list) && list@ == parts,
     ensures
         meaning::holds(q, of) == all(held_truths(q, parts)),
@@ -1393,34 +1510,89 @@ proof fn lemma_holds_any(q: Asked, of: Expr, parts: Seq<Expr>)
     meaning::lemma_truth_of_value(any(said));
 }
 
+/// What is covered of a comparison is of its sides.
+proof fn lemma_covered_sides(q: Asked, choosing: bool, of: Expr)
+    requires
+        covered(q, choosing, of),
+        of.says is Compare,
+    ensures
+        super::compared_said::agrees_compared(q, of),
+        of.says matches Says::Compare(_, left, right) ==> covered(q, choosing, *left) && covered(
+            q,
+            choosing,
+            *right,
+        ),
+{
+    reveal_with_fuel(super::fits::everywhere, 2);
+}
+
+/// A comparison with null is null.
+#[verifier::spinoff_prover]
+proof fn lemma_compared_null(q: Asked, choosing: bool, of: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        of.says matches Says::Compare(_, left, right) && (meaning::value(q, *left) is Missing
+            || meaning::value(q, *right) is Missing),
+    ensures
+        meaning::holds(q, of) == Truth::Unknown,
+        meaning::value(q, of) is Missing,
+{
+    hide(super::fits::covered);
+    lemma_covered_sides(q, choosing, of);
+    lemma_proved_kind(of);
+    match of.says {
+        Says::Compare(op, left, right) => {
+            lemma_proved_kind(*left);
+            lemma_proved_kind(*right);
+            reveal(super::compared_said::agrees_compared);
+            assert(!super::compared_said::casing_branch(q, op, *left, *right));
+            super::compared_said::lemma_holds_generic(q, of, op, *left, *right);
+            super::compared_proof::lemma_text_value(q, *left);
+            super::compared_proof::lemma_text_value(q, *right);
+            assert(super::compared_said::generic(q, op, *left, *right) == Truth::Unknown) by {
+                reveal(meaning::compared);
+            }
+        },
+        _ => {},
+    }
+}
+
 /// Of a condition that reads no row and has no part that waits, what is worked
 /// out before a row is read is what it holds, and so is what a `WHERE` gives.
 #[verifier::spinoff_prover]
-proof fn lemma_constant(q: Asked, of: Expr)
+proof fn lemma_constant(q: Asked, choosing: bool, of: Expr)
     requires
         proved(of),
+        covered(q, choosing, of),
         meaning::row_free(of),
-        !(of.says is Compare),
     ensures
         forall|to: bool| #[trigger]
             meaning::decided(q, of, to) ==> meaning::holds(q, of) == meaning::said(to),
-        meaning::null_for_all(q, of) ==> meaning::holds(q, of) == Truth::Unknown,
+        meaning::null_for_all(q, of) ==> meaning::holds(q, of) == Truth::Unknown && meaning::value(
+            q,
+            of,
+        ) is Missing,
         meaning::filtered(q, of) == meaning::holds(q, of),
     decreases of, 2nat,
 {
+    hide(covered);
     lemma_proved_kind(of);
     // A chain or `-x` of constants alone waits, but for `-` before a number.
     reveal_with_fuel(super::fits::everywhere, 1);
     assert(!super::fits::waits(of));
     match of.says {
         Says::All(parts) => {
-            lemma_constant_all(q, of, parts@);
+            lemma_constant_all(q, choosing, of, parts@);
+            lemma_value_all(q, of, parts@);
         },
         Says::Any(parts) => {
-            lemma_constant_any(q, of, parts@);
+            lemma_constant_any(q, choosing, of, parts@);
+            lemma_value_any(q, of, parts@);
         },
         Says::Not(x) => {
-            lemma_constant_not(q, of, *x);
+            lemma_constant_not(q, choosing, of, *x);
+            lemma_not_holds(q, of, *x);
         },
         Says::Minus(x) => {
             let written = match x.says {
@@ -1428,8 +1600,12 @@ proof fn lemma_constant(q: Asked, of: Expr)
                 _ => Seq::empty(),
             };
             assert(meaning::value(q, of) == meaning::written_number(written, true));
+            lemma_minus_not_null(q, choosing, of);
         },
         Says::Null => {},
+        Says::Compare(_, left, right) => {
+            lemma_constant_compare(q, choosing, of, *left, *right);
+        },
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
         },
@@ -1456,10 +1632,68 @@ proof fn lemma_constant(q: Asked, of: Expr)
     }
 }
 
+/// `-` before a number that the query writes is no null.
 #[verifier::spinoff_prover]
-proof fn lemma_constant_parts(q: Asked, of: Expr, parts: Seq<Expr>)
+proof fn lemma_minus_not_null(q: Asked, choosing: bool, of: Expr)
     requires
         proved(of),
+        covered(q, choosing, of),
+        meaning::row_free(of),
+        of.says is Minus,
+    ensures
+        !meaning::null_for_all(q, of),
+{
+    reveal_with_fuel(super::fits::everywhere, 2);
+    assert(!super::fits::waits(of));
+    assert(super::fits::agrees_minus(q, of));
+    match of.says {
+        Says::Minus(x) => {
+            assert(super::fits::agrees_number(*x));
+            assert(x.says is Number);
+            reveal_with_fuel(meaning::null_for_all, 2);
+            assert(!(meaning::value(q, *x) is Missing));
+            assert(!(meaning::value(q, of) is Missing));
+            assert(!(meaning::type_of(q.cols, *x) is Null));
+            assert(!(meaning::type_of(q.cols, of) is Null));
+        },
+        _ => {},
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_constant_compare(q: Asked, choosing: bool, of: Expr, left: Expr, right: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        meaning::row_free(of),
+        of.says matches Says::Compare(_, x, y) && *x == left && *y == right,
+    ensures
+        forall|to: bool| #[trigger]
+            meaning::decided(q, of, to) ==> meaning::holds(q, of) == meaning::said(to),
+        meaning::null_for_all(q, of) ==> meaning::holds(q, of) == Truth::Unknown && meaning::value(
+            q,
+            of,
+        ) is Missing,
+        meaning::filtered(q, of) == meaning::holds(q, of),
+    decreases of, 1nat,
+{
+    hide(meaning::value);
+    hide(covered);
+    lemma_proved_kind(of);
+    lemma_covered_sides(q, choosing, of);
+    lemma_constant(q, choosing, left);
+    lemma_constant(q, choosing, right);
+    assert(meaning::type_of(q.cols, of) == Ty::Bool);
+    if meaning::value(q, left) is Missing || meaning::value(q, right) is Missing {
+        lemma_compared_null(q, choosing, of);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_constant_parts(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>)
+    requires
+        proved(of),
+        covered(q, choosing, of),
         meaning::row_free(of),
         of.says is All || of.says is Any,
         parts == super::fits::parts_of(of),
@@ -1508,7 +1742,9 @@ proof fn lemma_constant_parts(q: Asked, of: Expr, parts: Seq<Expr>)
     } by {
         lemma_proved_part(of, parts, i);
         assert(meaning::row_free(parts[i]));
-        lemma_constant(q, parts[i]);
+        assert(joins(of, parts, of.says is All));
+        lemma_covered_part(q, choosing, of, parts, of.says is All, i);
+        lemma_constant(q, choosing, parts[i]);
         lemma_folded(q, parts[i]);
     }
 }
@@ -1525,9 +1761,10 @@ proof fn lemma_folded(q: Asked, of: Expr)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_constant_all(q: Asked, of: Expr, parts: Seq<Expr>)
+proof fn lemma_constant_all(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>)
     requires
         proved(of),
+        covered(q, choosing, of),
         meaning::row_free(of),
         of.says matches Says::All(list) && list@ == parts,
     ensures
@@ -1540,7 +1777,7 @@ proof fn lemma_constant_all(q: Asked, of: Expr, parts: Seq<Expr>)
     hide(meaning::value);
     hide(meaning::facts);
     assert(super::fits::parts_of(of) == parts);
-    lemma_constant_parts(q, of, parts);
+    lemma_constant_parts(q, choosing, of, parts);
     lemma_holds_all(q, of, parts);
     lemma_no_facts(q, of);
     let n = parts.len();
@@ -1587,9 +1824,10 @@ proof fn lemma_constant_all(q: Asked, of: Expr, parts: Seq<Expr>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_constant_any(q: Asked, of: Expr, parts: Seq<Expr>)
+proof fn lemma_constant_any(q: Asked, choosing: bool, of: Expr, parts: Seq<Expr>)
     requires
         proved(of),
+        covered(q, choosing, of),
         meaning::row_free(of),
         of.says matches Says::Any(list) && list@ == parts,
     ensures
@@ -1601,7 +1839,7 @@ proof fn lemma_constant_any(q: Asked, of: Expr, parts: Seq<Expr>)
 {
     hide(meaning::value);
     assert(super::fits::parts_of(of) == parts);
-    lemma_constant_parts(q, of, parts);
+    lemma_constant_parts(q, choosing, of, parts);
     lemma_holds_any(q, of, parts);
     let n = parts.len();
     let hs = held_truths(q, parts);
@@ -1704,9 +1942,10 @@ proof fn lemma_constant_any(q: Asked, of: Expr, parts: Seq<Expr>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_constant_not(q: Asked, of: Expr, x: Expr)
+proof fn lemma_constant_not(q: Asked, choosing: bool, of: Expr, x: Expr)
     requires
         proved(of),
+        covered(q, choosing, of),
         meaning::row_free(of),
         of.says matches Says::Not(y) && *y == x,
     ensures
@@ -1721,7 +1960,8 @@ proof fn lemma_constant_not(q: Asked, of: Expr, x: Expr)
     hide(meaning::holds);
     lemma_proved_not(of, x);
     assert(meaning::row_free(x));
-    lemma_constant(q, x);
+    lemma_covered_not(q, choosing, of, x);
+    lemma_constant(q, choosing, x);
     lemma_no_test(q, x);
     lemma_not_holds(q, of, x);
     lemma_negation(q, x);
@@ -2666,14 +2906,8 @@ proof fn lemma_decided_where(q: Asked, of: Expr, to: bool)
 {
     hide(meaning::value);
     hide(meaning::null_for_all);
-    if of.says is Compare {
-        reveal_with_fuel(meaning::decided, 2);
-        assert(meaning::holds(q, of) == meaning::said(to));
-        assert(meaning::filtered(q, of) == meaning::holds(q, of));
-        return;
-    }
     if meaning::row_free(of) {
-        lemma_constant(q, of);
+        lemma_constant(q, true, of);
         return;
     }
     match of.says {
@@ -2720,7 +2954,7 @@ proof fn lemma_decided_all(q: Asked, of: Expr, parts: Seq<Expr>)
             lemma_decided_where(q, parts[i], false);
         }
     }
-    lemma_no_facts(q, of);
+    lemma_true_no_facts(q, true, of);
     lemma_all_filtered_true(q, of, parts);
 }
 
@@ -3196,8 +3430,8 @@ proof fn lemma_and_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     hide(covered);
     lemma_covered_whole(q, true, of);
     assert(super::fits::parts_of(of) == parts);
-    lemma_constant(q, of);
-    lemma_constant_parts(q, of, parts);
+    lemma_constant(q, true, of);
+    lemma_constant_parts(q, true, of, parts);
     lemma_holds_all(q, of, parts);
     lemma_no_facts(q, of);
     assert(!super::fits::seen_contradiction(q.text, q.cols, parts));
@@ -3290,6 +3524,7 @@ proof fn lemma_or_parts_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::Any(list) && list@ == parts,
         proved(of),
+        covered(q, true, of),
         meaning::row_free(of),
     ensures
         forall|i: int|
@@ -3300,9 +3535,10 @@ proof fn lemma_or_parts_constant(q: Asked, of: Expr, parts: Seq<Expr>)
                 held_truths(q, parts)[i]
             },
 {
+    hide(covered);
     hide(meaning::value);
     assert(super::fits::parts_of(of) == parts);
-    lemma_constant_parts(q, of, parts);
+    lemma_constant_parts(q, true, of, parts);
     assert forall|i: int| 0 <= i < parts.len() implies #[trigger] part_truths(q, of, false, true)[i]
         == if meaning::null_for_all(q, parts[i]) {
         Truth::False
@@ -3335,8 +3571,8 @@ proof fn lemma_or_constant(q: Asked, of: Expr, parts: Seq<Expr>)
     hide(covered);
     lemma_covered_whole(q, true, of);
     assert(super::fits::parts_of(of) == parts);
-    lemma_constant(q, of);
-    lemma_constant_parts(q, of, parts);
+    lemma_constant(q, true, of);
+    lemma_constant_parts(q, true, of, parts);
     lemma_holds_any(q, of, parts);
     let n = parts.len();
     let hs = held_truths(q, parts);

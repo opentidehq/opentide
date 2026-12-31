@@ -33,7 +33,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::NEST;
 #[cfg(verus_keep_ghost)]
-use super::boxes::simple;
+use super::boxes::{lemma_simple_has_no_each, simple};
 #[cfg(verus_keep_ghost)]
 use super::compare::{
     known_alike, lemma_no_letters, lemma_same_enum, letters_ready, sided, single,
@@ -41,7 +41,7 @@ use super::compare::{
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered_plain, gives_truth, ready};
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits, lemma_fits_fewer};
+use super::fits::{fits, lemma_fits_fewer, proved_in};
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_in, case_taken, is_read};
@@ -49,8 +49,8 @@ use super::kinds::{case_in, case_taken, is_read};
 use super::meaning::asked::{Asked, Typing};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    atom, case_of_sides, cell, column_type, column_within, depth_limit, eaches, eaches_of,
-    found_among, holds, member, tested as holds_tested, typing, value_in as meant,
+    atom, case_of_sides, cell, column_type, column_within, depth_limit, eaches_of, found_among,
+    holds, member, tested as holds_tested, typing, value_in as meant,
 };
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
@@ -164,7 +164,7 @@ impl Lowering<'_, '_> {
         }
         let r = above_zero(self.session, found, nothing, at);
         proof! {
-            if covered(*expr, depth as nat) && old(self).quantified is None {
+            if covered(*expr, depth as nat) && proved_in(*old(self)) {
                 let below = depth as nat + 1;
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
@@ -462,7 +462,9 @@ pub(super) open spec fn looked_in(right: Part) -> Option<(Text, Text)> {
 /// Whether [`Lowering::within_list`] is proved of a part: `in` of
 /// a side that a proved comparison has too and whose value is proved, and a list or a
 /// column of a data table.
-pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool
+    decreases part, 3nat,
+{
     part.is matches Kind::In(left, _, right, _) && {
         &&& simple(part)
         &&& sided(*left) && covered_plain(*left, depth + 1)
@@ -606,9 +608,10 @@ proof fn lemma_holds_in(q: Asked, part: Part, depth: nat)
     hide(found_among);
     if let Kind::In(left, within, right, nocase) = part.is {
         assert(holds(q, part, depth) == atom(q, part, depth, None)) by {
+            reveal(covered_plain);
             reveal_with_fuel(holds, 3);
             reveal_with_fuel(holds_tested, 3);
-            assert(eaches(*left) =~= Seq::<Part>::empty());
+            lemma_simple_has_no_each(*left);
             assert(eaches_of(part) =~= Seq::<Part>::empty());
         }
         assert(found_among(

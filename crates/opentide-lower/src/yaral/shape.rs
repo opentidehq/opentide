@@ -1,10 +1,23 @@
 //! How high a plan stands: what keeps a long or deep query inside the nesting
 //! that a small stack and a module allow.
 //!
-//! Verus: pending #5246
+//! What is proved: how high a chain of arithmetic stands ([`reached`]). The rest of the file is
+//! pending #5246.
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::starts;
+use opentide_yaral::reading::{Call, Kind, Part};
+use vstd::prelude::*;
 
+use super::NEST;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::outcomes::is_aggregate;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{aggregated, asked_there, call_storeys, reach, reach_under};
+use super::parts::under;
+#[cfg(verus_keep_ghost)]
+use super::parts::{children, lemma_child_below, pointed};
 use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
 use crate::words::BoxRows;
 
@@ -122,7 +135,229 @@ fn reads(of: &Json, name: &str) -> bool {
     false
 }
 
+/// The operators of a chain from which on it is a box: forty operands are lowered, the
+/// first and what follows each operator.
+#[verus_verify]
+pub(super) const OPERANDS: usize = 40;
+
 /// The most terms above one another in arithmetic. A chain of operators nests
 /// one term for each, so a long one is a box of its own, and the rest of the
 /// query is lowered.
+#[verus_verify]
 pub(super) const HIGH: usize = 22;
+
+/// The terms that a function puts above its arguments (`call_storeys`).
+#[verus_spec(r =>
+    ensures
+        r == call_storeys(*call),
+        r <= 7,
+)]
+fn above_arguments(call: &Call) -> usize {
+    proof! { reveal(call_storeys); }
+    let name = call.name.as_str();
+    let one = call.args.len() <= 1;
+    if name == "strings.length"
+        || name == "strings.to_lower"
+        || name == "strings.to_upper"
+        || name == "strings.reverse"
+        || name == "hash.sha256"
+    {
+        1
+    } else if name == "arrays.max"
+        || name == "arrays.index_to_str"
+        || name == "arrays.index_to_int"
+        || name == "arrays.index_to_float"
+        || name == "math.ceil"
+        || name == "math.floor"
+        || name == "math.sqrt"
+        || name == "math.pow"
+        || name == "re.regex"
+        || name == "net.ip_in_range_cidr"
+        || name == "strings.contains"
+        || name == "timestamp.get_date"
+        || name == "timestamp.get_hour"
+        || name == "timestamp.get_minute"
+        || name == "timestamp.as_unix_seconds"
+        || (name == "arrays.min" && one)
+    {
+        3
+    } else if name == "arrays.contains"
+        || name == "cast.as_bool"
+        || name == "cast.as_float"
+        || name == "math.is_increasing"
+        || name == "strings.count_substrings"
+        || name == "timestamp.get_week"
+    {
+        4
+    } else if name == "arrays.min"
+        || (name == "math.round" && !one)
+        || name == "arrays.length"
+        || name == "strings.starts_with"
+        || name == "strings.ends_with"
+        || name == "timestamp.get_day_of_week"
+    {
+        5
+    } else if name == "timestamp.get_timestamp" {
+        7
+    } else {
+        2
+    }
+}
+
+/// Whether a function aggregates the rows of a group.
+#[verus_spec(r =>
+    ensures
+        r == is_aggregate(name@),
+)]
+fn aggregates(name: &str) -> bool {
+    name == "count"
+        || name == "count_distinct"
+        || name == "sum"
+        || name == "avg"
+        || name == "min"
+        || name == "max"
+        || name == "stddev"
+        || name == "array"
+        || name == "array_distinct"
+        || name == "earliest"
+        || name == "latest"
+        || of_window(name)
+}
+
+/// Whether a function is one of `window.*`.
+#[verus_spec(r =>
+    ensures
+        r == starts(name@, "window."@),
+)]
+fn of_window(name: &str) -> bool {
+    proof! { reveal_strlit("window."); }
+    let r = name.unicode_len() >= 7
+        && name.get_char(0) == 'w'
+        && name.get_char(1) == 'i'
+        && name.get_char(2) == 'n'
+        && name.get_char(3) == 'd'
+        && name.get_char(4) == 'o'
+        && name.get_char(5) == 'w'
+        && name.get_char(6) == '.';
+    proof! {
+        if name@.len() >= 7 {
+            let start = name@.take(7);
+            assert(start[0] == name@[0] && start[1] == name@[1] && start[2] == name@[2]);
+            assert(start[3] == name@[3] && start[4] == name@[4] && start[5] == name@[5]);
+            assert(start[6] == name@[6]);
+            assert(r ==> start =~= "window."@);
+        }
+    }
+    r
+}
+
+/// How many terms a part puts above one another ([`reach`]), counted before it is
+/// lowered. It goes no deeper than the lowering does.
+#[verus_spec(r =>
+    ensures
+        r == reach(*part, depth as nat),
+        r <= HIGH + 7 * (NEST - depth) || r == 1,
+    decreases *part, 1nat,
+)]
+pub(super) fn reached(part: &Part, depth: u32) -> usize {
+    proof! { reveal(aggregated); }
+    if depth >= NEST {
+        return 1;
+    }
+    let own = match &part.is {
+        Kind::Math(_, rest) if rest.len() >= OPERANDS => return 1,
+        Kind::Math(_, rest) => rest.len(),
+        Kind::Call(call) if aggregates(&call.name) => return 2,
+        Kind::Call(call) => above_arguments(call),
+        Kind::Not(_) => 2,
+        Kind::In(_, _, right, _) => match &right.is {
+            Kind::Column(..) => 6,
+            _ => 5,
+        },
+        _ => 1,
+    };
+    let own = own + reached_under(part, depth);
+    if own > HIGH && matches!(part.is, Kind::Math(..)) {
+        1
+    } else {
+        own
+    }
+}
+
+/// Whether a part right under a part is a call that the profile has as a test, and stands
+/// where a test is asked for.
+#[verus_spec(r =>
+    requires
+        i < children(*part).len(),
+        *child == children(*part)[i as int],
+    ensures
+        r == asked_there(*part, i as int),
+)]
+fn is_asked_there(part: &Part, child: &Part, i: usize) -> bool {
+    proof! { reveal(asked_there); }
+    let asked = match &part.is {
+        Kind::And(_) | Kind::Or(_) | Kind::Not(_) => true,
+        Kind::If(_) => i == 0,
+        _ => false,
+    };
+    if !asked {
+        return false;
+    }
+    match &child.is {
+        Kind::Call(call) => {
+            let name = call.name.as_str();
+            name == "re.regex"
+                || name == "net.ip_in_range_cidr"
+                || name == "strings.contains"
+                || name == "strings.starts_with"
+                || name == "strings.ends_with"
+                || name == "arrays.contains"
+                || name == "cast.as_bool"
+                || name == "math.is_increasing"
+        }
+        _ => false,
+    }
+}
+
+/// The most that a part right under a part does.
+#[verus_spec(r =>
+    requires
+        depth < NEST,
+    ensures
+        r == reach_under(*part, depth as nat, children(*part).len()),
+        r <= HIGH + 7 * (NEST - depth - 1) || r <= 1,
+    decreases *part, 0nat,
+)]
+pub(super) fn reached_under(part: &Part, depth: u32) -> usize {
+    let mut below = Vec::new();
+    under(part, &mut below);
+    proof! { assert(pointed(below@) =~= children(*part)); }
+    let mut most = 0;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            depth < NEST,
+            pointed(below@) == children(*part),
+            i <= below@.len(),
+            most == reach_under(*part, depth as nat, i as nat),
+            most <= HIGH + 7 * (NEST - depth - 1) || most <= 1,
+        decreases below@.len() - i,
+    ))]
+    while i < below.len() {
+        proof! {
+            lemma_child_below(*part, i as int);
+            assert(*below@[i as int] == pointed(below@)[i as int]);
+        }
+        let whole = reached(below[i], depth + 1);
+        let one = if whole > 2 && is_asked_there(part, below[i], i) {
+            whole - 2
+        } else {
+            whole
+        };
+        if one > most {
+            most = one;
+        }
+        i += 1;
+    }
+    most
+}

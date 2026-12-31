@@ -41,6 +41,8 @@ use super::fits::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
+use super::ordered_proof::order_meets;
+#[cfg(verus_keep_ghost)]
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
@@ -93,7 +95,7 @@ pub(super) open spec fn generic(q: Asked, op: Compare, left: Expr, right: Expr) 
             meaning::value(q, right),
             meaning::type_of(q.cols, right),
             meaning::text_literal(right),
-            meaning::mapping_id(q, left),
+            meaning::order_id(q, left, right),
         ),
     )
 }
@@ -161,7 +163,9 @@ pub(super) open spec fn named_free(of: Expr) -> bool {
 /// - a text beside a `date` or an `ip` is one of them, where Elasticsearch does
 ///   not refuse it, and beside a boolean of no known type `true` or `false`;
 /// - what the engine answers when it is asked of two values does not depend on
-///   which of the two stands first, and is a truth value or none.
+///   which of the two stands first, and is a truth value or none;
+/// - asked of two values of which one is null, it answers null;
+/// - an order is of two values that Elasticsearch orders ([`order_meets`]).
 #[verifier::opaque]
 pub(super) open spec fn agrees_compared(q: Asked, e: Expr) -> bool {
     e.says matches Says::Compare(op, left, right) ==> {
@@ -179,15 +183,30 @@ pub(super) open spec fn agrees_compared(q: Asked, e: Expr) -> bool {
             a,
             s,
         )
-        // An IPv4 text beside a value that may hold addresses is also the address
-        // as IPv6, which the lowering asks for: it is left out of the proof.
-        &&& at matches Some(s) ==> ipv4_text(s) ==> !(tb is Ip || tb is Unknown)
-        &&& bt matches Some(s) ==> ipv4_text(s) ==> !(ta is Ip || ta is Unknown)
+        // An IPv4 text beside a value that may hold addresses is equal to the address
+        // as IPv6 too, which the lowering asks for: it is left out of the proof.
+        &&& op is Eq || op is Ne ==> (at matches Some(s) ==> ipv4_text(s) ==> !(tb is Ip
+            || tb is Unknown))
+        &&& op is Eq || op is Ne ==> (bt matches Some(s) ==> ipv4_text(s) ==> !(ta is Ip
+            || ta is Unknown))
+        &&& !(op is Eq || op is Ne) ==> order_meets(
+            q,
+            a,
+            ta,
+            at,
+            b,
+            tb,
+            bt,
+            meaning::order_id(q, l, r),
+        )
         &&& meaning::boxed(q, meaning::sign_of(meaning::turned(op)), seq![b, a]) == meaning::boxed(
             q,
             meaning::sign_of(op),
             seq![a, b],
         )
+        &&& a is Missing || b is Missing ==> meaning::as_truth(
+            meaning::boxed(q, meaning::sign_of(op), seq![a, b]),
+        ) is Unknown
         &&& (op is Eq || op is Ne) && meaning::asks_outright(ta, at, tb, bt) ==> {
             let said = one(meaning::boxed(q, "=="@, seq![a, b]));
             said is Bool || said is Missing
@@ -453,7 +472,7 @@ pub(super) proof fn lemma_negation_generic(q: Asked, e: Expr, op: Compare, left:
     let (a, b) = (meaning::value(q, left), meaning::value(q, right));
     let (ta, tb) = (meaning::type_of(q.cols, left), meaning::type_of(q.cols, right));
     let (at, bt) = (meaning::text_literal(left), meaning::text_literal(right));
-    let l = meaning::mapping_id(q, left);
+    let l = meaning::order_id(q, left, right);
     lemma_compared_ne(q, a, ta, at, b, tb, bt, l);
     lemma_not_twice(meaning::compared(q, Compare::Eq, a, ta, at, b, tb, bt, l));
     match op {
@@ -647,7 +666,7 @@ pub(super) proof fn lemma_equal_generic(
     let (a, b) = (meaning::value(q, left), meaning::value(q, right));
     let (ta, tb) = (meaning::type_of(q.cols, left), meaning::type_of(q.cols, right));
     let (at, bt) = (meaning::text_literal(left), meaning::text_literal(right));
-    let l = meaning::mapping_id(q, left);
+    let l = meaning::order_id(q, left, right);
     let m = "esql:mapping"@;
     if op is Ne {
         lemma_compared_ne(q, a, ta, at, b, tb, bt, l);
@@ -739,6 +758,63 @@ proof fn lemma_side_worth(
     hide(shaped);
     hide(meaning::value);
     hide(stays_worth);
+}
+
+/// The operands of a comparison are held as `meaning` has them, where the
+/// condition is asked.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_sides_held(
+    before: Lower<'_>,
+    l1: Lower<'_>,
+    l2: Lower<'_>,
+    expr: Expr,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    lv: Val,
+    rv: Val,
+    stands: Stands,
+    whole: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        compare_of(expr, op, left, right),
+        proved(expr),
+        keeps(before, l1),
+        keeps(l1, l2),
+        stands.choosing == whole.choosing,
+        stands.several == whole.several,
+        gives_expr(l1, lv, left, stands),
+        gives_expr(l2, rv, right, stands),
+        fits(before, q, w, at),
+        covered(q, whole.choosing, expr),
+        steady_under(q, whole, expr),
+    ensures
+        asked(q, w),
+        agrees_compared(q, expr),
+        !bool_quirk(q, op, left, right),
+        held(w, at, lv, meaning::value(q, left)),
+        held(w, at, rv, meaning::value(q, right)),
+        shaped(q.cols, lv, left),
+        shaped(q.cols, rv, right),
+{
+    lemma_kept(before, l1, q, w, at);
+    lemma_kept(l1, l2, q, w, at);
+    reveal_with_fuel(everywhere, 2);
+    assert(covered(q, whole.choosing, left));
+    assert(covered(q, whole.choosing, right));
+    assert(agrees_compared(q, expr));
+    reveal(agrees_compared);
+    assert(proved(left) && proved(right));
+    assert(steady(q, whole, left) && steady(q, whole, right));
+    lemma_steady(q, whole, stands, left);
+    lemma_steady(q, whole, stands, right);
+    lemma_side_worth(l1, lv, left, stands, q, w, at);
+    lemma_side_worth(l2, rv, right, stands, q, w, at);
+    lemma_side_shape(l1, lv, left, stands, q, w, at);
+    lemma_side_shape(l2, rv, right, stands, q, w, at);
 }
 
 /// What the lowering knows of an operand is what `meaning` does.
@@ -1135,23 +1211,10 @@ proof fn lemma_truth_equal_at(
         stays_truth(w, r, at, said_of(q, expr, whole)),
 {
     lemma_no_lone(expr);
-    lemma_kept(before, l1, q, w, at);
-    lemma_kept(l1, l2, q, w, at);
+    lemma_sides_held(before, l1, l2, expr, op, left, right, lv, rv, stands, whole, q, w, at);
     reveal(reads_no_casing);
     reveal(equal_made);
-    reveal_with_fuel(everywhere, 2);
-    assert(covered(q, whole.choosing, left));
-    assert(covered(q, whole.choosing, right));
-    assert(agrees_compared(q, expr));
     reveal(agrees_compared);
-    assert(proved(left) && proved(right));
-    assert(steady(q, whole, left) && steady(q, whole, right));
-    lemma_steady(q, whole, stands, left);
-    lemma_steady(q, whole, stands, right);
-    lemma_side_worth(l1, lv, left, stands, q, w, at);
-    lemma_side_worth(l2, rv, right, stands, q, w, at);
-    lemma_side_shape(l1, lv, left, stands, q, w, at);
-    lemma_side_shape(l2, rv, right, stands, q, w, at);
     lemma_text_value(q, left);
     lemma_text_value(q, right);
     assert(!ipv4_pair(lv, rv));

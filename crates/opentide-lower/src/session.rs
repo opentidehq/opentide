@@ -276,6 +276,7 @@ impl Session<'_> {
     #[verus_spec(
         ensures
             final(self).large() == old(self).large().push(at),
+            final(self).source() == old(self).source(),
             final(self).named() == old(self).named(),
             final(self).alone() == old(self).alone(),
             final(self).cuts() == old(self).cuts(),

@@ -26,8 +26,8 @@ use super::boxes::{
 use super::columns::reads;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    fits, grows, input_grows, lemma_fits_fewer, placeholder_column, placeholder_input, read_term,
-    result_column,
+    fits, grows, input_grows, lemma_fits_fewer, placeholder_column, placeholder_input, proved_in,
+    read_term, result_column,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
@@ -277,9 +277,17 @@ impl Lowering<'_, '_> {
                 }
                 r
             }
-            Kind::Call(call) => self
-                .call_truth(expr, call, ctx, depth)
-                .at(self.session.place(at), self.session.via()),
+            Kind::Call(call) => {
+                let made = self.call_truth(expr, call, ctx, depth);
+                let r = made.at(self.session.place(at), self.session.via());
+                proof! {
+                    assert forall|w: World, s: Scope, so: bool| #[trigger]
+                        true_when(w, made, s, so) implies true_when(w, r, s, so) by {
+                        lemma_placed_true(w, r, made, s, so);
+                    }
+                }
+                r
+            }
             Kind::Of(..) => self
                 .of_truth(expr, ctx, depth)
                 .at(self.session.place(at), self.session.via()),
@@ -293,7 +301,9 @@ impl Lowering<'_, '_> {
                 proof_decl! { let ghost first = made; }
                 let r = made.at(self.session.place(at), self.session.via());
                 proof! {
-                    if covered_truth(*expr, depth as nat) && old(self).quantified is None {
+                    if covered_truth(*expr, depth as nat) && proved_in(*old(self)) {
+                        assert(covered_plain(*expr, depth as nat));
+                        assert(covered(*expr, depth as nat));
                         assert forall|q: Asked, w: World, s: Scope|
                             #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
                             fits(*self, ctx, q, w, s) && ready(
@@ -350,7 +360,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost first = made; }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
-            if covered_truth(*expr, depth as nat) && old(self).quantified is None {
+            if covered_truth(*expr, depth as nat) && proved_in(*old(self)) {
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
                     fits(*self, ctx, q, w, s) && ready(
@@ -408,7 +418,7 @@ impl Lowering<'_, '_> {
         if depth >= NEST {
             let r = self.boxed_deep(expr, ctx);
             proof! {
-                if covered(*expr, depth as nat) && old(self).quantified is None {
+                if covered(*expr, depth as nat) && proved_in(*old(self)) {
                     assert forall|q: Asked, w: World, s: Scope|
                         #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
                         fits(*self, ctx, q, w, s) && ready(*old(self), ctx, q, *expr, depth as nat)
@@ -435,7 +445,7 @@ impl Lowering<'_, '_> {
             | Kind::Bool(_) => {
                 let r = self.literal(expr, ctx);
                 proof! {
-                    if covered(*expr, depth as nat) && old(self).quantified is None {
+                    if covered(*expr, depth as nat) && proved_in(*old(self)) {
                         lemma_still(*old(self));
                         assert forall|q: Asked, w: World, s: Scope|
                             #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
@@ -456,7 +466,7 @@ impl Lowering<'_, '_> {
             Kind::Field(_) | Kind::Column(..) | Kind::Variable(_) | Kind::Count(_) => {
                 let r = self.read(expr, ctx);
                 proof! {
-                    if covered(*expr, depth as nat) && old(self).quantified is None {
+                    if covered(*expr, depth as nat) && proved_in(*old(self)) {
                         assert forall|q: Asked, w: World, s: Scope|
                             #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
                             fits(*self, ctx, q, w, s) && ready(*old(self), ctx, q, *expr, depth as nat)
@@ -471,13 +481,12 @@ impl Lowering<'_, '_> {
             Kind::Call(call) => self.call_value(expr, call, ctx, depth),
             Kind::Math(first, rest) => self.arithmetic(expr, first, rest.as_slice(), ctx, depth),
             Kind::If(parts) => self.conditional(expr, parts.as_slice(), ctx, depth),
-            Kind::Minus(_) | Kind::Bound(_) | Kind::Array(_) => {
-                self.composed_value(expr, ctx, depth)
-            }
+            Kind::Minus(of) => self.negated(expr, of, ctx, depth),
+            Kind::Bound(_) | Kind::Array(_) => self.composed_value(expr, ctx, depth),
             _ => {
                 let r = self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
                 proof! {
-                    if covered(*expr, depth as nat) && old(self).quantified is None {
+                    if covered(*expr, depth as nat) && proved_in(*old(self)) {
                         assert forall|q: Asked, w: World, s: Scope|
                             #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
                             fits(*self, ctx, q, w, s) && ready(*old(self), ctx, q, *expr, depth as nat)
@@ -556,7 +565,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost first = made; }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
-            if covered_truth(*expr, depth as nat) && old(self).quantified is None {
+            if covered_truth(*expr, depth as nat) && proved_in(*old(self)) {
                 assert forall|i: int| 0 <= i < of.len() implies covered_truth(
                     #[trigger] of[i],
                     depth as nat + 1,
@@ -616,7 +625,7 @@ impl Lowering<'_, '_> {
             expr.is is And || expr.is is Or,
         ensures
             r@.len() == children(*expr).len(),
-            old(self).quantified is None && (forall|i: int|
+            proved_in(*old(self)) && (forall|i: int|
                 0 <= i < children(*expr).len() ==> covered_truth(#[trigger] children(*expr)[i], depth as nat + 1)) ==> {
                 &&& grows(*old(self), *final(self))
                 &&& forall|q: Asked, w: World, s: Scope, i: int|
@@ -640,7 +649,7 @@ impl Lowering<'_, '_> {
         proof_decl! {
             let ghost was = *self;
             let ghost below = depth as nat + 1;
-            let ghost all = was.quantified is None && forall|i: int|
+            let ghost all = proved_in(was) && forall|i: int|
                 0 <= i < parts@.len() ==> covered_truth(#[trigger] parts@[i], below);
         }
         proof! { lemma_still(was); }
@@ -651,7 +660,7 @@ impl Lowering<'_, '_> {
                 parts@ == children(*expr),
                 i <= parts@.len(),
                 made@.len() == i,
-                all ==> was.quantified is None && forall|i: int|
+                all ==> proved_in(was) && forall|i: int|
                     0 <= i < parts@.len() ==> covered_truth(#[trigger] parts@[i], below),
                 all ==> grows(was, *self),
                 all ==> forall|q: Asked, w: World, s: Scope, k: int|
@@ -723,7 +732,7 @@ impl Lowering<'_, '_> {
         proof_decl! { let ghost first = made; }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
-            if covered(*expr, depth as nat) && old(self).quantified is None {
+            if covered(*expr, depth as nat) && proved_in(*old(self)) {
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
                     fits(*self, ctx, q, w, s) && ready(*old(self), ctx, q, *expr, depth as nat)
@@ -757,23 +766,12 @@ impl Lowering<'_, '_> {
         self.session.written(at).starts_with('!')
     }
 
-    /// The value of a part that is a negation, a window's bound or an array.
+    /// The value of a part that is a window's bound or an array.
     // unproved(pending #5246)
     #[verus_verify(external_body)]
     fn composed_value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
         let at = expr.at;
         let made = match &expr.is {
-            Kind::Minus(of) => {
-                let of = self.value(of, ctx, depth + 1);
-                Term::call(
-                    "subtract",
-                    vec![
-                        Term::constant(Constant::Int(0))
-                            .at(self.session.place(at), self.session.via()),
-                        of,
-                    ],
-                )
-            }
             Kind::Bound(start) => {
                 let name = if *start { "window_start" } else { "window_end" };
                 Term::field(name, None)
@@ -884,6 +882,7 @@ impl Lowering<'_, '_> {
     /// box.
     #[verus_spec(r =>
         ensures
+            plainly(r.formal()),
             plain_literal(*expr) ==> *final(self) == *old(self),
             forall|q: Asked, w: World, s: Scope, depth: nat, bound: Option<Value>|
                 #![trigger worth(w, r, s, leaf(q, *expr, depth, bound))]
@@ -944,6 +943,7 @@ impl Lowering<'_, '_> {
     /// A text, which is one of two where the literal has an unknown escape.
     #[verus_spec(r =>
         ensures
+            plainly(r.formal()),
             forall|w: World, s: Scope|
                 readings@.len() == 1 ==> #[trigger] worth(w, r, s, Value::Str(readings@[0]@)),
             forall|w: World, s: Scope|
@@ -1187,8 +1187,9 @@ pub(super) open spec fn value_measure(part: Part) -> nat {
 /// `group`, list that a function reads whole), and past the limit it is a box,
 /// else a literal, a read, a box by its kind, or one that a proof of its kind
 /// says: arithmetic and `if` ([`math::covered`]), a call ([`funcs::covered`]).
-/// Each of those is `false` until it is proved.
-pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool
+    decreases part, 5nat,
+{
     if is_boolean(part.is) {
         !(part.is is Not) && covered_truth(part, depth)
     } else {
@@ -1197,32 +1198,32 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
 }
 
 /// The same of a part that is no test.
-pub(super) open spec fn covered_plain(part: Part, depth: nat) -> bool {
+pub(super) open spec fn covered_plain(part: Part, depth: nat) -> bool
+    decreases part, 3nat,
+{
     &&& simple(part)
     &&& depth >= depth_limit() || plain_literal(part) || part.is is Field || part.is is Column
-        || part.is is Variable || part.is is Count || boxy(part) || math::covered(part, depth)
-        || funcs::covered(part, depth)
+        || part.is is Variable || part.is is Count || boxy(part) || (math::is_math(part)
+        && math::covered(part, depth)) || (part.is is Call && funcs::covered(part, depth))
 }
 
 /// The same of [`Lowering::truth`]: past the limit any simple part is a box;
 /// else a literal, a field, a column, a box by its kind, `and`, `or` or `not`
 /// of parts that are covered, or one that a proof of its kind says: a comparison
 /// ([`compare::covered`]), `in` ([`lists::covered`]), a call
-/// ([`funcs::covered_truth`]), `any of` ([`exists::covered`]). `$e` and `#e` as
+/// ([`funcs::covered`]), `any of` ([`exists::covered`]). `$e` and `#e` as
 /// tests of how many there are are for later.
 pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool
-    decreases part,
+    decreases part, 4nat,
 {
     &&& simple(part)
     &&& depth >= depth_limit() || plain_literal(part) || (connective(part) && forall|i: int|
         0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> covered_truth(
             #[trigger] children(part)[i],
             depth + 1,
-        )) || part.is is Field || part.is is Column || boxy(part) || compare::covered(part, depth)
-        || lists::covered(part, depth) || funcs::covered_truth(part, depth) || exists::covered(
-        part,
-        depth,
-    )
+        )) || part.is is Field || part.is is Column || boxy(part) || (part.is is Compare
+        && compare::covered(part, depth)) || (part.is is In && lists::covered(part, depth)) || (
+    part.is is Call && funcs::covered(part, depth)) || exists::covered(part, depth)
 }
 
 /// What the lowering `l` has to be, and what `q` has to say, for a part to have
@@ -1259,7 +1260,13 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
             _ => if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
-                compare::sides_ready(l, ctx, q, part, depth) && forall|i: int|
+                compare::sides_ready(l, ctx, q, part, depth) && math::box_ready(
+                    l,
+                    ctx,
+                    q,
+                    part,
+                    depth,
+                ) && funcs::call_ready(l, ctx, q, part) && forall|i: int|
                     0 <= i < children(part).len() && is_smaller_than(children(part)[i], part)
                         ==> ready(l, ctx, q, #[trigger] children(part)[i], depth + 1)
             },
@@ -1418,8 +1425,9 @@ pub(super) open spec fn gives_value(
     ctx: Ctx,
     depth: nat,
 ) -> bool {
-    was.quantified is None ==> {
+    proved_in(was) ==> {
         &&& grows(was, is)
+        &&& plainly(r.formal())
         &&& forall|q: Asked, w: World, s: Scope|
             #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
             fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) ==> worth(
@@ -1440,7 +1448,7 @@ pub(super) open spec fn gives_truth(
     ctx: Ctx,
     depth: nat,
 ) -> bool {
-    was.quantified is None ==> {
+    proved_in(was) ==> {
         &&& grows(was, is)
         &&& forall|q: Asked, w: World, s: Scope|
             #![trigger fits(is, ctx, q, w, s), holds(q, part, depth)]

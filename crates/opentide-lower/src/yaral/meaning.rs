@@ -48,6 +48,9 @@ use fields::{
 #[cfg(verus_keep_ghost)]
 use functions::{call_value, found_in, group, letter_case, text_of};
 
+#[cfg(verus_keep_ghost)]
+use super::parts::children;
+
 pub mod asked;
 pub mod facts;
 pub mod fields;
@@ -60,6 +63,11 @@ verus! {
 /// vendor's. What is deeper is a box.
 pub open spec fn depth_limit() -> nat {
     10
+}
+
+/// The most terms above one another in arithmetic, a limit of ours too.
+pub open spec fn height_limit() -> nat {
+    22
 }
 
 /// The text of the query at a place, which a box is told.
@@ -1140,13 +1148,132 @@ pub open spec fn listed_parts(q: Asked, part: Part, depth: nat, bound: Option<Va
     }
 }
 
-/// A chain of arithmetic. More than 40 operands is past a limit of ours.
+/// The terms that a function puts above its arguments, counted by what the profile makes
+/// of it. One that is not named here puts two there at most.
+#[verifier::opaque]
+pub open spec fn call_storeys(call: Call) -> nat {
+    let name = call.name@;
+    let one = call.args@.len() <= 1;
+    if name == "strings.length"@ || name == "strings.to_lower"@ || name == "strings.to_upper"@
+        || name == "strings.reverse"@ || name == "hash.sha256"@ {
+        1
+    } else if name == "arrays.max"@ || name == "arrays.index_to_str"@ || name
+        == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name == "math.ceil"@
+        || name == "math.floor"@ || name == "math.sqrt"@ || name == "math.pow"@ || name
+        == "re.regex"@ || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name
+        == "timestamp.get_date"@ || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@
+        || name == "timestamp.as_unix_seconds"@ || (name == "arrays.min"@ && one) {
+        3
+    } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
+        || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
+        == "timestamp.get_week"@ {
+        4
+    } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
+        || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
+        == "timestamp.get_day_of_week"@ {
+        5
+    } else if name == "timestamp.get_timestamp"@ {
+        7
+    } else {
+        2
+    }
+}
+
+/// What a part takes of the room for terms above one another, but for the parts in
+/// it: a chain nests one term for each operator, `not` settles its test, and `in` asks the rows of a
+/// list.
+pub open spec fn storeys(part: Part) -> nat {
+    match part.is {
+        Kind::Math(_, rest) => rest@.len(),
+        Kind::Call(call) => call_storeys(call),
+        Kind::Not(_) => 2,
+        Kind::In(_, _, right, _) => if right.is is Column {
+            6
+        } else {
+            5
+        },
+        _ => 1,
+    }
+}
+
+/// Whether a part is a call that the profile has as a test, and stands where a test is
+/// asked for: right in `and`, `or` or `not`, or as the first of `if`. It is two terms less
+/// there than it is as a value, which settles it.
+#[verifier::opaque]
+pub open spec fn asked_there(part: Part, i: int) -> bool {
+    &&& part.is is And || part.is is Or || part.is is Not || (part.is is If && i == 0)
+    &&& 0 <= i < children(part).len()
+    &&& children(part)[i].is matches Kind::Call(call) && {
+        let name = call.name@;
+        name == "re.regex"@ || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@
+            || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
+            == "arrays.contains"@ || name == "cast.as_bool"@ || name == "math.is_increasing"@
+    }
+}
+
+/// Whether a part aggregates the rows of a group. Its value is a column that the group
+/// has, so what is in it stands elsewhere.
+#[verifier::opaque]
+pub open spec fn aggregated(part: Part) -> bool {
+    part.is matches Kind::Call(call) && stages::outcomes::is_aggregate(call.name@)
+}
+
+/// How many terms a part puts above one another, `depth` parts deep. One that is a
+/// box is one term, whatever is in it.
+pub open spec fn reach(part: Part, depth: nat) -> nat
+    decreases part, 1nat, 0nat,
+{
+    if depth >= depth_limit() {
+        1
+    } else if aggregated(part) {
+        2
+    } else {
+        let own = storeys(part) + reach_under(part, depth, children(part).len());
+        if part.is is Math && (storeys(part) >= 40 || own > height_limit()) {
+            1
+        } else {
+            own
+        }
+    }
+}
+
+/// The most that one of the first `n` parts right under a part does.
+pub open spec fn reach_under(part: Part, depth: nat, n: nat) -> nat
+    decreases part, 0nat, n,
+{
+    if 0 < n <= children(part).len() && is_smaller_than(children(part)[n - 1], part) {
+        let whole = reach(children(part)[n - 1], depth + 1);
+        let last = if whole > 2 && asked_there(part, n - 1) {
+            (whole - 2) as nat
+        } else {
+            whole
+        };
+        let before = reach_under(part, depth, (n - 1) as nat);
+        if last > before {
+            last
+        } else {
+            before
+        }
+    } else {
+        0
+    }
+}
+
+/// Whether a chain puts more terms above one another than a limit of ours.
+pub open spec fn towers(part: Part, depth: nat) -> bool {
+    storeys(part) + reach_under(part, depth, children(part).len()) > height_limit()
+}
+
+/// A chain of arithmetic. More than 40 operands is past a limit of ours, and so is
+/// one that nests too far ([`towers`]), whose box has a name of its own.
 pub open spec fn chain(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
     decreases part, 1nat,
 {
     match part.is {
         Kind::Math(first, rest) => if rest@.len() >= 40 {
             boxed_at(q, part, bound)
+        } else if towers(part, depth) {
+            boxed_as_at(q, "yaral.nesting"@, part, bound)
         } else {
             calculated(
                 value_in(q, *first, depth + 1, bound),
