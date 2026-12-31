@@ -152,7 +152,7 @@ pub(super) open spec fn row_type(name: Text, gives: Text, types: Seq<Ty>) -> Ty 
 pub(super) open spec fn plain_function(name: Text) -> bool {
     row_for(name) matches Some(e) && {
         let t = meaning::row_of("function"@, name);
-        &&& if test_called(name) {
+        &&& if test_called(name) || name == "cidr_match"@ {
             &&& e.lowers == LowersSays::Test(t)
             &&& meaning::row_is_test("function"@, name)
             &&& tidy_test(t)
@@ -432,6 +432,10 @@ pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
             0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
     }
     ||| rounding_proved(name, args)
+    ||| {
+        &&& super::networks::asks_networks(name, args.len())
+        &&& forall|i: int| 0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
+    }
     ||| {
         &&& coded_called(name, args.len())
         &&& forall|i: int|

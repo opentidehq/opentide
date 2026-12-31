@@ -20,7 +20,7 @@ use super::call_proof::{
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{first_known, lemma_first_known_push};
 use super::compared::converted;
-use super::expr::{Lower, Stands, constant, pure, pure_of, terms, uppercase, whole};
+use super::expr::{Lower, Stands, pure, pure_of, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     all_proved, bare, calls, casts, cols_of, covered, filled_row, fits, gives_box, gives_call,
@@ -34,6 +34,8 @@ use super::fits_call::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
+#[cfg(verus_keep_ghost)]
+use super::networks::{asks_networks, lemma_cidr, lemma_cidr_events, lemma_networks_box};
 use super::once::{bound, held, held_one};
 use super::rounded::is_rounding;
 use super::settled::settled;
@@ -48,7 +50,6 @@ use crate::made::{plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::profile::LowersSays;
 use crate::profile::{Given, Lowers, Profile, Row, Signature, Template, asks};
-use crate::texts::address::{addressed, as_own, every_ipv4};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
@@ -323,9 +324,13 @@ impl Lower<'_> {
             reveal_strlit("function");
             lemma_row_called(function@, args@.len());
             lemma_coded_called(function@, args@.len());
+            reveal_strlit("cidr_match");
         }
         if is_row_called(function, args.len()) && !has_options(args) {
             return self.row_call(function, args, stands);
+        }
+        if function == "cidr_match" && args.len() > 1 && !has_options(args) {
+            return self.cidr_match(args, stands);
         }
         if is_rounding(function, args.len()) && !has_options(args) {
             return self.rounded(function, args, stands);
@@ -349,6 +354,42 @@ impl Lower<'_> {
                 _ => self.function_other(function, args, at, row, stands),
             },
         }
+    }
+
+    /// `CIDR_MATCH`, or the engine asked for it.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            asks_networks("cidr_match"@, args@.len()),
+        ensures
+            keeps(*old(self), *final(self)),
+            all_proved(args@) && (forall|i: int| 0 <= i < args@.len() ==> !written_only(#[trigger] args@[i])) ==> gives_scalars(
+                *old(self),
+                r,
+                "cidr_match"@,
+                args@,
+                stands,
+            ),
+    )]
+    fn cidr_match(&mut self, args: &[Expr], stands: Stands) -> Val {
+        proof_decl! { let ghost before = *self; }
+        if let Some(of) = self.in_networks(args, stands) {
+            return of;
+        }
+        let made = self.boxed("cidr_match", args, None, stands);
+        let r = Val {
+            term: made.term,
+            ty: Ty::Bool,
+            one: false,
+        };
+        proof! {
+            lemma_cidr();
+            lemma_cidr_events();
+            if all_proved(args@) {
+                lemma_networks_box(before, made, r, args@, stands);
+            }
+        }
+        r
     }
 
     /// A call of a function of [`row_called`]. Nothing is converted around it as `filled`
@@ -571,10 +612,6 @@ impl Lower<'_> {
                 Some(of) => of,
                 None => self.boxed(function, args, None, stands),
             },
-            Lowers::Test(_) if function == "cidr_match" => match self.in_networks(args, stands) {
-                Some(of) => of,
-                None => self.boxed(function, args, None, stands),
-            },
             Lowers::Term(_) if function == "exp" => match self.power_of_e(args, stands) {
                 Some(of) => of,
                 None => self.boxed(function, args, None, stands),
@@ -647,60 +684,6 @@ impl Lower<'_> {
         Val { term, ty, one }
     }
 
-    /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
-    /// network leaves the answer unknown. `None` for a network that only the engine
-    /// reads, `fe80::1%eth0`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    fn in_networks(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
-        if args.is_empty() {
-            return None;
-        }
-        let mut given = vec![self.value(&args[0], stands)];
-        let mut i = 1;
-        while i < args.len() {
-            let block = self.value(&args[i], stands);
-            if matches!(block.ty, Ty::Null) {
-                self.leave_all_out(args);
-                return Some(constant(Constant::Missing, Ty::Null));
-            }
-            i += 1;
-            let Some(own) = own_network(&block) else {
-                given.push(block);
-                continue;
-            };
-            if !addressed(&own) {
-                return None;
-            }
-            if every_ipv4(&own) {
-                given.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
-            }
-            // An address that a log writes as IPv6 is the IPv4 one to the engine,
-            // which holds it so.
-            if let Some(mapped) = mapped_block(&own) {
-                given.push(constant(Constant::Text(mapped), Ty::Text));
-            }
-            given.push(constant(Constant::Text(own), Ty::Text));
-        }
-        Some(self.filled("function", "cidr_match", "cidr_match", given))
-    }
-
-    /// Leaves arguments out of the answer, which is null whatever they say.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn leave_all_out(&mut self, args: &[Expr]) {
-        let mut i = 0;
-        while i < args.len() {
-            self.s
-                .leave_out(args[i].outer, "the answer is null whatever it says");
-            i += 1;
-        }
-    }
-
     /// `EXP`.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
@@ -740,6 +723,7 @@ impl Lower<'_> {
         plain_operator("neg"@) && plain_operator("mod"@),
         forall|name: Text, args: nat| #[trigger] row_called(name, args) ==> plain_function(name),
         rounding_rows(),
+        plain_function("cidr_match"@),
 )]
 pub(super) fn rows() -> &'static Profile {
     super::profile()
@@ -1466,22 +1450,6 @@ pub(super) fn boxed_call(called: &str, args: Vec<Val>) -> Term {
     r
 }
 
-/// The block of IPv6 addresses that an IPv4 block maps to: `10.0.0.0/8` is
-/// `::ffff:10.0.0.0/104`.
-fn mapped_block(own: &str) -> Option<String> {
-    let (at, bits) = match own.split_once('/') {
-        Some((at, bits)) => (at, bits.parse::<u8>().ok()?),
-        None => (own, 32),
-    };
-    let address: std::net::Ipv4Addr = at.parse().ok()?;
-    (bits <= 32).then(|| format!("{}/{}", address.to_ipv6_mapped(), 96 + u16::from(bits)))
-}
-
-/// A network that is a text, as a module writes it.
-fn own_network(block: &Val) -> Option<String> {
-    block.text().map(as_own)
-}
-
 /// Each date of a value as its milliseconds, in a list. A time with more than those is a
 /// `date_nanos`, which counts in nanoseconds.
 // unproved(pending #5242)
@@ -1767,9 +1735,13 @@ mod tests {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "test_called"));
         assert_eq!(names.len(), 5);
         let fixed = fixed_types();
-        for name in &names {
-            assert!(is_test_called(name) && is_row_called(name, 2), "{name}");
-            assert!(!is_row_called(name, 1) && !is_row_called(name, 3), "{name}");
+        // `CIDR_MATCH` takes any number of networks (`networks`).
+        let networks = "cidr_match".to_owned();
+        for name in names.iter().chain([&networks]) {
+            if name != &networks {
+                assert!(is_test_called(name) && is_row_called(name, 2), "{name}");
+                assert!(!is_row_called(name, 1) && !is_row_called(name, 3), "{name}");
+            }
             let row = crate::esql::profile().row("function", name).expect("a row");
             let Lowers::Test(template) = &row.lowers else {
                 panic!("`{name}` is a test");

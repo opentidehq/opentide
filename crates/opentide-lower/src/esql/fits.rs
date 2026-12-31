@@ -466,6 +466,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_substring(e)
                 &&& agrees_list_types(cols, e)
                 &&& agrees_call_types(cols, e)
+                &&& super::networks::agrees_network_types(cols, e)
             },
     )
 }
@@ -1558,6 +1559,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_casing(q, e)
                 &&& agrees_calls(e)
                 &&& agrees_rows(q, e)
+                &&& super::networks::agrees_networks(q, e)
                 &&& agrees_rounding(q, e)
                 &&& agrees_coded(q, e)
                 &&& super::matched_proof::agrees_matches(q, e)

@@ -811,7 +811,7 @@ proof fn lemma_test_bare(l: Lower<'_>, r: Val, of: Expr, c: Call, given: Seq<Val
 }
 
 /// The arguments of a call are worth the values of its parts.
-proof fn lemma_args_worth(
+pub(super) proof fn lemma_args_worth(
     l: Lower<'_>,
     of: Expr,
     c: Call,
