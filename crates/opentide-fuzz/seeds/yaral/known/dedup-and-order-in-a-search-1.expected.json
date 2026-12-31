@@ -1,0 +1,60 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "$e.metadata.event_type = \"USER_LOGIN\"\nmatch:\n  $u\norder:\n  $u\ndedup:\n  $u\nlimit:\n  5\n",
+    "diagnostics": [
+      {
+        "code": "yaral_match_variable",
+        "severity": "error",
+        "range": "2:2-2:4",
+        "message": "`$u` is not bound in `events`: `match` groups by placeholders bound in `events`"
+      },
+      {
+        "code": "yaral_undefined_variable",
+        "severity": "error",
+        "range": "4:2-4:4",
+        "message": "`$u` in `order` is not defined by `events` or `outcome`"
+      },
+      {
+        "code": "yaral_section_order",
+        "severity": "error",
+        "range": "5:0-5:5",
+        "message": "`dedup` comes after `order`: write it before"
+      },
+      {
+        "code": "yaral_undefined_variable",
+        "severity": "error",
+        "range": "6:2-6:4",
+        "message": "`$u` in `dedup` is not defined by `events` or `outcome`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:2 variable",
+      "0:2-0:3 punctuation.delimiter",
+      "0:3-0:11 property",
+      "0:11-0:12 punctuation.delimiter",
+      "0:12-0:22 property",
+      "0:23-0:24 operator",
+      "0:25-0:37 string",
+      "1:0-1:5 keyword",
+      "1:5-1:6 punctuation.delimiter",
+      "2:2-2:4 variable",
+      "3:0-3:5 keyword",
+      "3:5-3:6 punctuation.delimiter",
+      "4:2-4:4 variable",
+      "5:0-5:5 keyword",
+      "5:5-5:6 punctuation.delimiter",
+      "6:2-6:4 variable",
+      "7:0-7:5 keyword",
+      "7:5-7:6 punctuation.delimiter",
+      "8:2-8:3 number"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

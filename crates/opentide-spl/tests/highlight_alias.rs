@@ -54,3 +54,10 @@ fn every_comparison_of_a_search_is_an_operator() {
         }
     }
 }
+
+#[test]
+fn only_rex_s_field_option_is_a_keyword_of_its_own() {
+    let src = r#"| rex field=_raw max_match=2 "(?<a>.)""#;
+    assert_eq!(capture_of(src, "field", 0), None);
+    assert_eq!(capture_of(src, "max_match", 0).as_deref(), Some("property"));
+}

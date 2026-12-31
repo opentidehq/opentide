@@ -241,6 +241,7 @@ UNREACHED: tuple[Unreached, ...] = (
             "debug_node_kinds",
             "parse_facts::conformance",
             "parse_facts::accessor_visits",
+            "parse_facts::parse_error_count",
         ),
         "the tree snapshots, the conformance tests and the corpus gate; the targets read "
         "YARA-L through `parse_facts::tree` and `lex_spans`",

@@ -310,12 +310,9 @@ fn terminal_text(line: &str, colour: Colour) -> String {
         let separator = format!(" {} ", glyphs::SEPARATOR);
         for (at, part) in rest.split(&separator).enumerate() {
             let mut value = part;
-            if at > 0 || index > 0 {
-                if at > 0 {
-                    text.append(&separator, &dim);
-                }
+            if at > 0 {
+                text.append(&separator, &dim);
                 if let Some((key, after)) = part.split_once(": ")
-                    && at > 0
                     && key
                         .chars()
                         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
@@ -495,6 +492,20 @@ mod tests {
             capture(config(false, false, false), emit),
             "warning: Elastic import window widened\nwarning: X · rule: R · status_code: 503\n"
         );
+    }
+
+    #[test]
+    fn only_a_field_name_is_styled_as_a_key() {
+        let dim = Style::new().dimmed();
+        let text = terminal_text(
+            "warning: X · status_code: 503 · not a name: y",
+            Colour::Full,
+        );
+        assert!(
+            text.contains(&format!("status_code: {dim:#}503")),
+            "{text:?}"
+        );
+        assert!(!text.contains(&format!("not a name: {dim:#}")), "{text:?}");
     }
 
     #[test]

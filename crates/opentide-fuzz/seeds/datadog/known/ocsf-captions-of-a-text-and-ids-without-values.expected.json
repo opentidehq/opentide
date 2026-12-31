@@ -1,0 +1,41 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "datadog",
+      "profile": "file"
+    },
+    "text": "@ocsf.http_request.http_method:FOO @ocsf.duration:abc @ocsf.severity_id:abc @ocsf.status_code:200 @ocsf.confidence:Hgh @ocsf.disposition:Allowd",
+    "diagnostics": [
+      {
+        "code": "datadog_ocsf_value",
+        "severity": "warning",
+        "range": "0:72-0:75",
+        "message": "`severity_id` holds a number in OCSF 1.10.0 (`@ocsf.severity_id` takes 0, 1, 2, 3, 4, 5, 6, 99), and `abc` is not one (the caption belongs in `@ocsf.severity`)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:30 property",
+      "0:30-0:31 operator",
+      "0:31-0:34 string",
+      "0:35-0:49 property",
+      "0:49-0:50 operator",
+      "0:50-0:53 string",
+      "0:54-0:71 property",
+      "0:71-0:72 operator",
+      "0:72-0:75 string",
+      "0:76-0:93 property",
+      "0:93-0:94 operator",
+      "0:94-0:97 number",
+      "0:98-0:114 property",
+      "0:114-0:115 operator",
+      "0:115-0:118 string",
+      "0:119-0:136 property",
+      "0:136-0:137 operator",
+      "0:137-0:143 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
