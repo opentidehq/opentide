@@ -11,12 +11,13 @@
 
 use opentide_esql::reading::{Call, Expr, Says};
 use opentide_semantics::canonical::get;
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 use super::call_proof::{given_type, gives_maybe_list, read_ty, word_of};
 use super::meaning::{self, Asked, has_row};
 use super::value::Ty;
+use super::widened::scalar_number;
 use crate::fill::hole_of;
 use crate::profile::{EntrySays, LowersSays, ProfileSays, SignatureSays};
 use crate::told::answer;
@@ -103,10 +104,22 @@ pub(super) open spec fn plain_function(name: Text) -> bool {
     }
 }
 
+/// What the meaning makes of what the row of such a function gives, where the call is of
+/// this type: a value of `COALESCE` is in the type of the first.
+pub open spec fn after_row(name: Text, ty: Ty, v: Value) -> Value {
+    if takes_lists(name) {
+        meaning::case_value(ty, v)
+    } else {
+        v
+    }
+}
+
 /// What the proof of such a call takes of the values it is asked for: the row gives no
 /// list of values that are none, or no list at all but for [`takes_lists`], nor a list of
-/// one or of none, which a column would hold as that value or as null; and the engine asked for the function itself, where the row's expression is too
-/// large to be written, answers what the row gives.
+/// one or of none, which a column would hold as that value or as null; a `COALESCE` of a
+/// `double` gives a number or none, and no list, which the lowering reads too (`widened`)
+/// and the proof does not; and the engine asked for the function itself, where the row's
+/// expression is too large to be written, answers what the call gives.
 #[verifier::opaque]
 pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (row_called(c.name@, c.args@.len()) ==> {
@@ -115,7 +128,12 @@ pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
         &&& !takes_lists(c.name@) || (forall|i: int|
             0 <= i < values.len() ==> !(#[trigger] values[i] is List)) ==> !(given is List)
         &&& meaning::held(given) == given
-        &&& answer(q.env, meaning::upper(c.name@), values) == given
+        &&& takes_lists(c.name@) && meaning::type_of(q.cols, of) is Double ==> scalar_number(given)
+        &&& answer(q.env, meaning::upper(c.name@), values) == after_row(
+            c.name@,
+            meaning::type_of(q.cols, of),
+            given,
+        )
     })
 }
 

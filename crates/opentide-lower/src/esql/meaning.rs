@@ -51,17 +51,12 @@
 //!   false, and this file gives -1.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
-//! - A `CASE` whose first value that is not null is a column whose type only the
-//!   mapping says, and a later value a whole number or another such column: where
-//!   the mapping says `double`, the engine casts the whole number to a double
+//! - A `CASE` or `COALESCE` whose first value that is not null is a column whose type
+//!   only the mapping says, and a later value a whole number or another such column:
+//!   where the mapping says `double`, the engine casts the whole number to a double
 //!   (`ImplicitCasting` of `Analyzer.java`), and [`case_value`] does not know the
 //!   type. Measured on 9.5.6: `CASE(c, x, 1)` of a `double` `x` is 1.0 where `c`
-//!   is false: for a whole number.
-//! - `COALESCE` whose first value that is not null is a `double`, and a later one a
-//!   whole number (`COALESCE(d, 5)`): the engine casts that to a double
-//!   (`ImplicitCasting` of `Analyzer.java`) and this file gives the whole number.
-//!   Measured on 9.5.6, with `d` a `double` column or `ROUND(TO_DOUBLE(d))`: 5.0
-//!   here 5. The type of a column is often one that only the mapping says.
+//!   is false, and `COALESCE(x, 5)` is 5.0 where `x` is null: for a whole number.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row
@@ -3198,6 +3193,9 @@ pub open spec fn called(
         // Past the type of the argument there is none (`absExact` in `Abs.java`,
         // `addExact` in `MvSum.java`).
         narrow(t, of_row(q, "function"@, name, args))
+    } else if name == "coalesce"@ {
+        // Each value is in the type of the first, as those of a `CASE` are.
+        case_value(call_of(name, types), of_row(q, "function"@, name, args))
     } else if has_row(name) {
         of_row(q, "function"@, name, args)
     } else if name == "log"@ {
@@ -3755,7 +3753,9 @@ pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
 /// 9.5.6: `CASE(c, 1.5, 1)` is 1.0 where `c` is false, and its text "1.0";
 /// `CASE(c, 1.5, n)` of 9007199254740993 is 9007199254740992.0 and of `[1, 2]`
 /// `[1.0, 2.0]`; `CASE(c, 2147483648, 1)` is 1; `CASE(c, 1, 2147483648)` and
-/// `CASE(c, 1, 2.5)` are refused.
+/// `CASE(c, 1, 2.5)` are refused. So are the values of `COALESCE`: `COALESCE(d, n)` of
+/// a null `double` `d` is 1.0 for 1 and `[1.0, 2.0]` for `[1, 2]`, `COALESCE(null, d, 5)`
+/// is 5.0, and `COALESCE(n, 2.5)` of an `integer` `n` is refused.
 pub open spec fn case_value(ty: Ty, v: Value) -> Value {
     if ty is Double {
         match v {

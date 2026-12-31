@@ -22,14 +22,15 @@ use super::fits::{
     rest_row, rows_hold, shaped, steady, typed, waits, whole_literal, written_only,
 };
 use super::fits_call::{
-    agrees_call_types, agrees_calls, agrees_rows, box_row, boxed_gives, call_pending, pending_name,
-    plain_box_row, plain_function, plain_operator, proved_name, row_called, row_for,
+    after_row, agrees_call_types, agrees_calls, agrees_rows, box_row, boxed_gives, call_pending,
+    pending_name, plain_box_row, plain_function, plain_operator, proved_name, row_called, row_for,
     row_of_operator, takes_lists,
 };
 use super::meaning::{self, Asked};
 use super::once::{held_as, holding, lemma_held, once_name, premises};
 use super::texts_proof::{lemma_call_value, lemma_part};
 use super::value::{Ty, Val};
+use super::widened::{scalar_number, widened_of};
 use crate::fill::{Hole, expression_gives, has, hole_of, number};
 use crate::form::{Argument, Boxed, Predicate, Term, Value as _};
 use crate::made::{argument_says, box_name, box_says, lemma_absent, plainly, says, says_term};
@@ -481,20 +482,56 @@ proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
         c.kind is Scalar,
         row_called(c.name@, c.args@.len()),
         agrees_rows(q, of),
+        forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i]),
     ensures
         ({
             let values = meaning::values_to(q, of, c.args@.len());
             let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
-            &&& meaning::value(q, of) == given
+            let ty = meaning::type_of(q.cols, of);
+            &&& meaning::value(q, of) == after_row(c.name@, ty, given)
             &&& !takes_lists(c.name@) || (forall|i: int|
                 0 <= i < values.len() ==> !(#[trigger] values[i] is List)) ==> !(given is List)
-            &&& answer(q.env, meaning::upper(c.name@), values) == given
+            &&& takes_lists(c.name@) && ty is Double ==> scalar_number(given)
+            &&& answer(q.env, meaning::upper(c.name@), values) == meaning::value(q, of)
         }),
 {
+    if takes_lists(c.name@) {
+        lemma_call_types(q, of, c);
+    }
     lemma_row_called(c.name@, c.args@.len());
     lemma_call_value(q, of, c);
     reveal(meaning::called);
     reveal(agrees_rows);
+}
+
+/// The types of a call's arguments, as its type is asked for and as its value is.
+proof fn lemma_call_types(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i]),
+    ensures
+        meaning::type_of(q.cols, of) == meaning::call_of(c.name@, meaning::argument_types(q, c)),
+{
+    let n = c.args@.len();
+    meaning::lemma_types_to(q.cols, of, n);
+    assert(meaning::types_to(q.cols, of, n) =~= meaning::argument_types(q, c)) by {
+        assert forall|i: int| 0 <= i < n implies meaning::types_to(q.cols, of, n)[i]
+            == meaning::argument_types(q, c)[i] by {
+            assert(meaning::type_at(q.cols, of, i) == meaning::type_of(q.cols, c.args@[i]));
+            assert(!written_only(c.args@[i]));
+            assert(meaning::written(c, i) == Some(c.args@[i]));
+        }
+    }
+}
+
+/// Whether a term is what is written around the row of a call of this type, or around the
+/// box of the function.
+pub(super) open spec fn around_row(name: Text, ty: Ty, made: Term, r: Term) -> bool {
+    if takes_lists(name) && ty is Double {
+        widened_of(made, r)
+    } else {
+        r == made
+    }
 }
 
 /// A call of [`row_called`] is worth what the meaning says: its row filled, or the
@@ -502,6 +539,7 @@ proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_row_call(
     l: Lower<'_>,
+    made: Term,
     r: Val,
     name: Text,
     args: Seq<Expr>,
@@ -523,12 +561,13 @@ pub(super) proof fn lemma_row_call(
         r.one == (!takes_lists(name) || forall|i: int|
             0 <= i < given.len() ==> (#[trigger] given[i]).one),
         boxed ==> forall|x: means::Term| #[trigger]
-            says_term(r.term.formal(), x) ==> asks(
+            says_term(made.formal(), x) ==> asks(
                 x,
                 meaning::upper(name),
                 given.map_values(|x: Val| x.term),
             ),
-        !boxed ==> row_worth(row_for(name)->0, given, r.term),
+        !boxed ==> row_worth(row_for(name)->0, given, made),
+        around_row(name, r.ty, made, r.term),
     ensures
         gives_scalars(l, r, name, args, stands),
 {
@@ -554,7 +593,7 @@ pub(super) proof fn lemma_row_call(
             &&& stays_worth(w, r.term, at, meaning::value(q, of))
             &&& r.one ==> !(meaning::value(q, of) is List)
         } by {
-            lemma_row_call_worth(l, r, of, c, given, boxed, stands, q, w, at);
+            lemma_row_call_worth(l, made, r, of, c, given, boxed, stands, q, w, at);
         }
         lemma_bare_plain(l, r, of, stands);
     }
@@ -661,6 +700,7 @@ proof fn lemma_row_shaped(l: Lower<'_>, r: Val, of: Expr, c: Call, given: Seq<Va
 #[verifier::spinoff_prover]
 proof fn lemma_row_call_worth(
     l: Lower<'_>,
+    made: Term,
     r: Val,
     of: Expr,
     c: Call,
@@ -678,12 +718,14 @@ proof fn lemma_row_call_worth(
         plain_function(c.name@),
         gives_each(l, given, c.args@, stands),
         boxed ==> forall|x: means::Term| #[trigger]
-            says_term(r.term.formal(), x) ==> asks(
+            says_term(made.formal(), x) ==> asks(
                 x,
                 meaning::upper(c.name@),
                 given.map_values(|x: Val| x.term),
             ),
-        !boxed ==> row_worth(row_for(c.name@)->0, given, r.term),
+        !boxed ==> row_worth(row_for(c.name@)->0, given, made),
+        around_row(c.name@, r.ty, made, r.term),
+        r.ty == meaning::type_of(q.cols, of),
         r.one == (!takes_lists(c.name@) || forall|i: int|
             0 <= i < given.len() ==> (#[trigger] given[i]).one),
         fits(l, q, w, at),
@@ -720,7 +762,27 @@ proof fn lemma_row_call_worth(
         }
     }
     if boxed {
-        lemma_asked_stays(w, r.term, at, meaning::upper(c.name@), given, values);
+        lemma_asked_stays(w, made, at, meaning::upper(c.name@), given, values);
+    }
+    let ty = meaning::type_of(q.cols, of);
+    assert(r.ty == ty);
+    let first = if boxed {
+        meaning::value(q, of)
+    } else {
+        meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values)
+    };
+    assert(stays_worth(w, made, at, first));
+    if takes_lists(c.name@) && ty is Double {
+        assert(scalar_number(first));
+        assert(meaning::as_double(first) == meaning::value(q, of));
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            r.term,
+            here,
+            meaning::value(q, of),
+        ) by {
+            assert(worth(w, made, here, first));
+        }
     }
 }
 

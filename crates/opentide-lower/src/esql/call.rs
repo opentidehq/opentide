@@ -35,6 +35,7 @@ use super::meaning::{self, Asked};
 use super::once::{bound, held, held_one};
 use super::rounded::is_rounding;
 use super::value::{Ty, Val};
+use super::widened::widened;
 use crate::fill::writes_again;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -360,12 +361,19 @@ impl Lower<'_> {
             Some(of) => of,
             None => boxed_call(function, values),
         };
+        proof_decl! { let ghost made = term; }
+        // Its later values are in the type of the first (`meaning::case_value`).
+        let term = if is_takes_lists(function) && matches!(ty, Ty::Double) {
+            widened(term)
+        } else {
+            term
+        };
         let r = Val { term, ty, one };
         proof! {
             reveal_strlit("function");
             assert(plain_function(function@));
             if all_proved(args@) && proved_name(function@, args@) {
-                lemma_row_call(*old(self), r, function@, args@, given, asked, stands);
+                lemma_row_call(*old(self), made, r, function@, args@, given, asked, stands);
             }
         }
         r
@@ -1316,7 +1324,8 @@ mod tests {
 
     /// What `rows` claims of the functions of `row_called` (`fits_call::plain_function`),
     /// and that the row is all that `row_call` writes, but for a large argument that it
-    /// holds around the row (`row_holding`): nothing is converted or taken from a list.
+    /// holds around the row (`row_holding`) and the cast of a `COALESCE` that is a `double`
+    /// (`widened`): nothing is converted or taken from a list.
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
