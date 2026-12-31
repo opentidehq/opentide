@@ -3831,6 +3831,18 @@ pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
     }
 }
 
+/// What a `LIKE` or `RLIKE` says of its column where one text alone matches it: `==`.
+/// The engine makes none of `LIKE ""`, but does of `RLIKE ""`.
+pub open spec fn like_facts(q: Asked, like: Like) -> Seq<Fact> {
+    let said = one_text(pattern_texts(like), like.is_regex);
+    if patterns_read(like) && subject(*like.of) is Some && said is Some && (like.is_regex
+        || said->0.len() > 0) {
+        fact(q, *like.of, Compare::Eq, Value::Str(said->0))
+    } else {
+        Seq::empty()
+    }
+}
+
 /// What the conjuncts of a chain of `AND` say of its columns.
 pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
     decreases of, 2nat, 0nat,
@@ -3853,6 +3865,18 @@ pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
         // for contradictions.
         Says::Not(x) => match x.says {
             Says::Not(y) => facts(q, *y),
+            // `NOT` of a `NOT IN` and of a `NOT LIKE` are the `IN` and the `LIKE`.
+            Says::In(y, is_not, values) => if is_not && values@.len() == 1 && subject(*y) is Some
+                && row_free(values@[0]) {
+                fact(q, *y, Compare::Eq, value(q, values@[0]))
+            } else {
+                Seq::empty()
+            },
+            Says::Like(like) => if like.is_not {
+                like_facts(q, like)
+            } else {
+                Seq::empty()
+            },
             _ => Seq::empty(),
         },
         Says::Any(parts) => if parts@.len() == 2 && folds(q, parts@[1], false) {
@@ -3869,17 +3893,8 @@ pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
         } else {
             Seq::empty()
         },
-        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && patterns_read(like)
-            && subject(*like.of) is Some && only_text(
-            pattern_texts(like)[0],
-            like.is_regex,
-        ) is Some {
-            fact(
-                q,
-                *like.of,
-                Compare::Eq,
-                Value::Str(only_text(pattern_texts(like)[0], like.is_regex)->0),
-            )
+        Says::Like(like) => if !like.is_not {
+            like_facts(q, like)
         } else {
             Seq::empty()
         },

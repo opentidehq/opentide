@@ -907,11 +907,6 @@ proof fn lemma_proved_kind(of: Expr)
             &&& !meaning::is_casing(*l.of)
             &&& meaning::patterns_read(l)
             &&& !meaning::row_free(*l.of)
-            &&& forall|i: int|
-                0 <= i < l.patterns@.len() ==> !meaning::matches_all(
-                    #[trigger] meaning::pattern_texts(l)[i],
-                    l.is_regex,
-                ) && meaning::only_text(meaning::pattern_texts(l)[i], l.is_regex) is None
         },
         of.says matches Says::Compare(_, left, right) ==> proved(*left) && proved(*right),
 {
@@ -1224,6 +1219,14 @@ proof fn lemma_no_facts(q: Asked, of: Expr)
             Says::Not(y) => {
                 assert(meaning::row_free(*x));
                 lemma_no_facts(q, *y);
+            },
+            Says::In(y, _, _) => {
+                assert(meaning::row_free(*x));
+                lemma_free_subject(*y);
+            },
+            Says::Like(like) => {
+                assert(meaning::row_free(*x));
+                lemma_free_subject(*like.of);
             },
             _ => {},
         },
