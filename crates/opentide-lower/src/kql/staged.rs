@@ -1036,16 +1036,23 @@ pub(in crate::kql) proof fn lemma_expands(of: Seq<Stage>, i: int)
     reveal(expands);
 }
 
-/// Such a stage is not covered yet, whatever its table.
-proof fn lemma_no_cover(q: Asked, t: Tabled, of: Stage)
+/// Of some stages with one that makes rows of a list not all are covered.
+proof fn lemma_no_cover(q: Asked, t: Tabled, of: Seq<Stage>)
     requires
-        of.is is Expand || of.is is Apply,
+        expands(of),
     ensures
-        !covers_stage(q, t, of),
+        !covers_stages(q, t, of, of.len()),
 {
+    hide(after_stages);
+    reveal(expands);
+    let i = choose|i: int|
+        0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
+    assert(!covers_stage(q, after_stages(q, t, of, i as nat), of[i]));
 }
 
 /// Of such stages nothing is covered yet.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub(in crate::kql) proof fn lemma_not_covered(
     k: Kql,
     from: Table,
@@ -1058,14 +1065,11 @@ pub(in crate::kql) proof fn lemma_not_covered(
     ensures
         walks_stages(k, from, after, to, of),
 {
-    hide(covers_stage);
+    hide(covers_stages);
     hide(after_stages);
     hide(works);
     hide(sees);
     hide(carries);
-    reveal(expands);
-    let i = choose|i: int|
-        0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger works(k, from, q, t), sees(q, w)]
         works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) implies carries(
@@ -1077,8 +1081,7 @@ pub(in crate::kql) proof fn lemma_not_covered(
         t,
         after_stages(q, t, of, of.len()),
     ) by {
-        lemma_no_cover(q, after_stages(q, t, of, i as nat), of[i]);
-        assert(covers_stage(q, after_stages(q, t, of, i as nat), of[i]));
+        lemma_no_cover(q, t, of);
     }
 }
 
