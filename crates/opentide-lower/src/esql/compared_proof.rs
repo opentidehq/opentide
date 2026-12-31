@@ -646,7 +646,7 @@ proof fn lemma_same_key(x: Value, r: Value)
 
 /// A reading that a value equals is the one `meaning` takes.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(60)]
 proof fn lemma_reading_taken(s: Text, v: Value, i: int)
     requires
         read_as_meant(s),
