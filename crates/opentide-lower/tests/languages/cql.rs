@@ -2174,3 +2174,18 @@ fn a_table_has_the_columns_that_its_include_quotes_in_backticks() {
     );
     assert!(!made.contains("\"box\":\"match\""), "{made}");
 }
+
+/// functions-definetable: `include` lists the columns, each parameter once, and a table has a
+/// name. A pattern among the columns, a parameter written twice and an empty name are what no
+/// page says anything of, so such a call is a box.
+#[test]
+fn a_table_that_no_page_writes_is_a_box() {
+    for table in [
+        r#"defineTable(query={t=def}, name="", include=[u])"#,
+        r#"defineTable(query={t=def}, name="roles", include=["u*"])"#,
+        r#"defineTable(query={t=def}, name="roles", include=[u], include=[role])"#,
+    ] {
+        let made = module(&format!("{table} | t=use"));
+        assert!(made.contains(r#""box":"defineTable""#), "{table}: {made}");
+    }
+}

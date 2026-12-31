@@ -1,11 +1,12 @@
-//! `defineTable()`: the events go on as they are.
+//! `defineTable()` without `start` or `end`: the events go on as they are, or it is a box.
 //!
 //! "Executes a subquery that generates an in-memory, ad-hoc table based on its results" and
 //! "Must Come Before Main query" (functions-definetable). The usual form (`query`, `name` and
-//! `include`) is proved here: the stage changes no event, and its subquery is one that the
-//! pages read, one call deeper. Which rows the table has is said where a function reads it,
-//! and those (`match()`, `readFile()`) are not proved yet. A call with `start`, `end`, a
-//! `*` or another form is left to `join_entry`.
+//! `include`) is lowered and proved here: the stage changes no event, and its subquery is one
+//! that the pages read, one call deeper. Which rows the table has is said where a function
+//! reads it, and those (`match()`, `readFile()`) are not proved yet. Every other call without
+//! `start` and `end` is a box, and no lookup file is meant where its name is read. A call with
+//! a window of its own is left to `join_entry`.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -17,6 +18,8 @@ use crate::form::{Plan, Term};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::boxes::lemma_no_keys;
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::chain::lemma_behind_closed;
+#[cfg(verus_keep_ghost)]
 use super::super::super::flow::chain::{first_layout, lemma_searched_closed, lemma_source_flows};
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::sort_nodes::lemma_weaker;
@@ -26,6 +29,8 @@ use super::super::super::flow::ways::columns;
 use super::super::super::flow::{May, flows};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::DEPTH as DEPTH_READ;
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::boxes::left_open;
 #[cfg(verus_keep_ghost)]
 use super::super::super::stages::read::branches::chain_tried;
 #[cfg(verus_keep_ghost)]
@@ -42,6 +47,8 @@ use super::super::super::steps::written::{each_once, given, names_written, text_
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Names, lemma_more_names, table_of};
+#[cfg(verus_keep_ghost)]
+use crate::words::BoxRows;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 
@@ -239,6 +246,86 @@ impl Lowerer<'_> {
         flow
     }
 
+    /// `defineTable()` without a window of its own. Whether the call is one; where it is not,
+    /// the flow and the plans are as they were.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            !r ==> *final(flow) == *old(flow) && final(self).plans() == old(self).plans(),
+            r ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|s: Stage|
+                    (join_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
+                        && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    pub(super) fn define_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        if call.name.as_str() != "defineTable"
+            || call.get("start").is_some()
+            || call.get("end").is_some()
+        {
+            return false;
+        }
+        if !self.define_usual(call, flow, at) {
+            self.define_boxed(call, flow, at);
+        }
+        true
+    }
+
+    /// No lookup file is meant where the name of a `defineTable()` that is not lowered is
+    /// read.
+    #[verus_spec(
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+    )]
+    pub(in crate::cql) fn shadow_table(&mut self, call: &Call, at: ByteSpan) {
+        if let Some(name) = call.literal("name") {
+            let table = Table {
+                plan: None,
+                columns: None,
+                at: self.s.place(at),
+            };
+            if let Some(old) = self.tables.insert(name, table) {
+                self.unread(&old);
+            }
+        }
+    }
+
+    /// A `defineTable()` that is not lowered: a box, which leaves anything open.
+    #[verus_spec(
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            exists|s: Stage| is_box(s) && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    fn define_boxed(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+        proof_decl! { let ghost was = flow.may(); }
+        self.shadow_table(call, at);
+        self.box_call(call, flow, at);
+        proof! {
+            let (rows, fields) = choose|rows: BoxRows, fields: Option<Set<Text>>|
+                flow.may() == behind(was, #[trigger] left_open(rows, fields));
+            let s = left_open(rows, fields);
+            assert(is_box(s));
+            lemma_behind_closed(was, s);
+        }
+    }
+
     /// `defineTable()` in its usual form. Whether the call is of it; where it is not, the
     /// flow and the plans are as they were.
     #[verus_spec(r =>
@@ -267,7 +354,7 @@ impl Lowerer<'_> {
         )
     )]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
-    pub(super) fn define_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+    fn define_usual(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         proof_decl! {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, had) = (flow.may(), self.plans());
