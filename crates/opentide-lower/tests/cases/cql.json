@@ -11388,6 +11388,89 @@
   ]
  },
  {
+  "name": "a case in a branch of a case takes each event once",
+  "query": "case { x=b | case { t := 1 | x=b ; * } ; * | w := 1 } | table([x, t, w], sortby=x, order=asc)",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "w": 1
+   },
+   {
+    "x": "b",
+    "t": 1
+   }
+  ]
+ },
+ {
+  "name": "a time that one branch sets is not taken from the events of the others",
+  "query": "case { x=a | z := \"1\" | @timestamp := z ; * } | @timestamp > 0",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an event without the field that sets its time keeps its time",
+  "query": "@timestamp := x | head(1) | table([n])",
+  "covers": [
+   "function::head"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "fields": {
+     "n": "a"
+    }
+   },
+   {
+    "fields": {
+     "n": "b",
+     "x": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "b"
+   }
+  ]
+ },
+ {
   "name": "a row that every later filter refuses is dropped",
   "query": "case { x := a | x = 1; y := b | y = 1 }",
   "covers": [

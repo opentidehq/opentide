@@ -14,12 +14,13 @@
 //! refuses falls to the next branch as it came to the statement. So the rows are
 //! numbered in `$row` before the first branch. Each branch reads the rows that are
 //! left, its plan gives those it takes, and an anti join on `$row` takes these out of
-//! the rows that the next branch reads. The result is the union again.
+//! the rows that the next branch reads. The result is the union again. A statement
+//! inside a branch numbers its rows in a column of its own.
 //!
 //! In a union a column is one thing. A name is a number, and every row has it, only
-//! where that is so of every branch. Where one branch took `@timestamp` away and
-//! another did not, the second writes it as a column, so that its rows still have
-//! it. Each event keeps its place among the others, so the rows stay ordered by the
+//! where that is so of every branch. Where one branch made a column of `@timestamp`,
+//! `@ingesttimestamp` or `@id`, or took `@timestamp` away, each other branch that
+//! has the field writes it as a column, so that its rows still have it. Each event keeps its place among the others, so the rows stay ordered by the
 //! columns they were ordered by before the statement, which are the module's own and
 //! which no stage of a branch writes.
 //!
@@ -388,30 +389,42 @@ impl Lowerer<'_> {
         mut columns: Vec<Columns>,
         at: ByteSpan,
     ) {
-        // Where one branch took the time away, the others write it, or theirs would
-        // be read from a column that their rows do not have.
-        let taken = columns.iter().any(|cols| cols.no_time);
-        let arms = arms
-            .into_iter()
-            .zip(&mut columns)
-            .map(|(plan, cols)| {
-                if !taken || cols.no_time || cols.made.contains("@timestamp") {
-                    return plan;
-                }
-                let mut arm = Flow::new(plan);
-                arm.cols = std::mem::take(cols);
-                let (value, number) = self.read("@timestamp", &arm.cols, at);
-                self.set(&mut arm, at, "@timestamp", value, number);
-                *cols = arm.cols;
-                arm.plan
-            })
-            .collect();
+        let arms = self.aligned(arms, &mut columns, at);
         flow.plan = self.at(Plan::union(arms), at);
         self.merged(flow, &columns, at);
         // Each event keeps its place among the others. The columns that the rows
         // are ordered by are the module's own, which no stage of a branch writes.
         flow.cols.sorted.clone_from(&before.sorted);
         flow.cols.lost = before.lost;
+    }
+
+    /// Writes, in each branch, the fields of the event that another branch made a
+    /// column of or took away: after the union, such a name is read as that column
+    /// for every row.
+    fn aligned(&mut self, mut arms: Vec<Plan>, columns: &mut [Columns], at: ByteSpan) -> Vec<Plan> {
+        for name in ["@timestamp", "@ingesttimestamp", "@id"] {
+            // Only a time can be taken away and the rows still be events.
+            let time = name == "@timestamp";
+            let column = columns
+                .iter()
+                .any(|cols| cols.made.contains(name) || (time && cols.no_time));
+            if !column {
+                continue;
+            }
+            for (plan, cols) in arms.iter_mut().zip(columns.iter_mut()) {
+                let gone = if time { cols.no_time } else { cols.changed };
+                if gone || cols.made.contains(name) {
+                    continue;
+                }
+                let mut arm = Flow::new(std::mem::replace(plan, Plan::named("")));
+                arm.cols = std::mem::take(cols);
+                let (value, number) = self.read(name, &arm.cols, at);
+                self.set(&mut arm, at, name, value, number);
+                *cols = arm.cols;
+                *plan = arm.plan;
+            }
+        }
+        arms
     }
 
     /// The columns after the branches. Where a name is an array in one and not in
@@ -425,7 +438,9 @@ impl Lowerer<'_> {
     /// The plan of branches with a stage that leaves rows out: each reads the
     /// rows that those before it did not give.
     fn late(&mut self, flow: &mut Flow, branches: Vec<Branch>, at: ByteSpan) {
-        let number = self.at(Aggregate::new("$row", Agg::RowNumber), at);
+        // A statement inside a branch numbers its own rows, beside those around it.
+        let column = format!("$row{}", self.depth);
+        let number = self.at(Aggregate::new(&column, Agg::RowNumber), at);
         self.node(flow, at, |plan| {
             plan.window(Keys::None, Order::default(), Frame::All, vec![number])
         });
@@ -446,7 +461,7 @@ impl Lowerer<'_> {
             columns.push(arm.cols);
             let given = self.name("branch");
             let given = self.s.plan(&given, arm.plan, true);
-            let row = || self.at(Term::field("$row", None), branch.at);
+            let row = || self.at(Term::field(&column, None), branch.at);
             let same = Keys::by(vec![(row(), row())], MissingKey::Drop);
             let rest = self.at(given.again(), branch.at);
             self.node(flow, branch.at, |plan| {

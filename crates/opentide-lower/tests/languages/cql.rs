@@ -724,6 +724,15 @@ fn a_branch_that_drops_the_time_leaves_the_other_branches_theirs() {
     assert!(!none.contains(r#"["@timestamp","#), "{none}");
 }
 
+/// A statement inside a branch numbers its rows beside those of the statement around
+/// it, whose anti join reads its own numbers.
+#[test]
+fn a_case_in_a_branch_numbers_its_rows_in_a_column_of_its_own() {
+    let made = module("case { x=b | case { t := 1 | x=b ; * } ; * | w := 1 }");
+    assert!(made.contains(r#""$row0""#), "{made}");
+    assert!(made.contains(r#""$row1""#), "{made}");
+}
+
 /// After the branches of `case`, a column is one thing: where one branch makes an
 /// array of a name and another does not, the stage is a box, and a name is a number
 /// only where every branch makes it one.
