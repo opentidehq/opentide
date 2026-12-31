@@ -89,6 +89,8 @@ mod sorting_proof;
 mod sorts_proof;
 mod sources;
 #[cfg(verus_keep_ghost)]
+mod sources_proof;
+#[cfg(verus_keep_ghost)]
 mod staged;
 #[cfg(verus_keep_ghost)]
 mod stages;

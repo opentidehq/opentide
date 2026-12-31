@@ -1,41 +1,184 @@
 //! `FROM`, `ROW`, `TS`, the subqueries of `FROM`, `FORK` and `LOOKUP JOIN`.
 //!
 //! Verus: pending #5242
+//!
+//! A `FROM` or `TS` of indices and `ROW` are proved in the frame of `staged` against
+//! `stages::from_command` and `stages::row_command`: see `sources_proof`.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Does, Join, Pipeline, Source, Step};
+use opentide_esql::reading::{Does, Field, Join, Pipeline, Source, Step};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
 
-use super::expr::{Column, Env, Lower};
+#[cfg(verus_keep_ghost)]
+use super::columns_proof::tidy;
+#[cfg(verus_keep_ghost)]
+use super::evaluated_proof::{chained, covers_eval, eval_given, eval_ok, eval_static};
+use super::expr::{Column, Columns, Env, Lower};
+#[cfg(verus_keep_ghost)]
+use super::fits::{cols_of, extends, known_of};
 use super::sorted::Pipe;
+#[cfg(verus_keep_ghost)]
+use super::sorted_proof::turned;
+#[cfg(verus_keep_ghost)]
+use super::sources_proof::{
+    events_ok, from_columns, from_may, is_one_row, is_plain, lemma_gives_from, lemma_gives_row,
+    lemma_row_covers, metadata_of, one_row, plain_metadata, row_start, says_ecs, writes_rows,
+};
+#[cfg(verus_keep_ghost)]
+use super::staged::{How, gives};
+#[cfg(verus_keep_ghost)]
+use super::stages::{Flow, closed};
 use super::value::{Ty, stored};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Keys, Plan, Term, Why};
 use crate::words::{BoxRows, Clash, JoinKind, ListKey, MissingKey};
 
-impl Lower<'_> {
-    // unproved(pending #5242)
-    pub(super) fn source(&mut self, step: &Step, pipe: &mut Pipe) -> Plan {
-        match &step.does {
-            Does::From(of) => self.from(of, step.at),
-            Does::Row(fields) => {
-                pipe.most = Some(1);
-                let row = Plan::values(Vec::new(), vec![Vec::new()]);
-                self.eval(row, step.at, fields, "row")
-            }
-            Does::Other(of) => {
-                self.env.open = true;
-                let args = self.given(&of.parts);
-                self.boxed_stage(step.at, &of.name, args, BoxRows::Any, Vec::new(), None)
-            }
-            // What is too deep to read; no other command starts a query.
-            _ => {
-                self.env.open = true;
-                self.unread(step.at, Vec::new())
-            }
+/// Whether a list has a name.
+#[verus_spec(r =>
+    ensures
+        r == metadata_of(of@).contains(name@),
+)]
+fn names(of: &[String], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] of@[j])@ != name@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if of[i].as_str() == name {
+            proof! { assert(metadata_of(of@)[i as int] == name@); }
+            return true;
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|j: int| 0 <= j < of@.len() implies metadata_of(of@)[j] != name@ by {
+            assert(of@[j]@ != name@);
         }
     }
+    false
+}
 
-    // unproved(pending #5242)
+/// Whether a source is of indices alone, with no metadata but `_id` and `_index`, which
+/// the module's events have.
+#[verus_spec(r =>
+    ensures
+        r == is_plain(*of),
+)]
+fn plain(of: &Source) -> bool {
+    if of.indices.is_empty() || !of.subqueries.is_empty() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.metadata@.len(),
+            forall|j: int| 0 <= j < i ==> plain_metadata((#[trigger] of.metadata@[j])@),
+        decreases of.metadata@.len() - i,
+    ))]
+    while i < of.metadata.len() {
+        if of.metadata[i].as_str() != "_id" && of.metadata[i].as_str() != "_index" {
+            proof! { assert(!plain_metadata(of.metadata@[i as int]@)); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[verus_verify]
+impl Lower<'_> {
+    /// `FROM` and `TS`.
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            is_plain(*of) && old(self).env.columns.0@.len() == 0 ==> {
+                &&& final(self).s == old(self).s
+                &&& final(self).carried == old(self).carried
+                &&& final(self).aggs == old(self).aggs
+                &&& cols_of(final(self).env) == from_columns(metadata_of(of.metadata@), old(self).env.ecs)
+                &&& forall|h: How| #![trigger events_ok(h.t)]
+                    events_ok(h.t) && says_ecs(*of, old(self).env.ecs) ==> gives(
+                        r.formal(),
+                        h,
+                        cols_of(final(self).env),
+                        of.is_series,
+                        turned(Seq::empty(), from_may(h.t, *of)),
+                    ) && tidy(r.formal(), h, cols_of(final(self).env))
+            },
+    )]
     pub(super) fn from(&mut self, of: &Source, at: ByteSpan) -> Plan {
+        if !plain(of) || !self.env.columns.0.is_empty() {
+            return self.many_sources(of, at);
+        }
+        let plan = Plan::source(&of.indices);
+        proof_decl! {
+            let ghost node = plan.formal();
+            let ghost ecs = self.env.ecs;
+            let ghost asked = metadata_of(of.metadata@);
+        }
+        let r = plan.at(self.s.place(at), self.s.via());
+        let mut columns = Columns(Vec::new());
+        proof! {
+            reveal_with_fuel(known_of, 1);
+            assert(known_of(columns.0@) =~= Map::<Text, super::meaning::Column>::empty());
+        }
+        let time = Column {
+            stored: "$time".to_owned(),
+            ty: Ty::Time,
+            one: true,
+        };
+        columns.insert("@timestamp".to_owned(), time);
+        if names(&of.metadata, "_id") {
+            let column = Column {
+                stored: "$id".to_owned(),
+                ty: Ty::Text,
+                one: true,
+            };
+            columns.insert("_id".to_owned(), column);
+        }
+        if names(&of.metadata, "_index") {
+            let column = Column {
+                stored: "$source".to_owned(),
+                ty: Ty::Text,
+                one: true,
+            };
+            columns.insert("_index".to_owned(), column);
+        }
+        self.env = Env {
+            columns,
+            open: true,
+            ecs: self.env.ecs,
+            clock: false,
+            series: of.is_series,
+        };
+        proof! {
+            assert(cols_of(self.env).known =~= from_columns(asked, ecs).known);
+            assert(cols_of(self.env) == from_columns(asked, ecs));
+            assert forall|h: How| #![trigger events_ok(h.t)]
+                events_ok(h.t) && says_ecs(*of, ecs) implies gives(
+                    r.formal(), h, cols_of(self.env), of.is_series,
+                    turned(Seq::empty(), from_may(h.t, *of)),
+                ) && tidy(r.formal(), h, cols_of(self.env)) by {
+                lemma_gives_from(node, r.formal(), h, *of, ecs);
+            }
+        }
+        r
+    }
+
+    /// A `FROM` of several inputs, or with metadata that no event has.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+    )]
+    fn many_sources(&mut self, of: &Source, at: ByteSpan) -> Plan {
         let mut inputs = Vec::new();
         let mut env = std::mem::take(&mut self.env);
         env.open = true;
@@ -73,6 +216,99 @@ impl Lower<'_> {
             inputs.push((plan, std::mem::take(&mut self.env)));
         }
         self.united(inputs)
+    }
+
+    /// `ROW`: one row, whose columns the fields set.
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            (final(self).aggs is None) == (old(self).aggs is None),
+            extends(*old(self), *final(self)),
+            final(pipe).most == Some(1u32),
+            final(pipe).order == old(pipe).order,
+            cols_of(old(self).env) == closed(Map::empty()) ==> exists|flags: Seq<bool>|
+                #![trigger flags.len()]
+                flags.len() == fields@.len() && forall|h: How|
+                    #![trigger eval_static(h.t, closed(Map::empty()), fields@, flags)]
+                    eval_given(h, *old(self), fields@)
+                        && eval_static(h.t, closed(Map::empty()), fields@, flags)
+                        && eval_ok(h.t, closed(Map::empty()), fields@, flags, one_row())
+                        ==> gives(
+                            r.formal(),
+                            How { t: h.t, named: final(self).s.named() },
+                            cols_of(final(self).env),
+                            false,
+                            chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
+                        ),
+    )]
+    pub(super) fn row(&mut self, at: ByteSpan, fields: &[Field], pipe: &mut Pipe) -> Plan {
+        pipe.most = Some(1);
+        let (columns, rows) = (Vec::new(), vec![Vec::new()]);
+        proof_decl! { let ghost (named, set) = (columns@, rows@); }
+        let row = Plan::values(columns, rows);
+        proof! {
+            assert(set[0]@.len() == 0);
+            assert(writes_rows(row.formal(), named, set));
+            assert(is_one_row(row.formal()));
+            assert forall|h: How, flags: Seq<bool>| #[trigger]
+                eval_ok(h.t, closed(Map::empty()), fields@, flags, one_row()) implies covers_eval(
+                    row.formal(), h, closed(Map::empty()), fields@, flags,
+                ) by {
+                lemma_row_covers(row.formal(), h, fields@, flags);
+            }
+            assert forall|h: How| #[trigger]
+                gives(row.formal(), h, closed(Map::empty()), false, row_start()) by {
+                lemma_gives_row(row.formal(), h);
+            }
+        }
+        proof_decl! {
+            let ghost (start, node) = (*self, row.formal());
+        }
+        let r = self.eval(row, at, fields, "row");
+        proof! {
+            let cols = closed(Map::empty());
+            if cols_of(start.env) == cols {
+                let flags = choose|flags: Seq<bool>| #![trigger flags.len()]
+                    flags.len() == fields@.len() && forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                        #![trigger gives(node, h, cols, series, may), eval_static(h.t, cols, fields@, flags)]
+                        eval_given(h, start, fields@) && gives(node, h, cols, series, may)
+                            && eval_static(h.t, cols, fields@, flags)
+                            && covers_eval(node, h, cols, fields@, flags) ==> gives(
+                                r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), series,
+                                chained(may, h.t, fields@, flags, fields@.len() as nat),
+                            );
+                assert(flags.len() == fields@.len());
+                assert forall|h: How| #![trigger eval_static(h.t, cols, fields@, flags)]
+                    eval_given(h, start, fields@) && eval_static(h.t, cols, fields@, flags)
+                        && eval_ok(h.t, cols, fields@, flags, one_row()) implies gives(
+                            r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env), false,
+                            chained(row_start(), h.t, fields@, flags, fields@.len() as nat),
+                        ) by {
+                    assert(gives(node, h, cols, false, row_start()));
+                }
+            }
+        }
+        r
+    }
+}
+
+impl Lower<'_> {
+    // unproved(pending #5242)
+    pub(super) fn source(&mut self, step: &Step, pipe: &mut Pipe) -> Plan {
+        match &step.does {
+            Does::From(of) => self.from(of, step.at),
+            Does::Row(fields) => self.row(step.at, fields, pipe),
+            Does::Other(of) => {
+                self.env.open = true;
+                let args = self.given(&of.parts);
+                self.boxed_stage(step.at, &of.name, args, BoxRows::Any, Vec::new(), None)
+            }
+            // What is too deep to read; no other command starts a query.
+            _ => {
+                self.env.open = true;
+                self.unread(step.at, Vec::new())
+            }
+        }
     }
 
     /// The rows of several inputs, each column under one name.
