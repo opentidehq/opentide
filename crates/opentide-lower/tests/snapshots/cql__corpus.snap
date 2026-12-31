@@ -19,6 +19,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      4  box ipLocation (closed)
      4  open cql:correlate_time
      3  box kvParse (unsupported)
+     3  box parseTimestamp (unsupported)
      3  box round (unsupported)
      3  open cql:bucket_origin
      3  open cql:empty_aggregate

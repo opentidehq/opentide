@@ -45,9 +45,10 @@ use super::meaning::{Asked, args_of, field, millis, open_name, other};
 use super::seen::{lemma_field_seen, lemma_seen};
 use super::texts::chosen_if;
 use super::values::Claim;
-use super::{Columns, Lowerer};
+use super::{Columns, Lowerer, saved};
 use opentide_cql::reading::Call;
 
+mod epochs;
 mod made;
 pub(super) mod shown;
 mod weeks;
@@ -236,6 +237,17 @@ fn reads_zone_field(query: &str) -> bool {
         .split("time:")
         .skip(1)
         .any(|after| !after.starts_with("dayofmonth"))
+}
+
+/// Whether a query, or a saved search it calls, may read what `parseTimestamp()` writes
+/// beside its value: it names `@timezone` or `@error`, or has a function of a part of a
+/// time, whose zone is the former's.
+pub(super) fn reads_stamp_fields(query: &str, saved: &saved::Saved) -> bool {
+    ["@timezone", "@error"]
+        .iter()
+        .any(|n| query.contains(n) || saved.mentions(n))
+        || reads_zone_field(query)
+        || saved.any(reads_zone_field)
 }
 
 /// The short English names of the months, as `MMM` writes them.
