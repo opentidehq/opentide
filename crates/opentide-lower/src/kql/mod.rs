@@ -42,12 +42,16 @@ pub(super) mod meaning;
 mod member;
 #[cfg(verus_keep_ghost)]
 mod minus;
+#[cfg(verus_keep_ghost)]
+mod narrowed;
 mod outline;
 mod own;
 mod parse;
 #[cfg(verus_keep_ghost)]
 mod projected;
 mod read;
+#[cfg(verus_keep_ghost)]
+mod renamed;
 mod rows;
 mod scalar;
 mod searched;

@@ -449,7 +449,7 @@ proof fn lemma_below(of: Value, name: Text, most: nat)
 }
 
 /// What a row has under such a name.
-proof fn lemma_held(row: Record, name: Text)
+pub(in crate::kql) proof fn lemma_held(row: Record, name: Text)
     requires
         in_order(row),
         !name.contains('.'),
@@ -556,7 +556,7 @@ proof fn lemma_between(vs: Seq<Fate<Value>>, all: Seq<Fate<Value>>, kept: Seq<bo
 }
 
 /// A record filled from nothing with columns of names that are all apart has each.
-proof fn lemma_filled(of: Record, names: Seq<Text>)
+pub(in crate::kql) proof fn lemma_filled(of: Record, names: Seq<Text>)
     requires
         of.len() == names.len(),
         forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).0 == names[i],
