@@ -11,53 +11,14 @@ use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline, Stage};
 
 use crate::esql::value::stored;
-use crate::form::{Choice, Op, Predicate, Term};
+use crate::form::{Choice, Predicate, Term};
 use crate::words::{DropKeep, Maps, Truth};
 
-use super::elements::{ELEMENTS, flat};
-use super::expr::Ty;
 use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, Flow, Lowerer};
 
 impl Lowerer<'_> {
-    /// The elements of an array from one place on, up to the first gap, and to
-    /// another place where one is given. An event without them has none.
-    pub(super) fn elements(
-        &mut self,
-        name: &str,
-        cols: &Columns,
-        (from, to): (u32, Option<u32>),
-        at: ByteSpan,
-    ) -> Term {
-        if from == 0 && to.is_none() {
-            return self.all_elements(name, cols, at);
-        }
-        if cols.lists.contains(name) {
-            let list = self.at(Term::field(&listed(name), None), at);
-            let none = self.at(Term::call("list", Vec::new()), at);
-            let list = self.at(Term::call("coalesce", vec![list, none]), at);
-            let count = to.map_or(i64::from(i32::MAX), |to| {
-                i64::from(to.saturating_sub(from)) + 1
-            });
-            let start = self.whole(from.into(), at);
-            let count = self.whole(count, at);
-            return self.at(Term::call("slice", vec![list, start, count]), at);
-        }
-        let past = from.saturating_add(ELEMENTS);
-        let end = match to.map(|to| to.saturating_add(1)) {
-            Some(end) if end <= past => end,
-            _ => {
-                self.bounded();
-                past
-            }
-        };
-        let values = (from..end)
-            .map(|index| self.read(&format!("{name}[{index}]"), cols, at).0)
-            .collect();
-        self.up_to_gap(values, at)
-    }
-
     /// A pipeline over one element, which goes by the name `var`.
     fn element_test(
         &mut self,
@@ -147,7 +108,7 @@ impl Lowerer<'_> {
                 let of = call.get("function")?.clone();
                 let test = self.element_test(call, &of, &element, cols)?;
                 let settled = self.at(Predicate::settle(test), at);
-                let list = self.elements(&name, cols, (0, None), at);
+                let list = self.all_elements(&name, cols, at);
                 Term::call("list_filter", vec![list])
                     .with("as", element.as_str())
                     .with("where", settled)
@@ -157,7 +118,7 @@ impl Lowerer<'_> {
                 if !call.only(&["array", "values"]) {
                     return None;
                 }
-                let list = self.elements(&name, cols, (0, None), at);
+                let list = self.all_elements(&name, cols, at);
                 let values = call.all("values");
                 let values = values.iter().map(|v| self.arg_value(v, cols).0).collect();
                 // One without a value is skipped, as a list does.
@@ -179,55 +140,6 @@ impl Lowerer<'_> {
         }
         flow.cols.set_list(&name);
         self.node(flow, at, |plan| plan.map(vec![(listed(&name), list)]));
-    }
-
-    /// `array:length()`, which is 0 for what is no array.
-    pub(super) fn array_length(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["array", "as"]) {
-            return None;
-        }
-        let name = self.array(call, "array")?;
-        let list = self.elements(&name, cols, (0, None), call.at);
-        Some((Term::call("size", vec![list]), Ty::Num))
-    }
-
-    /// `concatArray()`: no field where the first element is missing.
-    pub(super) fn concat_array(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "from", "to", "separator", "prefix", "suffix", "as"]) {
-            return None;
-        }
-        let at = call.at;
-        let name = call.literal("field")?;
-        let name = flat(&name).unwrap_or(name);
-        let place = |parameter: &str| match call.get(parameter) {
-            None => Some(None),
-            Some(a) => a.literal()?.parse::<u32>().ok().map(Some),
-        };
-        let (from, to) = (place("from")?.unwrap_or(0), place("to")?);
-        if to.is_some_and(|to| to < from) || from > 1_000_000 {
-            return None;
-        }
-        let written = |parameter: &str| match call.get(parameter) {
-            None => Some(String::new()),
-            Some(a) => a.literal(),
-        };
-        let (by, prefix, suffix) = (
-            written("separator")?,
-            written("prefix")?,
-            written("suffix")?,
-        );
-        let list = self.elements(&name, cols, (from, to), at);
-        let count = self.at(Term::call("size", vec![list.again()]), at);
-        let zero = self.whole(0, at);
-        let some = self.at(Predicate::test(count, Op::Gt, vec![zero], Truth::False), at);
-        let by = self.at(Term::text(&by), at);
-        let mut text = self.at(Term::call("join", vec![list, by]), at);
-        if !prefix.is_empty() || !suffix.is_empty() {
-            let prefix = self.at(Term::text(&prefix), at);
-            let suffix = self.at(Term::text(&suffix), at);
-            text = self.at(Term::call("concat", vec![prefix, text, suffix]), at);
-        }
-        Some((Term::choose(vec![(some, text)], None), Ty::Str))
     }
 
     /// Whether the query reads the fields of an array's elements, or an array
@@ -261,7 +173,7 @@ impl Lowerer<'_> {
         {
             return self.box_call(call, flow, at);
         }
-        let list = self.elements(&field, &flow.cols, (0, None), at);
+        let list = self.all_elements(&field, &flow.cols, at);
         // A row without the array is one that the vendor says nothing of.
         let empty = Choice::open(
             &self.profile.unknown("split_empty"),
@@ -325,7 +237,7 @@ impl Lowerer<'_> {
             && group.name == "groupBy"
         {
             let changed = flow.cols.changed;
-            let list = self.elements(&name, &flow.cols, (0, None), at);
+            let list = self.all_elements(&name, &flow.cols, at);
             self.expanded(flow, at, &var, list, DropKeep::Drop.into());
             flow.cols.changed = changed;
             return self.group_by(group, flow, at);
@@ -337,7 +249,7 @@ impl Lowerer<'_> {
         if self.folded(&function, &inner, &mut folds).is_none() {
             return self.box_call(call, flow, at);
         }
-        let list = self.elements(&name, &flow.cols, (0, None), at);
+        let list = self.all_elements(&name, &flow.cols, at);
         self.expanded(flow, at, &var, list, DropKeep::Drop.into());
         self.grouped(flow, at, Vec::new(), None, folds);
     }

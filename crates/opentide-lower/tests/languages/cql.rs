@@ -543,6 +543,51 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     }
 }
 
+/// The functions of an array that give one value are read where their pages say: an element
+/// of `array:exists()` without `var` goes by the array's name, a parameter is an open value,
+/// and a name with square brackets is no base name for `concatArray()`.
+#[test]
+fn a_function_of_an_array_is_read_where_its_page_says() {
+    boxes(
+        "array:exists",
+        &[
+            (
+                r#"array:exists(array="a[]", condition=in(a, values=[3]))"#,
+                false,
+            ),
+            (r#"array:exists(array="a[]", condition={a>2})"#, false),
+            (
+                r#"array:exists(array="a[]", condition={a>2}, var=?v)"#,
+                true,
+            ),
+        ],
+    );
+    boxes(
+        "concatArray",
+        &[
+            (r#"x := concatArray("a")"#, false),
+            (r#"x := concatArray("a[]")"#, true),
+            (r#"x := concatArray(a, separator=?s)"#, true),
+            (r#"x := concatArray(a, from=2000000)"#, false),
+        ],
+    );
+    boxes(
+        "array:length",
+        &[
+            (r#"x := array:length("a[]")"#, false),
+            (r#"x := array:length("a")"#, false),
+            (r#"x := array:length("a[0]")"#, true),
+        ],
+    );
+    boxes(
+        "beta:param",
+        &[
+            ("x := beta:param(parameter=p)", false),
+            ("x := beta:param(parameter=?p)", true),
+        ],
+    );
+}
+
 /// Where a stage would not be what the query says, it is a box: a turned `regex()`
 /// that keeps every event, a column or a named group written over an element of an array
 /// that is one column, an array given to `eval()`, and a value of `in()` without the square
@@ -625,6 +670,23 @@ fn the_groups_of_free_text_come_from_the_original_event() {
         let made = module(query);
         assert_eq!(made.contains(r#""call":"capture""#), !open, "{made}");
         assert!(made.contains("cql:free_text_capture"), "{made}");
+    }
+}
+
+/// A `case` of filters and assignments keeps each event where it is, as a stage that
+/// takes one event at a time does (syntax-conditional): one filter and one `map`, so the
+/// order of a `sort()` before it holds. The first branch that takes an event sets its
+/// fields.
+#[test]
+fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
+    for query in [
+        "sort(n) | case { x=a | y := 1 ; x=b | z := 2 ; * }",
+        r#"case { x=a | "y" := n ; in(x, values=[b, c]) | !in(x, values=[d]) | y := "k" }"#,
+        "x=a | case { y=1 | z := 1 ; * | z := 2 }",
+    ] {
+        let made = module(query);
+        assert!(!made.contains(r#""union""#), "{query}: {made}");
+        assert!(!made.contains("row_number"), "{query}: {made}");
     }
 }
 
@@ -1619,6 +1681,56 @@ fn a_part_of_a_split_text_is_the_vendors_where_an_end_is_empty_or_the_pattern_is
             "{call}: {lowered}"
         );
         assert!(lowered.contains("\"box\":"), "{call}: {lowered}");
+    }
+}
+
+#[test]
+fn a_function_of_two_numbers_asks_the_vendor_where_the_numbers_give_none() {
+    for call in [
+        "math:mod(a, divisor=b)",
+        "math:mod(a, divisor=3)",
+        "math:pow(a, exponent=-0.5)",
+        "math:arctan2(x=a, y=b)",
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert!(lowered.contains(r#""call":"#), "{call}: {lowered}");
+        assert!(lowered.contains(r#""box":"math:"#), "{call}: {lowered}");
+    }
+    // Without one of the two, or with a number where the page has a field, no number is known.
+    for call in [
+        "math:mod(a)",
+        "math:pow(exponent=2)",
+        "math:arctan2(x=a)",
+        "math:mod(a, divisor=lower(b))",
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert!(!lowered.contains(r#""cast""#), "{call}: {lowered}");
+        assert!(lowered.contains(r#""box":"math:"#), "{call}: {lowered}");
+    }
+}
+
+#[test]
+fn a_duration_is_the_milliseconds_it_writes_or_the_vendors() {
+    for (written, millis) in [
+        ("1m", Some("60000")),
+        ("2 h", Some("7200000")),
+        ("5ms", Some("5")),
+        ("3quarters", Some("23328000000")),
+        // No unit, two spaces, a unit of the calendar, and more than 64 bits hold.
+        ("5", None),
+        ("2  h", None),
+        ("1d@d", None),
+        ("300000000000years", None),
+        ("99999999999999999999ms", None),
+    ] {
+        let lowered = module(&format!("y := duration(\"{written}\")"));
+        let own = millis.is_some_and(|n| lowered.contains(&format!(r#""const":{n}"#)));
+        assert_eq!(own, millis.is_some(), "{written}: {lowered}");
+        assert_eq!(
+            lowered.contains(r#""box":"duration""#),
+            !own,
+            "{written}: {lowered}"
+        );
     }
 }
 

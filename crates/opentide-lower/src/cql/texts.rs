@@ -111,6 +111,11 @@ pub open spec fn run(values: Seq<Value>) -> Text {
         forall|w: World, s: Scope, b: bool, x: Value, y: Value|
             #![trigger true_when(w, test, s, b), worth(w, then, s, x), worth(w, otherwise, s, y)]
             true_when(w, test, s, b) && worth(w, then, s, x) && worth(w, otherwise, s, y) ==> worth(w, r, s, if b { x } else { y }),
+        // The branch not taken needs no value.
+        forall|w: World, s: Scope, x: Value| #![trigger true_when(w, test, s, true), worth(w, then, s, x)]
+            true_when(w, test, s, true) && worth(w, then, s, x) ==> worth(w, r, s, x),
+        forall|w: World, s: Scope, y: Value| #![trigger true_when(w, test, s, false), worth(w, otherwise, s, y)]
+            true_when(w, test, s, false) && worth(w, otherwise, s, y) ==> worth(w, r, s, y),
 )]
 pub(super) fn chosen_if(test: Predicate, then: Term, otherwise: Term) -> Term {
     proof_decl! { let ghost (when, so, no) = (test, then, otherwise); }
@@ -129,6 +134,28 @@ pub(super) fn chosen_if(test: Predicate, then: Term, otherwise: Term) -> Term {
                 assert(says_term(written[0].1.formal(), ps[0].1));
                 assert(says_term(no.formal(), *last));
                 lemma_either(w, ps, *last, s, b, x, y);
+            }
+        }
+        assert forall|w: World, s: Scope, x: Value| #![trigger true_when(w, when, s, true), worth(w, so, s, x)]
+            true_when(w, when, s, true) && worth(w, so, s, x) implies worth(w, r, s, x) by {
+            assert forall|of: means::Term| #[trigger] says_term(r.formal(), of) implies gives(w, of, s, x) by {
+                let ps = of->Choose_0;
+                let last = of->Choose_1->0;
+                assert(written[0] == (when, so));
+                assert(says(written[0].0.formal(), ps[0].0));
+                assert(says_term(written[0].1.formal(), ps[0].1));
+                lemma_either(w, ps, *last, s, true, x, x);
+            }
+        }
+        assert forall|w: World, s: Scope, y: Value| #![trigger true_when(w, when, s, false), worth(w, no, s, y)]
+            true_when(w, when, s, false) && worth(w, no, s, y) implies worth(w, r, s, y) by {
+            assert forall|of: means::Term| #[trigger] says_term(r.formal(), of) implies gives(w, of, s, y) by {
+                let ps = of->Choose_0;
+                let last = of->Choose_1->0;
+                assert(written[0] == (when, so));
+                assert(says(written[0].0.formal(), ps[0].0));
+                assert(says_term(no.formal(), *last));
+                lemma_either(w, ps, *last, s, false, y, y);
             }
         }
     }

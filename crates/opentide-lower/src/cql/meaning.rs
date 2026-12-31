@@ -1803,10 +1803,22 @@ pub open spec fn found_in_some(q: Asked, array: Text, pattern: Text, flags: Text
     exists|i: int| (#[trigger] element(q, array, i)) matches Some(v) && found(q, v, pattern, flags)
 }
 
+/// The name that the elements of `array:exists()` go by: what `var` writes, and without
+/// it that of the array, "input array name" (functions-array-exists).
+pub open spec fn element_var(q: Asked, args: Seq<(Text, Arg)>, array: Text) -> Option<Text> {
+    match argument(args, "var"@) {
+        None => Some(array),
+        Some(_) => if written_out(q, args, "var"@) {
+            literal_of(q, args, "var"@)
+        } else {
+            None
+        },
+    }
+}
+
 /// `array:exists()`: "at least one element" passes the condition, "a
-/// non-aggregate pipeline", by the name `var` (functions-array-exists). The page
-/// names it after the array without `var`; the profile has a box there
-/// ("without `var` a box"), and so has this.
+/// non-aggregate pipeline", by the name `var`, which is the array's without one
+/// (functions-array-exists).
 ///
 /// The condition is a filter, or a pipeline of filters each of which is said here
 /// ([`condition_said`]): what another one makes of an element, no page says.
@@ -1816,16 +1828,18 @@ pub open spec fn exists_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Op
     if depth + 1 >= DEPTH {
         None
     } else {
-        match (array_name(q, args), literal_of(q, args, "var"@), argument(args, "condition"@)) {
-            (Some(array), Some(var), Some(condition)) => if written_out(q, args, "var"@)
-                && names_an_element(q, var) && condition_said(
-                bound(q, var, Value::Missing),
-                condition,
-                depth + 1,
-            ) {
-                Some(some_meets(q, array, passed_by(q, var, condition, depth + 1)))
-            } else {
-                None
+        match (array_name(q, args), argument(args, "condition"@)) {
+            (Some(array), Some(condition)) => match element_var(q, args, array) {
+                Some(var) => if names_an_element(q, var) && condition_said(
+                    bound(q, var, Value::Missing),
+                    condition,
+                    depth + 1,
+                ) {
+                    Some(some_meets(q, array, passed_by(q, var, condition, depth + 1)))
+                } else {
+                    None
+                },
+                None => None,
             },
             _ => None,
         }
