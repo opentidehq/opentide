@@ -18,6 +18,7 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_esql::reading::{Call, Stats};
 use opentide_esql::reading::{Expr, Field, Says, Title};
+use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
@@ -39,7 +40,7 @@ use super::expr::Aggs;
 use super::expr::{Lower, Rank, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, column_in, const_of, extends, gives_expr, keeps, proved, truth_of, typed,
+    cols_of, column_in, const_of, extends, gives_expr, int_of, keeps, proved, truth_of, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::type_of;
@@ -51,8 +52,9 @@ use super::stages::{Told, asked, title};
 use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type, only_of,
-    only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_added, type_ranked, value_of,
+    adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type,
+    is_precision, lemma_precision_typed, only_of, only_ok, ranks, reads_one, stats_ready,
+    stats_row_ok, type_added, type_ranked, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -765,6 +767,24 @@ pub(super) struct Asked<'e> {
     pub(super) only: Option<&'e Expr>,
 }
 
+/// The whole number that a value is, where the query writes it: past a `long`, the most that
+/// Elasticsearch takes as a precision.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r is None ==> int_of(*of) is None,
+)]
+fn written_whole(of: &Val) -> Option<i64> {
+    match of.term.as_constant() {
+        Some((number, _)) => match &number.kind {
+            Is::Int(n) => Some(*n),
+            Is::Huge(..) => Some(40_000),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
 /// The name of an aggregate of the module's own, by `format!`: nothing is claimed of it.
 #[verus_verify(external_body)]
 #[verus_spec]
@@ -912,6 +932,38 @@ impl Lower<'_> {
         agg_name(self.named)
     }
 
+    /// The precision of a `COUNT_DISTINCT`; none where the query writes no whole number.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            old(self).aggs is Some,
+            args@.len() > 0,
+        ensures
+            aggs_grow(*old(self), *final(self), 0),
+            final(self).aggs->Some_0.made@ == old(self).aggs->Some_0.made@,
+            args@.len() == 1 ==> r is Some,
+            args@.len() == 2 && is_precision(args@[1]) ==> r is Some,
+    )]
+    fn precision_of(&mut self, args: &[Expr], stands: Stands) -> Option<i64> {
+        if args.len() < 2 {
+            proof! {
+                let a = self.aggs->Some_0.made@;
+                assert(a.take(a.len() as int) =~= a);
+            }
+            return Some(3000);
+        }
+        proof_decl! { let ghost start = *self; }
+        let of = self.value_of_rows(&args[1], stands);
+        proof! {
+            if args@.len() == 2 && is_precision(args@[1]) {
+                let cols = cols_of(start.aggs->Some_0.env);
+                lemma_precision_typed(cols, args@[1]);
+                assert(int_of(of) is Some);
+            }
+        }
+        written_whole(&of)
+    }
+
     /// A call of an aggregate function, beside the aggregates of its `STATS`.
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
@@ -988,7 +1040,12 @@ impl Lower<'_> {
         let means = function == "avg";
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
         let added = (sums || means) && (whole || matches!(of.ty, Ty::Double | Ty::Unknown));
-        let differ = function == "count_distinct" && args.len() == 1;
+        let limit = if function == "count_distinct" {
+            self.precision_of(args, stands)
+        } else {
+            None
+        };
+        let differ = limit.is_some();
         let set = function == "values";
         if !read || !(counts || ranked || added || differ || set) {
             return self.otherwise(function, args, Some(of), at, stands);
@@ -1021,8 +1078,11 @@ impl Lower<'_> {
         let of = Aggregate::new(&name, agg).with("elements", "each");
         let of = of.at(place, self.s.via());
         let of = if differ {
-            // `COUNT_DISTINCT` is an estimate past 3,000 values.
-            of.estimate(Some(("close_up_to", int(3000))))
+            // `COUNT_DISTINCT` is an estimate past its precision, or 3,000 values.
+            of.estimate(match limit {
+                Some(n) => Some(("close_up_to", int(n))),
+                None => None,
+            })
         } else if set {
             of.with("empty", "missing")
         } else {
@@ -1079,6 +1139,7 @@ impl Lower<'_> {
         function@ == "count"@ || function@ == "min"@ || function@ == "max"@
             || function@ == "sum"@  || function@ == "avg"@
             || function@ == "count_distinct"@ || function@ == "values"@ ==> r >= 1,
+        function@ == "count_distinct"@ ==> r == 2,
 )]
 fn takes(function: &str) -> usize {
     proof! { letters!["count" "min" "max" "sum" "avg" "count_distinct" "percentile" "weighted_avg" "first" "last" "top" "values"]; }

@@ -1248,7 +1248,11 @@ fn names_it(of: &Expr, name: &str) -> bool {
 )]
 fn is_one_aggregate(of: &Expr) -> bool {
     match &of.says {
-        Says::Call(call) => matches!(call.kind, Kind::Aggregate) && call.args.len() <= 1,
+        Says::Call(call) => {
+            matches!(call.kind, Kind::Aggregate)
+                && (call.args.len() <= 1
+                    || call.args.len() == 2 && call.name.as_str() == "count_distinct")
+        }
         _ => false,
     }
 }

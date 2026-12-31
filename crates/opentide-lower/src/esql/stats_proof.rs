@@ -108,15 +108,46 @@ pub(super) open spec fn arg_proved(of: Expr) -> bool {
     &&& !has_aggregate(of)
 }
 
-/// Whether an aggregate reads one expression, and is one of those that are proved.
-pub(super) open spec fn reads_one(c: Call) -> bool {
-    c.args@.len() == 1 && arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c)
-        || differs(c) || gathers(c))
+/// Whether an expression is a whole number that the query writes, as the precision of a
+/// `COUNT_DISTINCT`.
+pub(super) open spec fn is_precision(of: Expr) -> bool {
+    &&& of.says is Number && super::fits::whole_literal(of) is Some
+    &&& super::fits::agrees_number(of) && super::fits::agrees_written_types(of)
 }
 
-/// The aggregates that are proved. The others wait: `COUNT_DISTINCT`
-/// with a precision,
-/// `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `VARIANCE`, `PRESENT`, `ABSENT`,
+/// Its type is known.
+pub(super) proof fn lemma_precision_typed(cols: Columns, of: Expr)
+    requires
+        is_precision(of),
+    ensures
+        proved(of) && typed(cols, of) && !written_only(of),
+{
+    reveal_with_fuel(super::fits::everywhere, 2);
+    reveal(super::fits::agrees_period);
+    reveal(super::fits_call::agrees_call_types);
+}
+
+/// How many different values a `COUNT_DISTINCT` counts one by one: its precision, 40,000 at
+/// most, or 3,000 where it has none.
+pub(super) open spec fn precision_in(t: Told, c: Call) -> int {
+    super::stages::precision_of(
+        if c.args@.len() > 1 {
+            super::stages::constant(t, c.args@[1])
+        } else {
+            Value::Missing
+        },
+    )
+}
+
+/// Whether an aggregate reads one expression, and is one of those that are proved.
+pub(super) open spec fn reads_one(c: Call) -> bool {
+    &&& c.args@.len() == 1 || c.args@.len() == 2 && differs(c) && is_precision(c.args@[1])
+    &&& arg_proved(c.args@[0]) && (c.name@ == "count"@ || ranks(c) || adds(c) || differs(c)
+        || gathers(c))
+}
+
+/// The aggregates that are proved. The others wait: `COUNT_DISTINCT` with a precision that is
+/// no whole number, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `VARIANCE`, `PRESENT`, `ABSENT`,
 /// `FIRST`, `LAST`, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
 /// computes, and each of an expression that waits or that names no column.
 pub(super) open spec fn agg_proved(of: Expr) -> bool {
@@ -285,14 +316,17 @@ pub(super) open spec fn estimates_ok(t: Told, cols: Columns, of: Stats, rows: Ta
         0 <= i < of.gives@.len() && differs(call_in(of.gives@[i].value)) && reads_one(
             call_in(of.gives@[i].value),
         ) && (forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len()) ==> {
-            &&& found_in(t, cols, of, rows, i, read)->Int_0 <= 3000
+            &&& found_in(t, cols, of, rows, i, read)->Int_0 <= precision_in(
+                t,
+                call_in(of.gives@[i].value),
+            )
             &&& !((t.env.estimates)(site, found_in(t, cols, of, rows, i, read)) is List)
             &&& super::stages::is_distinct(
                 t,
                 present(
                     read_of(true, rows, read, value_of(t, cols, call_in(of.gives@[i].value))->0),
                 ),
-                3000,
+                precision_in(t, call_in(of.gives@[i].value)),
                 (t.env.estimates)(site, found_in(t, cols, of, rows, i, read)),
             )
         }
@@ -325,6 +359,17 @@ pub(super) open spec fn stats_row_ok(
     row: Record,
 ) -> bool {
     &&& keys_ok(t, cols, of, row)
+    &&& parts_ok(t, cols, of, rows, row)
+}
+
+/// What the proof asks of what the keys and the aggregates of a `STATS` read of a row.
+pub(super) open spec fn parts_ok(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    row: Record,
+) -> bool {
     &&& forall|k: int|
         0 <= k < of.by@.len() ==> covered(asked(t, cols, row), false, (#[trigger] of.by@[k]).value)
             && steady(asked(t, cols, row), plain(), of.by@[k].value)
@@ -1262,7 +1307,7 @@ proof fn lemma_agg_differs(
         super::stages::is_distinct(
             t,
             present(read_of(true, rows, read, value_of(t, cols, call_in(of.gives@[i].value))->0)),
-            3000,
+            precision_in(t, call_in(of.gives@[i].value)),
             v,
         ),
         !(v is List),
@@ -1284,7 +1329,7 @@ proof fn lemma_agg_differs(
     super::stats_values::lemma_different_taken(present(all), present(every));
     assert(any == exact);
     let somewhere = (t.env.estimates)(arbitrary::<Site>(), exact);
-    assert(exact->Int_0 <= 3000) by {
+    assert(exact->Int_0 <= precision_in(t, call_in(of.gives@[i].value))) by {
         assert((t.env.estimates)(arbitrary::<Site>(), found_in(t, cols, of, rows, i, read))
             == somewhere);
     }
@@ -2255,6 +2300,18 @@ proof fn lemma_table_said(
     }
 }
 
+/// The fields of a `STATS` that is ready are aggregates that are proved.
+proof fn lemma_agg_proved(t: Told, cols: Columns, of: Stats, i: int)
+    requires
+        stats_ready(t, cols, of),
+        0 <= i < of.gives@.len(),
+    ensures
+        agg_proved(of.gives@[i].value),
+{
+    hide(agg_proved);
+    assert(field_ready(t, cols, of, of.gives@[i]));
+}
+
 /// What a `VALUES` gives may be a list.
 proof fn lemma_gathers_list(cols: Columns, of: Expr)
     requires
@@ -2308,6 +2365,13 @@ proof fn lemma_group_is(
         bared(row.row) == row_said(t, of, keys_written(g.values), values),
         singles_hold(asked(t, stats_cols(t, cols, of), row.row)),
 {
+    hide(stats_ready);
+    hide(estimates_ok);
+    hide(stats_row_ok);
+    hide(field_is);
+    hide(over_single);
+    hide(agg_proved);
+    lemma_ready_titled(t, cols, of);
     let (names, aggs) = (p->Group_names, p->Group_aggs);
     let reads = Seq::new(of.gives@.len(), |i: int| value_of(t, cols, call_in(of.gives@[i].value)));
     let onlys = Seq::new(of.gives@.len(), |i: int| only_of(t, cols, of.gives@[i]));
@@ -2380,7 +2444,7 @@ proof fn lemma_group_is(
         of.gives@[i].value,
     ) by {
         assert(more[i].1 == said[i]);
-        assert(field_ready(t, cols, of, of.gives@[i]));
+        lemma_agg_proved(t, cols, of, i);
         lemma_gathers_list(rows_cols(t, cols, of), of.gives@[i].value);
     }
     lemma_given_single(t, cols, of, keys, more);
@@ -2395,12 +2459,7 @@ proof fn lemma_row_keys(t: Told, cols: Columns, of: Stats, rows: Table, row: Rec
         keys_ok(t, cols, of, row),
 {
     hide(keys_ok);
-    hide(arg_ok);
-    hide(only_ok);
-    hide(covered);
-    hide(steady);
-    hide(call_in);
-    hide(counts_rows);
+    hide(parts_ok);
 }
 
 /// The columns of a `STATS` that is ready have names.
@@ -2410,6 +2469,7 @@ proof fn lemma_ready_titled(t: Told, cols: Columns, of: Stats)
     ensures
         all_titled(t, of.by@),
         all_titled(t, of.gives@),
+        names_once(t, of.gives@),
         names_differ(t, of.by@, of.gives@),
 {
 }
