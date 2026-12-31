@@ -245,6 +245,10 @@ impl Session<'_> {
 
     /// How deep in expansions this is.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            true,
+    )]
     pub fn expansions(&self) -> usize {
         self.via.len()
     }
@@ -658,6 +662,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     &&& self.cuts() == of.cuts()
     &&& self.set_aside() == of.set_aside()
     &&& self.large() == of.large()
+    &&& self.follows() == of.follows()
 }
 
 } // verus!

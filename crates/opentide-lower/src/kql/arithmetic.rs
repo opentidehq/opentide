@@ -1,8 +1,8 @@
 //! `+`, `-`, `*`, `/` and `%` over terms already made.
 //!
 //! An operator of two sides of a known type is what KQL's meaning says of
-//! it. A chain, a loose side and a divisor that a constant decides are pending
-//! #5243.
+//! it, and so is a chain of them. A loose side, a divisor that a constant decides
+//! and long sums of whole numbers are pending #5243.
 //!
 //! Verus: pending #5243
 
@@ -11,6 +11,8 @@ use opentide_mir::Kind as Is;
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 use super::convert::{converted, whole_of};
@@ -20,7 +22,9 @@ use super::meaning::values::{arithmetic_row, asks, sum};
 use super::meaning::{Asked, loose, number_type, result_type, whole_type};
 #[cfg(verus_keep_ghost)]
 use super::own::constant_in;
-use super::rows::{given, made};
+#[cfg(verus_keep_ghost)]
+use super::rows::no_constant;
+use super::rows::{computed, given, made};
 use super::tree::Sign;
 use super::types::Type;
 #[cfg(verus_keep_ghost)]
@@ -59,41 +63,204 @@ pub(super) open spec fn any_divisor(sign: Sign, a: Type, b: Type) -> bool {
     sign == Sign::Over ==> whole_type(a) && whole_type(b) || a == Type::Span && b != Type::Span
 }
 
+/// The type of the first of some values and the `n` after it.
+pub(super) open spec fn type_after(signs: Seq<Sign>, ts: Seq<Type>, n: nat) -> Type
+    decreases n,
+{
+    if n == 0 {
+        ts[0]
+    } else {
+        result_type(signs[n - 1], type_after(signs, ts, (n - 1) as nat), ts[n as int])
+    }
+}
+
+/// What the first of some values and the `n` after it come to, from the left.
+pub(super) open spec fn summed(
+    q: Asked,
+    signs: Seq<Sign>,
+    vs: Seq<Comes>,
+    ts: Seq<Type>,
+    cs: Seq<Option<Value>>,
+    n: nat,
+) -> Comes
+    decreases n,
+{
+    if n == 0 {
+        vs[0]
+    } else {
+        sum(
+            q,
+            signs[n - 1],
+            summed(q, signs, vs, ts, cs, (n - 1) as nat),
+            type_after(signs, ts, (n - 1) as nat),
+            vs[n as int],
+            ts[n as int],
+            cs[n as int],
+        )
+    }
+}
+
+/// Whether the sign at a place has two sides of known types that KQL has it for.
+pub(super) open spec fn operates_at(signs: Seq<Sign>, ts: Seq<Type>, i: int) -> bool {
+    let left = type_after(signs, ts, i as nat);
+    typed(left) && typed(ts[i + 1]) && has_operator(signs[i], left, ts[i + 1]) && any_divisor(
+        signs[i],
+        left,
+        ts[i + 1],
+    )
+}
+
+/// Whether every sign of a chain has.
+pub(super) open spec fn operates(signs: Seq<Sign>, ts: Seq<Type>) -> bool {
+    forall|i: int| 0 <= i < signs.len() ==> #[trigger] operates_at(signs, ts, i)
+}
+
+/// Whether so many whole numbers are added that the code adds them in pairs.
+pub(super) open spec fn adds_in_pairs(signs: Seq<Sign>, ts: Seq<Type>) -> bool {
+    &&& ts.len() > MOST_NESTED
+    &&& forall|i: int| 0 <= i < signs.len() ==> #[trigger] signs[i] == Sign::Plus
+    &&& forall|i: int| 0 <= i < ts.len() ==> whole_type(#[trigger] ts[i])
+}
+
+/// The types of some terms.
+pub(super) open spec fn types_in(all: Seq<(Term, Type)>) -> Seq<Type> {
+    all.map_values(|one: (Term, Type)| one.1)
+}
+
+/// The constants that they are.
+pub(super) open spec fn constants_in(all: Seq<(Term, Type)>) -> Seq<Option<Value>> {
+    all.map_values(|one: (Term, Type)| constant_in(one.0))
+}
+
+/// Whether each comes to these outcomes.
+pub(super) open spec fn all_worth(
+    w: World,
+    at: Scope,
+    all: Seq<(Term, Type)>,
+    vs: Seq<Comes>,
+) -> bool {
+    vs.len() == all.len() && forall|i: int|
+        0 <= i < all.len() ==> worth_any(w, (#[trigger] all[i]).0, at, vs[i])
+}
+
 } // verus!
 
-// unproved(pending #5243): long sums of whole numbers are added in pairs, where
-// the meaning adds from the left
+/// How many whole numbers add up from the left. More of them are added in pairs, for the
+/// expression nests less deep so.
+#[verus_verify]
+pub(super) const MOST_NESTED: usize = 8;
+
+/// Whether these are so many whole numbers that they are added in pairs ([`in_pairs`]).
+#[verus_spec(r =>
+    ensures
+        r == adds_in_pairs(signs@, types_in(all@)),
+)]
+pub(super) fn is_long_sum(all: &[(Term, Type)], signs: &[Sign]) -> bool {
+    all.len() > MOST_NESTED && adds_alone(signs) && all_whole(all)
+}
+
+// unproved(pending #5243): the meaning adds from the left
+/// The sum of whole numbers, in pairs: they add up in any order.
+#[verus_verify(external_body)]
+pub(super) fn in_pairs(profile: &Profile, mut all: Vec<(Term, Type)>) -> (Term, Type) {
+    while all.len() > 1 {
+        all = halved(profile, all);
+    }
+    all.pop()
+        .unwrap_or_else(|| (Term::constant(Constant::Missing), Type::Unknown))
+}
+
 /// `a + b - c`, `a * b / c`, from the left: `signs` holds the one before each
 /// part but the first.
-pub(super) fn chained(
+#[verus_spec(r =>
+    requires
+        all@.len() == signs@.len() + 1,
+        forall|i: int| 0 <= i < all@.len() ==> plainly((#[trigger] all@[i]).0.formal()),
+    ensures
+        plainly(r.0.formal()),
+        operates(signs@, types_in(all@)) && 0 < signs@.len() <= super::DEEPEST ==> {
+            &&& r.1 == type_after(signs@, types_in(all@), signs@.len())
+            &&& no_constant(r.0.formal())
+            &&& forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+                #![trigger asks(q, w, at), all_worth(w, at, all@, vs)]
+                q.rows == profile.says().rows && asks(q, w, at) && all_worth(w, at, all@, vs)
+                    ==> worth_any(w, r.0, at, summed(q, signs@, vs, types_in(all@), constants_in(all@), signs@.len()))
+        },
+)]
+pub(super) fn from_left(
     profile: &Profile,
     mut all: Vec<(Term, Type)>,
     signs: &[Sign],
 ) -> (Term, Type) {
-    // Whole numbers add up in any order, so many of them need not nest deep.
-    if adds_alone(signs) && all_whole(&all) {
-        while all.len() > 2 {
-            all = halved(profile, all);
-        }
-    }
-    if all.is_empty() {
-        return (Term::constant(Constant::Missing), Type::Unknown);
+    proof_decl! {
+        let ghost given = all@;
+        let ghost (ts, cs) = (types_in(given), constants_in(given));
     }
     let mut sofar = all.remove(0);
     let mut n = 0;
     // Past so many the expression nests too deep, and `expr` makes it a box.
-    while !all.is_empty() && n < signs.len() && n < super::DEEPEST {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= signs@.len(),
+            n <= super::DEEPEST,
+            given.len() == signs@.len() + 1,
+            ts == types_in(given),
+            cs == constants_in(given),
+            all@ =~= given.skip(n + 1),
+            forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).0.formal()),
+            plainly(sofar.0.formal()),
+            operates(signs@, ts) ==> {
+                &&& sofar.1 == type_after(signs@, ts, n as nat)
+                &&& n > 0 ==> no_constant(sofar.0.formal())
+                &&& forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+                    #![trigger asks(q, w, at), all_worth(w, at, given, vs)]
+                    q.rows == profile.says().rows && asks(q, w, at) && all_worth(w, at, given, vs)
+                        ==> worth_any(w, sofar.0, at, summed(q, signs@, vs, ts, cs, n as nat))
+            },
+        decreases signs@.len() - n,
+    ))]
+    while n < signs.len() && n < super::DEEPEST {
         let right = all.remove(0);
+        proof_decl! { let ghost (before, next) = (sofar, right); }
+        proof! {
+            assert(right == given[n + 1]);
+            assert(ts[n + 1] == right.1 && cs[n + 1] == constant_in(right.0));
+            if operates(signs@, ts) {
+                assert(operates_at(signs@, ts, n as int));
+            }
+        }
         sofar = operated(profile, sofar, signs[n], right);
         n += 1;
+        proof! {
+            if operates(signs@, ts) {
+                assert forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+                    #![trigger asks(q, w, at), all_worth(w, at, given, vs)]
+                    q.rows == profile.says().rows && asks(q, w, at) && all_worth(w, at, given, vs)
+                    implies worth_any(w, sofar.0, at, summed(q, signs@, vs, ts, cs, n as nat)) by {
+                    let sum_before = summed(q, signs@, vs, ts, cs, (n - 1) as nat);
+                    assert(worth_any(w, before.0, at, sum_before));
+                    assert(worth_any(w, given[n as int].0, at, vs[n as int]));
+                    assert(worth_any(w, next.0, at, vs[n as int]));
+                }
+            }
+        }
     }
     sofar
 }
 
-// unproved(pending #5243)
 /// Whether every sign is `+`.
+#[verus_spec(r =>
+    ensures
+        r == (forall|i: int| 0 <= i < signs@.len() ==> #[trigger] signs@[i] == Sign::Plus),
+)]
 fn adds_alone(signs: &[Sign]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= signs@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] signs@[k] == Sign::Plus,
+        decreases signs@.len() - i,
+    ))]
     while i < signs.len() {
         if !matches!(signs[i], Sign::Plus) {
             return false;
@@ -103,12 +270,22 @@ fn adds_alone(signs: &[Sign]) -> bool {
     true
 }
 
-// unproved(pending #5243)
 /// Whether every value is a whole number.
+#[verus_spec(r =>
+    ensures
+        r == (forall|i: int| 0 <= i < all@.len() ==> whole_type(#[trigger] types_in(all@)[i])),
+)]
 fn all_whole(all: &[(Term, Type)]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|k: int| 0 <= k < i ==> whole_type(#[trigger] types_in(all@)[k]),
+        decreases all@.len() - i,
+    ))]
     while i < all.len() {
         if !all[i].1.is_whole() {
+            proof! { assert(!whole_type(types_in(all@)[i as int])); }
             return false;
         }
         i += 1;
@@ -139,8 +316,9 @@ fn halved(profile: &Profile, all: Vec<(Term, Type)>) -> Vec<(Term, Type)> {
         plainly(left.0.formal()),
         plainly(right.0.formal()),
     ensures
+        plainly(r.0.formal()),
         typed(left.1) && typed(right.1) && has_operator(sign, left.1, right.1) ==> {
-            &&& plainly(r.0.formal())
+            &&& no_constant(r.0.formal())
             &&& r.1 == result_type(sign, left.1, right.1)
             &&& any_divisor(sign, left.1, right.1) ==> forall|
                 q: Asked,
@@ -198,7 +376,7 @@ pub(super) fn operated(
     };
     let both = vec![given(a), given(b)];
     proof_decl! { let ghost all = both@; }
-    let term = made(profile, "arithmetic", row, both);
+    let term = computed(profile, "arithmetic", row, both);
     proof! {
         if typed(left.1) && typed(right.1) && has_operator(sign, left.1, right.1) && any_divisor(
             sign,
