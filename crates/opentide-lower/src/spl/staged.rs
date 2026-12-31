@@ -79,7 +79,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Regex(Some(what)) => told_regex(what),
         Does::Rex(Some(pattern)) => told_rex(cols, of, pattern@),
         Does::Head(cut) => of.name@ == "head"@ && told_cut(of, cut),
-        Does::Dedup(dedup) => told_dedup(of, dedup),
+        Does::Dedup(dedup) => told_dedup(cols, of, dedup),
         Does::Sort(sort) => told_sort(cols, of, sort),
         _ => false,
     }
@@ -89,7 +89,8 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
 /// the order is known.
 pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
     match of.does {
-        Does::Head(_) | Does::Dedup(_) => runs_known(order),
+        Does::Head(_) => runs_known(order),
+        Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
         _ => true,
     }
 }

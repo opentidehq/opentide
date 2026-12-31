@@ -709,6 +709,11 @@ pub(super) fn sorted(
 
 verus! {
 
+/// Whether each of these rows is one of those.
+pub(in crate::spl) open spec fn all_from(from: Seq<Record>, rows: Seq<Record>) -> bool {
+    forall|i: int| 0 <= i < rows.len() ==> from.contains(#[trigger] rows[i])
+}
+
 /// The tables that the rows of an allowed one make when they are sorted.
 pub(in crate::spl) open spec fn in_that_order(
     me: Lowering,
@@ -724,7 +729,7 @@ pub(in crate::spl) open spec fn in_that_order(
                 by,
                 before.rows,
                 f.rows,
-            )
+            ) && all_from(before.rows, f.rows)
 }
 
 /// The rows of a table read in the order of some keys.
@@ -804,6 +809,14 @@ pub(in crate::spl) proof fn lemma_sorted_flow(
             assert(f.rows[k] == rows[i].row);
         }
         lemma_sorts(g, me, cols, items, turned_round, keys, rows, was, found);
+        let r = flow_in(cols, rows, found);
+        assert forall|i: int| 0 <= i < r.rows.len() implies f.rows.contains(
+            #[trigger] r.rows[i],
+        ) by {
+            crate::told::arranged::lemma_order_has(was, rows.len(), found[i]);
+            let k = choose|k: int| 0 <= k < was.len() && was[k] == found[i];
+            assert(f.rows[k] == r.rows[i]);
+        }
     }
     lemma_reordered(all, of, cols, from.plan.formal(), from.order, values, may, order, next, more);
 }
