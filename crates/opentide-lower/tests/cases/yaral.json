@@ -17103,5 +17103,59 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "one event for two variables, where it may be",
+  "query": "rule r {\n  events:\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n  match:\n    $h by 5m\n  condition:\n    $a and $b\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: whether one event can be the event of two variables is open (same_event).",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:same_event": 0
+   }
+  },
+  "rows": [
+   {
+    "h": "x",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "one event for two variables, where it may not",
+  "query": "rule r {\n  events:\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n  match:\n    $h by 5m\n  condition:\n    $a and $b\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: whether one event can be the event of two variables is open (same_event).",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:same_event": 1
+   }
+  },
+  "rows": [],
+  "quiet": true
  }
 ]

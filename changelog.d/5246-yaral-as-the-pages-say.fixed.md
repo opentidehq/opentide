@@ -3,3 +3,4 @@
   - A count or another aggregate over fields of two events that may be absent leaves out a match only where both are absent. `sum` never left one out.
   - Two pivot events at one time in a window before or after a pivot give one detection, not two.
   - A match without a value for a `match` variable is no detection, where it gave one with an empty variable.
+  - A rule with two event variables says that no page tells whether one event can be both (`yaral:same_event`), where it always let it.

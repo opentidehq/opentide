@@ -4,3 +4,4 @@
   - An aggregate of an argument that reads several events that may be absent leaves out a row only where all of them are.
   - A `group` in a sliding window has no `$pivot` key, only the bounds of the window.
   - The `group` of a query with `match` has `missing_key` of `drop`. That of a rule without `match`, by the ids of its events, keeps `same`.
+  - The join of two variables of events, or of detections, tests that they are two, under the open value `yaral:same_event`.

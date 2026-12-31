@@ -293,6 +293,9 @@ impl Lowering<'_, '_> {
                 let holds = self.held(events, entity, event, input);
                 wheres.push(self.unless_absent(&[BTreeSet::from([*other])], input, holds));
             }
+            if self.may_be_one(input, *other) {
+                wheres.push(self.not_one(*other, input));
+            }
         }
         wheres
     }

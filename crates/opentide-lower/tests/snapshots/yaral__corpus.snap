@@ -6,6 +6,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
     68  open yaral:hop_step
     33  open yaral:case_folding
     21  open yaral:search_case
+    13  open yaral:same_event
      7  box yaral (unsupported)
      6  open yaral:column_type
      4  open yaral:window_edges

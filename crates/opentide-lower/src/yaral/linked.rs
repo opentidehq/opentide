@@ -33,9 +33,9 @@ use super::fields::Input;
 use super::fits::{carried_name, has_own};
 use super::joins::{
     among, by_placeholder, columns_of, entity_with, events_at, held_in, in_blocks, in_windows,
-    input_over, inputs_of, is_column, is_turned, joined_as, keys_said, link_on, may_time,
-    names_of_bound, of_pair, of_window, open_name, pivot_of, plan_of, reads_as_told, same_columns,
-    same_tests, shares, slides_from, slides_to, tests_said, ties,
+    input_over, inputs_of, is_column, is_turned, joined_as, keys_said, lets_twice, link_on,
+    may_time, names_of_bound, of_pair, of_window, open_name, pivot_of, plan_of, reads_as_told,
+    same_columns, same_tests, shares, slides_from, slides_to, tests_said, ties,
 };
 use super::joint::{
     first_there, lemma_joint_rows, lemma_own_apart, named_apart, of_placeholder, row_of_pick,
@@ -64,6 +64,7 @@ use crate::form::{Predicate, Term, Value as _};
 use crate::made::{Reads as _, says, says_plan, says_term};
 use crate::told::met::between;
 use crate::told::rows::within;
+use crate::told::second;
 use crate::told::{alike, gives, tells, true_when, worth};
 use crate::words::JoinKind;
 use opentide_semantics::words::Clash;
@@ -427,6 +428,7 @@ pub(super) open spec fn all_told(
     &&& given_apart(l)
     &&& pivot_first(l, window, chain)
     &&& l.profile.says().language == "yaral"@
+    &&& !second(w.env, "yaral:same_event"@)
     &&& keeps_case(l, w)
     &&& named_apart(inputs_at(l, chain))
     &&& rows_apart(inputs_at(l, chain), own)
@@ -1433,6 +1435,13 @@ proof fn lemma_tests_where(
                 0 <= g < given.len() && (#[trigger] given[g]).formal() == tests[k].formal();
             assert(true_when(w, chain[i].1@[g], here, (x.wheres)(i, g, q)));
             assert(true_when(w, tests[k], here, (x.wheres)(i, g, q)));
+        } else if lets_twice(l, tests[k]) {
+            assert(open_name(l, "same_event"@) =~= "yaral:same_event"@) by {
+                reveal_strlit("yaral");
+                reveal_strlit("same_event");
+                reveal_strlit("yaral:same_event");
+            }
+            assert(true_when(w, tests[k], here, true));
         } else {
             assert(slides_to(l, window, input, tests[k]));
             lemma_slid_test(l, events, window, chain, vars, w, s, own, x, i, t, p, u, b, tests[k]);

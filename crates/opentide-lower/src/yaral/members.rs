@@ -280,8 +280,8 @@ pub(super) open spec fn options_of(ctx: Ctx, keep: spec_fn(Text, Source) -> bool
 /// the keys and tests of the last one's join do. That together they hold where the lines of the
 /// query do, each entity in its time and no value of `match` zero, is a premise: it is how the
 /// lines are sorted. The premise cannot hold where `same_event` takes its second candidate and one
-/// event passes for two variables: no test of the lowering says that they are two events
-/// (`apart`).
+/// event passes for two variables (`apart`): the joins test that too, and `yaral::linked` is of
+/// the first candidate.
 pub(super) proof fn lemma_joined_members(
     ctx: Ctx,
     keep: spec_fn(Text, Source) -> bool,
