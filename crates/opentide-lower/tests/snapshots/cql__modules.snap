@@ -217,6 +217,26 @@ text:startsWith(string=s, substring="cmd")
 text:endsWith(string=s, substring="EXE")
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,40],"case":"exact","missing":false,"op":"suffix","test":{"at":[21,22],"field":"s"},"values":[{"at":[34,39],"const":"EXE"}]}}},"profile":"cql/1"}
 
+## text contains, of two literals
+text:contains("foobar", substring="oba")
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,40],"case":"exact","missing":false,"op":"contains","test":{"at":[14,22],"const":"foobar"},"values":[{"at":[34,39],"const":"oba"}]}}},"profile":"cql/1"}
+
+## text contains, not there
+text:contains("foobar", substring="abo")
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,40],"case":"exact","missing":false,"op":"contains","test":{"at":[14,22],"const":"foobar"},"values":[{"at":[34,39],"const":"abo"}]}}},"profile":"cql/1"}
+
+## text starts with a field
+text:startsWith(string="C:/Windows/x.exe", substring=file)
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,58],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,58],"case":"exact","missing":false,"op":"prefix","test":{"at":[23,41],"const":"C:/Windows/x.exe"},"values":[{"at":[53,57],"field":"file"}]}}},"profile":"cql/1"}
+
+## text does not start with
+!text:startsWith(string=hostname, substring="web-")
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,51],"not":{"at":[1,51],"settle":{"as":"string","at":[1,51],"case":"exact","missing":false,"op":"prefix","test":{"at":[24,32],"field":"hostname"},"values":[{"at":[44,50],"const":"web-"}]}}}}},"profile":"cql/1"}
+
+## text ends with the digits of a number
+text:endsWith(string=n, substring=5)
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,36],"case":"exact","missing":false,"op":"suffix","test":{"at":[21,22],"field":"n"},"values":[{"at":[34,35],"const":5}]}}},"profile":"cql/1"}
+
 ## regex filters and adds a column
 regex("user=(?<u>\w+)", field=m) | u=bob
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[35,40],"input":{"at":[0,32],"input":{"at":[0,32],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,32],"case":"exact","dialect":"java","flags":"m","missing":false,"op":"regex","span":"part","test":{"at":[0,32],"field":"m"},"values":[{"const":"user=(\\w+)"}]}},"node":"map","set":[["u",{"args":[{"args":[{"at":[0,32],"field":"m"}],"at":[0,32],"call":"capture","case":"exact","dialect":"java","flags":"m","group":1,"pattern":"user=(\\w+)"},{"at":[0,32],"field":"u"}],"at":[0,32],"call":"coalesce"}]]},"node":"filter","where":{"as":"string","at":[35,40],"missing":false,"op":"eq","test":{"at":[35,36],"field":"u"},"values":[{"at":[37,40],"const":"bob"}],"written":"="}}},"profile":"cql/1"}

@@ -32,6 +32,7 @@ mod given;
 mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
+mod holding;
 mod join;
 mod json;
 mod matches;
