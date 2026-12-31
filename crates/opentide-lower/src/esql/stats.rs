@@ -5,7 +5,7 @@
 //! `asked`, `aggregated` and the small helpers are in `stats_made`, proved.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats};
+use opentide_esql::reading::{Expr, Pipeline, Says, Stats};
 
 use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by, some_of_it};
 use super::stats_made::{is_computed, is_name_or_constant};
@@ -34,36 +34,6 @@ struct Grouped {
 const REPLACED: &str = "another field of the same name is the column";
 
 impl Lower<'_> {
-    /// A field of `STATS` with a condition that no aggregate of it reads.
-    // unproved(pending #5242)
-    pub(super) fn unfiltered(
-        &mut self,
-        value: &mut Val,
-        only: Predicate,
-        field: &Field,
-        of: &Expr,
-        filter: &Expr,
-    ) {
-        // A call that stands by itself.
-        if matches!(of.says, Says::Call(_)) && of.at == of.outer && value.literal() {
-            // Measured: `MAX(5) WHERE n > 1000` is 5 where no row passes.
-            self.s.leave_out(
-                filter.outer,
-                "an aggregate of a constant is worked out before the filter reads a row",
-            );
-            return;
-        }
-        // Elasticsearch has no such thing, and what it would give is not said.
-        let args = vec![
-            Argument::Of(value.term.again()),
-            Argument::Of(Term::bool(only)),
-        ];
-        let of = Boxed::new("WHERE", Why::Unsupported, args);
-        let place = self.s.place(field.at);
-        value.term = Term::boxed(of).at(place, self.s.via());
-        value.ty = Ty::Unknown;
-    }
-
     /// Its keys, aggregates and outputs; `None` where a part does not read.
     // unproved(pending #5242)
     fn grouped(&mut self, stats: &Stats) -> Option<Grouped> {
@@ -395,24 +365,6 @@ impl Lower<'_> {
         }
     }
 
-    /// An aggregate by the values' own order, or, where the field may be an
-    /// address or a version, a box.
-    // unproved(pending #5242)
-    fn or_by_rank(
-        &mut self,
-        plain: Term,
-        rank: &Rank,
-        function: &str,
-        args: &[Expr],
-        stands: Stands,
-    ) -> Term {
-        if matches!(rank, Rank::Own) {
-            return plain;
-        }
-        let boxed = self.collected(function, args, stands).term;
-        rank.choose(plain, boxed)
-    }
-
     /// An aggregate of a constant, which the engine works out before it reads a
     /// row: it is the same over no rows. `None` where it is no such.
     // unproved(pending #5242)
@@ -443,7 +395,7 @@ impl Lower<'_> {
     /// An aggregate the MIR does not have: a box over the values of its
     /// arguments, collected.
     // unproved(pending #5242)
-    fn collected(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
+    pub(super) fn collected(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
         let mut of = Vec::new();
         for arg in args {
             if matches!(arg.says, Says::Options | Says::Star) {

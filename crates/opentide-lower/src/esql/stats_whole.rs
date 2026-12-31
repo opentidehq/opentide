@@ -29,12 +29,13 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{lemma_gives_dressed, lemma_gives_more, lemma_gives_named, plain};
-use super::expr::{Aggs, Column, Columns, Env, Lower, Stands};
+use super::expr::{Aggs, Column, Columns, Env, Lower, Rank, Stands, is_bare};
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::lemma_same_state;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    cols_of, column_in, extends, gives_expr, keeps, known_of, proved, truth_of, typed, written_only,
+    cols_of, column_in, const_of, extends, gives_expr, keeps, known_of, lemma_extends_refl, proved,
+    truth_of, typed, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, type_of};
@@ -55,10 +56,10 @@ use super::stats_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
-use super::value::{Val, stored};
+use super::value::{Ty, Val, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Aggregate, Choice, Keys, Plan, Predicate, Term};
+use crate::form::{Aggregate, Argument, Boxed, Choice, Keys, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::dressed;
 #[cfg(verus_keep_ghost)]
@@ -1569,8 +1570,7 @@ impl Lower<'_> {
     }
 
     /// [`Lower::unfiltered`], of a field with a condition.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[expect(clippy::collapsible_if, reason = "the form the proof reads")]
     #[verus_spec(r =>
         ensures
             final(self).env == old(self).env,
@@ -1580,15 +1580,97 @@ impl Lower<'_> {
     )]
     fn unfiltered_of(&mut self, value: Val, field: &Field) -> Val {
         let mut value = value;
-        let only = self
-            .aggs
-            .as_ref()
-            .and_then(|aggs| aggs.only.as_ref())
-            .map(Predicate::again);
+        let mut only = None;
+        if let Some(aggs) = &self.aggs {
+            if let Some(kept) = &aggs.only {
+                only = Some(kept.again());
+            }
+        }
+        proof! { lemma_extends_refl(*self); }
         if let (Some(only), Some(filter)) = (only, &field.only) {
             self.unfiltered(&mut value, only, field, &field.value, filter);
         }
         value
+    }
+
+    /// A field of `STATS` with a condition that no aggregate of it reads. What it gives is
+    /// the value as it is, of a call that is a constant and stands by itself; of any other
+    /// a type that nothing says, so that nothing after it is read by its type.
+    #[verus_spec(
+        ensures
+            final(self).env == old(self).env,
+            final(self).text == old(self).text,
+            final(self).aggs == old(self).aggs,
+            final(self).s.named() == old(self).s.named(),
+            extends(*old(self), *final(self)),
+            final(value).one == old(value).one,
+            *final(value) == *old(value) || final(value).ty is Unknown,
+            of.says is Call && const_of(old(value).term) is Some && of.at.start == of.outer.start
+                && of.at.end == of.outer.end ==> *final(value) == *old(value),
+            !(of.says is Call) || const_of(old(value).term) is None ==> final(value).ty is Unknown,
+    )]
+    pub(super) fn unfiltered(
+        &mut self,
+        value: &mut Val,
+        only: Predicate,
+        field: &Field,
+        of: &Expr,
+        filter: &Expr,
+    ) {
+        // A call that stands by itself.
+        if matches!(of.says, Says::Call(_)) && is_bare(of) && value.literal() {
+            // Measured: `MAX(5) WHERE n > 1000` is 5 where no row passes.
+            self.s.leave_out(
+                filter.outer,
+                "an aggregate of a constant is worked out before the filter reads a row",
+            );
+            proof! { assert(extends(*old(self), *self)); }
+            return;
+        }
+        // Elasticsearch has no such thing, and what it would give is not said.
+        let args = vec![
+            Argument::Of(value.term.again()),
+            Argument::Of(Term::bool(only)),
+        ];
+        let of = Boxed::new("WHERE", Why::Unsupported, args);
+        let place = self.s.place(field.at);
+        value.term = Term::boxed(of).at(place, self.s.via());
+        value.ty = Ty::Unknown;
+        proof! { lemma_extends_refl(*self); }
+    }
+
+    /// An aggregate by the values' own order, or, where the field may be an
+    /// address or a version, a box.
+    #[verus_spec(r =>
+        ensures
+            rank is Own ==> r == plain && *final(self) == *old(self),
+            keeps(*old(self), *final(self)),
+    )]
+    pub(super) fn or_by_rank(
+        &mut self,
+        plain: Term,
+        rank: &Rank,
+        function: &str,
+        args: &[Expr],
+        stands: Stands,
+    ) -> Term {
+        proof! { lemma_extends_refl(*self); }
+        if matches!(rank, Rank::Own) {
+            return plain;
+        }
+        let boxed = self.asked_whole(function, args, stands);
+        ranked(rank, plain, boxed)
+    }
+
+    /// The box that stands for an aggregate the engine computes ([`Lower::collected`],
+    /// pending #5242).
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
+    fn asked_whole(&mut self, function: &str, args: &[Expr], stands: Stands) -> Term {
+        self.collected(function, args, stands).term
     }
 
     /// The aggregates of a `STATS`, one for each field that is one.
@@ -1889,12 +1971,9 @@ impl Lower<'_> {
     /// The same where what is given is computed of the aggregates.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            *final(self) == *old(self),
-    )]
+    #[verus_spec]
     fn projected(
-        &mut self,
+        &self,
         input: Plan,
         keys: Keys<(String, Term)>,
         aggs: Vec<Aggregate>,
@@ -1929,7 +2008,31 @@ impl Lower<'_> {
 
 /// The names of some keys.
 #[verus_verify]
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@.len() == keys@.len(),
+        forall|k: int| 0 <= k < keys@.len() ==> (#[trigger] r@[k])@ == keys@[k].0@,
+)]
 fn stats_names(keys: &[(String, Term)]) -> Vec<String> {
-    keys.iter().map(|(name, _)| name.clone()).collect()
+    let mut names: Vec<String> = Vec::new();
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= keys@.len(),
+            names@.len() == k,
+            forall|n: int| 0 <= n < k ==> (#[trigger] names@[n])@ == keys@[n].0@,
+        decreases keys@.len() - k,
+    ))]
+    while k < keys.len() {
+        names.push(keys[k].0.clone());
+        k += 1;
+    }
+    names
+}
+
+/// [`Rank::choose`].
+#[verus_verify(external_body)]
+#[verus_spec]
+fn ranked(rank: &Rank, own: Term, boxed: Term) -> Term {
+    rank.choose(own, boxed)
 }
