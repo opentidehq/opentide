@@ -1,10 +1,13 @@
 //! How high a plan stands: what keeps a long or deep query inside the nesting
 //! that a small stack and a module allow.
 //!
-//! What is proved: how high a chain of arithmetic stands ([`reached`]). The rest of the file is
-//! pending #5246.
+//! What is proved: how high a chain of arithmetic stands ([`reached`]), and what is made of a
+//! plan with some filters ([`filtered`]) and with some columns set ([`mapped`]), of which
+//! `sifted` says what the rows are. The rest of the file is pending #5246.
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::starts;
 use opentide_yaral::reading::{Call, Kind, Part};
@@ -12,17 +15,29 @@ use vstd::prelude::*;
 
 use super::NEST;
 #[cfg(verus_keep_ghost)]
+use super::conditions::{is_sifted, lemma_sifts_filtered, tests_of};
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::outcomes::is_aggregate;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{aggregated, asked_there, call_storeys, reach, reach_under};
 use super::parts::under;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, pointed};
+#[cfg(verus_keep_ghost)]
+use super::sifted::{
+    is_all, lemma_dressed_sieve, lemma_pair_name, lemma_turn, reads_name, sets_turned, sieves,
+    sifted, sifts, unread,
+};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each_says, lemma_dressed, pair, says, says_plan};
 use crate::words::BoxRows;
 
 /// The most filters or columns in a row before they are written as one, so
 /// that a long section does not nest a plan past what a module may.
+#[verus_verify]
 pub(super) const APART: usize = 8;
 
 /// The most objects above one another in a plan: its nodes, predicates and
@@ -66,56 +81,249 @@ pub(super) fn height(draft: &Json) -> usize {
 /// for each, or one for all where they are too many to stand apart.
 pub(super) fn stages(written: &[ByteSpan]) -> Vec<ByteSpan> {
     if written.len() > APART {
-        vec![hull(written.iter().copied())]
+        vec![hull(written)]
     } else {
         written.to_vec()
     }
 }
 
-fn hull(places: impl Iterator<Item = ByteSpan> + Clone) -> ByteSpan {
-    let start = places.clone().map(|at| at.start).min().unwrap_or(0);
-    let end = places.map(|at| at.end).max().unwrap_or(start);
-    ByteSpan::new(start, end)
+/// From where the first of some places starts to where the last ends.
+// unproved(no-promise): it says where the query writes a part, which no value depends on
+#[verus_verify]
+fn hull(places: &[ByteSpan]) -> ByteSpan {
+    let mut out: Option<ByteSpan> = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= places@.len(),
+        decreases places@.len() - i,
+    ))]
+    while i < places.len() {
+        let at = places[i];
+        out = Some(match out {
+            Some(so) => ByteSpan {
+                start: if at.start < so.start {
+                    at.start
+                } else {
+                    so.start
+                },
+                end: if at.end > so.end { at.end } else { so.end },
+            },
+            None => at,
+        });
+        i += 1;
+    }
+    out.unwrap_or(ByteSpan { start: 0, end: 0 })
 }
 
 /// The filters in the order they are written, or their `and` where there are
 /// many.
-pub(super) fn filtered(mut plan: Plan, mut filters: Vec<(Predicate, ByteSpan)>) -> Plan {
-    if filters.len() > APART {
-        let at = hull(filters.iter().map(|(_, at)| *at));
-        let all = filters.drain(..).map(|(f, _)| f).collect();
-        return plan.filter(Predicate::all(all).at(at, &[])).at(at, &[]);
+#[verus_spec(r =>
+    ensures
+        sifted(r.formal(), plan.formal(), tests_of(filters@)),
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> is_sifted(plan.formal(), filters@, p),
+)]
+pub(super) fn filtered(plan: Plan, filters: Vec<(Predicate, ByteSpan)>) -> Plan {
+    proof_decl! {
+        let ghost from = plan.formal();
+        let ghost tests = tests_of(filters@);
     }
-    for (filter, at) in filters {
-        plan = plan.filter(filter).at(at, &[]);
+    if filters.len() > APART {
+        let mut places = Vec::new();
+        let mut all: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= filters@.len(),
+                all@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] all@[k]).formal() == filters@[k].0.formal(),
+            decreases filters@.len() - i,
+        ))]
+        while i < filters.len() {
+            let (filter, at) = &filters[i];
+            places.push(*at);
+            all.push(filter.again());
+            i += 1;
+        }
+        let at = hull(places.as_slice());
+        proof_decl! { let ghost each = all@; }
+        let one = Predicate::all(all);
+        proof_decl! { let ghost bare_test = one; }
+        let test = one.at(at, &[]);
+        proof_decl! { let ghost whole = test; }
+        let made = plan.filter(test);
+        proof_decl! { let ghost bare = made.formal(); }
+        let r = made.at(at, &[]);
+        proof! {
+            assert(is_all(whole, tests)) by {
+                assert forall|p: means::Predicate| #[trigger] says(whole.formal(), p) implies (
+                    p matches means::Predicate::All(ps) && each_says(tests, ps)) by {
+                    lemma_dressed(whole.formal(), bare_test.formal(), p);
+                    let ps = p->All_0;
+                    assert forall|k: int| 0 <= k < tests.len() implies says((#[trigger] tests[k]).formal(), ps[k]) by {
+                        assert(says(each[k].formal(), ps[k]));
+                    }
+                }
+            }
+            assert(sieves(bare, from, whole.formal()));
+            lemma_dressed_sieve(r.formal(), bare, from, whole.formal());
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies is_sifted(from, filters@, p) by {
+                assert(sieves(r.formal(), from, whole.formal()));
+            }
+        }
+        return r;
+    }
+    let mut plan = plan;
+    let mut i = 0;
+    proof! { assert(tests.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= filters@.len(),
+            tests == tests_of(filters@),
+            sifts(plan.formal(), from, tests.take(i as int)),
+        decreases filters@.len() - i,
+    ))]
+    while i < filters.len() {
+        let (filter, at) = &filters[i];
+        proof_decl! { let ghost before = plan.formal(); }
+        let made = plan.filter(filter.again());
+        proof_decl! { let ghost bare = made.formal(); }
+        plan = made.at(*at, &[]);
+        proof! {
+            let some = tests.take(i + 1);
+            assert(some.last() == filters@[i as int].0);
+            assert(some.drop_last() =~= tests.take(i as int));
+            assert(sieves(bare, before, some.last().formal()));
+            lemma_dressed_sieve(plan.formal(), bare, before, some.last().formal());
+        }
+        i += 1;
+    }
+    proof! {
+        assert(tests.take(i as int) =~= tests);
+        assert forall|p: means::Plan| #[trigger] says_plan(plan.formal(), p) implies is_sifted(from, filters@, p) by {
+            lemma_sifts_filtered(plan.formal(), from, filters@, p);
+        }
     }
     plan
 }
 
 /// The columns, each in the order it is written: one `map` for those that read
 /// none of each other.
-pub(super) fn mapped(mut plan: Plan, columns: Vec<(String, Term, ByteSpan)>) -> Plan {
+#[verus_spec(r =>
+    ensures
+        sets_turned(r.formal(), plan.formal(), columns@.map_values(|c: (String, Term, ByteSpan)| (c.0, c.1))),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")
+)]
+pub(super) fn mapped(plan: Plan, columns: Vec<(String, Term, ByteSpan)>) -> Plan {
+    proof_decl! {
+        let ghost from = plan.formal();
+        let ghost all = columns@.map_values(|c: (String, Term, ByteSpan)| (c.0, c.1));
+        let ghost mut b: int = 0;
+    }
+    let mut plan = plan;
     let mut set: Vec<(String, Term)> = Vec::new();
     let mut first: Option<ByteSpan> = None;
-    for (name, term, at) in columns {
-        let depends = set
-            .iter()
-            .any(|(made, _)| *made == name || reads(term.draft(), made));
-        if depends && let Some(at) = first.take() {
-            plan = plan.map(std::mem::take(&mut set)).at(at, &[]);
+    let mut i = 0;
+    proof! { assert(all.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= b <= i <= columns@.len(),
+            b < i || i == 0,
+            first is Some <==> i > 0,
+            all == columns@.map_values(|c: (String, Term, ByteSpan)| (c.0, c.1)),
+            set@.len() == i - b,
+            forall|k: int| 0 <= k < set@.len() ==> pair(#[trigger] set@[k]) == pair(all[b + k]),
+            unread(all.take(i as int), b),
+            sets_turned(plan.formal(), from, all.take(b)),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        let (name, term, at) = &columns[i];
+        let depends = reads_one(set.as_slice(), name.as_str(), term);
+        if depends {
+            if let Some(at) = first {
+                proof_decl! { let ghost (before, given) = (plan.formal(), set@); }
+                plan = plan.map(set).at(at, &[]);
+                set = Vec::new();
+                first = None;
+                proof! {
+                    lemma_turn(plan.formal(), before, from, all, b, i as int, given);
+                    b = i as int;
+                }
+            }
         }
-        first.get_or_insert(at);
-        set.push((name, term));
+        if first.is_none() {
+            first = Some(*at);
+        }
+        proof! {
+            let next = all.take(i + 1);
+            assert forall|c: int, k: int| b <= c < k < next.len() implies !#[trigger] reads_name(
+                next[k].1.formal(), next[c].0@) by {
+                if k < i {
+                    let now = all.take(i as int);
+                    assert(now[k] == next[k] && now[c] == next[c]);
+                    assert(!reads_name(now[k].1.formal(), now[c].0@));
+                } else {
+                    assert(pair(set@[c - b]) == pair(all[c]));
+                    lemma_pair_name(set@[c - b], all[c]);
+                }
+            }
+        }
+        set.push((name.clone(), term.again()));
+        i += 1;
     }
     match first {
-        Some(at) => plan.map(set).at(at, &[]),
-        None => plan,
+        Some(at) => {
+            proof_decl! { let ghost (before, given) = (plan.formal(), set@); }
+            let r = plan.map(set).at(at, &[]);
+            proof! {
+                lemma_turn(r.formal(), before, from, all, b, i as int, given);
+                assert(all.take(i as int) =~= all);
+            }
+            r
+        }
+        None => {
+            proof! { assert(all.take(0) =~= all); }
+            plan
+        }
     }
 }
 
+/// Whether a term reads one of some columns, or has the name of one.
+#[verus_spec(r =>
+    ensures
+        r ==> set@.len() > 0,
+        !r ==> forall|k: int| 0 <= k < set@.len() ==> !#[trigger] reads_name(term.formal(), set@[k].0@),
+)]
+fn reads_one(set: &[(String, Term)], name: &str, term: &Term) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= set@.len(),
+            forall|k: int| 0 <= k < i ==> !#[trigger] reads_name(term.formal(), set@[k].0@),
+        decreases set@.len() - i,
+    ))]
+    while i < set.len() {
+        if set[i].0.as_str() == name || reads(term, set[i].0.as_str()) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Whether a term reads a column of this name.
-fn reads(of: &Json, name: &str) -> bool {
-    let mut todo = vec![of];
+// unproved(pending #5246)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == reads_name(term.formal(), name@),
+)]
+fn reads(term: &Term, name: &str) -> bool {
+    let mut todo = vec![term.draft()];
     while let Some(one) = todo.pop() {
         match &one.kind {
             opentide_mir::Kind::Object(members) => {

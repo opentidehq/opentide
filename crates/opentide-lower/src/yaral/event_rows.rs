@@ -804,7 +804,7 @@ pub(super) open spec fn lists_at(l: Layout, ns: int, k: int) -> Seq<Seq<Step>>
 }
 
 /// Two rows of things that give as many of each pair give pairs.
-proof fn lemma_each_pair<A, B, C, D>(
+pub(super) proof fn lemma_each_pair<A, B, C, D>(
     xs: Seq<A>,
     ys: Seq<B>,
     f: spec_fn(A) -> Seq<C>,
