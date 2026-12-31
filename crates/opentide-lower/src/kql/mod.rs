@@ -27,6 +27,8 @@ mod compared;
 mod convert;
 mod copies;
 #[cfg(verus_keep_ghost)]
+mod extended;
+#[cfg(verus_keep_ghost)]
 mod found;
 #[cfg(verus_keep_ghost)]
 mod frame;
@@ -1015,6 +1017,14 @@ mod tests {
         let wide = |parts: usize| format!("print x = dynamic([{}])", vec!["1"; parts].join(", "));
         assert_eq!(said(&wide(100)), vec![]);
         assert!(!said(&wide(LARGEST + 1)).is_empty());
+        // One in each of two stages: both are said, in their order.
+        let levels = MOST_LEVELS + 5;
+        let sum = format!("{}1{}", "(1 + ".repeat(levels), ")".repeat(levels));
+        let query = format!("T | extend y = {sum} | where y > {sum}");
+        let second = query.find("where").unwrap();
+        let first: Vec<bool> = said(&query).iter().map(|at| at.start < second).collect();
+        assert!(first.contains(&true) && first.contains(&false));
+        assert!(first.is_sorted_by(|a, b| a >= b));
         // Names that stand in too many expansions.
         let names = |n: usize| {
             let chain = (1..n).fold(String::new(), |text, k| {
