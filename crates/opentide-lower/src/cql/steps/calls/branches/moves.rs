@@ -22,11 +22,14 @@
 //!    a plan that may choose among its rows (the first of equal keys) need not choose the
 //!    same.
 //! 2. That the rows of that chain are [`gets`] of the events: `flow/turns.rs` turns rows
-//!    through `map`s, with [`lemma_chained_more`] for each one.
+//!    through `map`s. For each row, [`lemma_set_row`] says what one such `map` makes of its
+//!    event, and [`lemma_chained_more`] puts the link on the chain.
 //! 3. Branches where a filter follows an assignment: the second way of `branch.rs`, with
 //!    `$row<depth>` and an anti join.
 //!
 //! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use super::super::super::super::flow::sets::or_else;
 #[cfg(verus_keep_ghost)]
 use super::super::super::super::flow::{assigns, behind, each_by, is_row};
 #[cfg(verus_keep_ghost)]
@@ -141,6 +144,91 @@ proof fn lemma_chained_fewer(
         assert(less[i] == to[i]);
         assert(under[i] == lays[i]);
         assert(fewer[i] == events[i] && fewer[i + 1] == events[i + 1]);
+    }
+}
+
+/// One `map` of one field on one row. Where the row's branch is the one that assigns, the
+/// column holds the value of the row, or what the field held where there is none
+/// (`coalesce`), and the event behind it is a link of the branch's chain. Elsewhere it
+/// holds what the field held, and the event is as it was.
+pub(super) proof fn lemma_set_row(
+    g: Ground,
+    query: Text,
+    lay: Layout,
+    name: Text,
+    number: bool,
+    says: flow::Says,
+    row: Record,
+    new: Record,
+    held: Value,
+    taken: bool,
+)
+    requires
+        sound(g, query, lay, row),
+        can_set(lay, name),
+        sets(row, new, seq![(name, number)], seq![held]),
+        settled(held),
+        one_string(held),
+        number ==> numeral(held) || held is Missing,
+        ({
+            let x = event_of(g, query, lay, row);
+            held == if taken {
+                or_else(says(of_event(g, query, lay, x)), x(name))
+            } else {
+                x(name)
+            }
+        }),
+    ensures
+        sound(g, query, sets_in(lay, seq![(name, number)]), new),
+        ({
+            let x = event_of(g, query, lay, row);
+            let y = event_of(g, query, sets_in(lay, seq![(name, number)]), new);
+            &&& taken ==> linked(g, query, (name, says), lay, x, y)
+            &&& !taken ==> alike(x, y)
+        }),
+{
+    reveal(linked);
+    let one = seq![(name, number)];
+    let values = seq![held];
+    assert forall|i: int| 0 <= i < one.len() implies can_set(lay, (#[trigger] one[i]).0) && settled(
+        values[i],
+    ) && one_string(values[i]) && (one[i].1 ==> numeral(values[i]) || values[i] is Missing) by {}
+    lemma_genuine(g, query, lay, row);
+    lemma_fields_set(g, query, lay, row, new, one, values);
+    let x = event_of(g, query, lay, row);
+    let y = event_of(g, query, sets_in(lay, one), new);
+    assert(columns_of(one) =~= seq![column_of(name)]);
+    assert forall|n: Text| n.len() > 0 implies #[trigger] y(n) == if n == name {
+        held
+    } else {
+        x(n)
+    } by {
+        assert(y(n) == with_all(x, one, values)(n));
+        lemma_last(columns_of(one), column_of(n));
+        lemma_columns_apart(n, name);
+    }
+    if taken {
+        let v = says(of_event(g, query, lay, x));
+        let z = rows::assigned(x, name, v);
+        assert(alike(z, y)) by {
+            assert forall|n: Text| n.len() > 0 implies #[trigger] z(n) == y(n) by {
+                assert(y(n) == if n == name {
+                    held
+                } else {
+                    x(n)
+                });
+            }
+        }
+    } else {
+        assert(alike(x, y)) by {
+            assert forall|n: Text| n.len() > 0 implies #[trigger] x(n) == y(n) by {
+                assert(y(n) == if n == name {
+                    held
+                } else {
+                    x(n)
+                });
+            }
+        }
     }
 }
 
