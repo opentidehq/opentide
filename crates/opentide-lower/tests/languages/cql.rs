@@ -2050,3 +2050,13 @@ fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_
         );
     }
 }
+
+/// A name of `include` that is quoted with its backticks is the field that they quote, the column
+/// that `match()` then asks the table for.
+#[test]
+fn a_table_has_the_columns_that_its_include_quotes_in_backticks() {
+    let made = module(
+        "defineTable(query={t=def}, name=\"roles\", include=[u, \"`role`\"]) | match(\"roles\", field=u, include=role)",
+    );
+    assert!(!made.contains("\"box\":\"match\""), "{made}");
+}
