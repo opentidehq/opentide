@@ -392,6 +392,17 @@ impl Lowering<'_> {
     {
     }
 
+    /// What stays has left out nothing, cut nothing and guessed nothing.
+    pub(in crate::spl) proof fn lemma_stays_aside(self, of: Self)
+        requires
+            self.stays(of),
+        ensures
+            self.stays_but_aside(of),
+            self.cut_parts() == of.cut_parts(),
+            self.guesses() == of.guesses(),
+    {
+    }
+
     /// A part that is too large for a module is told of, and no more.
     pub(in crate::spl) proof fn lemma_aside_large(self, of: Self)
         requires

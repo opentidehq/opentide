@@ -87,7 +87,7 @@ proof fn lemma_number_is_there(kind: Kind, v: Value)
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) && is_single(kind, v)
             ==> worth(w, r, at, time_read(v)),
 )]
-fn as_time(of: Term, kind: Kind) -> Term {
+pub(super) fn as_time(of: Term, kind: Kind) -> Term {
     if matches!(kind, Kind::Time) {
         return of;
     }

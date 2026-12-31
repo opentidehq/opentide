@@ -23,6 +23,9 @@ use super::finds::{is_match, lemma_match_said};
 use super::listed_calls::listed_of;
 #[cfg(verus_keep_ghost)]
 use super::listed_said::{is_appended, is_list_call};
+use super::moved_calls::{moved_by, parsed_by};
+#[cfg(verus_keep_ghost)]
+use super::moved_said::{is_moved, is_parsed};
 use super::number_calls::{how_of as number_of, pi_value};
 #[cfg(verus_keep_ghost)]
 use super::numbers_said::{found_apart, is_number_call};
@@ -977,6 +980,9 @@ impl Lowering<'_> {
         if let Some(r) = replaced {
             return Made::Value(r);
         }
+        if name.as_str() == "now" && args.is_empty() {
+            return Made::Value(self.now_call(of, args.as_slice(), table));
+        }
         if args.len() == 1 && name.as_str() == "tostring" {
             proof! { assert(args@ =~= seq![args@[0]]); }
             if let Some(r) = self.shown_call(of, &args[0], table) {
@@ -984,7 +990,7 @@ impl Lowering<'_> {
             }
         }
         proof! {
-            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in" "mvappend"];
+            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in" "mvappend" "now"];
             if !(name@ == "tostring"@ && args@.len() == 1) && name@ != "replace"@ {
                 lemma_uncovered(start, *table, *of);
             }
@@ -1011,7 +1017,7 @@ impl Lowering<'_> {
             r matches Some(v) ==> cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(v)),
             r is None ==> *final(self) == *old(self) && (of.says matches Says::Call(name, args)
                 ==> !is_text_call(name@, args@) && !is_extreme(name@, args@) && (is_number_call(name@, args@)
-                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@)),
+                ==> found_apart(name@, args@)) && !is_list_call(name@, args@) && !is_appended(name@, args@) && !is_dated(name@, args@) && !is_moved(name@, args@) && !is_parsed(name@, args@)),
         decreases *of, 2int,
     )]
     fn value_call(&mut self, of: &Expr, table: &Table) -> Option<Val> {
@@ -1036,6 +1042,12 @@ impl Lowering<'_> {
         }
         if let Some(format) = dated_of(name.as_str(), args.as_slice()) {
             return Some(self.date_call(of, args.as_slice(), &format, table));
+        }
+        if let Some(modifier) = moved_by(name.as_str(), args.as_slice()) {
+            return Some(self.moved_call(of, args.as_slice(), modifier, table));
+        }
+        if let Some(format) = parsed_by(name.as_str(), args.as_slice()) {
+            return Some(self.parsed_call(of, args.as_slice(), format, table));
         }
         proof! { old(self).lemma_aside_self(); }
         None
@@ -1302,7 +1314,7 @@ impl Lowering<'_> {
                 if is_match("match"@, seq![*x, *y]) {
                     lemma_match_said(*old(self), *table, *of, *x, *y, pattern@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }
@@ -1348,7 +1360,7 @@ impl Lowering<'_> {
                 if is_cidr("cidrmatch"@, seq![*x, *y]) {
                     lemma_cidr_said(*old(self), *table, *of, *x, *y, network@, tested, term, r);
                 } else {
-                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime"];
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "mvcount" "mvindex" "mvjoin" "mvsort" "mvdedup" "mvfind" "mvappend" "strftime" "relative_time" "now" "strptime"];
                     lemma_uncovered(*old(self), *table, *of);
                 }
             }

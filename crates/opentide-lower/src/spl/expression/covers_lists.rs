@@ -5,23 +5,31 @@
 #[cfg(verus_keep_ghost)]
 use super::covers::is_two_written;
 #[cfg(verus_keep_ghost)]
+use super::moved_said::{last_time, moves_alike, reads_same};
+#[cfg(verus_keep_ghost)]
 use super::timed_said::time_held;
 #[cfg(verus_keep_ghost)]
 use super::{Meant, checked, is_covered, told_condition, told_covered};
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::Layout;
-#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::lists::reads;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::calls::times::{in_module, time_written};
+use crate::spl::meaning::calls::times::{in_module, modified, time_written};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::terms::{Unit, run, to_second, unit};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::{Layout, On};
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Says};
 #[cfg(verus_keep_ghost)]
+use crate::spl::times::held;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::dated::is_format;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::read_number;
+use opentide_semantics::text::{fold, leading, read_number};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, one};
+use opentide_semantics::value::{Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 /// The names of functions, letter by letter.
@@ -126,6 +134,84 @@ proof fn check_a_time(a: Meant, n: int)
     ensures
         time_held(a),
 {
+    reveal(time_held);
+    assert(one(a.v) == a.v);
+}
+
+/// `now()`, `relative_time(a,"-1d")` and `strptime(a,"x")`.
+#[verifier::spinoff_prover]
+proof fn check_moved(cols: Layout, of: Expr)
+    requires
+        of.says matches Says::Call(name, args) && {
+            ||| name@ == "now"@ && args@.len() == 0
+            ||| args@.len() == 2 && args@[0].says is Field && (args@[1].says matches Says::Text(m)
+                && {
+                ||| name@ == "relative_time"@ && m@ == "-1d"@
+                ||| name@ == "strptime"@
+            })
+        },
+    ensures
+        told_covered(cols, of),
+        !told_condition(of),
+{
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "len" "length" "lower" "upper" "md5" "sha1" "sha256" "sha512" "urldecode" "mvcount"
+        "mvdedup" "mvsort" "mvjoin" "substr" "replace" "split" "mvindex" "mvfind" "printf" "match"
+        "cidrmatch" "mvappend" "mvzip" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "exp" "pow"
+        "round" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "bit_and" "bit_or" "bit_xor" "trim"
+        "ltrim" "rtrim" "tonumber" "tostring" "strftime" "min" "max" "coalesce" "ifnull" "exact"
+        "sigfig" "isint" "isbool" "isdouble" "ismv" "strptime" "relative_time" "now" "time" "pi"
+        "random" "null" "true" "false"];
+    lemma_a_day();
+    reveal(told_covered);
+    reveal(told_condition);
+    if let Says::Call(name, args) = of.says {
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 && !told_condition(args@[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+}
+
+/// `-1d` is one of the modifiers.
+proof fn lemma_a_day()
+    ensures
+        "-1d"@.len() > 0,
+        reads_same("-1d"@),
+{
+    letters!["-1d" "d"];
+    let s = "-1d"@;
+    let body = s.skip(1);
+    assert(leading(body) == 1) by {
+        reveal_with_fuel(leading, 3);
+    }
+    let word = body.skip(1);
+    assert(run(word) == 1) by {
+        reveal_with_fuel(run, 3);
+    }
+    assert(word.take(1) =~= "d"@);
+    assert(unit("d"@) == Some(Unit::Days(1))) by {
+        letters!["s" "sec" "secs" "second" "seconds" "m" "min" "mins" "minute" "minutes" "h" "hr"
+            "hrs" "hour" "hours" "d"];
+        assert(fold(Case::Ascii, "d"@) =~= "d"@);
+    }
+    assert(body.skip(2) =~= Seq::<char>::empty());
+    assert(reads_same(Seq::<char>::empty()));
+}
+
+/// What a row must hold of `relative_time` is what a time from 1970 on does.
+proof fn check_moved_time(on: On, a: Meant, modifier: Text, at: int)
+    requires
+        a.v == Value::Time(at),
+        0 <= at < last_time(),
+        modified(on, modifier, to_second(at)) == Some(at),
+        held(on, modifier, to_second(at)),
+    ensures
+        moves_alike(on, a, modifier),
+{
+    hide(modified);
+    hide(held);
+    reveal(moves_alike);
     reveal(time_held);
     assert(one(a.v) == a.v);
 }

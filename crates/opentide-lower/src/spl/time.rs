@@ -337,6 +337,7 @@ impl Lowering<'_> {
         requires
             format@ == "%Y-%m-%d"@ || format@ == "%Y-%m-01"@ || format@ == "%Y-01-01"@,
         ensures
+            plainly(r.formal()),
             forall|on: On, w: World, sc: Scope, t: int|
                 #![trigger self.timely(on, w), worth(w, of, sc, Held::Time(t))]
                 self.timely(on, w) && worth(w, of, sc, Held::Time(t)) && fits(t) && within_a_day(
@@ -413,6 +414,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays(*old(self)),
             r is Some ==> modifier@.len() > 0 && is_mark(modifier@[0]) && parses(modifier@),
+            r matches Some(term) ==> plainly(term.formal()),
             forall|on: On, w: World, sc: Scope, start: int|
                 #[trigger] asked(*old(self), on, w, sc, from, modifier@, start) ==> (r matches Some(
                     term,
@@ -446,7 +448,7 @@ impl Lowering<'_> {
                 next <= of@.len(),
                 of@ == modifier@,
                 of@.len() > 0,
-                next > 0 ==> is_mark(modifier@[0]),
+                next > 0 ==> is_mark(modifier@[0]) && plainly(at.formal()),
                 parses(of@.skip(next as int)) ==> parses(modifier@),
                 along(me, origin, modifier@, at, of@.skip(next as int)),
             decreases of@.len() - next,
@@ -497,7 +499,12 @@ impl Lowering<'_> {
         ensures
             final(self).stays(*old(self)),
             match r {
-                Some(term) => takes(part) && carries(*old(self), at, part, term),
+                Some(term) => plainly(term.formal()) && takes(part) && carries(
+                    *old(self),
+                    at,
+                    part,
+                    term,
+                ),
                 None => gives_up(*final(self), at, part),
             },
     )]
@@ -549,7 +556,7 @@ impl Lowering<'_> {
         ensures
             final(self).stays(*old(self)),
             match r {
-                Some(term) => takes(Step::Move { minus, many, by }) && carries(
+                Some(term) => plainly(term.formal()) && takes(Step::Move { minus, many, by }) && carries(
                     *old(self),
                     at,
                     Step::Move { minus, many, by },

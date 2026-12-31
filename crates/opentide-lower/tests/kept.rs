@@ -1583,6 +1583,8 @@ fn spl_cuts_calls_within_calls() {
         ("mvdedup(", ")"),
         ("mvfind(", ",\"x\")"),
         ("strftime(", ",\"%H\")"),
+        ("relative_time(", ",\"-1h\")"),
+        ("strptime(", ",\"%H\")"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));

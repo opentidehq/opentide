@@ -42,6 +42,9 @@ mod listed_calls;
 #[cfg(verus_keep_ghost)]
 mod listed_said;
 mod lists;
+mod moved_calls;
+#[cfg(verus_keep_ghost)]
+mod moved_said;
 mod number_calls;
 mod numbered;
 mod numbers;

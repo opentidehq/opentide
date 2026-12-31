@@ -1,9 +1,9 @@
-//! The functions of times: `strftime` and `relative_time`.
+//! `strftime` with a format that is not proved.
 
 use super::{Made, Val};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said};
-use crate::form::{Term, under};
+use crate::form::Term;
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::table::{Kind, Table};
@@ -39,20 +39,6 @@ impl Lowering<'_> {
                 let of = timed(of);
                 let call = Term::call("format_time", vec![of]).with("format", format.as_str());
                 Val::made(self.zoned(call), Kind::Str).into()
-            }
-            ("relative_time", [of, modifier]) => {
-                let of = self.value(of, table);
-                let modifier = self.value(modifier, table);
-                let now = under(of.term.draft(), "run").is_some();
-                let at = timed(of);
-                // The answer has whole seconds, as `now()` has.
-                let at = if now {
-                    at
-                } else {
-                    Term::call("bin", vec![at]).with("width", "1s")
-                };
-                let at = self.relative(at, modifier.literal()?.trim())?;
-                Val::made(at, Kind::Time).into()
             }
             _ => return None,
         };

@@ -8,6 +8,8 @@ use super::addresses::writes_plainly;
 #[cfg(verus_keep_ghost)]
 use super::listed_said::{all_texts, values_of};
 #[cfg(verus_keep_ghost)]
+use super::moved_said::times_held;
+#[cfg(verus_keep_ghost)]
 use super::numbers_said::numbers_reached;
 #[cfg(verus_keep_ghost)]
 use super::timed_said::time_held;
@@ -181,6 +183,7 @@ pub(in crate::spl) open spec fn in_reach(on: On, of: Expr) -> bool
                     told_made(on, parts@[i]),
                 )) && call_held(name@, told_made(on, parts@[0]))
             &&& name@ == "mvappend"@ ==> all_values(values_of(on, parts@)).len() <= i64::MAX
+            &&& times_held(on, name@, parts@)
             &&& numbers_reached(name@, parts@.map_values(|e: Expr| told_made(on, e)), parts@)
         },
         Says::Not(a) => in_reach(on, *a),
@@ -325,6 +328,16 @@ pub(in crate::spl) proof fn lemma_reach_list(on: On, of: Expr)
             assert(in_reach(on, args@[0]));
         }
     }
+}
+
+/// And what is asked of a row by a call that gives a time.
+pub(in crate::spl) proof fn lemma_reach_times(on: On, of: Expr)
+    requires
+        told_reach(on, of),
+    ensures
+        of.says matches Says::Call(name, args) ==> times_held(on, name@, args@),
+{
+    reveal(told_reach);
 }
 
 /// The same of the operands of `AND`, `OR`, `IN` and a chain, and of the arguments of a call.

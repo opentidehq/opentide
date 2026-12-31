@@ -352,7 +352,7 @@ proof fn lemma_run_is(s: Text, many: int)
 }
 
 /// The characters up to the next sign, and that one follows them.
-proof fn lemma_unmarked(s: Text)
+pub(super) proof fn lemma_unmarked(s: Text)
     ensures
         unmarked(s) <= s.len(),
         forall|i: int| 0 <= i < unmarked(s) ==> !is_mark(#[trigger] s[i]),
@@ -1293,7 +1293,7 @@ proof fn lemma_bin_gives(
 
 /// `bin` of a time with a width cuts from the epoch.
 #[verifier::spinoff_prover]
-proof fn lemma_bin_worth(
+pub(super) proof fn lemma_bin_worth(
     w: World,
     sc: Scope,
     of: Term,

@@ -15,6 +15,8 @@ use super::included::is_in;
 #[cfg(verus_keep_ghost)]
 use super::listed_said::{is_appended, is_list_call};
 #[cfg(verus_keep_ghost)]
+use super::moved_said::{is_moved, is_now, is_parsed};
+#[cfg(verus_keep_ghost)]
 use super::numbers_said::is_number_call;
 #[cfg(verus_keep_ghost)]
 use super::parted::is_split;
@@ -113,6 +115,9 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_list_call(name, args)
     ||| is_appended(name, args)
     ||| is_dated(name, args)
+    ||| is_now(name, args)
+    ||| is_moved(name, args)
+    ||| is_parsed(name, args)
 }
 
 /// An argument is a smaller expression.
