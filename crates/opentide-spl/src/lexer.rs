@@ -1322,6 +1322,8 @@ impl Modes<'_> {
         }
         match kind {
             K::PIPE => {
+                // A pipe ends a reset's condition, glued to it or not.
+                f.reset = Reset::None;
                 f.after_by = false;
                 f.at_start = true;
                 f.bare = false;

@@ -91,6 +91,25 @@ fn a_reset_takes_a_condition_of_eval_to_the_next_blank() {
 }
 
 #[test]
+fn a_pipe_ends_the_condition_of_a_reset() {
+    assert_clean(&[
+        "index=a | streamstats count reset_after=\"a=1\"|search host=web-01",
+        "index=a | streamstats count by src reset_after=\"(\"action==\\\"success\\\"\")\"|search host=web-01",
+        "index=a | streamstats count reset_after=(a=1)|search src_ip=10.0.0.0/8",
+        "index=a | streamstats count reset_after=(a=1)|where a=1 |search process=*.exe",
+        "index=a | streamstats count reset_after=a=1|search src_ip=10.0.0.0/8",
+        "index=a [search b=1 | streamstats count reset_after=(a=1)]|search src_ip=10.0.0.0/8",
+    ]);
+    // A `stats` takes no subsearch as its argument, so the `[` is refused; the search after the
+    // next pipe still reads as a search.
+    let found = errors(
+        "index=a | streamstats count reset_after=(a=1)[search b=1]|search src_ip=10.0.0.0/8",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].2, "[");
+}
+
+#[test]
 fn a_reset_that_a_blank_cuts_or_that_is_no_condition_is_refused() {
     let form = "write the condition of `reset_after` in parentheses";
     assert_refused(&[

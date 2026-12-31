@@ -1050,6 +1050,14 @@ frames = ["index=i | streamstats count reset_after={}"]
 tokens = ["a", "=", "1", "(", ")", " ", "\"x\"", "true()", "-", "AND"]
 length = 3
 
+# A pipe glued to a reset's condition ends it, and the next search is a search (#5902).
+[[spl]]
+name = "a pipe after a reset"
+join = ""
+frames = ["index=i | streamstats count reset_after={}"]
+tokens = ["a=1", "(a=1)", "\"a=1\"|", " ", "|", "search b=1.2.3.4/8", "where a=1 ", "c=*.e"]
+length = 4
+
 [[spl]]
 name = "tstats"
 frames = ["| tstats {}"]
