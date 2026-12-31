@@ -598,8 +598,10 @@ pub open spec fn typing(q: Asked, part: Part) -> Typing {
 }
 
 /// The letter case that a comparison of two sides goes by: "`nocase` ignores case
-/// in a string or regular expression comparison and not in an enum comparison";
-/// a search ignores it by its own setting (profile, "letter case"). See
+/// in a string or regular expression comparison and not in an enum comparison"
+/// (profile). Google's page says that it "cannot be used" there; what a query that
+/// has it does is on no page, and it is read as if it were not written. A search ignores
+/// case by its own setting (profile, "letter case"). See
 /// [`letter_case`].
 pub open spec fn case_of_sides(q: Asked, nocase: bool, a: Typing, b: Typing) -> Case {
     if a is Enum || b is Enum {
@@ -938,6 +940,18 @@ pub open spec fn pattern_of(part: Part) -> Text {
     }
 }
 
+/// Whether a pattern that the query writes is found in a value. One that starts with
+/// `(?i)` ignores case whatever is written beside it, and in all of Unicode: "i:
+/// case-insensitive (default false)" (RE2 syntax), which folds as Unicode's simple case
+/// folding does.
+pub open spec fn literal_found(pattern: Text, value: Value, case: Case) -> bool {
+    if "(?i)"@.is_prefix_of(pattern) {
+        found_in(pattern.skip(4), value, Case::Simple)
+    } else {
+        found_in(pattern, value, case)
+    }
+}
+
 /// One test, with the element that its `any` or `all` is at.
 pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> bool
     decreases part, 3nat,
@@ -989,9 +1003,9 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                 if a.is is Regex || b.is is Regex {
                     // "`!=` is `not =`, so it holds where the value is missing."
                     let found = if b.is is Regex {
-                        found_in(pattern_of(*b), x, case)
+                        literal_found(pattern_of(*b), x, case)
                     } else {
-                        found_in(pattern_of(*a), y, case)
+                        literal_found(pattern_of(*a), y, case)
                     };
                     if sign == Sign::Eq {
                         found

@@ -248,13 +248,13 @@ mod write;
 mod zone;
 
 /// What a module's text is read with, for a lowering that reads the texts of a query: the
-/// characters of a text, their other letter case, the digits in them, and the days of the
+/// characters of a text, their other letter case and whether they have one, the digits in them, and the days of the
 /// calendar.
 pub mod spelled {
     pub use crate::moment::{day_of, days_of};
     pub use crate::numeral::writes_number;
     pub use crate::read::{characters, digits, part, whole};
-    pub use crate::unicode::{cased, one as mapped};
+    pub use crate::unicode::{cased, folds_as_ascii, has_case, one as mapped};
 }
 
 pub use address::{Network, network};

@@ -23,7 +23,7 @@ use vstd::slice::slice_subrange;
 use vstd::std_specs::btree::btree_set_inv;
 
 #[cfg(verus_keep_ghost)]
-use super::catalogue::zero_of_enum;
+use super::catalogue::{is_plain, zero_is_plain, zero_of_enum};
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
 #[cfg(verus_keep_ghost)]
@@ -175,14 +175,14 @@ impl Lowering<'_, '_> {
                     zero_of_enum(typed.zero),
                     read_typing(*old(self), path),
                     keyed(path.steps@),
-                ),
+                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path))),
                 None => located(*old(self), path) is None,
             },
             expr.is matches Kind::Column(table, name) ==> match r {
                 Some((input, typed)) => input_of(*old(self), "%"@ + table@) == Some(input as int)
                     && input < old(self).inputs@.len() && all_said(typed.steps@) == seq![
                     Said::Field(name@, false),
-                ] && !zero_of_enum(typed.zero),
+                ] && !zero_of_enum(typed.zero) && !zero_is_plain(typed.zero),
                 None => input_of(*old(self), "%"@ + table@) is None,
             },
     )]
