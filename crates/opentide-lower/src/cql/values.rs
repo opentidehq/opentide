@@ -549,7 +549,7 @@ impl Lowerer<'_> {
             crate::cql::steps::pending_holds(),
             old(self).depth < DEPTH,
             !is_own(call.name@),
-            leaves::leaf_of(call.name@) is None,
+            leaves::leaf_of(call.name@) is None || call.name@ == "format"@,
         ensures
             final(self).as_before(*old(self)),
             r matches Some(v) ==> has_value(old(self).place(*cols), v.0, v.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),

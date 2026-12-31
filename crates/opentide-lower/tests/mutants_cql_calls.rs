@@ -152,24 +152,25 @@ fn each_flag_has_a_bit_and_a_name_of_its_own() {
 fn format_takes_a_percent_or_a_new_line_only_as_it_is_written_bare() {
     none_boxed(
         &[
-            "x := format(\"%%\", field=[])",
-            "x := format(\"%n\", field=[])",
+            "x := format(\"%%\", field=[a])",
+            "x := format(\"%n\", field=[a])",
         ],
         "format",
     );
     all_boxed(
         &[
-            "x := format(\"%5%\", field=[])",
-            "x := format(\"%-%\", field=[])",
-            "x := format(\"%.1%\", field=[])",
-            "x := format(\"%l%\", field=[])",
-            "x := format(\"%5n\", field=[])",
+            "x := format(\"%5%\", field=[a])",
+            "x := format(\"%-%\", field=[a])",
+            "x := format(\"%.1%\", field=[a])",
+            "x := format(\"%l%\", field=[a])",
+            "x := format(\"%5n\", field=[a])",
         ],
         "format",
     );
     // One part is that part, with nothing joined.
     assert!(
-        told("x := format(\"%%%n\", field=[])").contains("\"set\":[[\"x\",{\"const\":\"%\\n\",}]]")
+        told("x := format(\"%%%n\", field=[a])")
+            .contains("\"set\":[[\"x\",{\"const\":\"%\\n\",}]]")
     );
     let two = told("x := format(\"%s-%s\", field=[a,b])");
     assert!(two.contains(
@@ -180,13 +181,11 @@ fn format_takes_a_percent_or_a_new_line_only_as_it_is_written_bare() {
 #[test]
 fn format_takes_the_flags_and_widths_that_a_module_can_say() {
     let query = |spec: &str| format!("x := format(\"{spec}\", field=[a])");
-    for spec in [
-        "%s", "%,s", "%.3s", "%d", "%,d", "%05d", "%x", "%05x", "%05X",
-    ] {
+    for spec in ["%s", "%.3s", "%d", "%,d", "%05d", "%x", "%05x", "%05X"] {
         assert!(!boxed(&query(spec), "format"), "{spec}");
     }
     for spec in [
-        "%5s", "%-s", "%5d", "%-d", "%.2d", "%,5d", "%5x", "%-x", "%.2x",
+        "%,s", "%5s", "%-s", "%5d", "%-d", "%.2d", "%,5d", "%5x", "%-x", "%.2x",
     ] {
         assert!(boxed(&query(spec), "format"), "{spec}");
     }

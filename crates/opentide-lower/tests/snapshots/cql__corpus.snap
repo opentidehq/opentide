@@ -40,6 +40,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box capture (unsupported)
      1  box communityId (unsupported)
      1  box defineTable (unsupported)
+     1  box format (unsupported)
      1  box formatDuration (unsupported)
      1  box math:floor (unsupported)
      1  box parseHexString (unsupported)

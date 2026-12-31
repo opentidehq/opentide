@@ -39,6 +39,8 @@ use super::super::expr::Ty;
 use super::super::expr::{has_value, vendors_worth};
 use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
+use super::super::meaning::format::{format_given, formatted};
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{
     duration_given, is_math, math_given, math_of, parse_int_given, round_given, round_of,
     subnet_given,
@@ -54,11 +56,12 @@ use super::super::meaning::times::{TimePart, part_of, time_given, time_part_of};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::{
     array_length_given, call_value, concat_array_given, field_value, given as said_of,
-    has_parameter, named_as, named_value, param_given, split_string_given, takes, window_value,
-    written_int,
+    has_parameter, listed_fields, named_as, named_value, param_given, split_string_given, takes,
+    window_value, written_int,
 };
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, args_of, argument, expr_arg, millis, room};
+use super::super::meaning::{Asked, args_of, argument, expr_arg, literal_of, millis, other, room};
+use super::super::numbers::formats::Formatted;
 use super::super::numbers::lasting::lasting;
 use super::super::numbers::two::{Pair, pair};
 #[cfg(verus_keep_ghost)]
@@ -66,8 +69,9 @@ use super::super::numbers::two::{first_of, lemma_one_of_pair, pair_of, second_of
 #[cfg(verus_keep_ghost)]
 use super::super::seen::{one_string, vendors};
 use super::super::steps::given;
+use super::super::times::Shown;
 #[cfg(verus_keep_ghost)]
-use super::super::times::time_part;
+use super::super::times::shown::shown_part;
 use super::super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::is_the_vendors;
@@ -93,7 +97,7 @@ pub(super) enum Leaf {
     /// `end()`.
     End,
     /// `time:year()` and the functions like it.
-    Time(DatePart),
+    Time(Shown),
     /// `round()`.
     Round,
     /// A `math:` function of one number.
@@ -122,6 +126,8 @@ pub(super) enum Leaf {
     Parameter,
     /// `parseInt()`.
     Integer,
+    /// `format()`.
+    Format,
 }
 
 /// What a parameter writes where a whole number is asked for.
@@ -139,24 +145,32 @@ spec fn is_math_of_one(name: Text) -> bool {
     is_math(name) && name != "math:mod"@ && name != "math:pow"@ && name != "math:arctan2"@
 }
 
-/// Which part of a time a function gives, of those that are a part of a date.
-spec fn date_part_of(name: Text) -> Option<DatePart> {
+/// Which part of a time a function gives.
+spec fn shown_of(name: Text) -> Option<Shown> {
     if name == "time:year"@ {
-        Some(DatePart::Year)
+        Some(Shown::Date(DatePart::Year))
     } else if name == "time:month"@ {
-        Some(DatePart::Month)
+        Some(Shown::Date(DatePart::Month))
     } else if name == "time:dayOfMonth"@ {
-        Some(DatePart::Day)
+        Some(Shown::Date(DatePart::Day))
     } else if name == "time:hour"@ {
-        Some(DatePart::Hour)
+        Some(Shown::Date(DatePart::Hour))
     } else if name == "time:minute"@ {
-        Some(DatePart::Minute)
+        Some(Shown::Date(DatePart::Minute))
     } else if name == "time:second"@ {
-        Some(DatePart::Second)
+        Some(Shown::Date(DatePart::Second))
     } else if name == "time:dayOfWeek"@ {
-        Some(DatePart::Weekday)
+        Some(Shown::Date(DatePart::Weekday))
     } else if name == "time:dayOfYear"@ {
-        Some(DatePart::Yearday)
+        Some(Shown::Date(DatePart::Yearday))
+    } else if name == "time:dayOfWeekName"@ {
+        Some(Shown::DayName)
+    } else if name == "time:monthName"@ {
+        Some(Shown::MonthName)
+    } else if name == "time:millisecond"@ {
+        Some(Shown::Millisecond)
+    } else if name == "time:weekOfYear"@ {
+        Some(Shown::Week)
     } else {
         None
     }
@@ -180,8 +194,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::End)
     } else if name == "round"@ {
         Some(Leaf::Round)
-    } else if date_part_of(name) is Some {
-        Some(Leaf::Time(date_part_of(name)->0))
+    } else if shown_of(name) is Some {
+        Some(Leaf::Time(shown_of(name)->0))
     } else if is_math_of_one(name) {
         Some(Leaf::Math)
     } else if name == "text:length"@ {
@@ -206,6 +220,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Parameter)
     } else if name == "parseInt"@ {
         Some(Leaf::Integer)
+    } else if name == "format"@ {
+        Some(Leaf::Format)
     } else if pair_of(name) is Some {
         Some(Leaf::Pair(pair_of(name)->0))
     } else {
@@ -225,7 +241,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Now => Some(millis(Value::Time(q.now))),
         Leaf::Start => Some(window_value(q.start)),
         Leaf::End => Some(window_value(q.end)),
-        Leaf::Time(part) => time_given(q, time_part(part), args),
+        Leaf::Time(part) => time_given(q, shown_part(part), args),
         Leaf::Round => round_given(q, args),
         Leaf::Math | Leaf::Pair(_) => math_given(q, name, args),
         Leaf::Characters => text_length_given(q, args, depth),
@@ -239,6 +255,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Joined => concat_array_given(q, args),
         Leaf::Parameter => param_given(q, args),
         Leaf::Integer => parse_int_given(q, args),
+        Leaf::Format => format_given(q, args),
     }
 }
 
@@ -341,6 +358,7 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
             == "separator"@ || of == "suffix"@,
         Leaf::Parameter => of == "parameter"@,
         Leaf::Integer => of == "field"@ || of == "radix"@ || of == "endian"@,
+        Leaf::Format => of == "format"@ || of == "field"@ || of == "timezone"@,
         Leaf::Pair(pair) => of == first_of(pair) || of == second_of(pair),
     }
 }
@@ -405,9 +423,9 @@ proof fn lemma_text(name: Text)
 /// The parts of a time.
 proof fn lemma_part(name: Text)
     requires
-        date_part_of(name) is Some,
+        shown_of(name) is Some,
     ensures
-        leaf_of(name) == Some(Leaf::Time(date_part_of(name)->0)),
+        leaf_of(name) == Some(Leaf::Time(shown_of(name)->0)),
         is_said(name),
 {
     reveal(has);
@@ -418,7 +436,7 @@ proof fn lemma_part(name: Text)
         "time:dayOfWeek" "time:dayOfYear" "time:weekOfYear" "time:dayOfWeekName"
         "time:monthName"];
     assert(name.len() >= 9 && name[4] == ':');
-    assert(time_part_of(name) == Some(time_part(date_part_of(name)->0)));
+    assert(time_part_of(name) == Some(shown_part(shown_of(name)->0)));
 }
 
 /// The `math:` functions of one number.
@@ -643,6 +661,16 @@ proof fn lemma_one_replaced(q: Asked, args: Seq<(Text, Arg)>)
     }
 }
 
+/// A format is a text, or nothing.
+proof fn lemma_one_formatted(q: Asked, args: Seq<(Text, Arg)>)
+    ensures
+        format_given(q, args) matches Some(v) ==> one_string(v),
+{
+    hide(formatted);
+    hide(literal_of);
+    hide(listed_fields);
+}
+
 /// What is said of a call is no list and no map.
 #[verifier::spinoff_prover]
 proof fn lemma_one_string_given(
@@ -669,6 +697,7 @@ proof fn lemma_one_string_given(
     hide(substring_given);
     hide(trim_given);
     hide(subnet_given);
+    hide(format_given);
     match leaf {
         Leaf::Math | Leaf::Round => lemma_one_number(q, leaf, name, args, depth),
         Leaf::Time(_) | Leaf::Now | Leaf::Start | Leaf::End => {
@@ -677,6 +706,7 @@ proof fn lemma_one_string_given(
         Leaf::Replace => lemma_one_replaced(q, args),
         Leaf::Pair(pair) => lemma_one_of_pair(q, pair, name, args),
         Leaf::Subnet => super::super::numbers::subnets::lemma_one_subnet(q, args),
+        Leaf::Format => lemma_one_formatted(q, args),
         _ => {},
     }
 }
@@ -703,21 +733,29 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
     } else if name == "round" {
         Some(Leaf::Round)
     } else if name == "time:year" {
-        Some(Leaf::Time(DatePart::Year))
+        Some(Leaf::Time(Shown::Date(DatePart::Year)))
     } else if name == "time:month" {
-        Some(Leaf::Time(DatePart::Month))
+        Some(Leaf::Time(Shown::Date(DatePart::Month)))
     } else if name == "time:dayOfMonth" {
-        Some(Leaf::Time(DatePart::Day))
+        Some(Leaf::Time(Shown::Date(DatePart::Day)))
     } else if name == "time:hour" {
-        Some(Leaf::Time(DatePart::Hour))
+        Some(Leaf::Time(Shown::Date(DatePart::Hour)))
     } else if name == "time:minute" {
-        Some(Leaf::Time(DatePart::Minute))
+        Some(Leaf::Time(Shown::Date(DatePart::Minute)))
     } else if name == "time:second" {
-        Some(Leaf::Time(DatePart::Second))
+        Some(Leaf::Time(Shown::Date(DatePart::Second)))
     } else if name == "time:dayOfWeek" {
-        Some(Leaf::Time(DatePart::Weekday))
+        Some(Leaf::Time(Shown::Date(DatePart::Weekday)))
     } else if name == "time:dayOfYear" {
-        Some(Leaf::Time(DatePart::Yearday))
+        Some(Leaf::Time(Shown::Date(DatePart::Yearday)))
+    } else if name == "time:dayOfWeekName" {
+        Some(Leaf::Time(Shown::DayName))
+    } else if name == "time:monthName" {
+        Some(Leaf::Time(Shown::MonthName))
+    } else if name == "time:millisecond" {
+        Some(Leaf::Time(Shown::Millisecond))
+    } else if name == "time:weekOfYear" {
+        Some(Leaf::Time(Shown::Week))
     } else if math_of_one(name) {
         Some(Leaf::Math)
     } else if name == "text:length" {
@@ -742,6 +780,8 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Parameter)
     } else if name == "parseInt" {
         Some(Leaf::Integer)
+    } else if name == "format" {
+        Some(Leaf::Format)
     } else {
         let of = pair(name)?;
         Some(Leaf::Pair(of))
@@ -1087,6 +1127,7 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Joined => fits_joined(call),
         Leaf::Parameter => fits_parameter(call),
         Leaf::Integer => fits_integer(call),
+        Leaf::Format => fits_format(call),
         Leaf::Pair(pair) => fits_pair(call, pair),
     }
 }
@@ -1124,6 +1165,25 @@ fn fits_integer(call: &Call) -> bool {
         lemma_parameters(call.name@);
         let n = of@;
         assert(n[0]@ == "field"@ && n[1]@ == "radix"@ && n[2]@ == "endian"@ && n[3]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `format()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Format),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_format(call: &Call) -> bool {
+    let of = ["format", "field", "timezone", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "format"@ && n[1]@ == "field"@ && n[2]@ == "timezone"@ && n[3]@ == "as"@);
         lemma_only(*call, n);
     }
     call.only(&of)
@@ -1232,6 +1292,37 @@ impl Lowerer<'_> {
                 let boxed = self.boxed_worth(call, cols);
                 (self.of_an_expression(leaf, call, cols, boxed), Ty::Any)
             }
+            Leaf::Format => match self.format_term(call, cols) {
+                // A conversion that is not proved yet.
+                Formatted::Pending => return self.other_worth(call, cols),
+                Formatted::Unsaid => (self.boxed_worth(call, cols), Ty::Any),
+                // The box is made only where it is used: making one asks for the whole row.
+                Formatted::Said(made, true) => {
+                    proof_decl! { let ghost built = made; }
+                    let boxed = self.boxed_worth(call, cols);
+                    proof_decl! { let ghost asked = boxed; }
+                    let r = self.hedged(made, true, boxed, cols, call.at);
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                            worth(w, r, s, call_value(q, *call, depth)) && one_string(call_value(q, *call, depth)) by {
+                            assert(worth(w, asked, s, vendors_worth(*call, depth)(q)));
+                            if !other(q, "parameter_default"@) {
+                                assert(format_given(q, args) matches Some(v) && worth(w, built, s, v));
+                            }
+                        }
+                    }
+                    (r, Ty::Str)
+                }
+                Formatted::Said(made, false) => {
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                            worth(w, made, s, call_value(q, *call, depth)) && one_string(call_value(q, *call, depth)) by {
+                            assert(format_given(q, args) matches Some(v) && worth(w, made, s, v));
+                        }
+                    }
+                    (made, Ty::Str)
+                }
+            },
             Leaf::Count | Leaf::Joined | Leaf::Parameter => {
                 let boxed = self.boxed_worth(call, cols);
                 self.of_more(leaf, call, cols, boxed)
@@ -1385,6 +1476,7 @@ impl Lowerer<'_> {
             !(leaf is Now || leaf is Start || leaf is End),
             !of_a_text(leaf),
             !reads_more(leaf),
+            !(leaf is Format),
             has_value(self.place(*cols), boxed, Ty::Any, vendors_worth(*call, self.depth as nat)),
         ensures
             has_value(self.place(*cols), r.0, r.1, leaf_or_vendors(leaf, *call, self.depth as nat)),
@@ -1430,7 +1522,8 @@ impl Lowerer<'_> {
             | Leaf::Trim
             | Leaf::Count
             | Leaf::Joined
-            | Leaf::Parameter => boxed,
+            | Leaf::Parameter
+            | Leaf::Format => boxed,
         };
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies {

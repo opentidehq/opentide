@@ -5,6 +5,7 @@
 //! `pending_holds`, which its proof is to take over.
 mod branches;
 mod exists;
+mod group_counts;
 mod groups;
 mod orders;
 pub(in crate::cql) mod passed;

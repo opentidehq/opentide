@@ -6295,6 +6295,139 @@
   ]
  },
  {
+  "name": "groupBy of no field is one group of all events",
+  "query": "groupBy([])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "groupBy of a field named twice",
+  "query": "groupBy([u, u])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "groupBy with count() written out counts as the default does",
+  "query": "groupBy(u, function=count())",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   },
+   {
+    "u": "b",
+    "_count": 1
+   },
+   {
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "groupBy with a list of count() alone counts as the default does",
+  "query": "groupBy(u, function=[count()])",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 1
+   },
+   {
+    "u": "b",
+    "_count": 2
+   }
+  ]
+ },
+ {
   "name": "a search with no aggregate keeps every event for the rule",
   "query": "n=*",
   "covers": [
@@ -7984,6 +8117,28 @@
     "m": "-1",
     "s": "a",
     "y": "-1|ffffffffffffffff|FFFFFFFFFFFFFFFF|-0001|a%"
+   }
+  ]
+ },
+ {
+  "name": "format writes a new line for %n and no character at a bare point",
+  "query": "y := format(\"[%.s]%n%s\", field=[a, a])",
+  "covers": [
+   "function::format"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-format.html",
+  "events": [
+   {
+    "fields": {
+     "a": "abc"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "abc",
+    "y": "[]\nabc"
    }
   ]
  },
@@ -10988,6 +11143,105 @@
    {
     "url": "HTTP://b",
     "kind": "web"
+   }
+  ]
+ },
+ {
+  "name": "a branch that copies several fields gives each what the event came with",
+  "query": "case { x=a | y:=n | z:=m | w:=\"k\" ; * | y:=m }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1",
+     "m": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "m": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": "1",
+    "m": "2",
+    "y": "1",
+    "z": "2",
+    "w": "k"
+   },
+   {
+    "x": "a",
+    "n": "1",
+    "y": "1",
+    "w": "k"
+   },
+   {
+    "x": "b",
+    "m": "2",
+    "y": "2"
+   }
+  ]
+ },
+ {
+  "name": "a branch that computes a value and then assigns literals and copies gives each what the event came with",
+  "query": "case { x=a | y:=lower(n) | z:=\"k\" | w:=m ; * | y:=upper(m) }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "AB",
+     "m": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "m": "cd"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": "AB",
+    "m": "2",
+    "y": "ab",
+    "z": "k",
+    "w": "2"
+   },
+   {
+    "x": "a",
+    "z": "k"
+   },
+   {
+    "x": "b",
+    "m": "cd",
+    "y": "CD"
    }
   ]
  },
@@ -14042,6 +14296,22 @@
     "fields": {}
    }
   ],
+  "environment": {
+   "boxes": {
+    "time:dayOfWeekName": {
+     "else": "?"
+    },
+    "time:monthName": {
+     "else": "?"
+    },
+    "time:millisecond": {
+     "else": "?"
+    },
+    "time:weekOfYear": {
+     "else": "?"
+    }
+   }
+  },
   "rows": [
    {
     "weekday": "Wednesday",
@@ -14049,7 +14319,12 @@
     "ms": 312,
     "week": 35
    },
-   {}
+   {
+    "weekday": "?",
+    "month": "?",
+    "ms": "?",
+    "week": "?"
+   }
   ]
  },
  {

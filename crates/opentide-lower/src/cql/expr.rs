@@ -2338,7 +2338,7 @@ proof fn lemma_negated_is_decided(q: Asked, expr: Expr, depth: nat)
 
 /// Whether a name has a star in it.
 #[verus_spec(r => ensures r == name@.contains('*'))]
-fn starred(name: &str) -> bool {
+pub(in crate::cql) fn starred(name: &str) -> bool {
     let letters = characters(name);
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
