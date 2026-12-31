@@ -13,7 +13,7 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::cells::{cell, is_plain_row, lemma_column_of, lemma_reads_itself, lemma_shown};
-use super::counted_gives::lemma_gives_bag;
+use super::counted_gives::{lemma_gives_bag, lemma_ready_bag};
 use super::counted_rows::{
     all_textual, is_texts, lemma_arranged_bag, lemma_members_bag, lemma_no_key_members,
     lemma_same_members, rows_in_turn,
@@ -23,6 +23,7 @@ use super::counted_said::{
     lemma_group_cells, lemma_key_texts, lemma_known_cell, lemma_out_row, lemma_same_texts,
     lemma_texts_add, most_values, rows_at, texts_found, told_groups, well,
 };
+use super::counted_sums::is_ready;
 use super::flows::is_row;
 use super::held::Whole;
 use super::meaning::stages::rows::{at as at_name, shown};
@@ -343,6 +344,7 @@ pub(in crate::spl) proof fn lemma_row_of_group(
         );
     let most = |j: int| texts_found(s, cols, rows_at(table, g.rows), asks[j].of).len();
     assert forall|j: int| 0 <= j < asks.len() implies well(
+        cols,
         asks[j],
         #[trigger] said[j],
         most(j),
@@ -367,6 +369,31 @@ pub(in crate::spl) open spec fn few_texts(
     forall|j: int|
         0 <= j < asks.len() ==> texts_found(s, cols, rows, (#[trigger] asks[j]).of).len()
             <= most_values()
+}
+
+/// Whether what an aggregate reads of the rows of a key is such that it is proved of it.
+pub(in crate::spl) open spec fn key_ready(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    ask: Asked,
+    rows: Seq<Record>,
+    k: Seq<Text>,
+) -> bool {
+    is_ready(ask, held_in(s, cols, members(rows, cells_of(s, cols, by), k, false), ask.of))
+}
+
+/// Whether it is so of every key: no text has a blank around its number, and each sum has a value
+/// in a module.
+pub(in crate::spl) open spec fn all_ready(
+    s: Searched,
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    rows: Seq<Record>,
+) -> bool {
+    forall|k: Seq<Text>, j: int|
+        0 <= j < asks.len() ==> #[trigger] key_ready(s, cols, by, asks[j], rows, k)
 }
 
 /// Some of the rows have no more texts than all.
@@ -534,6 +561,8 @@ proof fn lemma_has_all(
         is_row_of_group(s, cols, by, asks, table, g, row, said),
         is_texts(by.len())(g.values),
         of.to_multiset() == rows_at(table, g.rows).to_multiset(),
+        forall|j: int|
+            0 <= j < asks.len() ==> is_ready(#[trigger] asks[j], held_in(s, cols, of, asks[j].of)),
     ensures
         has_all(s, cols, of, false, asks, after, row),
         has_keys(after, by, key_texts(g.values), row),
@@ -552,6 +581,8 @@ proof fn lemma_has_all(
         lemma_after_place(cols, by, asks, after, asks[j].name);
         lemma_reads_itself(row, column_of(asks[j].name));
         assert(asks_told(s, cols, asks)(j, table, g.rows, said[j]));
+        assert(is_ready(asks[j], held_in(s, cols, of, asks[j].of)));
+        lemma_ready_bag(s, cols, of, rows_at(table, g.rows), asks[j]);
         lemma_gives_bag(s, cols, rows_at(table, g.rows), of, asks[j], one(said[j]));
     }
     assert forall|i: int| 0 <= i < by.len() implies super::meaning::terms::text_of(
@@ -712,8 +743,12 @@ proof fn lemma_holds_known(
         let said = choose|said: Seq<Value>|
             is_row_of_group(s, cols, by, asks, table, groups[g], rows[g], said);
         let most = |j: int| texts_found(s, cols, rows_at(table, groups[g].rows), asks[j].of).len();
-        assert forall|j: int| 0 <= j < asks.len() implies well(asks[j], #[trigger] said[j], most(j))
-            && most(j) <= most_values() by {
+        assert forall|j: int| 0 <= j < asks.len() implies well(
+            cols,
+            asks[j],
+            #[trigger] said[j],
+            most(j),
+        ) && most(j) <= most_values() by {
             assert(asks_told(s, cols, asks)(j, table, groups[g].rows, said[j]));
             assert(asks[j] == asks[j]);
         }
@@ -794,7 +829,7 @@ proof fn lemma_layout(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, after: Flow
         place_of(to, asks[j].name),
     ) by {
         lemma_honest_of(cols, by, asks, after, asks[j].name);
-        assert(known_of(to, asks[j].name) == super::counted_said::ask_column(asks[j].function));
+        assert(known_of(to, asks[j].name) == super::counted_said::ask_column(cols, asks[j]));
     }
 }
 
@@ -839,6 +874,7 @@ proof fn lemma_of_key(
         rows_textual(s, cols, by, table, values),
         groups_so(table, by.len(), values, groups),
         are_out(s, cols, by, asks, table, groups, rows),
+        all_ready(s, cols, by, asks, before),
         0 <= g < groups.len(),
     ensures
         is_of_key(s, cols, by, asks, after, before, key_texts(groups[g].values), rows[g]),
@@ -862,6 +898,12 @@ proof fn lemma_of_key(
     lemma_members_bag(before, rows_in_turn(table), cells, k);
     lemma_key_texts(groups[g].values, by.len());
     let of = members(before, cells, k, false);
+    assert forall|j: int| 0 <= j < asks.len() implies is_ready(
+        #[trigger] asks[j],
+        held_in(s, cols, of, asks[j].of),
+    ) by {
+        assert(key_ready(s, cols, by, asks[j], before, k));
+    }
     lemma_has_all(s, cols, by, asks, after, table, groups[g], rows[g], said, of);
     lemma_key_values(rows[g], by, asks, k, said);
 }
@@ -886,6 +928,7 @@ pub(in crate::spl) proof fn lemma_grouped(
         told_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after.cols),
         few_texts(s, cols, asks, before),
+        all_ready(s, cols, by, asks, before),
         before.to_multiset() == rows_in_turn(table).to_multiset(),
         rows_textual(s, cols, by, table, values),
         forall|row: Record| (#[trigger] values(row)).len() == by.len(),
@@ -921,6 +964,7 @@ pub(in crate::spl) proof fn lemma_grouped(
     hide(has_keys);
     hide(texts_found);
     hide(rows_at);
+    hide(all_ready);
     let cells = cells_of(s, cols, by);
     let rows = rows_in_turn(out);
     let ks = keys_in(groups, found);
@@ -1321,7 +1365,8 @@ proof fn lemma_some_shown(
     ensures
         shown(row).len() > 0,
 {
-    let j = choose|j: int| 0 <= j < asks.len() && !((#[trigger] asks[j]).function is Values);
+    let j = choose|j: int|
+        0 <= j < asks.len() && super::counted_said::counts_always((#[trigger] asks[j]).function);
     let n = column_of(asks[j].name);
     assert(asks_told(s, cols, asks)(j, table, g.rows, said[j]));
     assert(cell(row, n) == said[j]);

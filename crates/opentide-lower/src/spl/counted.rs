@@ -1,4 +1,4 @@
-//! `stats` of `count`, `dc` and `values`, of the rows and of fields, by the fields that it names.
+//! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min` and `max`, by the fields that it names.
 //!
 //! What is proved: the table has a row for each key, once, in the order of the keys' texts, and in
 //! it what the meaning's `stats` gives ([`counted`], through
@@ -10,11 +10,13 @@
 //! - a function that is not written in small letters;
 //! - one function of one text that is asked for twice;
 //! - a key that is a time, which stays one;
-//! - `values` alone without `by`: of no value Splunk gives no row, and a module gives one
-//!   without a field.
+//! - `sum` and `avg` of a time, and `min` and `max` of a field that may hold texts;
+//! - neither `count` nor `dc` without `by`: of no value Splunk gives no row, and a module gives
+//!   one without a field.
 //!
-//! A table whose field has more texts than a list can be counted to is out of reach
-//! ([`few_texts`](super::counted_table)).
+//! Out of reach ([`stats_in_reach`]) is a table whose field has more texts than a list can be
+//! counted to, a sum past 64 bits or a double, and a sum or a mean of a text with a blank around
+//! its number: Splunk reads ` 7` as 7, and the module as no number.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key, member};
 #[cfg(verus_keep_ghost)]
@@ -48,7 +50,7 @@ use super::counted_flow::{
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, columns_of, grouped_cols, key_column, told_groups};
 #[cfg(verus_keep_ghost)]
-use super::counted_table::few_texts;
+use super::counted_table::{all_ready, few_texts};
 use super::expression::Val;
 #[cfg(verus_keep_ghost)]
 use super::expression::as_tested;
@@ -109,6 +111,14 @@ enum Word {
     Distinct,
     /// `values`.
     Values,
+    /// `sum`.
+    Sum,
+    /// `avg`, `mean`.
+    Mean,
+    /// `min`.
+    Least,
+    /// `max`.
+    Greatest,
 }
 
 #[verus_verify]
@@ -127,7 +137,33 @@ impl Word {
             (Self::Count, Self::Count)
                 | (Self::Distinct, Self::Distinct)
                 | (Self::Values, Self::Values)
+                | (Self::Sum, Self::Sum)
+                | (Self::Mean, Self::Mean)
+                | (Self::Least, Self::Least)
+                | (Self::Greatest, Self::Greatest)
         )
+    }
+
+    /// Whether it gives a number of no value too.
+    #[verus_spec(r => ensures r == super::counted_said::counts_always(self.function()))]
+    const fn counts(self) -> bool {
+        matches!(self, Self::Count | Self::Distinct)
+    }
+
+    /// Whether it is proved of a field of this kind.
+    #[verus_spec(r =>
+        ensures
+            r == {
+                &&& self is Sum || self is Mean ==> !(kind is Time)
+                &&& self is Least || self is Greatest ==> kind is Time || kind is Num
+            },
+    )]
+    const fn reads(self, kind: Kind) -> bool {
+        match self {
+            Self::Sum | Self::Mean => !matches!(kind, Kind::Time),
+            Self::Least | Self::Greatest => matches!(kind, Kind::Time | Kind::Num),
+            Self::Count | Self::Distinct | Self::Values => true,
+        }
     }
 }
 
@@ -152,6 +188,10 @@ impl Word {
             Word::Count => Function::Count,
             Word::Distinct => Function::Distinct,
             Word::Values => Function::Values,
+            Word::Sum => Function::Sum,
+            Word::Mean => Function::Mean,
+            Word::Least => Function::Least,
+            Word::Greatest => Function::Greatest,
         }
     }
 }
@@ -179,7 +219,8 @@ spec fn asked_all(asks: Seq<Ask>) -> Seq<Asked> {
 // ---- What is said
 /// Whether a word is a function that is proved.
 pub open spec fn is_word(w: Text) -> bool {
-    w == "count"@ || w == "c"@ || w == "dc"@ || w == "distinct_count"@ || w == "values"@
+    ||| w == "count"@ || w == "c"@ || w == "dc"@ || w == "distinct_count"@ || w == "values"@
+    ||| w == "sum"@ || w == "avg"@ || w == "mean"@ || w == "min"@ || w == "max"@
 }
 
 /// Whether a name is one of a field.
@@ -213,19 +254,55 @@ pub(in crate::spl) open spec fn told_stats(cols: Layout, of: Stage, counts: Coun
     &&& counts.by matches Some(by) && told_groups(cols, texts_of(by@), all_asked(counts.items@))
 }
 
-/// Whether the rows of a table have no more texts than it can count.
+/// Whether the rows of a table have no more texts than it can count, and what is summed of them is
+/// ready.
 pub(in crate::spl) open spec fn stats_in_reach(
     s: Searched,
     cols: Layout,
     counts: Counts,
     rows: Seq<opentide_semantics::value::Record>,
 ) -> bool {
-    few_texts(s, cols, all_asked(counts.items@), rows)
+    &&& few_texts(s, cols, all_asked(counts.items@), rows)
+    &&& counts.by matches Some(by) ==> all_ready(
+        s,
+        cols,
+        texts_of(by@),
+        all_asked(counts.items@),
+        rows,
+    )
 }
 
-/// The words are the functions.
+/// The words are in small letters.
 #[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_words()
+proof fn lemma_small()
+    ensures
+        fold(Case::Ascii, "count"@) == "count"@,
+        fold(Case::Ascii, "c"@) == "c"@,
+        fold(Case::Ascii, "dc"@) == "dc"@,
+        fold(Case::Ascii, "distinct_count"@) == "distinct_count"@,
+        fold(Case::Ascii, "values"@) == "values"@,
+        fold(Case::Ascii, "sum"@) == "sum"@,
+        fold(Case::Ascii, "avg"@) == "avg"@,
+        fold(Case::Ascii, "mean"@) == "mean"@,
+        fold(Case::Ascii, "min"@) == "min"@,
+        fold(Case::Ascii, "max"@) == "max"@,
+{
+    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max"];
+    assert(fold(Case::Ascii, "count"@) =~= "count"@);
+    assert(fold(Case::Ascii, "c"@) =~= "c"@);
+    assert(fold(Case::Ascii, "dc"@) =~= "dc"@);
+    assert(fold(Case::Ascii, "distinct_count"@) =~= "distinct_count"@);
+    assert(fold(Case::Ascii, "values"@) =~= "values"@);
+    assert(fold(Case::Ascii, "sum"@) =~= "sum"@);
+    assert(fold(Case::Ascii, "avg"@) =~= "avg"@);
+    assert(fold(Case::Ascii, "mean"@) =~= "mean"@);
+    assert(fold(Case::Ascii, "min"@) =~= "min"@);
+    assert(fold(Case::Ascii, "max"@) =~= "max"@);
+}
+
+/// The words of what counts, and `values`.
+#[verifier::spinoff_prover]
+proof fn lemma_words_counted()
     ensures
         function("count"@) == Some(Function::Count),
         function("c"@) == Some(Function::Count),
@@ -233,14 +310,46 @@ pub(in crate::spl) proof fn lemma_words()
         function("distinct_count"@) == Some(Function::Distinct),
         function("values"@) == Some(Function::Values),
 {
+    hide(fold);
+    lemma_small();
     letters!["count" "c" "dc" "distinct_count" "estdc" "sum" "avg" "mean" "sumsq" "min" "max" "range" "stdev" "stdevp" "var" "varp" "median" "values"];
-    assert(fold(Case::Ascii, "count"@) =~= "count"@);
-    assert(fold(Case::Ascii, "c"@) =~= "c"@);
-    assert(fold(Case::Ascii, "dc"@) =~= "dc"@);
-    assert(fold(Case::Ascii, "distinct_count"@) =~= "distinct_count"@);
-    assert(fold(Case::Ascii, "values"@) =~= "values"@);
     assert("values"@[0] == 'v' && "values"@[2] == 'l');
     assert("dc"@[0] == 'd' && "distinct_count"@.len() == 14);
+}
+
+/// The words of what adds and compares.
+#[verifier::spinoff_prover]
+proof fn lemma_words_summed()
+    ensures
+        function("sum"@) == Some(Function::Sum),
+        function("avg"@) == Some(Function::Mean),
+        function("mean"@) == Some(Function::Mean),
+        function("min"@) == Some(Function::Least),
+        function("max"@) == Some(Function::Greatest),
+{
+    hide(fold);
+    lemma_small();
+    letters!["count" "c" "dc" "distinct_count" "estdc" "sum" "avg" "mean" "sumsq" "min" "max"];
+    assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "min"@[1] == 'i' && "max"@[1] == 'a');
+    assert("mean"@.len() == 4 && "min"@.len() == 3 && "count"@.len() == 5 && "dc"@.len() == 2);
+}
+
+/// The words are the functions.
+pub(in crate::spl) proof fn lemma_words()
+    ensures
+        function("count"@) == Some(Function::Count),
+        function("c"@) == Some(Function::Count),
+        function("dc"@) == Some(Function::Distinct),
+        function("distinct_count"@) == Some(Function::Distinct),
+        function("values"@) == Some(Function::Values),
+        function("sum"@) == Some(Function::Sum),
+        function("avg"@) == Some(Function::Mean),
+        function("mean"@) == Some(Function::Mean),
+        function("min"@) == Some(Function::Least),
+        function("max"@) == Some(Function::Greatest),
+{
+    lemma_words_counted();
+    lemma_words_summed();
 }
 
 } // verus!
@@ -256,7 +365,8 @@ pub(in crate::spl) proof fn lemma_words()
 fn word(name: &str) -> Option<Word> {
     proof! {
         lemma_words();
-        letters!["count" "c" "dc" "distinct_count" "values"];
+        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max"];
+        assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "mean"@[0] == 'm' && "min"@[0] == 'm' && "max"@[0] == 'm');
         assert("dc"@[0] != "c"@[0] && "dc"@.len() != "count"@.len());
     }
     if name == "count" || name == "c" {
@@ -265,6 +375,14 @@ fn word(name: &str) -> Option<Word> {
         Some(Word::Distinct)
     } else if name == "values" {
         Some(Word::Values)
+    } else if name == "sum" {
+        Some(Word::Sum)
+    } else if name == "avg" || name == "mean" {
+        Some(Word::Mean)
+    } else if name == "min" {
+        Some(Word::Least)
+    } else if name == "max" {
+        Some(Word::Greatest)
     } else {
         None
     }
@@ -426,10 +544,11 @@ fn are_keys(names: &[String], table: &Table) -> bool {
             ||| !names_of(all).no_duplicates()
             ||| exists|i: int| 0 <= i < all.len() && #[trigger] said_again(all, i)
             ||| exists|i: int| 0 <= i < all.len() && texts_of(names@).contains((#[trigger] all[i]).name)
-            ||| names@.len() == 0 && forall|i: int| 0 <= i < all.len() ==> (#[trigger] all[i]).function is Values
+            ||| names@.len() == 0 && forall|i: int| 0 <= i < all.len() ==> !super::counted_said::counts_always((#[trigger] all[i]).function)
+            ||| exists|i: int| 0 <= i < all.len() && !super::counted_said::is_told(cols_of(*table), #[trigger] all[i])
         },
 )]
-fn are_asks(asks: &[Ask], names: &[String]) -> bool {
+fn are_asks(asks: &[Ask], names: &[String], table: &Table) -> bool {
     proof_decl! { let ghost all = asked_all(asks@); }
     let mut counts = false;
     let mut i = 0;
@@ -437,14 +556,21 @@ fn are_asks(asks: &[Ask], names: &[String]) -> bool {
         invariant
             i <= asks@.len(),
             all == asked_all(asks@),
-            !counts ==> forall|k: int| 0 <= k < i ==> (#[trigger] all[k]).function is Values,
+            !counts ==> forall|k: int| 0 <= k < i ==> !super::counted_said::counts_always((#[trigger] all[k]).function),
         decreases asks@.len() - i,
     ))]
     while i < asks.len() {
         let ask = &asks[i];
         proof! { assert(all[i as int] == ask.asked()); }
-        if !ask.word.lists() {
+        if ask.word.counts() {
             counts = true;
+        }
+        let read = match ask.of {
+            Some((_, of)) => ask.word.reads(table.column(of).kind),
+            None => true,
+        };
+        if !read {
+            return false;
         }
         if among(names, &ask.name) {
             return false;
@@ -593,6 +719,49 @@ fn sorted(names: &[String]) -> Running {
     Running::By(all)
 }
 
+verus! {
+
+/// What is known of an aggregate's column, as one name.
+#[verifier::opaque]
+spec fn shut_column(cols: Layout, a: Asked) -> Column {
+    ask_column(cols, a)
+}
+
+/// It is that.
+proof fn lemma_shut(cols: Layout, asks: Seq<Asked>)
+    ensures
+        forall|j: int|
+            0 <= j < asks.len() ==> shut_column(cols, #[trigger] asks[j]) == ask_column(
+                cols,
+                asks[j],
+            ),
+{
+    reveal(shut_column);
+}
+
+} // verus!
+
+/// What is known of an aggregate's column.
+#[verus_spec(r =>
+    ensures
+        r == ask_column(cols_of(*table), ask.asked()),
+        r == shut_column(cols_of(*table), ask.asked()),
+)]
+fn ask_known(ask: &Ask, table: &Table) -> Column {
+    proof! { reveal(shut_column); }
+    if ask.word.lists() {
+        return Column::TEXT;
+    }
+    let of_time = match ask.of {
+        Some((_, of)) => matches!(table.column(of).kind, Kind::Time),
+        None => false,
+    };
+    if of_time && matches!(ask.word, Word::Least | Word::Greatest) {
+        return Column::one(Kind::Time);
+    }
+    Column::one(Kind::Num)
+}
+
 /// What is known of the columns after.
 #[verus_spec(r =>
     ensures
@@ -602,7 +771,7 @@ fn sorted(names: &[String]) -> Running {
                 0 <= j < all.len() ==> !by.contains((#[trigger] all[j]).name)) ==> {
                 &&& r.known().dom() == by.to_set().union(names_of(all).to_set())
                 &&& forall|i: int| 0 <= i < by.len() ==> r.known()[#[trigger] by[i]] == key_column(known_of(cols_of(*table), by[i]))
-                &&& forall|j: int| 0 <= j < all.len() ==> r.known()[(#[trigger] all[j]).name] == ask_column(all[j].function)
+                &&& forall|j: int| 0 <= j < all.len() ==> r.known()[(#[trigger] all[j]).name] == ask_column(cols_of(*table), all[j])
             }
         }),
 )]
@@ -649,13 +818,14 @@ fn columns(names: &[String], asks: &[Ask], table: &Table) -> Columns {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             j <= asks@.len(),
+            cols == cols_of(*table),
             by.len() == names@.len(),
             all == asked_all(asks@),
             so ==> names_of(all).no_duplicates() && (forall|j: int| 0 <= j < all.len() ==> !by.contains((#[trigger] all[j]).name)),
             forall|name: Text| #[trigger] r.known().contains_key(name) <==> (exists|k: int| 0 <= k < by.len() && #[trigger] by[k] == name)
                 || (exists|k: int| 0 <= k < j && (#[trigger] all[k]).name == name),
             so ==> forall|k: int| 0 <= k < by.len() ==> r.known()[#[trigger] by[k]] == key_column(known_of(cols, by[k])),
-            so ==> forall|k: int| 0 <= k < j ==> r.known()[(#[trigger] all[k]).name] == ask_column(all[k].function),
+            so ==> forall|k: int| 0 <= k < j ==> r.known()[(#[trigger] all[k]).name] == shut_column(cols, all[k]),
         decreases asks@.len() - j,
     ))]
     while j < asks.len() {
@@ -672,15 +842,12 @@ fn columns(names: &[String], asks: &[Ask], table: &Table) -> Columns {
                 }
             }
         }
-        let column = if ask.word.lists() {
-            Column::TEXT
-        } else {
-            Column::one(Kind::Num)
-        };
+        let column = ask_known(ask, table);
         r.insert(&ask.name, column);
         j += 1;
     }
     proof! {
+        lemma_shut(cols, all);
         assert(r.known().dom() =~= by.to_set().union(names_of(all).to_set())) by {
             assert forall|name: Text| r.known().contains_key(name) <==> by.contains(name) || names_of(all).contains(name) by {
                 if names_of(all).contains(name) {
@@ -702,8 +869,11 @@ verus! {
 // ---- The aggregates
 /// Whether an aggregate of a draft is the one that is asked.
 spec fn is_made(me: Lowering, from: Table, ask: Asked, t: Option<Term>, r: Aggregate) -> bool {
-    &&& forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) ==> is_ask(ask, t, a)
-    &&& ask.of matches Of::Field(name) ==> t matches Some(t) && if ask.function is Count {
+    &&& forall|a: means::Aggregate| #[trigger]
+        says_aggregate(r.formal(), a) ==> is_ask(cols_of(from), ask, t, a)
+    &&& ask.of matches Of::Field(name) ==> t matches Some(t) && if super::counted_said::is_raw(
+        ask.function,
+    ) {
         reads_field(me, from, name, t)
     } else {
         reads_texts(me, from, name, t)
@@ -712,13 +882,13 @@ spec fn is_made(me: Lowering, from: Table, ask: Asked, t: Option<Term>, r: Aggre
 
 /// An aggregate of the rows is read as it is.
 #[verifier::spinoff_prover]
-proof fn lemma_rows_read(ask: Asked, j: formal::Json, a: means::Aggregate)
+proof fn lemma_rows_read(cols: Layout, ask: Asked, j: formal::Json, a: means::Aggregate)
     requires
         ask.of is Rows,
         j == aggregate_json(column_of(ask.name), Agg::Rows),
         says_aggregate(j, a),
     ensures
-        is_ask(ask, None, a),
+        is_ask(cols, ask, None, a),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "max" "estimate" "count" "empty" "skip_missing"];
     let all = seq![
@@ -743,10 +913,34 @@ spec fn field_members(j: formal::Json, name: Text, word: Text, t: Term) -> bool 
     &&& get(j, "name"@) == Some(formal::Json::Str(name))
     &&& get(j, "agg"@) == Some(formal::Json::Str(word))
     &&& get(j, "of"@) == Some(t.formal())
-    &&& has_key(j, "elements"@)
     &&& get(j, "where"@) is None
     &&& get(j, "estimate"@) is None
     &&& get(j, "max"@) is None
+}
+
+/// They are those of an aggregate that reads a value as it is.
+#[verifier::spinoff_prover]
+proof fn lemma_time_members(name: Text, word: Text, agg: Agg, t: Term, r: formal::Json)
+    requires
+        agg.says() == (word, Seq::<(Seq<char>, formal::Json)>::empty()),
+        agg.reads() == Some(t),
+        r == aggregate_json(name, agg),
+    ensures
+        field_members(r, name, word, t),
+        get(r, "order"@) is None,
+        get(r, "empty"@) is None,
+{
+    letters!["name" "agg" "of" "where" "elements" "order" "max" "estimate" "empty"];
+    let all = seq![
+        ("name"@, formal::Json::Str(name)),
+        ("agg"@, formal::Json::Str(word)),
+        ("of"@, t.formal()),
+    ];
+    assert(r->Object_0 =~= all);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
 }
 
 /// They are those of the aggregate, each value of a list being one.
@@ -759,6 +953,7 @@ proof fn lemma_field_members(name: Text, word: Text, agg: Agg, t: Term, r: forma
     ensures
         r is Object,
         field_members(r, name, word, t),
+        has_key(r, "elements"@),
         get(r, "order"@) is None,
         get(r, "empty"@) is None,
 {
@@ -794,18 +989,39 @@ proof fn lemma_field_members(name: Text, word: Text, agg: Agg, t: Term, r: forma
     assert(get(r, "empty"@) == get(j, "empty"@));
 }
 
-/// `count` and `dc` of a field are read as they are.
+/// The module's word of a function of a field that needs no order.
+spec fn is_agg(f: Function, word: Text) -> bool {
+    match f {
+        Function::Count => word == "count"@,
+        Function::Distinct => word == "distinct"@,
+        Function::Sum => word == "sum"@,
+        Function::Mean => word == "avg"@,
+        Function::Least => word == "min"@,
+        Function::Greatest => word == "max"@,
+        _ => false,
+    }
+}
+
+/// Such an aggregate of a field is read as it is.
 #[verifier::spinoff_prover]
-proof fn lemma_field_read(ask: Asked, word: Text, t: Term, j: formal::Json, a: means::Aggregate)
+proof fn lemma_field_read(
+    cols: Layout,
+    ask: Asked,
+    word: Text,
+    t: Term,
+    j: formal::Json,
+    a: means::Aggregate,
+)
     requires
         ask.of is Field,
-        ask.function is Count && word == "count"@ || ask.function is Distinct && word
-            == "distinct"@,
+        is_agg(ask.function, word),
+        has_key(j, "elements"@) || super::counted_said::is_timed(cols, ask),
         field_members(j, column_of(ask.name), word, t),
         get(j, "order"@) is None,
+        get(j, "empty"@) is None,
         says_aggregate(j, a),
     ensures
-        is_ask(ask, Some(t), a),
+        is_ask(cols, ask, Some(t), a),
 {
     lemma_aggregate_says(j, a);
     lemma_agg_plain(j, a.agg, word);
@@ -847,6 +1063,7 @@ proof fn lemma_value_order(order: Order, a: means::Aggregate)
 /// `values` is read as it is.
 #[verifier::spinoff_prover]
 proof fn lemma_values_read(
+    cols: Layout,
     ask: Asked,
     t: Term,
     order: Order,
@@ -860,12 +1077,13 @@ proof fn lemma_values_read(
         ask.function is Values,
         one is Object,
         field_members(one, column_of(ask.name), "set"@, t),
+        has_key(one, "elements"@),
         put_in(one, "order"@, order.formal(), two),
         put_in(two, "empty"@, formal::Json::Str("missing"@), j),
         is_value_order(order),
         says_aggregate(j, a),
     ensures
-        is_ask(ask, Some(t), a),
+        is_ask(cols, ask, Some(t), a),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "max" "estimate" "empty"];
     assert("name"@ != "order"@ && "agg"@ != "order"@ && "of"@ != "order"@);
@@ -926,6 +1144,9 @@ fn aggregate(me: &Lowering, ask: &Ask, table: &Table) -> Aggregate {
             proof! { assert(reads_texts(*me, *table, of@, term)); }
             all_values(me, ask, &name, term, table)
         }
+        Word::Sum | Word::Mean | Word::Least | Word::Greatest => {
+            of_numbers(me, ask, &name, field.term, table)
+        }
     }
 }
 
@@ -944,8 +1165,8 @@ fn aggregate(me: &Lowering, ask: &Ask, table: &Table) -> Aggregate {
 fn rows(me: &Lowering, ask: &Ask, name: &str, table: &Table) -> Aggregate {
     let r = Aggregate::new(name, Agg::Rows);
     proof! {
-        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(ask.asked(), None, a) by {
-            lemma_rows_read(ask.asked(), r.formal(), a);
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), None, a) by {
+            lemma_rows_read(cols_of(*table), ask.asked(), r.formal(), a);
         }
         assert(is_made(*me, *table, ask.asked(), None, r));
     }
@@ -970,8 +1191,52 @@ fn many(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Aggr
     let r = Aggregate::new(name, Agg::Count(term)).with("elements", "each");
     proof! {
         lemma_field_members(name@, "count"@, agg, t, r.formal());
-        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(ask.asked(), Some(t), a) by {
-            lemma_field_read(ask.asked(), "count"@, t, r.formal(), a);
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
+            lemma_field_read(cols_of(*table), ask.asked(), "count"@, t, r.formal(), a);
+        }
+        assert(is_made(*me, *table, ask.asked(), Some(t), r));
+    }
+    r
+}
+
+/// `sum(f)`, `avg(f)`, `min(f)`, `max(f)`: of the values of a field, which are one of a time.
+#[verus_spec(r =>
+    requires
+        super::counted_said::is_raw(ask.word.function()) && !(ask.word is Count),
+        ask.of matches Some((_, of)) && reads_field(*me, *table, of@, term),
+        name@ == column_of(ask.name@),
+    ensures
+        exists|t: Option<Term>| #[trigger] is_made(*me, *table, ask.asked(), t, r),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the proof names them")
+)]
+fn of_numbers(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Aggregate {
+    proof_decl! { let ghost t = term; }
+    let agg = match ask.word {
+        Word::Sum => Agg::Sum(term),
+        Word::Least => Agg::Min(term),
+        Word::Greatest => Agg::Max(term),
+        _ => Agg::Avg(term),
+    };
+    proof_decl! { let ghost made = agg; let ghost word = made.says().0; }
+    let one = Aggregate::new(name, agg);
+    proof_decl! { let ghost first = one; }
+    let r = if matches!(ask_known(ask, table).kind, Kind::Time) {
+        one
+    } else {
+        one.with("elements", "each")
+    };
+    proof! {
+        assert(is_agg(ask.asked().function, word));
+        if ask_column(cols_of(*table), ask.asked()).kind is Time {
+            lemma_time_members(name@, word, made, t, r.formal());
+        } else {
+            lemma_field_members(name@, word, made, t, r.formal());
+        }
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
+            lemma_field_read(cols_of(*table), ask.asked(), word, t, r.formal(), a);
         }
         assert(is_made(*me, *table, ask.asked(), Some(t), r));
     }
@@ -996,8 +1261,8 @@ fn different(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) ->
     let r = Aggregate::new(name, Agg::Distinct(term)).with("elements", "each");
     proof! {
         lemma_field_members(name@, "distinct"@, agg, t, r.formal());
-        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(ask.asked(), Some(t), a) by {
-            lemma_field_read(ask.asked(), "distinct"@, t, r.formal(), a);
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
+            lemma_field_read(cols_of(*table), ask.asked(), "distinct"@, t, r.formal(), a);
         }
         assert(is_made(*me, *table, ask.asked(), Some(t), r));
     }
@@ -1027,8 +1292,8 @@ fn all_values(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -
     let r = two.with("empty", "missing");
     proof! {
         lemma_field_members(name@, "set"@, agg, t, first.formal());
-        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(ask.asked(), Some(t), a) by {
-            lemma_values_read(ask.asked(), t, by, first.formal(), second.formal(), r.formal(), a);
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
+            lemma_values_read(cols_of(*table), ask.asked(), t, by, first.formal(), second.formal(), r.formal(), a);
         }
         assert(is_made(*me, *table, ask.asked(), Some(t), r));
     }
@@ -1292,6 +1557,7 @@ proof fn lemma_node_read(
         }
         assert(aggregates_under(j, read));
         assert forall|k: int| 0 <= k < asks.len() implies is_ask(
+            cols_of(from),
             asks[k],
             terms[k],
             #[trigger] read[k],
@@ -1353,6 +1619,22 @@ proof fn lemma_stats_command(
     assert(items_said(before.cols, items, by));
 }
 
+/// A word of a function has no star.
+#[verifier::spinoff_prover]
+proof fn lemma_word_plain(w: Text)
+    requires
+        is_word(w),
+    ensures
+        w.len() > 0,
+        forall|i: int| 0 <= i < w.len() ==> w[i] != '*',
+        function(w) is Some,
+        function(w)->0 is Count <==> w == "count"@ || w == "c"@,
+{
+    hide(function);
+    lemma_words();
+    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max"];
+}
+
 /// What a plain item asks.
 #[verifier::spinoff_prover]
 proof fn lemma_plain_item(item: Item)
@@ -1361,11 +1643,12 @@ proof fn lemma_plain_item(item: Item)
     ensures
         asked(item) matches Some(a) && !starred(a.name) && a.name.len() > 0 && !(a.of is Says),
 {
-    lemma_words();
-    letters!["count" "c" "dc" "distinct_count" "values" "(" ")"];
+    hide(function);
+    hide(is_word);
+    letters!["(" ")"];
     let a = item.asks->0;
     let w = a.function@;
-    assert forall|i: int| 0 <= i < w.len() implies w[i] != '*' by {}
+    lemma_word_plain(w);
     if a.alias is None {
         if let Some(Reads::Name(_, name)) = a.of {
             let made = w + "("@ + name@ + ")"@;
@@ -1467,15 +1750,23 @@ proof fn lemma_all_few(
 )
     requires
         of.does == Does::Counts(counts),
+        counts.by is Some,
         reached(whole, cols, of, may),
     ensures
-        all_few(whole, cols, all_asked(counts.items@), may),
+        all_few(whole, cols, texts_of(counts.by->0@), all_asked(counts.items@), may),
 {
     hide(few_texts);
+    hide(all_ready);
     hide(super::staged::in_reach);
     assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies few_texts(
         asks_of(g, whole),
         cols,
+        all_asked(counts.items@),
+        f.rows,
+    ) && all_ready(
+        asks_of(g, whole),
+        cols,
+        texts_of(counts.by->0@),
         all_asked(counts.items@),
         f.rows,
     ) by {
@@ -1498,7 +1789,7 @@ proof fn lemma_grouped_flow(
         told_groups(cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@)),
         is_grouped(me, from, to, counts, keys, terms),
         flows(me, from, may),
-        all_few(me.whole(), cols_of(from), all_asked(counts.items@), may),
+        all_few(me.whole(), cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@), may),
     ensures
         flows(
             me,
@@ -1556,7 +1847,7 @@ proof fn lemma_stats_flow(
     hide(rows_in);
     let (whole, cols) = (me.whole(), cols_of(from));
     let (by, asks) = (texts_of(counts.by->0@), all_asked(counts.items@));
-    assert(told_groups(cols, by, asks)) by {
+    assert(told_groups(cols, by, asks) && counts.by is Some) by {
         reveal(told_stats);
     }
     lemma_all_few(whole, cols, of, counts, may);
@@ -1639,7 +1930,7 @@ pub(super) fn counted(
     let Some(asks) = read_all(&counts.items) else {
         return Err(table);
     };
-    if !are_keys(names, &table) || !are_asks(&asks, names) {
+    if !are_keys(names, &table) || !are_asks(&asks, names, &table) {
         return Err(table);
     }
     Ok(grouped(me, of, counts, names, &asks, table))

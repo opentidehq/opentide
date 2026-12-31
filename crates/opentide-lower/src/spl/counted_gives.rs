@@ -13,11 +13,15 @@ use opentide_semantics::value::{Record, Text, Value, key, keys, listed, one, tex
 use vstd::prelude::*;
 
 use super::counted_rows::{a_text, flat, lemma_flat_bag};
+use super::counted_sums::{
+    is_ready, lemma_numbers_bag, lemma_numbers_in, lemma_outer_bag, lemma_ready_items,
+    lemma_same_total, lemma_sum_bag,
+};
 use super::meaning::Layout;
 use super::meaning::stages::Searched;
 use super::meaning::stages::rows::texts_held;
 use super::meaning::stages::statistics::{
-    Asked, Function, Of, gives, held_in, is_set, read_of, texts_in, values_of,
+    Asked, Function, Of, gives, held_in, is_set, numbers_in, outer, read_of, texts_in, values_of,
 };
 use super::meaning::terms::text_of;
 use crate::told::repeated::{goes_up, is_of, up};
@@ -67,7 +71,7 @@ proof fn lemma_as_flat(a: Seq<Value>)
 }
 
 /// The items of one list are those of the other.
-proof fn lemma_same_items<T>(a: Seq<T>, b: Seq<T>)
+pub(in crate::spl) proof fn lemma_same_items<T>(a: Seq<T>, b: Seq<T>)
     requires
         a.to_multiset() == b.to_multiset(),
     ensures
@@ -517,7 +521,8 @@ proof fn lemma_texts_flat(a: Seq<Value>)
 
 /// Whether an aggregate is one that reads no order of the rows.
 pub open spec fn is_unordered(f: Function) -> bool {
-    f is Count || f is Distinct || f is Values
+    f is Count || f is Distinct || f is Values || f is Sum || f is Mean || f is Least
+        || f is Greatest
 }
 
 /// The values and the texts of the rows in another order.
@@ -526,6 +531,7 @@ proof fn lemma_held_bag(s: Searched, cols: Layout, a: Seq<Record>, b: Seq<Record
         a.to_multiset() == b.to_multiset(),
     ensures
         a.len() == b.len(),
+        held_in(s, cols, a, of).to_multiset() == held_in(s, cols, b, of).to_multiset(),
         held_in(s, cols, a, of).len() == held_in(s, cols, b, of).len(),
         texts_in(held_in(s, cols, a, of)).len() == texts_in(held_in(s, cols, b, of)).len(),
         texts_in(held_in(s, cols, a, of)).to_set() == texts_in(held_in(s, cols, b, of)).to_set(),
@@ -567,6 +573,24 @@ proof fn lemma_set_bag(x: Seq<Value>, y: Seq<Value>, v: Value)
     }
 }
 
+/// Whether it is proved of some rows does not depend on their order.
+pub(in crate::spl) proof fn lemma_ready_bag(
+    s: Searched,
+    cols: Layout,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    ask: Asked,
+)
+    requires
+        a.to_multiset() == b.to_multiset(),
+        is_ready(ask, held_in(s, cols, a, ask.of)),
+    ensures
+        is_ready(ask, held_in(s, cols, b, ask.of)),
+{
+    lemma_held_bag(s, cols, a, b, ask.of);
+    lemma_ready_items(ask, held_in(s, cols, a, ask.of), held_in(s, cols, b, ask.of));
+}
+
 /// What it gives of some rows it gives of them in any order.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_gives_bag(
@@ -586,11 +610,20 @@ pub(in crate::spl) proof fn lemma_gives_bag(
 {
     hide(held_in);
     hide(is_set);
+    hide(outer);
     lemma_held_bag(s, cols, a, b, ask.of);
     let (x, y) = (held_in(s, cols, a, ask.of), held_in(s, cols, b, ask.of));
     if ask.function is Values {
         assert(is_set(x, v));
         lemma_set_bag(x, y, v);
+    } else if ask.function is Least || ask.function is Greatest {
+        lemma_outer_bag(x, y, ask.function is Greatest, v);
+    } else if ask.function is Sum || ask.function is Mean {
+        lemma_numbers_bag(x, y);
+        lemma_same_items(numbers_in(x, false), numbers_in(y, false));
+        lemma_numbers_in(x);
+        lemma_same_total(numbers_in(x, false), numbers_in(y, false));
+        lemma_sum_bag(numbers_in(x, false), numbers_in(y, false));
     }
 }
 

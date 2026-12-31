@@ -9565,5 +9565,22 @@
     "rows": [
       {"count": 0, "d": 0}
     ]
+  },
+  {
+    "name": "stats: a sum and a mean of texts, the least and the greatest number",
+    "query": "index=main | eval n=if(i<3,i*10,null()) | stats sum(b) as s avg(b) as a min(n) as l max(n) as g count by h",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "eval::null", "command::stats", "aggregate::sum", "aggregate::avg", "aggregate::min", "aggregate::max", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `gives` of the meaning says of `sum`, `avg`, `min` and `max`",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a", "b": "010"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "b": "x"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "b": "2.5"}},
+      {"fields": {"index": "main", "i": "4", "h": "b", "b": "x"}}
+    ],
+    "rows": [
+      {"h": "a", "s": 12.5, "a": 6.25, "l": 10, "g": 20, "count": 3},
+      {"h": "b", "count": 1}
+    ]
   }
 ]
