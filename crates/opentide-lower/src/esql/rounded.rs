@@ -529,7 +529,7 @@ proof fn lemma_rounded(
         } else {
             None
         }),
-        given_to(given, values[0], digits),
+        !asked ==> given_to(given, values[0], digits),
         r.ty == values[0].ty,
         r.one == (args.len() == 2 || values[0].one || values[0].ty is Double),
         plainly(r.term.formal()),
@@ -613,7 +613,7 @@ proof fn lemma_rounded_at(
         } else {
             None
         }),
-        given_to(given, values[0], digits),
+        !asked ==> given_to(given, values[0], digits),
         r.one ==> c.args@.len() == 2 || values[0].one || values[0].ty is Double,
         asked ==> forall|x: means::Term| #[trigger]
             says_term(r.term.formal(), x) ==> asks(
@@ -995,8 +995,11 @@ impl Lower<'_> {
         proof! {
             if said {
                 assert(all[0] == first);
+                // Decimals that are not read (`Val::int`) leave the question to the engine.
+                let said_digits = if several { int_of(all[1]) } else { None };
+                assert(!asked ==> said_digits == wide(digits));
                 assert(given_to(passed, first, wide(digits)));
-                lemma_rounded(*old(self), r, function@, args@, all, passed, wide(digits), asked, stands);
+                lemma_rounded(*old(self), r, function@, args@, all, passed, said_digits, asked, stands);
             }
         }
         r
