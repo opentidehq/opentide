@@ -5,7 +5,8 @@
 //! Every scanner reads what tree-sitter's lexer read, which is the longest match of its regex,
 //! and where a scan fails the first character is a single token of its own (`"` of an unclosed
 //! string is [`K::ERROR_TOKEN`], and lexing goes on after it). A block comment is a lexer mode:
-//! [`es_comment_end`] ends it where Elasticsearch's lexer does, which nests, so the source needs
+//! [`nested_comment_end`](opentide_parse::nested_comment_end) ends it where Elasticsearch's lexer
+//! does, which nests, so the source needs
 //! no masking. Nothing is skipped: the lexemes tile the source, whitespace and comments
 //! included. Words are not keywords here: `and`, `where`, `in~` and the rest are
 //! [`K::WORD`] and [`K::TILDE_WORD`] and the parser re-kinds them.
@@ -14,12 +15,9 @@ use crate::syntax::SyntaxKind as K;
 use logos::{Lexer, Logos};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::quoted_ref as kernel_quoted_ref;
-use opentide_parse::{ByteSet, Escape, Lexeme, QuoteRule, Skip};
+use opentide_parse::{ByteSet, Closes, Escape, Lexeme, QuoteRule, Skip};
 #[cfg(verus_keep_ghost)]
-use opentide_spec::{
-    CommentReading, Work, comment_end, comment_run, comment_step, lemma_ascii_char, paid,
-    push_reading,
-};
+use opentide_spec::{Work, lemma_ascii_char, paid};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -27,7 +25,6 @@ use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::utf8::{encode_utf8_valid_utf8, is_char_boundary};
 
 pub(crate) mod scans;
-pub(crate) use scans::comment_fuel;
 
 /// What the lexer remembers between tokens, so that a source of unterminated openers is not
 /// read once per opener: where a scan already failed, every later start of the same kind
@@ -35,10 +32,8 @@ pub(crate) use scans::comment_fuel;
 #[verus_verify]
 #[derive(Clone, Copy)]
 struct Memo {
-    /// No `*/` follows a `/*` from here on.
-    no_block_end: bool,
-    /// What is left of the simulation's budget, once it is first needed (`None` before).
-    fuel: Option<usize>,
+    /// The `*/` left, which the nested comments' scan counts once.
+    closes: Closes,
     /// What the scans of `"` strings remember: no closing `"` follows a `"` from `lo` to `hi`.
     double: Skip,
     /// What the scans of `"""` strings remember: none from `lo` to `hi` closes on its line.
@@ -63,9 +58,6 @@ struct Memo {
     /// Where the `[` index scans have read to: no `[` from the last token's end up to it.
     #[cfg(verus_keep_ghost_body)]
     bracket: Ghost<int>,
-    /// The fuel the simulation of nested comments has spent, of `fuel`'s start.
-    #[cfg(verus_keep_ghost_body)]
-    spent: Ghost<int>,
 }
 
 #[verus_verify]
@@ -74,10 +66,9 @@ impl Memo {
     #[verus_spec(r => ensures forall|b: Seq<u8>| #[trigger] scans::memo_wf(r, b))]
     fn new() -> Self {
         let (double, triple, single) = (Skip::new(), Triple::new(), Skip::new());
-        proof_with! { last: Ghost(0), scan_reads: Ghost(0), qd: Ghost(0), qs: Ghost(0), bracket: Ghost(0), spent: Ghost(0) }
+        proof_with! { last: Ghost(0), scan_reads: Ghost(0), qd: Ghost(0), qs: Ghost(0), bracket: Ghost(0) }
         let r = Memo {
-            no_block_end: false,
-            fuel: None,
+            closes: Closes::new(),
             double,
             triple,
             single,
@@ -88,7 +79,6 @@ impl Memo {
                 assert(double.wf(b, DOUBLE));
                 assert(single.wf(b, SINGLE));
                 assert(triple_ok(triple, b, 0));
-                assert(scans::fuel_spec(b.len() as int) >= 0);
             }
         }
         r
@@ -442,10 +432,8 @@ fn bracket(lex: &mut Lexer<'_, Token>) -> K {
     }
 }
 
-/// `//` to the end of the line, `/* ... */` as Elasticsearch ends it, or the division. Without
-/// an inner `/*` the first `*/` ends a block comment. Otherwise where Elasticsearch ends it;
-/// where it reads no comment at all, the first `*/` (the grammar's reading, which the
-/// analysis reports). The scan is [`scans::slash_end`].
+/// `//` to the end of the line, `/* ... */` as Elasticsearch ends it, or the division. The
+/// scan is [`scans::slash_end`].
 fn slash(lex: &mut Lexer<'_, Token>) -> K {
     let start = lex.span().start;
     let (end, kind) = scans::slash_end(lex.source(), start, &mut lex.extras);
@@ -460,63 +448,6 @@ fn slash(lex: &mut Lexer<'_, Token>) -> K {
         }
         _ => K::SLASH,
     }
-}
-
-/// A path's phase: plain text, or half of a two-character delimiter seen.
-#[verus_verify]
-const NORMAL: u8 = 0;
-
-/// A `*` seen: a `/` next closes the innermost level.
-#[verus_verify]
-const STAR: u8 = 1;
-
-/// A `/` seen: a `*` next opens a nested level.
-#[verus_verify]
-const SLASH: u8 = 2;
-
-/// More open paths than this and the comment is left to the grammar.
-#[verus_verify]
-const MAX_STATES: usize = 96;
-
-/// Adds a state unless an earlier (higher-priority) path already holds it.
-#[verus_spec(
-    ensures
-        final(next)@ == if old(next)@.contains(state) {
-            old(next)@
-        } else {
-            old(next)@.push(state)
-        },
-        final(next)@.contains(state),
-        forall|x: (u32, u8)| old(next)@.contains(x) ==> #[trigger] final(next)@.contains(x),
-)]
-fn push(state: (u32, u8), next: &mut Vec<(u32, u8)>) {
-    let mut i = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            0 <= i <= next@.len(),
-            next@ == old(next)@,
-            forall|m: int| 0 <= m < i ==> #[trigger] next@[m] != state,
-        decreases next@.len() - i,
-    ))]
-    while i < next.len() {
-        if next[i].0 == state.0 && next[i].1 == state.1 {
-            proof! {
-                assert(next@[i as int] == state);
-            }
-            return;
-        }
-        i += 1;
-    }
-    proof! {
-        assert(!next@.contains(state));
-        assert forall|x: (u32, u8)| next@.contains(x) implies #[trigger] next@.push(state).contains(
-            x,
-        ) by {
-            lemma_contains_push(next@, state, x);
-        }
-        lemma_contains_push(next@, state, state);
-    }
-    next.push(state);
 }
 
 // ---- The lexer -----------------------------------------------------------------------------
@@ -692,350 +623,6 @@ fn double_end(s: &str, start: usize, memo: &mut Skip, triple: &mut Triple) -> Op
         }
     }
     r
-}
-
-/// The end of the first `*/` at or after `from`, counting the bytes read in `rd`: up to the
-/// end of the `*/`, or up to the end of the source when there is none.
-#[verus_spec(r =>
-    with
-        Tracked(rd): Tracked<&mut Ghost<int>>
-    requires
-        from <= bytes@.len(),
-    ensures
-        match r {
-            Some(e) => from + 2 <= e <= bytes@.len() && closes_at(bytes@, e - 2) && forall|j: int|
-                from <= j < e - 2 ==> !#[trigger] closes_at(bytes@, j),
-            None => forall|j: int| from <= j ==> !#[trigger] closes_at(bytes@, j),
-        },
-        ends(r) == first_end(bytes@, from as int),
-        old(rd)@ <= final(rd)@,
-        match r {
-            Some(e) => final(rd)@ <= old(rd)@ + (e - from),
-            None => final(rd)@ <= old(rd)@ + (bytes@.len() - from),
-        },
-)]
-fn find_block_end(bytes: &[u8], from: usize) -> Option<usize> {
-    let len = bytes.len();
-    let mut i = from;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            len == bytes@.len(),
-            from <= i,
-            rd@ == old(rd)@,
-            forall|j: int| from <= j < i ==> !#[trigger] closes_at(bytes@, j),
-            first_end(bytes@, from as int) == first_end(bytes@, i as int),
-        decreases bytes@.len() - i,
-    ))]
-    while i < len && len - i >= 2 {
-        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-            scans::count_reads(i + 2 - from);
-            proof! { *rd = Ghost(rd@ + (i + 2 - from)); }
-            return Some(i + 2);
-        }
-        i += 1;
-    }
-    scans::count_reads(len - from);
-    proof! { *rd = Ghost(rd@ + (len - from)); }
-    None
-}
-
-/// Where Elasticsearch's lexer ends the block comment that opens at `start`.
-///
-/// The rule is `'/*' (BRACKETED_COMMENT | .)*? '*/'`: an inner `/*` may open a nested comment or
-/// be plain text, and an inner `*/` closes the innermost level. ANTLR explores the
-/// alternatives in order (close, nest, any character), drops lower-priority paths once one
-/// path finishes the token, and keeps the longest finish. This simulates that, one character
-/// at a time, over `(depth, phase)` states. `None` means no comment is lexed. A comment with
-/// too many open paths, or one that runs the `fuel` of the whole source out (the work is a
-/// state per character: a source of many openers would otherwise rescan the rest of itself for
-/// each), is left to the grammar (the first `*/`).
-///
-/// The second value says whether the end is Elasticsearch's: `false` when the fuel ran out, a
-/// path's depth reached `u32::MAX` or the paths passed `MAX_STATES`, and the end is then the
-/// first `*/`'s.
-///
-/// Proved (#2667): `Some(e)` ends on a `*/` after the opener, and `None` means no `*/` follows
-/// it at all (the plain reading, which closes at the first one, is never dropped); when the
-/// second value is `true`, the end is `opentide_spec::comment_end`'s, ANTLR's reading with no bound on the
-/// depth, the paths or the work, and otherwise it is exactly the first `*/`'s (`first_end`, #4822); each character costs the fuel its states take, the fuel
-/// never grows, and the work (a state stepped over a character) is at most the fuel spent
-/// (`comment_scan`).
-#[verus_spec(r =>
-    requires
-        start + 2 <= bytes@.len(),
-    ensures
-        match r.0 {
-            Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
-            None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
-        },
-        r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
-        !r.1 ==> ends(r.0) == first_end(bytes@, start + 2),
-        *final(fuel) <= *old(fuel),
-)]
-pub fn es_comment_end(bytes: &[u8], start: usize, fuel: &mut usize) -> (Option<usize>, bool) {
-    proof_decl! { let tracked mut steps: Ghost<nat> = Ghost(0); }
-    proof_decl! { let tracked mut rd: Ghost<int> = Ghost(0); }
-    proof_with! { Tracked(&mut steps), Tracked(&mut rd) }
-    comment_scan(bytes, start, fuel)
-}
-
-/// The grammar's reading of a comment: the first `*/`, which is not Elasticsearch's end, so
-/// the second value is `false`. The bytes read are counted in `rd`.
-#[verus_spec(r =>
-    with
-        Tracked(rd): Tracked<&mut Ghost<int>>
-    requires
-        start + 2 <= bytes@.len(),
-    ensures
-        r.1 == false,
-        ends(r.0) == first_end(bytes@, start + 2),
-        match r.0 {
-            Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
-            None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
-        },
-        old(rd)@ <= final(rd)@ <= old(rd)@ + fb_bound(bytes@.len() as int, start as int, r.0),
-)]
-fn fallback_end(bytes: &[u8], start: usize) -> (Option<usize>, bool) {
-    let _len = bytes.len();
-    proof_with! { Tracked(rd) }
-    let call_1 = find_block_end(bytes, start + 2);
-    (call_1, false)
-}
-
-/// [`es_comment_end`] with its work counted in `steps`: one per state stepped over one
-/// character. Each step spends a unit of the fuel, so the steps taken are at most the fuel
-/// spent (#2667): one call never works past the fuel it is given, and a source's calls share
-/// one fuel. A character read is at least one step (a state is always left while the scan
-/// goes on).
-#[expect(
-    clippy::too_many_lines,
-    clippy::vec_init_then_push,
-    reason = "the loop invariants are the proof (#2667); Verus reads `vec![x]` only as clones of `x`"
-)]
-#[verus_spec(r =>
-    with
-        Tracked(steps): Tracked<&mut Ghost<nat>>,
-        Tracked(rd): Tracked<&mut Ghost<int>>
-    requires
-        start + 2 <= bytes@.len(),
-    ensures
-        match r.0 {
-            Some(e) => start + 4 <= e <= bytes@.len() && closes_at(bytes@, e - 2),
-            None => forall|j: int| start + 2 <= j ==> !#[trigger] closes_at(bytes@, j),
-        },
-        r.1 ==> comment_end(bytes@, start as int) == ends(r.0),
-        !r.1 ==> ends(r.0) == first_end(bytes@, start + 2),
-        final(steps)@ + *final(fuel) <= old(steps)@ + *old(fuel),
-        *final(fuel) <= *old(fuel),
-        // The bytes read (`rd`): a character for each fuel spent, one more, and where the
-        // simulation was given up, the search for the first `*/`.
-        old(rd)@ <= final(rd)@,
-        final(rd)@ <= old(rd)@ + (*old(fuel) - *final(fuel)) + 1 + (if r.1 {
-            0int
-        } else {
-            fb_bound(bytes@.len() as int, start as int, r.0)
-        }),
-)]
-fn comment_scan(bytes: &[u8], start: usize, fuel: &mut usize) -> (Option<usize>, bool) {
-    // The fuel spent: one unit per state per character.
-    proof_decl! { let ghost mut spent: nat = 0; }
-    proof_decl! { let ghost rd0 = rd@; }
-    let mut states: Vec<(u32, u8)> = Vec::new();
-    states.push((1, NORMAL));
-    let mut best: Option<usize> = None;
-    let len = bytes.len();
-    let mut pos = start + 2;
-    proof! {
-        assert(states@[0] == (1u32, NORMAL));
-        assert(readings(states@) =~= seq![(1int, 0u8)]);
-    }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            len == bytes@.len(),
-            start + 2 <= pos <= bytes@.len(),
-            states@.len() <= MAX_STATES,
-            spent + *fuel == *old(fuel),
-            rd0 == old(rd)@,
-            rd@ == rd0 + (pos - (start + 2)),
-            pos - (start + 2) <= spent,
-            steps@ <= old(steps)@ + spent,
-            states_hold(states@, bytes@, start, pos),
-            best_holds(best, states@, bytes@, start, pos),
-            comment_end(bytes@, start as int) == comment_run(
-                bytes@,
-                pos as int,
-                readings(states@),
-                ends(best),
-            ),
-        decreases bytes@.len() - pos,
-    ))]
-    while !states.is_empty() && pos < len {
-        let c = bytes[pos];
-        scans::count_reads(1);
-        proof! { *rd = Ghost(rd@ + 1); }
-        let Some(left) = fuel.checked_sub(states.len()) else {
-            proof! {
-                spent = (spent + *fuel) as nat;
-            }
-            *fuel = 0;
-            proof! {
-                assert(rd0 <= rd@);
-            }
-            proof_with! { Tracked(rd) }
-            let call_1 = fallback_end(bytes, start);
-            return call_1;
-        };
-        proof! {
-            spent = spent + states@.len();
-        }
-        *fuel = left;
-        proof_decl! { let ghost before = best; }
-        let mut next: Vec<(u32, u8)> = Vec::with_capacity(states.len() + 2);
-        let mut closed = false;
-        let mut k = 0;
-        proof_decl! { let ghost base = steps@; }
-        proof! {
-            assert(readings(next@) =~= Seq::<CommentReading>::empty());
-        }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                0 <= k <= states@.len(),
-                states@.len() <= MAX_STATES,
-                spent + *fuel == *old(fuel),
-                rd0 == old(rd)@,
-                rd@ == rd0 + (pos - (start + 2)) + 1,
-                pos - (start + 2) <= spent,
-                base + states@.len() <= old(steps)@ + spent,
-                // One step per state stepped over this character.
-                steps@ <= base + k + if closed {
-                    1int
-                } else {
-                    0int
-                },
-                closed ==> k < states@.len(),
-                len == bytes@.len(),
-                start + 2 <= pos < bytes@.len(),
-                c == bytes@[pos as int],
-                states_hold(states@, bytes@, start, pos),
-                best_holds(before, states@, bytes@, start, pos),
-                forall|m: int|
-                    0 <= m < next@.len() ==> 1 <= (#[trigger] next@[m]).0 && (next@[m].1 == STAR
-                        ==> c == 42u8),
-                closed ==> best == Some((pos + 1) as usize) && closes_at(bytes@, pos - 1) && pos
-                    >= start + 3,
-                !closed ==> best == before,
-                // The plain reading, once read, goes on in `next`, and a `*/` would close it.
-                !closed && before is None && states@.take(k as int).contains((1u32, NORMAL))
-                    ==> next@.contains((1u32, NORMAL)) && (c == 42u8 ==> next@.contains(
-                    (1u32, STAR),
-                )),
-                !closed ==> !(states@.take(k as int).contains((1u32, STAR)) && c == 47u8),
-                // ANTLR's reading of this character, up to path `k`.
-                !closed ==> comment_step(readings(states@), c, 0, Seq::empty()) == comment_step(
-                    readings(states@),
-                    c,
-                    k as int,
-                    readings(next@),
-                ),
-                closed ==> comment_step(readings(states@), c, 0, Seq::empty()) == (
-                    readings(next@),
-                    true,
-                ),
-            decreases states@.len() - k + if closed {
-                0int
-            } else {
-                1int
-            },
-        ))]
-        while !closed && k < states.len() {
-            proof! { *steps = Ghost(steps@ + 1); }
-            let (depth, phase) = states[k];
-            proof_decl! { let ghost taken = states@.take(k as int); }
-            proof_decl! { let ghost was = next@; }
-            proof! {
-                assert(states@.take(k + 1) =~= taken.push(states@[k as int]));
-                assert(readings(states@)[k as int] == reading(states@[k as int]));
-            }
-            if phase == NORMAL {
-                if c == b'*' {
-                    push((depth, STAR), &mut next);
-                    proof! {
-                        lemma_push_reading(was, (depth, STAR));
-                    };
-                }
-                if c == b'/' {
-                    push((depth, SLASH), &mut next);
-                    proof! {
-                        lemma_push_reading(was, (depth, SLASH));
-                    };
-                }
-                proof_decl! { let ghost half = next@; }
-                push((depth, NORMAL), &mut next);
-                proof! {
-                    lemma_push_reading(half, (depth, NORMAL));
-                }
-                k += 1;
-            } else if phase == STAR && c == b'/' {
-                if depth == 1 {
-                    best = Some(pos + 1);
-                    closed = true;
-                } else {
-                    push((depth - 1, NORMAL), &mut next);
-                    proof! {
-                        lemma_push_reading(was, ((depth - 1) as u32, NORMAL));
-                    }
-                    k += 1;
-                }
-            } else {
-                if phase == SLASH && c == b'*' {
-                    if depth == u32::MAX {
-                        // Deeper than a path can count: the grammar's reading.
-                        proof! {
-                            assert(rd0 <= rd@);
-                        }
-                        proof_with! { Tracked(rd) }
-                        let call_2 = fallback_end(bytes, start);
-                        return call_2;
-                    }
-                    push((depth + 1, NORMAL), &mut next);
-                    proof! {
-                        lemma_push_reading(was, ((depth + 1) as u32, NORMAL));
-                    };
-                }
-                k += 1;
-            }
-            proof! {
-                if !closed {
-                    assert(states@.take(k as int) =~= taken.push(states@[k - 1]));
-                    lemma_contains_push(taken, states@[k - 1], (1u32, NORMAL));
-                    lemma_contains_push(taken, states@[k - 1], (1u32, STAR));
-                }
-            };
-        }
-        if next.len() > MAX_STATES {
-            // Pathological input: the grammar's reading.
-            proof! {
-                assert(rd0 <= rd@);
-            }
-            proof_with! { Tracked(rd) }
-            let call_3 = fallback_end(bytes, start);
-            return call_3;
-        }
-        proof! {
-            if !closed && before is None {
-                assert(states@.take(states@.len() as int) =~= states@);
-                if pos >= start + 3 && bytes@[pos - 1] == 42u8 {
-                    assert(states@.contains((1u32, STAR)));
-                }
-                if pos >= start + 3 {
-                    assert(!closes_at(bytes@, pos - 1));
-                }
-            }
-        }
-        states = next;
-        pos += 1;
-    }
-    (best, true)
 }
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
@@ -1446,119 +1033,6 @@ pub open spec fn triple_read(b: Seq<u8>, start: int) -> int {
 /// The work of the `"` scans' memos together: the `"` memo and the `"""` memo.
 spec fn pair_work(m: Skip, t: Triple) -> Work {
     Work { reads: m.work().reads + t.bytes_read@, front: m.work().front + t.front@ }
-}
-
-/// Whether `bytes` holds a `*/` at `j`.
-pub open spec fn closes_at(bytes: Seq<u8>, j: int) -> bool {
-    0 <= j && j + 1 < bytes.len() && bytes[j] == 42u8 && bytes[j + 1] == 47u8
-}
-
-/// The end of the first `*/` at or after `j`: where the grammar ends a comment.
-pub open spec fn first_end(bytes: Seq<u8>, j: int) -> Option<int>
-    decreases bytes.len() - j,
-{
-    if j < 0 || j + 1 >= bytes.len() {
-        None
-    } else if closes_at(bytes, j) {
-        Some(j + 2)
-    } else {
-        first_end(bytes, j + 1)
-    }
-}
-
-/// What [`fallback_end`] reads: up to the end of the `*/` it finds, or the end of the source.
-spec fn fb_bound(n: int, start: int, found: Option<usize>) -> int {
-    match found {
-        Some(e) => e - (start + 2),
-        None => n - (start + 2),
-    }
-}
-
-/// A path as `comment_step` reads it.
-spec fn reading(state: (u32, u8)) -> CommentReading {
-    (state.0 as int, state.1)
-}
-
-/// The paths as `comment_step` reads them.
-spec fn readings(states: Seq<(u32, u8)>) -> Seq<CommentReading> {
-    states.map_values(|state: (u32, u8)| reading(state))
-}
-
-/// An end as `opentide_spec::comment_end` reads it.
-pub open spec fn ends(end: Option<usize>) -> Option<int> {
-    match end {
-        Some(e) => Some(e as int),
-        None => None,
-    }
-}
-
-/// [`push`] is `push_reading` of the paths: a path's reading is the path.
-proof fn lemma_push_reading(next: Seq<(u32, u8)>, state: (u32, u8))
-    ensures
-        readings(
-            if next.contains(state) {
-                next
-            } else {
-                next.push(state)
-            },
-        ) == push_reading(readings(next), reading(state)),
-{
-    assert(readings(next.push(state)) =~= readings(next).push(reading(state)));
-    if readings(next).contains(reading(state)) {
-        let w = choose|w: int| 0 <= w < readings(next).len() && readings(next)[w] == reading(state);
-        assert(next[w] == state);
-    }
-    if next.contains(state) {
-        let w = choose|w: int| 0 <= w < next.len() && next[w] == state;
-        assert(readings(next)[w] == reading(state));
-    }
-}
-
-/// Every path is at least one level deep, and one that saw a `*` saw it in
-/// the comment, just before `pos`.
-spec fn states_hold(states: Seq<(u32, u8)>, bytes: Seq<u8>, start: usize, pos: usize) -> bool {
-    forall|k: int|
-        0 <= k < states.len() ==> 1 <= (#[trigger] states[k]).0 && (states[k].1 == STAR ==> pos
-            >= start + 3 && bytes[pos - 1] == 42u8)
-}
-
-/// A recorded end is a `*/` after the opener; with none, the plain reading
-/// is still open: no `*/` yet, and it holds a `*` just seen.
-spec fn best_holds(
-    best: Option<usize>,
-    states: Seq<(u32, u8)>,
-    bytes: Seq<u8>,
-    start: usize,
-    pos: usize,
-) -> bool {
-    match best {
-        Some(e) => start + 4 <= e <= bytes.len() && closes_at(bytes, e - 2),
-        None => {
-            &&& states.contains((1u32, NORMAL))
-            &&& (pos >= start + 3 && bytes[pos - 1] == 42u8) ==> states.contains((1u32, STAR))
-            &&& forall|j: int| start + 2 <= j < pos - 1 ==> !#[trigger] closes_at(bytes, j)
-        },
-    }
-}
-
-/// `s` and `x` hold `y` when `s` does or `x` is `y`.
-proof fn lemma_contains_push<T>(s: Seq<T>, x: T, y: T)
-    ensures
-        s.push(x).contains(y) == (s.contains(y) || x == y),
-{
-    if s.push(x).contains(y) {
-        let w = choose|w: int| 0 <= w < s.push(x).len() && s.push(x)[w] == y;
-        if w < s.len() {
-            assert(s[w] == y);
-        }
-    }
-    if s.contains(y) {
-        let w = choose|w: int| 0 <= w < s.len() && s[w] == y;
-        assert(s.push(x)[w] == y);
-    }
-    if x == y {
-        assert(s.push(x)[s.len() as int] == y);
-    }
 }
 
 // The logos token, opaque to the proofs: `lex` only names it.
