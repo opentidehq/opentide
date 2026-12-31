@@ -394,3 +394,27 @@ fn the_least_long_is_not_folded() {
     let query = "any where n == -2097152 * 2097152 * 2097152";
     assert!(lower(query, Context::default()).is_ok());
 }
+
+/// What only the index says of a field (a text beside a number) is not asked where no index
+/// has the field: `==` finds no event there and `!=` each. A field that must be there, and
+/// what the module itself compares, are asked as they are.
+#[test]
+fn an_optional_field_beside_what_only_the_index_reads_asks_whether_it_is_mapped() {
+    let context = || Context {
+        indices: &["logs-*"],
+        ..Context::default()
+    };
+    for (of, asks) in [
+        (r#"?process.pid == "abc""#, true),
+        (r#"?process.pid != "abc""#, true),
+        (r#"?event.created == "now-1d""#, true),
+        (r#"process.pid == "abc""#, false),
+        (r#"process.pid != "abc""#, false),
+        (r#"?process.pid == "12""#, false),
+        (r#"?source.ip == "10.0.0.0/8""#, false),
+    ] {
+        let query = format!("any where {of}");
+        let module = lower(&query, context()).unwrap().module.write();
+        assert_eq!(module.contains("eql:unmapped:"), asks, "{query}: {module}");
+    }
+}

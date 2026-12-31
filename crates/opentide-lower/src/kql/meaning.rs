@@ -820,8 +820,9 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
         },
         // `a between (b .. c)` is `a >= b and a <= c`, and `a` is read twice. A
         // `datetime` may end a span after its start: `t between (b .. 1d)`.
+        // Each constant may be read while translating, as beside `>=` and `<=`.
         Says::Between(op, of, low, high) => {
-            let (a, ta) = (value(q, *of), type_of(q, *of));
+            let (a, ta, ca) = (value(q, *of), type_of(q, *of), constant(q, *of));
             let (lo, tlo) = (value(q, *low), type_of(q, *low));
             let span = type_of(q, *high) == Type::Span && (ta == Type::Time || (loose(ta) && tlo
                 == Type::Time));
@@ -835,10 +836,15 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
             } else {
                 type_of(q, *high)
             };
+            let chi = if span {
+                None
+            } else {
+                constant(q, *high)
+            };
             let within = all_of(
                 seq![
-                    values::compared(q, ">="@, a, ta, lo, tlo),
-                    values::compared(q, "<="@, a, ta, hi, thi),
+                    values::compared_sides(q, ">="@, a, ta, ca, lo, tlo, constant(q, *low)),
+                    values::compared_sides(q, "<="@, a, ta, ca, hi, thi, chi),
                 ],
             );
             // Kusto refuses a `dynamic` bound: the emulator (#5669, comment

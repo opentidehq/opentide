@@ -904,8 +904,7 @@ proof fn lemma_proved_kind(of: Expr)
                     l.is_regex,
                 ) && meaning::only_text(meaning::pattern_texts(l)[i], l.is_regex) is None
         },
-        of.says matches Says::Compare(op, left, right) ==> (op is Eq || op is Ne) && proved(*left)
-            && proved(*right),
+        of.says matches Says::Compare(_, left, right) ==> proved(*left) && proved(*right),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
 }

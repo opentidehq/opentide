@@ -201,7 +201,14 @@ proof fn lemma_both_hold(a: bool, b: bool)
 }
 
 /// What two predicates that are both asked hold.
-proof fn lemma_pair(w: World, r: Predicate, of: Seq<Predicate>, at: Scope, a: bool, b: bool)
+pub(super) proof fn lemma_pair(
+    w: World,
+    r: Predicate,
+    of: Seq<Predicate>,
+    at: Scope,
+    a: bool,
+    b: bool,
+)
     requires
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(of, ps)),
