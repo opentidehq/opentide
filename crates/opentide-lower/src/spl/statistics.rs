@@ -154,7 +154,7 @@ impl Lowering<'_> {
         }) {
             return Err(table);
         }
-        let Some(made) = self.aggregates(&counts.items, &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table, false) else {
             return Err(table);
         };
         let mut after = self.grouped(&names, made, table);
@@ -175,10 +175,10 @@ impl Lowering<'_> {
         if of.options.iter().any(|o| flag(&o.value) != Some(false)) {
             return Err(table);
         }
-        let Some(made) = self.aggregates(&counts.items, &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table, false) else {
             return Err(table);
         };
-        Ok(self.windowed(&names, Frame::All, made, table))
+        Ok(self.windowed(&names, Frame::All, made, table, of.at.span))
     }
 
     /// Aggregates beside each row. A row without a key has none.
@@ -189,6 +189,7 @@ impl Lowering<'_> {
         frame: Frame,
         made: Aggregates,
         table: Table,
+        at: opentide_core::ByteSpan,
     ) -> Table {
         let keys: Vec<Term> = names
             .iter()
@@ -200,6 +201,20 @@ impl Lowering<'_> {
         };
         let mut made = made;
         let mut table = table;
+        let written: Vec<String> = made.columns.iter().map(|(n, _)| n.clone()).collect();
+        for name in &written {
+            let was = table.column(name);
+            // A row without a key, and an aggregate of nothing, leave the field as it was.
+            if was.kind == Kind::Time || names.is_empty() && made.always(name) {
+                continue;
+            }
+            if table.columns.contains_key(name) {
+                made.keep_old(name, Term::field(&own(name), None), was);
+            } else if !table.closed {
+                // An event may have a field of that name.
+                self.guess(at);
+            }
+        }
         for (name, column) in &made.columns {
             table.set(name, *column);
         }
@@ -232,7 +247,8 @@ impl Lowering<'_> {
                 ("global", Some(says)) => global = says,
                 ("allnum", Some(false)) => {}
                 ("window", _) => match option.value.parse::<i64>() {
-                    Ok(n @ 0..=1_000_000) => rows = n,
+                    // Splunk: "maximum size = 10000".
+                    Ok(n @ 0..=10_000) => rows = n,
                     _ => return Err(table),
                 },
                 _ => return Err(table),
@@ -243,12 +259,18 @@ impl Lowering<'_> {
             // frames in one.
             return Err(table);
         }
-        let Some(made) = self.aggregates(&counts.items, &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table, rows > 0) else {
             return Err(table);
         };
         let last = if current { 0 } else { -1 };
         let from = (rows > 0).then(|| last - rows + 1);
-        Ok(self.windowed(&names, Frame::Rows(from, Some(last)), made, table))
+        Ok(self.windowed(
+            &names,
+            Frame::Rows(from, Some(last)),
+            made,
+            table,
+            of.at.span,
+        ))
     }
 
     /// `top` and `rare`: the values that are there most, or least.
@@ -362,9 +384,6 @@ impl Lowering<'_> {
                 ],
             )
             .with("result", "real");
-            let part = Term::call("round", vec![part])
-                .with("digits", int(6))
-                .with("half", "up");
             set.push((own(&percent), part));
             columns.insert(&percent, Column::one(Kind::Num));
         }
@@ -437,7 +456,7 @@ impl Lowering<'_> {
             }
         }
         // An aggregate of `_time` reads the time itself, not the span it is in.
-        let Some(made) = self.aggregates(&tstats.items, &events) else {
+        let Some(made) = self.aggregates(&tstats.items, &events, false) else {
             return Err(table);
         };
         if names.iter().any(|n| n == "_time") {

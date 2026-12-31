@@ -2658,6 +2658,7 @@
       {"fields": {"index": "main", "id": "7", "u": "bob"}},
       {"fields": {"index": "main", "id": "8", "u": "Bob"}}
     ],
+    "six_digits": ["percent"],
     "rows": [
       {"count": 1, "percent": 14.285714, "u": ""},
       {"count": 1, "percent": 14.285714, "u": "010"},
@@ -2683,6 +2684,7 @@
       {"fields": {"index": "main", "id": "7", "h": "web1", "st": "500"}},
       {"fields": {"index": "main", "id": "8", "h": "web2", "st": "200"}}
     ],
+    "six_digits": ["percent"],
     "rows": [
       {"count": 1, "h": "db1", "percent": 33.333333, "st": "ok"},
       {"count": 1, "h": "web1", "percent": 33.333333, "st": "500"},
@@ -4360,6 +4362,7 @@
       {"fields": {"index": "main", "id": "7", "u": "bob", "h": "web1", "p": "C:\\Tools\\a%b.exe"}},
       {"fields": {"index": "main", "id": "8", "u": "Bob", "h": "web2", "p": "cmd.exe /c dir"}}
     ],
+    "six_digits": ["p"],
     "rows": [
       {"c": 1, "h": "db1", "p": 50.0, "u": ""},
       {"c": 1, "h": "db1", "p": 50.0, "u": "010"},
@@ -9596,6 +9599,59 @@
     "rows": [
       {"i": "1", "_time": "2001-01-02T16:35:01Z", "a": "2001-01-02T16:00:00Z"},
       {"i": "2", "_time": "2001-01-02T15:59:59Z", "a": "2001-01-02T15:00:00Z"}
+    ]
+  },
+  {
+    "name": "eventstats: a row without the key keeps what the field had",
+    "query": "index=main | eval c=\"x\" | eventstats count as c by u | table i c",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::eventstats", "aggregate::count", "option::eventstats:by", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `beside` of the meaning says: a row without a key stays as it was",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "u": "a"}},
+      {"fields": {"index": "main", "i": "2"}},
+      {"fields": {"index": "main", "i": "3", "u": "a"}}
+    ],
+    "rows": [
+      {"i": "1", "c": 2},
+      {"i": "2", "c": "x"},
+      {"i": "3", "c": 2}
+    ]
+  },
+  {
+    "name": "streamstats: perc50 of the last two rows",
+    "query": "index=main | sort 0 i | streamstats window=2 perc50(n) as p | table i p",
+    "covers": ["command::search", "command::sort", "command::streamstats", "option::streamstats:window", "aggregate::perc", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `windowed` of the meaning says: the value at a place, and no mean of two",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "n": "1"}},
+      {"fields": {"index": "main", "i": "2", "n": "4"}},
+      {"fields": {"index": "main", "i": "3", "n": "9"}},
+      {"fields": {"index": "main", "i": "4", "n": "16"}}
+    ],
+    "rows": [
+      {"i": "1", "p": 1.0},
+      {"i": "2", "p": 4.0},
+      {"i": "3", "p": 9.0},
+      {"i": "4", "p": 16.0}
+    ]
+  },
+  {
+    "name": "top: percent is compared as it is, not as it is shown",
+    "query": "index=main | top a | where percent>33.333333 AND percent!=33.333333 | table a",
+    "covers": ["command::search", "command::top", "command::where", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `share_of` of the meaning says: Splunk 10.6.1 keeps a share of 1 in 3 for `percent>33.333333` and not for `percent=33.333333` (#5756)",
+    "events": [
+      {"fields": {"index": "main", "a": "x"}},
+      {"fields": {"index": "main", "a": "y"}},
+      {"fields": {"index": "main", "a": "z"}}
+    ],
+    "rows": [
+      {"a": "x"},
+      {"a": "y"},
+      {"a": "z"}
     ]
   }
 ]
