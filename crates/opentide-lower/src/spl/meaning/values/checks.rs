@@ -511,6 +511,20 @@ proof fn a_stored_number_plus_a_text(on: On, e: Expr, k: Expr, a: Expr)
     lemma_settled(on.cols, e, Made { v: Value::Str("5a"@), ty: Ty::Str });
 }
 
+/// A text and a field put together by `+`: `55`.
+#[verifier::spinoff_prover]
+proof fn lemma_five_and_five(a: Made, b: Made)
+    requires
+        a == (Made { v: Value::Str("5"@), ty: Ty::Str }),
+        b == (Made { v: Value::Str("5"@), ty: Ty::Field }),
+    ensures
+        joined_by(Join::Plus, a, b) == (Made { v: Value::Str("55"@), ty: Ty::Str }),
+{
+    reveal_strlit("5");
+    reveal_strlit("55");
+    assert("5"@ + "5"@ =~= "55"@);
+}
+
 /// `"5"+n` with n x1 is 5x1, with n 5 it is 55: a written text is never a number, so
 /// nothing is added (Splunk: 5x1 and 55).
 #[verifier::spinoff_prover]
@@ -527,13 +541,11 @@ proof fn a_text_plus_a_field(on: On, e: Expr, five: Expr, n: Expr)
 {
     hide(made);
     hide(settled);
-    reveal_strlit("5");
-    reveal_strlit("55");
+    hide(joined_by);
     lemma_text(on, five, "5"@);
     lemma_name(on, n, "n"@, Value::Str("5"@));
-    lemma_five();
     lemma_joined(on, e, five, Join::Plus, n);
-    assert("5"@ + "5"@ =~= "55"@);
+    lemma_five_and_five(made(on, five), made(on, n));
     lemma_settled(on.cols, e, Made { v: Value::Str("55"@), ty: Ty::Str });
 }
 
@@ -1515,6 +1527,21 @@ proof fn isnull_of_decided(on: On, e: Expr, c: Expr, n: Expr, five: Expr)
     lemma_settled(on.cols, e, super::operators::decided(false));
 }
 
+/// A number that is written is not equal to a text that is written, so `nullif` keeps it.
+proof fn lemma_nullif_keeps_a_number(five: Made, t: Made)
+    requires
+        five == (Made { v: Value::Int(5), ty: Ty::Num }),
+        t == (Made { v: Value::Str("5"@), ty: Ty::Str }),
+    ensures
+        super::chosen("nullif"@, seq![five, t]) == Some(five),
+{
+    hide(super::operators::as_numbers);
+    hide(super::operators::as_texts);
+    hide(super::paired);
+    hide(super::first_there);
+    lemma_chosen_names();
+}
+
 /// Fault 8 of #5244: `nullif(5,"5")` is 5: a number and a written text are never equal
 /// (Splunk: 5).
 #[verifier::spinoff_prover]
@@ -1535,8 +1562,23 @@ proof fn nullif_of_a_number_and_a_text(on: On, e: Expr, five: Expr, t: Expr)
     lemma_text(on, t, "5"@);
     lemma_chosen_names();
     lemma_call2(on, e, "nullif"@, five, t);
-    assert(super::chosen("nullif"@, seq![made(on, five), made(on, t)]) is Some);
+    lemma_nullif_keeps_a_number(made(on, five), made(on, t));
     lemma_settled(on.cols, e, Made { v: Value::Int(5), ty: Ty::Num });
+}
+
+/// `nullif` gives a list beside a text as it is.
+#[verifier::spinoff_prover]
+proof fn lemma_nullif_keeps_a_list(l: Made, b: Made)
+    requires
+        l == (Made { v: Value::List(b_a_b()), ty: Ty::Field }),
+        b == (Made { v: Value::Str("b"@), ty: Ty::Str }),
+    ensures
+        super::chosen("nullif"@, seq![l, b]) == Some(l),
+{
+    hide(super::operators::compared);
+    hide(super::paired);
+    hide(super::first_there);
+    lemma_chosen_names();
 }
 
 /// Fault 8 of #5244: `nullif(l,"b")` keeps the list b, a, b: a list and one value are
@@ -1558,7 +1600,7 @@ proof fn nullif_of_a_list_and_a_value(on: On, e: Expr, l: Expr, b: Expr)
     lemma_text(on, b, "b"@);
     lemma_chosen_names();
     lemma_call2(on, e, "nullif"@, l, b);
-    assert(super::chosen("nullif"@, seq![made(on, l), made(on, b)]) is Some);
+    lemma_nullif_keeps_a_list(made(on, l), made(on, b));
     lemma_settled_list(on.cols, e, Made { v: Value::List(b_a_b()), ty: Ty::Field });
 }
 
@@ -1895,6 +1937,33 @@ proof fn a_list_in_numbers(on: On, e: Expr, f: Expr, m: Expr, one: Expr)
     lemma_settled(on.cols, f, super::super::calls::conditions::outcome(false));
 }
 
+/// A text is itself as the text of a value of a list.
+proof fn lemma_element_is_its_text(of: Text)
+    ensures
+        super::operators::element_text(Value::Str(of)) == Some(of),
+{
+}
+
+/// None of 1, 2 and 3 as texts is 01.
+proof fn lemma_no_zero_one()
+    ensures
+        !super::operators::has_text(one_two_three(), Some("01"@)),
+{
+    hide(super::operators::element_text);
+    reveal_strlit("01");
+    reveal_strlit("1");
+    reveal_strlit("2");
+    reveal_strlit("3");
+    lemma_element_is_its_text("1"@);
+    lemma_element_is_its_text("2"@);
+    lemma_element_is_its_text("3"@);
+    let items = one_two_three();
+    assert(items[0] == Value::Str("1"@));
+    assert(items[1] == Value::Str("2"@));
+    assert(items[2] == Value::Str("3"@));
+    assert("01"@.len() == 2 && "1"@.len() == 1 && "2"@.len() == 1 && "3"@.len() == 1);
+}
+
 /// Fault 5 of #5244: `o=m` with o 01 and m of 1, 2, 3 is false: a field and a list
 /// compare as texts (Splunk: false), where as numbers 01 is 1.
 #[verifier::spinoff_prover]
@@ -1911,26 +1980,11 @@ proof fn a_field_equal_to_a_list(on: On, e: Expr, o: Expr, m: Expr)
 {
     hide(made);
     hide(settled);
-    reveal_strlit("01");
-    reveal_strlit("1");
-    reveal_strlit("2");
-    reveal_strlit("3");
+    hide(super::operators::has_text);
     lemma_name(on, o, "o"@, Value::Str("01"@));
     lemma_name(on, m, "m"@, Value::List(one_two_three()));
     lemma_compared(on, e, Sign::Eq, o, m);
-    let items = one_two_three();
-    assert(super::operators::element_text(items[0]) == Some("1"@));
-    assert(super::operators::element_text(items[1]) == Some("2"@));
-    assert(super::operators::element_text(items[2]) == Some("3"@));
-    assert forall|i: int| 0 <= i < items.len() implies super::operators::element_text(
-        #[trigger] items[i],
-    ) != Some("01"@) by {
-        if i == 0 {
-        } else if i == 1 {
-        } else {
-        }
-    }
-    assert(!super::operators::has_text(items, Some("01"@)));
+    lemma_no_zero_one();
 }
 
 /// `m=1` with m of 1, 2, 3 is undecided, and `m="1"` true (Splunk: undecided and true).
