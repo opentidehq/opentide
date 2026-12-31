@@ -7,7 +7,15 @@
       "profile": "file"
     },
     "text": "stats a==b",
-    "diagnostics": [],
+    "diagnostics": [
+      {
+        "code": "spl_search_operator",
+        "severity": "error",
+        "range": "0:7-0:9",
+        "message": "'==' is not a search operator: Splunk accepts it but the comparison never matches; use '='",
+        "suggestion": "="
+      }
+    ],
     "tokens": [
       "0:0-0:5 keyword",
       "0:6-0:7 property",

@@ -18,7 +18,7 @@
 use super::Catalog;
 use super::scan::{
     HiddenRule, NoClose, Order, base_search, closing_bracket, command_word, count_nested_scan,
-    quote_closes, read_word, skip_ws_and_comments, walk_pipelines,
+    quote_closes, read_word, runs_a_command, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
@@ -76,10 +76,7 @@ fn walk_pipeline(
             {
                 scan_search(source, base_start, base_end, out);
             }
-            // With no leading `|`, the first stage is search terms, as the parser reads it:
-            // `transaction=a` and `join b` there run no command. A subsearch's body starts
-            // after its `[`, and runs a command the catalog names.
-            if seg_start >= seg_end || seg_start == 0 {
+            if seg_start >= seg_end || !runs_a_command(seg_start) {
                 return;
             }
             let (word, word_span) = command_word(source, seg_start, seg_end);
@@ -636,6 +633,30 @@ mod tests {
     fn a_field_named_like_a_command_starts_a_search() {
         // Without a leading `|`, `stats=1` is a field, not the stats command.
         assert_eq!(count("stats=1 *foo*", codes::SPL_WILDCARD), 1);
+    }
+
+    /// The lints of a search read a first stage with no leading `|` as search terms too,
+    /// so parentheses round the query change nothing (#5592).
+    #[test]
+    fn a_first_word_that_names_a_command_hides_no_search_lint() {
+        for src in [
+            "append *fail",
+            "(append *fail\n)",
+            "join *fail",
+            "transaction\u{1c}a=*x",
+            "tstats *fail",
+        ] {
+            assert_eq!(count(src, codes::SPL_WILDCARD), 1, "{src}");
+        }
+        for src in ["NOT append", "search NOT transaction"] {
+            assert_eq!(count(src, codes::SPL_LEADING_NOT), 1, "{src}");
+        }
+        let operator = analyze("append a==1")
+            .diagnostics
+            .iter()
+            .any(|d| d.code == codes::SPL_SEARCH_OPERATOR);
+        assert!(operator);
+        assert_eq!(count("| append *fail", codes::SPL_WILDCARD), 0);
     }
 
     #[test]
