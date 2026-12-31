@@ -685,10 +685,29 @@ fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
         "x=a | case { y=1 | z := 1 ; * | z := 2 }",
         r#"sort(n) | case { x=a | y := 1 | z := "k" ; * | y := 2 }"#,
         "sort(n) | x match { a => y := 1 | z := 2 ; * => y := 3 }",
+        r#"sort(n) | case { x=a | y := n | z := m | w := "k" ; * | y := m }"#,
+        "sort(n) | x match { a => y := 1 | z := m ; * => y := 3 }",
+        r#"sort(n) | case { x=a | y := lower(n) | z := "k" | w := m ; * | y := upper(m) | z := n }"#,
+        "sort(n) | x match { a => y := lower(n) | z := 2 ; * => y := 3 }",
     ] {
         let made = module(query);
         assert!(!made.contains(r#""union""#), "{query}: {made}");
         assert!(!made.contains("row_number"), "{query}: {made}");
+    }
+}
+
+/// An assignment after another reads the event that the other one changed, so a copy of a
+/// field that the branch has set, or a computed value after the first assignment, is read
+/// branch by branch and not by one `map` over the event as it came.
+#[test]
+fn a_value_that_may_read_what_the_branch_set_is_read_branch_by_branch() {
+    for query in [
+        "case { x=a | y := n | z := y ; * }",
+        r#"case { x=a | y := "k" | z := lower(y) ; * }"#,
+        r#"case { x=a | y := "k" | y := n ; * }"#,
+    ] {
+        let made = module(query);
+        assert!(made.contains(r#""union""#), "{query}: {made}");
     }
 }
 
