@@ -29,7 +29,8 @@ impl Lowerer<'_> {
         self.create_events(call, flow, at);
     }
 
-    /// Stated and not proved yet: `case { }`.
+    /// Stated and not proved yet: a `case { }` that is not of the usual form
+    /// (`steps/calls/branches.rs` proves that one).
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
@@ -47,7 +48,7 @@ impl Lowerer<'_> {
                 (case_means(old(self).query@, old(flow).cols.layout(), branches@, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    pub(in crate::cql) fn case_entry(
+    pub(in crate::cql) fn case_rest(
         &mut self,
         branches: &[Pipeline],
         flow: &mut Flow,
