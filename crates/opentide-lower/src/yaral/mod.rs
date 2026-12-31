@@ -22,6 +22,8 @@ mod boxes;
 mod captures;
 mod carried;
 mod catalogue;
+#[cfg(verus_keep_ghost)]
+mod chosen;
 mod clauses;
 mod coded;
 mod columns;
@@ -39,6 +41,8 @@ mod funcs;
 mod gathering;
 #[cfg(verus_keep_ghost)]
 mod grouped;
+#[cfg(verus_keep_ghost)]
+mod joint;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod laid;
@@ -50,6 +54,8 @@ mod matched;
 mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+#[cfg(verus_keep_ghost)]
+mod members;
 mod named;
 mod nested;
 #[cfg(verus_keep_ghost)]
@@ -63,6 +69,7 @@ mod own;
 mod own_rows;
 #[cfg(verus_keep_ghost)]
 mod page;
+mod paired;
 mod parts;
 mod patterns;
 mod picks;

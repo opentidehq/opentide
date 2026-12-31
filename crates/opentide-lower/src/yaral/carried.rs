@@ -668,7 +668,7 @@ proof fn lemma_row_carried(
 }
 
 /// A column of an input is no placeholder's.
-proof fn lemma_not_above(input: Input, of: Text, name: Text)
+pub(super) proof fn lemma_not_above(input: Input, of: Text, name: Text)
     requires
         input.shown@.len() > 0 ==> input.shown@[0] != '$',
         "$ph."@.is_prefix_of(name),

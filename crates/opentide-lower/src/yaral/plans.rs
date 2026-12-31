@@ -14,6 +14,7 @@ use super::carried::carried;
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
+use super::paired::join_on;
 use super::query::{
     Blocks, Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
@@ -468,23 +469,7 @@ impl Lowering<'_, '_> {
             } else {
                 JoinKind::Inner
             };
-            let on = if keys.is_empty() {
-                Keys::None
-            } else {
-                Keys::by(keys, MissingKey::Same)
-            };
-            let mut joined = Plan::join(kind, left, plan, on);
-            if !wheres.is_empty() {
-                let meets = if wheres.len() == 1 {
-                    wheres
-                        .pop()
-                        .unwrap_or_else(|| Predicate::literal(Truth::True))
-                } else {
-                    Predicate::all(wheres).at(at, &[])
-                };
-                joined = joined.with("where", crate::form::Value::json(meets));
-            }
-            joined = joined.at(at, &[]);
+            let mut joined = join_on(kind, left, plan, keys, wheres, at);
             if self.all_optional() {
                 joined = self.either_window(joined, taken[0], input, window, at);
             } else if absent {
