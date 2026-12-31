@@ -80,6 +80,7 @@ impl Lowering<'_> {
             Does::Dedup(dedup) => super::deduped::deduped(self, of, dedup, table),
             Does::Makemv(makemv) => super::revalued::split_field(self, of, makemv, table),
             Does::Nomv(field) => super::revalued::one_line_field(self, of, field, table),
+            Does::Convert(words) => super::converted::dated(self, of, words, table),
             Does::Sort(sort) => {
                 match super::sorted::sorted(self.session.profile(), of, sort, table) {
                     Ok((table, left_out)) => {
@@ -947,18 +948,23 @@ impl Lowering<'_> {
                     let call = Term::call("format_time", vec![at]).with("format", format.as_str());
                     (self.zoned(call), Kind::Str)
                 }
-                "num" => (super::table::number(read.plain()), Kind::Num),
+                "num" => (leading_number(read), Kind::Text),
                 _ => return Err(table),
             };
-            set.push((into, made));
+            let column = Column {
+                kind: made.1,
+                list: how == "num",
+                evaluated: into == field && table.column(&field).evaluated,
+            };
+            set.push((into, made.0, column));
         }
         if set.is_empty() {
             return Err(table);
         }
         let mut table = table;
         let mut terms = Vec::new();
-        for (name, (term, kind)) in set {
-            table.set(&name, Column::one(kind));
+        for (name, term, column) in set {
+            table.set(&name, column);
             terms.push((own(&name), term));
         }
         Ok(table.with(|plan| plan.map(terms)))
@@ -1052,19 +1058,40 @@ fn union(tables: Vec<Table>) -> Table {
     }
 }
 
-/// The keys Splunk's `sort` compares a text by: the number it starts with, or
-/// else the text. What starts with no number stands before or after the digits.
+/// The number that a text starts with, after the blanks at its start.
+const NUMBER: &str = r"^[ \t]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
+
+/// The part of a text that [`NUMBER`] finds, or its group.
 // unproved(pending #5244)
-pub(super) fn natural(of: &Term) -> [Term; 4] {
-    let found = Term::call("capture", vec![of.again()])
-        .with(
-            "pattern",
-            r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)",
-        )
+fn numbered(of: Term, group: u32) -> Term {
+    Term::call("capture", vec![of])
+        .with("pattern", NUMBER)
         .with("dialect", Dialect::Pcre)
         .with("case", Case::Exact)
-        .with("group", 1);
-    let number = number(found);
+        .with("group", group)
+}
+
+/// `num` of `convert`: of each value the number it starts with, as it is written.
+// unproved(pending #5244): it goes by a pattern.
+fn leading_number(of: super::expression::Val) -> Term {
+    if of.list {
+        let one = numbered(Term::element("it"), 0);
+        let all = Term::call("list_map", vec![of.plain()])
+            .with("as", "it")
+            .with("do", one);
+        full(all)
+    } else {
+        let text = Term::call("cast", vec![of.plain()]).with("to", "string");
+        numbered(text, 0)
+    }
+}
+
+/// The keys Splunk's `sort` compares a text by: the number it starts with, or
+/// else the text. What starts with no number stands before or after the digits, and what is an
+/// address, `10.2.0.1`, goes by its four numbers, after the other numbers.
+// unproved(pending #5244)
+pub(super) fn natural(of: &Term) -> [Term; 4] {
+    let number = number(numbered(of.again(), 1));
     let before = is(of.again(), Op::Lt, Term::text("0")).with("case", Case::Exact);
     let place = Term::choose(
         vec![
@@ -1076,6 +1103,11 @@ pub(super) fn natural(of: &Term) -> [Term; 4] {
             (before, whole(0)),
         ],
         Some(whole(2)),
+    );
+    let four = super::expression::matches(of.again(), r"^\d+\.\d+\.\d+\.\d+$");
+    let number = Term::choose(
+        vec![(four, Term::constant(Constant::Missing))],
+        Some(number),
     );
     let address = Term::call("cast", vec![of.again()]).with("to", "ip");
     [place, number, address, of.again()]

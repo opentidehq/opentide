@@ -130,6 +130,45 @@ pub(super) fn count_of(of: &str) -> Option<u32> {
     Some(n)
 }
 
+/// An option, where a stage has it: none where it has another, or this one twice.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(value) => options_in(*of, seq![name@]) && option(*of, name@) == match value { Some(t) => Some(t@), None => None },
+            None => !options_in(*of, seq![name@]),
+        },
+)]
+pub(super) fn only_option<'a>(of: &'a Stage, name: &str) -> Option<Option<&'a str>> {
+    let all = of.options.as_slice();
+    proof! {
+        assert(seq![name@][0] == name@);
+        assert forall|x: Text| #[trigger] seq![name@].contains(x) implies x == name@ by {}
+    }
+    if all.is_empty() {
+        return Some(None);
+    }
+    let one = &all[0];
+    if one.joins || one.name.as_str() != name {
+        proof! {
+            if options_in(*of, seq![name@]) {
+                assert(seq![name@].contains(of.options@[0].name@));
+            }
+        }
+        return None;
+    }
+    if all.len() > 1 {
+        proof! {
+            if options_in(*of, seq![name@]) {
+                assert(seq![name@].contains(of.options@[1].name@));
+                assert(of.options@[0].name@ != of.options@[1].name@);
+            }
+        }
+        return None;
+    }
+    proof! { assert(of.options@[0].name@ == name@); }
+    Some(Some(one.value.as_str()))
+}
+
 /// `limit=`, where a stage has it: none where it has another option, or this one twice.
 #[verus_spec(r =>
     ensures
@@ -139,34 +178,7 @@ pub(super) fn count_of(of: &str) -> Option<u32> {
         },
 )]
 pub(super) fn limit_of(of: &Stage) -> Option<Option<&str>> {
-    let all = of.options.as_slice();
-    proof! {
-        assert(seq!["limit"@][0] == "limit"@);
-        assert forall|x: Text| #[trigger] seq!["limit"@].contains(x) implies x == "limit"@ by {}
-    }
-    if all.is_empty() {
-        return Some(None);
-    }
-    let one = &all[0];
-    if one.joins || one.name.as_str() != "limit" {
-        proof! {
-            if options_in(*of, seq!["limit"@]) {
-                assert(seq!["limit"@].contains(of.options@[0].name@));
-            }
-        }
-        return None;
-    }
-    if all.len() > 1 {
-        proof! {
-            if options_in(*of, seq!["limit"@]) {
-                assert(seq!["limit"@].contains(of.options@[1].name@));
-                assert(of.options@[0].name@ != of.options@[1].name@);
-            }
-        }
-        return None;
-    }
-    proof! { assert(of.options@[0].name@ == "limit"@); }
-    Some(Some(one.value.as_str()))
+    only_option(of, "limit")
 }
 
 /// How many rows a `head` or a `tail` keeps, and whether the search says so. None where it is one

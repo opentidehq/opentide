@@ -6,6 +6,11 @@
 #[cfg(verus_keep_ghost)]
 use super::cells::cell;
 #[cfg(verus_keep_ghost)]
+use super::converted::{
+    all_times, dates_in_reach, each_time_read, read_next, reads_as_time, shares_letters,
+    told_convert,
+};
+#[cfg(verus_keep_ghost)]
 use super::deduped::{dedup_in_reach, told_dedup};
 #[cfg(verus_keep_ghost)]
 use super::headed::told_cut;
@@ -14,11 +19,13 @@ use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::Searched;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{field_of, options_in, sort_count, starred, whole};
+use super::meaning::stages::rows::{
+    Converted, conversions, field_of, options_in, sort_count, starred, time_format, whole,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{column_of, known_of};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Makemv, Sort, Stage};
+use super::plain::{Does, Makemv, Sort, Stage, Word, WordKind};
 #[cfg(verus_keep_ghost)]
 use super::revalued::{
     full_parts, lemma_all_kept, lemma_has_text, nomv_in_reach, split_in_reach, told_makemv,
@@ -190,6 +197,85 @@ proof fn check_nomv(s: Searched, cols: Layout, of: Stage, field: Option<String>,
     reveal(told_nomv);
     reveal(nomv_in_reach);
     check_user();
+}
+
+/// `ctime(user)` is one function, which reads and writes `user`.
+proof fn check_one_time(words: Seq<Word>)
+    requires
+        words.len() == 1,
+        words[0].kind matches WordKind::Call(Some((f, x))) && f@ == "ctime"@ && x@ == "user"@,
+    ensures
+        conversions(words) == Some(seq![Converted { ctime: true, from: "user"@, to: "user"@ }]),
+{
+    check_user();
+    reveal_with_fuel(conversions, 2);
+    let c = Converted { ctime: true, from: "user"@, to: "user"@ };
+    assert(words.skip(1).len() == 0);
+    assert(seq![c] + Seq::<Converted>::empty() =~= seq![c]);
+}
+
+/// The epoch is a time to both.
+proof fn check_epoch()
+    ensures
+        reads_as_time(Value::Time(0)),
+{
+}
+
+/// `%Y` has no letter of its own.
+proof fn check_year()
+    ensures
+        shares_letters(seq!['%', 'Y']),
+{
+    reveal_with_fuel(shares_letters, 3);
+    assert(seq!['%', 'Y'].skip(2).len() == 0);
+}
+
+/// The one function reads the epoch.
+proof fn check_reads(s: Searched, cols: Layout, c: Converted, format: Text, row: Record)
+    requires
+        reads_as_time(field_of(s, cols, row, c.from)),
+    ensures
+        each_time_read(s, cols, seq![c], format, row),
+{
+    hide(reads_as_time);
+    assert forall|k: nat| k < 1 implies #[trigger] read_next(s, cols, seq![c], format, k, row) by {
+        assert(k == 0);
+    }
+}
+
+/// `convert timeformat="%Y" ctime(user)`, where the zone of the user is known; and a row with the
+/// epoch there is one that it is told of.
+proof fn check_convert(s: Searched, cols: Layout, of: Stage, words: Vec<Word>, row: Record)
+    requires
+        of.does == Does::Convert(words),
+        words@.len() == 1,
+        words@[0].kind matches WordKind::Call(Some((f, x))) && f@ == "ctime"@ && x@ == "user"@,
+        of.options@.len() == 1,
+        of.options@[0].name@ == "timeformat"@ && of.options@[0].value@ == seq!['%', 'Y'],
+        !of.options@[0].joins,
+        !(known_of(cols, "user"@).kind is Time),
+        s.zone is Some,
+        field_of(s, cols, row, "user"@) == Value::Time(0),
+    ensures
+        told_stage(cols, of),
+        stands(of, false),
+        in_reach(s, cols, of, row),
+{
+    check_one_time(words@);
+    check_epoch();
+    check_year();
+    let c = Converted { ctime: true, from: "user"@, to: "user"@ };
+    assert(time_format(of) == seq!['%', 'Y']);
+    check_reads(s, cols, c, seq!['%', 'Y'], row);
+    assert(told_convert(cols, of, words@)) by {
+        reveal(told_convert);
+        check_user();
+        assert(seq!["timeformat"@][0] == "timeformat"@);
+        assert(all_times(cols, seq![c]));
+    }
+    assert(dates_in_reach(s, cols, of, words@, row)) by {
+        reveal(dates_in_reach);
+    }
 }
 
 } // verus!

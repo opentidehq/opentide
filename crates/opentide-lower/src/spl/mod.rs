@@ -21,6 +21,7 @@ mod assigned;
 mod cells;
 mod columns;
 mod compared;
+mod converted;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
 #[cfg(verus_keep_ghost)]
