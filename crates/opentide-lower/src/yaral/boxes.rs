@@ -25,6 +25,8 @@ use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading;
 #[cfg(verus_keep_ghost)]
+use opentide_yaral::reading::Argument as Given;
+#[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Operator;
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
@@ -55,8 +57,8 @@ use super::meaning::asked::Asked;
 use super::meaning::fields::{column_value, field_key, field_value};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    bare_beside_events, boxed_as, counted, grouped_side, held, source_at, told, told_argument,
-    told_besides, told_list,
+    bare_beside_events, boxed_as, counted, eaches, eaches_list, grouped_side, held, source_at,
+    told, told_argument, told_besides, told_list,
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::takes_list_of;
@@ -120,6 +122,87 @@ pub(super) open spec fn simple(part: Part) -> bool
         0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> simple(
             #[trigger] children(part)[i],
         )
+}
+
+/// Empty sequences one after another are empty.
+broadcast proof fn lemma_flat_of_none(parts: Seq<Seq<Part>>)
+    requires
+        forall|i: int| 0 <= i < parts.len() ==> #[trigger] parts[i] == Seq::<Part>::empty(),
+    ensures
+        #[trigger] parts.flatten() == Seq::<Part>::empty(),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        assert(parts.first() == parts[0]);
+        lemma_flat_of_none(parts.drop_first());
+        assert(parts.flatten() =~= parts.first() + parts.drop_first().flatten());
+    }
+}
+
+/// The value of an argument is one of the values.
+proof fn lemma_value_listed(args: Seq<Given>, k: int) -> (i: int)
+    requires
+        0 <= k < args.len(),
+        args[k].value is Some,
+    ensures
+        0 <= i < values_of(args).len(),
+        values_of(args)[i] == args[k].value->0,
+    decreases args.len(),
+{
+    if k == args.len() - 1 {
+        values_of(args).len() - 1
+    } else {
+        let i = lemma_value_listed(args.drop_last(), k);
+        i
+    }
+}
+
+/// No `any` or `all` is in a simple part.
+pub(super) proof fn lemma_simple_has_no_each(part: Part)
+    requires
+        simple(part),
+    ensures
+        eaches(part) == Seq::<Part>::empty(),
+    decreases part,
+{
+    broadcast use lemma_flat_of_none;
+
+    assert forall|i: int| 0 <= i < children(part).len() implies eaches(#[trigger] children(part)[i])
+        == Seq::<Part>::empty() by {
+        lemma_child_below(part, i);
+        lemma_simple_has_no_each(children(part)[i]);
+    }
+    match part.is {
+        Kind::Math(first, rest) => {
+            assert(children(part)[0] == *first);
+            assert forall|i: int| 0 <= i < rest@.len() implies eaches(#[trigger] rest@[i].1)
+                == Seq::<Part>::empty() by {
+                assert(children(part)[i + 1] == rest@[i].1);
+            }
+            assert(eaches(part) =~= Seq::<Part>::empty());
+        },
+        Kind::Minus(of) => {
+            assert(children(part)[0] == *of);
+        },
+        Kind::Array(parts) => {
+            assert forall|i: int| 0 <= i < parts@.len() implies eaches(#[trigger] parts@[i])
+                == Seq::<Part>::empty() by {
+                assert(children(part)[i] == parts@[i]);
+            }
+            assert(eaches_list(parts@) =~= Seq::<Part>::empty());
+        },
+        Kind::Call(call) => {
+            assert forall|i: int|
+                0 <= i < call.args@.len() && (
+                #[trigger] call.args@[i]).value is Some implies eaches(call.args@[i].value->0)
+                == Seq::<Part>::empty() by {
+                let j = lemma_value_listed(call.args@, i);
+                assert(children(part)[j] == call.args@[i].value->0);
+            }
+            assert(eaches(part) =~= Seq::<Part>::empty());
+        },
+        _ => {},
+    }
 }
 
 /// Each part in a simple part is simple by itself.
