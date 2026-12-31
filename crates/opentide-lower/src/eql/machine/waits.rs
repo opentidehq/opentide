@@ -903,6 +903,122 @@ proof fn lemma_first_taken(
     assert(next == Some(events_of(log, after[j])));
 }
 
+/// The same of a log that the node is told as the meaning has it.
+proof fn lemma_started_told(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    values: Seq<Value>,
+    n: int,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        0 <= n < rank.len(),
+        !is_until(log, q, rank, values, n),
+    ensures
+        started(log, q, rank, values, n) == if holds(log, q, 0, rank[n], values) {
+            Some(rank[n])
+        } else {
+            None::<int>
+        },
+{
+    reveal(is_told);
+    lemma_started(log, q, rank, values, n);
+}
+
+/// What waits at one stage after a place, of what waited there and what the place gives.
+proof fn lemma_stage_after(
+    log: Log,
+    q: Sequence,
+    x: Search,
+    r: Readings,
+    rank: Seq<int>,
+    values: Seq<Value>,
+    k: Shared,
+    held: Held,
+    done: Seq<Found>,
+    after: Held,
+    done_after: Seq<Found>,
+    gets: spec_fn(int) -> Found,
+    n: int,
+    j: int,
+)
+    requires
+        is_advanced(log, q, x, r, rank, values, k, held, done, after, done_after, gets, n),
+        0 <= j < positive(q).len() - 1,
+    ensures
+        if advances(log, q, rank, values, held, n, j) {
+            after.contains_key(j) && after[j] == gets(j) && is_grown(
+                log,
+                x,
+                rank,
+                k,
+                gets(j),
+                held,
+                n,
+                j,
+            )
+        } else if advances(log, q, rank, values, held, n, j + 1) {
+            !after.contains_key(j) && held.contains_key(j)
+        } else {
+            (after.contains_key(j) <==> held.contains_key(j)) && (held.contains_key(j) ==> after[j]
+                == held[j])
+        },
+{
+    assert(j + 1 - 1 == j);
+    assert(after.contains_key(j) || !after.contains_key(j));
+    assert(held.contains_key(j) || !held.contains_key(j));
+    if advances(log, q, rank, values, held, n, j) {
+        assert(after.contains_key(j));
+        assert(after[j] == gets(j));
+        assert(is_grown(log, x, rank, k, gets(j), held, n, j));
+    } else if advances(log, q, rank, values, held, n, j + 1) {
+        assert(!after.contains_key(j));
+    } else {
+        assert(after.contains_key(j) <==> held.contains_key(j));
+    }
+}
+
+/// What waited at one stage before a place, and that it began before what waited below it.
+proof fn lemma_stage_before(
+    log: Log,
+    q: Sequence,
+    x: Search,
+    rank: Seq<int>,
+    values: Seq<Value>,
+    k: Shared,
+    held: Held,
+    waiting: Seq<Option<Seq<int>>>,
+    n: int,
+    j: int,
+)
+    requires
+        tracks(log, q, x, rank, values, k, held, waiting, n),
+        0 <= j < waiting.len(),
+    ensures
+        waiting.len() == positive(q).len() - 1,
+        match waiting[j] {
+            Some(events) => held.contains_key(j) && events == events_of(log, held[j]) && !is_doomed(
+                log,
+                q,
+                rank,
+                values,
+                held[j],
+                n,
+            ),
+            None => held.contains_key(j) ==> is_doomed(log, q, rank, values, held[j], n),
+        },
+        held.contains_key(j) && held.contains_key(j - 1) ==> at_of(log, rank, held[j][0]) < at_of(
+            log,
+            rank,
+            held[j - 1][0],
+        ),
+{
+}
+
 /// A later stage takes the row after those of the one before it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
@@ -940,18 +1056,16 @@ proof fn lemma_later_taken(
             None => after.contains_key(j) ==> is_doomed(log, q, rank, values, after[j], n + 1),
         },
 {
-    hide(mirrors);
-    hide(is_told);
-    hide(holds);
-    hide(is_start);
-    hide(is_until);
+    hide(tracks);
+    hide(is_advanced);
+    hide(is_set);
     hide(is_doomed);
+    hide(is_grown);
     let waiting = machine.waiting;
     let next = stepped(log, q, rank, values, machine, n).waiting[j];
+    lemma_stage_before(log, q, x, rank, values, k, held, waiting, n, j);
+    lemma_stage_after(log, q, x, r, rank, values, k, held, done, after, done_after, gets, n, j);
     lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j);
-    assert(after.contains_key(j));
-    assert(after[j] == gets(j));
-    assert(is_grown(log, x, rank, k, gets(j), held, n, j));
     lemma_grown_begun(log, q, s, r, x, rank, values, k, held, waiting, gets(j), n, j);
     lemma_doomed_next(log, q, rank, values, after[j], n);
     assert(after[j][0] == held[j - 1][0]);
@@ -961,8 +1075,6 @@ proof fn lemma_later_taken(
     } else {
         lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j + 1);
         if waiting[j] is Some {
-            assert(held.contains_key(j));
-            assert(held.contains_key(j - 1));
             lemma_doomed_below(log, q, rank, values, held[j - 1], held[j], n);
         }
     }
@@ -1021,20 +1133,17 @@ proof fn lemma_stage_kept(
             None => after.contains_key(j) ==> is_doomed(log, q, rank, values, after[j], n + 1),
         },
 {
-    hide(mirrors);
-    hide(is_told);
-    hide(holds);
-    hide(is_start);
-    hide(is_begun);
-    hide(is_grown);
-    hide(is_until);
+    hide(tracks);
+    hide(is_advanced);
+    hide(is_set);
     hide(is_doomed);
-    hide(events_of);
+    hide(is_grown);
     let waiting = machine.waiting;
     let next = stepped(log, q, rank, values, machine, n).waiting[j];
+    lemma_stage_before(log, q, x, rank, values, k, held, waiting, n, j);
+    lemma_stage_after(log, q, x, r, rank, values, k, held, done, after, done_after, gets, n, j);
     if j == 0 {
-        reveal(is_told);
-        lemma_started(log, q, rank, values, n);
+        lemma_started_told(log, q, s, r, x, rank, values, n);
     } else {
         lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j);
     }
@@ -1042,13 +1151,7 @@ proof fn lemma_stage_kept(
     if after.contains_key(j) {
         lemma_doomed_next(log, q, rank, values, after[j], n);
     }
-    if advances(log, q, rank, values, held, n, j + 1) {
-        assert(held.contains_key(j));
-    } else {
-        assert(after.contains_key(j) <==> held.contains_key(j));
-        if held.contains_key(j) {
-            assert(after[j] == held[j]);
-        }
+    if !advances(log, q, rank, values, held, n, j + 1) {
         assert(next == waiting[j]);
     }
 }
