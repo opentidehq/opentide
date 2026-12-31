@@ -6401,10 +6401,10 @@
   }
  },
  {
-  "name": "a cut leaves the places that are written, and a whole number as it is",
+  "name": "a cut to one place, of a negative number, to none and of a whole number",
   "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(8.7, 1) = 8.7\n    math.round(0 - 1.2567, 2) = 0 - 1.25\n    math.round(10.7, 0) = 10\n    math.round($e.target.port, 2) = 443\n  condition:\n    $e\n}",
   "covers": [],
-  "says": "documented",
+  "says": "hand",
   "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
   "events": [
    {
@@ -6423,10 +6423,10 @@
   }
  },
  {
-  "name": "rounding does too",
+  "name": "rounding the same",
   "query": "rule r {\n  events:\n    $e.metadata.id != \"\"\n    math.round(8.7, 1) = 8.7\n    math.round(0 - 1.2567, 2) = 0 - 1.26\n    math.round(10.7, 0) = 11\n    math.round($e.target.port, 2) = 443\n  condition:\n    $e\n}",
   "covers": [],
-  "says": "documented",
+  "says": "hand",
   "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
   "events": [
    {

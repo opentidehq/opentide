@@ -407,8 +407,9 @@ pub open spec fn math_log(q: Asked, args: Seq<Value>) -> Value {
 /// specified number of decimal places"; "math.round(integer) returns the
 /// integer". With places, "`math.round(1.2567, 2)` is 1.25 in the page's
 /// example, which cuts, and the text beside it says that it rounds" (profile,
-/// open `round_digits`). A whole number that is asked for places is then a double, as
-/// GoogleSQL's `ROUND` gives it: no page of YARA-L says so.
+/// open `round_digits`). A whole number that is asked for one place or more is then a
+/// double, as GoogleSQL's `ROUND` gives it: the page says that it returns the integer only
+/// where no places are asked for.
 pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value {
     let value = argument(args, 0);
     if args.len() < 2 {
@@ -440,9 +441,10 @@ pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value
     }
 }
 
-/// How many whole units of a decimal place a number has: of 1.2567 to two places, 125. The
-/// product is that of doubles, as it is computed: the double 8.7 is a little less than what it
-/// is written as, and has 87 tenths all the same.
+/// How many whole units of a decimal place a number has: of 1.2567 to two places, 125. No page
+/// says how the cut is computed. Here it is of the product of doubles, as the module has it: 8.7
+/// has 87 tenths, but 869 hundredths. GoogleSQL's `TRUNC` cuts the stored value instead, which
+/// is a little less than 8.7 and has 86 tenths.
 pub open spec fn whole_places(read: Value, scale: int) -> Option<int> {
     let (n, d) = fraction(read);
     if read is Int {
