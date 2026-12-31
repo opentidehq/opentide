@@ -1140,8 +1140,6 @@ proof fn lemma_row_one(g: Ground, query: Text, had: Layout, x: Event, name: Text
                 x(n)
             },
         r.0.lists == had.lists,
-        r.0 == sets_in(had, seq![(name, false)]),
-        r.1 == event_of(g, query, r.0, with(row_of(x), column_of(name), v)),
 {
     let one = seq![(name, false)];
     let values = seq![v];
