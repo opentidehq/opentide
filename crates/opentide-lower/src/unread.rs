@@ -1355,7 +1355,7 @@ fn cases_in(of: &Json) -> Vec<Case> {
         r == mir_reads(dialect, pattern@, flags@, case, asks),
         r ==> read_pattern(dialect, pattern@, flags@, case, asks) is Some,
 )]
-fn ask_mir(dialect: Dialect, pattern: &str, flags: &str, case: Case, asks: Asks) -> bool {
+pub fn ask_mir(dialect: Dialect, pattern: &str, flags: &str, case: Case, asks: Asks) -> bool {
     is_pattern_read(dialect, pattern, flags, case, asks)
 }
 
