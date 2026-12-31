@@ -3,8 +3,8 @@
 //!
 //! A call is lowered by what its row says: a term or a test (`filled`), code
 //! (`coded`), or a box. What is proved is the call of a function whose row is a
-//! box, and of those whose row is a term that [`row_called`] names
-//! ([`call_pending`] is every other).
+//! box, of those whose row is a term that [`row_called`] names, and of `CEIL`,
+//! `FLOOR` and `ROUND` ([`rounding_proved`]). [`call_pending`] is every other.
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -110,6 +110,69 @@ pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
     })
 }
 
+/// Whether a call by this name with so many arguments is a rounding: `CEIL(x)`,
+/// `FLOOR(x)`, `ROUND(x)` or `ROUND(x, n)`.
+pub open spec fn rounding_called(name: Text, args: nat) -> bool {
+    meaning::rounds(name) && (args == 1 || (args == 2 && name == "round"@))
+}
+
+/// Whether such a call is proved: not of a constant, which Elasticsearch works out before
+/// it reads a row, nor of a condition, which it refuses.
+pub(super) open spec fn rounding_proved(name: Text, args: Seq<Expr>) -> bool {
+    &&& rounding_called(name, args.len())
+    &&& !meaning::row_free(args[0])
+    &&& !super::expr_proof::is_condition(args[0])
+    &&& forall|i: int| 0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
+}
+
+/// The row by this name.
+pub open spec fn row_by(of: Text, name: Text) -> Option<EntrySays> {
+    if esql_says().rows.contains_key((of, name)) {
+        Some(esql_says().rows[(of, name)])
+    } else {
+        None
+    }
+}
+
+/// Whether a row is what the meaning reads as that row, as [`plain_operator`] says.
+pub open spec fn plain_row(of: Text, name: Text) -> bool {
+    row_by(of, name) matches Some(e) && {
+        let t = meaning::row_of(of, name);
+        &&& e.lowers == LowersSays::Term(t)
+        &&& !meaning::row_is_test(of, name)
+        &&& e.absent is None
+        &&& tidy(t)
+        &&& t is Object
+        &&& hole_of(t) is None
+        &&& get(t, "row"@) is None
+        &&& get(t, "const"@) is None
+        &&& get(t, "field"@) is None
+        &&& get(t, "bool"@) is None
+    }
+}
+
+/// The rows that [`meaning::rounding_row`] names.
+pub open spec fn rounding_rows() -> bool {
+    forall|name: Text, t: Ty, several: bool, digits: Option<int>|
+        (#[trigger] meaning::rounding_row(name, t, several, digits)) matches Some((of, row))
+            ==> plain_row(of, row)
+}
+
+/// What the proof of a rounding takes of the values it is asked for, as [`agrees_rows`]
+/// does: only without decimals, and of a list, is it a list, and the engine asked for the
+/// function itself, where the row's expression is too large to be written, answers what
+/// the row gives.
+#[verifier::opaque]
+pub(super) open spec fn agrees_rounding(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (rounding_proved(c.name@, c.args@) ==> {
+        let given = meaning::value(q, of);
+        &&& given is List ==> c.args@.len() == 1 && meaning::value(q, c.args@[0]) is List && !(
+        meaning::type_of(q.cols, c.args@[0]) is Double)
+        &&& answer(q.env, meaning::upper(c.name@), meaning::values_to(q, of, c.args@.len()))
+            == given
+    })
+}
+
 /// The functions whose row is code, with the aggregates. `Lower::coded` lowers
 /// them, or nobody does.
 pub open spec fn coded_name(name: Text) -> bool {
@@ -177,6 +240,7 @@ pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
     ||| !pending_name(name) && box_row(name)
     ||| row_called(name, args.len()) && forall|i: int|
         0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
+    ||| rounding_proved(name, args)
 }
 
 /// A call of a function whose row is a box (and is no [`pending_name`]) is of one

@@ -92,7 +92,9 @@ use super::condition::Written;
 use super::dates_proof::quoted;
 use super::expr;
 use super::expr::{Lower, Stands};
-use super::fits_call::{agrees_call_types, agrees_calls, agrees_rows, call_pending};
+use super::fits_call::{
+    agrees_call_types, agrees_calls, agrees_rounding, agrees_rows, call_pending,
+};
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val, address_of};
 use crate::form::{Constant, Predicate, Term, Value as _};
@@ -648,11 +650,6 @@ pub(super) open spec fn agrees_number(of: Expr) -> bool {
     of.says matches Says::Number(s) ==> !refused(s@)
 }
 
-/// Whether a function is one of some that give a whole argument as it is.
-pub(super) open spec fn rounds(name: Text) -> bool {
-    name == "ceil"@ || name == "floor"@ || name == "round"@
-}
-
 /// `MATCH` of two arguments takes no `*` and no map for either, which
 /// Elasticsearch refuses (`MATCH(title, {"a": 1})`). It is opaque, since a proof
 /// of another function has no use of it.
@@ -684,7 +681,7 @@ pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
         }
         &&& forall|i: int|
             0 <= i < c.args@.len() ==> ((#[trigger] c.args@[i]).says matches Says::Call(inner)
-                ==> !(rounds(inner.name@) && inner.args@.len() > 0 && meaning::row_free(
+                ==> !(meaning::rounds(inner.name@) && inner.args@.len() > 0 && meaning::row_free(
                 inner.args@[0],
             )))
     }
@@ -1562,6 +1559,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_casing(q, e)
                 &&& agrees_calls(e)
                 &&& agrees_rows(q, e)
+                &&& agrees_rounding(q, e)
                 &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
                 &&& agrees_compared(q, e)
@@ -1663,7 +1661,7 @@ pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
 
 /// The functions that [`Lower::coded`] hands to a function that is not proved.
 pub(super) open spec fn unproved_code(name: Text) -> bool {
-    name == "round"@ || name == "field_extract"@
+    name == "field_extract"@
 }
 
 /// What the term of a constant says as a condition.
