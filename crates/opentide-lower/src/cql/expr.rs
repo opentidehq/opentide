@@ -419,6 +419,54 @@ proof fn lemma_one_more(q: Asked, parts: Seq<Expr>, ops: Seq<Operator>, n: nat, 
     ));
 }
 
+/// The calculation of what is so far and one part more has the value so far of both.
+proof fn lemma_so_far(
+    of: Place,
+    parts: Seq<Expr>,
+    ops: Seq<Operator>,
+    n: nat,
+    depth: nat,
+    a: Term,
+    b: Term,
+    r: Term,
+)
+    requires
+        depth < DEPTH,
+        n < ops.len(),
+        parts.len() == ops.len() + 1,
+        forall|j: int| 0 <= j < ops.len() ==> calculates(#[trigger] ops[j]),
+        has_value(of, a, Ty::Num, |q: Asked| so_far(q, parts, ops, n, depth)),
+        has_value(of, b, Ty::Num, |q: Asked| measured(q, parts[n as int + 1], depth + 1)),
+        forall|q: Asked, w: World, s: Scope, u: Value, v: Value, ku: Kinds, kv: Kinds|
+            #![trigger worth(w, a, s, u), worth(w, b, s, v), applied(q, ops[n as int], u, ku, v, kv)]
+            q.env == w.env && worth(w, a, s, u) && worth(w, b, s, v) && one_string(u) && one_string(
+                v,
+            ) ==> worth(w, r, s, applied(q, ops[n as int], u, ku, v, kv)),
+    ensures
+        has_value(of, r, Ty::Num, |q: Asked| so_far(q, parts, ops, n + 1, depth)),
+{
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies ({
+        let v = so_far(q, parts, ops, n + 1, depth);
+        worth(w, r, s, v) && one_string(v) && counting(v)
+    }) by {
+        lemma_seen(of, q, w, s);
+        let (u, v) = (so_far(q, parts, ops, n, depth), measured(q, parts[n as int + 1], depth + 1));
+        assert(worth(w, a, s, u) && counting(u));
+        assert(worth(w, b, s, v) && counting(v));
+        lemma_one_more(q, parts, ops, n, depth);
+        let (ka, kb) = choose|ka: Kinds, kb: Kinds|
+            so_far(q, parts, ops, n + 1, depth) == #[trigger] applied(
+                q,
+                ops[n as int],
+                u,
+                ka,
+                v,
+                kb,
+            );
+        lemma_calculated(ops[n as int], q, u, v, ka, kb);
+    }
+}
+
 /// The double of a text that writes a number is that of the number.
 pub(super) proof fn lemma_double_of(p: Seq<char>)
     ensures
@@ -1273,19 +1321,7 @@ impl Lowerer<'_> {
             proof_decl! { let ghost (a, b) = (left, right); }
             left = self.calculation(ops[i], left, right, at);
             proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies ({
-                    let v = so_far(q, parts@, ops@, (i + 1) as nat, depth);
-                    worth(w, left, s, v) && one_string(v) && counting(v)
-                }) by {
-                    lemma_seen(place, q, w, s);
-                    let (u, v) = (so_far(q, parts@, ops@, i as nat, depth), measured(q, parts@[i + 1], depth + 1));
-                    assert(worth(w, a, s, u) && counting(u));
-                    assert(worth(w, b, s, v) && counting(v));
-                    lemma_one_more(q, parts@, ops@, i as nat, depth);
-                    let (ka, kb) = choose|ka: Kinds, kb: Kinds|
-                        so_far(q, parts@, ops@, (i + 1) as nat, depth) == #[trigger] applied(q, ops@[i as int], u, ka, v, kb);
-                    lemma_calculated(ops@[i as int], q, u, v, ka, kb);
-                }
+                lemma_so_far(place, parts@, ops@, i as nat, depth, a, b, left);
             }
             i += 1;
         }
