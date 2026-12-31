@@ -1293,7 +1293,7 @@ proof fn lemma_compare_taken(cols: Layout, of: Expr, sign: Sign, a: Expr, b: Exp
 
 /// What a condition holds for is whether what it gives is true.
 #[verifier::spinoff_prover]
-proof fn lemma_truth_is(on: On, of: Expr)
+pub(super) proof fn lemma_truth_is(on: On, of: Expr)
     ensures
         told_truth(on, of) == holds(told_made(on, of)),
 {

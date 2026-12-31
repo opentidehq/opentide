@@ -4,6 +4,9 @@
 //! its sides are written: a number asks for numbers, a quoted text for texts,
 //! and two fields are numbers when both read as one.
 
+mod among;
+#[cfg(verus_keep_ghost)]
+mod among_said;
 mod arms;
 mod calls;
 mod chain;
@@ -11,6 +14,7 @@ mod conditions;
 mod connected;
 mod covers;
 mod joins;
+mod likes;
 mod lists;
 mod numbers;
 mod operators;
@@ -209,8 +213,9 @@ pub(in crate::spl) open spec fn told_covered(cols: meaning::Layout, of: Expr) ->
 }
 
 /// Whether an expression is made of the kinds that are proved: fields, numbers, texts,
-/// macros nobody gave, `AND`, `OR`, `XOR`, `NOT`, a plus sign and comparisons. Nothing is
-/// claimed of one with another kind in it (opentide#5244). A box answers texts and numbers
+/// macros nobody gave, names with points, signs, chains of operators, `AND`, `OR`, `XOR`,
+/// `NOT`, comparisons, `IN`, and `LIKE` with a pattern that is written. Nothing is claimed of
+/// one with another kind in it (opentide#5244). A box answers texts and numbers
 /// here (`as_a_field`), never a truth value, so of a macro that stands as a condition
 /// (`` where `m` ``) this says no more than that it does not hold of those.
 pub(in crate::spl) open spec fn is_covered(of: Expr) -> bool
@@ -228,8 +233,11 @@ pub(in crate::spl) open spec fn is_covered(of: Expr) -> bool
         Says::Chain(first, rest) => rest@.len() > 0 && is_covered(*first) && forall|i: int|
             0 <= i < rest@.len() ==> is_covered((#[trigger] rest@[i]).1),
         Says::Xor(a, b) | Says::Compare(_, _, a, b) => is_covered(*a) && is_covered(*b),
+        Says::Among(tested, items) => is_covered(*tested) && forall|i: int|
+            0 <= i < items@.len() ==> is_covered(#[trigger] items@[i]),
+        Says::AmongMacro(tested, _) => is_covered(*tested),
+        Says::Like(tested, pattern) => is_covered(*tested) && pattern.says is Text,
         Says::Call(_, _) => false,
-        Says::Among(_, _) | Says::AmongMacro(_, _) | Says::Like(_, _) => false,
     }
 }
 
@@ -611,11 +619,6 @@ impl Val {
 }
 
 impl Val {
-    // unproved(pending #5244)
-    fn wants_text(&self) -> bool {
-        self.kind == Kind::Str && !self.types.field
-    }
-
     /// The text it is, where it is one the search writes.
     // unproved(pending #5244)
     pub(super) fn literal(&self) -> Option<&str> {
@@ -1303,11 +1306,6 @@ impl Lowering<'_> {
         decreases *of, 2int,
     )]
     fn binary(&mut self, of: &Expr, table: &Table) -> Made {
-        proof! {
-            if !(of.says is Compare) && !(of.says is Chain) {
-                lemma_uncovered(*self, *table, *of);
-            }
-        }
         match &of.says {
             Says::Chain(..) => self.chain_arm(of, table),
             Says::Among(..) => self.among_arm(of, table),

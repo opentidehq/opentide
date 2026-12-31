@@ -15,7 +15,7 @@ use vstd::prelude::*;
 
 use super::case_proof::first_known;
 use super::expr::{Lower, Stands};
-use super::expr_proof::{lemma_as_value, lemma_bare_plain};
+use super::expr_proof::{lemma_as_value, lemma_as_value_here, lemma_bare_plain};
 use super::fits::{
     all_proved, bare, calls, cols_of, column_in, const_of, covered, everywhere, filled_row, fits,
     gives_box, gives_each, gives_expr, holds_values, keeps, negation_row, operators_answer, proved,
@@ -27,6 +27,7 @@ use super::fits_call::{
     row_of_operator,
 };
 use super::meaning::{self, Asked};
+use super::once::{held_as, holding, lemma_held, once_name, premises};
 use super::texts_proof::{lemma_call_value, lemma_part};
 use super::value::{Ty, Val};
 use crate::fill::{Hole, expression_gives, has, hole_of, number};
@@ -34,8 +35,9 @@ use crate::form::{Argument, Boxed, Predicate, Term, Value as _};
 use crate::made::{argument_says, box_name, box_says, lemma_absent, plainly, says, says_term};
 use crate::profile::{EntrySays, Given, LowersSays};
 use crate::told::filled::{
-    elsewhere, lemma_row_keys, lemma_row_truth, lemma_row_worth, row_truth, row_value, stays_worth,
-    tidy, tidy_test,
+    elsewhere, held_name, kept as within, lemma_row_keys, lemma_row_truth, lemma_row_truth_kept,
+    lemma_row_worth, lemma_row_worth_kept, may_bind, row_truth, row_value, stays_worth, tidy,
+    tidy_test,
 };
 use crate::told::{answer, asks, gives, lemma_asks_worth, worth};
 use crate::words::{Depends, OnFailure, Repeats};
@@ -439,6 +441,9 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
     reveal_strlit("left");
     reveal_strlit("mv_concat");
     reveal_strlit("concat");
+    reveal_strlit("signum");
+    reveal_strlit("right");
+    reveal_strlit("mv_avg");
     reveal_strlit("case");
     reveal_strlit("kql");
     reveal_strlit("qstr");
@@ -709,12 +714,75 @@ pub(super) open spec fn row_worth(row: EntrySays, args: Seq<Val>, r: Term) -> bo
         }
 }
 
+/// Whether a name is one that holds an argument.
+pub(super) open spec fn is_once(name: Text) -> bool {
+    exists|n: int| 0 <= n && name == #[trigger] once_name(n)
+}
+
+/// Whether some terms are worth some values wherever the elements hold what is held.
+pub(super) open spec fn args_under(
+    w: World,
+    args: Seq<Val>,
+    at: Scope,
+    held: Seq<(String, Term)>,
+    kept: Seq<Value>,
+    vs: Seq<Value>,
+) -> bool {
+    &&& args.len() == vs.len()
+    &&& kept.len() == held.len()
+    &&& forall|k: int| 0 <= k < held.len() ==> is_once((#[trigger] held[k]).0@)
+    &&& forall|i: int|
+        0 <= i < args.len() ==> plainly((#[trigger] args[i]).term.formal()) && forall|here: Scope|
+            elsewhere(here, at) && #[trigger] holding(here, held, kept) ==> worth(
+                w,
+                args[i].term,
+                here,
+                vs[i],
+            )
+}
+
+/// What [`row_worth`] says, of arguments that are what the elements that hold them have.
+pub(super) open spec fn row_worth_under(row: EntrySays, args: Seq<Val>, r: Term) -> bool {
+    forall|w: World, at: Scope, held: Seq<(String, Term)>, kept: Seq<Value>, vs: Seq<Value>|
+        #![trigger args_under(w, args, at, held, kept, vs)]
+        admits(w.module, w.env) && args_under(w, args, at, held, kept, vs) ==> forall|here: Scope|
+            elsewhere(here, at) && #[trigger] holding(here, held, kept) ==> match row.lowers {
+                LowersSays::Term(t) => tidy(t) && row.absent is None ==> worth(
+                    w,
+                    r,
+                    here,
+                    row_value(w.env, w.module.tokenizers, w.run.now, t, vs),
+                ),
+                LowersSays::Test(t) => tidy_test(t) ==> worth(
+                    w,
+                    r,
+                    here,
+                    meaning::as_value(row_truth(w.env, w.module.tokenizers, w.run.now, t, vs)),
+                ),
+                _ => true,
+            }
+}
+
 /// Whether a term has no key that its row has not, where the row is no hole.
 pub(super) open spec fn row_keys(row: EntrySays, r: Term) -> bool {
     row.lowers matches LowersSays::Term(t) ==> (row.absent is None && tidy(t) && t is Object
         && hole_of(t) is None && get(t, "row"@) is None ==> {
         &&& plainly(r.formal())
         &&& forall|key: Text| get(t, key) is None ==> #[trigger] get(r.formal(), key) is None
+    })
+}
+
+/// Whether a term is plain, and no constant, column or truth value where its row is a
+/// term that is none.
+pub(super) open spec fn row_bare(row: EntrySays, r: Term) -> bool {
+    row.lowers matches LowersSays::Term(t) ==> (row.absent is None && tidy(t) && t is Object
+        && hole_of(t) is None && get(t, "row"@) is None ==> {
+        &&& plainly(r.formal())
+        &&& get(t, "const"@) is None && get(t, "field"@) is None ==> get(
+            r.formal(),
+            "const"@,
+        ) is None && get(r.formal(), "field"@) is None
+        &&& get(t, "bool"@) is None ==> get(r.formal(), "bool"@) is None
     })
 }
 
@@ -790,6 +858,220 @@ pub(super) proof fn lemma_test_over(
         lemma_holes_worth(w, args, holes, at, vs);
         lemma_row_truth(w, t, holes, at, vs, p);
         lemma_as_value(w, p, r, at, row_truth(w.env, w.module.tokenizers, w.run.now, t, vs));
+    }
+}
+
+/// An element that a row may bind hides nothing that is held.
+proof fn lemma_still_holding(
+    here: Scope,
+    held: Seq<(String, Term)>,
+    kept: Seq<Value>,
+    name: Text,
+    n: nat,
+    v: Value,
+)
+    requires
+        holding(here, held, kept),
+        may_bind(name),
+        forall|k: int| 0 <= k < held.len() ==> is_once((#[trigger] held[k]).0@),
+    ensures
+        holding(here.element(n, name, v), held, kept),
+{
+    assert forall|k: int| 0 <= k < held.len() implies (#[trigger] held[k]).0@ != name by {
+        reveal_strlit("once");
+        assert(is_once(held[k].0@));
+        let m = choose|m: int| 0 <= m && held[k].0@ == #[trigger] once_name(m);
+        assert(held_name(once_name(m)));
+    }
+}
+
+/// A row filled with arguments that are held, where the elements hold them.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_over_under(
+    row: EntrySays,
+    args: Seq<Val>,
+    holes: Seq<Given>,
+    p: Option<Predicate>,
+    r: Term,
+)
+    requires
+        holes_hold(holes, args),
+        match row.lowers {
+            LowersSays::Term(t) => expression_gives(t, row.absent, holes, r.formal()),
+            LowersSays::Test(t) => p matches Some(p) && expression_gives(t, None, holes, p.formal())
+                && forall|x: means::Term| #[trigger]
+                says_term(r.formal(), x) ==> (x matches means::Term::Bool(q) && says(
+                    p.formal(),
+                    *q,
+                )),
+            _ => true,
+        },
+    ensures
+        row_worth_under(row, args, r),
+{
+    assert forall|
+        w: World,
+        at: Scope,
+        held: Seq<(String, Term)>,
+        kept: Seq<Value>,
+        vs: Seq<Value>,
+        here: Scope,
+    |
+        #![trigger args_under(w, args, at, held, kept, vs), holding(here, held, kept)]
+        admits(w.module, w.env) && args_under(w, args, at, held, kept, vs) && elsewhere(here, at)
+            && holding(here, held, kept) implies match row.lowers {
+        LowersSays::Term(t) => tidy(t) && row.absent is None ==> worth(
+            w,
+            r,
+            here,
+            row_value(w.env, w.module.tokenizers, w.run.now, t, vs),
+        ),
+        LowersSays::Test(t) => tidy_test(t) ==> worth(
+            w,
+            r,
+            here,
+            meaning::as_value(row_truth(w.env, w.module.tokenizers, w.run.now, t, vs)),
+        ),
+        _ => true,
+    } by {
+        let keep = |s: Scope| holding(s, held, kept);
+        assert forall|i: int| 0 <= i < vs.len() implies plainly((#[trigger] holes[i]).term.formal())
+            && forall|there: Scope| #[trigger]
+            within(there, at, keep) ==> worth(w, holes[i].term, there, vs[i]) by {
+            assert(plainly(args[i].term.formal()));
+            assert forall|there: Scope| #[trigger] within(there, at, keep) implies worth(
+                w,
+                holes[i].term,
+                there,
+                vs[i],
+            ) by {
+                assert(holding(there, held, kept));
+                assert(worth(w, args[i].term, there, vs[i]));
+            }
+        }
+        assert forall|b: Scope, name: Text, i: nat, v: Value|
+            keep(b) && may_bind(name) implies #[trigger] keep(b.element(i, name, v)) by {
+            lemma_still_holding(b, held, kept, name, i, v);
+        }
+        assert(within(here, at, keep));
+        match row.lowers {
+            LowersSays::Term(t) => if tidy(t) && row.absent is None {
+                lemma_row_worth_kept(w, t, holes, at, keep, vs, r);
+            },
+            LowersSays::Test(t) => if tidy_test(t) {
+                let p = p->Some_0;
+                lemma_row_truth_kept(w, t, holes, at, keep, vs, p);
+                let truth = row_truth(w.env, w.module.tokenizers, w.run.now, t, vs);
+                lemma_as_value_here(w, p, r, here, truth);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// A row over arguments of which the large ones are held, with what holds them around
+/// it, is worth what the row is over the arguments.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_row_bound(
+    row: EntrySays,
+    args: Seq<Val>,
+    copy: Seq<Val>,
+    now: Seq<Val>,
+    held: Seq<(String, Term)>,
+    body: Term,
+    r: Term,
+)
+    requires
+        copy.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> (#[trigger] copy[i]).term.formal() == args[i].term.formal(),
+        held_as(copy, now, held),
+        row_worth_under(row, now, body),
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, body, held, at, kept, v) ==> stays_worth(w, r, at, v),
+    ensures
+        row_worth(row, args, r),
+{
+    assert forall|w: World, at: Scope, vs: Seq<Value>|
+        #![trigger args_worth(w, args, at, vs)]
+        admits(w.module, w.env) && args_worth(w, args, at, vs) implies match row.lowers {
+        LowersSays::Term(t) => tidy(t) && row.absent is None ==> stays_worth(
+            w,
+            r,
+            at,
+            row_value(w.env, w.module.tokenizers, w.run.now, t, vs),
+        ),
+        LowersSays::Test(t) => tidy_test(t) ==> stays_worth(
+            w,
+            r,
+            at,
+            meaning::as_value(row_truth(w.env, w.module.tokenizers, w.run.now, t, vs)),
+        ),
+        _ => true,
+    } by {
+        assert forall|i: int| 0 <= i < copy.len() implies plainly(
+            (#[trigger] copy[i]).term.formal(),
+        ) && stays_worth(w, copy[i].term, at, vs[i]) by {
+            assert(plainly(args[i].term.formal()) && stays_worth(w, args[i].term, at, vs[i]));
+            assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+                w,
+                copy[i].term,
+                here,
+                vs[i],
+            ) by {
+                assert(worth(w, args[i].term, here, vs[i]));
+            }
+        }
+        let kept = lemma_held(w, at, copy, now, held, vs);
+        assert forall|k: int| 0 <= k < held.len() implies is_once((#[trigger] held[k]).0@)
+            && held[k].0@.len() > 0 by {
+            reveal_strlit("once");
+            let n = choose|n: int|
+                0 <= n < copy.len() && held[k].0@ == once_name(n) && held[k].1.formal() == (
+                #[trigger] copy[n]).term.formal();
+            assert(held[k].0@ == once_name(n));
+        }
+        assert forall|i: int| 0 <= i < now.len() implies plainly((#[trigger] now[i]).term.formal())
+            && forall|here: Scope|
+            elsewhere(here, at) && #[trigger] holding(here, held, kept) ==> worth(
+                w,
+                now[i].term,
+                here,
+                vs[i],
+            ) by {
+            assert(plainly(copy[i].term.formal()));
+            assert forall|here: Scope|
+                elsewhere(here, at) && #[trigger] holding(here, held, kept) implies worth(
+                w,
+                now[i].term,
+                here,
+                vs[i],
+            ) by {}
+        }
+        assert(args_under(w, now, at, held, kept, vs));
+        let v = match row.lowers {
+            LowersSays::Term(t) => row_value(w.env, w.module.tokenizers, w.run.now, t, vs),
+            LowersSays::Test(t) => meaning::as_value(
+                row_truth(w.env, w.module.tokenizers, w.run.now, t, vs),
+            ),
+            _ => Value::Missing,
+        };
+        let says_so = match row.lowers {
+            LowersSays::Term(t) => tidy(t) && row.absent is None,
+            LowersSays::Test(t) => tidy_test(t),
+            _ => false,
+        };
+        if says_so {
+            assert forall|here: Scope|
+                #![trigger worth(w, body, here, v)]
+                elsewhere(here, at) && holding(here, held, kept) implies worth(
+                w,
+                body,
+                here,
+                v,
+            ) by {}
+            assert(premises(w, body, held, at, kept, v));
+        }
     }
 }
 

@@ -28,7 +28,8 @@ use crate::told::fields::{lemma_open_taken, lemma_open_term_taken};
 use crate::told::many::lemma_form_box_gives;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    answer, gives, lemma_plain_gives, lemma_text_worth, lemma_truth_tells, tells, true_when, worth,
+    answer, gives, lemma_plain_gives, lemma_text_worth, lemma_truth_tells, says_so, tells,
+    true_when, worth,
 };
 use crate::words::{Depends, OnFailure, Repeats};
 
@@ -58,6 +59,27 @@ impl Lowerer<'_> {
 } // verus!
 
 verus! {
+
+/// What a box is told beside its form, of each row.
+#[cfg(verus_keep_ghost)]
+pub(super) type Told = spec_fn(Asked) -> Seq<Value>;
+
+/// Whether an argument of a box has this value.
+pub(super) open spec fn argument_worth(w: World, of: Argument, s: Scope, v: Value) -> bool {
+    match of {
+        Argument::Row => false,
+        Argument::Of(t) => plainly(t.formal()) && worth(w, t, s, v),
+        Argument::Named(_, t) => worth(w, t, s, v),
+    }
+}
+
+/// Whether some arguments of a box are these values of each row.
+pub(super) open spec fn told_of(of: Place, more: Seq<Argument>, values: Told) -> bool {
+    &&& forall|q: Asked| (#[trigger] values(q)).len() == more.len()
+    &&& forall|q: Asked, w: World, s: Scope, i: int|
+        #![trigger of.sees(q, w, s), more[i]]
+        of.sees(q, w, s) && 0 <= i < more.len() ==> argument_worth(w, more[i], s, values(q)[i])
+}
 
 /// How many values a box is told of the event beside its row.
 pub(super) closed spec fn event_count(cols: Layout) -> int {
@@ -327,6 +349,74 @@ impl Lowerer<'_> {
                 lemma_seen(self.place(*cols), q, w, s);
                 lemma_answer_one_string(self.place(*cols), q, w, s, name@, form_args(q, at));
                 assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, unsaid(q, name@, at)) by {
+                    assert(says(made.formal(), p));
+                    lemma_truth_tells(w, p->Truth_0, s, v);
+                }
+            }
+        }
+        r
+    }
+
+    /// The box of a call as a condition: LogScale is told what a box of a form is, and the
+    /// values of the arguments.
+    #[verus_spec(r =>
+        with Ghost(values): Ghost<Told>
+        requires
+            told_of(self.place(*cols), more@, values),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                true_when(w, r, s, says_so(q.env, name@, form_args(q, at) + values(q))),
+    )]
+    pub(super) fn boxed_filter(
+        &self,
+        at: ByteSpan,
+        name: &str,
+        more: Vec<Argument>,
+        cols: &Columns,
+    ) -> Predicate {
+        let mut args = self.told(cols, at);
+        proof_decl! { let ghost (heads, rest) = (args@, more@); }
+        let mut more = more;
+        args.append(&mut more);
+        let mut of = Boxed::new(name, Why::Unsupported, args);
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
+        proof_decl! { let ghost asked = of; }
+        let boxed = Term::boxed(of);
+        let value = term(&self.s, boxed, at);
+        proof_decl! { let ghost given = value; }
+        let made = Predicate::truth(value);
+        let r = put(&self.s, made, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies true_when(w, r, s, says_so(q.env, name@, form_args(q, at) + values(q))) by {
+                lemma_form_args(q, at);
+                let args = form_args(q, at) + values(q);
+                let v = answer(q.env, name@, args);
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_answer_one_string(self.place(*cols), q, w, s, name@, args);
+                assert forall|x: means::Term| #[trigger] says_term(given.formal(), x) implies gives(w, x, s, v) by {
+                    assert(says_term(boxed.formal(), x));
+                    let call = x->Opaque_0;
+                    assert(box_says(asked, call));
+                    assert(asked.args@[0] == heads[0]);
+                    assert(argument_says(asked.args@[0], call.args[0]));
+                    assert forall|i: int| 1 <= i < args.len() implies ((#[trigger] call.args[i]) matches means::Argument::Term(_, t)
+                        && gives(w, t, s, args[i])) by {
+                        assert(argument_says(asked.args@[i], call.args[i]));
+                        if i < heads.len() {
+                            assert(asked.args@[i] == heads[i]);
+                            assert(args[i] == form_args(q, at)[i]);
+                        } else {
+                            assert(asked.args@[i] == rest[i - heads.len()]);
+                            assert(args[i] == values(q)[i - heads.len()]);
+                        }
+                    }
+                    assert(args[0] == Value::Map(visible(s.row)));
+                    lemma_form_box_gives(w, call, s, args);
+                }
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, says_so(q.env, name@, args)) by {
                     assert(says(made.formal(), p));
                     lemma_truth_tells(w, p->Truth_0, s, v);
                 }

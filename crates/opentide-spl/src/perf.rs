@@ -18,7 +18,7 @@
 use super::Catalog;
 use super::scan::{
     HiddenRule, NoClose, Order, base_search, closing_bracket, command_word, count_nested_scan,
-    quote_closes, read_word, skip_ws_and_comments, walk_pipelines,
+    quote_closes, read_word, runs_a_command, skip_ws_and_comments, walk_pipelines,
 };
 use opentide_core::text::cut;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
@@ -76,7 +76,7 @@ fn walk_pipeline(
             {
                 scan_search(source, base_start, base_end, out);
             }
-            if seg_start >= seg_end {
+            if seg_start >= seg_end || !runs_a_command(seg_start) {
                 return;
             }
             let (word, word_span) = command_word(source, seg_start, seg_end);
@@ -635,6 +635,30 @@ mod tests {
         assert_eq!(count("stats=1 *foo*", codes::SPL_WILDCARD), 1);
     }
 
+    /// The lints of a search read a first stage with no leading `|` as search terms too,
+    /// so parentheses round the query change nothing (#5592).
+    #[test]
+    fn a_first_word_that_names_a_command_hides_no_search_lint() {
+        for src in [
+            "append *fail",
+            "(append *fail\n)",
+            "join *fail",
+            "transaction\u{1c}a=*x",
+            "tstats *fail",
+        ] {
+            assert_eq!(count(src, codes::SPL_WILDCARD), 1, "{src}");
+        }
+        for src in ["NOT append", "search NOT transaction"] {
+            assert_eq!(count(src, codes::SPL_LEADING_NOT), 1, "{src}");
+        }
+        let operator = analyze("append a==1")
+            .diagnostics
+            .iter()
+            .any(|d| d.code == codes::SPL_SEARCH_OPERATOR);
+        assert!(operator);
+        assert_eq!(count("| append *fail", codes::SPL_WILDCARD), 0);
+    }
+
     #[test]
     fn join_append_transaction_mention_silent_truncation() {
         for src in [
@@ -665,6 +689,30 @@ mod tests {
             "index=main | appendcols [ search index=other ]",
             codes::SPL_SUBSEARCH_TRUNCATION
         ));
+    }
+
+    /// With no leading `|` the first stage is search terms (`parser::first_stage`), so
+    /// a word there names no command: a field `transaction=a`, the word `join` (nightly
+    /// fuzz finding #5592, where the warning went away with parentheses round the query).
+    #[test]
+    fn the_first_stage_runs_no_command_without_a_leading_pipe() {
+        for src in [
+            "transaction=a",
+            "(transaction=a\n)",
+            "transaction user",
+            "join=1 index=main",
+            "append index=main",
+            "```c``` transaction=a",
+        ] {
+            assert!(!has(src, codes::SPL_SUBSEARCH_TRUNCATION), "{src}");
+        }
+        for src in [
+            "| transaction user",
+            "index=a | append [ search b=1 ]",
+            "index=a [ join b [ search c=1 ] ]",
+        ] {
+            assert!(has(src, codes::SPL_SUBSEARCH_TRUNCATION), "{src}");
+        }
     }
 
     #[test]
