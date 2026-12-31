@@ -5,12 +5,16 @@
 //! pending #5246.
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{Kind, Part};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::starts;
+use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 use super::NEST;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{reach, reach_under};
+use super::meaning::stages::outcomes::is_aggregate;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{aggregated, call_storeys, reach, reach_under};
 use super::parts::under;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, pointed};
@@ -142,22 +146,126 @@ pub(super) const OPERANDS: usize = 40;
 #[verus_verify]
 pub(super) const HIGH: usize = 22;
 
+/// The terms that a function puts above its arguments (`call_storeys`).
+#[verus_spec(r =>
+    ensures
+        r == call_storeys(*call),
+        r <= 7,
+)]
+fn above_arguments(call: &Call) -> usize {
+    proof! { reveal(call_storeys); }
+    let name = call.name.as_str();
+    let one = call.args.len() <= 1;
+    if name == "strings.length"
+        || name == "strings.to_lower"
+        || name == "strings.to_upper"
+        || name == "strings.reverse"
+        || name == "hash.sha256"
+    {
+        1
+    } else if name == "arrays.max"
+        || name == "arrays.contains"
+        || name == "arrays.index_to_str"
+        || name == "arrays.index_to_int"
+        || name == "arrays.index_to_float"
+        || name == "cast.as_bool"
+        || name == "math.ceil"
+        || name == "math.floor"
+        || name == "math.sqrt"
+        || name == "math.pow"
+        || name == "math.is_increasing"
+        || name == "timestamp.get_date"
+        || name == "timestamp.get_hour"
+        || name == "timestamp.get_minute"
+        || name == "timestamp.as_unix_seconds"
+        || (name == "arrays.min" && one)
+    {
+        3
+    } else if name == "cast.as_float"
+        || name == "strings.count_substrings"
+        || name == "strings.starts_with"
+        || name == "strings.ends_with"
+        || name == "timestamp.get_week"
+    {
+        4
+    } else if name == "arrays.min"
+        || (name == "math.round" && !one)
+        || name == "arrays.length"
+        || name == "timestamp.get_day_of_week"
+    {
+        5
+    } else if name == "timestamp.get_timestamp" {
+        7
+    } else {
+        2
+    }
+}
+
+/// Whether a function aggregates the rows of a group.
+#[verus_spec(r =>
+    ensures
+        r == is_aggregate(name@),
+)]
+fn aggregates(name: &str) -> bool {
+    name == "count"
+        || name == "count_distinct"
+        || name == "sum"
+        || name == "avg"
+        || name == "min"
+        || name == "max"
+        || name == "stddev"
+        || name == "array"
+        || name == "array_distinct"
+        || name == "earliest"
+        || name == "latest"
+        || of_window(name)
+}
+
+/// Whether a function is one of `window.*`.
+#[verus_spec(r =>
+    ensures
+        r == starts(name@, "window."@),
+)]
+fn of_window(name: &str) -> bool {
+    proof! { reveal_strlit("window."); }
+    let r = name.unicode_len() >= 7
+        && name.get_char(0) == 'w'
+        && name.get_char(1) == 'i'
+        && name.get_char(2) == 'n'
+        && name.get_char(3) == 'd'
+        && name.get_char(4) == 'o'
+        && name.get_char(5) == 'w'
+        && name.get_char(6) == '.';
+    proof! {
+        if name@.len() >= 7 {
+            let start = name@.take(7);
+            assert(start[0] == name@[0] && start[1] == name@[1] && start[2] == name@[2]);
+            assert(start[3] == name@[3] && start[4] == name@[4] && start[5] == name@[5]);
+            assert(start[6] == name@[6]);
+            assert(r ==> start =~= "window."@);
+        }
+    }
+    r
+}
+
 /// How many terms a part puts above one another ([`reach`]), counted before it is
 /// lowered. It goes no deeper than the lowering does.
 #[verus_spec(r =>
     ensures
         r == reach(*part, depth as nat),
-        r <= HIGH + 2 * (NEST - depth) || r == 1,
+        r <= HIGH + 7 * (NEST - depth) || r == 1,
     decreases *part, 1nat,
 )]
 pub(super) fn reached(part: &Part, depth: u32) -> usize {
+    proof! { reveal(aggregated); }
     if depth >= NEST {
         return 1;
     }
     let own = match &part.is {
         Kind::Math(_, rest) if rest.len() >= OPERANDS => return 1,
         Kind::Math(_, rest) => rest.len(),
-        Kind::Call(_) => 2,
+        Kind::Call(call) if aggregates(&call.name) => return 2,
+        Kind::Call(call) => above_arguments(call),
         _ => 1,
     };
     let own = own + reached_under(part, depth);
@@ -174,7 +282,7 @@ pub(super) fn reached(part: &Part, depth: u32) -> usize {
         depth < NEST,
     ensures
         r == reach_under(*part, depth as nat, children(*part).len()),
-        r <= HIGH + 2 * (NEST - depth - 1) || r <= 1,
+        r <= HIGH + 7 * (NEST - depth - 1) || r <= 1,
     decreases *part, 0nat,
 )]
 pub(super) fn reached_under(part: &Part, depth: u32) -> usize {
@@ -189,7 +297,7 @@ pub(super) fn reached_under(part: &Part, depth: u32) -> usize {
             pointed(below@) == children(*part),
             i <= below@.len(),
             most == reach_under(*part, depth as nat, i as nat),
-            most <= HIGH + 2 * (NEST - depth - 1) || most <= 1,
+            most <= HIGH + 7 * (NEST - depth - 1) || most <= 1,
         decreases below@.len() - i,
     ))]
     while i < below.len() {

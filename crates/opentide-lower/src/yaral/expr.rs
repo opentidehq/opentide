@@ -1176,8 +1176,8 @@ pub(super) open spec fn value_measure(part: Part) -> nat {
 /// query writes `!`. Of the others the part is simple (no `any`, `all`,
 /// `group`, list that a function reads whole), and past the limit it is a box,
 /// else a literal, a read, a box by its kind, or one that a proof of its kind
-/// says: arithmetic and `if` ([`math::covered`]), a call ([`funcs::covered`]).
-/// Each of those is `false` until it is proved.
+/// says: arithmetic and `if` ([`math::covered`]), a call ([`funcs::covered`], which is
+/// `false` until it is proved).
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 5nat,
 {

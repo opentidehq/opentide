@@ -1012,6 +1012,8 @@ proof fn lemma_operator_made(operator: Operator, first: Term, r: Term, args: Seq
 
 #[cfg(test)]
 mod tests {
+    use super::HIGH;
+
     /// The module of a rule whose event has a value over 3, as JSON text.
     fn module(value: &str) -> String {
         let rule = format!(
@@ -1044,7 +1046,7 @@ mod tests {
     #[test]
     fn what_stands_in_a_chain_takes_of_its_room() {
         for (inside, most) in [
-            // a call is two terms, and its argument one
+            // a call is as many terms as its function makes, and its argument one
             ("math.abs($e.principal.port)", 19),
             // a choice, the test in it and the field in that
             ("if($e.principal.port > 1, 1, 2)", 19),
@@ -1058,6 +1060,132 @@ mod tests {
             let made = module(&chain(inside, most + 1));
             assert!(made.contains("\"box\":\"yaral.nesting\""), "{made}");
         }
+    }
+
+    /// The value of an outcome in the module of a rule, as JSON text.
+    fn outcome(value: &str) -> String {
+        let rule = format!(
+            "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
+             outcome: $s = {value} condition: $e }}"
+        );
+        super::super::lower(&rule).expect("lowered").module.write()
+    }
+
+    #[test]
+    fn a_long_score_of_aggregates_is_lowered() {
+        // What an aggregate goes over is in the group, and takes no room in the chain.
+        let score = "sum(if($e.principal.port = 22, 1, 0))";
+        let long = chain("if($e.principal.port > 1, 1, 2)", 15);
+        for value in [
+            chain(score, 18),
+            chain(score, 20),
+            format!("max({long}) + count($e.principal.ip)"),
+            chain(&format!("max({long})"), 12),
+        ] {
+            let made = outcome(&value);
+            assert!(!made.contains("\"box\""), "{value}: {made}");
+        }
+        assert!(outcome(&chain(score, 21)).contains("\"box\":\"yaral.nesting\""));
+    }
+
+    #[test]
+    fn a_function_makes_no_more_terms_than_it_is_counted_for() {
+        let (text, number) = ("$e.principal.hostname", "$e.principal.port");
+        let list = "$e.principal.ip";
+        for call in [
+            format!("arrays.contains({list}, \"a\")"),
+            format!("arrays.index_to_float({list}, 0)"),
+            format!("arrays.index_to_int({list}, 0)"),
+            format!("arrays.index_to_str({list}, 0)"),
+            format!("arrays.join_string({list}, \",\")"),
+            format!("arrays.length({list})"),
+            "arrays.length($e.about.ip)".to_owned(),
+            format!("arrays.max({list})"),
+            format!("arrays.min({list})"),
+            format!("arrays.min({list}, true)"),
+            format!("arrays.size({list})"),
+            format!("cast.as_bool({text})"),
+            format!("cast.as_float({text})"),
+            format!("cast.as_int({text})"),
+            format!("cast.as_string({number})"),
+            format!("hash.sha256({text})"),
+            format!("math.abs({number})"),
+            format!("math.ceil({number})"),
+            format!("math.floor({number})"),
+            format!("math.is_increasing({number}, 2, 3)"),
+            format!("math.log({number})"),
+            format!("math.pow({number}, 2)"),
+            format!("math.round({number})"),
+            format!("math.round({number}, 2)"),
+            format!("math.sqrt({number})"),
+            format!("net.ip_in_range_cidr({text}, \"10.0.0.0/8\")"),
+            format!("re.capture({text}, `a(b)`)"),
+            format!("re.capture_all({text}, `a(b)`)"),
+            format!("re.regex({text}, `a`)"),
+            format!("re.replace({text}, `a`, \"b\")"),
+            format!("strings.base64_decode({text})"),
+            format!("strings.coalesce({text}, \"a\")"),
+            format!("strings.concat({text}, {number})"),
+            format!("strings.contains({text}, \"a\")"),
+            format!("strings.count_substrings({text}, \"a\")"),
+            format!("strings.ends_with({text}, \"a\")"),
+            format!("strings.length({text})"),
+            format!("strings.reverse({text})"),
+            format!("strings.split({text})"),
+            format!("strings.starts_with({text}, \"a\")"),
+            format!("strings.to_lower({text})"),
+            format!("strings.to_upper({text})"),
+            format!("strings.trim({text}, \"a\")"),
+            format!("strings.url_decode({text})"),
+            format!("timestamp.as_unix_seconds({text})"),
+            "timestamp.current_seconds()".to_owned(),
+            format!("timestamp.get_date({number})"),
+            format!("timestamp.get_day_of_week({number})"),
+            format!("timestamp.get_hour({number})"),
+            format!("timestamp.get_minute({number})"),
+            format!("timestamp.get_timestamp({number}, \"WEEK\")"),
+            format!("timestamp.get_week({number})"),
+        ] {
+            // The longest chain that is lowered has terms for as many operators as the
+            // call leaves room for: one more is a box, and none stands higher than `HIGH`.
+            let most = (0..=HIGH)
+                .rev()
+                .find(|n| !module(&chain(&call, *n)).contains("yaral.nesting"))
+                .expect("a call alone is lowered");
+            let made = module(&chain(&call, most));
+            assert!(made.contains("\"call\":\"add\""), "{call}: {made}");
+            let above = made
+                .match_indices("\"where\":")
+                .filter_map(|(from, _)| made.get(from..).map(tallest))
+                .max()
+                .expect("a filter");
+            // The test over 3 stands above the chain.
+            assert!(above <= HIGH + 1, "{call}: {above} at {most} operators");
+        }
+    }
+
+    /// How many objects stand above one another in the value that a text begins with.
+    fn tallest(json: &str) -> usize {
+        let (mut open, mut most, mut text, mut escaped) = (0_usize, 0, false, false);
+        for c in json.chars() {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' if text => escaped = true,
+                '"' => text = !text,
+                '{' if !text => {
+                    open += 1;
+                    most = most.max(open);
+                }
+                '}' if !text => {
+                    open = open.saturating_sub(1);
+                    if open == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        most
     }
 
     #[test]

@@ -1148,14 +1148,50 @@ pub open spec fn listed_parts(q: Asked, part: Part, depth: nat, bound: Option<Va
     }
 }
 
+/// The terms that a function puts above its arguments, counted by what the profile makes
+/// of it. One that is not named here puts two there at most.
+#[verifier::opaque]
+pub open spec fn call_storeys(call: Call) -> nat {
+    let name = call.name@;
+    let one = call.args@.len() <= 1;
+    if name == "strings.length"@ || name == "strings.to_lower"@ || name == "strings.to_upper"@
+        || name == "strings.reverse"@ || name == "hash.sha256"@ {
+        1
+    } else if name == "arrays.max"@ || name == "arrays.contains"@ || name == "arrays.index_to_str"@
+        || name == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name
+        == "cast.as_bool"@ || name == "math.ceil"@ || name == "math.floor"@ || name == "math.sqrt"@
+        || name == "math.pow"@ || name == "math.is_increasing"@ || name == "timestamp.get_date"@
+        || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@ || name
+        == "timestamp.as_unix_seconds"@ || (name == "arrays.min"@ && one) {
+        3
+    } else if name == "cast.as_float"@ || name == "strings.count_substrings"@ || name
+        == "strings.starts_with"@ || name == "strings.ends_with"@ || name == "timestamp.get_week"@ {
+        4
+    } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
+        || name == "timestamp.get_day_of_week"@ {
+        5
+    } else if name == "timestamp.get_timestamp"@ {
+        7
+    } else {
+        2
+    }
+}
+
 /// What a part takes of the room for terms above one another, but for the parts in
-/// it: a chain nests one term for each operator, and a call may be two.
+/// it: a chain nests one term for each operator.
 pub open spec fn storeys(part: Part) -> nat {
     match part.is {
         Kind::Math(_, rest) => rest@.len(),
-        Kind::Call(_) => 2,
+        Kind::Call(call) => call_storeys(call),
         _ => 1,
     }
+}
+
+/// Whether a part aggregates the rows of a group. Its value is a column that the group
+/// has, so what is in it stands elsewhere.
+#[verifier::opaque]
+pub open spec fn aggregated(part: Part) -> bool {
+    part.is matches Kind::Call(call) && stages::outcomes::is_aggregate(call.name@)
 }
 
 /// How many terms a part puts above one another, `depth` parts deep. One that is a
@@ -1165,6 +1201,8 @@ pub open spec fn reach(part: Part, depth: nat) -> nat
 {
     if depth >= depth_limit() {
         1
+    } else if aggregated(part) {
+        2
     } else {
         let own = storeys(part) + reach_under(part, depth, children(part).len());
         if part.is is Math && (storeys(part) >= 40 || own > height_limit()) {
