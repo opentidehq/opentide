@@ -612,7 +612,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> !call.stray && meaning::binds("array:exists"@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| exists_said(q, args_of(*call), (old(self).depth - 1) as nat)),
             r is None ==> leaves(old(self).place(*cols), *call, "array:exists"@, |q: Asked| exists_said(q, args_of(*call), (old(self).depth - 1) as nat)),
-        decreases meaning::room(old(self).depth as nat), 7nat,
+        decreases meaning::room(old(self).depth as nat), 20nat,
     )]
     pub(in crate::cql) fn array_exists(
         &mut self,
@@ -705,7 +705,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> asks_each(old(self).place(*cols), p, var@, holding(var@, *condition, old(self).depth as nat))
                 && wherever(inside(old(self).place(*cols), var@), |q: Asked| condition_said(q, *condition, old(self).depth as nat)),
             r is None ==> nowhere(inside(old(self).place(*cols), var@), |q: Asked| condition_said(q, *condition, old(self).depth as nat)),
-        decreases meaning::room(old(self).depth as nat), 6nat,
+        decreases meaning::room(old(self).depth as nat), 19nat,
     )]
     fn element_test_of(
         &mut self,
@@ -745,7 +745,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| passes_condition(q, *of, old(self).depth as nat))
                 && wherever(old(self).place(*cols), |q: Asked| condition_said(q, *of, old(self).depth as nat)),
             r is None ==> nowhere(old(self).place(*cols), |q: Asked| condition_said(q, *of, old(self).depth as nat)),
-        decreases meaning::room(old(self).depth as nat), 5nat,
+        decreases meaning::room(old(self).depth as nat), 18nat,
     )]
     fn element_passes(&mut self, of: &Arg, cols: &Columns) -> Option<Predicate> {
         let Given::Expr(expr) = &of.is else {
@@ -783,7 +783,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| pipeline_holds(q, *pipeline, old(self).depth as nat))
                 && wherever(old(self).place(*cols), |q: Asked| all_said(q, pipeline.steps@, old(self).depth as nat)),
             r is None ==> nowhere(old(self).place(*cols), |q: Asked| all_said(q, pipeline.steps@, old(self).depth as nat)),
-        decreases meaning::room(old(self).depth as nat), 4nat,
+        decreases meaning::room(old(self).depth as nat), 17nat,
     )]
     fn all_pass(&mut self, pipeline: &Pipeline, cols: &Columns) -> Option<Predicate> {
         proof_decl! {
@@ -824,7 +824,6 @@ impl Lowerer<'_> {
             tests.push(test);
             i += 1;
         }
-        proof_decl! { let ghost given = tests@; }
         proof! {
             let said = |q: Asked| all_said(q, steps, depth);
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies said(q) by {
@@ -833,28 +832,8 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let r = match tests.len() {
-            0 => Predicate::literal(Truth::True),
-            1 => tests.pop()?,
-            _ => Predicate::all(tests),
-        };
-        proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                true_when(w, r, s, pipeline_holds(q, *pipeline, depth)) by {
-                let hold = Seq::new(steps.len(), |j: int| step_holds(q, steps[j], depth));
-                assert forall|j: int| 0 <= j < steps.len() implies true_when(w, #[trigger] given[j], s, hold[j]) by {
-                    assert(tells_of(place, given[j], |q: Asked| step_holds(q, steps[j], depth)));
-                }
-                lemma_steps(q, *pipeline, depth, hold);
-                if steps.len() == 0 {
-                    lemma_literal_tells(w, opentide_semantics::truth::Truth::True, s);
-                } else if steps.len() == 1 {
-                    assert(r == given[0]);
-                } else {
-                    lemma_connected(w, r, given, true, s, hold);
-                }
-            }
-        }
+        proof_with! { Ghost(place), Ghost(*pipeline), Ghost(depth) }
+        let r = every_test(tests);
         Some(r)
     }
 
@@ -868,7 +847,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| step_holds(q, *step, old(self).depth as nat))
                 && step_is_said(old(self).place(*cols), *step, old(self).depth as nat),
             r is None ==> step_left(old(self).place(*cols), *step, old(self).depth as nat),
-        decreases meaning::room(old(self).depth as nat), 3nat,
+        decreases meaning::room(old(self).depth as nat), 16nat,
     )]
     fn step_passes(&mut self, step: &Step, cols: &Columns) -> Option<Predicate> {
         match &step.is {
@@ -933,13 +912,53 @@ impl Lowerer<'_> {
             r is None ==> is_left(old(self).place(*cols), *call, old(self).depth as nat) || meaning::adds_fields(*call),
         decreases meaning::room(old(self).depth as nat), 2nat,
     )]
-    fn call_passes(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
+    pub(in crate::cql) fn call_passes(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let cond = self.filter_call(call, cols)?;
         if !cond.extracts.is_empty() {
             return None;
         }
         Some(cond.test)
     }
+}
+
+/// The test of a pipeline of filters, from those of its stages: each has to hold.
+#[verus_spec(r =>
+    with Ghost(place): Ghost<Place>, Ghost(pipeline): Ghost<Pipeline>, Ghost(depth): Ghost<nat>
+    requires
+        tests@.len() == pipeline.steps@.len(),
+        forall|j: int| 0 <= j < tests@.len() ==> tells_of(place, #[trigger] tests@[j], |q: Asked| step_holds(q, pipeline.steps@[j], depth)),
+    ensures
+        tells_of(place, r, |q: Asked| pipeline_holds(q, pipeline, depth)),
+)]
+fn every_test(tests: Vec<Predicate>) -> Predicate {
+    proof_decl! {
+        let ghost given = tests@;
+        let ghost steps = pipeline.steps@;
+    }
+    let mut tests = tests;
+    let r = match tests.len() {
+        0 => Predicate::literal(Truth::True),
+        1 => tests.swap_remove(0),
+        _ => Predicate::all(tests),
+    };
+    proof! {
+        assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+            true_when(w, r, s, pipeline_holds(q, pipeline, depth)) by {
+            let hold = Seq::new(steps.len(), |j: int| step_holds(q, steps[j], depth));
+            assert forall|j: int| 0 <= j < steps.len() implies true_when(w, #[trigger] given[j], s, hold[j]) by {
+                assert(tells_of(place, given[j], |q: Asked| step_holds(q, steps[j], depth)));
+            }
+            lemma_steps(q, pipeline, depth, hold);
+            if steps.len() == 0 {
+                lemma_literal_tells(w, opentide_semantics::truth::Truth::True, s);
+            } else if steps.len() == 1 {
+                assert(r == given[0]);
+            } else {
+                lemma_connected(w, r, given, true, s, hold);
+            }
+        }
+    }
+    r
 }
 
 verus! {

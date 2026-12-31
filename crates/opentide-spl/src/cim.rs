@@ -1712,11 +1712,12 @@ mod tests {
         assert_eq!(field_errors(src).len(), 1);
     }
 
-    /// Only the base search's tags set the scope: a first stage that is a command reads no
-    /// index, and its `tag=` selects nothing.
+    /// Only the base search's tags set the scope: a command after a leading `|` reads no
+    /// index, and its `tag=` selects nothing. With no `|` the word is a search term (#5592).
     #[test]
     fn a_tag_of_a_first_command_selects_no_dataset() {
-        assert!(tagged("makeresults tag=authentication reason_idd=alice").is_empty());
+        assert!(tagged("| makeresults tag=authentication reason_idd=alice").is_empty());
+        assert!(!tagged("makeresults tag=authentication reason_idd=alice").is_empty());
         assert!(
             !Cim::cached()
                 .models

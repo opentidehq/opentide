@@ -179,7 +179,7 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
-        decreases *expr, 5nat,
+        decreases *expr, 4nat,
     )]
     pub(super) fn compared_to_pattern(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let Kind::Compare(left, sign, right, nocase) = &expr.is else {

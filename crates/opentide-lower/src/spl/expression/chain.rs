@@ -268,17 +268,12 @@ proof fn lemma_seen(of: Val, w: World, at: Scope, m: Meant)
 {
     if !(of.kind is Time) && !(m.v is Missing) {
         if let Value::List(items) = m.v {
-            if items.len() == 1 {
-                assert(opentide_semantics::value::one(m.v) == m.v);
-            } else {
-                assert(listed(m.v) == items);
-                assert forall|i: int| 0 <= i < items.len() implies as_splunk_has(
-                    #[trigger] items[i],
-                ) == items[i] by {
-                    assert(is_of(of.kind, listed(m.v)[i]));
-                }
-                assert(items.map_values(|v: Value| as_splunk_has(v)) =~= items);
+            assert(listed(m.v) == items);
+            assert forall|i: int| 0 <= i < items.len() implies as_splunk_has(#[trigger] items[i])
+                == items[i] by {
+                assert(is_of(of.kind, listed(m.v)[i]));
             }
+            assert(items.map_values(|v: Value| as_splunk_has(v)) =~= items);
         } else {
             assert(listed(m.v)[0] == m.v);
             assert(is_of(of.kind, listed(m.v)[0]));
