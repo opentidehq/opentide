@@ -223,7 +223,7 @@ pub(in crate::eql) open(in crate::eql) spec fn deeper(holds: Asks) -> Asks {
 }
 
 /// A written reference to a plan is read as one.
-proof fn lemma_reads_ref(r: formal::Json, name: Text, p: means::Plan)
+pub(in crate::eql) proof fn lemma_reads_ref(r: formal::Json, name: Text, p: means::Plan)
     requires
         refers(r, name),
         says_plan(r, p),

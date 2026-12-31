@@ -818,7 +818,6 @@ pub(super) proof fn lemma_chain_next_proved(
         bare_term(r.term),
 {
     reveal(chain_so_far);
-    assert(keeps(before, l));
     lemma_same_chain(before, l, so_far, of, n, stands);
     assert(gives_chain(before, so_far, of, n, stands));
     assert(gives_chain(before, r, of, n + 1, stands) && bare_term(r.term));
@@ -1231,7 +1230,7 @@ proof fn lemma_modulo_chain(
 
 /// The same of one question.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(20)]
 proof fn lemma_modulo_question(
     l: Lower<'_>,
     after: Lower<'_>,
@@ -1268,6 +1267,9 @@ proof fn lemma_modulo_question(
     hide(covered);
     hide(steady);
     hide(proved);
+    hide(filled_row);
+    hide(rest_row);
+    hide(holds_values);
     lemma_modulo_values(l, left, rv, e, m, sign, next, stands, q, w, at);
     let a = meaning::chain_value(q, e, m as nat);
     let b = meaning::value(q, next);
@@ -1280,15 +1282,38 @@ proof fn lemma_modulo_question(
     };
     let name_b = meaning::operand_name(q.cols, next);
     lemma_modulo_row(l, q, w, at, a, ta, name_a, b, tb, name_b);
-    assert(fits(after, q, w, at));
     lemma_side_facts(l, left, e, m, stands, q, w, at);
     lemma_next_facts(l, rv, e, m, sign, next, stands, q, w, at);
     lemma_two_held(w, at, left, rv, a, b);
-    assert(holds_values(w, at, given, seq![a, b]));
+    lemma_modulo_filled(l, after, r, given, q, w, at, a, b);
+    lemma_row_not_list(l, q, w, at, a, b);
+}
+
+/// The row of `%` filled with two terms is worth what it gives of their values.
+#[verifier::spinoff_prover]
+proof fn lemma_modulo_filled(
+    l: Lower<'_>,
+    after: Lower<'_>,
+    r: Val,
+    given: Seq<Val>,
+    q: Asked,
+    w: World,
+    at: Scope,
+    a: Value,
+    b: Value,
+)
+    requires
+        keeps(l, after),
+        fits(l, q, w, at),
+        filled_row(after, r, "operator"@, "mod"@, given),
+        holds_values(w, at, given, seq![a, b]),
+    ensures
+        stays_worth(w, r.term, at, rest_row(q.env, q.own, q.now, a, b)),
+{
+    assert(fits(after, q, w, at));
     let row = rest_row(q.env, q.own, q.now, a, b);
     assert(meaning::of_row(q, "operator"@, "mod"@, seq![a, b]) == row);
     assert(stays_worth(w, r.term, at, meaning::of_row(q, "operator"@, "mod"@, seq![a, b])));
-    lemma_row_not_list(l, q, w, at, a, b);
 }
 
 /// The first operand of a chain.

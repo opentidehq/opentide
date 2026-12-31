@@ -85,7 +85,9 @@ pub(super) proof fn lemma_same_chain(
     stands: Stands,
 )
     requires
-        keeps(before, after),
+        after.env == before.env,
+        after.aggs is None <==> before.aggs is None,
+        after.text@ == before.text@,
         gives_chain(after, r, of, n, stands),
     ensures
         gives_chain(before, r, of, n, stands),
@@ -521,36 +523,6 @@ pub(super) open spec fn chain_so_far(
     stands: Stands,
 ) -> bool {
     gives_chain(l, r, of, n, stands)
-}
-
-/// A step that keeps what a chain gives makes the next of what there is.
-pub(super) proof fn lemma_chain_next(
-    l: Lower<'_>,
-    before: Lower<'_>,
-    so_far: Val,
-    r: Val,
-    of: Expr,
-    n: int,
-    operator: Sign,
-    right: Expr,
-    stands: Stands,
-)
-    requires
-        keeps(l, before),
-        chain_so_far(l, so_far, of, n, stands),
-        chain_step(of, n, operator, right),
-        forall|e: Expr, m: int| #[trigger]
-            chain_step(e, m, operator, right) && gives_chain(before, so_far, e, m, stands)
-                ==> gives_chain(before, r, e, m + 1, stands),
-    ensures
-        chain_so_far(l, r, of, n + 1, stands),
-{
-    hide(agrees_chain_types);
-    hide(agrees_chain);
-    hide(agrees_range);
-    reveal(chain_so_far);
-    assert(gives_chain(before, so_far, of, n, stands));
-    assert(gives_chain(before, r, of, n + 1, stands));
 }
 
 /// Something that only the query's text says gives what it should, where no

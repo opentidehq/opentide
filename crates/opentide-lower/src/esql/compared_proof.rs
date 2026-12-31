@@ -644,26 +644,25 @@ proof fn lemma_same_key(x: Value, r: Value)
 {
 }
 
-/// A reading that a value equals is the one `meaning` takes.
+/// Lower-casing `false` leaves it as it is.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
-proof fn lemma_reading_taken(s: Text, v: Value, i: int)
-    requires
-        read_as_meant(s),
-        one(v) is Bool ==> fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@,
-        one(v) is Time ==> !meaning::finer(s),
-        0 <= i < readings_of(s).len(),
-        key(one(v)) == key(readings_of(s)[i]),
-        !(one(v) is List),
+proof fn lemma_fold_false()
     ensures
-        meaning::beside_unknown(v, s) == one(v),
+        fold(Case::Ascii, "false"@) =~= "false"@,
 {
-    hide(key);
-    reveal_strlit("true");
     reveal_strlit("false");
-    assert(fold(Case::Ascii, "false"@) =~= "false"@) by {
-        assert(fold(Case::Ascii, "false"@).len() == 5);
-    }
+    assert(fold(Case::Ascii, "false"@).len() == 5);
+}
+
+/// A reading of a text is a text, a time, an address or a boolean.
+#[verifier::spinoff_prover]
+proof fn lemma_reading_kind(s: Text, i: int)
+    requires
+        0 <= i < readings_of(s).len(),
+    ensures
+        readings_of(s)[i] is Str || readings_of(s)[i] is Time || readings_of(s)[i] is Ip
+            || readings_of(s)[i] is Bool,
+{
     let r = readings_of(s)[i];
     let time = match meaning::dated(s) {
         Some(at) => seq![Value::Time(at)],
@@ -682,7 +681,26 @@ proof fn lemma_reading_taken(s: Text, v: Value, i: int)
     } else {
         assert(r == Value::Bool(fold(Case::Ascii, s) == "true"@));
     }
-    lemma_same_key(one(v), r);
+}
+
+/// A reading that a value equals is the one `meaning` takes.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
+proof fn lemma_reading_taken(s: Text, v: Value, i: int)
+    requires
+        read_as_meant(s),
+        one(v) is Bool ==> fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@,
+        one(v) is Time ==> !meaning::finer(s),
+        0 <= i < readings_of(s).len(),
+        key(one(v)) == key(readings_of(s)[i]),
+        !(one(v) is List),
+    ensures
+        meaning::beside_unknown(v, s) == one(v),
+{
+    hide(key);
+    lemma_fold_false();
+    lemma_reading_kind(s, i);
+    lemma_same_key(one(v), readings_of(s)[i]);
 }
 
 /// What one of the others is tested as says what `meaning` says of the two.

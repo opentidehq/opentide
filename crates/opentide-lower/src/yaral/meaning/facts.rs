@@ -9,6 +9,8 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic, divide};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::in_network;
@@ -17,7 +19,7 @@ use opentide_semantics::text::{Asks, Match};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, column, in_order, key, one, value_at};
+use opentide_semantics::value::{Value, column, in_order, key, lemma_one_is_settled, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Quotient};
 #[cfg(verus_keep_ghost)]
@@ -775,15 +777,24 @@ proof fn in_a_list_by_its_kind(
         list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1,
     ensures
         list.is matches Kind::List(name) && {
-            let row = value_at((q.env.references)(name@)[0], "value"@);
+            let row = cell((q.env.references)(name@)[0], "value"@);
             &&& row == Value::Str(text) ==> holds(q, plain, 0)
-            &&& holds(q, pattern, 0) == found_in(text_of(row), Value::Str(text), Case::Exact)
+            &&& holds(q, pattern, 0) == (row matches Value::Str(of) && found_in(
+                of,
+                Value::Str(text),
+                Case::Exact,
+            ))
             &&& holds(q, network, 0) == (in_network(Value::Str(text), row) == Truth::True)
         },
 {
     lemma_in(q, plain, field, path, Within::Plain, list);
     lemma_in(q, pattern, field, path, Within::Regex, list);
     lemma_in(q, network, field, path, Within::Cidr, list);
+    if let Kind::List(name) = list.is {
+        let first = (q.env.references)(name@)[0];
+        lemma_one_is_settled(column(Value::Map(stored(first)), "value"@));
+        assert(cell(first, "value"@) == one(cell(first, "value"@)));
+    }
 }
 
 /// "not in a list holds of an absent field": its empty text is no other text.
@@ -795,7 +806,7 @@ proof fn an_absent_field_is_not_in_a_list(q: Asked, part: Part, field: Part, pat
         of_e(field, path),
         path_type(q, path) == Typing::Text,
         field_value(q, path) == zero(q, Typing::Text),
-        list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1 && value_at(
+        list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1 && cell(
             (q.env.references)(name@)[0],
             "value"@,
         ) == Value::Str(seq!['a']),

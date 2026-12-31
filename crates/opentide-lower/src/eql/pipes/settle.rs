@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use super::chain::{lemma_chain, places};
-use super::link::{lemma_in_order, may_stand};
+use super::link::{lemma_in_order, may_stand, sorts_for};
 use super::model::{
     applied, from_latest, lemma_decided, lemma_kept_is_cut, lemma_states, lemma_states_prefix,
     line_of, states,
@@ -13,9 +13,7 @@ use super::rows::{are_places, lemma_nodes, node_rows, rows_at};
 use super::segment::{arranges, node_gives, sorted_by};
 use super::{Rows, Step, step_spec};
 use crate::eql::Context;
-use crate::eql::meaning::column_of;
 use crate::eql::meaning::pipes::{Clock, in_order, kept, lemma_run_after, run};
-use crate::eql::nodes::{tie_column, time_column};
 use opentide_eql::reading::Pipe;
 use opentide_semantics::env::{Table, is_order};
 use vstd::prelude::*;
@@ -26,17 +24,14 @@ verus! {
 proof fn lemma_front(of: Rows, pipes: Seq<Pipe>, k: nat)
     requires
         !(of is Unsure),
-        !(of is Sequences),
         k <= run(of.found(), pipes),
         pipes.len() >= 1,
     ensures
         forall|j: int|
             0 <= j < k ==> (#[trigger] states(of, pipes, k).0[j] matches Step::After { latest, .. }
                 ==> latest == from_latest(of, pipes)),
-        k >= 1 ==> (states(of, pipes, k).1.first matches Some((end, _)) && end == from_latest(
-            of,
-            pipes,
-        )),
+        k >= 1 && !(of is Sequences) ==> (states(of, pipes, k).1.first matches Some((end, _)) && end
+            == from_latest(of, pipes)),
     decreases k,
 {
     if k > 0 {
@@ -137,7 +132,7 @@ proof fn lemma_arranges_perm(a: Seq<int>, b: Seq<int>)
 /// what the steps leave of one line, sorted for the order the first pipe counts from.
 proof fn lemma_line(of: Rows, pipes: Seq<Pipe>, context: Context<'_>, before: Table, rs: Seq<Table>)
     requires
-        of is Events || of is Everything,
+        !(of is Unsure),
         pipes.len() >= 1,
         run(of.found(), pipes) >= 1,
         rs.len() == run(of.found(), pipes) + 1,
@@ -205,7 +200,7 @@ spec fn order_of(front: bool, l: Seq<int>) -> Seq<int> {
 /// What the steps leave of a line, as places, are the meaning's kept rows, as a multiset.
 proof fn lemma_multiset(of: Rows, pipes: Seq<Pipe>, before: Table, l: Seq<int>, c: Seq<int>)
     requires
-        of is Events || of is Everything,
+        !(of is Unsure),
         pipes.len() >= 1,
         run(of.found(), pipes) >= 1,
         is_order(l, before.len()),
@@ -255,16 +250,12 @@ pub(in crate::eql) proof fn lemma_settled(
     rs: Seq<Table>,
 )
     requires
-        of is Events || of is Everything,
+        !(of is Unsure),
         pipes.len() >= 1,
         run(of.found(), pipes) >= 1,
         rs.len() == run(of.found(), pipes) + 1,
         rs[0] == before,
-        time_column(context) == column_of(clock.time),
-        tie_column(context) == match clock.tie {
-            Some(tie) => Some(column_of(tie)),
-            None => None::<opentide_semantics::value::Text>,
-        },
+        sorts_for(context, clock, of.found()),
         forall|j: int|
             0 <= j < run(of.found(), pipes) ==> #[trigger] node_rows(
                 states(of, pipes, run(of.found(), pipes)).0[j],

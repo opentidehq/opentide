@@ -46,6 +46,12 @@ fn not_text(of: &str) -> String {
     name
 }
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// `IN`, with its values, a query or tuples.

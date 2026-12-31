@@ -313,7 +313,7 @@ proof fn lemma_element_row(
     assert(written == one("element"@, formal::Json::Str("it"@)));
     letters!["it" "row" "element"];
     let base = at.element(0, "it"@, v);
-    let keep = Set::<Text>::empty().insert("it"@);
+    let keep = |s: Scope| s.elements.contains_key("it"@) && s.elements["it"@] == v;
     let h = walk::Case {
         w,
         row: row_world(w.env, w.module.tokenizers, w.run.now),
@@ -342,7 +342,7 @@ proof fn lemma_element_row(
                 means::Term::Element("it"@),
                 here,
             ) == Ok::<Value, Stop>(v) by {
-                assert(keep.contains("it"@));
+                assert(keep(here));
                 reveal(term);
             }
         }
