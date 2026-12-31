@@ -1167,13 +1167,14 @@ pub open spec fn call_storeys(call: Call) -> nat {
         3
     } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
         || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
-        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ || name
-        == "timestamp.get_week"@ {
+        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ {
         4
     } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
         || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
         == "timestamp.get_day_of_week"@ {
         5
+    } else if name == "timestamp.get_week"@ {
+        6
     } else if name == "timestamp.get_timestamp"@ {
         7
     } else {

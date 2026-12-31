@@ -192,7 +192,6 @@ fn above_arguments(call: &Call) -> usize {
         || name == "strings.trim"
         || name == "strings.ltrim"
         || name == "strings.rtrim"
-        || name == "timestamp.get_week"
     {
         4
     } else if name == "arrays.min"
@@ -203,6 +202,8 @@ fn above_arguments(call: &Call) -> usize {
         || name == "timestamp.get_day_of_week"
     {
         5
+    } else if name == "timestamp.get_week" {
+        6
     } else if name == "timestamp.get_timestamp" {
         7
     } else {
