@@ -1361,6 +1361,39 @@ fn a_window_that_is_a_box_hides_no_variable() {
     assert_eq!(having(&module, "aggs")[0]["aggs"][0]["name"], "window");
 }
 
+/// `capture` takes no empty pattern, so a call with one is a box, and the rest of the query
+/// is none.
+#[test]
+fn a_capture_by_an_empty_pattern_is_a_box() {
+    for name in ["re.capture", "re.capture_all"] {
+        let module = module_of(&format!(r#"$e.a = {name}($e.principal.hostname, "")"#));
+        assert_ne!(module["plans"]["main"]["node"], "box", "{module}");
+        assert_eq!(having(&module, "box").len(), 1, "{module}");
+    }
+}
+
+/// Google's page has `\0` to `\9` in a replacement and no other escape.
+#[test]
+fn a_replacement_that_no_page_says_is_a_box() {
+    for (new, boxes) in [(r"\1", 0), (r"\2", 1), (r"\.", 1), (r"\\", 0)] {
+        let module = module_of(&format!(
+            "$e.a = re.replace($e.principal.hostname, `(a)b`, `{new}`)"
+        ));
+        assert_eq!(having(&module, "box").len(), boxes, "{new}: {module}");
+    }
+}
+
+/// A search leaves the letter case of a pattern open, but not of one that says it.
+#[test]
+fn a_pattern_that_ignores_case_has_no_open_case_in_a_search() {
+    for (pattern, open) in [("^adm", true), ("(?i)^adm", false)] {
+        let module = module_of(&format!(
+            r#"re.capture(principal.hostname, "{pattern}") != """#
+        ));
+        assert_eq!(module.to_string().contains("search_case"), open, "{module}");
+    }
+}
+
 /// `strings.concat` makes a text of every argument that is no string literal.
 #[test]
 fn concat_makes_a_text_of_every_argument_but_a_literal() {

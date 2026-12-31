@@ -14,8 +14,10 @@ mod absent;
 mod aggs;
 mod boxed;
 mod boxes;
+mod captures;
 mod catalogue;
 mod clauses;
+mod coded;
 mod columns;
 mod compare;
 mod exists;
@@ -42,6 +44,7 @@ mod shape;
 mod spelled;
 mod tail;
 mod times;
+mod trims;
 mod variables;
 mod words;
 

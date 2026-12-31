@@ -1266,7 +1266,7 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
                     q,
                     part,
                     depth,
-                ) && funcs::call_ready(l, ctx, q, part) && forall|i: int|
+                ) && funcs::call_ready(l, ctx, q, part, depth) && forall|i: int|
                     0 <= i < children(part).len() && is_smaller_than(children(part)[i], part)
                         ==> ready(l, ctx, q, #[trigger] children(part)[i], depth + 1)
             },
