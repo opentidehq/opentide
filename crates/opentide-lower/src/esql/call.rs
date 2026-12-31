@@ -28,7 +28,7 @@ use super::fits::{
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
     box_row, esql_says, pending_name, plain_function, plain_operator, plain_signature, proved_name,
-    rounding_rows, row_called,
+    rounding_rows, row_called, takes_lists,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -350,16 +350,17 @@ impl Lower<'_> {
         let values = self.values(args, stands);
         proof_decl! { let ghost given = values@; }
         let (gives, filled) = match rows().row("function", function) {
-            Some(row) => (type_word(gives_of(row)), row_holding(row, &values)),
+            Some(row) => (gives_of(row), row_holding(row, &values)),
             None => ("", None),
         };
-        let ty = Ty::read(gives);
+        let ty = type_given(gives, &values);
+        let one = !is_takes_lists(function) || all_one(&values);
         proof_decl! { let ghost asked = filled is None; }
         let term = match filled {
             Some(of) => of,
             None => boxed_call(function, values),
         };
-        let r = Val::one(term, ty);
+        let r = Val { term, ty, one };
         proof! {
             reveal_strlit("function");
             assert(plain_function(function@));
@@ -658,6 +659,7 @@ fn is_row_called(name: &str, args: usize) -> bool {
         reveal_strlit("signum");
         reveal_strlit("mv_avg");
         reveal_strlit("right");
+        reveal_strlit("coalesce");
     }
     args == 1
         && (name == "acos"
@@ -686,7 +688,19 @@ fn is_row_called(name: &str, args: usize) -> bool {
                 || name == "left"
                 || name == "mv_concat"
                 || name == "right")
-        || args >= 1 && name == "concat"
+        || args >= 1 && (name == "concat" || name == "coalesce")
+}
+
+/// Whether a function of [`row_called`] gives a list of a list ([`takes_lists`]).
+#[verus_spec(r =>
+    ensures
+        r == takes_lists(name@),
+)]
+fn is_takes_lists(name: &str) -> bool {
+    proof! {
+        reveal_strlit("coalesce");
+    }
+    name == "coalesce"
 }
 
 /// Whether a call names an option.
@@ -1306,7 +1320,8 @@ mod tests {
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
-        assert_eq!(names.len(), 26);
+        assert_eq!(names.len(), 27);
+        let lists = names_in(spec_fn(include_str!("fits_call.rs"), "takes_lists"));
         let fixed = fixed_types();
         for name in &names {
             let args = (1..=2).find(|n| is_row_called(name, *n)).expect("a call");
@@ -1318,12 +1333,17 @@ mod tests {
             assert!(row.absent.is_none() && row.takes.is_empty(), "{name}");
             assert!(takes_all(template, args), "{name}");
             let gives = row.gives.as_deref().unwrap_or_default();
-            assert!(says_one(gives), "{name}");
-            assert_eq!(
-                Some(&format!("{:?}", Ty::read(gives))),
-                fixed.get(name.as_str()),
-                "{name}"
-            );
+            if lists.contains(name) {
+                // A list of a list, of the type of the arguments.
+                assert_eq!(gives, "same*", "{name}");
+            } else {
+                assert!(says_one(gives), "{name}");
+                assert_eq!(
+                    Some(&format!("{:?}", Ty::read(gives))),
+                    fixed.get(name.as_str()),
+                    "{name}"
+                );
+            }
             let holes: Vec<Given> = (0..args)
                 .map(|_| Given {
                     term: Term::field("a", None),

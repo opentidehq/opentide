@@ -57,6 +57,11 @@
 //!   (`ImplicitCasting` of `Analyzer.java`), and [`case_value`] does not know the
 //!   type. Measured on 9.5.6: `CASE(c, x, 1)` of a `double` `x` is 1.0 where `c`
 //!   is false: for a whole number.
+//! - `COALESCE` whose first value that is not null is a `double`, and a later one a
+//!   whole number (`COALESCE(d, 5)`): the engine casts that to a double
+//!   (`ImplicitCasting` of `Analyzer.java`) and this file gives the whole number.
+//!   Measured on 9.5.6, with `d` a `double` column or `ROUND(TO_DOUBLE(d))`: 5.0
+//!   here 5. The type of a column is often one that only the mapping says.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row

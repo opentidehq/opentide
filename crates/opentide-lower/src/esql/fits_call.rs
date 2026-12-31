@@ -3,7 +3,8 @@
 //!
 //! A call is lowered by what its row says: a term or a test (`filled`), code
 //! (`coded`), or a box. What is proved is the call of a function whose row is a
-//! box, of those whose row is a term that [`row_called`] names, and of `CEIL`,
+//! box, of those whose row is a term that [`row_called`] names (`COALESCE` among
+//! them), and of `CEIL`,
 //! `FLOOR` and `ROUND` ([`rounding_proved`]). [`call_pending`] is every other.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -13,7 +14,7 @@ use opentide_semantics::canonical::get;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
-use super::call_proof::{gives_maybe_list, read_ty, word_of};
+use super::call_proof::{given_type, gives_maybe_list, read_ty, word_of};
 use super::meaning::{self, Asked, has_row};
 use super::value::Ty;
 use crate::fill::hole_of;
@@ -63,8 +64,9 @@ pub open spec fn plain_operator(name: Text) -> bool {
     }
 }
 
-/// The calls that are proved of a function whose row is a term: it gives one value, of a
-/// type of its own.
+/// The calls that are proved of a function whose row is a term: it gives the type its
+/// row says, and one value, but for those of [`takes_lists`], which give one where no
+/// argument is a list.
 pub open spec fn row_called(name: Text, args: nat) -> bool {
     ||| args == 1 && (name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@
         || name == "sin"@ || name == "tan"@ || name == "sqrt"@ || name == "log10"@ || name
@@ -73,7 +75,12 @@ pub open spec fn row_called(name: Text, args: nat) -> bool {
         || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@)
     ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
         || name == "right"@)
-    ||| args >= 1 && name == "concat"@
+    ||| args >= 1 && (name == "concat"@ || name == "coalesce"@)
+}
+
+/// The functions of [`row_called`] that give a list of a list.
+pub open spec fn takes_lists(name: Text) -> bool {
+    name == "coalesce"@
 }
 
 /// Whether the row of such a function is what the meaning reads as its row, as
@@ -91,21 +98,23 @@ pub(super) open spec fn plain_function(name: Text) -> bool {
         &&& get(t, "const"@) is None
         &&& get(t, "field"@) is None
         &&& get(t, "bool"@) is None
-        &&& word_of(boxed_gives(e)) != "same"@
         &&& forall|types: Seq<Ty>| #[trigger]
-            meaning::call_of(name, types) == read_ty(word_of(boxed_gives(e)))
+            meaning::call_of(name, types) == given_type(boxed_gives(e), types)
     }
 }
 
 /// What the proof of such a call takes of the values it is asked for: the row gives no
-/// list, and the engine asked for the function itself, where the row's expression is too
+/// list of values that are none, or no list at all but for [`takes_lists`], nor a list of
+/// one or of none, which a column would hold as that value or as null; and the engine asked for the function itself, where the row's expression is too
 /// large to be written, answers what the row gives.
 #[verifier::opaque]
 pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (row_called(c.name@, c.args@.len()) ==> {
         let values = meaning::values_to(q, of, c.args@.len());
         let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
-        &&& !(given is List)
+        &&& !takes_lists(c.name@) || (forall|i: int|
+            0 <= i < values.len() ==> !(#[trigger] values[i] is List)) ==> !(given is List)
+        &&& meaning::held(given) == given
         &&& answer(q.env, meaning::upper(c.name@), values) == given
     })
 }
@@ -240,8 +249,16 @@ pub(super) open spec fn call_pending(c: Call) -> bool {
 /// Whether the call of a function by this name with these arguments is proved.
 pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
     ||| !pending_name(name) && box_row(name)
-    ||| row_called(name, args.len()) && forall|i: int|
-        0 <= i < args.len() ==> !super::fits::written_only(#[trigger] args[i])
+    ||| {
+        &&& row_called(name, args.len())
+        &&& forall|i: int|
+            0 <= i < args.len() ==> !super::fits::written_only(
+                #[trigger] args[i],
+            )
+            // Elasticsearch works out a constant before it reads a row.
+        &&& takes_lists(name) ==> exists|i: int|
+            0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
+    }
     ||| rounding_proved(name, args)
 }
 
