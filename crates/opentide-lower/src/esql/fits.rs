@@ -8,7 +8,7 @@
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
 //! [`covered`]. Waiting are calls, `LIKE` and
-//! `RLIKE` as `like_proof::like_waits` says, `IN` of values and of a query, a list
+//! `RLIKE` as `like_proof::like_waits` says, `IN` of a query, a list
 //! that holds more than plain values, casts, chains of operators with an
 //! `unsigned_long` operand, and a chain or `-x` of constants alone but `-` before a
 //! number that the lowering reads. `:`, `MATCH`, `MATCH_PHRASE`, `KQL` and `QSTR` are proved but beside
@@ -37,9 +37,13 @@
 //!   not what the meaning does, or where the two see different parts that are
 //!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
 //!   `choosing`);
-//! - an `AND` of which Elasticsearch works out more before it reads a row than the
-//!   meaning says, where that shows: under `NOT`, as a value, and beside `IS NULL`
-//!   (`before_rows`). What it works out across two `WHERE`s or through a column that an
+//! - an `IN` that lists a null, or, beside another value, a value that is a list of
+//!   several (`among`);
+//! - a whole number past 2^53 beside a fraction, which Elasticsearch compares as two
+//!   `double`s (`compared`, `among`);
+//! - an `AND`, or an `OR` of such, of which Elasticsearch works out more before it reads
+//!   a row than the meaning says, where that shows: under `NOT`, as a value, and beside
+//!   `IS NULL` (`before_rows`). What it works out across two `WHERE`s or through a column that an
 //!   `EVAL` copies is in no theorem.
 //!
 //! The other `agrees_…` of [`covered`] are about what waits: chains (`chain`,
@@ -1323,8 +1327,8 @@ pub(super) open spec fn spells_one(of: Expr) -> bool {
 }
 
 /// Whether a part of an `AND` is a test of one column that the engine reads as it stands:
-/// a comparison with a constant, `NOT` of `==`, `IS NOT NULL`, a pattern of more than one
-/// text ([`spells_one`]) or its `NOT`, or an `AND` of such.
+/// a comparison with a constant, `NOT` of `==`, an `IN` of constants or its `NOT`, `IS NOT NULL`, a pattern of more than one
+/// text ([`spells_one`]) or of one plain text, or its `NOT`, or an `AND` of such.
 pub(super) open spec fn plain_test(of: Expr) -> bool
     decreases of,
 {
@@ -1334,17 +1338,27 @@ pub(super) open spec fn plain_test(of: Expr) -> bool
             ||| meaning::column_name(*right) is Some && meaning::row_free(*left)
         },
         Says::IsNull(x, not) => not && meaning::column_name(*x) is Some,
-        Says::Like(like) => meaning::column_name(*like.of) is Some && !spells_one(of),
+        Says::Like(like) => meaning::column_name(*like.of) is Some && (!spells_one(of)
+            || super::like_proof::plain_like(like)),
         Says::Not(x) => match x.says {
             Says::Not(y) => plain_test(*y),
             Says::Compare(op, _, _) => op is Eq && plain_test(*x),
             Says::Like(_) => plain_test(*x),
+            Says::In(_, negated, _) => !negated && plain_test(*x),
             _ => false,
         },
+        Says::In(x, _, values) => meaning::column_name(*x) is Some && forall|i: int|
+            0 <= i < values@.len() ==> meaning::row_free(#[trigger] values@[i]),
         Says::All(parts) => forall|i: int|
             0 <= i < parts@.len() ==> plain_test(#[trigger] parts@[i]),
         _ => false,
     }
+}
+
+/// Whether a value that is null on every row is in the list of an `IN`.
+pub(super) open spec fn lists_null(q: Asked, of: Expr) -> bool {
+    of.says matches Says::In(_, _, values) && exists|i: int|
+        0 <= i < values@.len() && meaning::null_for_all(q, #[trigger] values@[i])
 }
 
 /// Whether nothing in an expression is an equality, a pattern that is one
@@ -1374,8 +1388,20 @@ pub(super) open spec fn one_value(a: Text, b: Text) -> bool {
 /// ([`plain_test`]), or have no equality ([`no_equality`]). And of a column whose type
 /// only the mapping says, no two texts are asked for that may be one value or two dates:
 /// `k == "::1" AND k == "0::1"` is a contradiction of a `keyword` and none of an `ip`.
+///
+/// It also takes what the parts of an `OR` share out of them before it looks: it finds no
+/// contradiction in `(m == 1 AND m == 2) OR (m == 1 AND n == 1)`. So no part of an `OR` that
+/// reads a column with another part holds an `AND` that is a contradiction.
 pub(super) open spec fn found_as_meant(q: Asked, of: Expr) -> bool {
-    of.says matches Says::All(parts) ==> {
+    &&& of.says matches Says::Any(parts) ==> forall|i: int, j: int|
+        0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && #[trigger] meet_in_a_column(
+            parts@[i],
+            parts@[j],
+        ) ==> everywhere(
+            parts@[i],
+            |e: Expr| e.says is All ==> !meaning::contradicted(q, meaning::facts(q, e)),
+        )
+    &&& of.says matches Says::All(parts) ==> {
         &&& forall|i: int, j: int|
             0 <= i < j < parts@.len() && #[trigger] meet_in_a_column(parts@[i], parts@[j]) ==> {
                 ||| plain_test(parts@[i]) && plain_test(parts@[j])
@@ -1557,15 +1583,10 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
 ///   aggregates are not proved.
 /// - `LIKE` and `RLIKE`: `like` is not proved.
-/// - `IN`, with values or a query: `one_of` keeps `truth_of` of an `IN` of values only where
-///   `reads_proved_in` holds: its operands are `proved` (`operands_proved`), or, of an `IN` of
-///   one value that the lowering gives to the engine's comparison of a casing (`in_casing`), what
-///   stands under the casing is (`casing_reads_proved`), and of the part asked of the engine
-///   (`in_box`) nothing is. A casing is a call whose row is no box, which waits, so no `IN` that has one is
-///   `proved` yet. `AND` and `OR` read an `IN` as a test (`facts`, `one_test`, `cased_test`,
-///   `one_of_several`), which the proofs of the connectives do not know, so it waits until they
-///   do. An `IN` of a query waits for the whole query. An `IN` of tuples is proved, and
-///   Elasticsearch 9.5.6 refuses it.
+/// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait. One of
+///   a casing has a call in it that does, though `one_of` proves it by itself
+///   (`casing_reads_proved`, `in_box`). An `IN` of tuples is proved, and Elasticsearch 9.5.6
+///   refuses it.
 /// - A list that holds more than numbers, truth values and texts that the query
 ///   writes out: Elasticsearch's grammar takes no other, and `array` does not
 ///   prove one.
@@ -1580,7 +1601,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
         Says::Call(c) => call_pending(c),
         Says::Like(l) => super::like_proof::like_waits(l),
-        Says::In(..) | Says::InQuery(..) => true,
+        Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
         Says::Cast(..) => true,
         Says::Chain(..) => super::arithmetic_proof::waits_chain(of) || meaning::row_free(of),
@@ -1589,6 +1610,13 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         )),
         _ => false,
     }
+}
+
+/// Whether an expression is an `IN` of a casing, or a comparison with one on a side.
+pub(super) open spec fn in_of_casing(of: Expr) -> bool {
+    let of_casing = |e: Expr| e.says matches Says::In(x, _, _) && meaning::is_casing(*x);
+    of_casing(of) || (of.says matches Says::Compare(_, left, right) && (of_casing(*left)
+        || of_casing(*right)))
 }
 
 /// Whether no part of an expression [`waits`].

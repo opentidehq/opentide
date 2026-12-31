@@ -35,8 +35,8 @@ use super::compared_proof::{
     plain_address, unlisted, usual_op,
 };
 use super::compared_said::{
-    agrees_compared, generic, lemma_compared_turned, lemma_no_lone, lemma_said_whole,
-    lemma_sides_held, text_agrees,
+    agrees_compared, generic, lemma_compared_turned, lemma_said_whole, lemma_sides_held,
+    text_agrees,
 };
 use super::condition_proof::{lemma_stays_all, lemma_stays_any};
 use super::expr::{Lower, Stands};
@@ -1730,7 +1730,7 @@ pub(super) proof fn lemma_truth_order(
     ) by {
         lemma_sides_held(before, l1, l2, expr, op, left, right, lv, rv, stands, whole, q, w, at);
         lemma_order_generic(q, w, r, at, expr, op, left, right, lv, rv, swap);
-        lemma_no_lone(expr);
+        super::condition_proof::lemma_no_lone(expr);
         lemma_said_whole(q, expr, op, left, right, whole);
     }
 }

@@ -10,7 +10,7 @@ use opentide_semantics::function::{extreme, group_text, rewritten, trimmed_end, 
 use opentide_semantics::json::{self as formal, as_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
-    as_real, fraction, number, real_value, round, ten_to, towards_zero,
+    RealFunction, as_real, fraction, number, real_call, real_value, round, ten_to, towards_zero,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::test;
@@ -23,7 +23,6 @@ use opentide_semantics::text::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, key, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -43,7 +42,7 @@ use crate::yaral::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::{elements, item, named, seen, steps_of, whole};
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::{is_boolean, source_at, told};
+use crate::yaral::meaning::{is_boolean, literal_found, source_at, told};
 
 verus! {
 
@@ -224,16 +223,41 @@ pub open spec fn template(new: Text) -> Text
     }
 }
 
+/// Whether a replacement has only escapes that something says: `\0` to `\9` of a group
+/// that the pattern has (the page of re.replace), and `\\`, which RE2's own rewriting has
+/// beside them. The page is silent on any other, and RE2 refuses it.
+pub open spec fn names_groups(new: Text, groups: nat) -> bool
+    decreases new.len(),
+{
+    if new.len() == 0 {
+        true
+    } else if new[0] != '\\' {
+        names_groups(new.skip(1), groups)
+    } else {
+        &&& new.len() >= 2
+        &&& new[1] == '\\' || ('0' <= new[1] <= '9' && new[1] as int - '0' as int <= groups)
+        &&& names_groups(new.skip(2), groups)
+    }
+}
+
 /// `re.replace`: "all substrings that match the pattern ... are replaced", "the
-/// function replaces non-overlapping matches" from the first one.
+/// function replaces non-overlapping matches" from the first one. It has no meaning here
+/// where an escape of the replacement has none ([`names_groups`]).
 pub open spec fn replace(value: Value, pattern: Text, new: Text, unknown: Value) -> Value {
-    match one(value) {
-        Value::Str(text) => match matches_of(pattern, value, Asks::Groups) {
-            Some(found) => Value::Str(rewritten(text, found, template(new), 0, false)),
-            None => unknown,
+    match (one(value), matches_of(pattern, value, Asks::Groups)) {
+        (Value::Str(text), Some(found)) => if replaces(pattern, new) {
+            Value::Str(rewritten(text, found, template(new), 0, false))
+        } else {
+            unknown
         },
         _ => unknown,
     }
+}
+
+/// Whether a pattern is read and has the groups that a replacement names.
+pub open spec fn replaces(pattern: Text, new: Text) -> bool {
+    read_pattern(Dialect::Re2, pattern, Seq::empty(), Case::Exact, Asks::Groups) matches Some(of)
+        && names_groups(new, of.groups)
 }
 
 /// Whether a value is the number 0.
@@ -271,7 +295,14 @@ pub open spec fn join(args: Seq<Value>) -> Value {
 /// no example has white space that the argument does not name" (profile, open
 /// `trimmed_space`).
 pub open spec fn trims(q: Asked, cutset: Text, c: char) -> bool {
-    cutset.contains(c) || (crate::told::second(q.env, "yaral:trimmed_space"@) && unicode_space(c))
+    cutset.contains(c) || (crate::told::second(q.env, "yaral:trimmed_space"@)
+        && white_space().contains(c))
+}
+
+/// White space: no page says which characters are. These are the ones that Unicode gives
+/// the property `White_Space`, which its stability policy keeps as they are.
+pub open spec fn white_space() -> Text {
+    "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"@
 }
 
 /// `strings.trim`, `ltrim` and `rtrim`: leading, trailing, or both.
@@ -311,6 +342,9 @@ pub open spec fn coalesce(args: Seq<Value>) -> Value
 /// `strings.concat`: "the concatenation of an unlimited number of items, each of
 /// which can be a string, integer, or float ... floats that are whole numbers
 /// are formatted without the decimal point".
+///
+/// The page also cuts a float after its sixteenth decimal. That is not said here: a float
+/// is its shortest text, which has more decimals than that only for one below 1.
 pub open spec fn concat(args: Seq<Value>) -> Value {
     Value::Str(joined(args.map_values(|v: Value| text_of(one(v))), Seq::empty()))
 }
@@ -353,6 +387,17 @@ pub open spec fn half(q: Asked) -> Half {
         Half::Even
     } else {
         Half::Away
+    }
+}
+
+/// `math.log`: "Returns the natural log value of an integer or float expression". "No page
+/// says what `math.log` gives for zero or a negative number" (profile, open `log_domain`),
+/// nor of a value that is no number.
+pub open spec fn math_log(q: Asked, args: Seq<Value>) -> Value {
+    let value = argument(args, 0);
+    match real_call(RealFunction::Ln, value, value) {
+        Value::Missing => (q.env.opened)("yaral:log_domain"@).value,
+        found => found,
     }
 }
 
@@ -743,7 +788,7 @@ pub open spec fn group(q: Asked, call: Call) -> Value {
 /// a boolean.
 pub open spec fn is_literal(part: Part) -> bool {
     match part.is {
-        Kind::Text(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_) => true,
+        Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_) => true,
         Kind::Minus(of) => of.is is Int || of.is is Real,
         _ => false,
     }
@@ -829,6 +874,8 @@ pub open spec fn coded_of(q: Asked, call: Call, args: Seq<Value>, unknown: Value
         as_string(args)
     } else if name == "math.round"@ {
         math_round(q, args, unknown)
+    } else if name == "math.log"@ {
+        math_log(q, args)
     } else if name == "timestamp.as_unix_seconds"@ {
         unix_seconds(q, args, unknown)
     } else if "timestamp.get_"@.is_prefix_of(name) {
@@ -955,22 +1002,16 @@ pub open spec fn call_value(q: Asked, call: Call, args: Seq<Value>, unknown: Val
 /// What a call gives, where its arguments are of the kinds its function takes.
 pub open spec fn call_value_of(q: Asked, call: Call, args: Seq<Value>, unknown: Value) -> Value {
     let name = call.name@;
-    if name == "re.regex"@ && args.len() == 2 {
-        let pattern = text_or(args, 1, Seq::empty());
-        match defined(name) {
-            Some(Defined::Test(row)) => if call.nocase || search_ignores(q) {
-                Value::Bool(found_in(pattern, argument(args, 0), letter_case(q, call.nocase)))
-            } else {
-                let subject = match argument(args, 0) {
-                    Value::Str(text) => Value::Str(text),
-                    other => other,
-                };
-                Value::Bool(
-                    row_truth(q.env, q.own, q.now, row, seq![subject, args[1]]) == Truth::True,
-                )
-            },
-            _ => unknown,
-        }
+    if name == "re.regex"@ && args.len() == 2 && (call.nocase || search_ignores(q)) && (defined(
+        name,
+    ) matches Some(Defined::Test(row)) && takes(row, 2)) {
+        Value::Bool(
+            literal_found(
+                text_or(args, 1, Seq::empty()),
+                argument(args, 0),
+                letter_case(q, call.nocase),
+            ),
+        )
     } else if call.nocase {
         unknown
     } else {

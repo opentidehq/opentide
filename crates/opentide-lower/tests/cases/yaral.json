@@ -2456,6 +2456,37 @@
   }
  },
  {
+  "name": "log of a number that has none",
+  "query": "rule r {\n  events:\n    math.log($e.network.sent_bytes) = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::math.log"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "network.sent_bytes": 0
+    }
+   },
+   {
+    "fields": {
+     "network.sent_bytes": 10
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:log_domain": {
+     "value": 1
+    }
+   }
+  }
+ },
+ {
   "name": "round to a whole number",
   "query": "rule r {\n  events:\n    math.round($e.network.sent_bytes) = 3\n  condition:\n    $e\n}",
   "covers": [
@@ -2978,6 +3009,84 @@
     "time": "2025-12-28T13:45:00Z",
     "fields": {
      "metadata.event_timestamp": "2025-12-28T13:45:00Z"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a timestamp as text in a format and a zone of the query's",
+  "query": "rule r {\n  events:\n    timestamp.get_timestamp($e.metadata.event_timestamp.seconds, \"%Y/%m/%d %H-%M %%\", \"America/New_York\") = \"2025/12/28 20-45 %\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_timestamp"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z"
+    }
+   },
+   {
+    "time": "2025-12-29T01:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-29T01:45:00Z"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the day of a timestamp in a zone where it is the day before",
+  "query": "rule r {\n  events:\n    timestamp.get_date($e.metadata.event_timestamp.seconds, \"America/New_York\") = \"2025-12-28\"\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_date"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z"
+    }
+   },
+   {
+    "time": "2025-12-29T01:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-29T01:45:00Z"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "the weekday of a timestamp in a zone where it is the day before",
+  "query": "rule r {\n  events:\n    timestamp.get_day_of_week($e.metadata.event_timestamp.seconds, \"America/New_York\") = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.get_day_of_week"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "time": "2026-01-01T09:05:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2026-01-01T09:05:00Z"
+    }
+   },
+   {
+    "time": "2025-12-29T01:45:00Z",
+    "fields": {
+     "metadata.event_timestamp": "2025-12-29T01:45:00Z"
     }
    }
   ],
@@ -15777,6 +15886,221 @@
   ],
   "ids": [
    "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a capture whose pattern ignores case",
+  "query": "rule r {\n  events:\n    re.capture($e.principal.hostname, `(?i)^(ADMIN)`) = \"admin\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "admin-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "ADMIN-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a capture whose group takes no part is empty",
+  "query": "rule r {\n  events:\n    re.capture($e.principal.hostname, `^a(b)?`) = \"\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: the page names no group that takes no part in a match. Nothing is captured there, which is the empty text.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "ac"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "ab"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "capture all of what a regular expression literal finds",
+  "query": "rule r {\n  events:\n    arrays.length(re.capture_all($e.principal.hostname, /[0-9]/)) = 2\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a1b2"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "a1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "replace with a dollar sign and a backslash",
+  "query": "rule r {\n  events:\n    re.replace($e.principal.hostname, `x`, `$1\\\\.`) = `$1\\.`\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: RE2's own rewriting has `\\\\` for a backslash, and a dollar sign is itself.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "replace in a pattern that ignores case",
+  "query": "rule r {\n  events:\n    re.replace($e.principal.hostname, `(?i)a`, \"b\") = \"bb\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "aA"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "ab"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "cc"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression that ignores case by itself",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, `(?i)^web`)\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression that ignores case twice",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, `(?i)^web`) nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a regular expression literal in a function",
+  "query": "rule r {\n  events:\n    re.regex($e.principal.hostname, /^web/)\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "WEB-1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "db"
+    }
+   }
+  ],
+  "ids": [
    "b"
   ]
  }

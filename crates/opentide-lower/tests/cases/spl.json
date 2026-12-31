@@ -5685,6 +5685,75 @@
     "ids": ["a"]
   },
   {
+    "name": "name: a point and a number after a field is the number as one",
+    "query": "index=main | eval x=n.2.5 | where x=\"52.5\" OR x=\"102.5\"",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, in the #5244 comparison of expressions",
+    "events": [
+      {"fields": {"index": "main", "n": "5"}},
+      {"fields": {"index": "main", "n": "10"}},
+      {"fields": {"index": "main", "n": "x1"}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "operator: a plus sign before a text keeps the text",
+    "query": "index=main | eval x=+lower(s) | where x=\"abc\"",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, in the #5244 comparison of expressions",
+    "events": [
+      {"fields": {"index": "main", "s": "ABC"}},
+      {"fields": {"index": "main", "s": "5"}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "operator: a field and a list are equal as texts",
+    "query": "index=main | eval l=split(m, \",\") | where n=l",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment", "eval::split"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: a field and a list compare as texts, and 5.0 is no text of 5,7",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "m": "5,7"}},
+      {"fields": {"index": "main", "n": "5.0", "m": "5,7"}},
+      {"fields": {"index": "main", "n": "9", "m": "5,7"}},
+      {"fields": {"index": "main", "n": "5"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "operator: two lists that share a value are not equal",
+    "query": "index=main | where split(a, \",\")=split(b, \",\")",
+    "covers": ["command::search", "command::where", "eval::split"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: two lists are equal where they have the same texts in the same order",
+    "events": [
+      {"fields": {"index": "main", "a": "a,b", "b": "b,c"}},
+      {"fields": {"index": "main", "a": "a,b", "b": "a,b"}},
+      {"fields": {"index": "main", "a": "a,b", "b": "b,a"}},
+      {"fields": {"index": "main", "a": "a", "b": "a"}},
+      {"fields": {"index": "main", "a": "a,b", "b": "a"}}
+    ],
+    "ids": ["b", "d", "e"]
+  },
+  {
+    "name": "operator: a field that coalesce picks is compared as a field",
+    "query": "index=main | eval x=substr(s, 1, 1) | where coalesce(x, \"0\")>3",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment", "eval::substr", "eval::coalesce"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: a field that holds a number is compared as one",
+    "events": [
+      {"fields": {"index": "main", "s": "51"}},
+      {"fields": {"index": "main", "s": "29"}},
+      {"fields": {"index": "main", "s": "9"}}
+    ],
+    "ids": ["a", "c"]
+  },
+  {
     "name": "the host fails on a regular expression that is not read",
     "query": "index=main | where match(b, \"\\p{Greek}+\") OR a=\"k\"",
     "covers": ["eval::match", "command::where"],
@@ -8444,5 +8513,225 @@
       {"fields": {"index": "main", "sourcetype": "t2m", "age": "300"}, "time": "2026-12-29T17:04:08Z", "arrived": "2026-12-29T22:05:37Z"}
     ],
     "rows": [{"count": 8}]
+  },
+  {
+    "name": "strcat: the field it writes is read before",
+    "query": "| makeresults | eval a=\"x\", s=\"old\" | strcat a s s | table s",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::strcat", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"s": "xold"}
+    ]
+  },
+  {
+    "name": "regex: a field of several values is read with line feeds",
+    "query": "| makeresults count=3 | streamstats count as i | eval l=case(i=1,split(\"ab,cd\",\",\"),i=2,split(\"cd,ef\",\",\"),i=3,\"x\") | regex l=\"d\" | table i",
+    "covers": ["command::makeresults", "command::streamstats", "aggregate::count", "command::eval", "option::eval:assignment", "eval::case", "eval::split", "command::regex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": [
+      {"i": 1},
+      {"i": 2}
+    ]
+  },
+  {
+    "name": "regex: != of a field of several values",
+    "query": "| makeresults count=3 | streamstats count as i | eval l=case(i=1,split(\"ab,cd\",\",\"),i=2,split(\"cd,ef\",\",\"),i=3,\"x\") | regex l!=\"d\" | table i",
+    "covers": ["command::makeresults", "command::streamstats", "aggregate::count", "command::eval", "option::eval:assignment", "eval::case", "eval::split", "command::regex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": [
+      {"i": 3}
+    ]
+  },
+  {
+    "name": "rename: a column into one that goes",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename b as a, a as c | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"c": "2"}
+    ]
+  },
+  {
+    "name": "rename: two swapped",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as b, b as a | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": "1", "c": "3"}
+    ]
+  },
+  {
+    "name": "rename: two into one",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as x, b as x | table a b c x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"c": "3", "x": "2"}
+    ]
+  },
+  {
+    "name": "rename: a pattern over a field that is there",
+    "query": "| makeresults | eval p.a=\"1\", p.b=\"2\", q=\"3\", a=\"9\" | rename p.* as * | table a b q",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": "1", "b": "2", "q": "3"}
+    ]
+  },
+  {
+    "name": "rename: a pattern with a new start",
+    "query": "| makeresults | eval p.a=\"1\", p.b=\"2\", q=\"3\", a=\"9\" | rename p.* as x* | table a q xa xb",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": "9", "q": "3", "xa": "1", "xb": "2"}
+    ]
+  },
+  {
+    "name": "rex: sed of a field without a value",
+    "query": "| makeresults | eval f=\"\" | makemv delim=\",\" f | rex field=f mode=sed \"s/^/x/\" | eval k=if(isnull(f),\"null\",\"not\") | table k",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::rex", "option::rex:field", "option::rex:mode", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"k": "null"}
+    ]
+  },
+  {
+    "name": "fillnull: a field without a value stays so",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | fillnull a | eval c=mvcount(a) | table c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::fillnull", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"c": 0}
+    ]
+  },
+  {
+    "name": "nomv: of a field that eval made from a list",
+    "query": "| makeresults | eval a=\"x,y\" | makemv delim=\",\" a | eval a=a | nomv a | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::nomv", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": "x\ny"}
+    ]
+  },
+  {
+    "name": "dedup: a field without a value is a key",
+    "query": "| makeresults count=2 | eval a=\"\" | makemv delim=\",\" a | dedup a | stats count",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::dedup", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": [
+      {"count": 1}
+    ]
+  },
+  {
+    "name": "head: 0 gives no row",
+    "query": "| makeresults count=3 | head 0 | stats count",
+    "covers": ["command::makeresults", "command::head", "command::stats", "aggregate::count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "sort: a sign that is not apart holds for its key alone",
+    "query": "| makeresults | eval r=split(\"1:a:x,1:b:y,2:a:y,2:b:x,1:a:y,2:b:y\", \",\") | mvexpand r | streamstats count as i | eval k=mvindex(split(r,\":\"),0), u=mvindex(split(r,\":\"),1), w=mvindex(split(r,\":\"),2) | sort 0 -k u | head 2 | table i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "command::streamstats", "aggregate::count", "eval::mvindex", "command::sort", "option::sort:limit", "command::head", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": [
+      {"i": 3},
+      {"i": 4}
+    ]
+  },
+  {
+    "name": "rex: every match of a field of several values",
+    "query": "| makeresults | eval f=split(\"a=1 a=2,b,a=3\",\",\"), x=\"old\" | rex field=f max_match=0 \"a=(?<x>\\d)\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "option::rex:max_match", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"x": ["old", "1", "2", "3"]}
+    ]
+  },
+  {
+    "name": "rex: two groups of a field of several values",
+    "query": "| makeresults | eval f=split(\"a=1,b=2\",\",\"), x=\"old\", y=\"oy\" | rex field=f \"a=(?<x>\\d)|b=(?<y>\\d)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"x": ["old", "1"], "y": ["oy", "2"]}
+    ]
+  },
+  {
+    "name": "rex: sed of the first match",
+    "query": "| makeresults | eval x=\"aaa\" | rex field=x mode=sed \"s/a/b/\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"x": "baa"}
+    ]
+  },
+  {
+    "name": "rex: sed of each value of a list",
+    "query": "| makeresults | eval x=split(\"ab,cb\",\",\") | rex field=x mode=sed \"s/b/x/\" | table x",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::rex", "option::rex:field", "option::rex:mode", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"x": ["ax", "cx"]}
+    ]
+  },
+  {
+    "name": "table: a name drops what eval set with _",
+    "query": "index=main | eval _x=\"1\" | table h | eval t=if(isnull(_x),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::table", "eval::if", "eval::isnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "gone"},
+      {"h": "b", "t": "gone"}
+    ]
   }
 ]

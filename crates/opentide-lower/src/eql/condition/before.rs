@@ -11,8 +11,6 @@ use super::nulls::{
     lemma_present_there, lemma_sought_bare, sought,
 };
 #[cfg(verus_keep_ghost)]
-use super::planned::lemma_scaled_none;
-#[cfg(verus_keep_ghost)]
 use super::script::{all_optional, some_sure, views, went_on, with_field};
 #[cfg(verus_keep_ghost)]
 use super::shape::{any_mapped, lemma_names, lemma_sure_mapped, lemma_unmapped, null_before};
@@ -1702,7 +1700,6 @@ proof fn lemma_order_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: 
     lemma_planned_literal(null);
     reveal(unsure_text_order);
     reveal(scaled_beside);
-    lemma_scaled_none(q, null);
 }
 
 /// One that reads no field has no answer.
@@ -1753,8 +1750,6 @@ proof fn lemma_nameless_values(
     assert(!minus_zero_unknown(q, of, null));
     reveal(unsure_text_order);
     reveal(scaled_beside);
-    lemma_scaled_none(q, null);
-    lemma_scaled_none(q, of);
     assert(!unsure_text_order(q, of, sign, null));
     assert(!scaled_beside(q, of, null));
     assert(!unsure_order(q, of, sign, null));
