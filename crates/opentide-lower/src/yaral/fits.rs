@@ -30,6 +30,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::fields::{Input, Raw, Source, typed_by_steps};
 #[cfg(verus_keep_ghost)]
+use super::listed::{lists_of, picks};
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, Defined, From, Root, Seen, Step, Typing, defined};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{
@@ -38,6 +40,8 @@ use super::meaning::fields::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{counted, held};
+#[cfg(verus_keep_ghost)]
+use super::parts::takes_list_of;
 #[cfg(verus_keep_ghost)]
 use super::spelled::unique::{
     lemma_spelled_not_dollar, lemma_spelled_unique, lemma_walked_text, lemma_walked_view,
@@ -51,6 +55,8 @@ use super::spelled::{
 use super::{Ctx, Lowering, Placeholder};
 #[cfg(verus_keep_ghost)]
 use crate::profile::{LowersSays, Profile};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::single::{DEEP, reads_lists_at, some_reads_lists};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, tidy, tidy_test};
 #[cfg(verus_keep_ghost)]
@@ -457,8 +463,9 @@ pub(super) open spec fn row_says(profile: Profile, name: Text) -> Option<Defined
 
 /// What the profile's data is taken to be: the row of each function is what the
 /// meaning names (`defined`), and one that is an expression or a test is one that
-/// [`crate::told::filled`] covers and gives nothing of its own without an argument,
-/// which a test of the profile reads of them all.
+/// [`crate::told::filled`] covers and gives nothing of its own without an argument. One of a
+/// function of arrays asks for its lists only where a list is read
+/// ([`crate::told::filled::single`]). A test of the profile reads this of them all.
 #[verifier::opaque]
 pub(super) open spec fn rows_hold(profile: Profile) -> bool {
     forall|name: Text|
@@ -467,6 +474,20 @@ pub(super) open spec fn rows_hold(profile: Profile) -> bool {
             &&& defined(name) matches Some(Defined::Value(t)) ==> tidy(t) && get(t, "row"@) is None
                 && profile.says().rows[("function"@, name)].absent is None
             &&& defined(name) matches Some(Defined::Test(t)) ==> tidy_test(t)
+            &&& takes_list_of(name) ==> {
+                &&& defined(name) matches Some(Defined::Value(t)) ==> reads_lists_at(
+                    t,
+                    lists_of(name),
+                    picks(name),
+                    DEEP as nat,
+                )
+                &&& defined(name) matches Some(Defined::Test(t)) ==> some_reads_lists(
+                    t,
+                    lists_of(name),
+                    picks(name),
+                    DEEP as nat,
+                )
+            }
         }
 }
 

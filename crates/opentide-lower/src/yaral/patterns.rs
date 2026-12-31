@@ -408,6 +408,9 @@ pub(super) fn patterns_of(part: &Part) -> Option<Vec<String>> {
 }
 
 /// How many capture groups a RE2 pattern has.
+// unproved(pending #5246): it claims nothing, and counts the groups of a pattern that the
+// evaluator does not read
+#[verus_verify(external_body)]
 pub(super) fn groups(pattern: &str) -> usize {
     let mut chars = pattern.chars().peekable();
     let (mut count, mut class) = (0, false);

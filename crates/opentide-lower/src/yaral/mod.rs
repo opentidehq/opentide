@@ -14,6 +14,7 @@ mod absent;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;
+mod arrays;
 mod boxed;
 mod boxes;
 mod captures;
@@ -37,6 +38,8 @@ mod grouped;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod laid;
+mod letters;
+mod listed;
 mod lists;
 mod math;
 #[cfg(verus_keep_ghost)]
@@ -58,6 +61,7 @@ mod patterns;
 mod plans;
 mod quantify;
 mod query;
+mod readings;
 mod setup;
 mod several;
 mod shape;

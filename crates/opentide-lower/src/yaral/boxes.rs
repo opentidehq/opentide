@@ -41,15 +41,19 @@ use crate::profile::{Lowers, Profile};
 use crate::words::{Depends, OnFailure, Repeats};
 
 #[cfg(verus_keep_ghost)]
-use super::boxed::{lemma_all_said, lemma_so_far, lemma_values_before, lemma_within, so_far};
+use super::boxed::{
+    lemma_all_said, lemma_apart, lemma_so_far, lemma_values_before, lemma_within, so_far,
+};
 #[cfg(verus_keep_ghost)]
-use super::columns::{lemma_one_grew, reads_column, reads_table};
+use super::columns::{lemma_one_grew, lemma_placed, reads_column, reads_column_of, reads_table};
 #[cfg(verus_keep_ghost)]
 use super::expr::{fieldish, lemma_placed_worth, lemma_still};
 #[cfg(verus_keep_ghost)]
+use super::fields::lists_last;
+#[cfg(verus_keep_ghost)]
 use super::fits::{
     answers_boxes, fits, grows, input_grows, input_of, lemma_fits_fewer, lemma_same_input,
-    lemma_same_located, placeholder_column, result_column, widens,
+    lemma_same_located, located, placeholder_column, read_term, result_column, widens,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
@@ -67,6 +71,8 @@ use super::parts::{
     children, is_column, lemma_child_below, lemma_preorder, pointed, preorder, preorders,
     preorders_under, values_of,
 };
+#[cfg(verus_keep_ghost)]
+use super::spelled::{ends_repeated, written_as};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -98,16 +104,12 @@ pub(super) open spec fn own_told(q: Asked, part: Part) -> Seq<Value> {
 }
 
 /// Whether the box of the lowering is told what the meaning says of a part, as
-/// far as the part itself goes. It is not for `any` and `all`, for `group`, for
-/// a function that reads a field as a whole list, and for `in` of a data
-/// table's column in parentheses.
+/// far as the part itself goes. It is not for `any` and `all`, for `group`, and for
+/// `in` of a data table's column in parentheses.
 pub(super) open spec fn simple_one(part: Part) -> bool {
     match part.is {
         Kind::Each(_, _) => false,
-        Kind::Call(call) => call.name@ != "group"@ && (takes_list_of(call.name@) ==> forall|k: int|
-            0 <= k < values_of(call.args@).len() ==> !fieldish(
-                #[trigger] values_of(call.args@)[k],
-            )),
+        Kind::Call(call) => call.name@ != "group"@,
         Kind::In(left, _, right, _) => (is_column(*right) || right.is is List) && !(is_column(*left)
             && left.at.start == part.at.start),
         _ => true,
@@ -122,6 +124,19 @@ pub(super) open spec fn simple(part: Part) -> bool
         0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> simple(
             #[trigger] children(part)[i],
         )
+}
+
+/// Whether a part is no function that reads a field as a whole list. A box is told that
+/// list by a column that the proof does not speak of.
+pub(super) open spec fn apart_one(part: Part) -> bool {
+    part.is matches Kind::Call(call) ==> takes_list_of(call.name@) ==> forall|k: int|
+        0 <= k < values_of(call.args@).len() ==> !fieldish(#[trigger] values_of(call.args@)[k])
+}
+
+/// A simple part with no such function in it.
+spec fn tight(part: Part) -> bool {
+    simple(part) && forall|k: int|
+        0 <= k < preorder(part).len() ==> apart_one(#[trigger] preorder(part)[k])
 }
 
 /// Empty sequences one after another are empty.
@@ -269,11 +284,12 @@ proof fn lemma_simple_under(part: Part, n: nat)
 /// - `$name`, `#name` (told what each of them reads: the value, the count, and
 ///   whether the event is there), `window_start` and `window_end`, and a lone
 ///   word that is a grouped field of a search;
-/// - a call with an argument that a function of arrays takes as a list, and a
+/// - a function of arrays with a field as an argument ([`apart_one`]), and a
 ///   field in a deep expression that has a list (told its outermost list too).
 /// Where the lowering asks less, the box declares nothing ([`Lowering::reads_more`]).
 pub(super) open spec fn plain_one(q: Asked, part: Part) -> bool {
     &&& !q.totals.dom().contains(part.at)
+    &&& apart_one(part)
     &&& match part.is {
         Kind::Field(path) => path.known && !bare_beside_events(q, path) && !(q.grouped
             && q.fields.dom().contains(field_key(path))),
@@ -652,19 +668,19 @@ impl Lowering<'_, '_> {
                 at == expr.at,
                 pointed(parts@) == preorder(*expr),
                 grows(was, *self),
-                simple(*expr) ==> {
+                tight(*expr) ==> {
                     &&& lists@.len() == 0
                     &&& gathered@.len() == 0
                     &&& stood_for@.len() == 0
                 },
                 forall|q: Asked|
-                    simple(*expr) ==> args@.len() == #[trigger] said_of(
+                    tight(*expr) ==> args@.len() == #[trigger] said_of(
                         q,
                         so_far(*expr, own, n as int),
                     ).len(),
                 forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s)]
-                    fits(*self, ctx, q, w, s) && simple(*expr) && readable(was, ctx, q, *expr, own)
+                    fits(*self, ctx, q, w, s) && tight(*expr) && readable(was, ctx, q, *expr, own)
                         ==> carry(w, args@, s, said_of(q, so_far(*expr, own, n as int))),
             decreases parts@.len() - n,
         ))]
@@ -679,7 +695,7 @@ impl Lowering<'_, '_> {
                 assert(*part == preorder(*expr)[n as int]) by {
                     assert(pointed(parts@)[n as int] == *parts@[n as int]);
                 }
-                assert(simple(*expr) ==> simple_one(*part));
+                assert(tight(*expr) ==> simple_one(*part) && apart_one(*part));
             }
             if self.reads_more(part) {
                 told = false;
@@ -710,7 +726,7 @@ impl Lowering<'_, '_> {
                     #[cfg_attr(verus_keep_ghost, verus_spec(
                         invariant
                             i <= whole@.len(),
-                            simple(*expr) ==> whole@.len() == 0 && lists@.len() == 0,
+                            tight(*expr) ==> whole@.len() == 0 && lists@.len() == 0,
                         decreases whole@.len() - i,
                     ))]
                     while i < whole.len() {
@@ -722,7 +738,7 @@ impl Lowering<'_, '_> {
                         #[cfg_attr(verus_keep_ghost, verus_spec(
                             invariant
                                 i <= call.args@.len(),
-                                !simple(*expr),
+                                !tight(*expr),
                             decreases call.args@.len() - i,
                         ))]
                         while i < call.args.len() {
@@ -769,7 +785,7 @@ impl Lowering<'_, '_> {
                 proof! {
                     lemma_still(between);
                     lemma_grows_on(was, between, *self);
-                    if simple(*expr) {
+                    if tight(*expr) {
                         assert forall|q: Asked|
                             args@.len() == #[trigger] said_of(
                                 q,
@@ -780,7 +796,7 @@ impl Lowering<'_, '_> {
                         }
                         assert forall|q: Asked, w: World, s: Scope|
                             #![trigger fits(*self, ctx, q, w, s)]
-                            fits(*self, ctx, q, w, s) && simple(*expr) && readable(
+                            fits(*self, ctx, q, w, s) && tight(*expr) && readable(
                                 was,
                                 ctx,
                                 q,
@@ -811,7 +827,7 @@ impl Lowering<'_, '_> {
                 }
             } else {
                 proof! {
-                    if simple(*expr) {
+                    if tight(*expr) {
                         assert forall|q: Asked|
                             #[trigger] said_of(q, so_far(*expr, own, n + 1)) == said_of(
                                 q,
@@ -850,6 +866,7 @@ impl Lowering<'_, '_> {
                 #![trigger fits(*self, ctx, q, w, s), box_value(q, name@, *expr, own)]
                 fits(*self, ctx, q, w, s) && simple(*expr) && readable(was, ctx, q, *expr, own)
                     implies worth(w, r, s, box_value(q, name@, *expr, own)) by {
+                lemma_apart(q, *expr);
                 let values = said_of(q, so_far(*expr, own, n as int));
                 assert(carry(w, carried, s, values));
                 let written = Value::Str(source_at(q.query, at));
@@ -877,17 +894,52 @@ impl Lowering<'_, '_> {
     /// that the path reads in it: reading any less of it would unnest the event
     /// once for each path, which the query does not. Nothing where the path has
     /// no repeated field.
-    // The value of it is not proved yet: it only says that nothing else changes.
+    // Which column it is is proved where the repeated field is the last step; of another
+    // path, only that nothing else changes.
     #[verus_spec(r =>
         ensures
             grows(*old(self), *final(self)),
+            r matches Some(made) ==> plainly(made.formal()),
+            path.is matches Kind::Field(p) ==> (located(*old(self), p) matches Some((i, steps)) ==> !(ctx is Grouped)
+                && ends_repeated(steps) && lists_last(steps) ==> r is Some && reads_column_of(
+                *old(self),
+                *final(self),
+                r->0,
+                i,
+                written_as(steps),
+                ctx,
+            )),
     )]
     pub(super) fn outermost(&mut self, path: &Part, ctx: Ctx) -> Option<Term> {
+        self.outermost_at(path, path.at, ctx)
+    }
+
+    /// [`Self::outermost`], with the place of the part that asks for it.
+    #[verus_spec(r =>
+        ensures
+            grows(*old(self), *final(self)),
+            r matches Some(made) ==> plainly(made.formal()),
+            path.is matches Kind::Field(p) ==> (located(*old(self), p) matches Some((i, steps)) ==> !(ctx is Grouped)
+                && ends_repeated(steps) && lists_last(steps) ==> r is Some && reads_column_of(
+                *old(self),
+                *final(self),
+                r->0,
+                i,
+                written_as(steps),
+                ctx,
+            )),
+    )]
+    pub(super) fn outermost_at(
+        &mut self,
+        path: &Part,
+        at: opentide_core::ByteSpan,
+        ctx: Ctx,
+    ) -> Option<Term> {
         proof! { lemma_still(*self); }
         if !matches!(path.is, Kind::Field(_)) || matches!(ctx, Ctx::Grouped) {
             return None;
         }
-        let place = self.session.place(path.at);
+        let place = self.session.place(at);
         let (input, path) = self.locate(path)?;
         proof_decl! { let ghost was = *self; }
         let name = self.inputs[input].outer(&path, place);
@@ -896,10 +948,16 @@ impl Lowering<'_, '_> {
             lemma_one_grew(was, *self, input as int);
         }
         let name = name?;
-        Some(
-            self.named(input, name.as_str(), ctx)
-                .at(place, self.session.via()),
-        )
+        let made = self.named(input, name.as_str(), ctx);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(place, self.session.via());
+        proof! {
+            lemma_placed(r, bare, read_term(*self, input as int, name@, ctx));
+            assert(read_term(*self, input as int, name@, ctx) == read_term(was, input as int, name@, ctx)) by {
+                assert(input_grows(was.inputs@[input as int], self.inputs@[input as int]));
+            }
+        }
+        Some(r)
     }
 
     /// Whether what a part itself says depends on more than the fields, the

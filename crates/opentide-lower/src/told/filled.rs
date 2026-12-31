@@ -62,6 +62,7 @@ mod node;
 mod once;
 #[cfg(verus_keep_ghost)]
 mod shape;
+pub mod single;
 mod tidy;
 #[cfg(verus_keep_ghost)]
 mod walk;
@@ -393,6 +394,122 @@ proof fn lemma_walked(h: walk::Case, t: formal::Json, deep: nat, there: Scope, y
     assert(says_term(named, x));
     let d = choose|d: nat| (#[trigger] readers(d).term)(named) == Some(x);
     assert((readers(d).term)(named) == Some(x));
+}
+
+/// What the walk holds for the arguments of a row, in the draft's own scope.
+proof fn lemma_row_case(w: World, given: Seq<Given>, at: Scope, args: Seq<Value>) -> (h: walk::Case)
+    requires
+        admits(w.module, w.env),
+        given.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> plainly((#[trigger] given[i]).term.formal()) && stays_worth(
+                w,
+                given[i].term,
+                at,
+                args[i],
+            ),
+    ensures
+        walk::held(h),
+        h.of == formals(given),
+        h.args == args,
+        walk::paired(h, row_scope(args), at, Seq::empty()),
+{
+    let keep = |s: Scope| true;
+    let h = walk::Case {
+        w,
+        row: row_world(w.env, w.module.tokenizers, w.run.now),
+        of: formals(given),
+        at,
+        keep,
+        args,
+    };
+    assert forall|i: int| 0 <= i < args.len() implies plainly((#[trigger] given[i]).term.formal())
+        && forall|here: Scope| #[trigger]
+        walk::kept(here, at, keep) ==> worth(w, given[i].term, here, args[i]) by {
+        assert forall|here: Scope| #[trigger] walk::kept(here, at, keep) implies worth(
+            w,
+            given[i].term,
+            here,
+            args[i],
+        ) by {
+            assert(elsewhere(here, at));
+        }
+    }
+    lemma_held(w, given, at, keep, args, h);
+    lemma_row_paired(h, at);
+    h
+}
+
+/// Where a filled row has a reading, the row of names has one.
+proof fn lemma_row_read(
+    w: World,
+    t: formal::Json,
+    given: Seq<Given>,
+    at: Scope,
+    args: Seq<Value>,
+    r: Term,
+)
+    requires
+        admits(w.module, w.env),
+        tidy(t),
+        given.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> plainly((#[trigger] given[i]).term.formal()) && stays_worth(
+                w,
+                given[i].term,
+                at,
+                args[i],
+            ),
+        r.formal() == filling(t, given),
+        exists|y: means::Term| #[trigger] says_term(r.formal(), y),
+    ensures
+        says_term(filled_with(t, references(args.len())), row_term(t, args.len())),
+{
+    let h = lemma_row_case(w, given, at, args);
+    shape::lemma_filling(t, Spot::Term, Seq::empty(), given);
+    let y = choose|y: means::Term| #[trigger] says_term(r.formal(), y);
+    reveal(says_term);
+    let deep = choose|deep: nat| (#[trigger] readers(deep).term)(r.formal()) == Some(y);
+    walk::lemma_term_filled(h, t, deep, row_scope(args), at, Seq::empty(), y);
+    let named = filled_with(t, references(args.len()));
+    let some = (readers(deep).term)(named)->0;
+    assert(says_term(named, some));
+}
+
+/// The same of a row that is a test.
+proof fn lemma_row_truth_read(
+    w: World,
+    t: formal::Json,
+    given: Seq<Given>,
+    at: Scope,
+    args: Seq<Value>,
+    p: Predicate,
+)
+    requires
+        admits(w.module, w.env),
+        tidy_test(t),
+        given.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> plainly((#[trigger] given[i]).term.formal()) && stays_worth(
+                w,
+                given[i].term,
+                at,
+                args[i],
+            ),
+        p.formal() == filling(t, given),
+        exists|q: means::Predicate| #[trigger] says(p.formal(), q),
+    ensures
+        says(filled_with(t, references(args.len())), row_pred(t, args.len())),
+{
+    let h = lemma_row_case(w, given, at, args);
+    shape::lemma_filling(t, Spot::Pred, Seq::empty(), given);
+    let q = choose|q: means::Predicate| #[trigger] says(p.formal(), q);
+    reveal(says);
+    let deep = choose|deep: nat| (#[trigger] readers(deep).predicate)(p.formal()) == Some(q);
+    walk::lemma_pred_filled(h, t, deep, row_scope(args), at, Seq::empty(), q);
+    let named = filled_with(t, references(args.len()));
+    let some = (readers(deep).predicate)(named)->0;
+    assert(says(named, some));
 }
 
 /// The same for a tidy row that is a test.

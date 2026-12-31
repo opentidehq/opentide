@@ -27,7 +27,7 @@ use super::catalogue::{is_plain, zero_is_plain, zero_of_enum};
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
 #[cfg(verus_keep_ghost)]
-use super::fields::{enum_as, keyed};
+use super::fields::{enum_as, keyed, open_repeats};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
@@ -178,7 +178,8 @@ impl Lowering<'_, '_> {
                     read_typing(*old(self), path),
                     keyed(path.steps@),
                 ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path)))
-                    && typed.list == ends_repeated(all_said(typed.steps@)),
+                    && typed.list == ends_repeated(all_said(typed.steps@)) && typed.open@.len() == typed.steps@.len() && (
+                !keyed(path.steps@) ==> open_repeats(typed.open@, all_said(typed.steps@))),
                 None => located(*old(self), path) is None,
             },
             expr.is matches Kind::Column(table, name) ==> match r {
@@ -537,8 +538,21 @@ pub(super) open spec fn reads(of: Term, x: means::Term) -> bool {
     forall|y: means::Term| #[trigger] says_term(of.formal(), y) ==> y == x
 }
 
+/// Whether a term reads a column of an input that is no stage, which it has by now.
+pub(super) open spec fn reads_column_of(
+    was: Lowering,
+    is: Lowering,
+    of: Term,
+    input: int,
+    name: Text,
+    ctx: Ctx,
+) -> bool {
+    &&& reads(of, read_term(was, input, name, ctx))
+    &&& is.inputs@[input].sets(name)
+}
+
 /// A term at its place is read as the term.
-proof fn lemma_placed(placed: Term, of: Term, x: means::Term)
+pub(super) proof fn lemma_placed(placed: Term, of: Term, x: means::Term)
     requires
         dressed(placed.formal(), of.formal()),
         plainly(of.formal()),
@@ -699,7 +713,7 @@ proof fn lemma_table_worth(
     ) by {}
 }
 
-proof fn lemma_path_worth(
+pub(super) proof fn lemma_path_worth(
     was: Lowering,
     is: Lowering,
     path: reading::Path,

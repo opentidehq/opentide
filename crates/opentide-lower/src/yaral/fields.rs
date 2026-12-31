@@ -234,6 +234,42 @@ impl Path {
     }
 }
 
+#[verus_verify]
+impl Path {
+    /// The list of [`Input::values_below`] and its column's name: `first` is the first
+    /// repeated field, which is not the last step.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn values(&self, profile: &Profile, first: usize, at: ByteSpan) -> Option<(String, Term)> {
+        let innermost = self.open.iter().rposition(|open| *open)?;
+        let (above, below) = self.steps.split_at_checked(first + 1)?;
+        let (levels, rest) = below.split_at_checked(innermost - first)?;
+        if !levels.iter().all(|s| matches!(s, Step::Field { .. })) {
+            return None;
+        }
+        let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
+        // `get` of a list reads each element, and gives one list.
+        for step in levels {
+            list = step_into(list, step, at);
+        }
+        if !levels.is_empty() {
+            list = call("coalesce", vec![list, empty_list()]).at(at, &[]);
+        }
+        if !rest.is_empty() {
+            let element = Term::element("$value").at(at, &[]);
+            let mut value = steps_into(element, rest, self.timed, at);
+            if let Some(zero) = self.zero.term(profile) {
+                value = call("coalesce", vec![value, zero]).at(at, &[]);
+            }
+            list = call("list_map", vec![list])
+                .with("as", "$value")
+                .with("do", value)
+                .at(at, &[]);
+        }
+        Some((format!("$values.{}", written(&self.steps)), list))
+    }
+}
+
 /// Whether each step is a field.
 #[verus_verify]
 fn all_names(steps: &[Step]) -> bool {
@@ -373,6 +409,18 @@ pub(super) open spec fn keyed(raw: Seq<Raw>) -> bool {
     exists|k: int| 0 <= k < raw.len() && (#[trigger] raw[k]) is Key
 }
 
+/// Whether each step that is told as one that reads a whole list is a repeated field, of
+/// which no element is picked. A key tells the steps before it otherwise.
+pub(super) open spec fn open_repeats(open: Seq<bool>, steps: Seq<Said>) -> bool {
+    forall|k: int|
+        0 <= k < open.len() && #[trigger] open[k] ==> (steps[k] matches Said::Field(_, true))
+}
+
+/// Whether no step before the last is a repeated field.
+pub(super) open spec fn lists_last(steps: Seq<Said>) -> bool {
+    forall|i: int| 0 <= i < steps.len() - 1 ==> !(#[trigger] steps[i] matches Said::Field(_, true))
+}
+
 /// Whether a path is an enum to the lowering where the schema says so. What a
 /// key gives is text to the lowering, whatever the schema says of the value.
 pub(super) open spec fn enum_as(found: bool, typing: Typing, keyed: bool) -> bool {
@@ -430,6 +478,7 @@ proof fn lemma_one_more_step(root: super::meaning::asked::Root, raw: Seq<Raw>, i
         all_said(r.steps@) == walked(meant(root), raw@).steps,
         r.list == ends_repeated(all_said(r.steps@)),
         r.open@.len() == r.steps@.len(),
+        !keyed(raw@) ==> open_repeats(r.open@, all_said(r.steps@)),
         enum_as(zero_of_enum(r.zero), typed_by_steps(meant(root), raw@), keyed(raw@)),
         zero_is_plain(r.zero) ==> is_plain(typed_by_steps(meant(root), raw@)),
         typed_as(r.steps@, r.zero, r.list, r.timed, meant(root), raw@),
@@ -469,6 +518,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 meant(root),
                 raw@.take(i as int),
             ),
+            !keyed(raw@.take(i as int)) ==> open_repeats(open@, all_said(steps@)),
             timed && !keyed(raw@.take(i as int)) ==> of_a_time(
                 meant(root),
                 raw@.take(i as int).map_values(|step: Raw| step_of(step)),
@@ -476,7 +526,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         decreases raw@.len() - i,
     ))]
     while i < raw.len() {
-        proof_decl! { let ghost before = all_said(steps@); }
+        proof_decl! { let ghost (before, opened) = (all_said(steps@), open@); }
         proof! { lemma_one_more_step(meant(root), raw@, i as int); }
         proof! {
             assert(raw@.take(i + 1).drop_last() =~= raw@.take(i as int));
@@ -534,6 +584,17 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 let under = raw@.take(i + 1).map_values(|step: Raw| step_of(step));
                 assert(under.drop_last() =~= raw@.take(i as int).map_values(|step: Raw| step_of(step)));
                 assert(under.last() == step_of(raw@[i as int]));
+            }
+        }
+        proof! {
+            if !keyed(raw@.take(i + 1)) {
+                let said = all_said(steps@);
+                assert forall|k: int| 0 <= k < open@.len() && #[trigger] open@[k] implies (said[k] matches Said::Field(_, true)) by {
+                    if k < before.len() {
+                        assert(opened[k]);
+                        assert(before[k] matches Said::Field(_, true));
+                    }
+                }
             }
         }
         i += 1;
@@ -1781,16 +1842,29 @@ impl Input {
     #[verus_spec(r =>
         ensures
             input_grows(*old(self), *final(self)),
+            ends_repeated(all_said(path.steps@)) && lists_last(all_said(path.steps@)) ==> (r matches Some(name)
+                && name@ == written_as(all_said(path.steps@)) && final(self).sets(name@)),
     )]
     pub(super) fn outer(&mut self, path: &Path, at: ByteSpan) -> Option<String> {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= path.steps@.len(),
+                forall|k: int| 0 <= k < i ==> !(said(#[trigger] path.steps@[k]) matches Said::Field(_, true)),
             decreases path.steps@.len() - i,
         ))]
         while i < path.steps.len() && !matches!(path.steps[i], Step::Field { repeated: true, .. }) {
             i += 1;
+        }
+        proof! {
+            let steps = all_said(path.steps@);
+            if ends_repeated(steps) && lists_last(steps) {
+                assert(steps.last() == said(path.steps@[path.steps@.len() - 1]));
+                if i < path.steps@.len() {
+                    assert(steps[i as int] == said(path.steps@[i as int]));
+                }
+                assert(path.steps@.subrange(0, path.steps@.len() as int) =~= path.steps@);
+            }
         }
         if i >= path.steps.len() {
             return None;
@@ -1823,43 +1897,48 @@ impl Input {
     /// the last repeated field picks within each element. Nothing where no
     /// repeated field stands above the last one, or where a place or a key sits
     /// between two repeated fields.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            input_grows(*old(self), *final(self)),
+            (forall|i: int| 0 <= i < path.open@.len() && i + 1 < path.steps@.len() ==> !#[trigger] path.open@[i])
+                ==> r is None,
+    )]
     pub(super) fn values_below(
         &mut self,
         profile: &Profile,
         path: &Path,
         at: ByteSpan,
     ) -> Option<String> {
-        let first = path.open.iter().position(|open| *open)?;
-        let innermost = path.open.iter().rposition(|open| *open)?;
-        let (above, below) = path.steps.split_at_checked(first + 1)?;
-        let (levels, rest) = below.split_at_checked(innermost - first)?;
-        if below.is_empty() || !levels.iter().all(|s| matches!(s, Step::Field { .. })) {
+        let mut first = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                first <= path.open@.len(),
+            decreases path.open@.len() - first,
+        ))]
+        while first < path.open.len() && !path.open[first] {
+            first += 1;
+        }
+        if first >= path.open.len() || first >= path.steps.len() || path.steps.len() - first == 1 {
             return None;
         }
-        self.ask_graph(above);
-        let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
-        // `get` of a list reads each element, and gives one list.
-        for step in levels {
-            list = step_into(list, step, at);
-        }
-        if !levels.is_empty() {
-            list = call("coalesce", vec![list, empty_list()]).at(at, &[]);
-        }
-        if !rest.is_empty() {
-            let element = Term::element("$value").at(at, &[]);
-            let mut value = steps_into(element, rest, path.timed, at);
-            if let Some(zero) = path.zero.term(profile) {
-                value = call("coalesce", vec![value, zero]).at(at, &[]);
-            }
-            list = call("list_map", vec![list])
-                .with("as", "$value")
-                .with("do", value)
-                .at(at, &[]);
-        }
-        let name = format!("$values.{}", written(&path.steps));
+        let (name, list) = path.values(profile, first, at)?;
+        self.ask_graph(slice_subrange(path.steps.as_slice(), 0, first + 1));
         self.zeros.push((name.clone(), empty_list()));
-        self.set(0, &name, list);
+        proof_decl! { let ghost zeroed = *self; }
+        self.set(0, name.as_str(), list);
+        proof! {
+            assert(zeroed.depths == old(self).depths);
+            assert forall|name: Seq<char>| #[trigger] has(*old(self), name) implies has(*self, name) by {
+                if !(self.source is Stage) {
+                    let (d, k) = choose|d: int, k: int|
+                        0 <= d < old(self).depths@.len() && 0 <= k < old(self).depths@[d].0@.len()
+                            && (#[trigger] old(self).depths@[d].0@[k]).0@ == name;
+                    assert(zeroed.depths@[d].0@[k].0@ == name);
+                    assert(zeroed.sets(name));
+                }
+            }
+        }
         Some(name)
     }
 
