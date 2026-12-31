@@ -371,6 +371,7 @@ proof fn fact_not_in_holds_without_the_field(
         values.is == Kind::Array(listed_),
         listed_@.len() == 1,
         literal(q, listed_@[0]) is Some,
+        settled(listed_@[0]),
         field(q, "x"@) == Value::Missing,
     ensures
         filtered(
@@ -405,6 +406,8 @@ proof fn fact_not_in_holds_without_the_field(
     assert(argument(args, "ignoreCase"@) is None);
     assert(plain_name("x"@) == Some("x"@));
     assert(literals(q, listed_@));
+    assert(all_settled(listed_@));
+    assert(parameter_of(field_arg) is None && plain_field(args));
     assert("in"@ != "test"@);
     assert(in_said(q, args) == Some(false));
 }
