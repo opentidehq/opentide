@@ -364,6 +364,8 @@ pub(super) struct Events<'p> {
 }
 
 /// What `match` makes of the joined rows.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Default)]
 pub(super) struct Rest {
     pub(super) keys: Vec<(String, Term)>,

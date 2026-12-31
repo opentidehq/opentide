@@ -74,6 +74,8 @@ mod joins;
 #[cfg(verus_keep_ghost)]
 mod joint;
 #[cfg(verus_keep_ghost)]
+mod kept_once;
+#[cfg(verus_keep_ghost)]
 mod keyed;
 mod kinds;
 #[cfg(verus_keep_ghost)]
@@ -144,6 +146,8 @@ mod trims;
 #[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
+#[cfg(verus_keep_ghost)]
+mod whole;
 #[cfg(verus_keep_ghost)]
 mod windowed;
 mod windows;

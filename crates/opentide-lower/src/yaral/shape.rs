@@ -7,9 +7,13 @@
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::starts;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
@@ -29,8 +33,12 @@ use super::sifted::{
     sifted, sifts, unread,
 };
 #[cfg(verus_keep_ghost)]
+use super::steps::is_step;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
 use crate::made::{each_says, lemma_dressed, pair, says, says_plan};
 use crate::words::BoxRows;
@@ -44,19 +52,53 @@ pub(super) const APART: usize = 8;
 /// terms together. The check of a module takes stack for each, and on a stack
 /// of 1 MB a debug build fails a little above this. A module that nests past it
 /// is written as a box.
+#[verus_verify]
 pub(super) const TALL: usize = 30;
 
 /// The most inputs whose joins are written. Each takes at least one level.
+#[verus_verify]
 pub(super) const INPUTS: usize = TALL;
 
+verus! {
+
+/// Whether a plan is one box: nothing is said of its rows.
+pub(super) open spec fn is_a_box(j: formal::Json) -> bool {
+    exists|members: Seq<(Text, formal::Json)>| #[trigger] is_step(j, "box"@, members)
+}
+
+} // verus!
+
+/// A box that stands for the whole of a query, of what nothing here has.
+#[verus_spec(r =>
+    ensures
+        is_a_box(r.formal()),
+)]
+pub(super) fn whole_box(name: &str, what: &str, at: ByteSpan) -> Plan {
+    let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(what))]);
+    let made = Plan::boxed(of, Vec::new(), BoxRows::Any);
+    proof_decl! { let ghost node = made.formal(); }
+    let r = made.at(at, &[]);
+    proof! {
+        let members = choose|members: Seq<(Text, formal::Json)>| #[trigger] is_node(node, "box"@, members);
+        assert(is_step(r.formal(), "box"@, members));
+    }
+    r
+}
+
 /// The whole query as a box, where its plan would nest too far.
+#[verus_spec(r =>
+    ensures
+        is_a_box(r.formal()),
+)]
 pub(super) fn too_tall(at: ByteSpan) -> Plan {
-    let of = Boxed::new(
-        "yaral.nesting",
-        Why::Unsupported,
-        vec![Argument::Of(Term::text("a plan that nests this deeply"))],
-    );
-    Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[])
+    whole_box("yaral.nesting", "a plan that nests this deeply", at)
+}
+
+/// Whether a plan nests past what a module may.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+pub(super) fn is_tall(plan: &Plan) -> bool {
+    height(plan.draft()) > TALL
 }
 
 /// How many objects of a draft are above one another, counted without
