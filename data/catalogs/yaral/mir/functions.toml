@@ -174,14 +174,14 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["arrays.max"]
-term = '{"call": "coalesce", "args": [{"call": "get", "args": [{"call": "list_sort", "args": [{"arg": 0}]}, {"const": -1}]}, {"const": 0}]}'
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "get", "args": [{"call": "list_sort", "args": [{"arg": 0}]}, {"const": -1}]}], "to": "real"}, {"const": 0.0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
 [[row]]
 of = "function"
 names = ["arrays.min"]
-code = "The first element of the sorted list, without the zeros where asked."
+code = "The first element of the sorted list as a float, without the zeros where asked."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

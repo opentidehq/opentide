@@ -4670,7 +4670,9 @@ impl Lowering<'_, '_> {
                         .with("where", keep);
                 }
                 let first = call_of("get", vec![call_of("list_sort", vec![of]), number(0)]);
-                call_of("coalesce", vec![first, number(0)])
+                let first = crate::cast::number(first).at(place, &[]);
+                let zero = Term::constant(Constant::Real(0.0)).at(place, &[]);
+                call_of("coalesce", vec![first, zero])
             }
             _ => return None,
         })

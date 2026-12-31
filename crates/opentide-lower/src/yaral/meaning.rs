@@ -1165,23 +1165,24 @@ pub open spec fn call_storeys(call: Call) -> nat {
     if name == "strings.length"@ || name == "strings.to_lower"@ || name == "strings.to_upper"@
         || name == "strings.reverse"@ || name == "hash.sha256"@ {
         1
-    } else if name == "arrays.max"@ || name == "arrays.index_to_str"@ || name
-        == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name == "cast.as_string"@
-        || name == "strings.coalesce"@ || name == "strings.split"@ || name == "math.ceil"@ || name
-        == "math.floor"@ || name == "math.sqrt"@ || name == "math.pow"@ || name == "re.regex"@
-        || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name
-        == "timestamp.get_date"@ || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@
-        || name == "timestamp.as_unix_seconds"@ || (name == "arrays.min"@ && one) {
+    } else if name == "arrays.index_to_str"@ || name == "arrays.index_to_int"@ || name
+        == "arrays.index_to_float"@ || name == "cast.as_string"@ || name == "strings.coalesce"@
+        || name == "strings.split"@ || name == "math.ceil"@ || name == "math.floor"@ || name
+        == "math.sqrt"@ || name == "math.pow"@ || name == "re.regex"@ || name
+        == "net.ip_in_range_cidr"@ || name == "strings.contains"@ || name == "timestamp.get_date"@
+        || name == "timestamp.get_hour"@ || name == "timestamp.get_minute"@ || name
+        == "timestamp.as_unix_seconds"@ {
         3
-    } else if name == "arrays.contains"@ || name == "cast.as_bool"@ || name == "cast.as_float"@
-        || name == "math.is_increasing"@ || name == "strings.count_substrings"@ || name
-        == "strings.trim"@ || name == "strings.ltrim"@ || name == "strings.rtrim"@ {
+    } else if name == "arrays.max"@ || (name == "arrays.min"@ && one) || name == "arrays.contains"@
+        || name == "cast.as_bool"@ || name == "cast.as_float"@ || name == "math.is_increasing"@
+        || name == "strings.count_substrings"@ || name == "strings.trim"@ || name
+        == "strings.ltrim"@ || name == "strings.rtrim"@ {
         4
-    } else if name == "arrays.min"@ || (name == "math.round"@ && !one) || name == "arrays.length"@
-        || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
+    } else if (name == "math.round"@ && !one) || name == "arrays.length"@ || name
+        == "strings.starts_with"@ || name == "strings.ends_with"@ || name
         == "timestamp.get_day_of_week"@ {
         5
-    } else if name == "timestamp.get_week"@ {
+    } else if name == "timestamp.get_week"@ || name == "arrays.min"@ {
         6
     } else if name == "timestamp.get_timestamp"@ {
         7

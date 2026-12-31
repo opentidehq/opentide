@@ -421,8 +421,7 @@ fn above_arguments(call: &Call) -> usize {
         || name == "hash.sha256"
     {
         1
-    } else if name == "arrays.max"
-        || name == "arrays.index_to_str"
+    } else if name == "arrays.index_to_str"
         || name == "arrays.index_to_int"
         || name == "arrays.index_to_float"
         || name == "cast.as_string"
@@ -439,10 +438,11 @@ fn above_arguments(call: &Call) -> usize {
         || name == "timestamp.get_hour"
         || name == "timestamp.get_minute"
         || name == "timestamp.as_unix_seconds"
-        || (name == "arrays.min" && one)
     {
         3
-    } else if name == "arrays.contains"
+    } else if name == "arrays.max"
+        || (name == "arrays.min" && one)
+        || name == "arrays.contains"
         || name == "cast.as_bool"
         || name == "cast.as_float"
         || name == "math.is_increasing"
@@ -452,15 +452,14 @@ fn above_arguments(call: &Call) -> usize {
         || name == "strings.rtrim"
     {
         4
-    } else if name == "arrays.min"
-        || (name == "math.round" && !one)
+    } else if (name == "math.round" && !one)
         || name == "arrays.length"
         || name == "strings.starts_with"
         || name == "strings.ends_with"
         || name == "timestamp.get_day_of_week"
     {
         5
-    } else if name == "timestamp.get_week" {
+    } else if name == "timestamp.get_week" || name == "arrays.min" {
         6
     } else if name == "timestamp.get_timestamp" {
         7
