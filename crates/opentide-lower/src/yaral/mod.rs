@@ -35,6 +35,10 @@ mod math;
 pub mod meaning;
 mod named;
 mod numbers;
+#[cfg(verus_keep_ghost)]
+mod own;
+#[cfg(verus_keep_ghost)]
+mod own_rows;
 mod parts;
 mod patterns;
 mod plans;

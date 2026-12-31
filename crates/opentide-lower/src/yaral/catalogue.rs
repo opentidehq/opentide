@@ -6,11 +6,13 @@ use vstd::prelude::*;
 
 use super::fields::{Root, Zero};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{self, Typing, root_message};
+use super::meaning::asked::{self, Step, Typing};
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::field_typing;
+use super::meaning::fields::{start, stepped};
 #[cfg(verus_keep_ghost)]
-use super::spelled::{has_member, member, message_in};
+use super::own::zero_is;
+#[cfg(verus_keep_ghost)]
+use super::spelled::{has_member, message_in};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
@@ -23,14 +25,23 @@ pub(super) struct At(Option<TypeKind<'static>>);
 
 verus! {
 
+/// The type, as the schema of the meaning has it.
+pub(super) uninterp spec fn typing_of(at: At) -> Typing;
+
 /// The message that is looked in, where the type is one.
-pub(super) uninterp spec fn message_of(at: At) -> Option<Text>;
+pub(super) open spec fn message_of(at: At) -> Option<Text> {
+    message_in(typing_of(at))
+}
 
 /// Whether the type is an enum.
-pub(super) uninterp spec fn enum_at(at: At) -> bool;
+pub(super) open spec fn enum_at(at: At) -> bool {
+    typing_of(at) is Enum
+}
 
 /// Whether the type has no letters: a number, a boolean or a message.
-pub(super) uninterp spec fn plain_at(at: At) -> bool;
+pub(super) open spec fn plain_at(at: At) -> bool {
+    is_plain(typing_of(at))
+}
 
 /// Whether a type of the schema has no letters.
 pub(super) open spec fn is_plain(typing: Typing) -> bool {
@@ -63,8 +74,7 @@ pub(super) open spec fn meant(root: Root) -> asked::Root {
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        message_of(r) == Some(root_message(meant(root))),
-        !enum_at(r),
+        typing_of(r) == start(meant(root)),
 )]
 pub(super) fn start_at(root: Root) -> At {
     let (message, _) = Udm::cached().root_for(match root {
@@ -80,9 +90,7 @@ pub(super) fn start_at(root: Root) -> At {
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        message_of(r) is None,
-        !enum_at(r),
-        !plain_at(r),
+        typing_of(r) is Unknown,
 )]
 pub(super) fn nowhere() -> At {
     At(None)
@@ -93,17 +101,7 @@ pub(super) fn nowhere() -> At {
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        (message_of(r.1), r.0) == member(message_of(at), name@),
-        message_of(at) matches Some(message) ==> message_of(r.1) == message_in(
-            field_typing(message, name@).0,
-        ),
-        enum_at(r.1) == (message_of(at) matches Some(message) && field_typing(
-            message,
-            name@,
-        ).0 is Enum),
-        plain_at(r.1) ==> (message_of(at) matches Some(message) && is_plain(
-            field_typing(message, name@).0,
-        )),
+        (typing_of(r.1), r.0) == stepped(typing_of(at), Step::Name(name@)),
 )]
 pub(super) fn field_of(at: At, name: &str) -> (bool, At) {
     let field = match at.0 {
@@ -143,8 +141,8 @@ pub(super) fn is_time(at: At) -> bool {
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        zero_of_enum(r) == (enum_at(at) && !mapped),
-        zero_is_plain(r) ==> plain_at(at) && !mapped,
+        mapped ==> r is Text,
+        !mapped ==> zero_is(r, typing_of(at)),
 )]
 pub(super) fn zero_at(at: At, mapped: bool) -> Zero {
     match at.0 {
@@ -210,7 +208,7 @@ mod tests {
         assert!(is_time(time) && !is_time(metadata) && !is_time(nowhere()));
         for part in ["seconds", "nanos"] {
             let (_, of) = field_of(time, part);
-            assert!(matches!(zero_at(of, false), Zero::Int | Zero::Open));
+            assert_eq!(zero_at(of, false), Zero::Int);
         }
         assert_eq!(zero_at(nowhere(), false), Zero::Open);
         assert_eq!(zero_at(nowhere(), true), Zero::Text);
