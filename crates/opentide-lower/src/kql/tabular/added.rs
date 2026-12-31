@@ -28,7 +28,7 @@ use crate::kql::types::{Columns, Table};
         r == may_be(*of, name@),
     decreases *of,
 )]
-fn may_be_column(of: &Expr, name: &str) -> bool {
+pub(super) fn may_be_column(of: &Expr, name: &str) -> bool {
     match &of.says {
         Says::Name(one) => !matches!(one.stands, Stands::Nothing) || one.text.as_str() == name,
         Says::Plus(of) => may_be_column(of, name),

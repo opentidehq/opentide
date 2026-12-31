@@ -19,17 +19,17 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["ceil"]
 gives = "same"
-term = '{"call": "ceil", "args": [{"arg": 0}]}'
+term = '{"call": "subtract", "args": [{"arg": 0}, {"call": "modulo", "args": [{"arg": 0}, {"const": -1}], "result": "floor"}]}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/ceil and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/ceil and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them; of a double it is a double, however large"
 
 [[row]]
 of = "function"
 names = ["floor"]
 gives = "same"
-term = '{"call": "floor", "args": [{"arg": 0}]}'
+term = '{"call": "subtract", "args": [{"arg": 0}, {"call": "modulo", "args": [{"arg": 0}, {"const": 1}], "result": "floor"}]}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/floor and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/floor and Elasticsearch 9.5.6: a whole number is itself, and so is a list of them; of a double it is a double, however large"
 
 [[row]]
 of = "function"

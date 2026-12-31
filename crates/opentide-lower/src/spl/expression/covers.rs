@@ -150,6 +150,39 @@ proof fn check_minus(cols: Layout, of: Expr)
     }
 }
 
+/// So is `x IN (a)` with a field, a number or a text, `` x IN `m` `` and `x LIKE "a%"`.
+proof fn check_ones(cols: Layout, of: Expr)
+    requires
+        match of.says {
+            Says::Among(x, items) => x.says is Field && items@.len() == 1 && (items@[0].says is Text
+                || items@[0].says is Number || items@[0].says is Field),
+            Says::AmongMacro(x, _) => x.says is Field,
+            Says::Like(x, pattern) => x.says is Field && pattern.says is Text,
+            _ => false,
+        },
+    ensures
+        told_covered(cols, of),
+        told_condition(of),
+{
+    reveal(told_covered);
+    reveal(told_condition);
+    match of.says {
+        Says::Among(x, items) => {
+            assert(is_covered(*x) && is_covered(items@[0]));
+            assert(!checked(*x).1 && !checked(items@[0]).1);
+        },
+        Says::AmongMacro(x, _) => {
+            assert(is_covered(*x));
+            assert(!checked(*x).1);
+        },
+        Says::Like(x, pattern) => {
+            assert(is_covered(*x));
+            assert(checked(*x).0 is Field && checked(*pattern).0 is Str);
+        },
+        _ => {},
+    }
+}
+
 /// So is a name with a point.
 proof fn check_name_with_points(cols: Layout, of: Expr)
     requires
