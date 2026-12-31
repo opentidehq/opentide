@@ -297,8 +297,14 @@ fn fold_number(node: &Expr) -> Option<Folded> {
     }
 }
 
-/// Whether only the index says what a field is beside such a reading, also of an
-/// event that has no value of it.
+/// Whether it is a field with a name. One reached by a place (`args[0]`) is what a script
+/// computes to the meaning, and Elasticsearch refuses it.
+const fn is_named(node: &Expr) -> bool {
+    matches!(node.says, Says::Field { .. })
+}
+
+/// Whether only the index says what a field is beside such a reading, which where the
+/// type is known may be said of an event that has no value of it too.
 #[verus_spec(r => ensures r == is_asked(*of, ordering))]
 const fn is_only_asked(of: &Reading, ordering: bool) -> bool {
     match of {
@@ -824,6 +830,9 @@ impl Lower<'_> {
             literal matches Some(l) ==> literal_in(*right) == Some(l.means()) && is_sound(l),
             followable(*old(self), *left, sign, *right),
             !unordered(*left, sign),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
         ensures
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
@@ -879,12 +888,12 @@ impl Lower<'_> {
         // points: they differ where a character past U+FFFF stands against one of
         // U+E000 and above, which the module cannot order, so it is a box.
         if !matches!(sign, Sign::Eq | Sign::Ne)
-            && !is_field(unsigned(left))
+            && !is_named(unsigned(left))
             && (is_high_text(&literal) || (!reads_a_field(left) && has_high_text(left)))
         {
             return self.not_followed(left, right, sign);
         }
-        if is_field(left) {
+        if is_named(left) {
             if is_minus_zero(&literal) && self.kind(left) == Kind::Unknown {
                 return self.not_followed(left, right, sign);
             }
@@ -1325,7 +1334,7 @@ impl Lower<'_> {
     // names (`minus_zero_unknown`)
     #[verus_verify(external_body)]
     fn is_minus_zero_unknown(&self, left: &Expr, right: &Expr, literal: Option<&Literal>) -> bool {
-        if !is_field(unsigned(left)) || self.kind(unsigned(left)) != Kind::Unknown {
+        if !is_named(unsigned(left)) || self.kind(unsigned(left)) != Kind::Unknown {
             return false;
         }
         let number = match literal {

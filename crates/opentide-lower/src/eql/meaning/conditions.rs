@@ -666,7 +666,7 @@ pub open spec fn minus_zero() -> Value {
 
 /// Whether a field is beside minus zero as a sign says, by Java's order, in which it
 /// is below 0. A field "is taken to hold no minus zero": one that an event has is read
-/// as 0. So nothing is equal to minus zero, a number is below it where it is below 0,
+/// as 0, where the index tells the two apart, since a module has one zero. So nothing is equal to minus zero, a number is below it where it is below 0,
 /// and above it where it is not.
 pub open spec fn beside_minus_zero(q: Asked, v: Value, sign: Sign) -> bool {
     match sign {
