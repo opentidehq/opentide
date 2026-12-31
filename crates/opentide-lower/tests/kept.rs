@@ -1444,8 +1444,9 @@ fn spl_says_which_part_was_too_large_for_a_module() {
     let small = lower("spl", "index=main | eval x=a+b | where x=\"1\"");
     assert!(small.large.is_empty(), "{:?}", small.large);
 
-    // Fields of no known type are added or put together, so each side is written twice.
-    let sum = "a+b+c+d+e+f+g+h+i+j+k+l";
+    // Fields of no known type are added or put together: the sum and the text are both kept,
+    // and each `+` nests both one level deeper.
+    let sum = "a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t";
     let query = format!("index=main | eval x={sum} | where x=\"1\"");
     let large = lower("spl", &query);
     assert!(!large.large.is_empty(), "the chain is a box");

@@ -17,11 +17,14 @@ use super::times::{
     lemma_step_parses, lemma_unmarked_is, lemma_whole_digits, no_step, parses, past_digits,
     reachable, says_step, small, start_in, step_of, takes, white_refused,
 };
+use crate::cast::as_a;
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Duration, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{put_in, says_term};
+use crate::made::{plainly, put_in, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_worth, worth};
 #[cfg(verus_keep_ghost)]
@@ -881,16 +884,39 @@ impl Lowering<'_> {
     }
 }
 
-/// So many seconds.
+/// So many seconds: as many as a length of time holds where that is too many.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        i64::MIN <= seconds * 1_000_000_000 <= i64::MAX ==> forall|w: World, at: Scope| #[trigger]
+            worth(w, r, at, Held::Duration(seconds * 1_000_000_000)),
+)]
 pub(super) fn length(seconds: i64) -> Term {
-    Term::constant(Constant::Duration(Duration::seconds(seconds)))
+    let of = Constant::Duration(Duration::seconds(seconds));
+    proof_decl! { let ghost says = of; }
+    let r = Term::constant(of);
+    proof! {
+        if i64::MIN <= seconds * 1_000_000_000 <= i64::MAX {
+            assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Held::Duration(seconds * 1_000_000_000)) by {
+                lemma_constant_worth(w, says, r, at);
+            }
+        }
+    }
+    r
 }
 
 /// A number of seconds as a length of time.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Held| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, as_kind(v, crate::words::Kind::Duration, Some(1_000_000_000int))),
+)]
 pub(super) fn lasting(of: Term) -> Term {
-    Term::call("cast", vec![of])
-        .with("to", "duration")
-        .with("unit", "1s")
+    as_a(
+        of,
+        crate::words::Kind::Duration,
+        Some(Duration(1_000_000_000)),
+    )
 }
 
 /// `strftime`'s format in the module's letters: `None` where it has a letter

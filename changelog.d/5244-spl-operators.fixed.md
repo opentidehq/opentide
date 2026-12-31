@@ -1,0 +1,3 @@
+- **`opentide explain query` computes SPL's `+` and `%` as Splunk does** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). Measured on Splunk Enterprise 10.6.1:
+  - `k+"a"` puts the two together where `k` is a number that an earlier `eval` stored, or `_time`; it gave nothing.
+  - `a%b` gives nothing where `b` is below zero, as in `7%-2`; it gave `-1`.
