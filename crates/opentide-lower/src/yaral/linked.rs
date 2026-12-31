@@ -7,8 +7,8 @@
 //! the event's time is in the window of the pivot ([`lemma_links_told`]). All the joins together
 //! let some events through where that is so of all of them ([`agreed`]), of any two inputs, so the
 //! order in which the joins are made says nothing ([`lemma_passes_agreed`]). So the joined rows
-//! are the members ([`lemma_linked_rows`]), with no window or that of a pivot; blocks and hops
-//! are in `by_window`.
+//! are the members ([`lemma_linked_rows`]) where `match` has no window; the window of a pivot is
+//! in `by_pivot`, blocks and hops are in `by_window`.
 //!
 //! Ghost only.
 
@@ -2149,15 +2149,14 @@ pub(super) proof fn lemma_plan_feeds(
     f
 }
 
-/// The rows of the joins that `joins` writes are the members of the meaning, where no `match`
-/// has windows of blocks. Nothing is asked of the plans of the joins but that they are those
+/// The rows of the joins that `joins` writes are the members of the meaning, where `match` has no
+/// window: `by_window` is of blocks and hops, `by_pivot` of `before` and `after`. Nothing is asked of the plans of the joins but that they are those
 /// that `Lowering::joined` gives, nor of their keys and tests: what is asked is of each input
 /// alone ([`super::fed::fed_right`], [`placed`]), of the terms of the lines about several
 /// ([`all_told`]), and that the lines that were sorted hold together where the query's do.
 pub(super) proof fn lemma_linked_rows(
     l: Lowering,
     events: Events,
-    window: Option<Window>,
     chain: Chained,
     w: World,
     s: Scope,
@@ -2182,17 +2181,16 @@ pub(super) proof fn lemma_linked_rows(
                 links[i].var,
                 feds[i],
             ) && feds[i].reads.world == w && feds[i].reads.at == s,
-        joined_as(l, events, window, chain, links),
+        joined_as(l, events, None, chain, links),
         spine(j, links, links.len() as int),
         says_plan(j, p),
         within(at, s),
-        window matches Some(of) ==> !in_blocks(of),
-        all_told(l, events, window, chain, vars_of(links), w, s, own_of_feds(feds), x),
+        all_told(l, events, None, chain, vars_of(links), w, s, own_of_feds(feds), x),
         forall|q: Picks| #[trigger]
             all_picks(vars_of(links), options_of(ctx, keep)).contains(q) ==> (each_holds(
                 vars_of(links),
                 held_by(vars_of(links), feds),
-            )(q) && agreed(l, events, window, chain, vars_of(links), w, x, q)) == stands(
+            )(q) && agreed(l, events, None, chain, vars_of(links), w, x, q)) == stands(
                 ctx,
                 member_of(ctx, q),
             ),
@@ -2205,9 +2203,9 @@ pub(super) proof fn lemma_linked_rows(
 {
     let vars = vars_of(links);
     let own = own_of_feds(feds);
-    let meets = may_join(l, events, window, chain, vars, w, x);
+    let meets = may_join(l, events, None, chain, vars, w, x);
     lemma_links_read(j, p, links, links.len() as int);
-    lemma_links_told(l, events, window, chain, vars, w, s, own, x, Value::Missing, links);
+    lemma_links_told(l, events, None, chain, vars, w, s, own, x, Value::Missing, links);
     let of = options_of(ctx, keep);
     assert forall|q: Picks| #[trigger] all_picks(vars, of).contains(q) implies (each_holds(
         vars,
@@ -2215,7 +2213,7 @@ pub(super) proof fn lemma_linked_rows(
     )(q) && passes_upto(vars, meets, links.len() as int)(q)) == stands(ctx, member_of(ctx, q)) by {
         let k = choose|k: int| 0 <= k < all_picks(vars, of).len() && all_picks(vars, of)[k] == q;
         lemma_picks_named(vars, of, k);
-        lemma_passes_agreed(l, events, window, chain, vars, w, s, own, x, q);
+        lemma_passes_agreed(l, events, None, chain, vars, w, s, own, x, q);
     }
     lemma_fed_rows(ctx, keep, w, links, feds, j, p, at, s, meets);
 }

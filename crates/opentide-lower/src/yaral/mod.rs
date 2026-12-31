@@ -22,6 +22,8 @@ mod beside;
 mod boxed;
 mod boxes;
 #[cfg(verus_keep_ghost)]
+mod by_pivot;
+#[cfg(verus_keep_ghost)]
 mod by_window;
 mod captures;
 mod carried;

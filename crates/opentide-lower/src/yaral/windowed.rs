@@ -60,8 +60,13 @@ pub(super) open spec fn under_window(lie: Option<Lie>, start: int, low: Tuple) -
     }
 }
 
+/// Whether a window that a row of an input is in is one of those that hold its time.
+pub(super) open spec fn of_its_time(lie: Option<Lie>, start: int, low: Tuple) -> bool {
+    lie matches Some(l) ==> own_starts(l, time_of()(low.row)).contains(start)
+}
+
 /// Whether a row that a join takes of an input is that of an event and copy in the window that
-/// starts at a time.
+/// starts at a time, which holds the event's.
 pub(super) open spec fn paned_row(
     f: Fed,
     lie: Option<Lie>,
@@ -70,12 +75,48 @@ pub(super) open spec fn paned_row(
     b: Bound,
 ) -> bool {
     exists|low: Tuple| #[trigger]
-        row_is(f.reads, low, b) && u.behind == low.behind && carried_row(
-            f.reads.input,
-            f.names,
-            under_window(lie, start, low).row,
-            u.row,
-        ) && only_carried(f.reads.input, f.names, u.row)
+        row_is(f.reads, low, b) && of_its_time(lie, start, low) && u.behind == low.behind
+            && carried_row(f.reads.input, f.names, under_window(lie, start, low).row, u.row)
+            && only_carried(f.reads.input, f.names, u.row)
+}
+
+/// Whether a value is the start of a window of the meaning.
+pub(super) open spec fn starts_some(ctx: Ctx, asked: Matched, v: Value) -> bool {
+    exists|sp: Span| #[trigger] spans_of(ctx, asked).contains(sp) && v == Value::Time(sp.start)
+}
+
+/// The window of a row that a join takes of events is one of the meaning.
+pub(super) proof fn lemma_pane_known(
+    ctx: Ctx,
+    asked: Matched,
+    var: Text,
+    f: Fed,
+    l: Lie,
+    start: int,
+    u: Tuple,
+    b: Bound,
+)
+    requires
+        clocked(ctx, var, f, Some(l)),
+        variables(ctx.query).contains(var),
+        lies(ctx.base.env, asked, l),
+        rows_of(ctx, var).len() == f.reads.events.len(),
+        paned_row(f, Some(l), start, u, b),
+    ensures
+        starts_some(ctx, asked, Value::Time(start)),
+{
+    let low = choose|low: Tuple| #[trigger]
+        row_is(f.reads, low, b) && of_its_time(Some(l), start, low) && u.behind == low.behind
+            && carried_row(f.reads.input, f.names, under_window(Some(l), start, low).row, u.row)
+            && only_carried(f.reads.input, f.names, u.row);
+    assert(b.row < f.reads.events.len());
+    let t = rows_of(ctx, var)[b.row as int].time->0;
+    assert(timed(low.row, "$time"@, t));
+    assert(time_of()(low.row) == t);
+    lemma_event_time(ctx, var, b.row as int, t);
+    let sp = super::spans::span_at(l, start);
+    super::spans::lemma_own_spans(ctx, asked, l, t, sp);
+    assert(spans_of(ctx, asked).contains(sp));
 }
 
 /// Whether it is that in some window.
@@ -142,12 +183,12 @@ pub(super) open spec fn clocked(ctx: Ctx, var: Text, f: Fed, lie: Option<Lie>) -
 }
 
 /// The time of a row.
-spec fn time_of() -> spec_fn(Record) -> int {
+pub(super) open spec fn time_of() -> spec_fn(Record) -> int {
     |row: Record| column(Value::Map(row), "$time"@)->Time_0
 }
 
 /// The options of a variable that a window keeps are those of all its rows that it keeps.
-proof fn lemma_options_kept(ctx: Ctx, var: Text, keep: spec_fn(Text, Source) -> bool)
+pub(super) proof fn lemma_options_kept(ctx: Ctx, var: Text, keep: spec_fn(Text, Source) -> bool)
     ensures
         options(ctx, var, keep) == options(ctx, var, any_row()).filter(
             |b: Bound| keep(var, rows_of(ctx, var)[b.row as int]),
@@ -571,6 +612,8 @@ proof fn lemma_paned_window(
         assert(over[i] == stamped(l, low[n], start));
         assert(row_is(r, low[n], bs[n]));
         assert(under_window(Some(l), start, low[n]) == over[i]);
+        assert(own_starts(l, times(low[n].row)).contains(start));
+        assert(of_its_time(Some(l), start, low[n]));
         super::spans::lemma_stamped(l, low[n], start);
         assert(rows[i].behind == low[n].behind);
         assert(paned_row(f, Some(l), start, rows[i], bs[n]));
@@ -605,6 +648,13 @@ proof fn lemma_paned_window(
         assert(is(few[i], bs.filter(kept)[i]));
         assert(row_is(r, few[i], bs.filter(kept)[i]));
         super::spans::lemma_stamped(l, few[i], sp.start);
+        assert(of_its_time(Some(l), sp.start, few[i])) by {
+            assert(low.filter(near).contains(few[i]));
+            low.lemma_filter_contains_rev(near, few[i]);
+            let m = choose|m: int| 0 <= m < low.len() && low[m] == few[i];
+            assert(all_intervals(ctx).contains((times(low[m].row), times(low[m].row))));
+            super::spans::lemma_own_spans(ctx, window, l, times(low[m].row), sp);
+        }
     }
 }
 

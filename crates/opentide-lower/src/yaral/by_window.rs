@@ -33,7 +33,9 @@ use super::fed::{Fed, fed_right, held_by, own_hold};
 use super::fields::Input;
 use super::fits::{has_own, read_term};
 use super::joins::{events_at, in_blocks, inputs_of, joined_as, link_on, may_time, of_window};
-use super::joint::{lemma_above_apart, lemma_joint_rows, named_apart, of_placeholder, rows_apart};
+use super::joint::{
+    lemma_above_apart, lemma_joint_rows, named_apart, of_placeholder, row_of_pick, rows_apart,
+};
 use super::linked::{
     Chained, Said, agreed, all_told, given_to, held_of, held_told, input_at, inputs_at,
     lemma_carried_name, lemma_column_at, lemma_left, lemma_link_tells, lemma_links_read,
@@ -58,8 +60,8 @@ use super::query::{Events, Window};
 use super::read_rows::row_is;
 use super::spans::{Lie, lies};
 use super::windowed::{
-    any_row, clocked, feeds_paned, in_pane, lemma_paned_rows, of_some_pane, paned_in_some,
-    paned_row, under_window,
+    any_row, clocked, feeds_paned, in_pane, lemma_pane_known, lemma_paned_rows, of_some_pane,
+    paned_in_some, paned_row, starts_some, under_window,
 };
 use super::{Ctx, Lowering};
 use crate::form::{Predicate, Term};
@@ -270,7 +272,7 @@ pub(super) open spec fn reached(
 }
 
 /// Such a row is that of some picks.
-proof fn lemma_reached_joint(
+pub(super) proof fn lemma_reached_joint(
     w: World,
     links: Seq<Link>,
     s: Scope,
@@ -618,7 +620,7 @@ proof fn lemma_pane_start(f: Fed, l: Lie, start: int, u: Tuple, b: Bound)
 }
 
 /// Two rows as one have the columns of each input as the one of them that has it.
-proof fn lemma_beside_columns(
+pub(super) proof fn lemma_beside_columns(
     inputs: Seq<Input>,
     vars: Seq<Text>,
     all: spec_fn(int, Tuple, Bound) -> bool,
@@ -1053,7 +1055,7 @@ proof fn lemma_window_agrees(
 }
 
 /// The parts of what is told that the lemmas below ask alone.
-proof fn lemma_told_shape(
+pub(super) proof fn lemma_told_shape(
     l: Lowering,
     events: Events,
     window: Window,
@@ -1081,7 +1083,8 @@ proof fn lemma_told_shape(
 /// The rows of the joins of a query with windows of blocks or hops that are in one window of the
 /// meaning are its members there: the rows that meet the section among the events that the
 /// window keeps. And in each row of the joins the events are all in one window, so those are
-/// the rows with that window's start in the `$ws` of any of them.
+/// the rows with that window's start in the `$ws` of any of them. No row has a `$ws` that is no
+/// window's start (`starts_some`), so the rows of the windows of the meaning are all there are.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_window_rows(
     l: Lowering,
@@ -1133,7 +1136,12 @@ pub(super) proof fn lemma_window_rows(
         ) && forall|i: int, k: int|
             0 <= i < rows.len() && 0 <= k < links.len() && #[trigger] panes[k] is Some
                 ==> all_start(feds, panes, sp.start)(links.len() as int, #[trigger] rows[i]) == (
-            value_at(rows[i].row, above(input_at(l, chain, k), "$ws"@)) == Value::Time(sp.start)),
+            value_at(rows[i].row, above(input_at(l, chain, k), "$ws"@)) == Value::Time(sp.start))
+                && starts_some(
+                ctx,
+                asked,
+                value_at(rows[i].row, above(input_at(l, chain, k), "$ws"@)),
+            ),
 {
     hide(all_told);
     hide(joined_as);
@@ -1181,8 +1189,29 @@ pub(super) proof fn lemma_window_rows(
                 && #[trigger] panes[k] is Some implies whole(n, #[trigger] rows[i]) == (value_at(
             rows[i].row,
             above(input_at(l, chain, k), "$ws"@),
-        ) == Value::Time(sp.start)) by {
+        ) == Value::Time(sp.start)) && starts_some(
+            ctx,
+            asked,
+            value_at(rows[i].row, above(input_at(l, chain, k), "$ws"@)),
+        ) by {
             assert(reach(rows[i]));
+            assert(links[k].var == vars[k]);
+            assert(vars.to_set().contains(vars[k]));
+            lemma_start_known(
+                l,
+                chain,
+                window,
+                w,
+                s,
+                ctx,
+                asked,
+                lie,
+                links,
+                feds,
+                panes,
+                rows[i],
+                k,
+            );
             lemma_start_whole(
                 l,
                 events,
@@ -1203,6 +1232,56 @@ pub(super) proof fn lemma_window_rows(
             );
         }
     }
+}
+
+/// The start that a row of the joins has of an event is that of a window of the meaning.
+proof fn lemma_start_known(
+    l: Lowering,
+    chain: Chained,
+    window: Window,
+    w: World,
+    s: Scope,
+    ctx: MeansCtx,
+    asked: Matched,
+    lie: Lie,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    t: Tuple,
+    k: int,
+)
+    requires
+        paned_right(l, chain, window, w, s, ctx, asked, lie, links, feds, panes),
+        links.len() == chain.len(),
+        vars_of(links).no_duplicates(),
+        named_apart(inputs_at(l, chain)),
+        rows_apart(inputs_at(l, chain), all_panes(feds, panes)),
+        reached(w, links, s, all_panes(feds, panes), links.len() as int, t),
+        0 <= k < links.len(),
+        variables(ctx.query).contains(links[k].var),
+        panes[k] is Some,
+    ensures
+        starts_some(ctx, asked, value_at(t.row, above(input_at(l, chain, k), "$ws"@))),
+{
+    hide(reached);
+    let all = all_panes(feds, panes);
+    let vars = vars_of(links);
+    let n = links.len() as int;
+    let p = lemma_reached_joint(w, links, s, all, n, t);
+    let rows = lemma_joint_rows(inputs_at(l, chain), vars, all, n, t, p);
+    assert(row_of_pick(vars, all, rows, p, k));
+    let b = p[vars[k]];
+    let f = feds[k];
+    assert(f.reads.input == input_at(l, chain, k));
+    assert(inputs_at(l, chain)[k] == input_at(l, chain, k));
+    let start = choose|start: int| #[trigger] paned_row(f, panes[k], start, rows[k], b);
+    assert(fed_right(ctx, any_row(), links[k].var, f));
+    lemma_pane_start(f, lie, start, rows[k], b);
+    lemma_pane_known(ctx, asked, links[k].var, f, lie, start, rows[k], b);
+    assert(value_at(t.row, above(inputs_at(l, chain)[k], "$ws"@)) == value_at(
+        rows[k].row,
+        above(inputs_at(l, chain)[k], "$ws"@),
+    ));
 }
 
 /// A row of the joins is in a window if any one of its events is.
@@ -1448,7 +1527,7 @@ proof fn lemma_inputs_inside(
 }
 
 /// The keys and tests of the joins, of the rows of every window and of those in one.
-proof fn lemma_links_inside(
+pub(super) proof fn lemma_links_inside(
     l: Lowering,
     events: Events,
     window: Window,

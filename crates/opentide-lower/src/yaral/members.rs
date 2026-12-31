@@ -308,24 +308,66 @@ pub(super) proof fn lemma_joined_members(
             order.len() as int,
         ).map_values(|p: Picks| member_of(ctx, p)).to_multiset(),
 {
+    let any = |p: Picks| true;
+    lemma_joined_only(ctx, keep, order, hold, meets, any);
+    opentide_semantics::algebra::seqs::lemma_filter_all(
+        joined(ctx, keep),
+        |m: Member| any(m.picks),
+    );
+}
+
+/// The same of those members of whose picks something more is asked.
+pub(super) proof fn lemma_joined_only(
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    order: Seq<Text>,
+    hold: spec_fn(Text, Bound) -> bool,
+    meets: spec_fn(int, Picks) -> bool,
+    only: spec_fn(Picks) -> bool,
+)
+    requires
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        order.no_duplicates(),
+        order.to_set() == variables(ctx.query).to_set(),
+        forall|p: Picks| #[trigger]
+            all_picks(order, options_of(ctx, keep)).contains(p) ==> (each_holds(order, hold)(p)
+                && passes_upto(order, meets, order.len() as int)(p)) == (stands(
+                ctx,
+                member_of(ctx, p),
+            ) && only(p)),
+    ensures
+        joined(ctx, keep).filter(|m: Member| only(m.picks)).to_multiset() == chosen(
+            order,
+            sifted_of(options_of(ctx, keep), hold),
+            meets,
+            order.len() as int,
+        ).map_values(|p: Picks| member_of(ctx, p)).to_multiset(),
+{
     let of = options_of(ctx, keep);
     let vars = variables(ctx.query);
     let make = |p: Picks| member_of(ctx, p);
-    let good = |p: Picks| stands(ctx, member_of(ctx, p));
+    let first_good = |p: Picks| stands(ctx, member_of(ctx, p));
+    let good = |p: Picks| stands(ctx, member_of(ctx, p)) && only(p);
     let n = order.len() as int;
     // The members, in the order in which the meaning counts the variables.
     let all = all_picks(vars, of);
     assert(all == picks_of(vars, of, may_lack(ctx.query)));
     lemma_meeting(ctx, all);
-    let met = all.filter(good).map_values(make);
+    let met = all.filter(first_good).map_values(make);
     assert forall|i: int| 0 <= i < met.len() implies (#[trigger] met[i]).picks.dom()
         == vars.to_set() by {
-        all.lemma_filter_contains_rev(good, all.filter(good)[i]);
-        let k = choose|k: int| 0 <= k < all.len() && all[k] == all.filter(good)[i];
+        all.lemma_filter_contains_rev(first_good, all.filter(first_good)[i]);
+        let k = choose|k: int| 0 <= k < all.len() && all[k] == all.filter(first_good)[i];
         lemma_picks_named(vars, of, k);
     }
     lemma_unextended(met, vars.to_set());
     assert(joined(ctx, keep) == met);
+    let of_member = |m: Member| only(m.picks);
+    opentide_semantics::algebra::seqs::lemma_filter_map(all.filter(first_good), make, of_member);
+    lemma_filter_same(all.filter(first_good), |p: Picks| of_member(make(p)), only);
+    super::sifted::lemma_kept_twice(all, first_good, only, good);
+    assert(met.filter(of_member) == all.filter(good).map_values(make));
     // The same in the order of the joins.
     lemma_variables_once(ctx);
     lemma_picks_permuted(vars, order, of);
@@ -387,8 +429,50 @@ pub(super) proof fn lemma_members_rows(
     ensures
         matched(rows, joined(ctx, keep), row_of_member(ctx, vars, own)),
 {
+    let any = |p: Picks| true;
+    lemma_members_only(ctx, keep, vars, rows, own, hold, meets, any);
+    opentide_semantics::algebra::seqs::lemma_filter_all(
+        joined(ctx, keep),
+        |m: Member| any(m.picks),
+    );
+}
+
+/// The same of those members of whose picks something more is asked.
+pub(super) proof fn lemma_members_only(
+    ctx: Ctx,
+    keep: spec_fn(Text, Source) -> bool,
+    vars: Seq<Text>,
+    rows: Seq<Tuple>,
+    own: spec_fn(int, Tuple, Bound) -> bool,
+    hold: spec_fn(Text, Bound) -> bool,
+    meets: spec_fn(int, Picks) -> bool,
+    only: spec_fn(Picks) -> bool,
+)
+    requires
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        vars.no_duplicates(),
+        vars.to_set() == variables(ctx.query).to_set(),
+        matched(
+            rows,
+            chosen(vars, sifted_of(options_of(ctx, keep), hold), meets, vars.len() as int),
+            joint(vars, own, vars.len() as int),
+        ),
+        forall|p: Picks| #[trigger]
+            all_picks(vars, options_of(ctx, keep)).contains(p) ==> (each_holds(vars, hold)(p)
+                && passes_upto(vars, meets, vars.len() as int)(p)) == (stands(
+                ctx,
+                member_of(ctx, p),
+            ) && only(p)),
+    ensures
+        matched(
+            rows,
+            joined(ctx, keep).filter(|m: Member| only(m.picks)),
+            row_of_member(ctx, vars, own),
+        ),
+{
     let n = vars.len() as int;
-    lemma_joined_members(ctx, keep, vars, hold, meets);
+    lemma_joined_only(ctx, keep, vars, hold, meets, only);
     let picks = chosen(vars, sifted_of(options_of(ctx, keep), hold), meets, n);
     let is = joint(vars, own, n);
     let ps = choose|ps: Seq<Picks>| #[trigger]
