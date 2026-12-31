@@ -3,3 +3,4 @@
 //!
 //! Only ghost code: a normal build has none of it.
 pub mod groups;
+pub mod members;
