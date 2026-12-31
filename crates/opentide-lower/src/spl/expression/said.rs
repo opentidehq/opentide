@@ -208,6 +208,32 @@ pub(in crate::spl) proof fn lemma_number_said(
     }
 }
 
+/// A text the search writes: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_text_made(on: On, of: Expr, text: Seq<char>)
+    requires
+        of.says matches Says::Text(t) && t@ == text,
+    ensures
+        told_made(on, of) == (Meant { v: Value::Str(text), ty: Ty::Str }),
+{
+    reveal(told_made);
+}
+
+/// A text the search writes: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_text_known(on: On, of: Expr, text: Seq<char>)
+    requires
+        of.says matches Says::Text(t) && t@ == text,
+    ensures
+        told_known(on.cols, of) == column(Kind::Str, false),
+        told_type(of) is Str,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
+}
+
 /// A text the search writes: what the meaning says of it.
 #[verifier::spinoff_prover]
 proof fn lemma_text_is(on: On, of: Expr, text: Seq<char>)
@@ -219,10 +245,8 @@ proof fn lemma_text_is(on: On, of: Expr, text: Seq<char>)
         told_type(of) is Str,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
-    reveal(told_type);
+    lemma_text_made(on, of, text);
+    lemma_text_known(on, of, text);
 }
 
 /// A text the search writes, as the term of it.
@@ -267,6 +291,35 @@ spec fn any_on(cols: Layout) -> On {
     On { cols, ..arbitrary() }
 }
 
+/// A name in quotes, or one with no point: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_field_made(on: On, of: Expr, name: Seq<char>)
+    requires
+        names(of, name),
+    ensures
+        told_made(on, of) == (Meant { v: field(on, name), ty: Ty::Field }),
+{
+    reveal(told_made);
+}
+
+/// A name in quotes, or one with no point: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_field_known(on: On, of: Expr, name: Seq<char>)
+    requires
+        names(of, name),
+    ensures
+        told_known(on.cols, of) == column(
+            known_of(on.cols, name).kind,
+            known_of(on.cols, name).list,
+        ),
+        told_type(of) is Field,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
+}
+
 /// A name in quotes, or one with no point: what the meaning says of it.
 #[verifier::spinoff_prover]
 proof fn lemma_field_is(on: On, of: Expr, name: Seq<char>)
@@ -281,10 +334,8 @@ proof fn lemma_field_is(on: On, of: Expr, name: Seq<char>)
         told_type(of) is Field,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
-    reveal(told_type);
+    lemma_field_made(on, of, name);
+    lemma_field_known(on, of, name);
 }
 
 /// Whether an expression is one field, by its name.
@@ -812,6 +863,32 @@ pub(in crate::spl) proof fn lemma_plain_is(kind: Kind, list: bool, v: Value)
     }
 }
 
+/// `` `m` ``, a macro nobody gave: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_macro_made(on: On, of: Expr, called: Called)
+    requires
+        of.says matches Says::Macro(c) && c == called,
+    ensures
+        told_made(on, of) == boxed(on, macro_name(called), macro_args(on, called), false),
+{
+    reveal(told_made);
+}
+
+/// `` `m` ``, a macro nobody gave: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_macro_known(on: On, of: Expr, called: Called)
+    requires
+        of.says matches Says::Macro(c) && c == called,
+    ensures
+        told_known(on.cols, of) == column(Kind::Text, true),
+        told_type(of) is Any,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
+}
+
 /// `` `m` ``, a macro nobody gave: what the meaning says of it.
 #[verifier::spinoff_prover]
 proof fn lemma_macro_is(on: On, of: Expr, called: Called)
@@ -823,10 +900,8 @@ proof fn lemma_macro_is(on: On, of: Expr, called: Called)
         told_type(of) is Any,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
-    reveal(told_type);
+    lemma_macro_made(on, of, called);
+    lemma_macro_known(on, of, called);
 }
 
 /// What the box of a macro is given.
@@ -908,6 +983,32 @@ pub(in crate::spl) proof fn lemma_macro_said(
     }
 }
 
+/// A part that no module says: what it gives.
+#[verifier::spinoff_prover]
+proof fn lemma_unread_made(on: On, of: Expr, name: Seq<char>, reads: Seq<Read>)
+    requires
+        of.says matches Says::Unread(n, parts) && n@ == name && parts@ == reads,
+    ensures
+        told_made(on, of) == unread_box(on, name, reads),
+{
+    reveal(told_made);
+}
+
+/// A part that no module says: what is known of it.
+#[verifier::spinoff_prover]
+proof fn lemma_unread_known(on: On, of: Expr, name: Seq<char>, reads: Seq<Read>)
+    requires
+        of.says matches Says::Unread(n, parts) && n@ == name && parts@ == reads,
+    ensures
+        told_known(on.cols, of) == column(Kind::Text, true),
+        told_type(of) is Any,
+        !told_condition(of),
+{
+    reveal(told_known);
+    reveal(told_condition);
+    reveal(told_type);
+}
+
 /// A part that no module says: what the meaning says of it.
 #[verifier::spinoff_prover]
 proof fn lemma_unread_is(on: On, of: Expr, name: Seq<char>, reads: Seq<Read>)
@@ -919,10 +1020,8 @@ proof fn lemma_unread_is(on: On, of: Expr, name: Seq<char>, reads: Seq<Read>)
         told_type(of) is Any,
         !told_condition(of),
 {
-    reveal(told_made);
-    reveal(told_known);
-    reveal(told_condition);
-    reveal(told_type);
+    lemma_unread_made(on, of, name, reads);
+    lemma_unread_known(on, of, name, reads);
 }
 
 /// A part that no module says, as its box.
