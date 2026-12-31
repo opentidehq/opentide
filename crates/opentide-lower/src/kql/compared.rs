@@ -26,9 +26,9 @@ use vstd::prelude::*;
 use vstd::utf8::is_ascii_chars;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::texts::{
-    Member, among as among_of, equals_member, listed_members, of_members, set_box, spread_all,
-};
+use super::found::all_plain_texts;
+#[cfg(verus_keep_ghost)]
+use super::listed::{among_texts, are_texts, are_worth, equal_shape, lemma_among_texts};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
     as_written, asks, both_of, compared as compared_values, compared_sides, compared_to,
@@ -745,9 +745,9 @@ pub(super) fn between(
 
 /// `a in (…)` and `a !in (…)`: whether it is one of the values.
 ///
-/// What it gives is said of one text that the query writes, beside a tested
-/// text with no list in it: [`among_one`]. The other lists are said of nothing
-/// yet.
+/// What it gives is said of texts that the query writes, beside a tested text
+/// with no list in it ([`super::listed::among_texts`]). The other lists are said of
+/// nothing yet.
 // unproved(pending #5243): KQL compares each member by its own type, and reads
 // the left side anew for each; one test converts the left side once, by the
 // first member that has one type, and has one `elements` and `missing` for all.
@@ -756,13 +756,11 @@ pub(super) fn between(
         plainly(left.0.formal()),
         forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).0.formal()),
     ensures
-        values@.len() == 1 && (written@ == "in"@ || written@ == "!in"@) ==> forall|q: Asked, w: World, at: Scope, a: Comes, s: Text|
-            #![trigger asks(q, w, at), worth_any(w, left.0, at, a), worth_any(w, values@[0].0, at, just(Value::Str(s)))]
+        values@.len() > 0 && (written@ == "in"@ || written@ == "!in"@) && left.1 == Type::Str ==> forall|q: Asked, w: World, at: Scope, a: Comes, ss: Seq<Text>|
+            #![trigger asks(q, w, at), worth_any(w, left.0, at, a), are_texts(values@, ss)]
             q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, left.0, at, a)
-                && worth_any(w, values@[0].0, at, just(Value::Str(s)))
-                && left.1 == Type::Str && values@[0].1 == Type::Str
-                && constant_in(values@[0].0) == Some(Value::Str(s)) && no_list(a, false)
-                ==> may_be(w, r, at, among_text(q, written@, a, constant_in(left.0), s)),
+                && are_texts(values@, ss) && are_worth(w, at, values@, ss) && no_list(a, false)
+                ==> may_be(w, r, at, among_texts(q, written@, a, constant_in(left.0), ss)),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub(super) fn among(
@@ -837,34 +835,34 @@ pub(super) fn among(
     proof! {
         reveal_strlit("in");
         reveal_strlit("!");
-        assert forall|q: Asked, w: World, at: Scope, a: Comes, s: Text|
-            #![trigger asks(q, w, at), worth_any(w, x, at, a), worth_any(w, given[0].0, at, just(Value::Str(s)))]
-            given.len() == 1 && (written@ == "in"@ || written@ == "!in"@) && q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a)
-                && worth_any(w, given[0].0, at, just(Value::Str(s)))
-                && lt == Type::Str && given[0].1 == Type::Str
-                && constant_in(given[0].0) == Some(Value::Str(s)) && no_list(a, false)
-            implies may_be(w, r, at, among_text(q, written@, a, constant_in(x), s)) by {
+        assert forall|q: Asked, w: World, at: Scope, a: Comes, ss: Seq<Text>|
+            #![trigger asks(q, w, at), worth_any(w, x, at, a), are_texts(given, ss)]
+            given.len() > 0 && (written@ == "in"@ || written@ == "!in"@) && lt == Type::Str && q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a)
+                && are_texts(given, ss) && are_worth(w, at, given, ss) && no_list(a, false)
+            implies may_be(w, r, at, among_texts(q, written@, a, constant_in(x), ss)) by {
             lemma_in_negated(written@, negated);
             assert(!run_time) by {
                 if run_time {
                     let k = choose|k: int| 0 <= k < given.len() && loose((#[trigger] given[k]).1);
-                    assert(k == 0);
+                    assert(given[k].1 == Type::Str);
                 }
             }
-            lemma_const_str(given[0].0, s);
-            assert(!neither) by {
-                assert(listed =~= seq![given[0].0]);
+            assert(given[0].1 == Type::Str);
+            assert(listed =~= given.map_values(|one: (Term, Type)| one.0)) by {
+                assert forall|i: int| 0 <= i < given.len() implies listed[i] == given[i].0 by {
+                    assert(given[i].1 == Type::Str);
+                }
             }
-            assert(listed =~= seq![given[0].0]);
+            assert(!neither) by {
+                if neither {
+                    let k = choose|k: int| 0 <= k < listed.len() && super::convert::null_in(#[trigger] listed[k]);
+                    assert(given[k].1 == Type::Str);
+                    lemma_const_str(given[k].0, ss[k]);
+                }
+            }
             assert(y == x);
             assert(third == first);
-            if written@ == "in"@ {
-                assert(r.formal() == dressed);
-                lemma_among_one(q, w, at, x, given[0].0, listed, first, dressed, r, a, s);
-            } else {
-                assert(put_in(dressed, "negated"@, formal::Json::Bool(true), r.formal()));
-                lemma_among_not_one(q, w, at, x, given[0].0, listed, first, dressed, r, a, s);
-            }
+            lemma_among_texts(q, w, at, x, given, first, dressed, r, a, written@, ss);
         }
     }
     r
@@ -1017,6 +1015,7 @@ fn read_anyway(profile: &Profile, of: (Term, Type), gives: bool, parts: &mut Vec
 #[verus_spec(r =>
     ensures
         forall|s: Text| #[trigger] one_text(values@, s) && is_ascii_chars(s) ==> r.formal() == MeansCase::Ascii.formal(),
+        all_plain_texts(values@) ==> r.formal() == MeansCase::Ascii.formal(),
 )]
 pub(super) fn folds(profile: &Profile, values: &[Term]) -> Choice<Case> {
     let mut ascii = true;
@@ -1026,6 +1025,7 @@ pub(super) fn folds(profile: &Profile, values: &[Term]) -> Choice<Case> {
         invariant
             i <= values@.len(),
             forall|s: Text| #[trigger] one_text(values@, s) && is_ascii_chars(s) ==> ascii,
+            all_plain_texts(values@) ==> ascii,
         decreases values@.len() - i,
     ))]
     while i < values.len() {
@@ -1128,32 +1128,8 @@ pub(super) open spec fn one_text(values: Seq<Term>, s: Text) -> bool {
     values.len() == 1 && constant_in(values[0]) == Some(Value::Str(s))
 }
 
-/// What `s in ("…")` may give, of a tested text with the outcomes `a`, whose
-/// constant is `lc`, and one text that the query writes: the meaning's `among`.
-pub(super) open spec fn among_one(q: Asked, a: Comes, lc: Option<Value>, s: Text) -> May {
-    among_text(q, "in"@, a, lc, s)
-}
-
-/// The same for `in` or `!in`.
-pub(super) open spec fn among_text(
-    q: Asked,
-    written: Text,
-    a: Comes,
-    lc: Option<Value>,
-    s: Text,
-) -> May {
-    among_of(
-        q,
-        written,
-        a,
-        Type::Str,
-        lc,
-        listed_members(seq![just(Value::Str(s))], seq![(Type::Str, true)]),
-    )
-}
-
 /// A term of a text that the meaning reads is written as that text.
-proof fn lemma_const_str(of: Term, s: Text)
+pub(super) proof fn lemma_const_str(of: Term, s: Text)
     requires
         constant_in(of) == Some(Value::Str(s)),
     ensures
@@ -1173,55 +1149,6 @@ proof fn lemma_const_str(of: Term, s: Text)
         formal::Json::List(_) => {},
         formal::Json::Object(_) => {},
     }
-}
-
-/// `any` of one outcome is it.
-proof fn lemma_any_of_one(may: May, f: Fate<Said>)
-    requires
-        may(f),
-    ensures
-        any_of(seq![may])(f),
-{
-    let fates = seq![f];
-    assert(drawn(seq![may], fates));
-    reveal_with_fuel(each_of, 3);
-    if let Ok(c) = f {
-        assert(Seq::<Said>::empty().push(c) =~= seq![c]);
-        lemma_any_one(c);
-    }
-    assert(joined_any(fates) == f);
-}
-
-/// One written text is a member of the set, and `in` of it is `==` with it.
-proof fn lemma_among_member(q: Asked, a: Comes, lc: Option<Value>, s: Text, t: Fate<Said>)
-    requires
-        compared_to(q, "=="@, a, Type::Str, just(Value::Str(s)), Type::Str, Some(Value::Str(s)))(t),
-    ensures
-        among_one(q, a, lc, s)(t),
-{
-    reveal_strlit("in");
-    let v = Value::Str(s);
-    let m = Member { value: v, ty: Type::Str, written: true, tabled: false };
-    let fates = seq![Ok::<Value, Stop>(v)];
-    let kinds = seq![(Type::Str, true)];
-    let members = listed_members(seq![just(v)], kinds);
-    assert(just(v)(fates[0]));
-    assert(fates.drop_last() =~= Seq::<Fate<Value>>::empty());
-    assert(kinds.drop_last() =~= Seq::<(Type, bool)>::empty());
-    assert(spread_all(fates, kinds, false) == Ok::<Seq<Member>, Stop>(seq![m])) by {
-        reveal_with_fuel(spread_all, 3);
-        assert(Seq::<Member>::empty().push(m) =~= seq![m]);
-    }
-    assert(members(Ok(seq![m])));
-    let equal = |list: Seq<Member>|
-        any_of(list.map_values(|m: Member| equals_member(q, a, Type::Str, lc, m)));
-    assert(seq![m].map_values(|m: Member| equals_member(q, a, Type::Str, lc, m)) =~= seq![
-        equals_member(q, a, Type::Str, lc, m),
-    ]);
-    lemma_any_of_one(equals_member(q, a, Type::Str, lc, m), t);
-    assert(equal(seq![m])(t));
-    let boxed = set_box(q, "in"@, a, Type::Str, members);
-    assert(among_of(q, "in"@, a, Type::Str, lc, members)(t));
 }
 
 /// `in` is not written negated and `!in` is.
@@ -1247,243 +1174,27 @@ proof fn lemma_in_negated(written: Text, negated: bool)
     }
 }
 
-/// A comparison with `!=` is the negation of one with `==`, for two texts.
-proof fn lemma_negated_compared(q: Asked, a: Comes, b: Comes, t: Fate<Said>)
+/// What the test that `==` is of one text gives, KQL's `==` may.
+pub(super) proof fn lemma_one_text(q: Asked, x: Term, needle: Term, a: Comes, s: Text)
     requires
-        compared_values(q, "!="@, a, Type::Str, b, Type::Str)(t),
-    ensures
-        crate::told::exact::not_of(compared_values(q, "=="@, a, Type::Str, b, Type::Str))(t),
-{
-    reveal_strlit("==");
-    reveal_strlit("!=");
-    reveal_strlit("<>");
-    let ne = |x: Value, y: Value| related_values(q, "!="@, one(x), one(y));
-    let eqf = |x: Value, y: Value| related_values(q, "=="@, one(x), one(y));
-    assert(both_of(a, b, ne)(t));
-    let (fx, fy) = choose|x: Fate<Value>, y: Fate<Value>| #[trigger]
-        pair(a, b, x, y) && match both(x, y) {
-            Err(stop) => t == Err::<Said, Stop>(stop),
-            Ok((u, v)) => ne(u, v)(t),
-        };
-    match both(fx, fy) {
-        Err(stop) => {
-            let g = Err::<Said, Stop>(stop);
-            assert(both_of(a, b, eqf)(g));
-            assert(compared_values(q, "=="@, a, Type::Str, b, Type::Str)(g));
-            assert(crate::told::exact::turned(g) == t);
-        },
-        Ok((u, v)) => {
-            let tx = t->Ok_0;
-            let g = Ok::<Said, Stop>(opentide_semantics::truth::not(tx));
-            assert(t == Ok::<Said, Stop>(tx));
-            assert(eqf(u, v)(g));
-            assert(both_of(a, b, eqf)(g));
-            assert(compared_values(q, "=="@, a, Type::Str, b, Type::Str)(g));
-            assert(crate::told::exact::turned(g) == t);
-        },
-    }
-}
-
-/// One written text is a member of the set, and `!in` of it is `!=` with it.
-proof fn lemma_among_not_member(q: Asked, a: Comes, lc: Option<Value>, s: Text, t: Fate<Said>)
-    requires
-        compared_values(q, "!="@, a, Type::Str, just(Value::Str(s)), Type::Str)(t),
-    ensures
-        among_text(q, "!in"@, a, lc, s)(t),
-{
-    reveal_strlit("in");
-    reveal_strlit("!in");
-    reveal_strlit("in~");
-    reveal_strlit("!in~");
-    lemma_negated_compared(q, a, just(Value::Str(s)), t);
-    let g = choose|g: Fate<Said>| #[trigger]
-        compared_values(q, "=="@, a, Type::Str, just(Value::Str(s)), Type::Str)(g) && t
-            == crate::told::exact::turned(g);
-    assert(compared_to(q, "=="@, a, Type::Str, just(Value::Str(s)), Type::Str, Some(Value::Str(s)))(
-        g,
-    ));
-    let v = Value::Str(s);
-    let m = Member { value: v, ty: Type::Str, written: true, tabled: false };
-    let fates = seq![Ok::<Value, Stop>(v)];
-    let kinds = seq![(Type::Str, true)];
-    let members = listed_members(seq![just(v)], kinds);
-    let equal = |list: Seq<Member>|
-        any_of(list.map_values(|m: Member| equals_member(q, a, Type::Str, lc, m)));
-    assert(just(v)(fates[0]));
-    assert(fates.drop_last() =~= Seq::<Fate<Value>>::empty());
-    assert(kinds.drop_last() =~= Seq::<(Type, bool)>::empty());
-    assert(spread_all(fates, kinds, false) == Ok::<Seq<Member>, Stop>(seq![m])) by {
-        reveal_with_fuel(spread_all, 3);
-        assert(Seq::<Member>::empty().push(m) =~= seq![m]);
-    }
-    assert(members(Ok(seq![m])));
-    assert(seq![m].map_values(|m: Member| equals_member(q, a, Type::Str, lc, m)) =~= seq![
-        equals_member(q, a, Type::Str, lc, m),
-    ]);
-    lemma_any_of_one(equals_member(q, a, Type::Str, lc, m), g);
-    assert(equal(seq![m])(g));
-    assert(of_members(members, equal)(g));
-    assert(among_text(q, "!in"@, a, lc, s)(t));
-}
-
-/// The test that `s !in ("…")` is comes to what the meaning says.
-proof fn lemma_among_not_one(
-    q: Asked,
-    w: World,
-    at: Scope,
-    x: Term,
-    needle: Term,
-    listed: Seq<Term>,
-    first: formal::Json,
-    dressed: formal::Json,
-    r: Predicate,
-    a: Comes,
-    s: Text,
-)
-    requires
-        asks(q, w, at),
-        worth_any(w, x, at, a),
-        worth_any(w, needle, at, just(Value::Str(s))),
         constant_in(needle) == Some(Value::Str(s)),
-        get(needle.formal(), "const"@) == Some(formal::Json::Str(s)),
         no_list(a, false),
-        listed =~= seq![needle],
-        compares(first, x.formal(), Op::Eq(None), each(listed), Truth::True.formal()),
-        crate::made::dressed(dressed, first),
-        put_in(dressed, "negated"@, formal::Json::Bool(true), r.formal()),
     ensures
-        may_be(w, r, at, among_text(q, "!in"@, a, constant_in(x), s)),
-{
-    reveal_strlit("!=");
-    let b = just(Value::Str(s));
-    let how = means::Op::Eq;
-    let shaped = shape(how, Truth::True, Truth::True, false, true);
-    lemma_sides(
-        w,
-        r,
-        x,
-        needle,
-        first,
-        first,
-        first,
-        dressed,
-        Op::Eq(None),
-        how,
-        Truth::True,
-        Truth::True,
-        false,
-        true,
-        at,
-        a,
-        b,
-    );
-    assert(equality("!="@) && unequal("!="@));
-    assert(said_of2(q, "!="@, a, Type::Str, b, Type::Str, x, needle)) by {
-        reveal_with_fuel(one, 3);
-        assert(no_list(b, false));
-        assert(!may_miss(b));
-    }
-    lemma_close_sides(
-        q,
-        "!="@,
-        a,
-        Type::Str,
-        b,
-        Type::Str,
-        a,
-        b,
-        shaped,
-        how,
-        Truth::True,
-        Truth::True,
-        false,
-        true,
-        x,
-        needle,
-        (constant_text(needle) is Some),
-    );
-    assert forall|t: Fate<Said>| #[trigger]
-        tried(w.env, w.module.tokenizers, shaped, a, seq![b])(t) implies among_text(
-        q,
-        "!in"@,
-        a,
-        constant_in(x),
-        s,
-    )(t) by {
-        assert(compared_sides(
-            q,
-            "!="@,
-            a,
-            Type::Str,
-            constant_in(x),
-            b,
-            Type::Str,
-            Some(Value::Str(s)),
-        )(t));
-        assert(compared_values(q, "!="@, a, Type::Str, b, Type::Str)(t));
-        lemma_among_not_member(q, a, constant_in(x), s, t);
-    }
-    lemma_wider_may_be(
-        w,
-        r,
-        at,
-        tried(w.env, w.module.tokenizers, shaped, a, seq![b]),
-        among_text(q, "!in"@, a, constant_in(x), s),
-    );
-}
-
-/// The test that `s in ("…")` is comes to what the meaning says.
-proof fn lemma_among_one(
-    q: Asked,
-    w: World,
-    at: Scope,
-    x: Term,
-    needle: Term,
-    listed: Seq<Term>,
-    first: formal::Json,
-    dressed: formal::Json,
-    r: Predicate,
-    a: Comes,
-    s: Text,
-)
-    requires
-        q.rows == q.rows,
-        asks(q, w, at),
-        worth_any(w, x, at, a),
-        worth_any(w, needle, at, just(Value::Str(s))),
-        constant_in(needle) == Some(Value::Str(s)),
-        get(needle.formal(), "const"@) == Some(formal::Json::Str(s)),
-        no_list(a, false),
-        listed =~= seq![needle],
-        compares(first, x.formal(), Op::Eq(None), each(listed), Truth::False.formal()),
-        crate::made::dressed(dressed, first),
-        r.formal() == dressed,
-    ensures
-        may_be(w, r, at, among_one(q, a, constant_in(x), s)),
+        forall|t: Fate<Said>| #[trigger]
+            tried(q.env, q.own, equal_shape(), a, seq![just(Value::Str(s))])(t) ==> compared_to(
+                q,
+                "=="@,
+                a,
+                Type::Str,
+                just(Value::Str(s)),
+                Type::Str,
+                Some(Value::Str(s)),
+            )(t),
 {
     reveal_strlit("==");
     let b = just(Value::Str(s));
     let how = means::Op::Eq;
-    let shaped = shape(how, Truth::False, Truth::False, false, false);
-    lemma_sides(
-        w,
-        r,
-        x,
-        needle,
-        first,
-        first,
-        first,
-        dressed,
-        Op::Eq(None),
-        how,
-        Truth::False,
-        Truth::False,
-        false,
-        false,
-        at,
-        a,
-        b,
-    );
+    lemma_const_str(needle, s);
     assert(equality("=="@) && !unequal("=="@));
     assert(said_of2(q, "=="@, a, Type::Str, b, Type::Str, x, needle)) by {
         reveal_with_fuel(one, 3);
@@ -1499,7 +1210,7 @@ proof fn lemma_among_one(
         Type::Str,
         a,
         b,
-        shaped,
+        equal_shape(),
         how,
         Truth::False,
         Truth::False,
@@ -1508,34 +1219,6 @@ proof fn lemma_among_one(
         x,
         needle,
         (constant_text(needle) is Some),
-    );
-    assert forall|t: Fate<Said>| #[trigger]
-        tried(w.env, w.module.tokenizers, shaped, a, seq![b])(t) implies among_one(
-        q,
-        a,
-        constant_in(x),
-        s,
-    )(t) by {
-        reveal_strlit("==");
-        assert(compared_sides(
-            q,
-            "=="@,
-            a,
-            Type::Str,
-            constant_in(x),
-            b,
-            Type::Str,
-            Some(Value::Str(s)),
-        )(t));
-        assert(compared_to(q, "=="@, a, Type::Str, b, Type::Str, Some(Value::Str(s)))(t));
-        lemma_among_member(q, a, constant_in(x), s, t);
-    }
-    lemma_wider_may_be(
-        w,
-        r,
-        at,
-        tried(w.env, w.module.tokenizers, shaped, a, seq![b]),
-        among_one(q, a, constant_in(x), s),
     );
 }
 
@@ -2035,7 +1718,7 @@ proof fn lemma_dressed_keys(r: formal::Json, of: formal::Json) {
 }
 
 /// The test that a comparison is.
-spec fn shape(
+pub(super) open spec fn shape(
     how: means::Op,
     missing: Truth,
     both: Truth,
@@ -2232,7 +1915,7 @@ proof fn lemma_value(
 }
 
 /// `true` is read as itself.
-proof fn lemma_yes()
+pub(super) proof fn lemma_yes()
     ensures
         opentide_semantics::form::option::<bool>(formal::Json::Bool(true)) == Some(
             means::Choice::Set(true),

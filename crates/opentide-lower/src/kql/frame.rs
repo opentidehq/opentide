@@ -16,6 +16,7 @@ use opentide_semantics::module as means_as;
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{Text, Value, column, one};
 use vstd::prelude::*;
+use vstd::utf8::is_ascii_chars;
 
 use super::Kql;
 use super::arithmetic::{
@@ -23,24 +24,27 @@ use super::arithmetic::{
     types_in,
 };
 use super::compared::{
-    between_may, brought_of, counts_ticks, fits, left_read, no_list, relation_of, right_read,
-    said_of2,
+    between_may, brought_of, counts_ticks, fits, left_read, lemma_const_str, no_list, relation_of,
+    right_read, said_of2,
 };
-use super::meaning::texts::{on_text, text_operator};
+use super::found::{are_plain, found_says, found_texts, is_open_text, lemma_found_says};
+use super::listed::{among_texts, are_texts, are_worth, texts_come, texts_written};
+use super::meaning::texts::{among, listed_members, on_text, text_operator};
 use super::meaning::values::{
-    anything_said, as_written, asks, compared_sides, converted, equality, read_constant, reading,
-    written,
+    anything_said, as_written, asks, compared_sides, converted, equality, negated, read_constant,
+    reading, written,
 };
 use super::meaning::{
     self, Asked, constant, found, is_test, kept_as, loose, number_type, outside, type_of,
 };
+use super::minus::{has_minus, is_negated};
 use super::own::constant_in;
 use super::rows::no_constant;
 use super::scalar::{Expressed, Row};
 use super::searched::{
     TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
 };
-use super::tree::{Argument, Expr, Of, Says, Sign, Stands};
+use super::tree::{Argument, Expr, Of, Says, Set, Sign, Stands};
 use super::types::Type;
 use crate::esql::value::doubled;
 use crate::form::{Constant, Predicate, Term, Value as _};
@@ -58,6 +62,7 @@ use crate::told::outcomes::{
     lemma_truth_of_comes, lemma_wider_worth, told_truth, worth_any,
 };
 use crate::told::{lemma_constant_is, value_in};
+use crate::words::Quantor;
 
 /// Shows what a literal is, letter by letter.
 macro_rules! letters {
@@ -156,7 +161,9 @@ pub(in crate::kql) open spec fn reads_no_row(q: Asked, of: Expr) -> bool {
 /// a `let` of one of these that is no test and reads no row,
 /// `and`, `or`, `not`, comparisons of these where [`compares`], operators of texts where
 /// [`searches`], and `between` where both of its comparisons are covered and no span ends
-/// a range of times, and chains of `+`, `-`, `*`, `/` and `%` where every sign has two sides of
+/// a range of times, `in` and `!in` of literal texts where the tested `string` holds no list,
+/// `has_any` and `has_all` of literal texts where [`finds_texts`],
+/// and chains of `+`, `-`, `*`, `/` and `%` where every sign has two sides of
 /// known types that KQL has it for ([`operates`]), but for sums of so many whole numbers that
 /// they are added in pairs.
 pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
@@ -203,6 +210,17 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             },
         },
         Says::Literal(of) => of.value matches Some((c, _)) && value_in(c) is Some,
+        Says::Among(op, left, set) => {
+            &&& covered(q, *left)
+            &&& type_of(q, *left) == Type::Str
+            &&& match set {
+                Set::Listed(of) => of@.len() > 0 && (forall|i: int|
+                    0 <= i < of@.len() ==> writes_text(q, #[trigger] of@[i])) && (((op@ == "in"@
+                    || op@ == "!in"@) && no_list(meaning::value(q, *left), false)) || ((op@
+                    == "has_any"@ || op@ == "has_all"@) && finds_texts(q, *left, of@))),
+                Set::Table(_) => false,
+            }
+        },
         Says::Chain(first, rest) => {
             &&& 0 < rest@.len() <= super::DEEPEST
             &&& covered(q, *first)
@@ -216,8 +234,29 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             &&& type_of(q, *of) != Type::Int
             &&& constant(q, *of) is None
         },
+        Says::Minus(of) => {
+            &&& covered(q, *of)
+            &&& has_minus(type_of(q, *of))
+            &&& constant(q, *of) is None
+        },
         _ => false,
     }
+}
+
+/// Whether an expression is a literal text.
+pub(in crate::kql) open spec fn writes_text(q: Asked, e: Expr) -> bool {
+    e.says matches Says::Literal(of) && of.value matches Some((c, Type::Str)) && value_in(c) is Some
+        && constant(q, e) matches Some(Value::Str(_))
+}
+
+/// Whether `has_any` and `has_all` are said of a `string` that is always a text, and of
+/// literal texts of ASCII of which none is empty.
+pub(in crate::kql) open spec fn finds_texts(q: Asked, left: Expr, of: Seq<Expr>) -> bool {
+    &&& constant(q, left) matches Some(c) ==> read_constant(Type::Str, Type::Str, c) is None
+    &&& texts_only(meaning::value(q, left))
+    &&& forall|i: int|
+        0 <= i < of.len() ==> (constant(q, #[trigger] of[i]) matches Some(Value::Str(s))
+            && is_ascii_chars(s) && s.len() > 0)
 }
 
 /// The values of a chain, in their order.
@@ -1239,6 +1278,8 @@ proof fn lemma_plain_side(q: Asked, e: Expr)
         lemma_sure(q, parts_of(e)[0]);
     } else if let Says::Plus(of) = e.says {
         lemma_sure(q, *of);
+    } else if let Says::Minus(of) = e.says {
+        lemma_sure(q, *of);
     }
 }
 
@@ -1259,6 +1300,7 @@ proof fn lemma_sure(q: Asked, e: Expr)
             lemma_sure_after(q, e, rest@.len());
         },
         Says::Plus(of) => lemma_sure(q, *of),
+        Says::Minus(of) => lemma_sure(q, *of),
         _ => {},
     }
 }
@@ -1746,6 +1788,239 @@ proof fn lemma_a_let_is_covered(q: Asked, e: Expr, value: Expr)
     assert(covered(inside(q), value));
 }
 
+// ------------------------------------------------------------------ lists of texts
+/// Whether a term is a text that the query writes.
+pub(in crate::kql) open spec fn is_written_text(of: (Term, Type)) -> bool {
+    &&& of.1 == Type::Str
+    &&& get(of.0.formal(), "const"@) matches Some(j) && j is Str
+    &&& !(get(of.0.formal(), "type"@) matches Some(kind) && kind is Str)
+}
+
+/// A literal text is what the query writes, of its type, and no name of a table.
+proof fn lemma_writes_text(q: Asked, e: Expr)
+    requires
+        writes_text(q, e),
+    ensures
+        covered(q, e),
+        !(e.says is Dynamic),
+        !(e.says is Name),
+        type_of(q, e) == Type::Str,
+        meaning::value(q, e) == just(constant(q, e)->0),
+        meaning::table_named(q, e) is None,
+{
+}
+
+/// The members of a list of literal texts are those texts.
+proof fn lemma_members_of_list(q: Asked, of: Expr, list: Seq<Expr>, ss: Seq<Text>)
+    requires
+        of.says matches Says::Among(_, _, Set::Listed(l)) && l@ == list,
+        ss.len() == list.len(),
+        ss.len() > 0,
+        forall|i: int| 0 <= i < list.len() ==> writes_text(q, #[trigger] list[i]),
+        forall|i: int|
+            0 <= i < list.len() ==> constant(q, #[trigger] list[i]) == Some(Value::Str(ss[i])),
+    ensures
+        meaning::members(q, of) == listed_members(texts_come(ss), texts_written(ss)),
+{
+    let values = meaning::member_values(q, of);
+    let kinds = meaning::member_kinds(q, of);
+    assert forall|i: int| 0 <= i < list.len() implies #[trigger] values[i] == texts_come(ss)[i] by {
+        lemma_writes_text(q, list[i]);
+    }
+    assert forall|i: int| 0 <= i < list.len() implies #[trigger] kinds[i] == texts_written(
+        ss,
+    )[i] by {
+        lemma_writes_text(q, list[i]);
+    }
+    assert(values =~= texts_come(ss));
+    assert(kinds =~= texts_written(ss));
+    lemma_writes_text(q, list[0]);
+}
+
+/// What KQL says of `in` of a list beside a `string` whose type is sure.
+proof fn lemma_shaped_among(q: Asked, of: Expr, op: Text, left: Expr, list: Seq<Expr>)
+    requires
+        of.says matches Says::Among(o, l, Set::Listed(all)) && o@ == op && *l == left && all@
+            == list,
+        !(left.says is Star),
+        !meaning::guessed(q, left),
+        type_of(q, left) == Type::Str,
+    ensures
+        meaning::test(q, of) == among(
+            q,
+            op,
+            meaning::value(q, left),
+            Type::Str,
+            constant(q, left),
+            meaning::members(q, of),
+        ),
+{
+    let set = match of.says {
+        Says::Among(_, _, set) => set,
+        _ => arbitrary(),
+    };
+    assert(!meaning::refused_among(q, op, Type::Str, set));
+    assert(meaning::test(q, of) == meaning::shaped(q, of));
+}
+
+/// What a test of a list of texts promises, whatever the terms are of
+/// ([`super::compared::among`], [`super::searched::on_text`]).
+pub(in crate::kql) open spec fn tells_listed(
+    rows: RowsSay,
+    op: Text,
+    left: (Term, Type),
+    made: Seq<(Term, Type)>,
+    r: Predicate,
+) -> bool {
+    &&& op == "has_any"@ ==> found_says(rows, op, left, made, Quantor::Any, r)
+    &&& op == "has_all"@ ==> found_says(rows, op, left, made, Quantor::All, r)
+    &&& made.len() > 0 && left.1 == Type::Str && (op == "in"@ || op == "!in"@) ==> forall|
+        q: Asked,
+        w: World,
+        at: Scope,
+        a: Comes,
+        ss: Seq<Text>,
+    |
+        #![trigger asks(q, w, at), worth_any(w, left.0, at, a), are_texts(made, ss)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, left.0, at, a) && are_texts(made, ss)
+            && are_worth(w, at, made, ss) && no_list(a, false) ==> may_be(
+            w,
+            r,
+            at,
+            among_texts(q, op, a, constant_in(left.0), ss),
+        )
+}
+
+/// The test of a list of texts comes to what KQL's `among` says of them.
+proof fn lemma_tells_listed(
+    q: Asked,
+    w: World,
+    at: Scope,
+    op: Text,
+    left: (Term, Type),
+    made: Seq<(Term, Type)>,
+    r: Predicate,
+    a: Comes,
+    ss: Seq<Text>,
+)
+    requires
+        tells_listed(q.rows, op, left, made, r),
+        made.len() > 0,
+        asks(q, w, at),
+        worth_any(w, left.0, at, a),
+        are_texts(made, ss),
+        are_worth(w, at, made, ss),
+        left.1 == Type::Str,
+        (op == "in"@ || op == "!in"@) && no_list(a, false) || (op == "has_any"@ || op == "has_all"@)
+            && is_open_text(left) && texts_only(a) && are_plain(ss),
+    ensures
+        may_be(w, r, at, among_texts(q, op, a, constant_in(left.0), ss)),
+{
+    reveal_strlit("in");
+    reveal_strlit("!in");
+    reveal_strlit("has_any");
+    reveal_strlit("has_all");
+    reveal_strlit("!");
+    reveal_strlit("not");
+    if op == "has_any"@ || op == "has_all"@ {
+        let how = if op == "has_any"@ {
+            Quantor::Any
+        } else {
+            Quantor::All
+        };
+        assert(op.take(1)[0] == 'h');
+        assert(op.take(3)[0] == 'h');
+        assert(!negated_as(op));
+        lemma_found_says(q, w, at, op, left, made, how, r, a, ss);
+        assert(found_texts(q, how, a, constant_in(left.0), ss) == among_texts(
+            q,
+            op,
+            a,
+            constant_in(left.0),
+            ss,
+        ));
+    }
+}
+
+/// `in`, `has_any` and their like, of literal texts, come to what the query means by them.
+pub(in crate::kql) proof fn lemma_one_of(
+    k: Kql,
+    row0: Row,
+    k1: Kql,
+    row1: Row,
+    after: Kql,
+    row2: Row,
+    of: Expr,
+    left: (Term, Type),
+    made: Seq<(Term, Type)>,
+    r: Predicate,
+)
+    requires
+        of.says matches Says::Among(op, lhs, set) && (set matches Set::Listed(list) && walks_term(
+            k,
+            row0,
+            k1,
+            row1,
+            *lhs,
+            left,
+        ) && walks_terms(k1, row1, after, row2, list@, made) && (left.1 == Type::Str && (op@
+            == "in"@ || op@ == "!in"@ || op@ == "has_any"@ || op@ == "has_all"@) && (forall|i: int|
+            0 <= i < made.len() ==> is_written_text(#[trigger] made[i])) ==> tells_listed(
+            after.s.follows().says().rows,
+            op@,
+            left,
+            made,
+            r,
+        ))),
+    ensures
+        walks(k, row0, after, row2, of, Expressed::Test(r)),
+{
+    let (op, lhs, list) = match of.says {
+        Says::Among(op, lhs, Set::Listed(list)) => (op, lhs, list),
+        _ => arbitrary(),
+    };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row2
+        == row0 && (had_room(k, after) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        assert(asked(k1, row1, q));
+        assert forall|i: int| 0 <= i < list@.len() implies covered(q, #[trigger] list@[i]) by {
+            assert(writes_text(q, list@[i]));
+        }
+        if had_room(k, after) {
+            assert(had_room(k, k1) && had_room(k1, after));
+            let ss = Seq::new(
+                list@.len(),
+                |i: int|
+                    match constant(q, list@[i]) {
+                        Some(Value::Str(s)) => s,
+                        _ => Seq::empty(),
+                    },
+            );
+            assert forall|i: int| 0 <= i < made.len() implies (#[trigger] made[i]).1 == Type::Str
+                && constant_in(made[i].0) == Some(Value::Str(ss[i])) && is_written_text(made[i])
+                && worth_any(w, made[i].0, at, just(Value::Str(ss[i]))) && constant(q, list@[i])
+                == Some(Value::Str(ss[i])) by {
+                assert(writes_text(q, list@[i]));
+                assert(means_term(made[i], q, w, at, list@[i]));
+                lemma_settled_value(q, list@[i]);
+                lemma_const_str(made[i].0, ss[i]);
+            }
+            assert(are_texts(made, ss));
+            assert(are_worth(w, at, made, ss));
+            assert forall|i: int| 0 <= i < list@.len() implies constant(q, #[trigger] list@[i])
+                == Some(Value::Str(ss[i])) by {
+                assert(made[i].1 == Type::Str);
+            }
+            lemma_plain_side(q, *lhs);
+            lemma_members_of_list(q, of, list@, ss);
+            lemma_shaped_among(q, of, op@, *lhs, list@);
+            let a = meaning::value(q, *lhs);
+            lemma_tells_listed(q, w, at, op@, left, made, r, a, ss);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ arithmetic
 /// What the walk of several values promises, one after the other.
 pub(in crate::kql) open spec fn walks_terms(
@@ -1876,6 +2151,37 @@ pub(in crate::kql) proof fn lemma_kept(
         asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
         == row0 && (had_room(k, after) ==> means_term(r, q, w, at, of)) by {
         assert(meaning::value(q, of) == meaning::value(q, a));
+    }
+}
+
+/// `-a` comes to what KQL means by it.
+pub(in crate::kql) proof fn lemma_minus(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    a: Expr,
+    made: (Term, Type),
+    r: (Term, Type),
+)
+    requires
+        of.says matches Says::Minus(one) && *one == a,
+        walks_term(k, row0, after, row1, a, made),
+        is_negated(made.0, made.1, r),
+    ensures
+        walks_term(k, row0, after, row1, of, r),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means_term(r, q, w, at, of)) by {
+        if had_room(k, after) {
+            assert(means_term(made, q, w, at, a));
+            let v = meaning::value(q, a);
+            assert(meaning::value(q, of) == negated(v, type_of(q, a)));
+            assert(worth_any(w, made.0, at, v));
+        }
     }
 }
 
