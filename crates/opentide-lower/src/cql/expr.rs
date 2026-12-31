@@ -40,6 +40,7 @@ use crate::placed::{self, term};
 use crate::told::{lemma_constant_worth, lemma_text_worth, says_so, there, true_when, worth};
 use crate::words::As;
 
+use super::call::names_a_field;
 #[cfg(verus_keep_ghost)]
 use super::compared::lemma_written;
 use super::compared::number;
@@ -54,13 +55,13 @@ use super::held::numeral;
 #[cfg(verus_keep_ghost)]
 use super::meaning::numbers::double;
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{arg_values, call_value, gives_number};
+use super::meaning::values::{arg_values, call_value, gives_number, vendors_value};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, Ty as Kinds, applied, args_of, boolean, calculates, call_said, chained, counted,
+    self, Asked, Ty as Kinds, applied, args_of, argument, boolean, calculates, call_said, chained, counted,
     counts, equal, expr_arg, expression_holds, field, folded, form_args, gives, is_filter,
     is_number, measured, needed_number, negation, of_a_call, ordered, other, parameter_text, room,
-    truth, unsaid, unsaid_value, written_number,
+    takes_field, truth, unsaid, unsaid_value, written_number,
 };
 #[cfg(verus_keep_ghost)]
 use super::numbers::made::{lemma_double_is_real, lemma_double_kind};
@@ -73,6 +74,7 @@ use super::seen::{Place, lemma_field_seen, lemma_seen, one_string};
 use super::stages::read::calls::says_call;
 #[cfg(verus_keep_ghost)]
 use super::steps::calls::passed::is_left;
+use super::steps::given;
 use super::{Columns, DEPTH, Lowerer};
 
 /// The most operands one expression may chain.
@@ -1776,22 +1778,73 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Stated and not proved yet: a call as a value, or its box. Its arguments stand one
-    /// deeper than the call.
+    /// A call in an expression as a value, or its box. One with `as` is its box: `as` names
+    /// the column that a stage writes, and an expression writes none.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r.0, r.1, worth_in_expression(*call, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 5nat,
+    )]
+    fn call_worth(&mut self, call: &Call, cols: &Columns) -> (Term, Ty) {
+        if given(call, "as").is_none() {
+            let of = self.function_worth(call, cols);
+            if let Some(value) = of {
+                return value;
+            }
+        }
+        (self.boxed_worth(call, cols), Ty::Any)
+    }
+
+    /// The box of a call as a value: what LogScale gives for it, asked with the values of
+    /// its arguments, which stand one deeper than it.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r, Ty::Any, vendors_worth(*call, old(self).depth as nat)),
+        decreases room(old(self).depth as nat), 4nat,
+    )]
+    pub(super) fn boxed_worth(&mut self, call: &Call, cols: &Columns) -> Term {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        let more = self.arguments(call, cols);
+        proof_decl! { let ghost values = call_told_of(*call, depth); }
+        proof_with! { Ghost(values) }
+        let r = self.boxed_answer(call.at, call.name.as_str(), more, cols);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                worth(w, r, s, vendors_worth(*call, depth)(q)) && one_string(vendors_worth(*call, depth)(q)) by {
+                assert(values(q) == arg_values(q, call.name@, args_of(*call), depth));
+            }
+        }
+        r
+    }
+
+    /// Stated and not proved yet: what a function gives, where that is said here; where it
+    /// is not, the call is the vendor's. Its arguments stand one deeper than the call.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
             old(self).depth < DEPTH,
-            !is_filter(call.name@),
         ensures
             final(self).as_before(*old(self)),
-            has_value(old(self).place(*cols), r.0, r.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),
+            r matches Some(v) ==> has_value(old(self).place(*cols), v.0, v.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),
+            r is None ==> forall|q: Asked| q.cols == cols.layout() ==>
+                #[trigger] call_value(q, *call, old(self).depth as nat) == vendors_worth(*call, old(self).depth as nat)(q),
     )]
-    fn call_worth(&mut self, call: &Call, cols: &Columns) -> (Term, Ty) {
+    pub(super) fn function_worth(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
         self.depth += 1;
-        let r = self.call_value(call, cols);
+        let r = self.function_value(call, cols);
         self.depth -= 1;
         r
     }
@@ -1919,12 +1972,13 @@ impl Lowerer<'_> {
                 place == was.place(*cols),
                 forall|q: Asked, w: World, s: Scope, j: int|
                     #![trigger place.sees(q, w, s), r@[j]]
-                    place.sees(q, w, s) && 0 <= j < i ==> argument_worth(w, r@[j], s, meaning::arg_value(q, call.args@[j].1, depth + 1)),
+                    place.sees(q, w, s) && 0 <= j < i ==> argument_worth(w, r@[j], s, meaning::told_value(q, takes_field(call.name@, call.args@[j].0@), call.args@[j].1, depth + 1)),
             decreases call.args@.len() - i
         ))]
         while i < call.args.len() {
             let (name, value) = &call.args[i];
-            let told = self.argument_told(name, value, cols);
+            let names = names_a_field(call, name.as_str());
+            let told = self.argument_told(name, names, value, cols);
             r.push(told);
             i += 1;
         }
@@ -1933,7 +1987,7 @@ impl Lowerer<'_> {
             assert forall|q: Asked, w: World, s: Scope, j: int|
                 #![trigger place.sees(q, w, s), r@[j]]
                 place.sees(q, w, s) && 0 <= j < r@.len() implies argument_worth(w, r@[j], s, values(q)[j]) by {
-                assert(args_of(*call)[j].1 == call.args@[j].1);
+                assert(args_of(*call)[j] == (call.args@[j].0@, call.args@[j].1));
             }
         }
         r
@@ -1947,29 +2001,36 @@ impl Lowerer<'_> {
         ensures
             final(self).as_before(*old(self)),
             forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
-                argument_worth(w, r, s, meaning::arg_value(q, *value, old(self).depth as nat + 1)),
+                argument_worth(w, r, s, meaning::told_value(q, names, *value, old(self).depth as nat + 1)),
         decreases room(old(self).depth as nat), 2nat,
     )]
-    fn argument_told(&mut self, name: &str, value: &Arg, cols: &Columns) -> Argument {
+    fn argument_told(
+        &mut self,
+        name: &str,
+        names: bool,
+        value: &Arg,
+        cols: &Columns,
+    ) -> Argument {
         self.depth += 1;
-        let of = self.arg_told(value, cols);
+        let of = self.arg_told(value, names, cols);
         self.depth -= 1;
         let of = placed::term(&self.s, of, value.at);
         let name = if name.is_empty() { "unnamed" } else { name };
         Argument::Named(name.to_owned(), of)
     }
 
-    /// What a box is told of one argument: its value, and of `[…]` those of its items.
+    /// What a box is told of one argument: the value of the field it names, where it names
+    /// one, else its own, and of `[…]` those of its items.
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
         ensures
             final(self).as_before(*old(self)),
             forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
-                worth(w, r, s, meaning::arg_value(q, *arg, old(self).depth as nat)),
+                worth(w, r, s, meaning::told_value(q, names, *arg, old(self).depth as nat)),
         decreases room(old(self).depth as nat), 11nat,
     )]
-    fn arg_told(&mut self, arg: &Arg, cols: &Columns) -> Term {
+    fn arg_told(&mut self, arg: &Arg, names: bool, cols: &Columns) -> Term {
         proof_decl! {
             let ghost was = *self;
             let ghost place = old(self).place(*cols);
@@ -1977,6 +2038,19 @@ impl Lowerer<'_> {
         }
         if self.depth >= DEPTH {
             return self.unsaid(arg.at, cols).0;
+        }
+        if names {
+            let written = match &arg.is {
+                Given::Expr(expr) => match &expr.is {
+                    Kind::Name(name) | Kind::Text(name) => Some(name),
+                    _ => None,
+                },
+                Given::Word(_, word) => Some(word),
+                _ => None,
+            };
+            if let Some(name) = written {
+                return self.read(name.as_str(), cols, arg.at).0;
+            }
         }
         let items = match &arg.is {
             Given::Expr(expr) => match &expr.is {
@@ -2005,11 +2079,11 @@ impl Lowerer<'_> {
                 place == was.place(*cols),
                 forall|q: Asked, w: World, s: Scope, j: int|
                     #![trigger place.sees(q, w, s), all@[j]]
-                    place.sees(q, w, s) && 0 <= j < i ==> worth(w, all@[j], s, meaning::arg_value(q, items@[j], depth + 1)),
+                    place.sees(q, w, s) && 0 <= j < i ==> worth(w, all@[j], s, meaning::told_value(q, names, items@[j], depth + 1)),
             decreases items@.len() - i
         ))]
         while i < items.len() {
-            let one = self.arg_told(&items[i], cols);
+            let one = self.arg_told(&items[i], names, cols);
             all.push(one);
             i += 1;
         }
@@ -2020,8 +2094,8 @@ impl Lowerer<'_> {
         let r = self.stated(made, arg.at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                worth(w, r, s, meaning::arg_value(q, *arg, depth)) by {
-                let values = meaning::item_values(q, items@, depth);
+                worth(w, r, s, meaning::told_value(q, names, *arg, depth)) by {
+                let values = meaning::told_items(q, names, items@, depth);
                 lemma_list(w.env, values);
                 lemma_call_worth(w, first, means::Function::List, given, s, values, Value::List(present(values)));
             }
@@ -2063,13 +2137,28 @@ spec fn is_vendors(of: Place, call: Call, depth: nat) -> bool {
             == says_so(
             q.env,
             call.name@,
-            form_args(q, call.at) + arg_values(q, args_of(call), depth),
+            form_args(q, call.at) + arg_values(q, call.name@, args_of(call), depth),
         )
+}
+
+/// The vendor's answer for a call as a value, asked with its arguments.
+pub(super) open spec fn vendors_worth(call: Call, depth: nat) -> spec_fn(Asked) -> Value {
+    |q: Asked| vendors_value(q, call.name@, args_of(call), call.at, depth)
+}
+
+/// What the call of a function that is no filter is worth in an expression.
+spec fn worth_in_expression(call: Call, depth: nat) -> spec_fn(Asked) -> Value {
+    |q: Asked|
+        if argument(args_of(call), "as"@) is Some {
+            vendors_value(q, call.name@, args_of(call), call.at, depth)
+        } else {
+            call_value(q, call, depth)
+        }
 }
 
 /// The values of a call's arguments, of each row.
 spec fn call_told_of(call: Call, depth: nat) -> Told {
-    |q: Asked| arg_values(q, args_of(call), depth)
+    |q: Asked| arg_values(q, call.name@, args_of(call), depth)
 }
 
 /// What the box of such a call says of a row.
@@ -2103,7 +2192,7 @@ proof fn lemma_is_vendors(of: Place, call: Call, depth: nat)
         != call.negated) == says_so(
         q.env,
         call.name@,
-        form_args(q, call.at) + arg_values(q, args_of(call), depth),
+        form_args(q, call.at) + arg_values(q, call.name@, args_of(call), depth),
     ) by {
         assert(is_left(of, call, depth) ==> !call_said(q, call, depth));
         assert(call.negated && call.name@ == "regex"@ && meaning::flag(
@@ -2137,7 +2226,7 @@ proof fn lemma_said_of(call: Call, depth: nat)
                     held == says_so(
                         q.env,
                         call.name@,
-                        form_args(q, call.at) + arg_values(q, args_of(call), depth),
+                        form_args(q, call.at) + arg_values(q, call.name@, args_of(call), depth),
                     )
                 }
             }),

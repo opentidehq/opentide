@@ -38,7 +38,7 @@ use super::times::{format_time_given, parse_timestamp_given, time_given, time_pa
 use super::{
     Asked, DEPTH, ELEMENTS, Ty, arg_truth, arg_value, args_of, argument, array_name, column_of,
     dialect, element, element_field, expr_arg, field, field_named, field_of, flag, form_args,
-    items_of, list_column, literal, literal_of, millis, module_flags, open_name, room, ticked,
+    items_of, list_column, literal, literal_of, millis, module_flags, open_name, room, takes_field, ticked, told_value,
     unsaid_value,
 };
 #[cfg(verus_keep_ghost)]
@@ -278,13 +278,17 @@ pub open spec fn named_as(q: Asked, args: Seq<(Text, Arg)>) -> bool {
 /// told beside what [`super::form_args`] tells it of the event and the call's
 /// text, of a filter ([`super::boxed_call`]) and of a value ([`vendors_value`]).
 ///
-/// An argument that is no value of its own is worth what [`arg_value`] says:
-/// `[…]` the list of its items' values; a bare word behind `name=` its own
-/// text, also where the parameter takes the name of a field; a pattern in the
-/// place of a field, `{ … }` and `name: { … }` the vendor's answer for that
+/// An argument is worth what [`told_value`] says: the name of a field, where the
+/// parameter takes one, that field's value; `[…]` the list of its items' values; a
+/// bare word behind another parameter its own text; a pattern in the place of a field, `{ … }` and `name: { … }` the vendor's answer for that
 /// form, asked of the event and the form's text; `field := value` the value;
 /// and the attributes behind a `{ … }` nothing.
-pub open spec fn arg_values(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Seq<Value>
+pub open spec fn arg_values(
+    q: Asked,
+    function: Text,
+    args: Seq<(Text, Arg)>,
+    depth: nat,
+) -> Seq<Value>
     decreases room(depth), 0nat, 0nat,
 {
     if depth >= DEPTH {
@@ -294,7 +298,7 @@ pub open spec fn arg_values(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Seq
             args.len(),
             |i: int|
                 if 0 <= i < args.len() {
-                    arg_value(q, args[i].1, depth + 1)
+                    told_value(q, takes_field(function, args[i].0), args[i].1, depth + 1)
                 } else {
                     Value::Missing
                 },
@@ -318,7 +322,7 @@ pub open spec fn vendors_value(
 ) -> Value
     decreases room(depth), 1nat, 0nat,
 {
-    one(answer(q.env, name, form_args(q, at) + arg_values(q, args, depth)))
+    one(answer(q.env, name, form_args(q, at) + arg_values(q, name, args, depth)))
 }
 
 /// The value of an argument that is an expression; none where the parameter is
