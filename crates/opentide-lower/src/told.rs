@@ -96,6 +96,8 @@ pub mod expanded;
 pub mod fields;
 pub mod filled;
 #[cfg(verus_keep_ghost)]
+pub mod ends;
+#[cfg(verus_keep_ghost)]
 pub mod firsts;
 #[cfg(verus_keep_ghost)]
 pub mod folded;

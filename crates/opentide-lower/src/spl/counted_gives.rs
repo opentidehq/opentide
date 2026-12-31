@@ -12,6 +12,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, key, keys, listed, one, texts};
 use vstd::prelude::*;
 
+use super::counted_ends::{by_time, lemma_time_bag};
 use super::counted_rows::{a_text, flat, lemma_flat_bag};
 use super::counted_spreads::{is_spread, lemma_same_spread};
 use super::counted_sums::{
@@ -523,7 +524,7 @@ proof fn lemma_texts_flat(a: Seq<Value>)
 /// Whether an aggregate is one that reads no order of the rows.
 pub(in crate::spl) open spec fn is_unordered(f: Function) -> bool {
     f is Count || f is Distinct || f is Values || f is Sum || f is Mean || f is Least
-        || f is Greatest || is_spread(f)
+        || f is Greatest || is_spread(f) || by_time(f)
 }
 
 /// The values and the texts of the rows in another order.
@@ -612,6 +613,10 @@ pub(in crate::spl) proof fn lemma_gives_bag(
     hide(held_in);
     hide(is_set);
     hide(outer);
+    if by_time(ask.function) {
+        lemma_time_bag(s, cols, a, b, ask.of, ask.function is Latest, v);
+        return;
+    }
     lemma_held_bag(s, cols, a, b, ask.of);
     let (x, y) = (held_in(s, cols, a, ask.of), held_in(s, cols, b, ask.of));
     if ask.function is Values {
