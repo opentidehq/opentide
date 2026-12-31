@@ -600,4 +600,78 @@ mod tests {
             assert_eq!(says(query, Dialect::CarbonBlack), is, "{query}");
         }
     }
+
+    /// Each clause with what it is to its list, and whether the list is mixed.
+    fn roles(query: &str, dialect: Dialect) -> (Vec<Role>, bool) {
+        match read(query, dialect).unwrap().unwrap().says {
+            Says::List { of, mixed } => (of.iter().map(|c| c.role).collect(), mixed),
+            asks @ Says::Asks(..) => panic!("{query}: {asks:?}"),
+        }
+    }
+
+    #[test]
+    fn a_list_is_mixed_only_where_it_has_both_operators() {
+        use Role::{Must, Should};
+        for (query, is) in [
+            ("a:x b:y", (vec![Should, Should], false)),
+            ("a:x AND b:y", (vec![Must, Must], false)),
+            ("a:x OR b:y", (vec![Should, Should], false)),
+            ("a:x OR b:y c:z", (vec![Should, Should, Should], true)),
+            ("a:x b:y OR c:z", (vec![Should, Should, Should], true)),
+        ] {
+            assert_eq!(roles(query, Dialect::Elastic), is, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_range_ends_as_its_brackets_say() {
+        for (query, is) in [("a:[x TO y}", "a:[x y}"), ("a:{x TO y]", "a:{x y]")] {
+            assert_eq!(says(query, Dialect::Elastic), is, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_required_modifier_alone_in_a_group_does_not_reach_the_list_around_it() {
+        assert_eq!(
+            roles("(+a:x) b:y", Dialect::Elastic).0,
+            [Role::Should, Role::Should]
+        );
+    }
+
+    #[test]
+    fn terms_side_by_side_end_before_an_operator_or_a_star() {
+        for (query, is) in [
+            ("a:(v w x y AND z)", "(a:<v w x> +a:<y> +a:<z>)"),
+            ("a:(x y *)", "(a:<x> a:<y> a:*)"),
+            ("a:(x y z *)", "(a:<x y> a:<z> a:*)"),
+        ] {
+            assert_eq!(says(query, Dialect::Elastic), is, "{query}");
+        }
+    }
+
+    #[test]
+    fn an_escaped_blank_at_the_end_of_a_term_is_part_of_it() {
+        assert_eq!(says("a:x\\ ", Dialect::Elastic), "a:<x >");
+        assert_eq!(says("a:xyz\\ ", Dialect::Elastic), "a:<xyz >");
+        assert_eq!(says("a:x\\\\ ", Dialect::Elastic), "a:<x\\>");
+    }
+
+    /// Carbon Black reads a query's lines as one; no other dialect joins them.
+    #[test]
+    fn only_carbon_black_joins_the_lines_of_a_query() {
+        assert_eq!(says("a:\"x\ny\"", Dialect::CarbonBlack), "a:<x y>");
+        assert_eq!(says("a:\"x\ny\"", Dialect::Elastic), "a:<x\ny>");
+    }
+
+    /// `OR` takes back no requirement where the default is `OR`, and a `+`
+    /// after it requires nothing where the default is `AND`.
+    #[test]
+    fn a_requirement_is_each_dialects_own() {
+        use Role::{Must, Should};
+        assert_eq!(roles("+a:x OR b:y", Dialect::Elastic).0, [Must, Should]);
+        assert_eq!(
+            roles("a:x OR +b:y", Dialect::CarbonBlack).0,
+            [Should, Should]
+        );
+    }
 }

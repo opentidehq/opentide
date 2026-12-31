@@ -1,0 +1,37 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "status:err~or a:b!c",
+    "diagnostics": [
+      {
+        "code": "datadog_regex",
+        "severity": "error",
+        "range": "0:10-0:11",
+        "message": "`~` in a term: the search syntax has no regular expression, fuzzy or boost operator; escape it with `\\` to search for it"
+      },
+      {
+        "code": "datadog_unescaped_special",
+        "severity": "error",
+        "range": "0:17-0:18",
+        "message": "an unescaped `!` inside a term: Datadog reads it as NOT of what follows (`@a:foo!bar` is `@a:foo` without `bar`), so the term never matches its own text; escape it with `\\`, or quote the value"
+      }
+    ],
+    "tokens": [
+      "0:0-0:6 property",
+      "0:6-0:7 operator",
+      "0:7-0:10 string",
+      "0:11-0:13 string",
+      "0:14-0:15 property",
+      "0:15-0:16 operator",
+      "0:16-0:17 string",
+      "0:18-0:19 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

@@ -444,4 +444,20 @@ mod tests {
         );
         assert_eq!(shapes, Vec::<String>::new());
     }
+
+    /// A map of several fields is an AND and a list of several maps an OR: of one, neither.
+    #[test]
+    fn a_search_of_one_part_is_no_connective() {
+        let shapes = |search: &str| told(&rule_of(search, " s")).1;
+        assert_eq!(shapes("    f: a\n"), Vec::<String>::new());
+        assert_eq!(shapes("    f|all: a\n"), Vec::<String>::new());
+        assert_eq!(shapes("    - f: a\n"), Vec::<String>::new());
+        assert_eq!(shapes("    f: a\n    g: b\n").len(), 1);
+        assert_eq!(shapes("    f|all:\n      - a\n      - b\n").len(), 1);
+        assert_eq!(
+            shapes("    f:\n      - a\n      - b\n"),
+            Vec::<String>::new()
+        );
+        assert_eq!(shapes("    - f: a\n    - g: b\n").len(), 1);
+    }
 }

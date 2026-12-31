@@ -554,24 +554,36 @@ impl Lower<'_> {
         if digits > 15 {
             return None;
         }
-        if args.len() == 1 && !of.one && matches!(of.ty, Ty::Unknown) {
-            let (of, held) = held_one(&of);
-            let term = bound(whole_or_nearest(of.term), held);
-            return Some(Val {
-                term,
-                ty: of.ty,
-                one: false,
-            });
-        }
-        let term = if digits == 0 {
-            to_nearest(of.term)
+        let (of, held) = held_one(&of);
+        // Past a `long` the engine rounds nothing: what is left is the number times the
+        // power of ten and divided by it again, which can move its last digit.
+        let itself = Term::call("add", vec![of.term.again(), whole(0)]);
+        let nearest = if digits == 0 {
+            let nearest = to_nearest(of.term.again());
+            vec![Term::call("cast", vec![nearest]).with("to", "real"), itself]
         } else {
             let scale = power_of_ten(digits);
-            let widened = Term::call("cast", vec![of.term]).with("to", "real");
-            let scaled = to_nearest(Term::call("multiply", vec![widened, whole(scale)]));
-            Term::call("divide", vec![scaled, whole(scale)]).with("result", "real")
+            let widened = Term::call("cast", vec![of.term.again()]).with("to", "real");
+            let scaled = Term::call("multiply", vec![widened, whole(scale)]);
+            let back =
+                |of: Term| Term::call("divide", vec![of, whole(scale)]).with("result", "real");
+            vec![back(to_nearest(scaled.again())), back(scaled), itself]
         };
-        Some(Val::one(term, of.ty))
+        let nearest = Term::call("coalesce", nearest);
+        let unknown = matches!(of.ty, Ty::Unknown);
+        let lists = unknown && !of.one && args.len() == 1;
+        let term = if lists {
+            whole_or(of.term, nearest)
+        } else if unknown {
+            Term::choose(vec![(is_whole(of.term.again()), of.term)], Some(nearest))
+        } else {
+            nearest
+        };
+        Some(Val {
+            term: bound(term, held),
+            ty: of.ty,
+            one: !lists,
+        })
     }
 }
 
@@ -1635,18 +1647,26 @@ fn power_of_ten(digits: u32) -> i64 {
     10_i64.pow(digits)
 }
 
-/// `ROUND` without decimals of what may be a list: a list of whole numbers as it
-/// is (`EVALUATOR_IDENTITY` in `Round.java`), and else the nearest whole number
-/// of one value.
+/// `CEIL`, `FLOOR` and `ROUND` without decimals of what may be a list: a list of whole
+/// numbers as it is (`EVALUATOR_IDENTITY` in `Round.java`), and else what is made of
+/// one value.
 // unproved(pending #5242)
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn whole_or_nearest(of: Term) -> Term {
+pub(super) fn whole_or(of: Term, made: Term) -> Term {
     let other = Term::call("list_filter", vec![of.again()])
         .with("as", "v")
         .with("where", Predicate::not(element_is("int")));
     let none = Term::call("size", vec![other]);
     let none = Predicate::test(none, Op::Eq(None), vec![whole(0)], Truth::False);
-    Term::choose(vec![(none, of.again())], Some(to_nearest(of)))
+    Term::choose(vec![(none, of)], Some(made))
+}
+
+/// Whether a value is one whole number.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn is_whole(of: Term) -> Predicate {
+    let kind = Term::call("type_of", vec![of]);
+    Predicate::test(kind, Op::Eq(None), vec![Term::text("int")], Truth::False)
 }
 
 /// One `unsigned_long` less another: null below zero

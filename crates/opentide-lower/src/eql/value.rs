@@ -1122,6 +1122,8 @@ mod tests {
         assert_eq!(literally("a.b*"), r"a\.b\*");
         assert_eq!(literally("<a>/b"), r"<a>\/b");
         assert_eq!(spelled(r#""<1"-"9>"[a-c]"#).text, r"\<1-9\>[a-c]");
+        // Outside quotes they stay: the index reads the numbers between.
+        assert_eq!(spelled("<1-9>").text, "<1-9>");
     }
 
     /// The regular expression that a script makes of a pattern, written out for

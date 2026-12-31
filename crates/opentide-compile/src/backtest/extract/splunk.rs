@@ -1658,4 +1658,38 @@ mod tests {
             assert_eq!(got.not_counted, None);
         }
     }
+
+    /// One end of the window being real time is enough.
+    #[test]
+    fn a_search_with_one_real_time_end_is_real_time() {
+        for timerange in [
+            r#"{"earliest":"rt-5m","latest":"now"}"#,
+            r#"{"earliest":"-5m","latest":"rt"}"#,
+        ] {
+            let body = format!(r#"{{"timerange":{timerange}}}"#);
+            assert!(schedule(&body).is_streaming(), "{timerange}");
+        }
+    }
+
+    /// A frequency of hours writes the send's minute only, which is enough to
+    /// say that the runs are modelled from 00:00.
+    #[test]
+    fn a_send_minute_alone_is_said() {
+        let got = run_with(
+            &block(
+                r#"{"schedule":{"frequency":"2h"},"timerange":{"lookback":"1d"}}"#,
+                "{}",
+            ),
+            r#"{"frequency_scheduling":"current"}"#,
+        )
+        .unwrap();
+        assert_eq!(got.schedule, cron("0 */2 * * *", DAY, Duration::ZERO));
+        assert!(
+            got.unverified
+                .iter()
+                .any(|line| line.starts_with("frequency_scheduling is current")),
+            "{:?}",
+            got.unverified
+        );
+    }
 }
