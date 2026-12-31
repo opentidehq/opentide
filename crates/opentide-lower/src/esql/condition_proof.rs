@@ -14,7 +14,7 @@ use opentide_semantics::truth::{Truth, all, any, not};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
-use super::call_proof::lemma_call_not_null;
+use super::call_proof::{lemma_call_not_null, lemma_cast_missing, lemma_cast_type};
 use super::expr::{Lower, Stands};
 use super::fits::{
     asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
@@ -900,7 +900,7 @@ proof fn lemma_proved_kind(of: Expr)
                 )
         },
         of.says matches Says::Call(c) ==> !super::fits_call::call_pending(c),
-        !(of.says is Cast),
+        of.says matches Says::Cast(x, to) ==> proved(*x) && super::fits_call::cast_converts(to@),
         of.says matches Says::Like(l) ==> {
             &&& !meaning::is_casing(*l.of)
             &&& meaning::patterns_read(l)
@@ -1667,9 +1667,40 @@ proof fn lemma_constant(q: Asked, choosing: bool, of: Expr)
             assert(!meaning::row_free(*like.of));
             assert(false);
         },
+        Says::Cast(x, _) => {
+            lemma_constant_cast(q, choosing, of, *x);
+        },
         _ => {
             assert(!(meaning::type_of(q.cols, of) is Null));
         },
+    }
+}
+
+/// The same of a cast.
+#[verifier::spinoff_prover]
+proof fn lemma_constant_cast(q: Asked, choosing: bool, of: Expr, x: Expr)
+    requires
+        proved(of),
+        covered(q, choosing, of),
+        meaning::row_free(of),
+        of.says matches Says::Cast(y, _) && *y == x,
+    ensures
+        !(meaning::type_of(q.cols, of) is Null),
+        meaning::null_for_all(q, x) ==> meaning::value(q, of) is Missing,
+    decreases of, 1nat,
+{
+    lemma_proved_kind(of);
+    assert(covered(q, choosing, x) && super::fits_call::agrees_rows(q, of)) by {
+        reveal_with_fuel(super::fits::everywhere, 1);
+    }
+    let to = match of.says {
+        Says::Cast(_, to) => to@,
+        _ => arbitrary(),
+    };
+    lemma_cast_type(to, meaning::type_of(q.cols, x));
+    lemma_constant(q, choosing, x);
+    if meaning::null_for_all(q, x) {
+        lemma_cast_missing(q, of, x);
     }
 }
 

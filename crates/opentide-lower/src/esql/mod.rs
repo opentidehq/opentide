@@ -80,6 +80,7 @@ mod outline;
 mod renamed_proof;
 mod rounded;
 mod same;
+mod settled;
 mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sorted_proof;

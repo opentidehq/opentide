@@ -92,6 +92,7 @@ use super::expr;
 use super::expr::{Lower, Stands};
 use super::fits_call::{
     agrees_call_types, agrees_calls, agrees_coded, agrees_rounding, agrees_rows, call_pending,
+    cast_converts,
 };
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val, address_of};
@@ -1621,8 +1622,10 @@ pub(super) open spec fn agrees_compared_casing(
 /// - A list that holds more than numbers, truth values and texts that the query
 ///   writes out: Elasticsearch's grammar takes no other, and `array` does not
 ///   prove one.
-/// - A cast: it is lowered by `function`. One to a name that is no type is left
-///   out already ([`agrees_cast`]).
+/// - A cast to a type whose function is a box or code (`x::date_nanos`, `"1 day"::date_period`):
+///   the others are proved as the calls of their functions are. One of `*` or of a map, which
+///   Elasticsearch refuses, waits too. One to a name that is no type
+///   is left out already ([`agrees_cast`]).
 /// - A chain of operators with an `unsigned_long` operand
 ///   ([`super::arithmetic_proof::waits_chain`]), and a chain or `-x` of constants
 ///   alone (`row_free`) that is not `-` before a number: as a condition of a
@@ -1637,7 +1640,7 @@ pub(super) open spec fn waits(of: Expr) -> bool {
         Says::Like(l) => super::like_proof::like_waits(l),
         Says::InQuery(..) => true,
         Says::List(items) => !plain_list(items@),
-        Says::Cast(..) => true,
+        Says::Cast(x, to) => !cast_converts(to@) || written_only(*x),
         Says::Chain(..) => super::arithmetic_proof::waits_chain(of) || meaning::row_free(of),
         Says::Minus(x) => meaning::row_free(of) && !(x.says matches Says::Number(s) && !refused(
             seq!['-'] + s@,

@@ -25,12 +25,14 @@ use super::fits::{
 };
 use super::fits_call::{
     after_row, agrees_call_types, agrees_calls, agrees_coded, agrees_rows, always_coded, box_row,
-    boxed_gives, call_pending, cast_whole, code_type, coded_called, narrows, pending_name,
-    plain_box_row, plain_function, plain_operator, proved_name, row_called, row_for,
-    row_of_operator, row_type, takes_lists, test_called, typed_as_given,
+    boxed_gives, call_pending, cast_converts, cast_whole, code_type, coded_called, converts,
+    counts_dates, makes_lists, narrows, never_one, pending_name, plain_box_row, plain_function,
+    plain_operator, proved_name, row_agrees, row_called, row_for, row_of_operator, row_type,
+    takes_lists, test_called, typed_as_given,
 };
 use super::meaning::{self, Asked};
 use super::once::{held_as, holding, lemma_held, once_name, premises};
+use super::settled::{plain_items, settles};
 use super::texts_proof::{lemma_call_value, lemma_part};
 use super::value::{Ty, Val};
 use super::widened::{scalar_number, widened_of};
@@ -418,9 +420,8 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
             &&& name != "case"@ && !meaning::is_full_text(name)
             &&& name != "mv_min"@ && name != "mv_max"@
             &&& forall|each: bool, gives: Ty| #[trigger]
-                meaning::call_single(name, each, gives) == (name != "mv_append"@ && (!takes_lists(
-                    name,
-                ) || each))
+                meaning::call_single(name, each, gives) == (!never_one(name) && (!takes_lists(name)
+                    || each))
             &&& forall|types: Seq<Ty>|
                 !typed_as_given(name) ==> !(#[trigger] meaning::call_of(name, types) is Null)
         },
@@ -497,6 +498,52 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
     reveal_strlit("mv_intersects");
 }
 
+/// The names of the types and of the functions that convert to them.
+proof fn lemma_cast_names()
+    ensures
+        "to_string"@.subrange(3, 9) == "string"@,
+        "to_text"@.subrange(3, 7) == "text"@,
+        "to_version"@.subrange(3, 10) == "version"@,
+        "to_long"@.subrange(3, 7) == "long"@,
+        "to_integer"@.subrange(3, 10) == "integer"@,
+        "to_unsigned_long"@.subrange(3, 16) == "unsigned_long"@,
+        "to_double"@.subrange(3, 9) == "double"@,
+        "to_boolean"@.subrange(3, 10) == "boolean"@,
+        "to_ip"@.subrange(3, 5) == "ip"@,
+        "to_datetime"@.subrange(3, 11) == "datetime"@,
+{
+    reveal_strlit("string");
+    reveal_strlit("text");
+    reveal_strlit("version");
+    reveal_strlit("long");
+    reveal_strlit("integer");
+    reveal_strlit("unsigned_long");
+    reveal_strlit("double");
+    reveal_strlit("boolean");
+    reveal_strlit("ip");
+    reveal_strlit("datetime");
+    reveal_strlit("to_string");
+    reveal_strlit("to_text");
+    reveal_strlit("to_version");
+    reveal_strlit("to_long");
+    reveal_strlit("to_integer");
+    reveal_strlit("to_unsigned_long");
+    reveal_strlit("to_double");
+    reveal_strlit("to_boolean");
+    reveal_strlit("to_ip");
+    reveal_strlit("to_datetime");
+    assert("to_string"@.subrange(3, 9) =~= "string"@);
+    assert("to_text"@.subrange(3, 7) =~= "text"@);
+    assert("to_version"@.subrange(3, 10) =~= "version"@);
+    assert("to_long"@.subrange(3, 7) =~= "long"@);
+    assert("to_integer"@.subrange(3, 10) =~= "integer"@);
+    assert("to_unsigned_long"@.subrange(3, 16) =~= "unsigned_long"@);
+    assert("to_double"@.subrange(3, 9) =~= "double"@);
+    assert("to_boolean"@.subrange(3, 10) =~= "boolean"@);
+    assert("to_ip"@.subrange(3, 5) =~= "ip"@);
+    assert("to_datetime"@.subrange(3, 11) =~= "datetime"@);
+}
+
 /// The value of such a call is what the row gives for the values of its arguments.
 proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
     requires
@@ -510,12 +557,8 @@ proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
             let values = meaning::values_to(q, of, c.args@.len());
             let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
             let ty = meaning::type_of(q.cols, of);
-            &&& meaning::value(q, of) == after_row(c.name@, ty, given)
-            &&& c.name@ == "mv_append"@ || (takes_lists(c.name@) && exists|i: int|
-                0 <= i < values.len() && (#[trigger] values[i] is List)) || !(given is List)
-            &&& narrows(c.name@) && ty is Int ==> given is Int || given is Missing
-            &&& cast_whole(c.name@) && ty is Double ==> scalar_number(given)
-            &&& answer(q.env, meaning::upper(c.name@), values) == meaning::value(q, of)
+            &&& meaning::value(q, of) == after_row(c.name@, ty, meaning::held(given))
+            &&& row_agrees(q, c.name@, ty, meaning::type_of(q.cols, c.args@[0]), values)
         }),
 {
     if cast_whole(c.name@) || narrows(c.name@) {
@@ -545,10 +588,10 @@ proof fn lemma_called_row(q: Asked, c: Call, args: Seq<Value>, types: Seq<Ty>, i
     ensures
         ({
             let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, args);
-            meaning::held(given) == given ==> meaning::called(q, c, args, types, ids) == after_row(
+            meaning::called(q, c, args, types, ids) == after_row(
                 c.name@,
                 meaning::call_of(c.name@, types),
-                given,
+                meaning::held(given),
             )
         }),
 {
@@ -613,6 +656,51 @@ pub(super) open spec fn around_row(name: Text, ty: Ty, made: Term, r: Term) -> b
     }
 }
 
+/// Whether a value is what `row_call` makes: the row filled and what is written around it, or
+/// the box of the function; or a date that is counted, of which nothing is said.
+pub(super) open spec fn made_row(
+    name: Text,
+    given: Seq<Val>,
+    boxed: bool,
+    made: Term,
+    r: Val,
+) -> bool {
+    ||| counts_dates(name) && given[0].ty is Time
+    ||| {
+        &&& boxed ==> forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> asks(
+                x,
+                meaning::upper(name),
+                given.map_values(|x: Val| x.term),
+            )
+        &&& !boxed ==> if makes_lists(name) {
+            row_settles(row_for(name)->0, given, r.term, r.one)
+        } else {
+            row_worth(row_for(name)->0, given, made)
+        }
+        &&& !makes_lists(name) || boxed ==> around_row(name, r.ty, made, r.term)
+    }
+}
+
+/// Whether an expression casts another to the type that this function converts to.
+pub(super) open spec fn casts_by(of: Expr, name: Text, x: Expr) -> bool {
+    of.says matches Says::Cast(y, to) && *y == x && cast_converts(to@) && meaning::cast_function(
+        to@,
+    ) == name
+}
+
+/// The value of such a cast, and what it says as a condition.
+pub(super) open spec fn gives_casts(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    x: Expr,
+    stands: Stands,
+) -> bool {
+    forall|of: Expr| #[trigger]
+        casts_by(of, name, x) ==> gives_expr(l, r, of, stands) && bare(l, r, of, stands)
+}
+
 /// A call of [`row_called`] is worth what the meaning says: its row filled, or the
 /// engine asked for the function.
 #[verifier::spinoff_prover]
@@ -638,16 +726,9 @@ pub(super) proof fn lemma_row_call(
         boxed || !test_called(name) ==> get(r.term.formal(), "bool"@) is None,
         !boxed ==> row_unwraps(row_for(name)->0, given, r.term),
         r.ty == row_type(name, boxed_gives(row_for(name)->0), types_of(given)),
-        r.one == (name != "mv_append"@ && (!takes_lists(name) || forall|i: int|
+        r.one == (!never_one(name) && (!takes_lists(name) || forall|i: int|
             0 <= i < given.len() ==> (#[trigger] given[i]).one)),
-        boxed ==> forall|x: means::Term| #[trigger]
-            says_term(made.formal(), x) ==> asks(
-                x,
-                meaning::upper(name),
-                given.map_values(|x: Val| x.term),
-            ),
-        !boxed ==> row_worth(row_for(name)->0, given, made),
-        around_row(name, r.ty, made, r.term),
+        made_row(name, given, boxed, made, r),
     ensures
         gives_scalars(l, r, name, args, stands),
 {
@@ -842,7 +923,7 @@ proof fn lemma_row_shaped(l: Lower<'_>, r: Val, of: Expr, c: Call, given: Seq<Va
         gives_each(l, given, c.args@, stands),
         forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i]),
         r.ty == row_type(c.name@, boxed_gives(row_for(c.name@)->0), types_of(given)),
-        r.one == (c.name@ != "mv_append"@ && (!takes_lists(c.name@) || forall|i: int|
+        r.one == (!never_one(c.name@) && (!takes_lists(c.name@) || forall|i: int|
             0 <= i < given.len() ==> (#[trigger] given[i]).one)),
         get(r.term.formal(), "const"@) is None,
         get(r.term.formal(), "field"@) is None,
@@ -882,16 +963,9 @@ proof fn lemma_row_call_worth(
         row_called(c.name@, c.args@.len()),
         plain_function(c.name@),
         gives_each(l, given, c.args@, stands),
-        boxed ==> forall|x: means::Term| #[trigger]
-            says_term(made.formal(), x) ==> asks(
-                x,
-                meaning::upper(c.name@),
-                given.map_values(|x: Val| x.term),
-            ),
-        !boxed ==> row_worth(row_for(c.name@)->0, given, made),
-        around_row(c.name@, r.ty, made, r.term),
+        made_row(c.name@, given, boxed, made, r),
         r.ty == meaning::type_of(q.cols, of),
-        r.one == (c.name@ != "mv_append"@ && (!takes_lists(c.name@) || forall|i: int|
+        r.one == (!never_one(c.name@) && (!takes_lists(c.name@) || forall|i: int|
             0 <= i < given.len() ==> (#[trigger] given[i]).one)),
         fits(l, q, w, at),
         covered(q, stands.choosing, of),
@@ -918,29 +992,410 @@ proof fn lemma_row_call_worth(
             meaning::value(q, c.args@[i]) is List));
         }
     }
+    assert(gives_expr(l, given[0], c.args@[0], stands));
+    lemma_typed_part(q.cols, of, c, 0);
+    lemma_row_made(
+        c.name@,
+        given,
+        boxed,
+        made,
+        r,
+        q,
+        w,
+        at,
+        meaning::type_of(q.cols, c.args@[0]),
+        values,
+    );
+}
+
+/// What `row_call` makes is worth what the meaning makes of what the row gives, for any
+/// values of the arguments.
+#[verifier::spinoff_prover]
+proof fn lemma_row_made(
+    name: Text,
+    given: Seq<Val>,
+    boxed: bool,
+    made: Term,
+    r: Val,
+    q: Asked,
+    w: World,
+    at: Scope,
+    first: Ty,
+    values: Seq<Value>,
+)
+    requires
+        plain_function(name),
+        made_row(name, given, boxed, made, r),
+        given[0].ty == first,
+        row_agrees(q, name, r.ty, first, values),
+        admits(w.module, w.env),
+        q.env == w.env,
+        q.own == w.module.tokenizers,
+        q.now == w.run.now,
+        args_worth(w, given, at, values),
+        r.one && takes_lists(name) ==> forall|i: int|
+            0 <= i < values.len() ==> !(#[trigger] values[i] is List),
+        r.one ==> !never_one(name),
+    ensures
+        ({
+            let of = meaning::by_row(q.env, q.own, q.now, "function"@, name, values);
+            let v = after_row(name, r.ty, meaning::held(of));
+            stays_worth(w, r.term, at, v) && (r.one ==> !(v is List))
+        }),
+{
+    let of = meaning::by_row(q.env, q.own, q.now, "function"@, name, values);
+    let v = after_row(name, r.ty, meaning::held(of));
+    lemma_exclusive(name);
     if boxed {
-        lemma_asked_stays(w, made, at, meaning::upper(c.name@), given, values);
+        lemma_asked_stays(w, made, at, meaning::upper(name), given, values);
     }
-    let ty = meaning::type_of(q.cols, of);
-    assert(r.ty == ty);
     let first = if boxed {
-        meaning::value(q, of)
+        v
     } else {
-        meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values)
+        of
     };
-    assert(stays_worth(w, made, at, first));
-    if cast_whole(c.name@) && ty is Double {
+    assert(args_worth(w, given, at, values));
+    if makes_lists(name) && !boxed {
+        assert(stays_worth(w, r.term, at, meaning::held(of)));
+    } else if cast_whole(name) && r.ty is Double {
+        assert(stays_worth(w, made, at, first));
         assert(scalar_number(first));
-        assert(meaning::as_double(first) == meaning::value(q, of));
+        assert(meaning::as_double(first) == v);
         assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
             w,
             r.term,
             here,
-            meaning::value(q, of),
+            v,
         ) by {
             assert(worth(w, made, here, first));
         }
     }
+}
+
+/// A function of [`makes_lists`] is none of those whose value is cast or bounded.
+proof fn lemma_exclusive(name: Text)
+    ensures
+        makes_lists(name) ==> !cast_whole(name) && !narrows(name),
+        never_one(name) ==> !cast_whole(name) && !narrows(name),
+{
+    reveal_strlit("coalesce");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_strlit("abs");
+    reveal_strlit("mv_sum");
+    reveal_strlit("mv_append");
+    reveal_strlit("to_string");
+    reveal_strlit("to_text");
+    reveal_strlit("to_version");
+    reveal_strlit("to_long");
+    reveal_strlit("to_integer");
+    reveal_strlit("to_unsigned_long");
+    reveal_strlit("to_double");
+    reveal_strlit("to_boolean");
+    reveal_strlit("to_ip");
+    reveal_strlit("to_datetime");
+}
+
+/// The types that the conversions give.
+#[verifier::spinoff_prover]
+proof fn lemma_conversion_types(to: Text, types: Seq<Ty>, ty: Ty)
+    ensures
+        cast_converts(to) ==> {
+            let name = meaning::cast_function(to);
+            &&& meaning::call_of(name, types) == meaning::cast_type(to, ty)
+            &&& !(meaning::cast_type(to, ty) is Null)
+        },
+{
+    let name = meaning::cast_function(to);
+    if name == "to_"@ + to {
+        reveal_strlit("to_");
+        assert(to =~= name.subrange(3, name.len() as int));
+    }
+    lemma_cast_names();
+    reveal_strlit("round");
+    reveal_strlit("abs");
+    reveal_strlit("ceil");
+    reveal_strlit("floor");
+    reveal_strlit("greatest");
+    reveal_strlit("least");
+    reveal_strlit("coalesce");
+    reveal_strlit("mv_append");
+    reveal_strlit("mv_dedupe");
+    reveal_strlit("mv_intersection");
+    reveal_strlit("mv_difference");
+    reveal_strlit("mv_union");
+    reveal_strlit("mv_first");
+    reveal_strlit("mv_last");
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+    reveal_strlit("mv_sort");
+    reveal_strlit("mv_slice");
+    reveal_strlit("mv_sum");
+    reveal_strlit("to_counter");
+    reveal_strlit("to_gauge");
+    reveal_strlit("acos");
+    reveal_strlit("asin");
+    reveal_strlit("atan");
+    reveal_strlit("cos");
+    reveal_strlit("sin");
+    reveal_strlit("tan");
+    reveal_strlit("exp");
+    reveal_strlit("atan2");
+    reveal_strlit("sqrt");
+    reveal_strlit("pow");
+    reveal_strlit("log");
+    reveal_strlit("log10");
+    reveal_strlit("signum");
+    reveal_strlit("e");
+    reveal_strlit("pi");
+    reveal_strlit("tau");
+    reveal_strlit("mv_avg");
+    reveal_strlit("to_double");
+    reveal_strlit("acosh");
+    reveal_strlit("asinh");
+    reveal_strlit("atanh");
+    reveal_strlit("cosh");
+    reveal_strlit("sinh");
+    reveal_strlit("tanh");
+    reveal_strlit("cbrt");
+    reveal_strlit("hypot");
+    reveal_strlit("scalb");
+    reveal_strlit("to_degrees");
+    reveal_strlit("to_radians");
+    reveal_strlit("concat");
+    reveal_strlit("left");
+    reveal_strlit("right");
+    reveal_strlit("substring");
+    reveal_strlit("trim");
+    reveal_strlit("ltrim");
+    reveal_strlit("rtrim");
+    reveal_strlit("replace");
+    reveal_strlit("split");
+    reveal_strlit("to_lower");
+    reveal_strlit("to_upper");
+    reveal_strlit("url_decode");
+    reveal_strlit("from_base64");
+    reveal_strlit("reverse");
+    reveal_strlit("hash");
+    reveal_strlit("md5");
+    reveal_strlit("sha1");
+    reveal_strlit("sha256");
+    reveal_strlit("repeat");
+    reveal_strlit("space");
+    reveal_strlit("to_base64");
+    reveal_strlit("url_encode");
+    reveal_strlit("url_encode_component");
+    reveal_strlit("json_extract");
+    reveal_strlit("chunk");
+    reveal_strlit("field_extract");
+    reveal_strlit("date_format");
+    reveal_strlit("day_name");
+    reveal_strlit("month_name");
+    reveal_strlit("mv_concat");
+    reveal_strlit("to_string");
+    reveal_strlit("to_text");
+    reveal_strlit("length");
+    reveal_strlit("byte_length");
+    reveal_strlit("bit_length");
+    reveal_strlit("locate");
+    reveal_strlit("date_diff");
+    reveal_strlit("mv_count");
+    reveal_strlit("to_integer");
+    reveal_strlit("date_extract");
+    reveal_strlit("to_long");
+    reveal_strlit("to_unsigned_long");
+    reveal_strlit("contains");
+    reveal_strlit("starts_with");
+    reveal_strlit("ends_with");
+    reveal_strlit("cidr_match");
+    reveal_strlit("mv_contains");
+    reveal_strlit("mv_intersects");
+    reveal_strlit("to_boolean");
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    reveal_strlit("kql");
+    reveal_strlit("qstr");
+    reveal_strlit("now");
+    reveal_strlit("date_parse");
+    reveal_strlit("to_datetime");
+    reveal_strlit("tbucket");
+    reveal_strlit("date_trunc");
+    reveal_strlit("bucket");
+    reveal_strlit("to_ip");
+    reveal_strlit("to_version");
+    reveal_strlit("to_dateperiod");
+    reveal_strlit("to_timeduration");
+    reveal_strlit("to_dense_vector");
+    reveal_strlit("to_aggregate_metric_double");
+    reveal_strlit("to_exponential_histogram");
+    reveal_strlit("to_tdigest");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_strlit("case");
+    reveal_strlit("bool");
+    reveal_strlit("boolean");
+    reveal_strlit("int");
+    reveal_strlit("integer");
+    reveal_strlit("long");
+    reveal_strlit("unsigned_long");
+    reveal_strlit("double");
+    reveal_strlit("keyword");
+    reveal_strlit("string");
+    reveal_strlit("date");
+    reveal_strlit("datetime");
+    reveal_strlit("date_nanos");
+    reveal_strlit("time_duration");
+    reveal_strlit("ip");
+    reveal_strlit("version");
+    reveal_strlit("dense_vector");
+    reveal_strlit("aggregate_metric_double");
+    reveal_strlit("exponential_histogram");
+    reveal_strlit("tdigest");
+    reveal_strlit("counter");
+    reveal_strlit("gauge");
+    reveal_strlit("date_period");
+    reveal_strlit("geo_point");
+    reveal_strlit("to_geopoint");
+    reveal_strlit("geo_shape");
+    reveal_strlit("to_geoshape");
+    reveal_strlit("cartesian_point");
+    reveal_strlit("to_cartesianpoint");
+    reveal_strlit("cartesian_shape");
+    reveal_strlit("to_cartesianshape");
+    reveal_strlit("to_");
+}
+
+/// The type of a cast is that of the call of its function.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_cast_type(to: Text, ty: Ty)
+    requires
+        cast_converts(to),
+    ensures
+        meaning::cast_type(to, ty) == meaning::call_of(meaning::cast_function(to), seq![ty]),
+        meaning::has_row(meaning::cast_function(to)),
+        !(meaning::cast_type(to, ty) is Null),
+{
+    lemma_row_called(meaning::cast_function(to), 1);
+    lemma_conversion_types(to, seq![ty], ty);
+}
+
+/// A cast of nothing is nothing.
+pub(super) proof fn lemma_cast_missing(q: Asked, of: Expr, x: Expr)
+    requires
+        of.says matches Says::Cast(y, to) && *y == x && cast_converts(to@),
+        agrees_rows(q, of),
+        meaning::value(q, x) is Missing,
+    ensures
+        meaning::value(q, of) is Missing,
+{
+    reveal(agrees_rows);
+    lemma_cast_value(q, of);
+}
+
+/// `x::type` is worth what the call of its function is.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_row_casts(
+    l: Lower<'_>,
+    made: Term,
+    r: Val,
+    name: Text,
+    x: Expr,
+    given: Seq<Val>,
+    boxed: bool,
+    stands: Stands,
+)
+    requires
+        converts(name),
+        plain_function(name),
+        gives_each(l, given, seq![x], stands),
+        !written_only(x),
+        plainly(r.term.formal()),
+        get(r.term.formal(), "const"@) is None,
+        get(r.term.formal(), "field"@) is None,
+        get(r.term.formal(), "bool"@) is None,
+        r.ty == row_type(name, boxed_gives(row_for(name)->0), types_of(given)),
+        r.one == given[0].one,
+        made_row(name, given, boxed, made, r),
+    ensures
+        gives_casts(l, r, name, x, stands),
+{
+    lemma_row_called(name, 1);
+    let cols = cols_of(l.env);
+    assert(gives_expr(l, given[0], seq![x][0], stands));
+    assert forall|of: Expr| #[trigger] casts_by(of, name, x) implies gives_expr(l, r, of, stands)
+        && bare(l, r, of, stands) by {
+        let to = match of.says {
+            Says::Cast(_, to) => to@,
+            _ => arbitrary(),
+        };
+        if l.aggs is None && typed(cols, of) {
+            assert(typed(cols, x)) by {
+                reveal_with_fuel(everywhere, 1);
+            }
+            assert(types_of(given) =~= seq![meaning::type_of(cols, x)]);
+            lemma_cast_type(to, meaning::type_of(cols, x));
+            reveal_with_fuel(meaning::type_of, 1);
+            reveal_with_fuel(meaning::single, 1);
+            assert(shaped(cols, r, of));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& r.one ==> !(meaning::value(q, of) is List)
+        } by {
+            assert(typed(cols, x) && covered(q, stands.choosing, x) && steady(q, stands, x)
+                && agrees_rows(q, of)) by {
+                reveal_with_fuel(everywhere, 1);
+            }
+            let v = meaning::value(q, x);
+            assert(stays_worth(w, given[0].term, at, v));
+            assert(args_worth(w, given, at, seq![v]));
+            reveal(agrees_rows);
+            lemma_cast_type(to, meaning::type_of(cols, x));
+            lemma_row_made(
+                name,
+                given,
+                boxed,
+                made,
+                r,
+                q,
+                w,
+                at,
+                meaning::type_of(cols, x),
+                seq![v],
+            );
+            lemma_exclusive(name);
+            lemma_cast_value(q, of);
+        }
+        lemma_bare_plain(l, r, of, stands);
+    }
+}
+
+/// What the meaning makes of such a cast.
+proof fn lemma_cast_value(q: Asked, of: Expr)
+    requires
+        of.says matches Says::Cast(_, to) && cast_converts(to@),
+    ensures
+        of.says matches Says::Cast(x, to) && meaning::value(q, of) == meaning::held(
+            meaning::by_row(
+                q.env,
+                q.own,
+                q.now,
+                "function"@,
+                meaning::cast_function(to@),
+                seq![meaning::value(q, *x)],
+            ),
+        ),
+{
+    let to = match of.says {
+        Says::Cast(_, to) => to@,
+        _ => arbitrary(),
+    };
+    lemma_row_called(meaning::cast_function(to), 1);
+    reveal_with_fuel(meaning::value, 1);
 }
 
 /// A call that is proved and reads nothing of the row is of a type that is not `null`:
@@ -1551,6 +2006,138 @@ pub(super) proof fn lemma_over_under(
     }
 }
 
+/// Arguments that are held are worth, where the elements hold them, what they were.
+#[verifier::spinoff_prover]
+proof fn lemma_under_held(
+    w: World,
+    at: Scope,
+    args: Seq<Val>,
+    copy: Seq<Val>,
+    now: Seq<Val>,
+    held: Seq<(String, Term)>,
+    vs: Seq<Value>,
+) -> (kept: Seq<Value>)
+    requires
+        copy.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> (#[trigger] copy[i]).term.formal() == args[i].term.formal(),
+        held_as(copy, now, held),
+        args_worth(w, args, at, vs),
+    ensures
+        args_under(w, now, at, held, kept, vs),
+        kept.len() == held.len(),
+        forall|k: int|
+            0 <= k < held.len() ==> stays_worth(w, (#[trigger] held[k]).1, at, kept[k])
+                && held[k].0@.len() > 0,
+{
+    assert forall|i: int| 0 <= i < copy.len() implies plainly((#[trigger] copy[i]).term.formal())
+        && stays_worth(w, copy[i].term, at, vs[i]) by {
+        assert(plainly(args[i].term.formal()) && stays_worth(w, args[i].term, at, vs[i]));
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            copy[i].term,
+            here,
+            vs[i],
+        ) by {
+            assert(worth(w, args[i].term, here, vs[i]));
+        }
+    }
+    let kept = lemma_held(w, at, copy, now, held, vs);
+    assert forall|k: int| 0 <= k < held.len() implies is_once((#[trigger] held[k]).0@)
+        && held[k].0@.len() > 0 by {
+        reveal_strlit("once");
+        let n = choose|n: int|
+            0 <= n < copy.len() && held[k].0@ == once_name(n) && held[k].1.formal() == (
+            #[trigger] copy[n]).term.formal();
+        assert(held[k].0@ == once_name(n));
+    }
+    assert forall|i: int| 0 <= i < now.len() implies plainly((#[trigger] now[i]).term.formal())
+        && forall|here: Scope|
+        elsewhere(here, at) && #[trigger] holding(here, held, kept) ==> worth(
+            w,
+            now[i].term,
+            here,
+            vs[i],
+        ) by {
+        assert(plainly(copy[i].term.formal()));
+        assert forall|here: Scope|
+            elsewhere(here, at) && #[trigger] holding(here, held, kept) implies worth(
+            w,
+            now[i].term,
+            here,
+            vs[i],
+        ) by {}
+    }
+    assert(args_under(w, now, at, held, kept, vs));
+    kept
+}
+
+/// Whether a term is worth what a column holds of what a row gives for the values of its
+/// arguments. `alone` says that it is asked of lists of one value at most.
+pub(super) open spec fn row_settles(row: EntrySays, args: Seq<Val>, r: Term, alone: bool) -> bool {
+    forall|w: World, at: Scope, vs: Seq<Value>|
+        #![trigger args_worth(w, args, at, vs)]
+        admits(w.module, w.env) && args_worth(w, args, at, vs) ==> (
+        row.lowers matches LowersSays::Term(t) ==> {
+            let v = row_value(w.env, w.module.tokenizers, w.run.now, t, vs);
+            tidy(t) && row.absent is None && plain_items(v) && (alone ==> !(meaning::held(
+                v,
+            ) is List)) ==> stays_worth(w, r, at, meaning::held(v))
+        })
+}
+
+/// The row over arguments that are held, what a column holds of it, and what is held around
+/// that.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_row_settles(
+    row: EntrySays,
+    args: Seq<Val>,
+    copy: Seq<Val>,
+    now: Seq<Val>,
+    held: Seq<(String, Term)>,
+    of: Term,
+    body: Term,
+    r: Term,
+)
+    requires
+        copy.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> (#[trigger] copy[i]).term.formal() == args[i].term.formal(),
+        held_as(copy, now, held),
+        row_worth_under(row, now, of),
+        settles(of, body, false),
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, body, held, at, kept, v) ==> stays_worth(w, r, at, v),
+    ensures
+        row_settles(row, args, r, false),
+{
+    assert forall|w: World, at: Scope, vs: Seq<Value>|
+        #![trigger args_worth(w, args, at, vs)]
+        admits(w.module, w.env) && args_worth(w, args, at, vs) implies (
+    row.lowers matches LowersSays::Term(t) ==> {
+        let v = row_value(w.env, w.module.tokenizers, w.run.now, t, vs);
+        tidy(t) && row.absent is None && plain_items(v) ==> stays_worth(w, r, at, meaning::held(v))
+    }) by {
+        if let LowersSays::Term(t) = row.lowers {
+            let v = row_value(w.env, w.module.tokenizers, w.run.now, t, vs);
+            if tidy(t) && row.absent is None && plain_items(v) {
+                let kept = lemma_under_held(w, at, args, copy, now, held, vs);
+                assert forall|here: Scope|
+                    #![trigger worth(w, body, here, meaning::held(v))]
+                    elsewhere(here, at) && holding(here, held, kept) implies worth(
+                    w,
+                    body,
+                    here,
+                    meaning::held(v),
+                ) by {
+                    assert(worth(w, of, here, v));
+                }
+                assert(premises(w, body, held, at, kept, meaning::held(v)));
+            }
+        }
+    }
+}
+
 /// A row over arguments of which the large ones are held, with what holds them around
 /// it, is worth what the row is over the arguments.
 #[verifier::spinoff_prover]
@@ -1591,46 +2178,7 @@ pub(super) proof fn lemma_row_bound(
         ),
         _ => true,
     } by {
-        assert forall|i: int| 0 <= i < copy.len() implies plainly(
-            (#[trigger] copy[i]).term.formal(),
-        ) && stays_worth(w, copy[i].term, at, vs[i]) by {
-            assert(plainly(args[i].term.formal()) && stays_worth(w, args[i].term, at, vs[i]));
-            assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
-                w,
-                copy[i].term,
-                here,
-                vs[i],
-            ) by {
-                assert(worth(w, args[i].term, here, vs[i]));
-            }
-        }
-        let kept = lemma_held(w, at, copy, now, held, vs);
-        assert forall|k: int| 0 <= k < held.len() implies is_once((#[trigger] held[k]).0@)
-            && held[k].0@.len() > 0 by {
-            reveal_strlit("once");
-            let n = choose|n: int|
-                0 <= n < copy.len() && held[k].0@ == once_name(n) && held[k].1.formal() == (
-                #[trigger] copy[n]).term.formal();
-            assert(held[k].0@ == once_name(n));
-        }
-        assert forall|i: int| 0 <= i < now.len() implies plainly((#[trigger] now[i]).term.formal())
-            && forall|here: Scope|
-            elsewhere(here, at) && #[trigger] holding(here, held, kept) ==> worth(
-                w,
-                now[i].term,
-                here,
-                vs[i],
-            ) by {
-            assert(plainly(copy[i].term.formal()));
-            assert forall|here: Scope|
-                elsewhere(here, at) && #[trigger] holding(here, held, kept) implies worth(
-                w,
-                now[i].term,
-                here,
-                vs[i],
-            ) by {}
-        }
-        assert(args_under(w, now, at, held, kept, vs));
+        let kept = lemma_under_held(w, at, args, copy, now, held, vs);
         let v = match row.lowers {
             LowersSays::Term(t) => row_value(w.env, w.module.tokenizers, w.run.now, t, vs),
             LowersSays::Test(t) => meaning::as_value(

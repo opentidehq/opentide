@@ -204,7 +204,6 @@ pub(super) proof fn lemma_no_count(
 }
 
 /// A count is above none where it is not none.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_above_none(
     w: World,
     at: Scope,
@@ -222,31 +221,56 @@ pub(super) proof fn lemma_above_none(
     ensures
         tells(w, p, at, n > 0),
 {
-    let values = each(seq![zero]);
+    lemma_above(w, at, r, counted, zero, Value::Int(n as int), 0, p);
+}
+
+/// Whether a count, or nothing, is above a number that is written.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_above(
+    w: World,
+    at: Scope,
+    r: Predicate,
+    counted: Term,
+    limit: Term,
+    size: Value,
+    k: int,
+    p: means::Predicate,
+)
+    requires
+        compares(r.formal(), counted.formal(), Op::Gt, each(seq![limit]), Truth::False.formal()),
+        says(r.formal(), p),
+        worth(w, counted, at, size),
+        size is Int || size is Missing,
+        forall|w: World, at: Scope| #[trigger] worth(w, limit, at, Value::Int(k)),
+    ensures
+        tells(w, p, at, size matches Value::Int(n) && n > k),
+{
+    let values = each(seq![limit]);
     lemma_usual(r.formal(), counted.formal(), Op::Gt, values, Truth::False.formal(), p);
     Truth::False.lemma_reads();
     assert(values->List_0.len() == 1);
-    assert(values->List_0[0] == zero.formal());
-    assert(tests(p, counted, Op::Gt, seq![zero]));
-    let size = Value::Int(n as int);
-    lemma_tests_tell(w, p, counted, Op::Gt, seq![zero], at, size, seq![Value::Int(0)]);
-    let t = p->Test_0;
-    let case = opentide_semantics::env::taken(w.env, t.case);
-    let same = plain(t.op, case);
-    let none = seq![Value::Int(0)];
-    let one_of = one_meets(w.env, w.module.tokenizers, t.op, case, size, none);
-    assert(listed(opentide_semantics::value::one(size)) =~= seq![size]);
-    lemma_two_to(1074);
-    let unit = two_to(1074) as int;
-    assert((n * unit > 0 * unit) == (n > 0)) by (nonlinear_arith)
-        requires
-            unit > 0,
-    ;
-    assert(compare(w.env, w.module.tokenizers, same, size, Value::Int(0)) is True == (n > 0));
-    if n > 0 {
-        assert(compare(w.env, w.module.tokenizers, same, seq![size][0], none[0]) is True);
+    assert(values->List_0[0] == limit.formal());
+    assert(tests(p, counted, Op::Gt, seq![limit]));
+    lemma_tests_tell(w, p, counted, Op::Gt, seq![limit], at, size, seq![Value::Int(k)]);
+    if let Value::Int(n) = size {
+        let t = p->Test_0;
+        let case = opentide_semantics::env::taken(w.env, t.case);
+        let same = plain(t.op, case);
+        let none = seq![Value::Int(k)];
+        let one_of = one_meets(w.env, w.module.tokenizers, t.op, case, size, none);
+        assert(listed(opentide_semantics::value::one(size)) =~= seq![size]);
+        lemma_two_to(1074);
+        let unit = two_to(1074) as int;
+        assert((n * unit > k * unit) == (n > k)) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+        assert(compare(w.env, w.module.tokenizers, same, size, Value::Int(k)) is True == (n > k));
+        if n > k {
+            assert(compare(w.env, w.module.tokenizers, same, seq![size][0], none[0]) is True);
+        }
+        assert(one_of == (n > k));
     }
-    assert(one_of == (n > 0));
 }
 
 /// What [`held`](super::once::held) holds is worth: a value of a term that

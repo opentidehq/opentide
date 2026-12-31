@@ -4,23 +4,23 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};
-use opentide_mir::Kind as Is;
 
 use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
-    calls_scalar, given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms,
-    is_call, is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_coded_box,
-    lemma_coded_called, lemma_coded_made, lemma_coded_type, lemma_first_known_prefix,
-    lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call, lemma_row_called,
-    lemma_same_term, lemma_scalar_box, lemma_term_over, lemma_test_over, lemma_unwraps_held,
-    lemma_word_of_cut, read_ty, reads_event, row_bare, row_keys, row_unwraps, row_worth,
-    row_worth_under, takes_every, types_of, word_of,
+    calls_scalar, given_type, gives_casts, gives_list, gives_maybe_list, gives_scalars, gives_term,
+    gives_terms, is_call, is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives,
+    lemma_coded_box, lemma_coded_called, lemma_coded_made, lemma_coded_type,
+    lemma_first_known_prefix, lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call,
+    lemma_row_called, lemma_row_casts, lemma_row_settles, lemma_same_term, lemma_scalar_box,
+    lemma_term_over, lemma_test_over, lemma_unwraps_held, lemma_word_of_cut, read_ty, reads_event,
+    row_bare, row_keys, row_settles, row_unwraps, row_worth, row_worth_under, takes_every,
+    types_of, word_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{first_known, lemma_first_known_push};
 use super::compared::converted;
-use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
+use super::expr::{Lower, Stands, constant, pure, pure_of, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     all_proved, bare, calls, casts, cols_of, covered, filled_row, fits, gives_box, gives_call,
@@ -28,7 +28,7 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
-    always_coded, box_row, code_type, coded_called, esql_says, narrows, pending_name,
+    always_coded, box_row, code_type, coded_called, converts, esql_says, narrows, pending_name,
     plain_function, plain_operator, plain_signature, proved_name, rounding_rows, row_called,
     takes_lists, test_called,
 };
@@ -36,6 +36,7 @@ use super::fits_call::{
 use super::meaning::{self, Asked};
 use super::once::{bound, held, held_one};
 use super::rounded::is_rounding;
+use super::settled::settled;
 use super::value::{Ty, Val};
 use super::widened::widened;
 use crate::fill::writes_again;
@@ -303,6 +304,13 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             all_proved(args@) && proved_name(function@, args@) ==> gives_scalars(*old(self), r, function@, args@, stands),
+            all_proved(args@) && converts(function@) && args@.len() == 1 && !written_only(args@[0]) ==> gives_casts(
+                *old(self),
+                r,
+                function@,
+                args@[0],
+                stands,
+            ),
     )]
     pub(super) fn function(
         &mut self,
@@ -352,11 +360,24 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             all_proved(args@) && proved_name(function@, args@) ==> gives_scalars(*old(self), r, function@, args@, stands),
+            all_proved(args@) && converts(function@) && args@.len() == 1 && !written_only(args@[0]) ==> gives_casts(
+                *old(self),
+                r,
+                function@,
+                args@[0],
+                stands,
+            ),
     )]
     fn row_call(&mut self, function: &str, args: &[Expr], stands: Stands) -> Val {
         let values = self.values(args, stands);
         proof_decl! { let ghost given = values@; }
+        let one = function != "mv_append" && (!is_takes_lists(function) || all_one(&values));
+        // A date is counted from 1970.
+        let dated =
+            (function == "to_long" || function == "to_double") && matches!(values[0].ty, Ty::Time);
         let (gives, filled) = match rows().row("function", function) {
+            Some(row) if dated => (gives_of(row), None),
+            Some(row) if is_converts(function) => (gives_of(row), row_settled(row, &values, one)),
             Some(row) => (gives_of(row), row_holding(row, &values)),
             None => ("", None),
         };
@@ -366,13 +387,27 @@ impl Lower<'_> {
         } else {
             ty
         };
-        let one = function != "mv_append" && (!is_takes_lists(function) || all_one(&values));
-        proof_decl! { let ghost asked = filled is None; }
+        proof_decl! {
+            let ghost asked = filled is None;
+            let ghost made;
+        }
         let term = match filled {
-            Some(of) => of,
-            None => boxed_call(function, values),
+            Some(of) => {
+                proof! { made = of; }
+                of
+            }
+            None if dated => {
+                let (date, held) = held_one(&values[0]);
+                let of = since_1970(&date, function == "to_long");
+                proof! { made = of; }
+                bound(settled(of, one), held)
+            }
+            None => {
+                let of = boxed_call(function, values);
+                proof! { made = of; }
+                of
+            }
         };
-        proof_decl! { let ghost made = term; }
         // Each value is in the type of the call (`meaning::case_value`), and an `integer`
         // has 32 bits.
         let term = if (function == "coalesce" || is_clamp(function)) && matches!(ty, Ty::Double) {
@@ -387,9 +422,15 @@ impl Lower<'_> {
             reveal_strlit("function");
             reveal_strlit("coalesce");
             reveal_strlit("mv_append");
+            reveal_strlit("to_long");
+            reveal_strlit("to_double");
             assert(plain_function(function@));
             if all_proved(args@) && proved_name(function@, args@) {
                 lemma_row_call(*old(self), made, r, function@, args@, given, asked, stands);
+            }
+            if all_proved(args@) && converts(function@) && !written_only(args@[0]) {
+                assert(args@ =~= seq![args@[0]]);
+                lemma_row_casts(*old(self), made, r, function@, args@[0], given, asked, stands);
             }
         }
         r
@@ -593,30 +634,9 @@ impl Lower<'_> {
         } else {
             (args, Vec::new())
         };
-        if (name == "to_long" || name == "to_double")
-            && args.len() == 1
-            && matches!(args[0].ty, Ty::Time)
-        {
-            let of = since_1970(&args[0], name == "to_long");
-            return Val {
-                term: bound(of.term, held),
-                ty: of.ty,
-                one: of.one,
-            };
-        }
         let term = match row_over(row, &args) {
             Some(of) => of,
             None => boxed_call(called, args),
-        };
-        // A conversion that fails gives no element, and an empty list is null.
-        let term = if matches!(row.lowers, Lowers::Term(_)) && maps(&term) {
-            if one {
-                Term::call("get", vec![term, whole(0)])
-            } else {
-                some_of_it(term, ty).term
-            }
-        } else {
-            term
         };
         let ty = if matches!(row.lowers, Lowers::Test(_)) {
             Ty::Bool
@@ -799,30 +819,31 @@ fn is_row_called(name: &str, args: usize) -> bool {
         reveal_strlit("clamp_min");
         reveal_strlit("mv_append");
     }
-    args == 1
-        && (name == "acos"
-            || name == "asin"
-            || name == "atan"
-            || name == "cos"
-            || name == "sin"
-            || name == "tan"
-            || name == "sqrt"
-            || name == "log10"
-            || name == "length"
-            || name == "byte_length"
-            || name == "bit_length"
-            || name == "trim"
-            || name == "ltrim"
-            || name == "rtrim"
-            || name == "md5"
-            || name == "sha1"
-            || name == "sha256"
-            || name == "mv_count"
-            || name == "signum"
-            || name == "mv_avg"
-            || name == "to_lower"
-            || name == "to_upper"
-            || is_narrowed(name))
+    args == 1 && is_converts(name)
+        || args == 1
+            && (name == "acos"
+                || name == "asin"
+                || name == "atan"
+                || name == "cos"
+                || name == "sin"
+                || name == "tan"
+                || name == "sqrt"
+                || name == "log10"
+                || name == "length"
+                || name == "byte_length"
+                || name == "bit_length"
+                || name == "trim"
+                || name == "ltrim"
+                || name == "rtrim"
+                || name == "md5"
+                || name == "sha1"
+                || name == "sha256"
+                || name == "mv_count"
+                || name == "signum"
+                || name == "mv_avg"
+                || name == "to_lower"
+                || name == "to_upper"
+                || is_narrowed(name))
         || args == 2
             && (name == "atan2"
                 || name == "pow"
@@ -999,7 +1020,37 @@ fn is_takes_lists(name: &str) -> bool {
         reveal_strlit("to_lower");
         reveal_strlit("to_upper");
     }
-    name == "coalesce" || name == "to_lower" || name == "to_upper"
+    name == "coalesce" || name == "to_lower" || name == "to_upper" || is_converts(name)
+}
+
+/// Whether a function converts each value of a list ([`converts`]).
+#[verus_spec(r =>
+    ensures
+        r == converts(name@),
+)]
+fn is_converts(name: &str) -> bool {
+    proof! {
+        reveal_strlit("to_string");
+        reveal_strlit("to_text");
+        reveal_strlit("to_version");
+        reveal_strlit("to_long");
+        reveal_strlit("to_integer");
+        reveal_strlit("to_unsigned_long");
+        reveal_strlit("to_double");
+        reveal_strlit("to_boolean");
+        reveal_strlit("to_ip");
+        reveal_strlit("to_datetime");
+    }
+    name == "to_string"
+        || name == "to_text"
+        || name == "to_version"
+        || name == "to_long"
+        || name == "to_integer"
+        || name == "to_unsigned_long"
+        || name == "to_double"
+        || name == "to_boolean"
+        || name == "to_ip"
+        || name == "to_datetime"
 }
 
 /// Whether a call names an option.
@@ -1339,6 +1390,37 @@ pub(super) fn row_holding(row: &Row, args: &[Val]) -> Option<Term> {
     Some(r)
 }
 
+/// What a column holds of the list that a row gives of these arguments ([`settled`]), where
+/// a large argument is held. `one` says that it is asked of lists of one value at most.
+#[verus_spec(r =>
+    ensures
+        r matches Some(term) ==> row_settles(row.says(), args@, term, one),
+        r matches Some(term) ==> plainly(term.formal()) && get(term.formal(), "const"@) is None && get(
+            term.formal(),
+            "field"@,
+        ) is None && get(term.formal(), "bool"@) is None,
+        r matches Some(term) ==> row_unwraps(row.says(), args@, term),
+)]
+fn row_settled(row: &Row, args: &[Val], one: bool) -> Option<Term> {
+    if one {
+        let of = row_holding(row, args)?;
+        return Some(settled(of, true));
+    }
+    let again = again_each(args);
+    proof_decl! { let ghost copy = again@; }
+    let (now, held) = held(again);
+    let of = row_over(row, &now)?;
+    proof_decl! {
+        let ghost list = of;
+        let ghost around = held@;
+    }
+    let body = settled(of, false);
+    proof_decl! { let ghost inner = body; }
+    let r = bound(body, held);
+    proof! { lemma_row_settles(row.says(), args@, copy, now@, around, list, inner, r); }
+    Some(r)
+}
+
 /// A row's template over one argument, where it fits.
 // unproved(pending #5242)
 fn filled_with(row: &Row, of: &Val) -> Option<Term> {
@@ -1400,23 +1482,15 @@ fn own_network(block: &Val) -> Option<String> {
     block.text().map(as_own)
 }
 
-/// Whether a term converts each element of a list.
+/// Each date of a value as its milliseconds, in a list. A time with more than those is a
+/// `date_nanos`, which counts in nanoseconds.
 // unproved(pending #5242)
-fn maps(of: &Term) -> bool {
-    match under(of.draft(), "call") {
-        Some(called) => matches!(&called.kind, Is::Str(call) if call == "list_map"),
-        None => false,
-    }
-}
-
-/// A date as its milliseconds. A time with more than those is a `date_nanos`,
-/// which counts in nanoseconds.
-// unproved(pending #5242)
-fn since_1970(of: &Val, whole: bool) -> Val {
-    let (to, name, ty) = if whole {
-        ("int", "TO_LONG", Ty::Long)
+#[verus_verify(external_body)]
+fn since_1970(of: &Val, whole: bool) -> Term {
+    let (to, name) = if whole {
+        ("int", "TO_LONG")
     } else {
-        ("real", "TO_DOUBLE", Ty::Double)
+        ("real", "TO_DOUBLE")
     };
     let says = Term::call("cast", vec![Term::element("v")]).with("to", "string");
     let date = Op::Regex(Choice::of(Case::Exact), Dialect::Re2, "", Span::Whole);
@@ -1438,18 +1512,9 @@ fn since_1970(of: &Val, whole: bool) -> Val {
         vec![(date, count)],
         Some(Term::boxed(pure(name, vec![Term::element("v")]))),
     );
-    let all = Term::call("list_map", vec![of.term.again()])
+    Term::call("list_map", vec![of.term.again()])
         .with("as", "v")
-        .with("do", each);
-    Val {
-        term: if of.one {
-            Term::call("get", vec![all, Term::constant(Constant::Int(0))])
-        } else {
-            some_of_it(all, ty).term
-        },
-        ty,
-        one: of.one,
-    }
+        .with("do", each)
 }
 
 #[cfg(test)]
@@ -1461,10 +1526,19 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        Given, Lowers, Repeats, Term, Ty, is_row_called, is_test_called, maps, takes_all, under,
+        Given, Lowers, Repeats, Term, Ty, is_row_called, is_test_called, takes_all, under,
         uppercase,
     };
     use crate::words::{Depends, OnFailure};
+    use opentide_mir::Kind as Is;
+
+    /// Whether a term converts each element of a list.
+    fn maps(of: &Term) -> bool {
+        match under(of.draft(), "call") {
+            Some(called) => matches!(&called.kind, Is::Str(call) if call == "list_map"),
+            None => false,
+        }
+    }
 
     /// The names that stand between double quotes and `@`, as the meaning and
     /// the premises write them, in a text.
@@ -1622,8 +1696,9 @@ mod tests {
     /// What `rows` claims of the functions of `row_called` (`fits_call::plain_function`),
     /// and that the row is all that `row_call` writes, but for a large argument that it
     /// holds around the row (`row_holding`), the cast of a `COALESCE` or a `CLAMP` that is a
-    /// `double` (`widened`) and the bounds of an `ABS` or a `MV_SUM` that is an `integer`
-    /// (`within_32_bits`): nothing is converted or taken from a list.
+    /// `double` (`widened`), the bounds of an `ABS` or a `MV_SUM` that is an `integer`
+    /// (`within_32_bits`), and what a column holds of the list that a conversion maps
+    /// (`settled`): nothing else is converted or taken from a list.
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
@@ -1631,7 +1706,9 @@ mod tests {
         let lists = names_in(spec_fn(include_str!("fits_call.rs"), "takes_lists"));
         let fixed = fixed_types();
         let narrowed = names_in(spec_fn(include_str!("fits_call.rs"), "narrows"));
-        for name in names.iter().chain(&narrowed) {
+        let converts = names_in(spec_fn(include_str!("fits_call.rs"), "converts"));
+        assert_eq!(converts.len(), 10);
+        for name in names.iter().chain(&narrowed).chain(&converts) {
             let args = (1..=3).find(|n| is_row_called(name, *n)).expect("a call");
             let row = crate::esql::profile().row("function", name).expect("a row");
             let Lowers::Term(template) = &row.lowers else {
@@ -1641,7 +1718,15 @@ mod tests {
             assert!(row.absent.is_none() && row.takes.is_empty(), "{name}");
             assert!(takes_all(template, args), "{name}");
             let gives = row.gives.as_deref().unwrap_or_default();
-            if lists.contains(name) {
+            if converts.contains(name) {
+                // Each value of a list, in the type of the function.
+                let own = gives.strip_suffix('*').expect("a list of a list");
+                assert_eq!(
+                    Some(&format!("{:?}", Ty::read(own))),
+                    fixed.get(name.as_str()),
+                    "{name}"
+                );
+            } else if lists.contains(name) {
                 // A list of a list, of the type of the arguments or a text.
                 let own = if name == "coalesce" {
                     "same*"
@@ -1668,7 +1753,7 @@ mod tests {
                 })
                 .collect();
             let filled = Term::from_json(row.fill(&holes).expect("each hole is filled"));
-            assert!(!maps(&filled), "{name}");
+            assert_eq!(maps(&filled), converts.contains(name), "{name}");
             for key in ["row", "const", "field", "bool"] {
                 assert!(under(filled.draft(), key).is_none(), "{name}: {key}");
             }
