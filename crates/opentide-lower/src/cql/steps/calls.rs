@@ -7,6 +7,7 @@ mod branches;
 mod ends;
 mod exists;
 mod group_counts;
+mod group_functions;
 mod groups;
 mod lists;
 mod orders;

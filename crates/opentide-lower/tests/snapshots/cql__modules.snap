@@ -641,6 +641,10 @@ groupBy(u, function=count())
 groupBy(u, function=[count()])
 {"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[0,30],"name":"_count"}],"at":[0,30],"input":{"name":"events","node":"source"},"keys":[["u",{"args":[{"at":[0,30],"field":"u"}],"at":[0,30],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
 
+## count() and max() in groupBy read a number as they do alone
+groupBy(u, function=[count(), max(n)])
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[21,28],"name":"_count"},{"agg":"max","at":[30,36],"name":"_max","of":{"at":[30,36],"choose":[[{"at":[30,36],"missing":false,"op":"eq","test":{"args":[{"at":[30,36],"field":"n"}],"at":[30,36],"call":"type_of"},"values":[{"at":[30,36],"const":"bool"}]},{"at":[30,36],"const":null}],[{"at":[30,36],"present":{"args":[{"at":[30,36],"field":"n"}],"at":[30,36],"call":"cast","fraction":"missing","to":"int"}},{"args":[{"at":[30,36],"field":"n"}],"at":[30,36],"call":"cast","fraction":"missing","to":"int"}]],"else":{"args":[{"at":[30,36],"field":"n"}],"at":[30,36],"call":"cast","to":"real"}}}],"at":[0,38],"input":{"name":"events","node":"source"},"keys":[["u",{"args":[{"at":[0,38],"field":"u"}],"at":[0,38],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
+
 ## a search with no aggregate keeps every event for the rule
 n=*
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,3],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,3],"present":{"at":[0,1],"field":"n"},"written":"="}}},"profile":"cql/1"}
