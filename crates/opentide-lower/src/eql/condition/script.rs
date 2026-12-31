@@ -2286,6 +2286,7 @@ proof fn lemma_operator_passed(
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_add_function(
     e: Env,
     f: means::Function,
@@ -2301,11 +2302,10 @@ proof fn lemma_add_function(
         ),
 {
     hide(arithmetic);
-    hide(divide);
-    hide(modulo);
     reveal(opentide_semantics::function::function);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_subtract_function(
     e: Env,
     f: means::Function,
@@ -2321,11 +2321,10 @@ proof fn lemma_subtract_function(
         ),
 {
     hide(arithmetic);
-    hide(divide);
-    hide(modulo);
     reveal(opentide_semantics::function::function);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_multiply_function(
     e: Env,
     f: means::Function,
@@ -2341,11 +2340,10 @@ proof fn lemma_multiply_function(
         ),
 {
     hide(arithmetic);
-    hide(divide);
-    hide(modulo);
     reveal(opentide_semantics::function::function);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_divide_function(
     e: Env,
     f: means::Function,
@@ -2360,12 +2358,10 @@ proof fn lemma_divide_function(
             operated(e, f, a, b),
         ),
 {
-    hide(arithmetic);
-    hide(divide);
-    hide(modulo);
     reveal(opentide_semantics::function::function);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_modulo_function(
     e: Env,
     f: means::Function,
@@ -2380,9 +2376,6 @@ proof fn lemma_modulo_function(
             operated(e, f, a, b),
         ),
 {
-    hide(arithmetic);
-    hide(divide);
-    hide(modulo);
     reveal(opentide_semantics::function::function);
 }
 
