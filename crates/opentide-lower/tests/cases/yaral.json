@@ -15644,5 +15644,111 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "a regex of an enum keeps the case beside nocase",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = /user_login|USER_LOGOUT/ nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: \"nocase ignores case in a string or regular expression comparison and not in an enum comparison\" (profile \"letter case\"), whatever the enum is compared with.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGOUT"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a list of patterns for an enum keeps the case beside nocase",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type in regex %pats nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: \"nocase ignores case in a string or regular expression comparison and not in an enum comparison\" (profile \"letter case\"), whatever the enum is compared with.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGOUT"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "references": {
+    "pats": [
+     {
+      "value": "user_login"
+     },
+     {
+      "value": "USER_LOGOUT"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "an enum beside a text that is none of its values has no case in a search",
+  "query": "metadata.event_type = \"user_login\" or metadata.event_type = \"USER_LOGOUT\"",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: \"nocase ignores case in a string or regular expression comparison and not in an enum comparison\" (profile \"letter case\"), whatever the enum is compared with.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGOUT"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "nocase folds a range of a pattern that writes no letter",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = /^[@-`]+$/ nocase\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "hand",
+  "source": "By hand: the range from @ to ` has the capitals A to Z, which nocase takes for the small letters too.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "web"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "WEB"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "web1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]
