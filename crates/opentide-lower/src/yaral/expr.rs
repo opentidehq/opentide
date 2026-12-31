@@ -1286,6 +1286,7 @@ pub(super) proof fn lemma_same_ready(
     compare::lemma_same_sides(was, is, ctx, q, part, depth);
     if let Kind::In(left, _, _, _) = part.is {
         lemma_same_ready(was, is, ctx, q, *left, depth + 1);
+        compare::lemma_same_known(was, is, q, *left);
     }
     assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
         is,

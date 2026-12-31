@@ -59,6 +59,7 @@ use crate::told::{answer, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use self::values::{arg_values, call_kind, call_value};
 
+pub mod captures;
 mod facts;
 pub mod format;
 pub mod numbers;
@@ -130,6 +131,9 @@ pub ghost enum Event {
 /// How deep filters, expressions and branches may be in each other before a
 /// module has a box. A limit of ours, not LogScale's.
 pub const DEPTH: u64 = 16;
+
+/// The most parts that a chain of operators may have. A limit of ours too.
+pub const CHAIN: u64 = 16;
 
 /// How many elements of an array of the event are looked at: "the module reads
 /// its first 16 elements" (`functions.toml`, `array:contains`). A limit of
@@ -530,17 +534,25 @@ pub open spec fn plain_groups(s: Text, classes: nat) -> Option<Text>
     }
 }
 
+/// How many characters a pattern may have: with more, its groups have no number in a
+/// module. A limit of ours, not LogScale's.
+pub const LONGEST: u32 = u32::MAX;
+
 /// The pattern that is searched for: without a `(?i)` at its start, its named
 /// groups plain ones.
 pub open spec fn read_pattern(p: Text) -> Option<Text> {
-    plain_groups(
-        if starts_insensitive(p) {
-            p.skip(4)
-        } else {
-            p
-        },
-        0,
-    )
+    if p.len() > LONGEST {
+        None
+    } else {
+        plain_groups(
+            if starts_insensitive(p) {
+                p.skip(4)
+            } else {
+                p
+            },
+            0,
+        )
+    }
 }
 
 /// Whether a regular expression has a match anywhere in the text of a value:
@@ -811,24 +823,62 @@ pub open spec fn reads_numbers(op: Operator) -> bool {
     !(op is Eq || op is Ne || op is Link)
 }
 
-/// What is statically known of an expression.
-pub open spec fn kind(q: Asked, expr: Expr) -> Ty
-    decreases expr,
+/// Whether an operator calculates.
+pub open spec fn calculates(op: Operator) -> bool {
+    gives(op) is Num
+}
+
+/// Whether the operators of a chain are said here: one that compares, or as many that
+/// calculate as we follow. No page says what `a < b < c` is, nor an operator that compares
+/// beside one that calculates without parentheses, and `<=>` is no operator on values.
+pub open spec fn chained(parts: Seq<Expr>, ops: Seq<Operator>) -> bool {
+    &&& parts.len() == ops.len() + 1
+    &&& 1 <= ops.len() < CHAIN
+    &&& ops.len() == 1 && !(ops[0] is Link) || forall|i: int|
+        0 <= i < ops.len() ==> calculates(#[trigger] ops[i])
+}
+
+/// What is statically known of an expression. Of one that is a box, for it stands too deep
+/// or is not said here, nothing is.
+pub open spec fn kind(q: Asked, expr: Expr, depth: nat) -> Ty
+    decreases expr, 1nat,
+{
+    if depth >= DEPTH {
+        Ty::Any
+    } else {
+        kind_of(q, expr, depth)
+    }
+}
+
+/// The same above our limit.
+pub open spec fn kind_of(q: Asked, expr: Expr, depth: nat) -> Ty
+    decreases expr, 0nat,
 {
     match expr.is {
         Kind::Text(_) => Ty::Str,
-        Kind::Number(_) | Kind::Signed(_) | Kind::Minus(_) => Ty::Num,
+        // One beyond the greatest double is no number, and so its text ([`written_number`]).
+        Kind::Number(raw) => if read_number(raw@) is Some {
+            Ty::Num
+        } else {
+            Ty::Any
+        },
+        Kind::Signed(raw) => if read_number(raw@) is Some {
+            Ty::Num
+        } else {
+            Ty::Any
+        },
+        Kind::Minus(_) => Ty::Num,
         Kind::Bool(..) | Kind::Not(_) => Ty::Bool,
-        Kind::Name(name) => if is_number(q, name@) {
+        Kind::Name(name) => if !name@.contains('*') && is_number(q, name@) {
             Ty::Num
         } else {
             Ty::Any
         },
         Kind::Paren(of) => match of.is {
-            Given::Expr(x) => kind(q, x),
+            Given::Expr(x) => kind(q, x, depth + 1),
             _ => Ty::Any,
         },
-        Kind::Binary(_, ops) => if ops@.len() > 0 {
+        Kind::Binary(parts, ops) => if chained(parts@, ops@) {
             gives(ops@.last())
         } else {
             Ty::Any
@@ -894,6 +944,39 @@ pub open spec fn equal(q: Asked, a: Value, ka: Ty, b: Value, kb: Ty) -> bool {
     }
 }
 
+/// Whether an expression is known to give a number by what it is written with. What a call
+/// gives may be the vendor's, and so any value.
+pub open spec fn counts(q: Asked, expr: Expr, depth: nat) -> bool {
+    kind(q, expr, depth) is Num && !of_a_call(expr)
+}
+
+/// Whether an expression is a call, also between parentheses.
+pub open spec fn of_a_call(expr: Expr) -> bool
+    decreases expr,
+{
+    match expr.is {
+        Kind::Call(_) => true,
+        Kind::Paren(of) => match of.is {
+            Given::Expr(x) => of_a_call(x),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The number that a calculation reads of a part: one that is known to be a number as it
+/// is, and any other value as the double it reads as, a boolean as 1 or 0 as [`counted`]
+/// has it.
+pub open spec fn measured(q: Asked, expr: Expr, depth: nat) -> Value
+    decreases room(depth), 6nat, 0nat,
+{
+    if counts(q, expr, depth) {
+        numeric(q, expr, depth)
+    } else {
+        numbers::double(numeric(q, expr, depth))
+    }
+}
+
 /// Two values under an operator. `==`, `!=` "produce true or false … if both
 /// values are non-null"; an order or a calculation of what is no number gives
 /// null (syntax-expressions). "A quotient is not cut to a whole number"; "No
@@ -950,17 +1033,18 @@ pub open spec fn value(q: Asked, expr: Expr, depth: nat) -> Value
             } else {
                 field(q, name@)
             },
-            Kind::Paren(of) => arg_value(q, *of, depth + 1),
+            Kind::Paren(of) => match of.is {
+                Given::Expr(x) => value(q, x, depth + 1),
+                _ => unsaid_value(q, "expression"@, expr.at),
+            },
             Kind::Minus(of) => arithmetic(
                 Operation::Subtract,
                 Value::Int(0),
-                numeric(q, *of, depth + 1),
+                measured(q, *of, depth + 1),
             ),
             // A `!` counts twice towards our limit, as `not` does.
             Kind::Not(of) => negation(value(q, *of, depth + 2)),
-            Kind::Binary(parts, ops) => if ops@.contains(Operator::Link) {
-                unsaid_value(q, "expression"@, expr.at)
-            } else if ops@.len() > 0 && parts@.len() == ops@.len() + 1 {
+            Kind::Binary(parts, ops) => if chained(parts@, ops@) {
                 folded(q, parts@, ops@, ops@.len(), depth)
             } else {
                 unsaid_value(q, "expression"@, expr.at)
@@ -1015,6 +1099,8 @@ pub open spec fn folded(q: Asked, parts: Seq<Expr>, ops: Seq<Operator>, n: nat, 
         let op = ops[n - 1];
         let a = if n > 1 {
             folded(q, parts, ops, (n - 1) as nat, depth)
+        } else if calculates(op) {
+            measured(q, parts[0], depth + 1)
         } else if reads_numbers(op) {
             numeric(q, parts[0], depth + 1)
         } else {
@@ -1023,14 +1109,16 @@ pub open spec fn folded(q: Asked, parts: Seq<Expr>, ops: Seq<Operator>, n: nat, 
         let ka = if n > 1 {
             gives(ops[n - 2])
         } else {
-            kind(q, parts[0])
+            kind(q, parts[0], depth + 1)
         };
-        let b = if reads_numbers(op) {
+        let b = if calculates(op) {
+            measured(q, parts[n as int], depth + 1)
+        } else if reads_numbers(op) {
             numeric(q, parts[n as int], depth + 1)
         } else {
             value(q, parts[n as int], depth + 1)
         };
-        applied(q, op, a, ka, b, kind(q, parts[n as int]))
+        applied(q, op, a, ka, b, kind(q, parts[n as int], depth + 1))
     }
 }
 
@@ -1053,7 +1141,7 @@ pub open spec fn truth(q: Asked, expr: Expr, depth: nat) -> bool
                 Given::Expr(x) => truth(q, x, depth + 1),
                 _ => boolean(value(q, expr, depth)) == Some(true),
             },
-            Kind::Not(of) => if kind(q, *of) is Bool {
+            Kind::Not(of) => if kind(q, *of, depth + 2) is Bool {
                 !truth(q, *of, depth + 2)
             } else {
                 boolean(value(q, expr, depth)) == Some(true)
@@ -1402,10 +1490,18 @@ pub open spec fn in_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     }
 }
 
+/// Whether a pattern matches one of the fields that some arguments name.
+pub open spec fn in_a_field(q: Asked, of: Seq<Arg>, p: Text, case: Case) -> bool {
+    exists|i: int|
+        0 <= i < of.len() && text_matches(field(q, field_named(q, #[trigger] of[i])->0), p, case)
+}
+
 /// `wildcard()` (functions-wildcard): without a field, `*<pattern>*` on "the
 /// entire, original, unmodified event"; with fields, "`field1=<pattern> OR
-/// field2=<pattern>`". With `includeEverythingOnAsterisk` and the pattern `*`,
-/// every event.
+/// field2=<pattern>`". A field is matched whole where the case is ignored too: `horse` "is
+/// equivalent to `animal=/\Ahorse\z/i`. Note that it is anchored", and only its stars make
+/// `*h*rse*` "unanchored". With `includeEverythingOnAsterisk` and the pattern `*`, every
+/// event.
 pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -> Option<bool> {
     match (
         literal_of(q, args, "pattern"@),
@@ -1423,14 +1519,7 @@ pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -
             } else if of.len() == 0 {
                 Some(free_text(q, p, case, at))
             } else if fields(q, of) {
-                Some(
-                    exists|i: int|
-                        0 <= i < of.len() && text_matches(
-                            field(q, field_named(q, #[trigger] of[i])->0),
-                            p,
-                            case,
-                        ),
-                )
+                Some(in_a_field(q, of, p, case))
             } else {
                 None
             }
@@ -1500,7 +1589,8 @@ pub open spec fn text_said(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: 
 
 /// `regex()` as a condition (functions-regex): on `@rawstring` and with the flag
 /// `m` when it says neither; with `strict=false` "events not matching … are not
-/// filtered out". No page says what `!` makes of that.
+/// filtered out". No page says what `!` makes of that. With `repeat=true` "multiple
+/// matches yields multiple events", which no filter does.
 pub open spec fn regex_said(q: Asked, args: Seq<(Text, Arg)>, negated: bool) -> Option<bool> {
     let name = if argument(args, "field"@) is Some {
         field_of(q, args, "field"@)
@@ -1514,7 +1604,7 @@ pub open spec fn regex_said(q: Asked, args: Seq<(Text, Arg)>, negated: bool) -> 
     };
     match (literal_of(q, args, "regex"@), name, flags, flag(q, args, "strict"@, true)) {
         (Some(pattern), Some(name), Some(flags), Some(strict)) => if !known_flags(flags) || (!strict
-            && negated) {
+            && negated) || flag(q, args, "repeat"@, false) != Some(false) {
             None
         } else {
             Some(!strict || found(q, field(q, name), pattern, flags))

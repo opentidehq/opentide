@@ -3,6 +3,7 @@
 //!
 //! A family that is not proved yet is behind a contract that is stated under
 //! `pending_holds`, which its proof is to take over.
+mod passed;
 mod pending;
 
 use super::super::given::in_backticks;
@@ -1386,9 +1387,9 @@ impl Lowerer<'_> {
                 _ => {
                     let column = bare(name);
                     if !is_written_list(arg) && settable(&flow.cols, column.as_str()) {
-                        let (value, number) = self.argued(arg, &flow.cols);
+                        let (value, number) = self.evaluated(arg, &flow.cols);
                         proof_decl! { let ghost says = value_of_arg(*arg, depth); }
-                        proof! { assert(says =~= (|q: Asked| meaning::arg_value(q, *arg, depth))); }
+                        proof! { assert(says =~= (|q: Asked| meaning::expr_arg(q, *arg, depth))); }
                         proof_with! { Ghost(says) }
                         self.set(flow, at, column.as_str(), value, number);
                         proof! {

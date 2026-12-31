@@ -2,8 +2,7 @@
 //!
 //! What is proved: a filter, with its fields against values, its free searches and
 //! its connectives, holds exactly where `meaning`'s `holds` says so, wherever the
-//! row is seen. What a named group takes is not claimed, and what puts a filter
-//! into a plan (`filter_step`, `extract`) is not proved.
+//! row is seen, and the columns beside it are what its named groups take (`captures`).
 
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
@@ -56,12 +55,20 @@ use crate::told::{
 use crate::words::{As, Case, Truth, Wildcards};
 
 #[cfg(verus_keep_ghost)]
+use super::captures::{lemma_more_groups, takes_groups};
+#[cfg(verus_keep_ghost)]
 use super::compared::{
     as_texts, lemma_any_passes, lemma_one_passes, lemma_text_compare, lemma_written, meant, text_is,
 };
 pub(super) use super::compared::{number, text_test};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
+#[cfg(verus_keep_ghost)]
+use super::meaning::captures::{
+    compared_groups, field_groups, free_groups, groups_in, named_groups,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::numbers::double;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     Asked, compared, counted, equals, field, found, free, holds, needed_number, open_name, ordered,
@@ -70,7 +77,8 @@ use super::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use super::patterns::found_in;
-pub(super) use super::patterns::{Regexp, literal_regexp, regexp};
+use super::patterns::group_names;
+pub(super) use super::patterns::{literal_regexp, regexp};
 #[cfg(verus_keep_ghost)]
 use super::seen::{Place, lemma_field_seen, lemma_seen, one_string, vendors};
 use super::text::{self, Pattern};
@@ -100,44 +108,11 @@ impl Cond {
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// What a named group of an expression takes from a value.
-    #[verus_spec()]
-    pub(super) fn capture(&self, of: Term, re: &Regexp, group: u32) -> Term {
-        let term = Term::call("capture", vec![of])
-            .with("pattern", re.pattern.as_str())
-            .with("dialect", "java")
-            .with("group", group)
-            .with("case", self.case(re.insensitive, "regex_case"));
-        if re.flags.is_empty() {
-            term
-        } else {
-            term.with("flags", re.flags)
-        }
-    }
-
-    /// The columns an expression adds, from a value written anew for each.
-    // unproved(pending #5245): what the columns of named groups hold.
-    #[verus_spec()]
-    pub(super) fn captures(&self, of: &Term, re: &Regexp, at: ByteSpan) -> Vec<(String, Term)> {
-        let mut r = Vec::new();
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant i <= re.groups@.len(),
-            decreases re.groups@.len() - i
-        ))]
-        while i < re.groups.len() {
-            let from = term(&self.s, of.again(), at);
-            let captured = self.capture(from, re, re.groups[i].1);
-            r.push((re.groups[i].0.clone(), term(&self.s, captured, at)));
-            i += 1;
-        }
-        r
-    }
-
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
                 true_when(w, r.test, s, compared(q, *filter, at)),
+            takes_groups(self.place(*cols), r.extracts@, compared_groups(*filter, at)),
     )]
     fn field_filter(&self, filter: &Compared, cols: &Columns, at: ByteSpan) -> Cond {
         let Some(name) = &filter.field else {
@@ -160,6 +135,7 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
                 true_when(w, r.test, s, meaning::regex_filter(q, name@, sign, *of, at)),
+            takes_groups(self.place(*cols), r.extracts@, field_groups(name@, sign, *of, at)),
     )]
     fn expression_filter(
         &self,
@@ -171,7 +147,14 @@ impl Lowerer<'_> {
     ) -> Cond {
         let regex = literal_regexp(of);
         let (Some(re), Sign::Eq | Sign::Ne) = (regex, sign) else {
-            return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
+            let test = self.boxed_test(at, "regex", Why::Unsupported, cols);
+            if matches!(sign, Sign::Ne) {
+                return Cond::of(test);
+            }
+            let names = group_names(&of.pattern);
+            proof_with! { Ghost(of.pattern@) }
+            let extracts = self.boxed_captures(&names, cols, at);
+            return Cond { test, extracts };
         };
         let negated = matches!(sign, Sign::Ne);
         let read = self.read(name, cols, name_at).0;
@@ -181,7 +164,10 @@ impl Lowerer<'_> {
         let extracts = if negated {
             Vec::new()
         } else {
-            self.captures(&self.read(name, cols, name_at).0, &re, at)
+            let read = self.read(name, cols, name_at).0;
+            proof_decl! { let ghost says = |q: Asked| field(q, name@); }
+            proof_with! { Ghost(self.place(*cols)), Ghost(says), Ghost(of.pattern@), Ghost(of.flags@) }
+            self.captures(&read, &re, at)
         };
         let test = test.written(word(sign));
         proof! {
@@ -466,9 +452,15 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
                 exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
-                    && counted(u) == counted(needed_number(q, *parameter)),
+                    && counted(u) == counted(needed_number(q, *parameter))
+                    && double(u) == double(needed_number(q, *parameter)),
     )]
-    fn needed_bound(&self, parameter: &reading::Parameter, cols: &Columns, at: ByteSpan) -> Term {
+    pub(super) fn needed_bound(
+        &self,
+        parameter: &reading::Parameter,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Term {
         let made = Term::any(&self.unknown("parameter_value"));
         proof_decl! { let ghost asked = made; }
         let open = term(&self.s, made, at);
@@ -483,10 +475,12 @@ impl Lowerer<'_> {
                 proof! {
                     assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                         implies exists|u: Value| #[trigger] worth(w, r, s, u) && one_string(u)
-                            && counted(u) == counted(needed_number(q, *parameter)) by {
+                            && counted(u) == counted(needed_number(q, *parameter))
+                                && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
                         lemma_open_number(w, asked, left, s, open_name("parameter_value"@));
                         lemma_written(default@);
+                        super::expr::lemma_double_of(default@);
                         reveal_strlit("*");
                         let x = (w.env.opened)(open_name("parameter_value"@)).value;
                         if other(q, "parameter_default"@) {
@@ -506,7 +500,8 @@ impl Lowerer<'_> {
                 proof! {
                     assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                         implies exists|u: Value| #[trigger] worth(w, open, s, u) && one_string(u)
-                            && counted(u) == counted(needed_number(q, *parameter)) by {
+                            && counted(u) == counted(needed_number(q, *parameter))
+                                && double(u) == double(needed_number(q, *parameter)) by {
                         lemma_seen(self.place(*cols), q, w, s);
                         lemma_open_number(w, asked, open, s, open_name("parameter_value"@));
                         reveal_strlit("*");
@@ -630,7 +625,7 @@ impl Lowerer<'_> {
             let op = Op::Glob(Choice::of(Case::Exact), Wildcards::Star);
             let r = self.search(row, op, glob.as_str(), at);
             proof! {
-                text::lemma_runs_ask_one((from + 1) as nat, core@, (letters@.len() - to + 1) as nat);
+                text::lemma_runs_ask_one((from + 1) as nat, core@, (letters@.len() - to + 1) as nat, Case::Exact);
                 assert forall|w: World, s: Scope, v: Value|
                     #![trigger worth(w, row, s, v)]
                     worth(w, row, s, v) implies true_when(w, r, s, meaning::all_stars(value@)
@@ -700,6 +695,7 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
                 true_when(w, r.test, s, free(q, *value, at)),
+            takes_groups(self.place(*cols), r.extracts@, free_groups(*value, at)),
     )]
     fn free_text(&self, value: &Operand, cols: &Columns, at: ByteSpan) -> Cond {
         match value {
@@ -809,12 +805,18 @@ impl Lowerer<'_> {
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
                 true_when(w, r.test, s, free(q, Operand::Regex(*of), at)),
+            takes_groups(self.place(*cols), r.extracts@, free_groups(Operand::Regex(*of), at)),
     )]
     fn free_regex(&self, of: &reading::Regex, cols: &Columns, at: ByteSpan) -> Cond {
         let Some(re) = literal_regexp(of) else {
-            let r = self.boxed_test(at, "regex", Why::Unsupported, cols);
-            return Cond::of(r);
+            let test = self.boxed_test(at, "regex", Why::Unsupported, cols);
+            let names = group_names(&of.pattern);
+            proof_with! { Ghost(of.pattern@) }
+            let extracts = self.boxed_captures(&names, cols, at);
+            return Cond { test, extracts };
         };
+        proof_with! { Ghost(of.pattern@), Ghost(of.flags@) }
+        let extracts = self.free_captures(&re, cols, at);
         let Some(row) = self.event(cols, at) else {
             let r = self.boxed_test(at, "free text", Why::Unsupported, cols);
             proof! {
@@ -823,11 +825,10 @@ impl Lowerer<'_> {
                     lemma_seen(self.place(*cols), q, w, s);
                 }
             }
-            return Cond::of(r);
+            return Cond { test: r, extracts };
         };
         proof_decl! { let ghost searched = row; }
         let test = self.regex_test(row, &re, false);
-        let extracts = self.free_captures(&re, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
                 implies true_when(w, test, s, free(q, Operand::Regex(*of), at)) by {
@@ -840,30 +841,6 @@ impl Lowerer<'_> {
             }
         }
         Cond { test, extracts }
-    }
-
-    /// The named groups of a free-text expression, which come from
-    /// `@rawstring` where it matches there.
-    // unproved(pending #5245): what the columns of named groups hold.
-    #[verus_spec()]
-    fn free_captures(&self, re: &Regexp, at: ByteSpan) -> Vec<(String, Term)> {
-        let mut r = Vec::new();
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant i <= re.groups@.len(),
-            decreases re.groups@.len() - i
-        ))]
-        while i < re.groups.len() {
-            let from = term(&self.s, Term::field(RAW, None), at);
-            let captured = term(&self.s, self.capture(from, re, re.groups[i].1), at);
-            let test = self.regex_test(term(&self.s, Term::field(RAW, None), at), re, false);
-            let test = put(&self.s, test, at);
-            let elsewhere = term(&self.s, Term::any(&self.unknown("free_text_capture")), at);
-            let chosen = Term::choose(vec![(test, captured)], Some(elsewhere));
-            r.push((re.groups[i].0.clone(), term(&self.s, chosen, at)));
-            i += 1;
-        }
-        r
     }
 }
 
@@ -879,6 +856,7 @@ impl Lowerer<'_> {
             filter.is is Not && old(self).depth < DEPTH ==>
                 forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
                     two_when(w, r.test, s, holds(q, *filter, old(self).depth as nat)),
+            takes_groups(old(self).place(*cols), r.extracts@, named_groups(*filter, old(self).depth as nat)),
         decreases meaning::room(old(self).depth as nat),
     )]
     pub(super) fn condition(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
@@ -1010,6 +988,7 @@ impl Lowerer<'_> {
                 } else {
                     some_holds(q, parts@, old(self).depth as nat)
                 }),
+            takes_groups(old(self).place(*cols), r.extracts@, groups_in(parts@, parts@.len(), old(self).depth as nat)),
         decreases meaning::room((old(self).depth - 1) as nat), 0nat,
     )]
     fn connective(&mut self, parts: &[reading::Filter], both: bool, cols: &Columns) -> Cond {
@@ -1030,11 +1009,15 @@ impl Lowerer<'_> {
                 depth == was.depth,
                 forall|j: int, q: Asked, w: World, s: Scope| 0 <= j < i && #[trigger] was.place(*cols).sees(q, w, s) ==>
                     #[trigger] true_when(w, tests@[j], s, holds(q, parts@[j], depth)),
+                takes_groups(was.place(*cols), extracts@, groups_in(parts@, i as nat, depth)),
             decreases parts@.len() - i,
         ))]
         while i < parts.len() {
             let mut cond = self.condition(&parts[i], cols);
             tests.push(cond.test);
+            proof! {
+                lemma_more_groups(was.place(*cols), extracts@, cond.extracts@, groups_in(parts@, i as nat, depth), named_groups(parts@[i as int], depth));
+            }
             extracts.append(&mut cond.extracts);
             i += 1;
         }
@@ -1254,7 +1237,7 @@ proof fn lemma_connected(
         r.0 < r.1 ==> letters@[r.0 as int] != '*',
         r.0 == r.1 ==> meaning::all_stars(letters@),
 )]
-fn trimmed(letters: &[char]) -> (usize, usize) {
+pub(super) fn trimmed(letters: &[char]) -> (usize, usize) {
     let mut from = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -1343,7 +1326,7 @@ pub(super) closed spec fn event_value(q: Asked) -> Value {
 }
 
 /// Its elements are the values that free text reads.
-proof fn lemma_event_values(q: Asked)
+pub(super) proof fn lemma_event_values(q: Asked)
     requires
         !(q.cols.event is Lost),
     ensures
@@ -1418,7 +1401,7 @@ proof fn lemma_open_number(w: World, asked: Term, of: Term, s: Scope, name: Text
 }
 
 /// What a predicate tells, it tells with the operator written beside it.
-proof fn lemma_as_dressed(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
+pub(super) proof fn lemma_as_dressed(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
     requires
         dressed(r.formal(), made.formal()),
         true_when(w, made, s, holds),
@@ -1434,7 +1417,7 @@ proof fn lemma_as_dressed(w: World, r: Predicate, made: Predicate, s: Scope, hol
 }
 
 /// What a predicate tells, it tells with who wrote it beside it.
-proof fn lemma_as_marked(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
+pub(super) proof fn lemma_as_marked(w: World, r: Predicate, made: Predicate, s: Scope, holds: bool)
     requires
         get(made.formal(), "from"@) is None,
         put_in(made.formal(), "from"@, From::Default.formal(), r.formal()),
@@ -1474,7 +1457,7 @@ proof fn lemma_star_filter(of: Place, q: Asked, w: World, s: Scope, name: Text, 
     assert(meaning::all_stars("*"@));
     if sign is Like {
         assert(meaning::anywhere("*"@) =~= text::stars(3));
-        text::lemma_asks_any(3);
+        text::lemma_asks_any(3, Case::Exact);
         lemma_one_is_settled(v);
         assert(as_text(v) is Some <==> there(v));
     }
@@ -1494,7 +1477,7 @@ proof fn lemma_star_matches()
     )) by {
         reveal_with_fuel(pieces, 3);
     }
-    text::lemma_asks_any(1);
+    text::lemma_asks_any(1, Case::Exact);
 }
 
 /// The glob `*` meets every text.
@@ -1658,7 +1641,7 @@ proof fn lemma_searched(of: Seq<Value>, op: means::Op, x: Text, p: Text)
 }
 
 /// A text without the stars at its ends.
-proof fn lemma_trimmed(of: Text, from: int, to: int)
+pub(super) proof fn lemma_trimmed(of: Text, from: int, to: int)
     requires
         0 <= from < to <= of.len(),
         forall|i: int| 0 <= i < from ==> #[trigger] of[i] == '*',
