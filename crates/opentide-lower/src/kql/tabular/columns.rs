@@ -3,11 +3,18 @@
 //!
 //! Verus: pending #5243
 
+use vstd::prelude::*;
+
 use super::union::fresh;
 use super::{Item, TABLE, reads};
-use crate::form::{Argument as BoxArgument, Boxed, Constant, Frame, Keys, Limit, Plan, Term, Why};
+use crate::form::{
+    Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, Keys, Limit, Plan, Term, Why,
+};
 use crate::kql::convert::{custom, text_of, whole_of};
+use crate::kql::copies::Gets;
 use crate::kql::scalar::Row;
+#[cfg(verus_keep_ghost)]
+use crate::kql::staged::{lemma_filtered, walks_where};
 use crate::kql::tree::{Argument, Call, Column, Expr, Gives, Name, Says, Sort, Stands};
 use crate::kql::types::{Columns, Table, Type, order_of};
 use crate::kql::{Held, Kql, tree};
@@ -90,6 +97,159 @@ pub(super) fn like(pattern: &str, name: &str) -> bool {
         }
     }
     rest.ends_with(last)
+}
+
+/// The columns that a walk asked of the rows before and after its own.
+type Windows = Vec<(String, Aggregate, bool)>;
+
+#[verus_verify]
+impl Kql<'_> {
+    /// `where`: the rows that its condition is true of.
+    #[verus_spec(r =>
+        ensures
+            of matches Some(e) ==> walks_where(*old(self), table, *final(self), r, *e),
+            of is None ==> r == table && *final(self) == *old(self),
+    )]
+    pub(super) fn filtered(&mut self, table: Table, of: Option<&Expr>) -> Table {
+        let Some(of) = of else { return table };
+        proof_decl! { let ghost was = table; }
+        let mut row = Row::of(&table);
+        row.windows = Some(Vec::new());
+        proof_decl! { let ghost row0 = row; }
+        let test = self.test(of, &mut row);
+        proof_decl! { let ghost row1 = row; }
+        #[expect(
+            clippy::manual_unwrap_or_default,
+            reason = "Verus has no specification of `Option::unwrap_or_default`"
+        )]
+        let windows = match row.windows {
+            Some(windows) => windows,
+            None => Vec::new(),
+        };
+        let (table, gone) = Self::widened(table, windows);
+        proof_decl! { let ghost widened = table; }
+        let plan = table.plan.filter(test);
+        proof_decl! { let ghost made = plan; }
+        let r = Self::dropped(Table { plan, ..table }, gone);
+        proof! { lemma_filtered(*old(self), was, row0, *self, row1, *of, test, made, r); }
+        r
+    }
+
+    /// A table with the columns that something asked of the rows before and after, and
+    /// their names.
+    #[verus_spec(r =>
+        ensures
+            windows@.len() == 0 ==> r.0 == table && r.1@.len() == 0,
+    )]
+    pub(super) fn widened(table: Table, windows: Windows) -> (Table, Vec<String>) {
+        if windows.is_empty() {
+            return (table, Vec::new());
+        }
+        Self::with_windows(table, windows)
+    }
+
+    /// A table with the columns that something asked of the rows before and after.
+    // unproved(pending #5243): no expression that is covered reads another row
+    #[verus_verify(external_body)]
+    fn with_windows(table: Table, windows: Windows) -> (Table, Vec<String>) {
+        let mut gone = Vec::new();
+        let (mut whole, mut running) = (Vec::new(), Vec::new());
+        for (name, agg, runs) in windows {
+            gone.push(name);
+            if runs {
+                running.push(agg);
+            } else {
+                whole.push(agg);
+            }
+        }
+        let by = table.order.clone();
+        let order = || order_of(&by);
+        let table = table.with(|mut plan| {
+            if !whole.is_empty() {
+                plan = plan.window(Keys::None, order(), Frame::All, whole);
+            }
+            if !running.is_empty() {
+                plan = plan.window(Keys::None, order(), Frame::Rows(None, Some(0)), running);
+            }
+            plan
+        });
+        (table, gone)
+    }
+
+    /// The rows with columns set, and without some that were there for a while: `made` says
+    /// what each is a copy of.
+    // unproved(pending #5243): no expression that is covered reads another row
+    #[verus_verify(external_body)]
+    pub(super) fn put_without(
+        mut table: Table,
+        set: Vec<(String, Term)>,
+        made: Vec<(String, Gets)>,
+        gone: Vec<String>,
+    ) -> Table {
+        table.columns.retain(|(name, _)| !gone.contains(name));
+        let held = (table.copies).after(made, |name| !gone.iter().any(|one| one == name));
+        let gone: Vec<String> = gone.into_iter().filter(|one| !held.contains(one)).collect();
+        table.with(|plan| {
+            let plan = plan.map(set);
+            if gone.is_empty() {
+                plan
+            } else {
+                plan.with("drop", list_of(&gone))
+            }
+        })
+    }
+
+    /// Without the columns something was put in for a while.
+    #[verus_spec(r =>
+        ensures
+            gone@.len() == 0 ==> r == table,
+    )]
+    pub(super) fn dropped(table: Table, gone: Vec<String>) -> Table {
+        if gone.is_empty() {
+            return table;
+        }
+        let plan = table.plan.without(gone);
+        Table { plan, ..table }
+    }
+
+    /// Without the columns that are in the rows for a copy of them alone: all of
+    /// them, or those that have no copy left.
+    #[verus_spec(r =>
+        ensures
+            table.copies.keeps_none() ==> r == table,
+    )]
+    pub(super) fn let_go(mut table: Table, all: bool) -> Table {
+        let gone = table.copies.let_go(all);
+        Self::dropped(table, gone)
+    }
+
+    /// Without the columns that hold the order, and those that the query took away.
+    #[verus_spec(r =>
+        ensures
+            table.copies.keeps_none() && table.order@.len() == 0 ==> r == table,
+    )]
+    pub(in crate::kql) fn unordered(table: Table) -> Table {
+        Self::without_order(Self::let_go(table, true))
+    }
+
+    /// Without the columns that hold the order.
+    #[verus_spec(r =>
+        ensures
+            table.order@.len() == 0 ==> r == table,
+    )]
+    pub(super) fn without_order(table: Table) -> Table {
+        if table.order.is_empty() {
+            return table;
+        }
+        Self::with_no_order(table)
+    }
+
+    // unproved(pending #5243): no stage that is covered sorts the rows
+    #[verus_verify(external_body)]
+    fn with_no_order(mut table: Table) -> Table {
+        let order = std::mem::take(&mut table.order);
+        Self::dropped(table, order.into_iter().map(|(n, ..)| n).collect())
+    }
 }
 
 impl Kql<'_> {
@@ -285,58 +445,8 @@ impl Kql<'_> {
         row.windows = Some(Vec::new());
         let result = make(self, &mut row);
         let windows = row.windows.take().unwrap_or_default();
-        if windows.is_empty() {
-            return (table, result, Vec::new());
-        }
-        let mut gone = Vec::new();
-        let (mut whole, mut running) = (Vec::new(), Vec::new());
-        for (name, agg, runs) in windows {
-            gone.push(name);
-            if runs {
-                running.push(agg);
-            } else {
-                whole.push(agg);
-            }
-        }
-        let by = table.order.clone();
-        let order = || order_of(&by);
-        let table = table.with(|mut plan| {
-            if !whole.is_empty() {
-                plan = plan.window(Keys::None, order(), Frame::All, whole);
-            }
-            if !running.is_empty() {
-                plan = plan.window(Keys::None, order(), Frame::Rows(None, Some(0)), running);
-            }
-            plan
-        });
+        let (table, gone) = Self::widened(table, windows);
         (table, result, gone)
-    }
-
-    /// Without the columns something was put in for a while.
-    pub(super) fn dropped(table: Table, gone: Vec<String>) -> Table {
-        if gone.is_empty() {
-            table
-        } else {
-            table.with(|plan| plan.without(gone))
-        }
-    }
-
-    /// Without the columns that hold the order, and those that the query took away.
-    pub(in crate::kql) fn unordered(table: Table) -> Table {
-        Self::without_order(Self::let_go(table, true))
-    }
-
-    /// Without the columns that hold the order.
-    pub(super) fn without_order(mut table: Table) -> Table {
-        let order = std::mem::take(&mut table.order);
-        Self::dropped(table, order.into_iter().map(|(n, ..)| n).collect())
-    }
-
-    /// Without the columns that are in the rows for a copy of them alone: all of
-    /// them, or those that have no copy left.
-    pub(super) fn let_go(mut table: Table, all: bool) -> Table {
-        let gone = table.copies.let_go(all);
-        Self::dropped(table, gone)
     }
 
     /// A stage of which only its name is known: a box over the rows before.
@@ -476,12 +586,7 @@ impl Kql<'_> {
         self.first(table, count, "sample-distinct", at)
     }
 
-    pub(super) fn filtered(&mut self, table: Table, of: Option<&Expr>) -> Table {
-        let Some(of) = of else { return table };
-        let (table, test, gone) = self.over(table, |kql, row| kql.test(of, row));
-        Self::dropped(table.with(|plan| plan.filter(test)), gone)
-    }
-
+    /// `extend` with an item that names no column, or may be the column itself.
     pub(super) fn extended(&mut self, table: Table, of: &[tree::Item]) -> Table {
         let (table, items, gone) = self.over(table, |kql, row| kql.items(of, row));
         Self::given(table, items, gone)
@@ -501,22 +606,7 @@ impl Kql<'_> {
             columns.push((name.clone(), item.ty));
             set.push((name, item.term));
         }
-        // What each is a copy of, of the row before all of them.
-        let made = table.copies.made(&set);
-        for (name, ty) in columns {
-            table.set(&name, ty);
-        }
-        table.columns.retain(|(name, _)| !gone.contains(name));
-        let held = (table.copies).after(made, |name| !gone.iter().any(|one| one == name));
-        let gone: Vec<String> = gone.into_iter().filter(|one| !held.contains(one)).collect();
-        table.with(|plan| {
-            let plan = plan.map(set);
-            if gone.is_empty() {
-                plan
-            } else {
-                plan.with("drop", list_of(&gone))
-            }
-        })
+        Self::put(table, set, columns, gone)
     }
 
     /// `project-away` and `project-keep`, whose names may be patterns.

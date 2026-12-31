@@ -10,6 +10,7 @@ use vstd::prelude::*;
 use super::aggs::AGGREGATES;
 #[cfg(verus_keep_ghost)]
 use super::boxes::{lemma_simple_all, simple, simple_one};
+use super::each::asks_for_a_text;
 use super::expr::itself;
 use super::fields::{self, Zero};
 use super::parts::parts_of;
@@ -216,19 +217,4 @@ fn only_asks_whether(test: &Part, inside: &Part) -> bool {
     let is_inside = |side: &Part| itself(side).at == inside.at;
     let says = |side: &Part| matches!(side.is, Kind::Bool(truth) if truth == same);
     is_inside(left) && says(right) || is_inside(right) && says(left)
-}
-
-/// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
-/// text that is not empty, with the `any` or `all` itself as the other side.
-/// Around the path, a call can make a text of its own from an empty one, such
-/// as `strings.coalesce(any $e.a, "x")`, so the empty list is open there.
-// unproved(pending #5246)
-fn asks_for_a_text(expr: &Part, all: bool) -> bool {
-    let Kind::Compare(left, sign, right, _) = &expr.is else {
-        return false;
-    };
-    let wanted = if all { Sign::Ne } else { Sign::Eq };
-    let each = |side: &Part| matches!(side.is, Kind::Each(..));
-    let text = |side: &Part| super::funcs::string_of(side).is_some_and(|t| !t.is_empty());
-    *sign == wanted && (each(left) && text(right) || each(right) && text(left))
 }

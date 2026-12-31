@@ -633,8 +633,21 @@ impl Lowerer<'_> {
         ))]
         while i < parts.len() {
             proof! { assert(of[i as int] == *parts@[i as int]); }
+            proof_decl! { let ghost had = terms@; }
             let one = self.part(parts[i], cols);
             terms.push(one);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, j: int|
+                    #![trigger place.sees(q, w, s), terms@[j]]
+                    place.sees(q, w, s) && 0 <= j < i + 1 implies
+                    worth(w, terms@[j], s, expr_arg(q, of[j], depth + 1)) && one_string(expr_arg(q, of[j], depth + 1)) by {
+                    if j < i {
+                        assert(terms@[j] == had[j]);
+                    } else {
+                        assert(terms@[j] == one);
+                    }
+                }
+            }
             i += 1;
         }
         proof_decl! { let ghost each = terms@; }

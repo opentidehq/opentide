@@ -1,0 +1,26 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "message:\"a ?b\"",
+    "diagnostics": [
+      {
+        "code": "datadog_wildcard_in_phrase",
+        "severity": "warning",
+        "range": "0:8-0:14",
+        "message": "a `*` or `?` inside quotes is a literal character, not a wildcard: `\"*test*\"` matches only text holding the `*` itself, so it never matches what it seems to; take the wildcard out of the quotes, escaping spaces (`*my\\ test*`)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:7-0:8 operator",
+      "0:8-0:14 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

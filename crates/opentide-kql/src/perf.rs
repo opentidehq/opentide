@@ -670,7 +670,7 @@ fn warn_scope(tokens: &[Tok], lines: &LineIndex, out: &mut Vec<Diagnostic>) {
     // as it has tokens, so a search of `out` for each would be quadratic.
     let mut seen: HashSet<(&'static str, usize)> = HashSet::new();
     let mut push = |out: &mut Vec<Diagnostic>, code: &'static str, message, start, end| {
-        if start < end && seen.insert((code, start)) {
+        if seen.insert((code, start)) {
             let range = lines.range(ByteSpan::new(start, end));
             out.push(Diagnostic::warning(code, message, range));
         }
@@ -1510,5 +1510,67 @@ SecurityEvent
             "union (SecurityEvent, SecurityAlert)",
             codes::KQL_UNSCOPED_UNION
         ));
+    }
+
+    /// Each operator that only orders or adds rows' columns lets a filter on
+    /// another column move ahead of it.
+    #[test]
+    fn a_filter_moves_ahead_of_project_serialize_rename_and_mv_apply() {
+        for query in [
+            "A_CL | project Status | where Status == 'x'",
+            "A_CL | serialize | where Status == 'x'",
+            "A_CL | project-rename New = Old | where Status == 'x'",
+            "SigninLogs | mv-apply p = LocationDetails on (extend X = 1) | where ResultType == 0",
+            // A key with an underscore is a key.
+            "A_CL | join (B_CL) on $left.user_id == $right.Id | where user_id == 'x'",
+            // A name in quotes is one column, not every column.
+            "A_CL | sort by TimeGenerated | where column_ifexists('Status', '') == 'x'",
+            // A column made in a `let`, or inside the filter's own subquery, is
+            // not one an operator before the filter makes.
+            "let x = SigninLogs | extend ResultType = 1; SigninLogs | sort by TimeGenerated | where AppId in ((x | project ResultType))",
+            "SigninLogs | sort by TimeGenerated | where AppId in ((AuditLogs | extend ResultType = 1 | where ResultType == 1 | project ResultType))",
+        ] {
+            assert!(has(query, codes::KQL_WHERE_NOT_FIRST), "{query}");
+        }
+    }
+
+    /// A filter that reads every column, or a column the source does not have,
+    /// or a `join` whose keys a `where` hides (#5200), stays where it is.
+    #[test]
+    fn a_filter_that_reads_every_or_a_missing_column_is_not_told_to_move() {
+        for query in [
+            "A_CL | join (B_CL) where $left.Id == $right.Id | where Id == 'x'",
+            "A_CL | sort by TimeGenerated | where * has 'x'",
+            "A_CL | sort by TimeGenerated | where pack_all() has 'x'",
+            "A_CL | sort by TimeGenerated | where column_ifexists(Name, '') == 'x'",
+            "SigninLogs | sort by TimeGenerated | where Bogus == 1",
+        ] {
+            assert!(!has(query, codes::KQL_WHERE_NOT_FIRST), "{query}");
+        }
+    }
+
+    /// A `search`'s own arguments end at a pipe outside parentheses, and not at
+    /// one inside them; a `union`'s likewise.
+    #[test]
+    fn a_search_or_union_ends_at_a_pipe_outside_its_parentheses() {
+        for query in [
+            "search \"error\" | where Level in (\"a\")",
+            "search (toscalar(print 1 | count) > 0) or \"x\"",
+        ] {
+            assert!(has(query, codes::KQL_UNSCOPED_SEARCH), "{query}");
+        }
+        assert!(has(
+            "union (T | where x == 1), *",
+            codes::KQL_UNSCOPED_UNION
+        ));
+        // A `union` after a pipe in a query too broken for its tree to say
+        // that it starts one.
+        assert!(has("T | ) | union *", codes::KQL_UNSCOPED_UNION));
+        let rule = |query: &str| {
+            crate::rule_findings(query, Dialect::Sentinel, crate::Profile::Rule).len()
+        };
+        assert_eq!(rule("search (toscalar(T | count) > 0) and *"), 1);
+        assert_eq!(rule("search kind=simple \"x\" | project-keep *"), 0);
+        assert_eq!(rule("T | ) | union *"), 1);
     }
 }

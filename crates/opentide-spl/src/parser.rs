@@ -711,6 +711,8 @@ pub(super) mod tests {
             (r"a \b", false),
             // The last lexeme is an error, which says so itself.
             (r"a|a(`\", false),
+            // Nor does the space after it speak for it.
+            ("a|a(`\\\n", false),
         ] {
             let read = lexemes(source);
             assert_eq!(read, lex(source), "{source}");

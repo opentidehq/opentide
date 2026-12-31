@@ -1,0 +1,70 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r {\n  meta:\n    author = \"a\"\n  events:\n    $e.metadata.event_type = \"A\"\n    1 of $e.principal.ip = \"a\"\n    2 of [$e.a, $e.b]\n  condition:\n    2 of [$e, $f]\n}\n",
+    "diagnostics": [
+      {
+        "code": "yaral_parse_error",
+        "severity": "error",
+        "range": "5:9-5:11",
+        "message": "the YARA-L text does not parse at `$e`: expected `[`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "1:2-1:6 keyword",
+      "1:6-1:7 punctuation.delimiter",
+      "2:4-2:10 property",
+      "2:11-2:12 operator",
+      "2:13-2:16 string",
+      "3:2-3:8 keyword",
+      "3:8-3:9 punctuation.delimiter",
+      "4:4-4:6 variable",
+      "4:6-4:7 punctuation.delimiter",
+      "4:7-4:15 property",
+      "4:15-4:16 punctuation.delimiter",
+      "4:16-4:26 property",
+      "4:27-4:28 operator",
+      "4:29-4:32 string",
+      "5:4-5:5 number",
+      "5:6-5:8 keyword",
+      "5:9-5:11 variable",
+      "5:11-5:12 punctuation.delimiter",
+      "5:12-5:21 property",
+      "5:21-5:22 punctuation.delimiter",
+      "5:22-5:24 property",
+      "5:25-5:26 operator",
+      "5:27-5:30 string",
+      "6:4-6:5 number",
+      "6:6-6:8 keyword",
+      "6:9-6:10 punctuation.bracket",
+      "6:10-6:12 variable",
+      "6:12-6:13 punctuation.delimiter",
+      "6:13-6:14 property",
+      "6:14-6:15 punctuation.delimiter",
+      "6:16-6:18 variable",
+      "6:18-6:19 punctuation.delimiter",
+      "6:19-6:20 property",
+      "6:20-6:21 punctuation.bracket",
+      "7:2-7:11 keyword",
+      "7:11-7:12 punctuation.delimiter",
+      "8:4-8:5 number",
+      "8:6-8:8 keyword",
+      "8:9-8:10 punctuation.bracket",
+      "8:10-8:12 variable",
+      "8:12-8:13 punctuation.delimiter",
+      "8:14-8:16 variable",
+      "8:16-8:17 punctuation.bracket",
+      "9:0-9:1 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

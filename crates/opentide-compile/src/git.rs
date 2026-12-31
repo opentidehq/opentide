@@ -5067,4 +5067,232 @@ mod tests {
         let top = folder_in_checkout(&one, &one, &lookup(&[]), &one, "");
         assert_eq!(top.below("a.yaml"), Some("a.yaml"));
     }
+
+    /// `git <args>` in `dir`, on commits dated `date`, reading no configuration
+    /// of the machine; its output.
+    fn git(dir: &Path, date: &str, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "protocol.file.allow=always",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    const DATE: &str = "2024-03-05T12:00:00+00:00";
+
+    /// A repository on `main` at `dir` whose one commit holds `files`.
+    fn committed(dir: &Path, date: &str, files: &[&str]) {
+        git_init(dir, &["--initial-branch=main"]);
+        for file in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "name: a\n").unwrap();
+        }
+        git(dir, date, &["add", "-A"]);
+        git(dir, date, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    }
+
+    fn canonical_temp() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        (dir, root)
+    }
+
+    #[test]
+    fn the_head_date_is_the_commits_and_the_epoch_is_none() {
+        let (_dir, root) = canonical_temp();
+        let dated = root.join("dated");
+        committed(&dated, DATE, &[]);
+        let day = jiff::civil::date(2024, 3, 5);
+        assert_eq!(head_date(&dated, &|_| None), Some(day));
+        let base = base_revision(&dated, &|_| None).unwrap();
+        assert_eq!(base.head_date(), day);
+
+        let epoch = root.join("epoch");
+        committed(&epoch, "@0 +0000", &[]);
+        assert_eq!(head_date(&epoch, &|_| None), None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`lifetime_base` reads the process's environment"
+    )]
+    fn the_lifetime_base_is_read_under_the_processs_environment() {
+        let env = |name: &str| std::env::var(name).ok();
+        // A hook's `GIT_DIR` would name another repository.
+        if env("GIT_DIR").is_some() {
+            return;
+        }
+        let (_dir, root) = canonical_temp();
+        committed(&root, DATE, &[]);
+        // Under CI the default branch is the one its variables name.
+        if let Some(branch) = default_branch(ci(&env), &env).filter(|name| name != "main") {
+            git(&root, DATE, &["branch", &branch]);
+        }
+        let base = lifetime_base(&root).expect("a base");
+        assert_eq!(base.head_date(), jiff::civil::date(2024, 3, 5));
+    }
+
+    #[test]
+    fn each_workspace_keeps_its_own_base_one_per_workspace() {
+        let (_dir, root) = canonical_temp();
+        let (one, two) = (root.join("one"), root.join("two"));
+        committed(&one, DATE, &[]);
+        committed(&two, DATE, &[]);
+        let env = |_: &str| None;
+        base_revision(&one, &env).unwrap();
+        base_revision(&two, &env).unwrap();
+        git(&one, DATE, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        base_revision(&one, &env).unwrap();
+        let kept = |repo: &Path| {
+            let git_dir = repo.join(".git");
+            let bases = BASES.lock().unwrap();
+            bases
+                .iter()
+                .filter(|base| base.key.git_dir == git_dir)
+                .count()
+        };
+        assert_eq!((kept(&one), kept(&two)), (1, 1));
+    }
+
+    #[test]
+    fn a_thread_opens_a_repository_once_and_another_one_anew() {
+        let (_dir, root) = canonical_temp();
+        let (one, two) = (root.join("one"), root.join("two"));
+        committed(&one, DATE, &[]);
+        committed(&two, DATE, &[]);
+        let first = opened(&one, &one.join(".git")).unwrap();
+        let again = opened(&one, &one.join(".git")).unwrap();
+        assert!(Rc::ptr_eq(&first, &again));
+        let other = opened(&two, &two.join(".git")).unwrap();
+        assert_eq!(other.git_dir, two.join(".git"));
+    }
+
+    #[test]
+    fn only_a_uuid_in_its_hyphenated_form_is_read() {
+        let text = "a 11111111-2222-4333-8444-55555555555A \
+                    111111112222433384445555555555555 11111111222243338444555555555555 \
+                    deadbeef-deadbeef-deadbeef-deadbeef-";
+        assert_eq!(
+            uuids(text),
+            BTreeSet::from(["11111111-2222-4333-8444-55555555555a".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_pull_request_merged_only_where_its_event_says_so() {
+        let (_dir, root) = canonical_temp();
+        let merged = |event: &str, number: u64| {
+            let path = root.join("event.json");
+            std::fs::write(&path, event).unwrap();
+            let variables = [("GITHUB_EVENT_PATH", path.to_str().unwrap())];
+            let env = lookup(&variables);
+            github_pull_request_merged(&env, number)
+        };
+        let event = r#"{"pull_request":{"number":7,"merged":true}}"#;
+        assert!(merged(event, 7));
+        assert!(!merged(event, 8));
+        assert!(!merged(
+            r#"{"pull_request":{"number":7,"merged":false}}"#,
+            7
+        ));
+    }
+
+    #[test]
+    fn the_head_is_the_default_tip_until_it_moves() {
+        let (_dir, root) = canonical_temp();
+        committed(&root, DATE, &[]);
+        git(
+            &root,
+            DATE,
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        git(
+            &root,
+            DATE,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        assert_eq!(head_is_default_tip(&root, &|_| None), Ok(()));
+        git(&root, DATE, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        let why = head_is_default_tip(&root, &|_| None).unwrap_err();
+        assert!(why.starts_with("HEAD is "), "{why}");
+    }
+
+    /// The variables name the repository of the start only: a folder in
+    /// another one is read from that one.
+    #[test]
+    fn files_left_out_are_read_from_each_folders_own_repository() {
+        let (_dir, root) = canonical_temp();
+        let (one, two) = (root.join("one"), root.join("two"));
+        committed(&one, DATE, &["rules/a.yaml"]);
+        committed(&two, DATE, &["rules/b.yaml"]);
+        std::fs::remove_file(one.join("rules/a.yaml")).unwrap();
+        std::fs::remove_file(two.join("rules/b.yaml")).unwrap();
+        let git_dir = one.join(".git").into_os_string().into_string().unwrap();
+        let work_tree = one.clone().into_os_string().into_string().unwrap();
+        let variables = [("GIT_DIR", &*git_dir), ("GIT_WORK_TREE", &*work_tree)];
+        let env = lookup(&variables);
+        let folders = [one.join("rules"), two.join("rules")];
+        let found = left_out_files(&one, &env, &folders, &|_| true).unwrap();
+        let paths: Vec<PathBuf> = found.into_iter().map(|file| file.path).collect();
+        assert_eq!(paths, [one.join("rules/a.yaml"), two.join("rules/b.yaml")]);
+    }
+
+    #[test]
+    fn a_submodule_beside_the_folders_is_not_left_out_of_them() {
+        let (_dir, root) = canonical_temp();
+        committed(&root, DATE, &["rules/a.yaml"]);
+        let head = git(&root, DATE, &["rev-parse", "HEAD"]);
+        let link = format!("160000,{head},vendor/lib");
+        git(
+            &root,
+            DATE,
+            &["update-index", "--add", "--cacheinfo", &link],
+        );
+        git(&root, DATE, &["commit", "-q", "-m", "submodule"]);
+        let folders = [root.join("rules")];
+        let found = left_out_files(&root, &|_| None, &folders, &|_| true).unwrap();
+        assert_eq!(found, []);
+    }
+
+    #[test]
+    fn exclusion_records_hidden_by_an_ignore_file_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".gitignore"),
+            ".opentide/states/exclusions/\n",
+        )
+        .unwrap();
+        let rule = exclusions_ignore(dir.path(), &no_env).unwrap();
+        assert_eq!(
+            rule.describe(),
+            ".gitignore:1: .opentide/states/exclusions/"
+        );
+    }
 }

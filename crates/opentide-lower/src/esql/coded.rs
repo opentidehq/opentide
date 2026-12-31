@@ -448,8 +448,6 @@ impl Lower<'_> {
             self.extreme(function, args, stands)
         } else if function == "log" {
             self.log(args, stands)
-        } else if function == "round" {
-            self.rounded(args, stands)
         } else if function == "substring" {
             self.substring(args, stands)
         } else if function == "locate" {

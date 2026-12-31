@@ -19,6 +19,8 @@ use crate::indexed::{Written, in_one_of, itself, some_value};
 #[cfg(verus_keep_ghost)]
 use crate::told::{self, one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
+use crate::unread::mir_reads;
+#[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{Calc, Expr, How, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{all_texts, between, group_text, length};
@@ -1937,9 +1939,33 @@ pub open spec fn empty_beside(patterns: Seq<Text>) -> bool {
         0 <= i < patterns.len() && (#[trigger] patterns[i]).len() == 0
 }
 
+/// Whether some expressions together have every text, so that Elasticsearch asks only
+/// whether there is a value. An empty one beside others keeps it from telling.
+pub open spec fn every_expression(patterns: Seq<Text>) -> bool {
+    patterns.len() > 0 && !empty_beside(patterns) && matches_all(union_of(patterns))
+}
+
 /// Whether no node says `regex~` of some patterns on a field: a range holds a
 /// letter whose other case Lucene's reading does not write out.
 pub uninterp spec fn not_folded(patterns: Seq<Text>) -> bool;
+
+/// Whether the module's reader does not read one of some expressions, which Elasticsearch
+/// refuses or reads in a way that no node says.
+pub open spec fn not_read(folded: bool, patterns: Seq<Text>) -> bool {
+    let case = if folded {
+        Case::Ascii
+    } else {
+        Case::Exact
+    };
+    exists|i: int|
+        0 <= i < patterns.len() && !mir_reads(
+            Dialect::Lucene,
+            #[trigger] patterns[i],
+            "s"@,
+            case,
+            Asks::Whole,
+        )
+}
 
 /// Each expression with its runs of operators made one.
 pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
@@ -1948,15 +1974,14 @@ pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
 
 /// Whether the module writes a box for some expressions, not all of every text: an
 /// empty one beside others; several that one text alone matches, for Elasticsearch
-/// reads them as one; one that Java reads otherwise; and `regex~` on a field that
-/// no node says. A pattern that the module's dialect does not read is left as it
-/// is: the module is then not as drafted.
+/// reads them as one; one that Java reads otherwise; and on a field `regex~` that no node
+/// says, or one that the module's dialect does not read.
 pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) -> bool {
     ||| empty_beside(patterns)
     ||| patterns.len() > 1 && one_text_in(union_of(patterns)) is Some
     ||| patterns.len() > 0 && !(patterns.len() == 1 && one_text_in(patterns[0]) is Some)
         && if field {
-        folded && not_folded(each_squashed(patterns))
+        folded && not_folded(each_squashed(patterns)) || not_read(folded, each_squashed(patterns))
     } else {
         exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i])
     }
@@ -2023,9 +2048,11 @@ pub open spec fn in_lucene(pattern: Text, folded: bool, s: Text) -> Option<bool>
     }
 }
 
-/// Whether a value of a field is one that an expression has, in the index.
-pub open spec fn has_in_lucene(pattern: Text, folded: bool) -> spec_fn(Value) -> bool {
-    |one: Value| one matches Value::Str(s) && in_lucene(pattern, folded, s) == Some(true)
+/// Whether one of a field's texts is one that an expression has, in the index.
+pub open spec fn has_in_lucene(v: Value, pattern: Text, folded: bool) -> bool {
+    exists|i: int|
+        0 <= i < listed(one(v)).len() && (one(#[trigger] listed(one(v))[i]) matches Value::Str(s)
+            && in_lucene(pattern, folded, s) == Some(true))
 }
 
 /// Whether a character repeats what stands before it.
@@ -2056,13 +2083,14 @@ pub open spec fn one_operator(p: Text, from: int, to: int) -> char {
 
 /// "Elasticsearch makes one operator of a run of `*`, `+` and `?` in a regular
 /// expression, so `**` is the text `*`": from a place on. An escaped character,
-/// a class (`inside` 1) and a quoted text (`inside` 2) are left as they are.
+/// a class (`inside` 1) and a quoted text (`inside` 2) are left as they are. It takes a
+/// `\` for an escape in a quoted text too, where Lucene does not.
 pub open spec fn squashed(p: Text, at: int, inside: nat) -> Text
     decreases p.len() - at,
 {
     if !(0 <= at < p.len()) {
         Seq::empty()
-    } else if inside != 2 && p[at] == '\\' && at + 1 < p.len() {
+    } else if p[at] == '\\' && at + 1 < p.len() {
         seq![p[at], p[at + 1]] + squashed(p, at + 2, inside)
     } else if inside == 0 && is_repeat(p[at]) {
         let end = run_end(p, at + 1);
@@ -2097,7 +2125,7 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
     let all = union_of(patterns);
     if patterns.len() == 0 {
         false
-    } else if matches_all(all) {
+    } else if every_expression(patterns) {
         there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
@@ -2115,23 +2143,15 @@ pub open spec fn index_regex(q: Asked, folded: bool, v: Value, patterns: Seq<Tex
             seq![Value::Str(one_text_in(all)->0)],
         )
     } else {
-        index_expression(q, folded, v, patterns)
+        index_expression(folded, v, patterns)
     }
 }
 
-/// The same of an expression that more than one text matches, in which a run of
-/// operators is one.
-pub open spec fn index_expression(q: Asked, folded: bool, v: Value, patterns: Seq<Text>) -> bool {
+/// The same of expressions that more than one text matches, in which a run of
+/// operators is one. One that is not read is a box ([`unsaid_regex`]).
+pub open spec fn index_expression(folded: bool, v: Value, patterns: Seq<Text>) -> bool {
     let run = each_squashed(patterns);
-    if matches_all(union_of(run)) {
-        there(v)
-    } else if exists|i: int|
-        0 <= i < run.len() && in_lucene(#[trigger] run[i], folded, Seq::empty()) is None {
-        // Elasticsearch refuses one it cannot read: no value is no match.
-        there(v) && regex_box(q, folded, v, patterns)
-    } else {
-        exists|i: int| 0 <= i < run.len() && some_value(v, has_in_lucene(#[trigger] run[i], folded))
-    }
+    exists|i: int| 0 <= i < run.len() && has_in_lucene(v, #[trigger] run[i], folded)
 }
 
 /// `:`, `like` and `like~` of the index, for one text. They ignore the case of
@@ -2219,7 +2239,7 @@ pub open spec fn script_regex(
     let ascii = folded && !constant;
     if patterns.len() == 0 {
         false
-    } else if matches_all(all) {
+    } else if every_expression(patterns) {
         there(v)
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)

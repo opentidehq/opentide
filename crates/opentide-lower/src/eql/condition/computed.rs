@@ -200,7 +200,7 @@ pub(super) proof fn lemma_script_meets(
         grew(start, read, reads(of), runs_of(of, false), comes_to(of, term, zeros, false)),
         literal_in(of) matches Some(own) ==> own is Text || own is Bool,
         zeros is Some == (is_zero_value(v) && may(q, of)),
-        is_followed(v),
+        is_followed(sign, v),
         asks_of(last, term, zeros, sign, v, w),
         read.reads.script matches Some(after) && chain::ended(after@, ran, last),
     ensures
@@ -512,9 +512,10 @@ pub(super) proof fn lemma_beside_computed(
     requires
         forall|q: Asked, w: World, at: Scope| #[trigger]
             old.fits(q, w, at) ==> start.fits(q, w, at) && asker.fits(q, w, at),
-        is_computed(left, literal),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> is_computed(left, literal) && is_followed(sign, itself(literal)),
         !(literal is Null),
-        is_followed(itself(literal)),
         names_a_field(left) || literal_in(left) is Some || !of_other_kinds(
             ty,
             type_of_written(literal),
@@ -575,6 +576,9 @@ pub(super) proof fn lemma_beside_computed(
         assert(admits(w.module, w.env));
         let v = itself(literal);
         let asks = asked_sign(sign);
+        assert(is_followed(asks, v)) by {
+            reveal(is_followed);
+        }
         lemma_script_meets(start, read, left, term, zeros, last, found, asks, v, q, w, at);
         assert(true_when(w, found, at, some_computed(q, left, asks, v)));
         lemma_concluded(q, old.asking, left, sign, literal);

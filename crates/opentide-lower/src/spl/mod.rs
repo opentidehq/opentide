@@ -168,6 +168,7 @@ fn whole<'q>(
         loose: false,
         timed: Vec::new(),
         guessed: Vec::new(),
+        emptied: false,
     };
     let table = lowering.pipeline(&pipeline);
     let guessed = lowering.guessed;
@@ -199,6 +200,9 @@ pub struct Lowering<'q> {
     /// Where only a row says of which type a value is, and that changes what is asked of it
     /// (`Lowered::guessed`).
     guessed: Vec<opentide_core::ByteSpan>,
+    /// Whether a `makemv` before this may have left a field with no value, which is there for
+    /// `mvexpand` and is nothing to `coalesce`.
+    emptied: bool,
 }
 
 verus! {
@@ -549,6 +553,12 @@ impl Lowering<'_> {
     }
 
     /// The significant digits Splunk keeps, where a number may have some.
+    #[verus_spec(
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            final(self).cut_parts() == old(self).cut_parts(),
+            final(self).guesses() == old(self).guesses(),
+    )]
     fn digits(&mut self) {
         self.note(
             "significant digits",

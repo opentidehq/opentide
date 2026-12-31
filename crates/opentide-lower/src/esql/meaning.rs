@@ -99,6 +99,26 @@
 //!   groups of a `STATS` (`TO_STRING` gives `"-0.0"`), and `MV_UNION(0.0, -0.0)`
 //!   keeps both: for a zero below zero. So do `MV_SORT([0.0, -0.0])`, which is
 //!   `[-0.0, 0.0]`, and `LEAST(0.0, -0.0)`, which is `-0.0` in either order.
+//!   `ATAN2(-0.0, -1)` is -π and `ATAN2(0, -0.0)` is π, and here π and 0.
+//!   `CEIL(-0.5)` and `SIGNUM(-0.0)` are `-0.0`.
+//! - A list of whole numbers that a document holds for a `double` field whose type
+//!   the query does not say, in `CEIL`, `FLOOR` and `ROUND` without decimals: null to
+//!   the engine, and here left as it is, which is right of an `integer` and a `long`
+//!   ([`rounding_row`]). Measured on 9.5.6: `WHERE CEIL(d) IS NULL` finds `"d": [1, 2]`.
+//! - `MV_AVG` of whole numbers whose sum is past a `long` or past 2^53, and of
+//!   `double`s whose sum is past a `double` or loses digits on the way: the engine adds
+//!   them as `double`s one by one. Measured on 9.5.6: of 9223372036854775807 and 1 it
+//!   is 4.611686018427388E18, and here null; of 1e16, 1.0 and -1e16 it is 0.0, and
+//!   here a third.
+//! - `RIGHT` with a length near -2^31, where the engine's own subtraction overflows:
+//!   `RIGHT("abc", -2147483648)` is `"abc"`, and here `""`.
+//! - A list of an event that is empty, or that holds a null: the index keeps
+//!   neither. Measured on 9.5.6: of `"s": []` `MV_COUNT(s)` and
+//!   `MV_CONCAT(s, ",")` are null, and here 0 and `""`; of `"s": ["a", null]`
+//!   `s` is the one text `a`, and here a list of two.
+//! - `+`, `-`, `*` and `/` of a `double` and a whole number past 2^53, which the
+//!   engine makes a `double` first: `-9007199254740992.0 - l` of `l` =
+//!   -9007199254740993 is 0.0, and here 1.0.
 //! - The type of a list of numbers of several types, which is the widest one's,
 //!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
 //!   5 is divided.
@@ -617,13 +637,15 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
         } else {
             Ty::Unknown
         };
-    if name == "abs"@ || name == "ceil"@ || name == "floor"@ || name == "round"@ || name
-        == "greatest"@ || name == "least"@ || name == "clamp"@ || name == "clamp_max"@ || name
-        == "clamp_min"@ || name == "coalesce"@ || name == "mv_append"@ || name == "mv_dedupe"@
-        || name == "mv_intersection"@ || name == "mv_difference"@ || name == "mv_union"@ || name
-        == "mv_first"@ || name == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@ || name
-        == "mv_sort"@ || name == "mv_slice"@ || name == "mv_sum"@ || name == "to_counter"@ || name
-        == "to_gauge"@ {
+    if name == "round"@ {
+        // `ROUND(null, 2)` is a null.
+        at(0)
+    } else if name == "abs"@ || name == "ceil"@ || name == "floor"@ || name == "greatest"@ || name
+        == "least"@ || name == "clamp"@ || name == "clamp_max"@ || name == "clamp_min"@ || name
+        == "coalesce"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name == "mv_intersection"@
+        || name == "mv_difference"@ || name == "mv_union"@ || name == "mv_first"@ || name
+        == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@ || name == "mv_sort"@ || name
+        == "mv_slice"@ || name == "mv_sum"@ || name == "to_counter"@ || name == "to_gauge"@ {
         first
     } else if name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@ || name
         == "sin"@ || name == "tan"@ || name == "exp"@ || name == "atan2"@ || name == "sqrt"@ || name
@@ -816,7 +838,8 @@ pub open spec fn single(cols: Columns, of: Expr) -> bool
         },
         // "The conversions take it whole."
         Says::Cast(x, _) => single(cols, *x),
-        Says::Call(c) => call_single(
+        // With decimals `ROUND` is a function of one value.
+        Says::Call(c) => (c.name@ == "round"@ && c.args@.len() == 2) || call_single(
             c.name@,
             singles_to(cols, of, c.args@.len()),
             type_of(cols, of),
@@ -2343,44 +2366,116 @@ pub open spec fn log(q: Asked, c: Call, args: Seq<Value>) -> Value {
     }
 }
 
-/// Whether every value of a column is a whole number.
-pub open spec fn all_whole(v: Value) -> bool {
-    forall|i: int| 0 <= i < listed(v).len() ==> (#[trigger] listed(v)[i]) is Int
+/// The functions that round: `CEIL`, `FLOOR` and `ROUND`.
+pub open spec fn rounds(name: Text) -> bool {
+    name == "ceil"@ || name == "floor"@ || name == "round"@
 }
 
-/// `ROUND`: "`half` = `away`, after a multiplication by the power of ten where
-/// there are digits; a whole number is itself. A box for negative digits, or
-/// where the query does not write them." Without the second argument a whole
-/// number is left as it is, a list too; with it, `0` also, it is one value, so a
-/// list is null (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`).
-pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
-    let digits = if args.len() < 2 {
-        Some(0int)
-    } else {
-        written_whole(c, 1)
-    };
-    match digits {
-        Some(d) if d >= 0 => if args.len() < 2 && (whole_type(t) || (t is Unknown && all_whole(
-            args[0],
-        ))) {
-            args[0]
-        } else {
-            match one(args[0]) {
-                Value::Missing | Value::List(_) => Value::Missing,
-                Value::Int(n) => Value::Int(n),
-                v => if d == 0 {
-                    round(v, Half::Away, 0)
+/// Whether a rounding leaves its argument as it is: a null, or, where no decimals are
+/// asked for, a whole number or a list of them (`EVALUATOR_IDENTITY` in `Round.java`).
+pub open spec fn left_whole(t: Ty, several: bool) -> bool {
+    t is Null || (whole_type(t) && !several)
+}
+
+/// The row of the profile that says what a rounding of anything else gives, by the type
+/// of its first argument and, of `ROUND` with a second one, the decimals the query
+/// writes: `None` where it writes none, or below 0, or, but for a whole number, above 15,
+/// which is a box. Where only
+/// the mapping says the type, a row looks at the value: a whole number is itself, and
+/// without decimals so is a list of them. With decimals, `0` also, it is one value's
+/// function, null of several (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`).
+/// Of a `double` it is a `double`, however large.
+pub open spec fn rounding_row(name: Text, t: Ty, several: bool, digits: Option<int>) -> Option<
+    (Text, Text),
+> {
+    let open = t is Unknown;
+    if !several {
+        if name == "ceil"@ {
+            Some(
+                if open {
+                    ("operator"@, "ceil_open"@)
                 } else {
-                    let scale = Value::Int(opentide_semantics::number::ten_to(d as nat) as int);
-                    divide(
-                        round(arithmetic(Operation::Multiply, v, scale), Half::Away, 0),
-                        scale,
-                        Quotient::Real,
-                    )
+                    ("function"@, "ceil"@)
                 },
-            }
-        },
-        _ => call_box(q, c, args),
+            )
+        } else if name == "floor"@ {
+            Some(
+                if open {
+                    ("operator"@, "floor_open"@)
+                } else {
+                    ("function"@, "floor"@)
+                },
+            )
+        } else {
+            Some(
+                (
+                    "operator"@,
+                    if open {
+                        "round_open"@
+                    } else {
+                        "round_double"@
+                    },
+                ),
+            )
+        }
+    } else {
+        match digits {
+            Some(d) if d >= 0 && whole_type(t) => Some(("operator"@, "round_whole"@)),
+            Some(d) if 0 <= d <= 15 => Some(
+                (
+                    "operator"@,
+                    if d == 0 {
+                        if open {
+                            "round_one_open"@
+                        } else {
+                            "round_double"@
+                        }
+                    } else if open {
+                        "round_at_open"@
+                    } else {
+                        "round_at_double"@
+                    },
+                ),
+            ),
+            _ => None,
+        }
+    }
+}
+
+/// What such a row is given: the number, and the power of ten where there are decimals.
+pub open spec fn rounding_args(t: Ty, v: Value, digits: Option<int>) -> Seq<Value> {
+    match digits {
+        Some(d) if 0 < d <= 15 && !whole_type(t) => seq![
+            v,
+            Value::Int(opentide_semantics::number::ten_to(d as nat) as int),
+        ],
+        _ => seq![v],
+    }
+}
+
+/// `CEIL`, `FLOOR` and `ROUND`: the argument itself ([`left_whole`]), what the row for
+/// its type gives ([`rounding_row`]), or a box.
+pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
+    let several = args.len() == 2;
+    let digits = if several {
+        written_whole(c, 1)
+    } else {
+        None
+    };
+    if left_whole(t, several) {
+        args[0]
+    } else {
+        match rounding_row(c.name@, t, several, digits) {
+            Some((of, name)) => by_row(
+                q.env,
+                q.own,
+                q.now,
+                of,
+                name,
+                rounding_args(t, args[0], digits),
+            ),
+            None => call_box(q, c, args),
+        }
     }
 }
 
@@ -3092,6 +3187,8 @@ pub open spec fn called(
         // parts, neither as texts. Where only the mapping says the type, which
         // order it is is open.
         call_box(q, c, args)
+    } else if rounds(name) && (args.len() == 1 || (args.len() == 2 && name == "round"@)) {
+        rounded(q, c, t, args)
     } else if name == "abs"@ || name == "mv_sum"@ {
         // Past the type of the argument there is none (`absExact` in `Abs.java`,
         // `addExact` in `MvSum.java`).
@@ -3100,8 +3197,6 @@ pub open spec fn called(
         of_row(q, "function"@, name, args)
     } else if name == "log"@ {
         log(q, c, args)
-    } else if name == "round"@ {
-        rounded(q, c, t, args)
     } else if name == "greatest"@ || name == "least"@ {
         greatest_or_least(q, c, args, types, ids)
     } else if name == "substring"@ {

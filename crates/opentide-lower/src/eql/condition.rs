@@ -13,6 +13,7 @@
 
 mod asked;
 mod before;
+mod beside;
 mod calls;
 #[cfg(verus_keep_ghost)]
 pub(super) mod chain;
