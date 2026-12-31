@@ -7,7 +7,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_esql::reading::{Call, Expr, Field, Kind, Says, Stats};
-use opentide_semantics::env::{Env, Scope, Table, Tuple, behind, taken};
+use opentide_semantics::env::{Env, Scope, Site, Table, Tuple, behind, taken};
+use opentide_semantics::function::{different, present};
 use opentide_semantics::keys::with_ints;
 use opentide_semantics::keys::{Group, as_keys, choices, those};
 use opentide_semantics::meaning::{World, table};
@@ -74,9 +75,14 @@ pub(super) open spec fn adds(c: Call) -> bool {
     c.name@ == "sum"@ || c.name@ == "avg"@
 }
 
+/// Whether an aggregate is `COUNT_DISTINCT`.
+pub(super) open spec fn differs(c: Call) -> bool {
+    c.name@ == "count_distinct"@
+}
+
 /// The type of what one of the aggregates that are proved gives.
 pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
-    if c.name@ == "count"@ {
+    if c.name@ == "count"@ || differs(c) {
         Ty::Long
     } else if c.name@ == "avg"@ {
         Ty::Double
@@ -89,12 +95,12 @@ pub(super) open spec fn given_type(cols: Columns, c: Call) -> Ty {
 
 /// Whether an aggregate reads one column, and is one of those that are proved.
 pub(super) open spec fn reads_one(c: Call) -> bool {
-    c.args@.len() == 1 && name_of(c.args@[0]) is Some && (c.name@ == "count"@ || ranks(c) || adds(
-        c,
-    ))
+    c.args@.len() == 1 && name_of(c.args@[0]) is Some && (c.name@ == "count"@ || ranks(c) || adds(c)
+        || differs(c))
 }
 
-/// The aggregates that are proved. The others wait: `COUNT_DISTINCT`,
+/// The aggregates that are proved. The others wait: `COUNT_DISTINCT`
+/// with a precision,
 /// `VALUES`, `TOP`, `MEDIAN`, `PERCENTILE`, `STD_DEV`, `VARIANCE`, `PRESENT`, `ABSENT`,
 /// `FIRST`, `LAST`, `EARLIEST`, `LATEST`, `WEIGHTED_AVG`, those that only the engine
 /// computes, and each of an expression that is no column.
@@ -190,6 +196,8 @@ pub(super) open spec fn key_ok(v: Value) -> bool {
 /// What it asks of the column that an aggregate reads: the lowering and the meaning agree
 /// on it, it is no list with a null or a list in it, no address where the type is another,
 /// and it is the same on the row with its keys set.
+/// Of a `COUNT_DISTINCT` it asks that there is no -0.0, which Elasticsearch counts beside
+/// 0.0 and the meaning does not.
 pub(super) open spec fn arg_ok(
     t: Told,
     cols: Columns,
@@ -204,6 +212,8 @@ pub(super) open spec fn arg_ok(
     &&& flat(v)
     &&& one(on(t, rows_cols(t, cols, of), keyed_row(t, cols, rows, of.by@, row), x)) == one(v)
     &&& ranks(c) ==> forall|e: Value| #[trigger] listed(one(v)).contains(e) ==> as_sorted(e) == e
+    &&& differs(c) ==> forall|e: Value| #[trigger]
+        listed(one(v)).contains(e) ==> e != Value::Real(0x8000_0000_0000_0000u64)
     &&& adds(c) ==> forall|e: Value| #[trigger]
         listed(one(v)).contains(e) ==> e is Int || e is Real && !whole_type(type_of(cols, x))
 }
@@ -225,6 +235,41 @@ pub(super) open spec fn only_ok(
         q,
         c,
     )
+}
+
+/// What the proof asks of the engine where a `STATS` has a `COUNT_DISTINCT`: of any of the
+/// rows, no more different values than its precision, and an estimate of their number that
+/// is one the meaning allows: the number, or what the engine answers for these values.
+pub(super) open spec fn estimates_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
+    forall|i: int, read: Seq<int>, site: Site|
+        #![trigger (t.env.estimates)(site, found_in(t, cols, of, rows, i, read))]
+        0 <= i < of.gives@.len() && differs(call_in(of.gives@[i].value)) && reads_one(
+            call_in(of.gives@[i].value),
+        ) && (forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len()) ==> {
+            &&& found_in(t, cols, of, rows, i, read)->Int_0 <= 3000
+            &&& !((t.env.estimates)(site, found_in(t, cols, of, rows, i, read)) is List)
+            &&& super::stages::is_distinct(
+                t,
+                present(
+                    read_of(true, rows, read, value_of(t, cols, call_in(of.gives@[i].value))->0),
+                ),
+                3000,
+                (t.env.estimates)(site, found_in(t, cols, of, rows, i, read)),
+            )
+        }
+}
+
+/// How many different values an aggregate reads of some rows.
+pub(super) open spec fn found_in(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    i: int,
+    read: Seq<int>,
+) -> Value {
+    let value = value_of(t, cols, call_in(of.gives@[i].value))->0;
+    Value::Int(different(present(read_of(true, rows, read, value))).len() as int)
 }
 
 /// What the proof asks of a row that a `STATS` reads.
@@ -884,7 +929,8 @@ pub(super) open spec fn only_of(t: Told, cols: Columns, f: Field) -> Option<
 
 /// Whether an aggregate of the module is the one that a call stands for.
 pub(super) open spec fn agg_is(c: Call, a: means::Aggregate) -> bool {
-    &&& a.estimate is None
+    &&& !differs(c) ==> a.estimate is None
+    &&& differs(c) ==> a.agg is Distinct
     &&& a.empty == Some(Value::Missing)
     &&& c.name@ == "count"@ ==> a.agg is Count
     &&& c.name@ == "min"@ ==> a.agg is Min
@@ -1088,6 +1134,61 @@ proof fn lemma_kept_same(of: Seq<int>, f: spec_fn(int) -> bool, g: spec_fn(int) 
     }
 }
 
+/// The number of different values that a `COUNT_DISTINCT` says is one the meaning allows.
+proof fn lemma_agg_differs(
+    t: Told,
+    cols: Columns,
+    of: Stats,
+    rows: Table,
+    e: Env,
+    a: means::Aggregate,
+    i: int,
+    read: Seq<int>,
+    v: Value,
+)
+    requires
+        t.env == e,
+        estimates_ok(t, cols, of, rows),
+        0 <= i < of.gives@.len(),
+        differs(call_in(of.gives@[i].value)),
+        reads_one(call_in(of.gives@[i].value)),
+        !counts_rows(call_in(of.gives@[i].value)),
+        a.each,
+        a.agg is Distinct,
+        forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len(),
+        is_told(e, a, rows, read, value_of(t, cols, call_in(of.gives@[i].value)), v),
+    ensures
+        super::stages::is_distinct(
+            t,
+            present(read_of(true, rows, read, value_of(t, cols, call_in(of.gives@[i].value))->0)),
+            3000,
+            v,
+        ),
+        !(v is List),
+{
+    let value = value_of(t, cols, call_in(of.gives@[i].value))->0;
+    let all = read_of(true, rows, read, value);
+    let exact = found_in(t, cols, of, rows, i, read);
+    let any = choose|any: Value| #[trigger]
+        is_exactly(e, a, rows, read, Some(value), any) && (v == any || (a.estimate is Some
+            && exists|site: Site| v == #[trigger] (e.estimates)(site, any)));
+    let order = choose|order: Seq<int>| #[trigger]
+        opentide_semantics::env::is_order(order, read_of(a.each, rows, read, value).len()) && {
+            let every = order.map_values(|i: int| read_of(a.each, rows, read, value)[i]);
+            any == opentide_semantics::aggregate::aggregated(e, a, every, present(every))
+        };
+    let every = order.map_values(|i: int| all[i]);
+    assert(every =~= order.map_values(|i: int| read_of(a.each, rows, read, value)[i]));
+    lemma_present_taken(all, order);
+    super::stats_values::lemma_different_taken(present(all), present(every));
+    assert(any == exact);
+    let somewhere = (t.env.estimates)(arbitrary::<Site>(), exact);
+    assert(exact->Int_0 <= 3000) by {
+        assert((t.env.estimates)(arbitrary::<Site>(), found_in(t, cols, of, rows, i, read))
+            == somewhere);
+    }
+}
+
 /// What the module's aggregate gives of the rows it reads is what the engine's gives of
 /// their records, and no list.
 #[verifier::spinoff_prover]
@@ -1103,6 +1204,8 @@ proof fn lemma_agg_call(
     v: Value,
 )
     requires
+        t.env == e,
+        estimates_ok(t, cols, of, rows),
         stats_ready(t, cols, of),
         0 <= i < of.gives@.len(),
         forall|k: int|
@@ -1149,6 +1252,12 @@ proof fn lemma_agg_call(
         lemma_read_rows(rows, read, value, each);
         let values = read_values(each);
         let all = read_of(true, rows, read, value);
+        if differs(c) {
+            lemma_read_rows(rows, read, value, each);
+            lemma_agg_differs(t, cols, of, rows, e, a, i, read, v);
+            assert(!row_free(x));
+            return;
+        }
         assert(is_exactly(e, a, rows, read, Some(value), v));
         let order = choose|order: Seq<int>| #[trigger]
             opentide_semantics::env::is_order(order, read_of(a.each, rows, read, value).len()) && {
@@ -1253,6 +1362,8 @@ proof fn lemma_field_is(
     v: Value,
 )
     requires
+        t.env == e,
+        estimates_ok(t, cols, of, rows),
         stats_ready(t, cols, of),
         0 <= i < of.gives@.len(),
         forall|k: int|
@@ -1746,6 +1857,8 @@ proof fn lemma_group_is(
     row: Tuple,
 ) -> (values: Seq<Value>)
     requires
+        t.env == w.env,
+        estimates_ok(t, cols, of, rows),
         stats_ready(t, cols, of),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),
@@ -1853,6 +1966,8 @@ pub(super) proof fn lemma_stats_table(
     series: bool,
 )
     requires
+        t.env == w.env,
+        estimates_ok(t, cols, of, rows),
         stats_ready(t, cols, of),
         forall|k: int|
             0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row),

@@ -49,9 +49,9 @@ use super::stats_made::{
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
-    agg_proved, call_in, counts_rows, field_ready, given_type, is_stats_node, key_ready,
-    lemma_stats_table, name_of, reads_one, rows_cols, stats_cols, stats_ready, stats_row_ok,
-    stats_step,
+    agg_proved, call_in, counts_rows, estimates_ok, field_ready, given_type, is_stats_node,
+    key_ready, lemma_stats_table, name_of, reads_one, rows_cols, stats_cols, stats_ready,
+    stats_row_ok, stats_step,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -100,7 +100,9 @@ pub(super) open spec fn quiet_keys(t: Told, cols: meaning::Columns, of: Stats) -
 
 /// Whether the rows of a table are those that the proof of a `STATS` asks for.
 pub(super) open spec fn rows_ok(t: Told, cols: meaning::Columns, of: Stats, rows: Table) -> bool {
-    forall|k: int| 0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row)
+    &&& forall|k: int|
+        0 <= k < rows.len() ==> stats_row_ok(t, cols, of, rows, (#[trigger] rows[k]).row)
+    &&& estimates_ok(t, cols, of, rows)
 }
 
 /// The same of each table that a plan, written as `j`, gives wherever it is read.
@@ -866,6 +868,9 @@ proof fn lemma_stats_gives(
         assert(with_ok(may, t, cols, of)(first));
         assert(rows_ok(t, cols, of, rows));
         lemma_is_node(before, l, of, keys, lists, aggs, node, input, h, w, p, at, rows);
+        assert(t.env == w.env) by {
+            reveal(is_read);
+        }
         lemma_stats_table(t, cols, of, rows, w, p, at, series);
         let out = table(w, p, at)->Ok_0;
         let last = Flow { cols: after, rows: out, series: false };

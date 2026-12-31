@@ -4,10 +4,10 @@
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::aggregate::{mean, sort_of, sum, summed, total};
 use opentide_semantics::env::{Table, is_order};
-use opentide_semantics::function::{extreme, present};
+use opentide_semantics::function::{different, extreme, present};
 use opentide_semantics::number::{clocked, fraction, operand};
 use opentide_semantics::value::{
-    Order, Record, Value, key, keys, lemma_one_is_settled, listed, one, turned,
+    Key, Order, Record, Value, key, keys, lemma_one_is_settled, listed, one, turned,
 };
 use vstd::multiset::group_multiset_axioms;
 use vstd::prelude::*;
@@ -505,6 +505,95 @@ pub(super) proof fn lemma_is_sum(values: Seq<Value>, whole: bool)
         !(total(values) is List),
         !(mean(values) is List),
 {
+}
+
+// Counts of different values --------------------------------------------------------------
+/// The keys of the different ones of some values: each of their keys, once.
+proof fn lemma_different_keys(of: Seq<Value>)
+    ensures
+        ({
+            let found = different(of).map_values(|v: Value| key(v));
+            &&& found.no_duplicates()
+            &&& forall|k: Key| #[trigger]
+                found.contains(k) <==> of.map_values(|v: Value| key(v)).contains(k)
+        }),
+    decreases of.len(),
+{
+    let keyed = |v: Value| key(v);
+    if of.len() == 0 {
+        assert(of.map_values(keyed) =~= Seq::<Key>::empty());
+    } else {
+        let (rest, last) = (of.drop_last(), of.last());
+        lemma_different_keys(rest);
+        let before = different(rest);
+        let was = before.map_values(keyed);
+        let all = of.map_values(keyed);
+        assert(all =~= rest.map_values(keyed).push(key(last)));
+        assert(opentide_semantics::test::has_key(before, last) <==> was.contains(key(last))) by {
+            if opentide_semantics::test::has_key(before, last) {
+                let j = choose|j: int|
+                    0 <= j < before.len() && key(#[trigger] before[j]) == key(last);
+                assert(was[j] == key(last));
+            }
+            if was.contains(key(last)) {
+                let j = choose|j: int| 0 <= j < was.len() && was[j] == key(last);
+                assert(key(before[j]) == key(last));
+            }
+        }
+        let found = different(of).map_values(keyed);
+        if !was.contains(key(last)) {
+            assert(found =~= was.push(key(last)));
+        } else {
+            assert(found =~= was);
+        }
+        assert forall|k: Key| #[trigger] found.contains(k) <==> all.contains(k) by {
+            vstd::seq_lib::lemma_seq_contains_after_push(rest.map_values(keyed), key(last), k);
+            vstd::seq_lib::lemma_seq_contains_after_push(was, key(last), k);
+        }
+    }
+}
+
+/// A key of some values is one of the same values in another order.
+proof fn lemma_key_kept(a: Seq<Value>, b: Seq<Value>, k: Key)
+    requires
+        a.to_multiset() == b.to_multiset(),
+        a.map_values(|v: Value| key(v)).contains(k),
+    ensures
+        b.map_values(|v: Value| key(v)).contains(k),
+{
+    broadcast use group_to_multiset_ensures, group_multiset_axioms;
+
+    let keyed = |v: Value| key(v);
+    let i = choose|i: int| 0 <= i < a.len() && a.map_values(keyed)[i] == k;
+    assert(a.contains(a[i]));
+    assert(b.to_multiset().count(a[i]) > 0);
+    assert(b.contains(a[i]));
+    let j = choose|j: int| 0 <= j < b.len() && b[j] == a[i];
+    assert(b.map_values(keyed)[j] == k);
+}
+
+/// So many different values are in some of them, whatever their order.
+pub(super) proof fn lemma_different_taken(a: Seq<Value>, b: Seq<Value>)
+    requires
+        b.to_multiset() == a.to_multiset(),
+    ensures
+        different(a).len() == different(b).len(),
+{
+    let keyed = |v: Value| key(v);
+    lemma_different_keys(a);
+    lemma_different_keys(b);
+    let (x, y) = (different(a).map_values(keyed), different(b).map_values(keyed));
+    assert forall|k: Key| #[trigger] x.contains(k) <==> y.contains(k) by {
+        if a.map_values(keyed).contains(k) {
+            lemma_key_kept(a, b, k);
+        }
+        if b.map_values(keyed).contains(k) {
+            lemma_key_kept(b, a, k);
+        }
+    }
+    assert(x.to_set() =~= y.to_set());
+    x.unique_seq_to_set();
+    y.unique_seq_to_set();
 }
 
 } // verus!
