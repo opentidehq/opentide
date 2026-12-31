@@ -2179,7 +2179,52 @@ proof fn lemma_nothing_said(
     }
 }
 
+/// What the index finds of a field of a type, minus zero beside a double and the rest.
+#[verifier::spinoff_prover]
+proof fn lemma_index_is(q: Asked, name: Seq<char>, ty: Ty, sign: Sign, literal: Written)
+    requires
+        !(literal is Null),
+    ensures
+        ({
+            let v = value_of(q, name);
+            let held = indexed_as(field_kind(q, name, ty), literal);
+            let all = beside(held, ty);
+            of_index(q, name, ty, sign, literal) == if ty is Double && is_minus_zero_written(held) {
+                meaning::conditions::beside_minus_zero(q, v, sign)
+            } else {
+                match sign {
+                    Sign::Eq => is_literal(q.env, q.own, v, ty, itself(held), all),
+                    Sign::Ne => !is_literal(q.env, q.own, v, ty, itself(held), all),
+                    _ => is_ranged(
+                        q.env,
+                        q.own,
+                        MeansValue::Time(q.now),
+                        v,
+                        ty,
+                        order_of(sign),
+                        itself(held),
+                        all,
+                        second(q.env, open_name("version"@)),
+                    ),
+                }
+            }
+        }),
+{
+    hide(is_literal);
+    hide(is_ranged);
+    hide(indexed_as);
+    hide(beside);
+    hide(field_kind);
+    hide(meaning::conditions::beside_minus_zero);
+    hide(compared);
+    hide(second);
+    hide(order_of);
+    hide(value_of);
+    lemma_converted(q, name, ty, value_of(q, name), sign, literal);
+}
+
 /// What the index finds of a field, minus zero beside a double and the rest.
+#[verifier::spinoff_prover]
 proof fn lemma_field_is(q: Asked, of: Expr, sign: Sign, literal: Written)
     requires
         of.says is Field,
@@ -2211,15 +2256,13 @@ proof fn lemma_field_is(q: Asked, of: Expr, sign: Sign, literal: Written)
             }
         }),
 {
+    hide(of_index);
     hide(is_literal);
     hide(is_ranged);
     hide(indexed_as);
     hide(beside);
-    hide(field_kind);
     hide(type_in);
-    hide(meaning::conditions::beside_minus_zero);
-    let (name, ty) = (field_name(of), type_in(q, of));
-    lemma_converted(q, name, ty, value_of(q, name), sign, literal);
+    lemma_index_is(q, field_name(of), type_in(q, of), sign, literal);
 }
 
 /// What a field reads is itself, optional or sure.
@@ -2454,7 +2497,66 @@ proof fn lemma_field_values_answer(
     }
 }
 
+/// What two values answer where no box is made of them, one side being no `null`.
+#[verifier::spinoff_prover]
+proof fn lemma_values_unboxed(
+    q: Asked,
+    whole: Expr,
+    at: ByteSpan,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+)
+    requires
+        !planned_null(right),
+        !unordered(left, sign),
+        !boxed_run(q, left, sign, right),
+        !twice_box(q, whole, left, sign, right),
+        !twice_box(q, whole, right, sign, left),
+        !named_beside_null(left, sign, right),
+        !meaning::conditions::computed_beside(q, left, right),
+        !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
+    ensures
+        of_values(q, whole, at, left, sign, right) == if mapped_in(q, left) {
+            Some(meaning::conditions::beside_constant(q, at, left, sign, right))
+        } else if mapped_in(q, right) {
+            Some(
+                meaning::conditions::beside_constant(
+                    q,
+                    at,
+                    right,
+                    meaning::conditions::mirrored(sign),
+                    left,
+                ),
+            )
+        } else {
+            meaning::conditions::constants(
+                q,
+                meaning::conditions::constant(q, left),
+                sign,
+                meaning::conditions::planned(q, right),
+            )
+        },
+{
+    hide(boxed_run);
+    hide(twice_box);
+    hide(named_beside_null);
+    hide(meaning::conditions::computed_beside);
+    hide(meaning::conditions::minus_zero_unknown);
+    hide(meaning::conditions::beside_constant);
+    hide(meaning::conditions::constants);
+    hide(meaning::conditions::constant);
+    hide(meaning::conditions::planned);
+    hide(meaning::conditions::nulled);
+    hide(meaning::conditions::unsure_sum);
+    hide(unordered);
+    hide(mapped_in);
+}
+
 /// Nothing else boxes a field beside such a literal.
+#[verifier::spinoff_prover]
 proof fn lemma_field_values(
     q: Asked,
     whole: Expr,
@@ -2465,6 +2567,7 @@ proof fn lemma_field_values(
     of: Written,
 )
     requires
+        left.says is Field,
         askable(q, left, sign, of),
         !(of is Null),
         !is_minus_zero_written(of),
@@ -2475,6 +2578,7 @@ proof fn lemma_field_values(
     ensures
         of_values(q, whole, at, left, sign, right) == Some(found(q, left, sign, of)),
 {
+    hide(of_values);
     hide(boxed_run);
     hide(twice_box);
     hide(named_beside_null);
@@ -2482,10 +2586,18 @@ proof fn lemma_field_values(
     hide(meaning::conditions::minus_zero_unknown);
     hide(meaning::conditions::beside_constant);
     hide(meaning::conditions::constants);
+    hide(meaning::conditions::nulled);
     hide(unordered);
     hide(mapped_in);
     hide(found);
+    hide(type_in);
+    hide(anywhere);
+    hide(number_kind);
+    hide(meaning::conditions::constant);
+    hide(meaning::conditions::planned);
     lemma_field_unboxed(q, whole, left, sign, right, of);
+    lemma_null_written(right);
+    lemma_values_unboxed(q, whole, at, left, sign, right);
     if mapped_in(q, left) {
         lemma_field_beside(q, at, left, sign, right, of);
     } else {
