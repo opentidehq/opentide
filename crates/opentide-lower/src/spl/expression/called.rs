@@ -16,6 +16,7 @@ use super::choose::{choice_of, literal, null_value};
 use super::finds::matches;
 #[cfg(verus_keep_ghost)]
 use super::finds::{is_match, lemma_match_said};
+use super::number_calls::{how_of as number_of, pi_value};
 #[cfg(verus_keep_ghost)]
 use super::reach::{in_64, lemma_reach_parts, told_reach};
 #[cfg(verus_keep_ghost)]
@@ -909,6 +910,9 @@ impl Lowering<'_> {
             if name.as_str() == "false" {
                 return Made::Test(literal(of, false));
             }
+            if name.as_str() == "pi" {
+                return Made::Value(pi_value(of));
+            }
         }
         if args.len() == 1 {
             proof! { assert(args@ =~= seq![args@[0]]); }
@@ -920,6 +924,9 @@ impl Lowering<'_> {
             proof! { assert(args@ =~= seq![args@[0], args@[1]]); }
             if name.as_str() == "nullif" {
                 return Made::Value(self.nullif_call(of, &args[0], &args[1], table));
+            }
+            if name.as_str() == "atan2" {
+                return Made::Value(self.angle_call(of, &args[0], &args[1], table));
             }
             if name.as_str() == "like" && matches!(args[1].says, Says::Text(_)) {
                 return Made::Test(self.like_call(of, &args[0], &args[1], table));
@@ -939,6 +946,9 @@ impl Lowering<'_> {
         }
         if let Some(how) = how_of(name.as_str(), args.as_slice()) {
             return Made::Value(self.text_call(of, how, &args[0], table));
+        }
+        if let Some(how) = number_of(name.as_str(), args.as_slice()) {
+            return Made::Value(self.number_call(of, how, &args[0], table));
         }
         proof_decl! { let ghost start = *self; }
         proof! { old(self).lemma_aside_self(); }

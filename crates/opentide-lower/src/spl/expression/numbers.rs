@@ -1,4 +1,5 @@
-//! The functions of numbers: `tonumber`, `round`, `log`, `min` and `max`.
+//! The functions of numbers that are not proved yet: `min` and `max`, and `round` to fewer
+//! than no digits or more than 18. The others are [`number_calls`](super::number_calls)'s.
 
 use super::{Made, Val};
 #[cfg(verus_keep_ghost)]
@@ -31,16 +32,10 @@ impl Lowering<'_> {
         table: &Table,
     ) -> Option<Made> {
         let made: Made = match (name, args) {
-            ("tonumber", [of]) => {
+            ("round", [of, digits]) => {
+                // Fewer than none, or more than a whole number of a module has zeros.
+                let digits = self.value(digits, table).integer()?;
                 let of = self.value(of, table);
-                Val::made(number(of.plain()), Kind::Num).into()
-            }
-            ("round", [of, rest @ ..]) if rest.len() < 2 => {
-                let of = self.value(of, table);
-                let digits = match rest {
-                    [digits] => self.value(digits, table).integer()?,
-                    _ => 0,
-                };
                 let of = Term::call("round", vec![of.plain()])
                     .with("digits", crate::form::int(digits))
                     .with("half", "up");
@@ -49,16 +44,6 @@ impl Lowering<'_> {
                     ..Val::made(of, Kind::Num)
                 }
                 .into()
-            }
-            ("log", [of, rest @ ..]) if rest.len() < 2 => {
-                let of = self.value(of, table);
-                let base = match rest {
-                    [base] => self.value(base, table).integer().filter(|n| *n > 1)?,
-                    _ => 10,
-                };
-                self.digits();
-                let of = Term::call("log", vec![of.plain()]).with("base", crate::form::int(base));
-                Val::made(of, Kind::Num).into()
             }
             ("min" | "max", _) if !args.is_empty() => {
                 let all = args.iter().map(|a| self.value(a, table).plain()).collect();

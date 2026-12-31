@@ -350,7 +350,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Mu
 of = "eval"
 names = ["tonumber"]
 gives = "number"
-code = "`cast` to a number. With a base it is a box"
+code = "a number as it is, and of all else the number that its text reads as. With a base it is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `tonumber("abc")` → no field, `tonumber("1f", 16)` → 31'
 
@@ -471,7 +471,7 @@ source = 'Splunk 10.6.1: `spath(j, "c")` of `{"c": null}` → the text `null`, a
 of = "eval"
 names = ["round"]
 gives = "number"
-code = "`round`, a half up"
+code = "as Splunk computes it, each step a double: times 10 to the power of the digits, a half more, rounded down, and divided again"
 status = "measured"
 source = "Splunk 10.6.1: `round(-2.5)` → -2, `round(2.5)` → 3, `round(1234, -2)` → 1200"
 

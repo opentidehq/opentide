@@ -11,6 +11,8 @@ use super::finds::is_match;
 #[cfg(verus_keep_ghost)]
 use super::included::is_in;
 #[cfg(verus_keep_ghost)]
+use super::numbers_said::is_number_call;
+#[cfg(verus_keep_ghost)]
 use super::parted::is_split;
 #[cfg(verus_keep_ghost)]
 use super::reach::{in_64, lemma_reach_part, told_reach};
@@ -97,6 +99,7 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_replace(name, args)
     ||| is_split(name, args)
     ||| is_in(name, args)
+    ||| is_number_call(name, args)
 }
 
 /// An argument is a smaller expression.

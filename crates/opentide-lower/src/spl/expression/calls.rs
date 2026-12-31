@@ -113,9 +113,6 @@ impl Lowering<'_> {
         if matches!(row.lowers, Lowers::Test(_)) {
             return Some(Made::Test(Predicate::from_json(filled)));
         }
-        if matches!(name, "sqrt" | "ln") {
-            self.digits();
-        }
         let of = Term::from_json(filled);
         Some(
             match row.gives.as_deref() {
@@ -179,9 +176,7 @@ impl Lowering<'_> {
             ("mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
                 self.coded_lists(of, name, args, table)
             }
-            ("tonumber" | "round" | "log" | "min" | "max", _) => {
-                self.coded_numbers(of, name, args, table)
-            }
+            ("round" | "min" | "max", _) => self.coded_numbers(of, name, args, table),
             ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
             _ => None,
         }
