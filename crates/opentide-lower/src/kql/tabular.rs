@@ -36,6 +36,7 @@ mod columns;
 mod cut;
 mod distinct;
 mod expand;
+mod grouped;
 mod join;
 mod narrowed;
 mod parse;
@@ -317,6 +318,16 @@ impl Kql<'_> {
                     lemma_distinct(*self, was, r, *all, items@, *of);
                     lemma_walked(ordered, *old(self), was, *self, r, *of);
                 }
+                r
+            }
+            Does::Summarize(aggs, keys) => {
+                if !grouped::are_told(keys, aggs) {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                }
+                let r = self.grouped(table, keys, aggs, of);
+                proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
                 r
             }
             Does::Take(word, count) => {

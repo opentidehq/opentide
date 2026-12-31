@@ -1065,6 +1065,15 @@ pub(in crate::kql) open spec fn of_group(q: Asked, t: Tabled, rows: Seq<Record>)
     Asked { group: Some(rows), ..on_row(q, t, Seq::empty()) }
 }
 
+/// The one column of an aggregate: an outcome of its value.
+pub(in crate::kql) open spec fn one_of(may: Comes, vs: Fate<Seq<Value>>) -> bool {
+    exists|v: Fate<Value>| #[trigger]
+        may(v) && vs == match v {
+            Ok(v) => Ok::<Seq<Value>, Stop>(seq![v]),
+            Err(stop) => Err::<Seq<Value>, Stop>(stop),
+        }
+}
+
 /// Whether `vs` are what the aggregate with this number gives a group: the
 /// values of the columns it gives.
 pub(in crate::kql) open spec fn aggregate_at(
@@ -1083,20 +1092,12 @@ pub(in crate::kql) open spec fn aggregate_at(
             Gives::Named(_, Some(e)) => if gives_several(e) {
                 several_of(of_group(q, t, rows), t, keys_of(s), e, xs, vs)
             } else {
-                exists|v: Fate<Value>| #[trigger]
-                    value(of_group(q, t, rows), e)(v) && vs == match v {
-                        Ok(v) => Ok::<Seq<Value>, Stop>(seq![v]),
-                        Err(stop) => Err::<Seq<Value>, Stop>(stop),
-                    }
+                one_of(value(of_group(q, t, rows), e), vs)
             },
             Gives::Unnamed(e) => if gives_several(e) {
                 several_of(of_group(q, t, rows), t, keys_of(s), e, xs, vs)
             } else {
-                exists|v: Fate<Value>| #[trigger]
-                    value(of_group(q, t, rows), e)(v) && vs == match v {
-                        Ok(v) => Ok::<Seq<Value>, Stop>(seq![v]),
-                        Err(stop) => Err::<Seq<Value>, Stop>(stop),
-                    }
+                one_of(value(of_group(q, t, rows), e), vs)
             },
             Gives::Several(_, Some(e)) => several_of(
                 of_group(q, t, rows),
@@ -1126,6 +1127,34 @@ pub(in crate::kql) open spec fn summary_row(names: Seq<Text>, values: Seq<Value>
     } else {
         Seq::empty()
     }
+}
+
+/// The rows of a table with these numbers.
+pub(in crate::kql) open spec fn rows_at(rows: Seq<Record>, members: Seq<int>) -> Seq<Record> {
+    members.map_values(|i: int| rows[i])
+}
+
+/// The row of each group: its keys, which its first row has, then what its aggregates give.
+pub(in crate::kql) open spec fn rows_of(
+    names: Seq<Text>,
+    width: nat,
+    ks: Seq<Seq<Fate<Value>>>,
+    groups: Seq<Seq<int>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+) -> Seq<Record> {
+    Seq::new(
+        groups.len(),
+        |g: int|
+            summary_row(
+                names,
+                (if groups[g].len() > 0 {
+                    ks[groups[g][0]].map_values(|v: Fate<Value>| v->Ok_0)
+                } else {
+                    Seq::new(width, |j: int| Value::Missing)
+                }) + vs[g].map_values(|v: Fate<Seq<Value>>| v->Ok_0).flatten(),
+                names.len(),
+            ),
+    )
 }
 
 /// Whether `f` is what a `summarize` gives of these rows: one row of each
@@ -1160,28 +1189,14 @@ pub(in crate::kql) open spec fn summary_of(
                         q,
                         t,
                         s,
-                        groups[g].map_values(|i: int| rows[i]),
+                        rows_at(rows, groups[g]),
                         k,
                         xs[g][k],
                         #[trigger] vs[g][k],
                     )
             &&& match stop_of(vs.flatten()) {
                 Some(stop) => f == Err::<Seq<Record>, Stop>(stop),
-                None => f == Ok::<Seq<Record>, Stop>(
-                    Seq::new(
-                        groups.len(),
-                        |g: int|
-                            summary_row(
-                                names,
-                                (if groups[g].len() > 0 {
-                                    ks[groups[g][0]].map_values(|v: Fate<Value>| v->Ok_0)
-                                } else {
-                                    Seq::new(keys.len(), |j: int| Value::Missing)
-                                }) + vs[g].map_values(|v: Fate<Seq<Value>>| v->Ok_0).flatten(),
-                                names.len(),
-                            ),
-                    ),
-                ),
+                None => f == Ok::<Seq<Record>, Stop>(rows_of(names, keys.len(), ks, groups, vs)),
             }
         },
     }
@@ -1330,6 +1345,48 @@ pub(in crate::kql) open spec fn summary_columns(q: Asked, before: Tabled, s: Sta
     )
 }
 
+/// Whether there are keys for each row, and aggregates for each group.
+pub(in crate::kql) open spec fn of_as_many(
+    rows: Seq<Record>,
+    ks: Seq<Seq<Fate<Value>>>,
+    groups: Seq<Seq<int>>,
+    xs: Seq<Seq<Seq<Fate<Value>>>>,
+    vs: Seq<Seq<Fate<Seq<Value>>>>,
+) -> bool {
+    ks.len() == rows.len() && xs.len() == groups.len() && vs.len() == groups.len()
+}
+
+/// What a `summarize` may give of rows, under these names.
+pub(in crate::kql) open spec fn summaries(
+    q: Asked,
+    before: Tabled,
+    s: Stage,
+    names: Seq<Text>,
+) -> spec_fn(Seq<Record>) -> super::rows::Rows
+    decreases s, 2nat, 1nat,
+{
+    |rows: Seq<Record>|
+        |f: Fate<Seq<Record>>|
+            exists|
+                ks: Seq<Seq<Fate<Value>>>,
+                groups: Seq<Seq<int>>,
+                xs: Seq<Seq<Seq<Fate<Value>>>>,
+                vs: Seq<Seq<Fate<Seq<Value>>>>,
+            | #[trigger]
+                of_as_many(rows, ks, groups, xs, vs) && summary_of(
+                    q,
+                    before,
+                    s,
+                    rows,
+                    names,
+                    ks,
+                    groups,
+                    xs,
+                    vs,
+                    f,
+                )
+}
+
 /// "`summarize`": a row of each group of rows of one key, in every order;
 /// without keys one row, also of no rows.
 pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -> Tabled
@@ -1346,31 +1403,7 @@ pub(in crate::kql) open spec fn summarized(q: Asked, before: Tabled, s: Stage) -
                     columns: summary_columns(q, before, s),
                     open: false,
                     stored: Map::empty(),
-                    may: in_any_order(
-                        then(
-                            before.may,
-                            |rows: Seq<Record>|
-                                |f: Fate<Seq<Record>>|
-                                    exists|
-                                        ks: Seq<Seq<Fate<Value>>>,
-                                        groups: Seq<Seq<int>>,
-                                        xs: Seq<Seq<Seq<Fate<Value>>>>,
-                                        vs: Seq<Seq<Fate<Seq<Value>>>>,
-                                    | #[trigger]
-                                        summary_of(
-                                            q,
-                                            before,
-                                            s,
-                                            rows,
-                                            names,
-                                            ks,
-                                            groups,
-                                            xs,
-                                            vs,
-                                            f,
-                                        ),
-                        ),
-                    ),
+                    may: in_any_order(then(before.may, summaries(q, before, s, names))),
                     given: before.given,
                 }
             }

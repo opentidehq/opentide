@@ -155,3 +155,19 @@ fn a_distinct_is_a_group_by_its_columns() {
     assert!(made.contains(keys), "{made}");
     assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
 }
+
+/// `summarize` is a group by its keys, whose rows it counts. Without a key there is one row, also
+/// of no rows.
+#[test]
+fn a_summarize_is_a_group_by_its_keys() {
+    let made = module("SigninLogs | summarize count() by AppId, who = tolower(UserId)");
+    for part in ["\"keys\":[[\"AppId\",{\"field\":\"AppId\"", "[\"who\",{"] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+    assert!(made.contains("\"missing_key\":\"same\""), "{made}");
+    assert!(made.contains("\"name\":\"count_\""), "{made}");
+    assert!(!made.contains("on_empty"), "{made}");
+    let made = module("SigninLogs | summarize n = count()");
+    assert!(made.contains("\"name\":\"n\""), "{made}");
+    assert!(made.contains("\"on_empty\":\"row\""), "{made}");
+}
