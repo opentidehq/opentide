@@ -38,8 +38,8 @@ use super::super::super::filter::lemma_connected;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
     all_said, array_name, bound as bound_to, call_said, captures, condition_said, element,
-    exists_said, literal_of, names_an_element, passed_by, passes_condition, pipeline_holds,
-    some_meets, step_holds, step_said,
+    element_var, exists_said, literal_of, names_an_element, passed_by, passes_condition,
+    pipeline_holds, some_meets, step_holds, step_said,
 };
 use super::super::super::passing::turned_on;
 #[cfg(verus_keep_ghost)]
@@ -221,6 +221,7 @@ proof fn lemma_and_there(
 }
 
 /// What `array:exists()` says of a row is whether some element meets its condition.
+#[verifier::spinoff_prover]
 proof fn lemma_says_exists(
     q: Asked,
     args: Seq<(Text, Arg)>,
@@ -233,9 +234,8 @@ proof fn lemma_says_exists(
     requires
         depth + 1 < DEPTH,
         array_name(q, args) == Some(array),
-        literal_of(q, args, "var"@) == Some(var),
+        element_var(q, args, array) == Some(var),
         argument(args, "condition"@) == Some(condition),
-        meaning::written_out(q, args, "var"@),
         names_an_element(q, var),
         condition_said(bound_to(q, var, Value::Missing), condition, depth + 1),
         all_there(q, array),
@@ -246,7 +246,7 @@ proof fn lemma_says_exists(
 {
     hide(element);
     hide(array_name);
-    hide(literal_of);
+    hide(element_var);
     hide(argument);
     hide(passes_condition);
     hide(some_element);
@@ -450,19 +450,18 @@ proof fn lemma_exists_only(of: Place, call: Call, names: Seq<&str>, depth: nat)
     }
 }
 
-/// It is without an array, a condition or a name for the element, and with a name that
-/// can't be one.
+/// It is without an array or a condition, with a name for the element that is not written
+/// out, and with a name that can't be one.
 proof fn lemma_exists_left(of: Place, call: Call, depth: nat)
     requires
         ({
             let args = args_of(call);
             ||| forall|q: Asked| (#[trigger] array_name(q, args)) is None
             ||| argument(args, "condition"@) is None
-            ||| argument(args, "var"@) is None
-            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "var"@)
-            ||| exists|var: Text| #[trigger]
-                no_element(of, var) && forall|q: Asked| #[trigger]
-                    literal_of(q, args, "var"@) == Some(var)
+            ||| argument(args, "var"@) is Some && forall|q: Asked|
+                !#[trigger] meaning::written_out(q, args, "var"@)
+            ||| exists|array: Text, var: Text| #[trigger]
+                goes_by(of, args, array, var) && no_element(of, var)
         }),
     ensures
         exists_left(of, call, depth),
@@ -478,16 +477,21 @@ proof fn lemma_exists_left(of: Place, call: Call, depth: nat)
         depth,
     )) is None by {
         let named = meaning::written_out(q, args, "var"@) && array_name(q, args) is Some;
-        if exists|var: Text| #[trigger]
-            no_element(of, var) && forall|q: Asked| #[trigger]
-                literal_of(q, args, "var"@) == Some(var) {
-            let var = choose|var: Text| #[trigger]
-                no_element(of, var) && forall|q: Asked| #[trigger]
-                    literal_of(q, args, "var"@) == Some(var);
-            assert(literal_of(q, args, "var"@) == Some(var));
+        if exists|array: Text, var: Text| #[trigger]
+            goes_by(of, args, array, var) && no_element(of, var) {
+            let (array, var) = choose|array: Text, var: Text| #[trigger]
+                goes_by(of, args, array, var) && no_element(of, var);
+            assert(array_name(q, args) == Some(array));
+            assert(element_var(q, args, array) == Some(var));
             assert(!names_an_element(q, var));
         }
     }
+}
+
+/// Whether the call's array is this one and its elements go by this name.
+spec fn goes_by(of: Place, args: Seq<(Text, Arg)>, array: Text, var: Text) -> bool {
+    &&& forall|q: Asked| #[trigger] array_name(q, args) == Some(array)
+    &&& forall|q: Asked| #[trigger] element_var(q, args, array) == Some(var)
 }
 
 /// Whether no element can go by this name among these columns.
@@ -497,10 +501,17 @@ spec fn no_element(of: Place, var: Text) -> bool {
 }
 
 /// It is with a condition of which nothing is said here.
-proof fn lemma_condition_left(of: Place, call: Call, var: Text, condition: Arg, depth: nat)
+proof fn lemma_condition_left(
+    of: Place,
+    call: Call,
+    array: Text,
+    var: Text,
+    condition: Arg,
+    depth: nat,
+)
     requires
         argument(args_of(call), "condition"@) == Some(condition),
-        forall|q: Asked| #[trigger] literal_of(q, args_of(call), "var"@) == Some(var),
+        goes_by(of, args_of(call), array, var),
         nowhere(inside(of, var), |q: Asked| condition_said(q, condition, depth + 1)),
     ensures
         exists_left(of, call, depth),
@@ -514,7 +525,8 @@ proof fn lemma_condition_left(of: Place, call: Call, var: Text, condition: Arg, 
         args,
         depth,
     )) is None by {
-        assert(literal_of(q, args, "var"@) == Some(var));
+        assert(array_name(q, args) == Some(array));
+        assert(element_var(q, args, array) == Some(var));
         let to = bound_to(q, var, Value::Missing);
         assert(to.cols == inside(of, var).cols);
         assert(!(|q: Asked| condition_said(q, condition, depth + 1))(to));
@@ -526,17 +538,13 @@ spec fn holding(var: Text, condition: Arg, depth: nat) -> Holding {
     |q: Asked, u: Value| !(u is Missing) && passed_by(q, var, condition, depth)(u)
 }
 
-/// What a call of `array:exists()` with these parameters is given.
-proof fn lemma_given(call: Call, parameters: Seq<&str>, named: Arg, var: Text)
+/// A call of these parameters, each once, is one that is read.
+proof fn lemma_given(call: Call, parameters: Seq<&str>)
     requires
         opentide_cql::reading::each_once(call.args@, parameters),
         parameters =~= seq!["array", "condition", "var"],
-        argument(args_of(call), "var"@) == Some(named),
-        opentide_cql::reading::arg_written(named) == Some(var),
     ensures
         meaning::binds("array:exists"@, args_of(call)),
-        forall|q: Asked| #[trigger] literal_of(q, args_of(call), "var"@) == Some(var),
-        forall|q: Asked| #[trigger] meaning::written_out(q, args_of(call), "var"@),
 {
     lemma_parameters();
     assert forall|k: int| 0 <= k < parameters.len() implies meaning::is_parameter(
@@ -546,10 +554,25 @@ proof fn lemma_given(call: Call, parameters: Seq<&str>, named: Arg, var: Text)
         assert(k == 0 || k == 1 || k == 2);
     }
     lemma_binds(call, "array:exists"@, parameters);
+}
+
+/// The name that a "var" writes is the one that the elements go by.
+proof fn lemma_named_element(call: Call, named: Arg, array: Text, var: Text)
+    requires
+        argument(args_of(call), "var"@) == Some(named),
+        opentide_cql::reading::arg_written(named) == Some(var),
+    ensures
+        forall|q: Asked| #[trigger] element_var(q, args_of(call), array) == Some(var),
+{
     assert(always(named, var));
+    assert forall|q: Asked| #[trigger] element_var(q, args_of(call), array) == Some(var) by {
+        assert(literal_of(q, args_of(call), "var"@) == Some(var));
+        assert(meaning::written_out(q, args_of(call), "var"@));
+    }
 }
 
 /// The predicate of `array:exists()` holds where its meaning does.
+#[verifier::spinoff_prover]
 proof fn lemma_concludes(
     of: Place,
     r: Predicate,
@@ -563,14 +586,13 @@ proof fn lemma_concludes(
     requires
         depth + 1 < DEPTH,
         forall|q: Asked| #[trigger] array_name(q, args) == Some(array),
-        forall|q: Asked| #[trigger] meaning::written_out(q, args, "var"@),
+        forall|q: Asked| #[trigger] element_var(q, args, array) == Some(var),
         forall|q: Asked, w: World, s: Scope| #[trigger]
             of.sees(q, w, s) ==> names_an_element(q, var) && condition_said(
                 bound_to(q, var, Value::Missing),
                 condition,
                 depth + 1,
             ),
-        forall|q: Asked| #[trigger] literal_of(q, args, "var"@) == Some(var),
         argument(args, "condition"@) == Some(condition),
         forall|q: Asked, w: World, s: Scope| #[trigger]
             of.sees(q, w, s) ==> true_when(w, r, s, some_element(q, array, hold)) && all_there(
@@ -584,7 +606,7 @@ proof fn lemma_concludes(
 {
     hide(exists_said);
     hide(array_name);
-    hide(literal_of);
+    hide(element_var);
     hide(argument);
     hide(passed_by);
     hide(some_element);
@@ -594,8 +616,7 @@ proof fn lemma_concludes(
         q,
     ) matches Some(b) && true_when(w, r, s, b)) by {
         assert(array_name(q, args) == Some(array));
-        assert(literal_of(q, args, "var"@) == Some(var));
-        assert(meaning::written_out(q, args, "var"@));
+        assert(element_var(q, args, array) == Some(var));
         lemma_says_exists(q, args, array, var, condition, depth, hold);
     }
 }
@@ -645,22 +666,24 @@ impl Lowerer<'_> {
             }
         }
         let condition = outcome?;
-        let outcome = given(call, "var");
-        proof! {
-            if outcome is None {
-                lemma_exists_left(place, *call, depth);
+        proof! { lemma_given(*call, parameters@); }
+        // Without "var" the elements go by the name of the array.
+        let var = match given(call, "var") {
+            None => name.clone(),
+            Some(named) => {
+                let outcome = named.literal();
+                proof! {
+                    if outcome is None {
+                        lemma_unwritten(*call, *named);
+                        lemma_exists_left(place, *call, depth);
+                    }
+                }
+                let var = outcome?;
+                proof! { lemma_named_element(*call, *named, name@, var@); }
+                var
             }
-        }
-        let named = outcome?;
-        let outcome = named.literal();
-        proof! {
-            if outcome is None {
-                lemma_unwritten(*call, *named);
-                lemma_exists_left(place, *call, depth);
-            }
-        }
-        let var = outcome?;
-        proof! { lemma_given(*call, parameters@, *named, var@); }
+        };
+        proof! { assert(goes_by(place, args_of(*call), name@, var@)); }
         // A module has no element without a name, or two of one name at a place.
         if var.as_str() == "" || cols.taken(&var) {
             proof! {
@@ -673,7 +696,7 @@ impl Lowerer<'_> {
         let outcome = self.element_test_of(condition, &var, cols, call.at);
         proof! {
             if outcome is None {
-                lemma_condition_left(place, *call, var@, *condition, depth);
+                lemma_condition_left(place, *call, name@, var@, *condition, depth);
             }
         }
         let test = outcome?;

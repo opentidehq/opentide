@@ -543,6 +543,50 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     }
 }
 
+/// The functions of an array that give one value are read where their pages say: an element
+/// of `array:exists()` without `var` goes by the array's name, a parameter is an open value,
+/// and a name with square brackets is no base name for `concatArray()`.
+#[test]
+fn a_function_of_an_array_is_read_where_its_page_says() {
+    boxes(
+        "array:exists",
+        &[
+            (
+                r#"array:exists(array="a[]", condition=in(a, values=[3]))"#,
+                false,
+            ),
+            (r#"array:exists(array="a[]", condition={a>2})"#, false),
+            (
+                r#"array:exists(array="a[]", condition={a>2}, var=?v)"#,
+                true,
+            ),
+        ],
+    );
+    boxes(
+        "concatArray",
+        &[
+            (r#"x := concatArray("a")"#, false),
+            (r#"x := concatArray("a[]")"#, true),
+            (r#"x := concatArray(a, separator=?s)"#, true),
+            (r#"x := concatArray(a, from=2000000)"#, false),
+        ],
+    );
+    boxes(
+        "array:length",
+        &[
+            (r#"x := array:length("a[]")"#, false),
+            (r#"x := array:length("a")"#, true),
+        ],
+    );
+    boxes(
+        "beta:param",
+        &[
+            ("x := beta:param(parameter=p)", false),
+            ("x := beta:param(parameter=?p)", true),
+        ],
+    );
+}
+
 /// Where a stage would not be what the query says, it is a box: a turned `regex()`
 /// that keeps every event, a column or a named group written over an element of an array
 /// that is one column, an array given to `eval()`, and a value of `in()` without the square

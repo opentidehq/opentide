@@ -13,6 +13,7 @@
 mod aggregate;
 mod among;
 mod array;
+mod arrays;
 mod asks;
 mod branch;
 mod buckets;

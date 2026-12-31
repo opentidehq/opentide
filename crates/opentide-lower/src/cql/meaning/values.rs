@@ -15,7 +15,9 @@ use opentide_cql::reading::{Arg, Call, Expr, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Match, decimal, joined, read_number, split};
+use opentide_semantics::number::int_value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Match, decimal, fits, joined, read_number, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one};
 use vstd::prelude::*;
@@ -30,7 +32,7 @@ use super::numbers::{
 #[cfg(verus_keep_ghost)]
 use super::texts::{
     base64_given, hash_given, hex_given, length_given, lower_given, replace_given, substring_given,
-    text_length_given, trim_given, url_given, written_of,
+    text_length_given, trim_given, url_given, written_of, written_or,
 };
 #[cfg(verus_keep_ghost)]
 use super::times::{format_time_given, parse_timestamp_given, time_given, time_part_of};
@@ -658,14 +660,15 @@ pub open spec fn last_index(q: Asked, array: Text) -> int {
     }
 }
 
-/// The joined elements; no value where the first is missing.
+/// The joined elements; no value where the first is missing, nor of a run that no number
+/// of a module's counts, past 2^63.
 pub open spec fn concat_array_of(
     values: Seq<Value>,
     prefix: Text,
     separator: Text,
     suffix: Text,
 ) -> Value {
-    if values.len() == 0 {
+    if values.len() == 0 || !fits(values.len() as int) {
         Value::Missing
     } else {
         Value::Str(
@@ -676,25 +679,26 @@ pub open spec fn concat_array_of(
 
 /// `concatArray()` (functions-concatarray): `from` is 0, "to" is "Last array
 /// index to include … Must be equal to or larger than from"; `field` is the
-/// array's "Base name", without `[]`.
+/// array's "Base name", without `[]`. A number or a text that a saved search's `?p`
+/// gives is the vendor's ([`written_of`]).
 pub open spec fn concat_array_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     let empty = Seq::<char>::empty();
     let from = if argument(args, "from"@) is Some {
-        written_int(literal_of(q, args, "from"@))
+        written_int(written_of(args, "from"@))
     } else {
         Some(0int)
     };
     let to = if argument(args, "to"@) is Some {
-        written_int(literal_of(q, args, "to"@))
+        written_int(written_of(args, "to"@))
     } else {
         None
     };
     match (
         field_of(q, args, "field"@),
         from,
-        literal_or(q, args, "prefix"@, empty),
-        literal_or(q, args, "separator"@, empty),
-        literal_or(q, args, "suffix"@, empty),
+        written_or(args, "prefix"@, empty),
+        written_or(args, "separator"@, empty),
+        written_or(args, "suffix"@, empty),
     ) {
         (Some(array), Some(from), Some(prefix), Some(separator), Some(suffix)) => if (array.len()
             > 0 && array.last() == ']') || from < 0 || (argument(args, "to"@) is Some && !(
@@ -712,10 +716,11 @@ pub open spec fn concat_array_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
 }
 
 /// `array:length()` (functions-array-length): how many elements there are before
-/// the first gap; 0 for no array. The array is named with `[]`.
+/// the first gap; 0 for no array. The array is named with `[]`. No number of a module's
+/// counts past 2^63, as `int_value` has it.
 pub open spec fn array_length_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match array_name(q, args) {
-        Some(array) => Some(Value::Int(run_from(q, array, 0, last_index(q, array)).len() as int)),
+        Some(array) => Some(int_value(run_from(q, array, 0, last_index(q, array)).len() as int)),
         None => None,
     }
 }
@@ -880,9 +885,10 @@ pub open spec fn get_field_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Val
 }
 
 /// `beta:param()`: a parameter's value, which "is given when the query runs"
-/// (profile, `parameter_value`).
+/// (profile, `parameter_value`). Which parameter is one that the query writes: one that
+/// a saved search's `?p` names is the vendor's.
 pub open spec fn param_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    match literal_of(q, args, "parameter"@) {
+    match written_of(args, "parameter"@) {
         Some(_) => Some((q.env.opened)(open_name("parameter_value"@)).value),
         None => None,
     }
@@ -1154,7 +1160,7 @@ proof fn fact_get_field_reads_the_column(q: Asked, args: Seq<(Text, Arg)>, name:
 /// "beta:param": the value the run is given.
 proof fn fact_a_parameter_is_the_runs(q: Asked, args: Seq<(Text, Arg)>)
     requires
-        literal_of(q, args, "parameter"@) is Some,
+        written_of(args, "parameter"@) is Some,
     ensures
         param_given(q, args) == Some((q.env.opened)(open_name("parameter_value"@)).value),
 {
