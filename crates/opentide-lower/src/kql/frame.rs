@@ -18,17 +18,29 @@ use opentide_semantics::value::{Text, Value, column, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::arithmetic::{
+    adds_in_pairs, all_worth, constants_in, operates, operates_at, summed, type_after, typed,
+    types_in,
+};
 use super::compared::{
-    brought_of, counts_ticks, fits, left_read, no_list, relation_of, right_read, said_of2,
+    between_may, brought_of, counts_ticks, fits, left_read, no_list, relation_of, right_read,
+    said_of2,
 };
-use super::meaning::texts::text_operator;
+use super::meaning::texts::{on_text, text_operator};
 use super::meaning::values::{
-    anything_said, as_written, asks, compared_sides, converted, equality, reading, written,
+    anything_said, as_written, asks, compared_sides, converted, equality, read_constant, reading,
+    written,
 };
-use super::meaning::{self, Asked, constant, found, is_test, kept_as, loose, number_type, type_of};
+use super::meaning::{
+    self, Asked, constant, found, is_test, kept_as, loose, number_type, outside, type_of,
+};
 use super::own::constant_in;
+use super::rows::no_constant;
 use super::scalar::{Expressed, Row};
-use super::tree::{Argument, Expr, Says};
+use super::searched::{
+    TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
+};
+use super::tree::{Argument, Expr, Of, Says, Sign, Stands};
 use super::types::Type;
 use crate::esql::value::doubled;
 use crate::form::{Constant, Predicate, Term, Value as _};
@@ -40,6 +52,7 @@ use crate::told::exact::{
     May, all_of, any_of, comes_to, lemma_all_comes, lemma_any_comes, lemma_dressed_may,
     lemma_not_comes, lemma_wider, may_be, not_of,
 };
+use crate::told::outcomes::drafts::lemma_wider_worth_any;
 use crate::told::outcomes::{
     Comes, as_truth, as_value, comes, just, lemma_bool_comes, lemma_plain_comes, lemma_truth_again,
     lemma_truth_of_comes, lemma_wider_worth, told_truth, worth_any,
@@ -113,8 +126,39 @@ pub(in crate::kql) open spec fn compares_as(
     &&& right_read(op, ta, tb, cb) matches Some(v) ==> fits(a, just(v), ta, tb, eq)
 }
 
+/// Whether an operator of texts is said of these two sides: a text that the query writes,
+/// not empty, looked for in a `string` that is always a text. Microsoft's Kusto emulator
+/// refuses these operators beside a number, a `bool`, a time or a `guid`.
+pub(in crate::kql) open spec fn searches(q: Asked, op: Text, left: Expr, right: Expr) -> bool {
+    &&& text_operator(op) is Some
+    &&& type_of(q, right) == Type::Str
+    &&& constant(q, right) matches Some(Value::Str(s)) && s.len() > 0 && meaning::value(q, right)
+        == just(Value::Str(s))
+    &&& type_of(q, left) == Type::Str
+    &&& constant(q, left) matches Some(c) ==> read_constant(type_of(q, left), Type::Str, c) is None
+    &&& texts_only(converted(q, meaning::value(q, left), type_of(q, left), Type::Str))
+}
+
+/// What the value of a `let` is asked as while the row of its use is still at hand: a `let`
+/// names no column, so [`meaning`] reads it outside every row ([`meaning::outside`]).
+pub(in crate::kql) open spec fn inside(q: Asked) -> Asked {
+    Asked { row: q.row, ..outside(q) }
+}
+
+/// Whether a value means the same whatever the row is.
+pub(in crate::kql) open spec fn reads_no_row(q: Asked, of: Expr) -> bool {
+    &&& meaning::value(outside(q), of) == meaning::value(inside(q), of)
+    &&& type_of(outside(q), of) == type_of(inside(q), of)
+    &&& constant(outside(q), of) == constant(inside(q), of)
+}
+
 /// The expressions of which a walk's answer is proved: literals, the columns of the row,
-/// `and`, `or`, `not`, and comparisons of these where [`compares`].
+/// a `let` of one of these that is no test and reads no row,
+/// `and`, `or`, `not`, comparisons of these where [`compares`], operators of texts where
+/// [`searches`], and `between` where both of its comparisons are covered and no span ends
+/// a range of times, and chains of `+`, `-`, `*`, `/` and `%` where every sign has two sides of
+/// known types that KQL has it for ([`operates`]), but for sums of so many whole numbers that
+/// they are added in pairs.
 pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
     decreases e, 0nat,
 {
@@ -126,16 +170,75 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             _ => false,
         },
         Says::Compare(op, left, right) => {
-            &&& relation_of(op@) is Some
             &&& covered(q, *left)
             &&& covered(q, *right)
-            &&& compares(q, op@, *left, *right)
+            &&& (relation_of(op@) is Some && compares(q, op@, *left, *right)) || searches(
+                q,
+                op@,
+                *left,
+                *right,
+            )
         },
-        Says::Name(name) => found(q.columns, name.text@) is Some && doubled(name.text@)
-            == name.text@,
+        Says::Between(op, of, low, high) => {
+            &&& op@ == "between"@ || op@ == "!between"@
+            &&& covered(q, *of)
+            &&& covered(q, *low)
+            &&& covered(q, *high)
+            &&& !(type_of(q, *high) == Type::Span && (type_of(q, *of) == Type::Time || type_of(
+                q,
+                *low,
+            ) == Type::Time))
+            &&& compares(q, ">="@, *of, *low)
+            &&& compares(q, "<="@, *of, *high)
+        },
+        Says::Name(name) => match found(q.columns, name.text@) {
+            Some(_) => doubled(name.text@) == name.text@,
+            None => match name.stands {
+                Stands::Let(one) => match one.of {
+                    Of::Value(value) => covered(inside(q), value) && !is_test(value)
+                        && reads_no_row(q, value),
+                    _ => false,
+                },
+                _ => false,
+            },
+        },
         Says::Literal(of) => of.value matches Some((c, _)) && value_in(c) is Some,
+        Says::Chain(first, rest) => {
+            &&& 0 < rest@.len() <= super::DEEPEST
+            &&& covered(q, *first)
+            &&& forall|i: int| 0 <= i < rest@.len() ==> covered(q, (#[trigger] rest@[i]).1)
+            &&& operates(signs_of(e), types_of(q, e))
+            &&& !adds_in_pairs(signs_of(e), types_of(q, e))
+        },
+        Says::Plus(of) => {
+            &&& covered(q, *of)
+            &&& typed(type_of(q, *of))
+            &&& type_of(q, *of) != Type::Int
+            &&& constant(q, *of) is None
+        },
         _ => false,
     }
+}
+
+/// The values of a chain, in their order.
+pub(in crate::kql) open spec fn parts_of(e: Expr) -> Seq<Expr> {
+    match e.says {
+        Says::Chain(first, rest) => seq![*first] + rest@.map_values(|one: (Sign, Expr)| one.1),
+        _ => Seq::empty(),
+    }
+}
+
+/// The signs between them.
+pub(in crate::kql) open spec fn signs_of(e: Expr) -> Seq<Sign> {
+    match e.says {
+        Says::Chain(_, rest) => rest@.map_values(|one: (Sign, Expr)| one.0),
+        _ => Seq::empty(),
+    }
+}
+
+/// The types that KQL gives them.
+pub(in crate::kql) open spec fn types_of(q: Asked, e: Expr) -> Seq<Type> {
+    parts_of(e).map_values(|one: Expr| type_of(q, one))
 }
 
 /// The same of an expression that is asked as a test: one that is no test by its shape is a
@@ -210,6 +313,22 @@ pub(in crate::kql) open spec fn walks(
             &&& row1 == row0
             &&& had_room(before, after) ==> means(r, q, w, at, of)
         }
+}
+
+/// Whether a row has no column and is of nothing: what a `let` reads.
+pub(in crate::kql) open spec fn is_nothing(row: Row) -> bool {
+    row.columns@.len() == 0 && !row.open && row.side is None && row.search is None
+}
+
+/// What the walk of a `let`'s value promises: what [`walks`] does, of a row of nothing.
+pub(in crate::kql) open spec fn walks_let(before: Kql, after: Kql, of: Expr, r: Expressed) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger asks(q, w, at), covered(q, of)]
+        q.rows == before.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored
+            == Map::<Text, Text>::empty() && asks(q, w, at) && covered(q, of) ==> goes_on(
+            before,
+            after,
+        ) && (had_room(before, after) ==> means(r, q, w, at, of))
 }
 
 /// Whether a term is one that no other step takes for the whole row.
@@ -321,6 +440,79 @@ pub(in crate::kql) open spec fn tells_compared(
     }
 }
 
+/// What a test by an operator of texts promises, whatever the terms are of.
+pub(in crate::kql) open spec fn tells_searched(
+    before: Kql,
+    after: Kql,
+    op: Text,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Expressed,
+) -> bool {
+    text_operator(op) matches Some((looked, cs, negated)) ==> {
+        &&& r is Test
+        &&& negated == negated_as(op)
+        &&& exists|how: TextOp|
+            looks(how, looked, cs) && #[trigger] text_says(
+                before.s.follows().says().rows,
+                how,
+                op,
+                left,
+                right,
+                test_in(r),
+            )
+    }
+}
+
+/// What a test of a range promises, whatever the terms are of ([`super::compared::between`]).
+pub(in crate::kql) open spec fn tells_ranged(
+    rows: RowsSay,
+    op: Text,
+    x: (Term, Type),
+    low: (Term, Type),
+    high: (Term, Type),
+    r: Predicate,
+) -> bool {
+    op == "between"@ || op == "!between"@ ==> forall|
+        q: Asked,
+        w: World,
+        at: Scope,
+        a: Comes,
+        lo: Comes,
+        hi: Comes,
+    |
+        #![trigger asks(q, w, at), worth_any(w, x.0, at, a), worth_any(w, low.0, at, lo), worth_any(w, high.0, at, hi)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, x.0, at, a) && worth_any(w, low.0, at, lo)
+            && worth_any(w, high.0, at, hi) && !(high.1 == Type::Span && (x.1 == Type::Time || low.1
+            == Type::Time)) && said_of2(q, ">="@, a, x.1, lo, low.1, x.0, low.0) && said_of2(
+            q,
+            "<="@,
+            a,
+            x.1,
+            hi,
+            high.1,
+            x.0,
+            high.0,
+        ) ==> may_be(
+            w,
+            r,
+            at,
+            between_may(
+                q,
+                op,
+                a,
+                x.1,
+                constant_in(x.0),
+                lo,
+                low.1,
+                constant_in(low.0),
+                hi,
+                high.1,
+                constant_in(high.0),
+            ),
+        )
+}
+
 /// The term of what is a value.
 pub(in crate::kql) open spec fn term_in(r: Expressed) -> Term {
     match r {
@@ -381,7 +573,17 @@ proof fn lemma_settled_value(q: Asked, e: Expr)
     ensures
         meaning::value(q, e) == just(constant(q, e)->0),
         !is_test(e),
+    decreases e,
 {
+    if let Says::Name(name) = e.says {
+        if let Stands::Let(one) = name.stands {
+            if let Of::Value(value) = one.of {
+                assert(constant(q, e) == constant(outside(q), value));
+                assert(meaning::value(q, e) == meaning::value(outside(q), value));
+                lemma_settled_value(inside(q), value);
+            }
+        }
+    }
 }
 
 /// Of a test by its shape nothing is settled, and it is a `bool`.
@@ -698,7 +900,7 @@ pub(in crate::kql) open spec fn is_constant(t: Term, c: Constant) -> bool {
 pub(in crate::kql) proof fn lemma_named(k: Kql, row: Row, after: Kql, of: Expr, r: Expressed)
     requires
         of.says matches Says::Name(name) && (found(known(row.columns@), name.text@) matches Some(ty)
-            ==> after == k && (r matches Expressed::Value(t, got) && got == ty && is_column(
+            && after == k && (r matches Expressed::Value(t, got) && got == ty && is_column(
             t,
             name.text@,
             row.side,
@@ -984,6 +1186,17 @@ proof fn lemma_no_text_operator(op: Text)
     letters!["==" "!=" "<>" "<" "<=" ">" ">=" "matches regex" "!contains" "!contains_cs" "!endswith" "!endswith_cs" "!has" "!has_cs" "!hasprefix" "!hasprefix_cs" "!hassuffix" "!hassuffix_cs" "!startswith" "!startswith_cs" "!~" ":" "=~" "contains" "contains_cs" "containscs" "endswith" "endswith_cs" "has" "has_cs" "hasprefix" "hasprefix_cs" "hassuffix" "hassuffix_cs" "letters_digits" "like" "likecs" "notcontains" "notcontainscs" "notlike" "notlikecs" "startswith" "startswith_cs"];
 }
 
+/// An operator of texts compares no values.
+pub(in crate::kql) proof fn lemma_no_relation(op: Text)
+    ensures
+        text_operator(op) is Some ==> relation_of(op) is None && op != "matches regex"@,
+{
+    if relation_of(op) is Some {
+        lemma_no_text_operator(op);
+    }
+    letters!["matches regex" "!contains" "!contains_cs" "!endswith" "!endswith_cs" "!has" "!has_cs" "!hasprefix" "!hasprefix_cs" "!hassuffix" "!hassuffix_cs" "!startswith" "!startswith_cs" "!~" ":" "=~" "contains" "contains_cs" "containscs" "endswith" "endswith_cs" "has" "has_cs" "hasprefix" "hasprefix_cs" "hassuffix" "hassuffix_cs" "letters_digits" "like" "likecs" "notcontains" "notcontainscs" "notlike" "notlikecs" "startswith" "startswith_cs"];
+}
+
 /// What KQL says of a comparison by its two sides, when neither is `*` or guessed.
 proof fn lemma_test_of_sides(q: Asked, of: Expr, op: Text, l: Expr, h: Expr)
     requires
@@ -1021,6 +1234,58 @@ proof fn lemma_plain_side(q: Asked, e: Expr)
         !(e.says is Star),
         !meaning::guessed(q, e),
 {
+    if e.says is Chain {
+        lemma_sure_after(q, e, signs_of(e).len());
+        lemma_sure(q, parts_of(e)[0]);
+    } else if let Says::Plus(of) = e.says {
+        lemma_sure(q, *of);
+    }
+}
+
+/// What the proof covers and has a known type has it for sure.
+proof fn lemma_sure(q: Asked, e: Expr)
+    requires
+        covered(q, e),
+        typed(type_of(q, e)),
+    ensures
+        !meaning::unsure(q, e),
+    decreases e, 1nat, 0nat,
+{
+    match e.says {
+        Says::Chain(first, rest) => {
+            assert(operates_at(signs_of(e), types_of(q, e), 0));
+            assert(types_of(q, e)[0] == type_of(q, *first));
+            lemma_sure(q, *first);
+            lemma_sure_after(q, e, rest@.len());
+        },
+        Says::Plus(of) => lemma_sure(q, *of),
+        _ => {},
+    }
+}
+
+/// The same of the first `n` values after the first of a chain.
+proof fn lemma_sure_after(q: Asked, e: Expr, n: nat)
+    requires
+        covered(q, e),
+        e.says is Chain,
+        n <= signs_of(e).len(),
+    ensures
+        !meaning::unsure_after(q, e, n),
+        typed(type_of(q, parts_of(e)[0])),
+        covered(q, parts_of(e)[0]),
+    decreases e, 0nat, n,
+{
+    if let Says::Chain(first, rest) = e.says {
+        assert(operates_at(signs_of(e), types_of(q, e), 0));
+        assert(types_of(q, e)[0] == type_of(q, *first));
+        if n > 0 {
+            assert(operates_at(signs_of(e), types_of(q, e), n - 1));
+            assert(types_of(q, e)[n as int] == type_of(q, rest@[n - 1].1));
+            assert(covered(q, rest@[n - 1].1));
+            lemma_sure(q, rest@[n - 1].1);
+            lemma_sure_after(q, e, (n - 1) as nat);
+        }
+    }
 }
 
 /// Where the proof covers a comparison by what the query says, it does by the terms made.
@@ -1056,6 +1321,12 @@ proof fn lemma_sides_compared(
 )
     requires
         covered(q, of),
+        of.says matches Says::Compare(op, l, h) && relation_of(op@) is Some && compares(
+            q,
+            op@,
+            *l,
+            *h,
+        ),
         asks(q, w, at),
         q.rows == k3.s.follows().says().rows,
         had_room(k3, k2),
@@ -1121,6 +1392,101 @@ proof fn lemma_may_be_wider(w: World, r: Predicate, at: Scope, some: May, more: 
     }
 }
 
+/// What the test of one text gives is what [`tells_searched`] asks.
+pub(in crate::kql) proof fn lemma_searched(
+    before: Kql,
+    after: Kql,
+    how: TextOp,
+    op: Text,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Predicate,
+)
+    requires
+        text_says(before.s.follows().says().rows, how, op, left, right, r),
+        text_operator(op) matches Some((looked, cs, negated)) ==> looks(how, looked, cs) && negated
+            == negated_as(op),
+    ensures
+        tells_searched(before, after, op, left, right, Expressed::Test(r)),
+{
+    assert(test_in(Expressed::Test(r)) == r);
+}
+
+/// The same of an operator of texts.
+proof fn lemma_sides_searched(
+    k3: Kql,
+    k2: Kql,
+    q: Asked,
+    w: World,
+    at: Scope,
+    of: Expr,
+    left: (Term, Type),
+    right: (Term, Type),
+    r: Expressed,
+)
+    requires
+        covered(q, of),
+        asks(q, w, at),
+        q.rows == k3.s.follows().says().rows,
+        of.says matches Says::Compare(op, l, h) && searches(q, op@, *l, *h) && means(
+            Expressed::Value(left.0, left.1),
+            q,
+            w,
+            at,
+            *l,
+        ) && means(Expressed::Value(right.0, right.1), q, w, at, *h) && tells_searched(
+            k3,
+            k2,
+            op@,
+            left,
+            right,
+            r,
+        ),
+    ensures
+        means(r, q, w, at, of),
+{
+    let (op, l, h) = match of.says {
+        Says::Compare(op, l, h) => (op, l, h),
+        _ => arbitrary(),
+    };
+    let s = match constant(q, *h) {
+        Some(Value::Str(s)) => s,
+        _ => arbitrary(),
+    };
+    lemma_no_relation(op@);
+    lemma_plain_side(q, *l);
+    lemma_plain_side(q, *h);
+    let (looked, cs, negated) = text_operator(op@)->0;
+    let how = choose|how: TextOp|
+        looks(how, looked, cs) && #[trigger] text_says(q.rows, how, op@, left, right, test_in(r));
+    let a = meaning::value(q, *l);
+    assert(said_of_text(q, how, op@, a, left, right, s));
+    lemma_text_says(q, w, at, how, op@, left, right, test_in(r), a, s);
+    lemma_test_of_texts(q, of, op@, *l, *h);
+}
+
+/// What KQL says of an operator of texts by its two sides.
+proof fn lemma_test_of_texts(q: Asked, of: Expr, op: Text, l: Expr, h: Expr)
+    requires
+        of.says matches Says::Compare(o, x, y) && o@ == op && *x == l && *y == h,
+        !(l.says is Star),
+        !(h.says is Star),
+        op != "matches regex"@,
+        text_operator(op) is Some,
+    ensures
+        meaning::test(q, of) == on_text(
+            q,
+            op,
+            meaning::value(q, l),
+            type_of(q, l),
+            meaning::value(q, h),
+            type_of(q, h),
+            constant(q, h),
+        ),
+{
+    assert(meaning::test(q, of) == meaning::shaped(q, of));
+}
+
 /// Two sides that are what the query means, compared.
 pub(in crate::kql) proof fn lemma_two_compared(
     k: Kql,
@@ -1144,7 +1510,7 @@ pub(in crate::kql) proof fn lemma_two_compared(
             left,
             right,
             r,
-        ),
+        ) && tells_searched(k3, k2, op@, left, right, r),
     ensures
         walks(k, row0, k2, row2, of, r),
 {
@@ -1164,7 +1530,505 @@ pub(in crate::kql) proof fn lemma_two_compared(
         }
         if had_room(k, k2) {
             assert(had_room(k, k1) && had_room(k1, k3) && had_room(k3, k2));
-            lemma_sides_compared(k3, k2, q, w, at, of, left, right, r);
+            if searches(q, op@, *l, *h) {
+                lemma_sides_searched(k3, k2, q, w, at, of, left, right, r);
+            } else {
+                lemma_sides_compared(k3, k2, q, w, at, of, left, right, r);
+            }
+        }
+    }
+}
+
+/// What KQL says of `between` that no span ends.
+proof fn lemma_test_of_range(q: Asked, of: Expr, op: Text, x: Expr, low: Expr, high: Expr)
+    requires
+        of.says matches Says::Between(o, a, b, c) && o@ == op && *a == x && *b == low && *c == high,
+        op == "between"@ || op == "!between"@,
+        !(type_of(q, high) == Type::Span && (type_of(q, x) == Type::Time || type_of(q, low)
+            == Type::Time)),
+    ensures
+        forall|t: Fate<Truth>| #[trigger]
+            between_may(
+                q,
+                op,
+                meaning::value(q, x),
+                type_of(q, x),
+                constant(q, x),
+                meaning::value(q, low),
+                type_of(q, low),
+                constant(q, low),
+                meaning::value(q, high),
+                type_of(q, high),
+                constant(q, high),
+            )(t) ==> meaning::test(q, of)(t),
+{
+    letters!["between" "!between"];
+    assert("between"@[0] != "!between"@[0]);
+    assert(meaning::test(q, of) == meaning::shaped(q, of));
+}
+
+/// A value and the two ends of a range that are what the query means, compared.
+pub(in crate::kql) proof fn lemma_ranged(
+    k: Kql,
+    row0: Row,
+    k1: Kql,
+    row1: Row,
+    k2: Kql,
+    row2: Row,
+    k3: Kql,
+    row3: Row,
+    of: Expr,
+    x: (Term, Type),
+    low: (Term, Type),
+    high: (Term, Type),
+    r: Predicate,
+)
+    requires
+        of.says matches Says::Between(op, a, b, c) && walks_term(k, row0, k1, row1, *a, x)
+            && walks_term(k1, row1, k2, row2, *b, low) && walks_term(k2, row2, k3, row3, *c, high)
+            && tells_ranged(k3.s.follows().says().rows, op@, x, low, high, r),
+    ensures
+        walks(k, row0, k3, row3, of, Expressed::Test(r)),
+{
+    let (op, a, b, c) = match of.says {
+        Says::Between(op, a, b, c) => (op, a, b, c),
+        _ => arbitrary(),
+    };
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, k3) && row3 == row0
+        && (had_room(k, k3) ==> means(Expressed::Test(r), q, w, at, of)) by {
+        assert(asked(k1, row1, q));
+        assert(asked(k2, row2, q));
+        if had_room(k, k3) {
+            assert(had_room(k, k1) && had_room(k1, k2) && had_room(k2, k3));
+            lemma_range_means(q, w, at, of, op@, *a, *b, *c, x, low, high, r);
+        }
+    }
+}
+
+/// The same in one world.
+proof fn lemma_range_means(
+    q: Asked,
+    w: World,
+    at: Scope,
+    of: Expr,
+    op: Text,
+    a: Expr,
+    b: Expr,
+    c: Expr,
+    x: (Term, Type),
+    low: (Term, Type),
+    high: (Term, Type),
+    r: Predicate,
+)
+    requires
+        covered(q, of),
+        asks(q, w, at),
+        of.says matches Says::Between(o, x, y, z) && o@ == op && *x == a && *y == b && *z == c,
+        means(Expressed::Value(x.0, x.1), q, w, at, a),
+        means(Expressed::Value(low.0, low.1), q, w, at, b),
+        means(Expressed::Value(high.0, high.1), q, w, at, c),
+        tells_ranged(q.rows, op, x, low, high, r),
+    ensures
+        means(Expressed::Test(r), q, w, at, of),
+{
+    let (v, lo, hi) = (meaning::value(q, a), meaning::value(q, b), meaning::value(q, c));
+    lemma_said_of_sides(q, ">="@, v, x.1, lo, low.1, x.0, low.0);
+    lemma_said_of_sides(q, "<="@, v, x.1, hi, high.1, x.0, high.0);
+    assert(worth_any(w, x.0, at, v) && worth_any(w, low.0, at, lo) && worth_any(w, high.0, at, hi));
+    let made = between_may(
+        q,
+        op,
+        v,
+        x.1,
+        constant_in(x.0),
+        lo,
+        low.1,
+        constant_in(low.0),
+        hi,
+        high.1,
+        constant_in(high.0),
+    );
+    assert(may_be(w, r, at, made));
+    lemma_test_of_range(q, of, op, a, b, c);
+    lemma_may_be_wider(w, r, at, made, meaning::test(q, of));
+}
+
+/// The walk of a `let`'s value, between the steps that begin and end an expansion.
+pub(in crate::kql) proof fn lemma_let_value(
+    k: Kql,
+    entered: Kql,
+    row0: Row,
+    done: Kql,
+    row1: Row,
+    after: Kql,
+    of: Expr,
+    r: Expressed,
+)
+    requires
+        is_nothing(row0),
+        walks(entered, row0, done, row1, of, r),
+        entered.s.follows() == k.s.follows(),
+        entered.s.large() == k.s.large(),
+        entered.work == k.work,
+        goes_on(done, after),
+    ensures
+        walks_let(k, after, of, r),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asks(q, w, at), covered(q, of)]
+        q.rows == k.s.follows().says().rows && q.columns.len() == 0 && !q.open && q.stored == Map::<
+            Text,
+            Text,
+        >::empty() && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (had_room(
+        k,
+        after,
+    ) ==> means(r, q, w, at, of)) by {
+        assert(q.columns =~= known(row0.columns@));
+        assert(asked(entered, row0, q));
+    }
+}
+
+/// A name of a `let` is the value of it.
+pub(in crate::kql) proof fn lemma_a_let(
+    k: Kql,
+    row: Row,
+    after: Kql,
+    of: Expr,
+    value: Expr,
+    r: Expressed,
+)
+    requires
+        of.says matches Says::Name(name) && found(known(row.columns@), name.text@) is None && (
+        name.stands matches Stands::Let(one) && one.of == Of::Value(value)),
+        walks_let(k, after, value, r),
+    ensures
+        walks(k, row, after, row, of, r),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row, q), asks(q, w, at)]
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && (had_room(
+        k,
+        after,
+    ) ==> means(r, q, w, at, of)) by {
+        let here = inside(q);
+        assert(covered(here, value));
+        assert(asks(here, w, at));
+        assert(meaning::value(q, of) == meaning::value(outside(q), value));
+        assert(type_of(q, of) == type_of(outside(q), value));
+        assert(constant(q, of) == constant(outside(q), value));
+    }
+}
+
+/// Of a name that is neither a column nor a `let` of a value nothing is claimed.
+pub(in crate::kql) proof fn lemma_unlisted(k: Kql, row: Row, after: Kql, of: Expr, r: Expressed)
+    requires
+        of.says matches Says::Name(name) && found(known(row.columns@), name.text@) is None && !(
+        name.stands matches Stands::Let(one) && one.of is Value),
+    ensures
+        walks(k, row, after, row, of, r),
+{
+}
+
+/// A `let` of a number is covered wherever its name is read and is no column.
+proof fn lemma_a_let_is_covered(q: Asked, e: Expr, value: Expr)
+    requires
+        e.says matches Says::Name(name) && found(q.columns, name.text@) is None && (
+        name.stands matches Stands::Let(one) && one.of == Of::Value(value)),
+        value.says matches Says::Literal(of) && of.value == Some((Constant::Int(5), Type::Long)),
+    ensures
+        covered(q, e),
+{
+    assert(meaning::value(outside(q), value) == meaning::value(inside(q), value));
+    assert(type_of(outside(q), value) == type_of(inside(q), value));
+    assert(constant(outside(q), value) == constant(inside(q), value));
+    assert(covered(inside(q), value));
+}
+
+// ------------------------------------------------------------------ arithmetic
+/// What the walk of several values promises, one after the other.
+pub(in crate::kql) open spec fn walks_terms(
+    before: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Seq<Expr>,
+    r: Seq<(Term, Type)>,
+) -> bool {
+    &&& r.len() == of.len()
+    &&& forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(before, row0, q), asks(q, w, at)]
+        asked(before, row0, q) && asks(q, w, at) && (forall|i: int|
+            0 <= i < of.len() ==> covered(q, #[trigger] of[i])) ==> {
+            &&& goes_on(before, after)
+            &&& row1 == row0
+            &&& had_room(before, after) ==> forall|i: int|
+                0 <= i < of.len() ==> means_term(#[trigger] r[i], q, w, at, of[i])
+        }
+}
+
+/// [`means`] of a term and its type.
+pub(in crate::kql) open spec fn means_term(
+    r: (Term, Type),
+    q: Asked,
+    w: World,
+    at: Scope,
+    of: Expr,
+) -> bool {
+    means(Expressed::Value(r.0, r.1), q, w, at, of)
+}
+
+/// The first of several values.
+pub(in crate::kql) proof fn lemma_first_term(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Seq<Expr>,
+    r: Seq<(Term, Type)>,
+)
+    requires
+        of.len() > 0,
+        r.len() == 1,
+        walks_term(k, row0, after, row1, of[0], r[0]),
+    ensures
+        walks_terms(k, row0, after, row1, of.take(1), r),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && (forall|i: int|
+            0 <= i < 1 ==> covered(q, #[trigger] of.take(1)[i])) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means_term(r[0], q, w, at, of[0])) by {
+        assert(of.take(1)[0] == of[0]);
+    }
+}
+
+/// One more of them.
+pub(in crate::kql) proof fn lemma_one_more_term(
+    k: Kql,
+    row0: Row,
+    k1: Kql,
+    row1: Row,
+    k2: Kql,
+    row2: Row,
+    of: Seq<Expr>,
+    i: int,
+    made: Seq<(Term, Type)>,
+    one: (Term, Type),
+)
+    requires
+        0 <= i < of.len(),
+        walks_terms(k, row0, k1, row1, of.take(i), made),
+        walks_term(k1, row1, k2, row2, of[i], one),
+    ensures
+        walks_terms(k, row0, k2, row2, of.take(i + 1), made.push(one)),
+{
+    let more = of.take(i + 1);
+    let all = made.push(one);
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && (forall|j: int|
+            0 <= j < more.len() ==> covered(q, #[trigger] more[j])) implies goes_on(k, k2) && row2
+        == row0 && (had_room(k, k2) ==> forall|j: int|
+        0 <= j < more.len() ==> means_term(#[trigger] all[j], q, w, at, more[j])) by {
+        assert forall|j: int| 0 <= j < i implies covered(q, #[trigger] of.take(i)[j]) by {
+            assert(more[j] == of.take(i)[j]);
+        }
+        assert(more[i] == of[i]);
+        assert(asked(k1, row1, q));
+        if had_room(k, k2) {
+            assert(had_room(k, k1) && had_room(k1, k2));
+            assert forall|j: int| 0 <= j < more.len() implies means_term(
+                #[trigger] all[j],
+                q,
+                w,
+                at,
+                more[j],
+            ) by {
+                if j < i {
+                    assert(all[j] == made[j]);
+                    assert(more[j] == of.take(i)[j]);
+                }
+            }
+        }
+    }
+}
+
+/// `+a` is `a`.
+pub(in crate::kql) proof fn lemma_kept(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    a: Expr,
+    r: (Term, Type),
+)
+    requires
+        of.says matches Says::Plus(one) && *one == a,
+        walks_term(k, row0, after, row1, a, r),
+    ensures
+        walks_term(k, row0, after, row1, of, r),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means_term(r, q, w, at, of)) by {
+        assert(meaning::value(q, of) == meaning::value(q, a));
+    }
+}
+
+/// What the meaning says of the first `n` signs of a chain is what they come to from the left.
+proof fn lemma_chain_from_left(q: Asked, e: Expr, n: nat)
+    requires
+        e.says is Chain,
+        n <= signs_of(e).len(),
+    ensures
+        meaning::chain_type(q, e, n) == type_after(signs_of(e), types_of(q, e), n),
+        meaning::chain(q, e, n) == summed(
+            q,
+            signs_of(e),
+            parts_of(e).map_values(|one: Expr| meaning::value(q, one)),
+            types_of(q, e),
+            parts_of(e).map_values(|one: Expr| constant(q, one)),
+            n,
+        ),
+    decreases n,
+{
+    if let Says::Chain(first, rest) = e.says {
+        if n > 0 {
+            lemma_chain_from_left(q, e, (n - 1) as nat);
+            assert(parts_of(e)[n as int] == rest@[n - 1].1);
+            assert(signs_of(e)[n - 1] == rest@[n - 1].0);
+        } else {
+            assert(parts_of(e)[0] == *first);
+        }
+    }
+}
+
+/// Arithmetic comes to what the query means by it.
+pub(in crate::kql) proof fn lemma_chain(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    made: Seq<(Term, Type)>,
+    r: (Term, Type),
+)
+    requires
+        of.says is Chain,
+        walks_terms(k, row0, after, row1, parts_of(of), made),
+        operates(signs_of(of), types_in(made)) && 0 < signs_of(of).len() <= super::DEEPEST ==> {
+            &&& r.1 == type_after(signs_of(of), types_in(made), signs_of(of).len())
+            &&& no_constant(r.0.formal())
+            &&& forall|q: Asked, w: World, at: Scope, vs: Seq<Comes>|
+                #![trigger asks(q, w, at), all_worth(w, at, made, vs)]
+                q.rows == after.s.follows().says().rows && asks(q, w, at) && all_worth(
+                    w,
+                    at,
+                    made,
+                    vs,
+                ) ==> worth_any(
+                    w,
+                    r.0,
+                    at,
+                    summed(
+                        q,
+                        signs_of(of),
+                        vs,
+                        types_in(made),
+                        constants_in(made),
+                        signs_of(of).len(),
+                    ),
+                )
+        },
+    ensures
+        walks_term(k, row0, after, row1, of, r),
+{
+    let (parts, signs) = (parts_of(of), signs_of(of));
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means_term(r, q, w, at, of)) by {
+        lemma_parts_covered(q, of);
+        if had_room(k, after) {
+            let vs = parts.map_values(|one: Expr| meaning::value(q, one));
+            let cs = parts.map_values(|one: Expr| constant(q, one));
+            assert forall|i: int| 0 <= i < made.len() implies worth_any(
+                w,
+                (#[trigger] made[i]).0,
+                at,
+                vs[i],
+            ) && made[i].1 == types_of(q, of)[i] && constant_in(made[i].0) == cs[i] by {
+                assert(means_term(made[i], q, w, at, parts[i]));
+            }
+            assert(types_in(made) =~= types_of(q, of));
+            assert(constants_in(made) =~= cs);
+            assert(all_worth(w, at, made, vs));
+            lemma_chain_from_left(q, of, signs.len());
+            lemma_wider_worth_any(
+                w,
+                r.0,
+                at,
+                meaning::chain(q, of, signs.len()),
+                meaning::value(q, of),
+            );
+        }
+    }
+}
+
+/// The values of a chain that is covered are.
+proof fn lemma_parts_covered(q: Asked, of: Expr)
+    requires
+        covered(q, of),
+        of.says is Chain,
+    ensures
+        forall|i: int| 0 <= i < parts_of(of).len() ==> covered(q, #[trigger] parts_of(of)[i]),
+{
+    if let Says::Chain(first, rest) = of.says {
+        assert forall|i: int| 0 <= i < parts_of(of).len() implies covered(
+            q,
+            #[trigger] parts_of(of)[i],
+        ) by {
+            if i > 0 {
+                assert(parts_of(of)[i] == rest@[i - 1].1);
+            }
+        }
+    }
+}
+
+/// Of a sum in pairs nothing is claimed but that the walk goes on.
+pub(in crate::kql) proof fn lemma_long_sum(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    made: Seq<(Term, Type)>,
+    r: Expressed,
+)
+    requires
+        of.says is Chain,
+        walks_terms(k, row0, after, row1, parts_of(of), made),
+        adds_in_pairs(signs_of(of), types_in(made)),
+    ensures
+        walks(k, row0, after, row1, of, r),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means(r, q, w, at, of)) by {
+        lemma_parts_covered(q, of);
+        if had_room(k, after) {
+            assert forall|i: int| 0 <= i < made.len() implies types_in(made)[i] == types_of(
+                q,
+                of,
+            )[i] by {
+                assert(means_term(made[i], q, w, at, parts_of(of)[i]));
+            }
+            assert(types_in(made) =~= types_of(q, of));
         }
     }
 }

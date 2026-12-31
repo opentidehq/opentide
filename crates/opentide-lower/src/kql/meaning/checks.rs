@@ -3067,6 +3067,7 @@ proof fn lemma_between_a_span(q: Asked, e: Expr, x: Expr, low: Expr, high: Expr)
         e.says matches Says::Between(op, of, lo, hi) && *of == x && *lo == low && *hi == high && op@
             == "between"@,
         type_of(q, x) == Type::Unknown,
+        super::constant(q, x) is None,
         type_of(q, low) == Type::Time,
         type_of(q, high) == Type::Span,
     ensures
@@ -3081,8 +3082,39 @@ proof fn lemma_between_a_span(q: Asked, e: Expr, x: Expr, low: Expr, high: Expr)
             )
         }),
 {
-    reveal_with_fuel(test, 2);
-    reveal_with_fuel(shaped, 2);
+    let (a, lo) = (value(q, x), value(q, low));
+    let hi = sum(q, Sign::Plus, lo, Type::Time, value(q, high), Type::Span, None);
+    assert(super::values::compared_sides(
+        q,
+        ">="@,
+        a,
+        Type::Unknown,
+        None,
+        lo,
+        Type::Time,
+        super::constant(q, low),
+    ) == compared(q, ">="@, a, Type::Unknown, lo, Type::Time)) by {
+        lemma_orders();
+    }
+    assert(super::values::compared_sides(q, "<="@, a, Type::Unknown, None, hi, Type::Time, None)
+        == compared(q, "<="@, a, Type::Unknown, hi, Type::Time)) by {
+        lemma_orders();
+    }
+    assert(test(q, e) == shaped(q, e));
+}
+
+/// `>=` and `<=` ask no equality.
+proof fn lemma_orders()
+    ensures
+        !super::values::equality(">="@),
+        !super::values::equality("<="@),
+{
+    reveal_strlit(">=");
+    reveal_strlit("<=");
+    reveal_strlit("==");
+    reveal_strlit("!=");
+    reveal_strlit("<>");
+    assert(">="@[0] == '>' && "<="@[0] == '<' && "<="@[1] == '=' && "<>"@[1] == '>');
 }
 
 /// A `dynamic` literal in `in`'s list keeps its texts.
