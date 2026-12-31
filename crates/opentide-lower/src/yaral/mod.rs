@@ -42,6 +42,8 @@ mod each;
 mod event_rows;
 mod exists;
 mod expr;
+#[cfg(verus_keep_ghost)]
+mod fed;
 mod fields;
 #[cfg(verus_keep_ghost)]
 mod fits;
