@@ -591,6 +591,7 @@ pub fn filtered(
         as_drafted: false,
         unread: lowered.unread,
         large: lowered.large,
+        guessed: lowered.guessed,
     })
 }
 
@@ -790,6 +791,7 @@ pub fn excepted(
         as_drafted: false,
         unread: lowered.unread,
         large: lowered.large,
+        guessed: lowered.guessed,
     })
 }
 

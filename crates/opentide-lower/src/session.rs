@@ -82,6 +82,10 @@ pub struct Lowered {
     /// what a module has no room for. What is proved of a module is said of one
     /// with none.
     pub large: Vec<ByteSpan>,
+    /// Where the module has what holds for most rows alone: the language goes by the type
+    /// that a value has in a row, and a module does not keep it (SPL's
+    /// `coalesce(a, "5") = b`). What is proved of a module is said of one with none.
+    pub guessed: Vec<ByteSpan>,
 }
 
 #[verus_verify]
@@ -190,8 +194,8 @@ impl<'q> Session<'q> {
             final(self).alone() == old(self).alone(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
-            final(self).speaks() == old(self).speaks(),
             final(self).large() == old(self).large(),
+            final(self).speaks() == old(self).speaks(),
     )]
     pub fn tokenizer(&mut self, name: &str, pattern: &str) {
         if !declares(&self.tokenizers, name) {
@@ -222,6 +226,7 @@ impl Session<'_> {
     #[verus_spec(
         ensures
             final(self).keeps(*old(self)),
+            final(self).large() == old(self).large(),
     )]
     pub fn step_out(&mut self, depth: usize) -> Expansions {
         // The two are as long as each other: `enter` and `leave` change both.
@@ -236,6 +241,7 @@ impl Session<'_> {
     #[verus_spec(
         ensures
             final(self).keeps(*old(self)),
+            final(self).large() == old(self).large(),
     )]
     pub fn step_in(&mut self, kept: Expansions) {
         let mut kept = kept;
@@ -291,8 +297,9 @@ impl Session<'_> {
             final(self).alone() == old(self).alone(),
             final(self).cuts() == old(self).cuts(),
             final(self).call() == old(self).call(),
-            final(self).follows() == old(self).follows(),
             final(self).large() == old(self).large(),
+            final(self).speaks() == old(self).speaks(),
+            final(self).follows() == old(self).follows(),
     )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
@@ -322,8 +329,8 @@ impl Session<'_> {
             final(self).cuts() == old(self).cuts(),
             final(self).set_aside() == old(self).set_aside(),
             final(self).call() == old(self).call(),
-            final(self).speaks() == old(self).speaks(),
             final(self).large() == old(self).large(),
+            final(self).speaks() == old(self).speaks(),
             final(self).follows() == old(self).follows(),
     )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
@@ -474,6 +481,7 @@ impl<'q> Session<'q> {
     #[verus_spec(
         ensures
             final(self).keeps(*old(self)),
+            final(self).large() == old(self).large(),
     )]
     pub fn enter(&mut self, name: &str, call: ByteSpan, definition: &str) {
         self.via.push(Via {
@@ -492,6 +500,7 @@ impl<'q> Session<'q> {
     #[verus_spec(
         ensures
             final(self).keeps(*old(self)),
+            final(self).large() == old(self).large(),
     )]
     pub fn leave(&mut self) {
         self.via.pop();
@@ -503,6 +512,7 @@ impl<'q> Session<'q> {
     #[verus_spec(
         ensures
             final(self).keeps(*old(self)),
+            final(self).large() == old(self).large(),
     )]
     pub fn connective(&mut self, at: ByteSpan, what: Connective, of: &[ByteSpan]) {
         let mut parts = Vec::with_capacity(of.len());
@@ -524,6 +534,7 @@ impl<'q> Session<'q> {
     #[verus_spec(
         ensures
             final(self).keeps(*old(self)),
+            final(self).large() == old(self).large(),
             final(self).call() == old(self).call(),
     )]
     pub fn used(&mut self, name: String) {
@@ -665,6 +676,17 @@ pub open spec fn keeps(self, of: Self) -> bool {
     &&& self.set_aside() == of.set_aside()
     &&& self.large() == of.large()
     &&& self.follows() == of.follows()
+}
+
+/// [`Self::keeps`], but for what it left out: the plans, the plans evaluated once and
+/// the words it has names for, and what was too large, to which more may be added. A part
+/// that leaves out of the module what changes nothing there (`leave_out`) keeps these.
+pub open spec fn keeps_but_aside(self, of: Self) -> bool {
+    &&& self.named() == of.named()
+    &&& self.alone() == of.alone()
+    &&& self.cuts() == of.cuts()
+    &&& self.large().len() >= of.large().len()
+    &&& forall|i: int| 0 <= i < of.large().len() ==> self.large()[i] == #[trigger] of.large()[i]
 }
 
 } // verus!
@@ -809,6 +831,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
                     as_drafted: true,
                     unread: Vec::new(),
                     large: self.large,
+                    guessed: Vec::new(),
                 })
             }
             Err(broken) => match redrawn(&broken, &kept, self.profile, self.text, &self.outline) {
@@ -820,6 +843,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
                     as_drafted: false,
                     unread: Vec::new(),
                     large: self.large,
+                    guessed: Vec::new(),
                 }),
                 None => whole(self.profile, self.text, said(&broken, self.text)),
             },
@@ -1094,6 +1118,7 @@ pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<
             as_drafted: false,
             unread: Vec::new(),
             large: Vec::new(),
+            guessed: Vec::new(),
         }),
         None => Err(Refused::Long),
     }
