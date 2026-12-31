@@ -1159,12 +1159,42 @@ impl Lower<'_> {
         self.tested(part)
     }
 
+    /// The operand and the literal of an `IN` of one value, and of a `LIKE` or
+    /// `RLIKE` that one plain text alone matches: the engine makes `==` of each. It
+    /// does not of `LIKE ""`, nor `!=` of a `NOT LIKE`.
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn asks_one_text<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
+        let (test, under_not) = match &part.says {
+            Says::Not(of) => (&**of, true),
+            _ => (part, false),
+        };
+        match &test.says {
+            Says::In(of, is_not, values) if *is_not == under_not => match values.as_slice() {
+                [value] if is_literal(value) && !is_literal(of) => Some((of, value)),
+                _ => None,
+            },
+            Says::Like(like) if like.is_not == under_not && !is_literal(&like.of) => {
+                let texts = self.strings(&like.patterns)?;
+                let first = texts.first()?;
+                let one = !has_other(&texts, first)
+                    && plain_pattern(first, like.is_regex)
+                    && (like.is_regex || !first.is_empty());
+                one.then_some((&*like.of, &like.patterns[0]))
+            }
+            _ => None,
+        }
+    }
+
     /// What a part asks of an operand: it, the operator and the literal, read
     /// as the type of the operand's column. Of a date the engine asks nothing.
     // unproved(pending #5242)
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn asks<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, Compare, Written)> {
-        let (of, operator, literal) = against(part)?;
+        let (of, operator, literal) = match self.asks_one_text(part) {
+            Some((of, text)) => (of, Compare::Eq, text),
+            None => against(part)?,
+        };
         let (ty, column) = match &of.says {
             Says::Name(Some(name)) => (self.env.column(name).ty, true),
             _ => (Ty::Unknown, false),

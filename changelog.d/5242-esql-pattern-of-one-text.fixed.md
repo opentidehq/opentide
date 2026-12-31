@@ -1,0 +1,1 @@
+- **ES|QL finds a contradiction in a `LIKE`, `RLIKE` or `IN` of one text** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Elasticsearch reads `s LIKE "a"` and `s IN ("a")` as `s == "a"`, so `NOT (s LIKE "a" AND s == "b")` keeps every row, also one without `s`. Those rows were left out.

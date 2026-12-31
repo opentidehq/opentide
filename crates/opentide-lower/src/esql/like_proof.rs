@@ -265,16 +265,10 @@ pub(super) open spec fn like_open(l: Like) -> bool {
         ) is None)
 }
 
-/// What the connectives of `condition` read as more than a value, which their
-/// proofs leave out of a `LIKE` for now: it reads nothing of the row, a pattern
-/// matches every text, or a pattern spells one text (`meaning::facts` makes `==`
-/// of that, as `x == "a"`).
+/// What `constant` of `condition` works out before a row is read, which the proofs of
+/// the connectives leave out for now: a `LIKE` of what reads nothing of the row.
 pub(super) open spec fn like_edge(l: Like) -> bool {
-    meaning::row_free(*l.of) || exists|i: int|
-        0 <= i < l.patterns@.len() && (meaning::matches_all(
-            #[trigger] meaning::pattern_texts(l)[i],
-            l.is_regex,
-        ) || meaning::only_text(meaning::pattern_texts(l)[i], l.is_regex) is Some)
+    meaning::row_free(*l.of)
 }
 
 /// Whether a `LIKE` waits: those above, a casing, and `like_edge`. A casing is
