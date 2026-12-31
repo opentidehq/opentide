@@ -9689,5 +9689,78 @@
       {"a": "y"},
       {"a": "z"}
     ]
+  },
+  {
+    "name": "lookup: an empty key, an empty cell and no key",
+    "query": "index=main | lookup users.csv user AS account OUTPUT dept | table id dept",
+    "covers": ["command::search", "command::lookup", "option::lookup:output", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "ann", "dept": "old"}},
+      {"fields": {"index": "main", "id": "2", "account": "", "dept": "old"}},
+      {"fields": {"index": "main", "id": "3", "account": "bob", "dept": "old"}},
+      {"fields": {"index": "main", "id": "4", "account": "eve", "dept": "old"}},
+      {"fields": {"index": "main", "id": "5", "dept": "old"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "1", "dept": "it"},
+      {"id": "2"},
+      {"id": "3"},
+      {"id": "4"},
+      {"id": "5", "dept": "old"}
+    ]
+  },
+  {
+    "name": "lookup: two outputs, each only where there is none",
+    "query": "index=main | lookup users.csv user AS account OUTPUTNEW dept tier AS level | table id dept level",
+    "covers": ["command::search", "command::lookup", "option::lookup:outputnew", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "ann", "dept": "old"}},
+      {"fields": {"index": "main", "id": "2", "account": "", "dept": "old"}},
+      {"fields": {"index": "main", "id": "3", "account": "bob", "dept": "old"}},
+      {"fields": {"index": "main", "id": "4", "account": "eve", "dept": "old"}},
+      {"fields": {"index": "main", "id": "5", "dept": "old"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "1", "dept": "old", "level": "1"},
+      {"id": "2", "dept": "old"},
+      {"id": "3", "dept": "old", "level": "2"},
+      {"id": "4", "dept": "old"},
+      {"id": "5", "dept": "old"}
+    ]
+  },
+  {
+    "name": "lookup: the field that the rows are sorted by",
+    "query": "index=main | sort 0 account | lookup users.csv user AS account OUTPUT dept AS account | head 2 | table id account",
+    "covers": ["command::search", "command::sort", "command::lookup", "option::lookup:output", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `lookup_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "account": "bob"}},
+      {"fields": {"index": "main", "id": "2", "account": "ann"}},
+      {"fields": {"index": "main", "id": "3", "account": "eve"}}
+    ],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"id": "2", "account": "it"},
+      {"id": "1"}
+    ]
+  },
+  {
+    "name": "inputlookup: a file with an empty cell",
+    "query": "| inputlookup users.csv where dept!=it | table user dept tier",
+    "covers": ["command::inputlookup", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `inputlookup_command` of the meaning says",
+    "events": [],
+    "environment": {"references": {"users.csv": [{"user": "ann", "dept": "it", "tier": "1"}, {"user": "", "dept": "none"}, {"user": "bob", "dept": "", "tier": "2"}]}},
+    "rows": [
+      {"dept": "none"}
+    ]
   }
 ]

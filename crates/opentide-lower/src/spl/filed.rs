@@ -115,8 +115,7 @@ pub open spec fn files_hold_texts(e: Env) -> bool {
 
 /// Whether the search names a column.
 pub open spec fn names_column(columns: Seq<Text>, n: Text) -> bool {
-    n.len() > 0 && exists|k: int|
-        0 <= k < columns.len() && column_of(#[trigger] columns[k]) == n
+    n.len() > 0 && exists|k: int| 0 <= k < columns.len() && column_of(#[trigger] columns[k]) == n
 }
 
 /// Whether the file is within what the command is proved for: a column that the search does not
@@ -155,13 +154,12 @@ pub(in crate::spl) open spec fn are_said(of: Asked) -> bool
     decreases of,
 {
     match of.asks {
-        Asks::All(items) => forall|i: int|
-            0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
-        Asks::Any(items) => forall|i: int|
-            0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
+        Asks::All(items) => forall|i: int| 0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
+        Asks::Any(items) => forall|i: int| 0 <= i < items@.len() ==> are_said(#[trigger] items@[i]),
         Asks::Not(inner) => are_said(*inner),
-        Asks::Compare(c) => !c.is_time && c.field is Some && c.sign is Some
-            && c.value matches Some(Given::Written(_)),
+        Asks::Compare(c) => !c.is_time && c.field is Some && c.sign is Some && c.value matches Some(
+            Given::Written(_),
+        ),
         Asks::Among(a) => a.field is Some && a.values is Some,
         _ => false,
     }
@@ -296,9 +294,12 @@ fn are_tests(of: &Asked) -> bool {
 /// Whether the `where` is one that is said, where there is one.
 #[verus_spec(r =>
     ensures
-        r == is_said(*of),
+        r == match of {
+            Some(search) => is_said(Some(*search)),
+            None => true,
+        },
 )]
-pub(super) fn is_where(of: &Option<Search>) -> bool {
+pub(super) fn is_where(of: Option<&Search>) -> bool {
     match of {
         None => true,
         Some(search) => {
@@ -456,7 +457,7 @@ pub(super) fn of_file(
     asks: &Inputlookup,
     table: Table,
 ) -> Result<Table, Table> {
-    if !of.options.is_empty() || !names_file(&asks.name) || !is_where(&asks.terms) {
+    if !of.options.is_empty() || !names_file(&asks.name) || !is_where(asks.terms.as_ref()) {
         return Err(table);
     }
     proof_decl! { let ghost (was, from, columns) = (*me, table, texts_of(asks.columns@)); }
@@ -515,15 +516,8 @@ proof fn lemma_full_passes(w: World, how: How, v: Value)
         how.missing is False,
         is_texty(v),
     ensures
-        passes(
-            w.env,
-            w.module.tokenizers,
-            means::Op::Eq,
-            Case::Exact,
-            how,
-            v,
-            seq![no_text()],
-        ) == (v is Str && v != no_text()),
+        passes(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, how, v, seq![no_text()]) == (
+        v is Str && v != no_text()),
 {
     let none = no_text();
     opentide_semantics::test::lemma_compared_alone(none);
@@ -829,15 +823,22 @@ proof fn lemma_raw_flow(me: Lowering, table: Table, name: Text)
             assert(is_order(found, rows.len()));
             assert(flow_in(file_cols(), rows, found).rows =~= from);
             assert(may_run(g, table.order, values, rows, found));
-            assert(flowing(g, me.whole(), cols_of(table), table.order, values, raw_flows(name), rows));
+            assert(flowing(
+                g,
+                me.whole(),
+                cols_of(table),
+                table.order,
+                values,
+                raw_flows(name),
+                rows,
+            ));
         }
     }
 }
 
 /// The rows of the file as they are.
 pub(in crate::spl) open spec fn raw_flows(name: Text) -> spec_fn(Ground, Flow) -> bool {
-    |g: Ground, f: Flow|
-        as_splunk(g) && f.cols == file_cols() && f.rows == (g.env.references)(name)
+    |g: Ground, f: Flow| as_splunk(g) && f.cols == file_cols() && f.rows == (g.env.references)(name)
 }
 
 /// The values that are written.
@@ -907,8 +908,7 @@ proof fn lemma_base_flow(
             lemma_reads_itself(here.row, set[i].0);
         }
         lemma_maps_made(me, raw, base, may, terms, set, None, no_names(), values, made);
-        assert forall|g: Ground, row: Record|
-            is_given(me, raw, may, g, row) implies is_row(
+        assert forall|g: Ground, row: Record| is_given(me, raw, may, g, row) implies is_row(
             g,
             me.whole(),
             cols_of(base),
@@ -974,11 +974,12 @@ proof fn lemma_made_brought(
     }
     lemma_made_row(was, set, None, no_names(), values);
     lemma_all_stay();
-    assert forall|n: Text| #[trigger] cell(row, n) == if names_column(columns, n) {
-        full(cell(was, n))
-    } else {
-        cell(was, n)
-    } by {
+    assert forall|n: Text| #[trigger]
+        cell(row, n) == if names_column(columns, n) {
+            full(cell(was, n))
+        } else {
+            cell(was, n)
+        } by {
         if names_column(columns, n) {
             let i = choose|i: int| 0 <= i < set.len() && (#[trigger] set[i]).0 == n;
             assert(cell(row, set[i].0) == values[i]);
@@ -1098,8 +1099,10 @@ proof fn lemma_same_among(s: Searched, a: Record, b: Record, of: super::plain::A
     requires
         holds_same(a, b),
     ensures
-        super::meaning::terms::among(on_row(s, file_cols(), a), of)
-            == super::meaning::terms::among(on_row(s, file_cols(), b), of),
+        super::meaning::terms::among(on_row(s, file_cols(), a), of) == super::meaning::terms::among(
+            on_row(s, file_cols(), b),
+            of,
+        ),
 {
     let (x, y) = (on_row(s, file_cols(), a), on_row(s, file_cols(), b));
     lemma_same_visible(a, b);
@@ -1172,8 +1175,7 @@ pub(in crate::spl) proof fn lemma_filters_beside<A, B>(
         forall|i: int| 0 <= i < a.len() ==> so(#[trigger] a[i], b[i]) && p(a[i]) == q(b[i]),
     ensures
         a.filter(p).len() == b.filter(q).len(),
-        forall|i: int|
-            0 <= i < a.filter(p).len() ==> so(#[trigger] a.filter(p)[i], b.filter(q)[i]),
+        forall|i: int| 0 <= i < a.filter(p).len() ==> so(#[trigger] a.filter(p)[i], b.filter(q)[i]),
     decreases a.len(),
 {
     reveal(Seq::filter);

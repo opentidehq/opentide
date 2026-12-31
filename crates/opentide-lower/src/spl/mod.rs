@@ -15,6 +15,7 @@ mod aggregates;
 mod alike;
 #[cfg(verus_keep_ghost)]
 mod alike_reach;
+mod appended;
 mod asked;
 mod assigned;
 mod binned;
@@ -38,6 +39,8 @@ mod counted_sums;
 mod counted_table;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
+#[cfg(verus_keep_ghost)]
+mod covers_joins;
 #[cfg(verus_keep_ghost)]
 mod covers_order;
 #[cfg(verus_keep_ghost)]

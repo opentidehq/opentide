@@ -177,10 +177,7 @@ pub(in crate::spl) open spec fn written_values(cols: Layout, of: Looks, row: Rec
 
 /// The columns that are dropped at the end.
 pub(in crate::spl) open spec fn dropped(of: Looks) -> means::Naming {
-    means::Naming {
-        names: Seq::new(of.gives.len(), |i: int| hidden_name(i)),
-        like: Seq::empty(),
-    }
+    means::Naming { names: Seq::new(of.gives.len(), |i: int| hidden_name(i)), like: Seq::empty() }
 }
 
 /// The row with the fields that are written, and without those columns.
@@ -219,13 +216,24 @@ spec fn wrote(row: Record, names: Seq<Text>, values: Seq<Value>) -> Record
     if names.len() == 0 {
         row
     } else {
-        with(wrote(row, names.drop_last(), values), column_of(names.last()), values[names.len() - 1])
+        with(
+            wrote(row, names.drop_last(), values),
+            column_of(names.last()),
+            values[names.len() - 1],
+        )
     }
 }
 
 // ---- What a row finds
 /// A field that is compared has a value exactly where Splunk sees one.
-pub(in crate::spl) proof fn lemma_side_there(g: Ground, me: Lowering, cols: Layout, asks: Lookup, row: Record, i: int)
+pub(in crate::spl) proof fn lemma_side_there(
+    g: Ground,
+    me: Lowering,
+    cols: Layout,
+    asks: Lookup,
+    row: Record,
+    i: int,
+)
     requires
         is_look_row(g, me, cols, asks, row),
         0 <= i < asks.keys@.len(),
@@ -271,7 +279,14 @@ proof fn lemma_none_found(g: Ground, me: Lowering, cols: Layout, asks: Lookup, r
 }
 
 /// What is found is a row of the file.
-proof fn lemma_found_text(g: Ground, me: Lowering, cols: Layout, asks: Lookup, row: Record, column: Text)
+proof fn lemma_found_text(
+    g: Ground,
+    me: Lowering,
+    cols: Layout,
+    asks: Lookup,
+    row: Record,
+    column: Text,
+)
     requires
         is_look_row(g, me, cols, asks, row),
     ensures
@@ -354,7 +369,13 @@ pub(in crate::spl) proof fn lemma_mid_row(
 }
 
 /// What a field is given, by what the row was.
-pub(in crate::spl) open spec fn gets(g: Ground, cols: Layout, of: Looks, row: Record, i: int) -> Value {
+pub(in crate::spl) open spec fn gets(
+    g: Ground,
+    cols: Layout,
+    of: Looks,
+    row: Record,
+    i: int,
+) -> Value {
     let old = one(cell(row, column_of(of.into[i])));
     if !are_there(cols, row, of.fields) || of.only_new && !(old is Missing) {
         old
@@ -456,10 +477,8 @@ proof fn lemma_wrote(
         is_row(g, whole, texts_after(cols, names), wrote(row, names, values)),
         texts_after(cols, names).elements == cols.elements,
         forall|i: int|
-            0 <= i < names.len() ==> cell(
-                wrote(row, names, values),
-                column_of(#[trigger] names[i]),
-            ) == values[i],
+            0 <= i < names.len() ==> cell(wrote(row, names, values), column_of(#[trigger] names[i]))
+                == values[i],
         forall|n: Text|
             (forall|i: int| 0 <= i < names.len() ==> column_of(#[trigger] names[i]) != n)
                 ==> #[trigger] cell(wrote(row, names, values), n) == cell(row, n),
@@ -491,10 +510,12 @@ proof fn lemma_wrote(
             }
         }
         assert forall|n: Text|
-            (forall|i: int| 0 <= i < names.len() ==> column_of(#[trigger] names[i]) != n) implies
-            #[trigger] cell(wrote(row, names, values), n) == cell(row, n) by {
+            (forall|i: int|
+                0 <= i < names.len() ==> column_of(#[trigger] names[i])
+                    != n) implies #[trigger] cell(wrote(row, names, values), n) == cell(row, n) by {
             assert(column_of(names[last]) != n);
-            assert forall|i: int| 0 <= i < rest.len() implies column_of(#[trigger] rest[i]) != n by {
+            assert forall|i: int| 0 <= i < rest.len() implies column_of(#[trigger] rest[i])
+                != n by {
                 assert(rest[i] == names[i]);
             }
         }
@@ -568,10 +589,8 @@ pub(in crate::spl) proof fn lemma_last_cells(
     }
     assert forall|n: Text|
         is_read(n) && (forall|i: int|
-            0 <= i < of.into.len() ==> column_of(#[trigger] of.into[i]) != n) implies #[trigger] cell(
-        last,
-        n,
-    ) == cell(row, n) by {
+            0 <= i < of.into.len() ==> column_of(#[trigger] of.into[i])
+                != n) implies #[trigger] cell(last, n) == cell(row, n) by {
         assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).0 != n by {
             assert(column_of(of.into[i]) != n);
         }
@@ -584,10 +603,9 @@ pub(in crate::spl) proof fn lemma_last_cells(
     assert forall|n: Text|
         (forall|k: int| 0 <= k < of.gives.len() ==> #[trigger] hidden_name(k) != n) && (forall|
             i: int,
-        | 0 <= i < of.into.len() ==> column_of(#[trigger] of.into[i]) != n) implies #[trigger] cell(
-        last,
-        n,
-    ) == cell(row, n) by {
+        |
+            0 <= i < of.into.len() ==> column_of(#[trigger] of.into[i])
+                != n) implies #[trigger] cell(last, n) == cell(row, n) by {
         assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).0 != n by {
             assert(column_of(of.into[i]) != n);
         }
@@ -653,7 +671,8 @@ proof fn lemma_one_pick(held: Seq<Value>)
         assert(Seq::new(0, |i: int| 0int) =~= Seq::<int>::empty());
     } else {
         let rest = held.drop_last();
-        assert forall|i: int| 0 <= i < rest.len() implies values_of(#[trigger] rest[i]).len() == 1 by {
+        assert forall|i: int| 0 <= i < rest.len() implies values_of(#[trigger] rest[i]).len()
+            == 1 by {
             assert(rest[i] == held[i]);
         }
         lemma_one_pick(rest);
@@ -902,11 +921,10 @@ pub(in crate::spl) proof fn lemma_looked_up(
     assert(cell(last, "$time"@) == cell(was, "$time"@));
     assert(cell(last, "$arrived"@) == cell(was, "$arrived"@));
     if !are_there(cols, was, of.fields) {
-        assert forall|n: Text|
-            !opentide_semantics::value::own(n) implies (#[trigger] cell(last, n) is Missing <==> cell(
-            was,
+        assert forall|n: Text| !opentide_semantics::value::own(n) implies (#[trigger] cell(
+            last,
             n,
-        ) is Missing) && one(cell(last, n)) == one(cell(was, n)) by {
+        ) is Missing <==> cell(was, n) is Missing) && one(cell(last, n)) == one(cell(was, n)) by {
             assert(is_read(n));
             if exists|i: int| 0 <= i < of.into.len() && column_of(#[trigger] of.into[i]) == n {
                 let i = choose|i: int|
@@ -921,11 +939,9 @@ pub(in crate::spl) proof fn lemma_looked_up(
         lemma_same_row(to, last, was);
     } else {
         lemma_same_found(g, me, cols, asks, was);
-        assert forall|n: Text|
-            !opentide_semantics::value::own(n) && !names.contains(n) implies (#[trigger] cell(
-            last,
-            n,
-        ) is Missing <==> cell(was, n) is Missing) && one(cell(last, n)) == one(cell(was, n)) by {
+        assert forall|n: Text| !opentide_semantics::value::own(n) && !names.contains(n) implies (
+        #[trigger] cell(last, n) is Missing <==> cell(was, n) is Missing) && one(cell(last, n))
+            == one(cell(was, n)) by {
             assert(is_read(n));
             assert forall|i: int| 0 <= i < of.into.len() implies column_of(#[trigger] of.into[i])
                 != n by {
@@ -1073,12 +1089,13 @@ pub(in crate::spl) proof fn lemma_texts_after(cols: Layout, names: Seq<Text>)
         }
         let to = texts_after(cols, names);
         assert(to.known.dom() =~= cols.known.dom().union(names.to_set())) by {
-            assert forall|n: Text| to.known.dom().contains(n) <==> cols.known.dom().union(
-                names.to_set(),
-            ).contains(n) by {
+            assert forall|n: Text|
+                to.known.dom().contains(n) <==> cols.known.dom().union(names.to_set()).contains(
+                    n,
+                ) by {
                 assert(names.contains(n) <==> rest.contains(n) || n == last);
-                assert(texts_after(cols, rest).known.dom().contains(n) <==> cols.known.dom().contains(n)
-                    || rest.contains(n));
+                assert(texts_after(cols, rest).known.dom().contains(n)
+                    <==> cols.known.dom().contains(n) || rest.contains(n));
             }
         }
     }

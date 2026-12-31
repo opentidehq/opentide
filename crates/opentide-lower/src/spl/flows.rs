@@ -1265,8 +1265,10 @@ proof fn lemma_same_flowing(
         }
     }
     if order is By {
-        assert forall|found: Seq<int>| #[trigger]
-            may_run(g, order, values, b, found) implies may(g, flow_in(cols, b, found)) by {
+        assert forall|found: Seq<int>| #[trigger] may_run(g, order, values, b, found) implies may(
+            g,
+            flow_in(cols, b, found),
+        ) by {
             assert(may_run(g, order, values, a, found));
         }
     } else {
@@ -1397,8 +1399,10 @@ proof fn lemma_keys_stay(
         values(g, after) == values(g, row),
 {
     if let Running::By(keys) = from.order {
-        assert forall|k: int| 0 <= k < keys@.len() implies #[trigger] values(g, after)[k]
-            == values(g, row)[k] by {
+        assert forall|k: int| 0 <= k < keys@.len() implies #[trigger] values(g, after)[k] == values(
+            g,
+            row,
+        )[k] by {
             assert(keys@[k].0.formal() == keys@[k].0.formal());
             assert forall|name: Text|
                 names_field(keys@[k].0.formal(), name) implies #[trigger] column(
