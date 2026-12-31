@@ -22413,5 +22413,44 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "a filter left to the vendor inside an expression is asked for its answer",
+  "query": "test(cidr(ip, file=\"nets.csv\") == inside)",
+  "covers": [
+   "function::cidr",
+   "function::test"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-cidr.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "10.0.0.1",
+     "inside": "true"
+    }
+   },
+   {
+    "fields": {
+     "ip": "10.0.0.2",
+     "inside": "false"
+    }
+   },
+   {
+    "fields": {
+     "ip": "10.0.0.3"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "boxes": {
+    "cidr": {
+     "else": true
+    }
+   }
+  }
  }
 ]

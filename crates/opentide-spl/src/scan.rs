@@ -457,8 +457,17 @@ pub(crate) fn end_of_brackets(source: &str, start: usize, end: usize) -> usize {
     end
 }
 
+/// Whether the stage that starts at byte `start` of the source can run a command. The
+/// query's first stage with no leading `|` cannot: it is search terms, whatever its first
+/// word is (`transaction=a`, `append *fail`), as the parser reads it (`parser::first_stage`).
+/// A later stage, and a subsearch's body, start past byte 0.
+pub(crate) fn runs_a_command(start: usize) -> bool {
+    start > 0
+}
+
 /// The stage that reads the index: the first stage when the pipeline does
-/// not start with `|` (Splunk runs it as `search`), or a leading
+/// not start with `|` (Splunk runs it as `search`), in a subsearch one that names no
+/// command, or a leading
 /// `| search ...`. A leading `| tstats`, `| inputlookup` and the like read no
 /// raw events, and every later stage filters results already in the pipeline.
 pub(crate) fn base_search(
@@ -469,6 +478,9 @@ pub(crate) fn base_search(
     let blank = |&(s, e): &(usize, usize)| skip_ws_and_comments(source, s, e) >= e;
     let first = *segments.first()?;
     if !blank(&first) {
+        if !runs_a_command(first.0) {
+            return Some(first);
+        }
         let (word, span) = command_word(source, first.0, first.1);
         let is_command = span.is_some_and(|(_, word_end)| {
             catalog.command(&word).is_some() && !is_field(source, word_end, first.1)

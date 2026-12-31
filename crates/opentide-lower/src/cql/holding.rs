@@ -285,6 +285,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> !call.stray && meaning::binds("test"@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| test_said(q, args_of(*call), (old(self).depth - 1) as nat)),
             r is None ==> leaves(old(self).place(*cols), *call, "test"@, |q: Asked| test_said(q, args_of(*call), (old(self).depth - 1) as nat)),
+        decreases meaning::room(old(self).depth as nat), 15nat,
     )]
     pub(super) fn test_holds(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let parameters = ["expression"];
@@ -328,6 +329,7 @@ impl Lowerer<'_> {
             final(self).as_before(*old(self)),
             forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
                 true_when(w, r, s, arg_truth(q, *arg, old(self).depth as nat)),
+        decreases meaning::room(old(self).depth as nat), 12nat,
     )]
     fn word_holds(&mut self, arg: &Arg, cols: &Columns) -> Predicate {
         let value = self.arg_value(arg, cols).0;
@@ -357,6 +359,7 @@ impl Lowerer<'_> {
             r matches Some(p) ==> !call.stray && meaning::binds(call.name@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| text_said(q, call.name@, args_of(*call), (old(self).depth - 1) as nat)),
             r is None ==> leaves(old(self).place(*cols), *call, call.name@, |q: Asked| text_said(q, call.name@, args_of(*call), (old(self).depth - 1) as nat)),
+        decreases meaning::room(old(self).depth as nat), 15nat,
     )]
     pub(super) fn text_holds(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let parameters = ["string", "substring"];

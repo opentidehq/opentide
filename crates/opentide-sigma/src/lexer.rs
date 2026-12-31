@@ -365,7 +365,11 @@ impl<'s> Lexer<'s> {
             while self.at(j).is_some_and(|c| c != b'>' && !is_eol(c)) {
                 j += 1;
             }
-            j = (j + 1).min(self.n());
+            // Its `>`, when it has one: a `!<` left open ends with its line,
+            // and the line break is still one (#5468).
+            if self.at(j) == Some(b'>') {
+                j += 1;
+            }
         } else {
             while self.at(j).is_some_and(|c| {
                 !(is_blank(c) || is_eol(c) || (self.flow > 0 && is_flow_indicator(c)))
@@ -1778,6 +1782,25 @@ mod tests {
                 (K::NEWLINE, "\n"),
             ]
         );
+    }
+
+    /// #5468: the line break after a `!<` that no `>` closes was taken into the
+    /// tag, `\n` or the `\r` of `\r\n`, so the next line did not start a line.
+    #[test]
+    fn a_verbatim_tag_left_open_ends_with_its_line() {
+        for end in ["\n", "\r\n", "\r"] {
+            assert_eq!(
+                lexed(&format!("!<a{end}- b")),
+                [
+                    (K::TAG, "!<a"),
+                    (K::NEWLINE, end),
+                    (K::DASH, "-"),
+                    (K::WHITESPACE, " "),
+                    (K::PLAIN, "b"),
+                ]
+            );
+        }
+        assert_eq!(lexed("!<"), [(K::TAG, "!<")]);
     }
 
     /// The text of the one plain scalar after `a: `.
