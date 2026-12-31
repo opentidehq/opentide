@@ -1869,3 +1869,34 @@ fn the_default_of_a_parameter_in_backticks_names_no_field_of_any_function() {
         assert!(!lowered.contains("\"node\":\"box\""), "{query}: {lowered}");
     }
 }
+
+#[test]
+fn parse_int_is_a_box_only_where_its_page_says_nothing() {
+    // `0X`, a prefix before digits of another base and a `radix` that the query does not
+    // write are the vendor's; a base from 2 to 36 is read, with the prefixes in a box.
+    for query in [
+        "y := parseInt(a)",
+        "y := parseInt(a, radix=2)",
+        "y := parseInt(a, radix=36)",
+    ] {
+        let lowered = module(query);
+        assert!(lowered.contains("\"index_of\""), "{query}: {lowered}");
+        assert!(
+            lowered.contains("\"box\":\"parseInt\""),
+            "{query}: {lowered}"
+        );
+    }
+    for query in [
+        "y := parseInt(a, radix=37)",
+        "y := parseInt(a, radix=?r)",
+        "y := parseInt(a, endian=middle)",
+        "y := parseInt(a, radix=10, endian=little)",
+    ] {
+        let lowered = module(query);
+        assert!(
+            lowered.contains("\"box\":\"parseInt\""),
+            "{query}: {lowered}"
+        );
+        assert!(!lowered.contains("\"index_of\""), "{query}: {lowered}");
+    }
+}

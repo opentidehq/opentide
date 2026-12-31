@@ -22664,5 +22664,71 @@
     "y": "?"
    }
   ]
+ },
+ {
+  "name": "parseInt reads as many hexadecimal digits as 63 bits hold",
+  "query": "parseInt(hexval, as=n) | table(n)",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "hexval": "7fffffffffffffff"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "0x1000000000000000"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "000000007FFFFFFFFFFFFFFF"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 9223372036854775807
+   },
+   {
+    "n": 1152921504606846976
+   },
+   {
+    "n": 9223372036854775807
+   }
+  ]
+ },
+ {
+  "name": "parseInt reads pairs of noughts past sixteen digits as nothing more",
+  "query": "parseInt(hexval, as=n, radix=16, endian=little) | table(n)",
+  "covers": [
+   "function::parseInt"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-parseint.html",
+  "events": [
+   {
+    "fields": {
+     "hexval": "ff00000000000000"
+    }
+   },
+   {
+    "fields": {
+     "hexval": "0100000000000000000000"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 255
+   },
+   {
+    "n": 1
+   }
+  ]
  }
 ]

@@ -26,6 +26,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      3  open cql:split_empty
      2  box base64Decode (unsupported)
      2  box match (unsupported)
+     2  box parseInt (unsupported)
      2  box parseJson (unsupported)
      2  box replace (unsupported)
      2  box timeChart (unsupported)
