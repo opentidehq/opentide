@@ -5,7 +5,8 @@
 //! connective is one part, whatever its parentheses. What the tree keeps of the text is
 //! what a query writes and no variant names, so that a module can show it.
 //!
-//! Verus: pending #5241
+//! Proved: what the plain tree is asked. That it is the one the text has is not: it is read
+//! from a `rowan` tree.
 
 use opentide_core::ByteSpan;
 use rowan::WalkEvent;
@@ -777,7 +778,7 @@ pub struct Unread {
 /// # Errors
 ///
 /// When the text does not parse.
-// unproved(pending #5241)
+// unproved(library): it reads a `rowan` tree
 pub fn read(source: &str) -> Result<Option<Query>, Unread> {
     let parsed = parser::parse(source);
     if let Some(error) = parsed.errors.first() {
@@ -815,7 +816,7 @@ fn span(node: &SyntaxNode) -> ByteSpan {
 }
 
 /// What parentheses hold.
-// unproved(pending #5241)
+// unproved(library): it reads a `rowan` tree
 fn bare(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
     while node.kind() == K::PARENTHESIZED_EXPRESSION {
@@ -829,7 +830,7 @@ fn bare(node: &SyntaxNode) -> SyntaxNode {
 
 /// Whether a part stands in more than [`DEEPEST`] others. The parentheses around a part
 /// are no level, and a chain of one connective is one.
-// unproved(pending #5241)
+// unproved(library): it reads a `rowan` tree
 fn is_deep(node: &SyntaxNode) -> bool {
     // The kinds of the parts around, without parentheses, and whether each is a level.
     let mut around: Vec<(K, bool)> = Vec::new();
@@ -863,13 +864,13 @@ fn is_deep(node: &SyntaxNode) -> bool {
 }
 
 /// The first node of a kind in a node.
-// unproved(pending #5241)
+// unproved(library): it reads a `rowan` tree
 fn child(node: &SyntaxNode, kind: K) -> Option<SyntaxNode> {
     node.children().find(|n| n.kind() == kind)
 }
 
 /// Whether a node has a token of a kind.
-// unproved(pending #5241)
+// unproved(library): it reads a `rowan` tree
 fn has(node: &SyntaxNode, kind: K) -> bool {
     node.children_with_tokens().any(|c| c.kind() == kind)
 }
@@ -879,13 +880,13 @@ struct Reader<'s> {
 }
 
 impl Reader<'_> {
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn text(&self, node: &SyntaxNode) -> &str {
         let at = span(node);
         self.source.get(at.start..at.end).unwrap_or_default()
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn events(&self, node: &SyntaxNode) -> Events {
         let mut parts = node
             .children()
@@ -906,7 +907,7 @@ impl Reader<'_> {
         }
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn sequence(&self, node: &SyntaxNode) -> Sequence {
         let mut terms: Vec<Term> = node
             .children()
@@ -927,7 +928,7 @@ impl Reader<'_> {
         }
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn sample(&self, node: &SyntaxNode) -> Sample {
         Sample {
             text: self.text(node).to_owned(),
@@ -941,7 +942,7 @@ impl Reader<'_> {
     }
 
     /// The time of `with maxspan=`.
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn length(&self, params: &SyntaxNode) -> Length {
         let time = child(params, K::TIME_UNIT);
         let part = |kind| {
@@ -954,7 +955,7 @@ impl Reader<'_> {
         }
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn term(&self, node: &SyntaxNode) -> Term {
         let option = child(node, K::TERM_OPTION);
         let number = option.and_then(|n| child(&n, K::NUMBER));
@@ -970,7 +971,7 @@ impl Reader<'_> {
     }
 
     /// The keys of the `by` of a sequence, a sample or a step.
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn keys(&self, node: &SyntaxNode) -> Vec<Key> {
         let Some(keys) = child(node, K::JOIN_KEYS) else {
             return Vec::new();
@@ -991,7 +992,7 @@ impl Reader<'_> {
             .collect()
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn pipe(&self, node: &SyntaxNode) -> Pipe {
         let name = child(node, K::IDENTIFIER).map(|n| self.text(&n).to_owned());
         let count = child(node, K::NUMBER).and_then(|n| self.text(&n).parse().ok());
@@ -1011,7 +1012,7 @@ impl Reader<'_> {
     }
 
     /// A condition, a key or an argument; its text alone where it nests too deep.
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn whole(&self, node: &SyntaxNode) -> Expr {
         let node = bare(node);
         if is_deep(&node) {
@@ -1023,7 +1024,7 @@ impl Reader<'_> {
         self.expr(&node)
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn expr(&self, node: &SyntaxNode) -> Expr {
         let node = bare(node);
         Expr {
@@ -1032,7 +1033,7 @@ impl Reader<'_> {
         }
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn says(&self, node: &SyntaxNode) -> Says {
         let other = || Says::Other(self.text(node).to_owned());
         match node.kind() {
@@ -1072,7 +1073,7 @@ impl Reader<'_> {
     }
 
     /// The parts of a chain of one connective, whatever its parentheses.
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn chain(&self, node: &SyntaxNode) -> Vec<Expr> {
         let mut out = Vec::new();
         let mut stack: Vec<SyntaxNode> = node.children().collect();
@@ -1090,7 +1091,7 @@ impl Reader<'_> {
         out
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn comparison(&self, node: &SyntaxNode) -> Option<Says> {
         let mut parts = node.children();
         let (left, right) = (parts.next()?, parts.next()?);
@@ -1110,7 +1111,7 @@ impl Reader<'_> {
         Some(Says::Compare(Box::new(left), sign, Box::new(right)))
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn among(&self, node: &SyntaxNode) -> Option<Says> {
         let mut parts = node.children();
         let of = self.expr(&parts.next()?);
@@ -1134,7 +1135,7 @@ impl Reader<'_> {
         })
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn math(&self, node: &SyntaxNode) -> Option<Says> {
         let mut first = None;
         let mut rest = Vec::new();
@@ -1160,7 +1161,7 @@ impl Reader<'_> {
         Some(Says::Math(Box::new(first?), rest))
     }
 
-    // unproved(pending #5241)
+    // unproved(library): it reads a `rowan` tree
     fn call(&self, node: &SyntaxNode) -> Says {
         let named = |n: &SyntaxNode| matches!(n.kind(), K::IDENTIFIER | K::CASE_INSENSITIVE_NAME);
         let mut parts = node.children().skip_while(|n| !named(n));
@@ -1178,7 +1179,7 @@ impl Reader<'_> {
 
 /// The name of a field, and whether it is an optional one (`?user.id`). `None`
 /// where it has an index (`args[0]`), which Elasticsearch refuses.
-// unproved(pending #5241)
+// unproved(library): it reads a `rowan` tree
 fn field(node: &SyntaxNode, source: &str) -> Option<(String, bool)> {
     let mut name = String::new();
     let mut optional = false;

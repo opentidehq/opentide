@@ -2,7 +2,9 @@
 //! profile is `data/catalogs/eql/mir/`. It reads the plain tree of
 //! `opentide_eql::reading`.
 //!
-//! Verus: pending #5241
+//! What is proved of the module of a whole query is in `answers`.
+#[cfg(verus_keep_ghost)]
+pub mod answers;
 mod condition;
 #[cfg(verus_keep_ghost)]
 mod machine;
@@ -44,16 +46,28 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use self::answers::{
+    answers_query, are_parts_apart, finds_query, is_known_as, lemma_answers, lemma_asked_whole,
+    lemma_given_events, lemma_given_join, lemma_given_sample, lemma_given_sequence, tree_of,
+};
 use self::condition::{Lower, Settled};
 #[cfg(verus_keep_ghost)]
 use self::condition::{asked_of, renamed};
 #[cfg(verus_keep_ghost)]
 use self::meaning::{is_of, matches, selects, value_of};
+#[cfg(verus_keep_ghost)]
+use self::pipes::asked::lemma_asks_by;
+#[cfg(verus_keep_ghost)]
+use self::pipes::given::given;
 use self::pipes::{Rows, asks};
 #[cfg(verus_keep_ghost)]
 use self::read::{
-    both, drafts, every, lemma_filter, lemma_placed_test, lemma_same, lemma_source, passes,
+    both, drafts, every, lemma_filter, lemma_placed, lemma_placed_test, lemma_same, lemma_source,
+    passes,
 };
+#[cfg(verus_keep_ghost)]
+use self::whole::is_asked_whole;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 use crate::esql::value::stored;
@@ -61,7 +75,7 @@ use crate::esql::value::stored;
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Op, Plan, Predicate, Term, Why};
 use crate::index::test;
-use crate::kuery::sources;
+use crate::kuery::{indices_are_ecs, sources};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::{meaning as kibana, reads_all};
 #[cfg(verus_keep_ghost)]
@@ -88,7 +102,10 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// The profile of the language.
+// unproved(library): std reads a profile when it is first asked for
 #[must_use]
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r.says().language == "eql"@)]
 pub fn profile() -> &'static Profile {
     &PROFILE
 }
@@ -113,10 +130,25 @@ pub struct Context<'c> {
 /// # Errors
 ///
 /// When it does not parse, or is no query.
-// unproved(pending #5241)
+#[verus_spec(r =>
+    ensures
+        // It refuses only a text that does not parse or has no query, or says `Long`: of a text
+        // that is too long, or where not even a box of the whole text can be sealed
+        // (`session::whole`), which nothing here rules out.
+        r matches Err(why) ==> tree_of(source@) is None || tree_of(source@) == Some(None::<Query>) || why is Long,
+        tree_of(source@) is None || tree_of(source@) == Some(None::<Query>) ==> r is Err,
+        tree_of(source@) matches Some(Some(query)) ==> {
+            &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
+            &&& r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> answers_query(
+                it.module@,
+                source@,
+                context,
+                query,
+            )
+        },
+)]
 pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
-    let query = read(source).map_err(|e| Refused::Syntax(Some(e.at), e.says))?;
-    let Some(query) = query else {
+    let Some(query) = parsed(source)? else {
         return Err(Refused::Empty);
     };
     if source.len() > i32::MAX as usize {
@@ -125,47 +157,69 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     let mut s = Session::new(profile(), source);
     connectives(&mut s, &query);
     stages(&mut s, &query);
-    let ecs = !context.indices.is_empty() && opentide_ecs::indices_are_ecs(context.indices);
-    if !context.indices.is_empty() {
-        s.used("index".to_owned());
-    }
-    for (name, given) in [
-        ("event_category_override", context.category),
-        ("timestamp_field", context.timestamp),
-        ("tiebreaker_field", context.tiebreaker),
-    ] {
-        if given.is_some() {
-            s.used(name.to_owned());
-        }
-    }
+    reads_context(&mut s, &context);
+    let ecs = !context.indices.is_empty() && indices_are_ecs(context.indices);
     let mut work = Work {
         lower: Lower::new(s, source, ecs),
         context,
     };
-    let plan = match &query.asks {
-        Asks::Events(events) => {
-            let plan = work.events(events);
-            work.placed(plan, query.at)
-        }
-        Asks::Sequence(sequence) => work.sequence(sequence, query.at),
-        Asks::Sample(sample) => work.sample(sample, query.at),
-        Asks::Join(text) => {
-            let of = vec![Argument::Of(Term::text(text))];
-            let of = Boxed::new("join", Why::Unsupported, of);
-            let plan = Plan::boxed(of, vec![work.source()], BoxRows::Any);
-            work.placed(plan, query.at)
-        }
-    };
-    let of = match &query.asks {
-        Asks::Events(events) => match asks(events) {
-            Settled::Is(true) => Rows::Everything,
-            Settled::Unsure => Rows::Unsure,
-            _ => Rows::Events,
-        },
-        _ => Rows::Sequences,
-    };
+    proof_decl! { let ghost was = work; }
+    let (plan, of) = work.before_pipes(&query);
+    proof_decl! {
+        let ghost first = plan.formal();
+        let ghost named = work.lower.s.named();
+        let ghost may = finds_query(was, of, query.asks);
+    }
+    proof! { assert(given(first, named, may)); }
     let plan = work.pipes(plan, of, &query.pipes);
-    work.lower.s.finish_boxing(plan)
+    proof_decl! {
+        let ghost main = plan.formal();
+        let ghost parts = work.lower.s.named();
+        let ghost alone = work.lower.s.alone();
+    }
+    let r = work.lower.s.finish_boxing(plan);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
+            assert(alone =~= Seq::empty());
+            assert(alone.to_set() =~= Set::empty());
+            lemma_answers(r->Ok_0.module@, was, parts, main, of, query);
+        }
+    }
+    r
+}
+
+/// The tree of a text: `None` where it has no query.
+// unproved(library): `opentide_eql::reading` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(query) => tree_of(source@) == Some(query),
+            Err(_) => tree_of(source@) is None,
+        },
+)]
+fn parsed(source: &str) -> Result<Option<Query>, Refused> {
+    read(source).map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))
+}
+
+/// Tells the session what the module depends on beside the query's text.
+#[verus_spec(
+    ensures
+        final(s).keeps(*old(s)),
+)]
+fn reads_context(s: &mut Session<'_>, context: &Context<'_>) {
+    if !context.indices.is_empty() {
+        s.used("index".to_owned());
+    }
+    if context.category.is_some() {
+        s.used("event_category_override".to_owned());
+    }
+    if context.timestamp.is_some() {
+        s.used("timestamp_field".to_owned());
+    }
+    if context.tiebreaker.is_some() {
+        s.used("tiebreaker_field".to_owned());
+    }
 }
 
 /// Tells the session of every connective of a query, in the order of the query.
@@ -452,6 +506,85 @@ impl Work<'_, '_> {
     #[verus_spec(r => ensures dressed(r.formal(), plan.formal()))]
     fn placed(&self, plan: Plan, at: ByteSpan) -> Plan {
         plan.at(self.lower.s.place(at), self.lower.s.via())
+    }
+
+    /// What a query finds, without its pipes, and what the pipes may know of it. What
+    /// Elasticsearch refuses, a `join`, is one box, and nothing is known of its rows.
+    #[verus_spec(r =>
+        requires
+            old(self).lower.renamed is None,
+            old(self).lower.s.named().len() == 0,
+        ensures
+            final(self).context == old(self).context,
+            final(self).lower.s.alone() == old(self).lower.s.alone(),
+            are_parts_apart(final(self).lower.s.named()),
+            is_known_as(*old(self), r.1, query.asks),
+            given(r.0.formal(), final(self).lower.s.named(), finds_query(*old(self), r.1, query.asks)),
+    )]
+    fn before_pipes(&mut self, query: &Query) -> (Plan, Rows) {
+        proof_decl! { let ghost was = *self; }
+        match &query.asks {
+            Asks::Events(events) => {
+                let plan = self.events(events);
+                proof_decl! { let ghost own = plan; }
+                let plan = self.placed(plan, query.at);
+                let of = match asks(events) {
+                    Settled::Is(true) => Rows::Everything,
+                    Settled::Unsure => Rows::Unsure,
+                    _ => Rows::Events,
+                };
+                proof! {
+                    lemma_placed(plan.formal(), own, was.names(), was.met(*events));
+                    lemma_given_events(was, *events, of, plan, self.lower.s.named());
+                }
+                (plan, of)
+            }
+            Asks::Sequence(sequence) => {
+                let (plan, asked) = self.sequence(sequence, query.at);
+                // Nothing is known of the rows that Elasticsearch answers with, nor is their
+                // order: the pipes are asked too.
+                let of = if asked { Rows::Unsure } else { Rows::Sequences };
+                proof! { lemma_given_sequence(was, *sequence, of, plan, self.lower.s.named()); }
+                (plan, of)
+            }
+            Asks::Sample(sample) => {
+                let plan = self.sample(sample, query.at);
+                proof! { lemma_given_sample(was, *sample, plan, self.lower.s.named()); }
+                (plan, Rows::Unsure)
+            }
+            Asks::Join(text) => {
+                let plan = self.asked_whole("join", text, query.at);
+                proof! { lemma_given_join(was, *text, plan, self.lower.s.named()); }
+                (plan, Rows::Unsure)
+            }
+        }
+    }
+
+    /// A query that is left to Elasticsearch whole: it is asked about every event of the
+    /// indices, by what the query is and with its text.
+    #[verus_spec(r =>
+        ensures
+            is_asked_whole(r, self.names(), name@, text@),
+    )]
+    fn asked_whole(&self, name: &str, text: &str, at: ByteSpan) -> Plan {
+        let args = vec![Argument::Of(Term::text(text))];
+        let of = Boxed::new(name, Why::Unsupported, args);
+        let source = self.source();
+        proof_decl! {
+            let ghost called = of;
+            let ghost input = source;
+        }
+        let inputs = vec![source];
+        proof_decl! { let ghost over = inputs@; }
+        let plan = Plan::boxed(of, inputs, BoxRows::Any);
+        proof_decl! { let ghost node = plan; }
+        let r = self.placed(plan, at);
+        proof! {
+            assert(over =~= seq![input]);
+            lemma_asks_by(called, input, node.formal(), name@, seq![text@]);
+            lemma_asked_whole(r, node.formal(), input, self.names(), name@, text@);
+        }
+        r
     }
 
     /// Every event of the indices.

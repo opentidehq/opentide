@@ -1,7 +1,5 @@
 //! The steps of a sequence or a sample: their events, their keys, and what the other
 //! steps ask of those.
-//!
-//! Verus: pending #5241
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::Says;
 use opentide_eql::reading::{Expr, Key, Term as Written};
