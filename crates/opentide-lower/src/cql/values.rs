@@ -9,7 +9,7 @@
 //! wherever the row is seen, and are the vendor's where it says nothing. The other
 //! functions are stated under `pending_holds` and not proved yet.
 
-use opentide_cql::reading::{Arg, Call, Given, Kind};
+use opentide_cql::reading::{Arg, Call, Given};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{each_once, misfits};
 use opentide_mir::spelled::characters;
@@ -549,7 +549,7 @@ impl Lowerer<'_> {
             crate::cql::steps::pending_holds(),
             old(self).depth < DEPTH,
             !is_own(call.name@),
-            leaves::leaf_of(call.name@) is None || call.name@ == "format"@,
+            leaves::leaf_of(call.name@) is None,
         ensures
             final(self).as_before(*old(self)),
             r matches Some(v) ==> has_value(old(self).place(*cols), v.0, v.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),
@@ -855,15 +855,6 @@ impl Lowerer<'_> {
         let of = self.signature_box(call, Why::Unsupported, cols);
         self.at(Term::boxed(of), call.at)
     }
-}
-
-/// Whether an argument is a field or a literal, which may be written twice:
-/// a call in a call would double with each level.
-pub(super) fn simple(arg: &Arg) -> bool {
-    matches!(
-        arg.expr().map(|e| &e.is),
-        Some(Kind::Text(_) | Kind::Number(_) | Kind::Bool(..) | Kind::Name(_))
-    )
 }
 
 /// Whether a character is one that a `\` makes itself.

@@ -30,9 +30,7 @@ use crate::placed::{both, not, present, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
 
-use crate::form::{
-    Choice, Constant, Json, Op, Predicate, Term, Value as _, Why, list, object, text,
-};
+use crate::form::{Choice, Constant, Json, Op, Predicate, Term, Why};
 use crate::profile::Given;
 use crate::words::{Case, Depends, Dialect, Repeats, Span, Truth};
 
@@ -49,13 +47,13 @@ use super::meaning::{Asked, args_of, field, other};
 use super::seen::lemma_seen;
 use super::texts::chosen_if;
 use super::values::Claim;
-use super::values::simple;
 use super::{Columns, Lowerer};
 use crate::cast;
 use opentide_cql::reading::{Arg, Call};
 
 pub(super) mod based;
 pub(super) mod digit_texts;
+pub(super) mod format_numbers;
 pub(super) mod formats;
 pub(super) mod lasting;
 pub(super) mod made;
@@ -87,60 +85,6 @@ pub(super) type Flags = Vec<(u32, String)>;
 
 /// The mean radius of the Earth, in metres.
 const EARTH: f64 = 6_371_009.0;
-
-/// One `%` of a format.
-struct Specifier {
-    /// Which field, from 0, where it says so.
-    index: Option<usize>,
-    flags: String,
-    width: Option<u32>,
-    precision: Option<u32>,
-    /// What stands before the type: `h`, `l`.
-    length: String,
-    kind: char,
-}
-
-/// The characters at the start that meet a test, and the text after them.
-fn leading(of: &str, meets: impl Fn(char) -> bool) -> (&str, &str) {
-    let end = of.find(|c| !meets(c)).unwrap_or(of.len());
-    of.split_at_checked(end).unwrap_or((of, ""))
-}
-
-/// Reads what follows a `%`, and gives the text after it.
-fn specifier(of: &str) -> Option<(Specifier, &str)> {
-    let digit = |c: char| c.is_ascii_digit();
-    let (number, after) = leading(of, digit);
-    let (index, rest) = match after.strip_prefix('$') {
-        Some(after) => (Some(number.parse::<usize>().ok()?.checked_sub(1)?), after),
-        None => (None, of),
-    };
-    let (flags, rest) = leading(rest, |c| matches!(c, '-' | '+' | ' ' | '#' | '0' | ','));
-    let (width, rest) = leading(rest, digit);
-    let width = match width {
-        "" => None,
-        n => Some(n.parse().ok()?),
-    };
-    let (precision, rest) = match rest.strip_prefix('.') {
-        Some(after) => {
-            let (number, after) = leading(after, digit);
-            // A bare point is a precision of 0.
-            let number = if number.is_empty() { "0" } else { number };
-            (Some(number.parse().ok()?), after)
-        }
-        None => (None, rest),
-    };
-    let (length, rest) = leading(rest, |c| matches!(c, 'h' | 'l'));
-    let kind = rest.chars().next()?;
-    let of = Specifier {
-        index,
-        flags: flags.to_owned(),
-        width,
-        precision,
-        length: length.to_owned(),
-        kind,
-    };
-    Some((of, rest.get(kind.len_utf8()..)?))
-}
 
 /// The number that a function of the flags reads.
 pub(super) struct BitField {
@@ -628,7 +572,6 @@ impl Lowerer<'_> {
     pub(super) fn numbered(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
             "shannonEntropy" => self.shannon_entropy(call, cols).map(|term| (term, Ty::Num)),
-            "format" => self.format(call, cols),
             "geohash" => self.geohash(call, cols),
             "geography:distance" => self.distance(call, cols),
             "bitfield:extractFlagsAsString" => self.flags_text(call, cols),
@@ -942,171 +885,6 @@ impl Lowerer<'_> {
             _ => self.at(Predicate::all(there), call.at),
         };
         Term::choose(vec![(known, value), (there, other)], None)
-    }
-
-    /// Texts put one after another.
-    fn join_parts(&self, mut parts: Vec<Term>, at: ByteSpan) -> Term {
-        if parts.len() == 1 {
-            return parts.remove(0);
-        }
-        self.at(Term::call("concat", parts), at)
-    }
-
-    /// The text there is before a `%`, as a part.
-    fn flush(&self, plain: &mut String, parts: &mut Vec<Term>, at: ByteSpan) {
-        if !plain.is_empty() {
-            parts.push(self.at(Term::text(plain), at));
-            plain.clear();
-        }
-    }
-
-    /// `format()`, for texts, whole numbers and numbers with decimals.
-    pub(super) fn format(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["format", "field", "as"]) || !call.all("field").iter().all(simple) {
-            return None;
-        }
-        let format = call.literal("format")?;
-        let fields = call.all("field");
-        let mut next = 0;
-        let mut read = vec![false; fields.len()];
-        let mut parts = Vec::new();
-        let mut plain = String::new();
-        let mut rest = format.as_str();
-        while let Some(c) = rest.chars().next() {
-            rest = rest.get(c.len_utf8()..)?;
-            if c != '%' {
-                plain.push(c);
-                continue;
-            }
-            let (of, after) = specifier(rest)?;
-            rest = after;
-            let bare = of.index.is_none()
-                && of.flags.is_empty()
-                && of.width.is_none()
-                && of.precision.is_none()
-                && of.length.is_empty();
-            match of.kind {
-                '%' if bare => plain.push('%'),
-                'n' if bare => plain.push('\n'),
-                _ => {
-                    self.flush(&mut plain, &mut parts, call.at);
-                    let index = of.index.unwrap_or(next);
-                    if of.index.is_none() {
-                        next += 1;
-                    }
-                    let field = fields.get(index)?;
-                    *read.get_mut(index)? = true;
-                    let name = field.literal()?;
-                    let (value, numeric) = self.read(&name, cols, field.at);
-                    parts.push(self.formatted(&of, value, numeric, call.at)?);
-                }
-            }
-        }
-        // A field that no `%` reads is a query the vendor does not explain.
-        if !read.iter().all(|r| *r) {
-            return None;
-        }
-        self.flush(&mut plain, &mut parts, call.at);
-        if parts.is_empty() {
-            parts.push(self.at(Term::text(""), call.at));
-        }
-        if parts.iter().all(|p| p.as_constant().is_some()) {
-            return Some((self.join_parts(parts, call.at), Ty::Str));
-        }
-        Some((self.with_nulls(parts, call.at), Ty::Str))
-    }
-
-    /// Parts one after another, where one may be null: that is no text at all,
-    /// a text without the part, or one with the word.
-    fn with_nulls(&self, parts: Vec<Term>, at: ByteSpan) -> Term {
-        let why = self.profile.unknown("format_missing");
-        let mut readings = vec![Term::call(
-            "concat",
-            parts.iter().map(Term::again).collect(),
-        )];
-        for null in ["", "null"] {
-            let parts = parts.iter().map(Term::again).collect();
-            readings.push(Term::call("concat", parts).with("missing", null));
-        }
-        let readings = readings
-            .into_iter()
-            .map(|r| self.at(r, at).json())
-            .collect();
-        Term::from_json(object(vec![
-            ("open", list(readings)),
-            ("id", text(&why.id)),
-            ("reason", text(&why.reason)),
-        ]))
-    }
-
-    /// A field as one `%` writes it. A value that is not what the type asks
-    /// for is missing.
-    fn formatted(&self, of: &Specifier, value: Term, numeric: bool, at: ByteSpan) -> Option<Term> {
-        let has = |flag: char| of.flags.contains(flag);
-        let ty = if numeric { Ty::Num } else { Ty::Any };
-        let whole = |value: Term| {
-            let number = self.numeric(value, ty, at);
-            let cut = Term::call("cast", vec![number])
-                .with("to", "int")
-                .with("fraction", "missing");
-            self.at(cut, at)
-        };
-        // The width counts the sign, and a module's the digits only. Blanks on
-        // the left are not a thing a module can say.
-        let padded = |of_: &Self, term: Term, signed: Option<Term>| match (of.width, signed) {
-            (None, _) => Some(term),
-            (Some(width), None) if has('0') => Some(term.with("width", width)),
-            (Some(width), Some(number)) if has('0') => {
-                let zero = of_.at(Term::constant(Constant::Int(0)), at);
-                let below = Predicate::test(number, Op::Lt, vec![zero], Truth::False);
-                let short = term.again().with("width", width.saturating_sub(1).max(1));
-                let cases = vec![(of_.at(below, at), of_.at(short, at))];
-                let long = of_.at(term.with("width", width), at);
-                Some(Term::choose(cases, Some(long)))
-            }
-            _ => None,
-        };
-        let term = match of.kind {
-            's' => {
-                // `,` groups digits, and a text has none.
-                if of.width.is_some() || of.flags.chars().any(|f| f != ',') {
-                    return None;
-                }
-                match of.precision {
-                    None => return Some(value),
-                    Some(most) => {
-                        let zero = self.at(Term::constant(Constant::Int(0)), at);
-                        let most = self.at(Term::constant(Constant::Int(most.into())), at);
-                        Term::call("substring", vec![value, zero, most]).with("unit", "utf16")
-                    }
-                }
-            }
-            'd' | 'i' if of.precision.is_none() && of.flags.chars().all(|f| ",0".contains(f)) => {
-                let term = Term::call("format_number", vec![whole(value.again())]);
-                if has(',') {
-                    if of.width.is_some() {
-                        return None;
-                    }
-                    term.with("separator", ",")
-                } else {
-                    let number = whole(value.again());
-                    padded(self, term, Some(number))?
-                }
-            }
-            'x' | 'X' if of.precision.is_none() && of.flags.chars().all(|f| f == '0') => {
-                let negative = match of.length.as_str() {
-                    "" | "l" | "ll" => "complement_64",
-                    _ => return None,
-                };
-                let term = Term::call("format_number", vec![whole(value)])
-                    .with("base", 16_u32)
-                    .with("negative", negative)
-                    .with("case", if of.kind == 'X' { "upper" } else { "lower" });
-                padded(self, term, None)?
-            }
-            _ => return None,
-        };
-        Some(self.at(term, at))
     }
 
     /// `shannonEntropy()`: the sum, over the different characters of a text,

@@ -434,7 +434,7 @@ impl Lowerer<'_> {
             forall|w: World, s: Scope, v: Value| #![trigger worth(w, *text, s, v)]
                 worth(w, *text, s, v) && (v is Str || v is Missing) ==> true_when(w, r, s, v matches Value::Str(t) && all_digits(t, 10)),
     )]
-    fn only_digits(&self, text: &Term, at: ByteSpan) -> Predicate {
+    pub(super) fn only_digits(&self, text: &Term, at: ByteSpan) -> Predicate {
         proof! { reveal_strlit("0123456789"); }
         let rest = self.without_first(text, "0123456789", at);
         proof_decl! { let ghost left = rest; }

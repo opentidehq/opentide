@@ -1,15 +1,15 @@
 //! `format()`: the text there is between the conversions, and each value as its
 //! conversion writes it, put together by `concat`.
 //!
-//! What is proved: a call whose conversions are all `%s`, with or without a
-//! precision, beside `%%`, `%n` and literal text, is worth what `meaning`'s
-//! `format_given` says of it, and is the vendor's where that says nothing. A call
-//! with a `%d`, `%i`, `%x` or `%X`, or whose format is a saved search's
-//! parameter, is not proved yet ([`Formatted::Pending`]).
+//! What is proved: a call of `format()` is worth what `meaning`'s `format_given` says
+//! of it, and is the vendor's where that says nothing ([`Lowerer::format_term`],
+//! [`Lowerer::format_value`]). The format may be a saved search's parameter: its
+//! default, or `*` where the vendor says so or it has none. The whole numbers are
+//! written by [`super::format_numbers`].
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
-use opentide_cql::reading::Call;
+use opentide_cql::reading::{Call, Given, Kind};
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
@@ -48,19 +48,24 @@ use crate::called::{
     lemma_option, made_call,
 };
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Term};
+use crate::form::{Choice, Constant, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads, call_json, each, lemma_open_read, lemma_read_term, open_json, open_object, put_in,
     says_term, terms_say,
 };
-use crate::placed::term;
+#[cfg(verus_keep_ghost)]
+use crate::placed::each_when;
+use crate::placed::{any, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::many::lemma_call_gives;
 #[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives, lemma_constant_worth, lemma_text_worth, worth};
+use crate::told::{alike, gives, lemma_constant_worth, lemma_text_worth, true_when, worth};
 use crate::words::TextUnit as Unit;
 
+use super::super::expr::Ty;
+#[cfg(verus_keep_ghost)]
+use super::super::expr::vendors_worth;
 #[cfg(verus_keep_ghost)]
 use super::super::given::lemma_argument;
 use super::super::given::listed;
@@ -72,13 +77,21 @@ use super::super::meaning::format::{
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::listed_fields;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, args_of, field, literal, literal_of, open_name, other};
+use super::super::meaning::{
+    Asked, args_of, field, literal, literal_of, open_name, other, parameter_text,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::{Place, lemma_field_seen, one_string};
 use super::super::steps::given;
+use super::super::texts::chosen_if;
 #[cfg(verus_keep_ghost)]
 use super::super::texts::{fields_of, strings};
 use super::super::{Columns, Lowerer};
+use super::format_numbers::Numbered;
+#[cfg(verus_keep_ghost)]
+use super::format_numbers::{
+    lemma_one_written, missing_reading, number_unsaid, number_value, shapes,
+};
 
 /// The names of keys and functions, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -86,15 +99,28 @@ macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
 
+/// What a call of `format()` gives under the other reading of `parameter_default`,
+/// which says `*` for a parameter that has a default.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub(in crate::cql) enum Otherwise {
+    /// No parameter has a default: the same.
+    Same,
+    /// A field is the default of one: the call is the vendor's.
+    Boxed,
+    /// Only the format is the default of one: then it writes `*`.
+    Star,
+}
+
 /// What a call of `format()` is lowered to.
 #[verus_verify]
 pub(in crate::cql) enum Formatted {
-    /// A conversion that is not proved yet.
-    Pending,
-    /// Nothing is said of the call: it is the vendor's.
-    Unsaid,
-    /// The value, and whether a field is the default of a parameter.
-    Said(Term, bool),
+    /// Nothing is said of the call: it is the vendor's. But where the format is the
+    /// default of a parameter and the vendor says `*`, it writes that.
+    Unsaid(bool),
+    /// The value, what the other reading of the defaults gives, and, where a number
+    /// is written, where nothing is said of it.
+    Said(Term, Otherwise, Option<Predicate>),
 }
 
 /// A specification as it is read off a format. A number that is written is `None`
@@ -558,8 +584,9 @@ fn is_told(c: &Specified) -> (r: bool)
 enum Asks {
     /// Nothing is said of it.
     Unsaid,
-    /// It is not proved yet.
-    Pending,
+    /// A whole number: the field, what is asked of it, whether it moves on to the
+    /// next argument, and where the format goes on.
+    Number(usize, Numbered, bool, usize),
     /// A `%s`: the field, the most of it that is taken, whether it moves on to the
     /// next argument, and where the format goes on.
     Text(usize, Option<usize>, bool, usize),
@@ -572,11 +599,13 @@ enum Asks {
 ghost enum Shown {
     Plain(Text),
     Field(int, Option<nat>),
+    Number(int, Numbered),
 }
 
 /// Whether a part names a field that there is.
 spec fn in_range(names: Seq<String>, p: Shown) -> bool {
-    p matches Shown::Field(i, _) ==> 0 <= i < names.len()
+    &&& p matches Shown::Field(i, _) ==> 0 <= i < names.len()
+    &&& p matches Shown::Number(i, _) ==> 0 <= i < names.len()
 }
 
 /// The value of the term of a part.
@@ -584,7 +613,18 @@ spec fn part_value(q: Asked, names: Seq<String>, p: Shown) -> Value {
     match p {
         Shown::Plain(t) => Value::Str(t),
         Shown::Field(i, most) => taken_of(field(q, names[i]@), most),
+        Shown::Number(i, sh) => number_value(sh, field(q, names[i]@)),
     }
+}
+
+/// Whether nothing is said of what a part writes.
+spec fn part_unsaid(q: Asked, names: Seq<String>, p: Shown) -> bool {
+    p matches Shown::Number(i, sh) && number_unsaid(sh, field(q, names[i]@))
+}
+
+/// Whether nothing is said of what one of some parts writes.
+spec fn any_unsaid(q: Asked, names: Seq<String>, done: Seq<Shown>) -> bool {
+    exists|i: int| 0 <= i < done.len() && part_unsaid(q, names, #[trigger] done[i])
 }
 
 /// Which of the readings of a missing value the run has.
@@ -615,6 +655,14 @@ spec fn part_written(q: Asked, names: Seq<String>, p: Shown) -> Written {
                         None => t,
                     },
                 ),
+            }
+        },
+        Shown::Number(i, sh) => if number_unsaid(sh, field(q, names[i]@)) {
+            Written::Vendor
+        } else {
+            match as_text(number_value(sh, field(q, names[i]@))) {
+                Some(t) => Written::Said(t),
+                None => missing_reading(q.env),
             }
         },
     }
@@ -871,6 +919,57 @@ proof fn lemma_one_text(
     ));
 }
 
+/// What a specification of a whole number writes is what its part writes.
+proof fn lemma_one_number(
+    q: Asked,
+    f: Text,
+    names: Seq<String>,
+    at: nat,
+    next: nat,
+    last: Option<nat>,
+    m: Conversion,
+    i: nat,
+    sh: Numbered,
+)
+    requires
+        at + 1 < f.len(),
+        f[at as int] == '%',
+        f[at + 1int] != '%' && f[at + 1int] != 'n',
+        conversion(f, at + 1) == Some(m),
+        is_said(m),
+        shapes(sh, m),
+        at < m.end <= f.len(),
+        i < names.len(),
+        m.position matches Some(p) ==> p == i + 1,
+        m.position is None && m.previous ==> last == Some(i),
+        m.position is None && !m.previous ==> next == i,
+    ensures
+        formatted(q, f, fields_of(q, names), at, next, last) == followed(
+            part_written(q, names, Shown::Number(i as int, sh)),
+            formatted(
+                q,
+                f,
+                fields_of(q, names),
+                m.end,
+                if m.position is None && !m.previous {
+                    next + 1
+                } else {
+                    next
+                },
+                Some(i),
+            ),
+        ),
+{
+    let values = fields_of(q, names);
+    assert(values[i as int] == field(q, names[i as int]@));
+    lemma_one_written(q, m, sh, values[i as int]);
+    assert(one_written(q, m, values[i as int]) == part_written(
+        q,
+        names,
+        Shown::Number(i as int, sh),
+    ));
+}
+
 /// A format from a place where the meaning says nothing says nothing as a whole.
 proof fn lemma_unsaid(
     f: Text,
@@ -989,7 +1088,9 @@ proof fn lemma_part_read(q: Asked, names: Seq<String>, p: Shown)
         ({
             let v = part_value(q, names, p);
             let nth = reading_of(q.env);
-            part_written(q, names, p) == if nth == 1 {
+            part_written(q, names, p) == if part_unsaid(q, names, p) {
+                Written::Vendor
+            } else if nth == 1 {
                 Written::Said(filled(v, Seq::empty()))
             } else if nth == 2 {
                 Written::Said(filled(v, seq!['n', 'u', 'l', 'l']))
@@ -1004,22 +1105,57 @@ proof fn lemma_part_read(q: Asked, names: Seq<String>, p: Shown)
     reveal_with_fuel(one, 2);
 }
 
+/// The text of what one part more writes follows the text of those before it.
+proof fn lemma_joined_step(e: Env, earlier: Seq<Value>, v: Value)
+    requires
+        v is Missing || as_text(v) is Some,
+    ensures
+        read_by(earlier.push(v), reading_of(e)) == (match followed(
+            match read_by(earlier, reading_of(e)) {
+                Value::Str(t) => Written::Said(t),
+                _ => Written::Nothing,
+            },
+            match as_text(v) {
+                Some(t) => Written::Said(t),
+                None => missing_reading(e),
+            },
+        ) {
+            Written::Said(t) => Value::Str(t),
+            _ => Value::Missing,
+        }),
+{
+    let values = earlier.push(v);
+    let null = seq!['n', 'u', 'l', 'l'];
+    assert(values.drop_last() =~= earlier);
+    assert(all_filled(values, Seq::empty()) =~= all_filled(earlier, Seq::empty()).push(
+        filled(v, Seq::empty()),
+    ));
+    assert(all_filled(values, null) =~= all_filled(earlier, null).push(filled(v, null)));
+    lemma_joined_push(all_filled(earlier, Seq::empty()), filled(v, Seq::empty()));
+    lemma_joined_push(all_filled(earlier, null), filled(v, null));
+    if let Some(texts) = all_texts(earlier) {
+        if let Some(t) = as_text(v) {
+            lemma_joined_push(texts, t);
+        }
+    }
+}
+
 /// What the parts write is what the `concat` of their values gives.
 proof fn lemma_written_read(q: Asked, names: Seq<String>, done: Seq<Shown>)
     requires
         forall|i: int| 0 <= i < done.len() ==> has_text_or_none(q, names, #[trigger] done[i]),
     ensures
-        all_written(q, names, done) == (match read_by(
-            part_values(q, names, done),
-            reading_of(q.env),
-        ) {
-            Value::Str(t) => Written::Said(t),
-            _ => Written::Nothing,
+        all_written(q, names, done) == (if any_unsaid(q, names, done) {
+            Written::Vendor
+        } else {
+            match read_by(part_values(q, names, done), reading_of(q.env)) {
+                Value::Str(t) => Written::Said(t),
+                _ => Written::Nothing,
+            }
         }),
     decreases done.len(),
 {
     let values = part_values(q, names, done);
-    let nth = reading_of(q.env);
     let null = seq!['n', 'u', 'l', 'l'];
     if done.len() == 0 {
         assert(values =~= Seq::empty());
@@ -1038,20 +1174,13 @@ proof fn lemma_written_read(q: Asked, names: Seq<String>, done: Seq<Shown>)
         lemma_written_read(q, names, before);
         assert(has_text_or_none(q, names, done[done.len() - 1]));
         lemma_part_read(q, names, p);
+        lemma_one_more(q, names, before, p);
+        assert(before.push(p) =~= done);
         let v = part_value(q, names, p);
         let earlier = part_values(q, names, before);
         assert(values =~= earlier.push(v));
-        assert(values.drop_last() =~= earlier);
-        assert(all_filled(values, Seq::empty()) =~= all_filled(earlier, Seq::empty()).push(
-            filled(v, Seq::empty()),
-        ));
-        assert(all_filled(values, null) =~= all_filled(earlier, null).push(filled(v, null)));
-        lemma_joined_push(all_filled(earlier, Seq::empty()), filled(v, Seq::empty()));
-        lemma_joined_push(all_filled(earlier, null), filled(v, null));
-        if let Some(texts) = all_texts(earlier) {
-            if let Some(t) = as_text(v) {
-                lemma_joined_push(texts, t);
-            }
+        if !any_unsaid(q, names, done) {
+            lemma_joined_step(q.env, earlier, v);
         }
     }
 }
@@ -1421,6 +1550,7 @@ spec fn moved(next: nat, moves: bool) -> nat {
 }
 
 /// The conversion at `at`, of so many fields.
+#[expect(clippy::too_many_lines, reason = "much of it is the proof")]
 fn asked_at(f: &[char], at: usize, next: usize, last: Option<usize>, count: usize) -> (r: Asks)
     requires
         at < f@.len(),
@@ -1436,6 +1566,23 @@ fn asked_at(f: &[char], at: usize, next: usize, last: Option<usize>, count: usiz
                 next as nat,
                 wide(last),
             ),
+        r matches Asks::Number(index, sh, moves, end) ==> {
+            &&& index < count
+            &&& at < end <= f@.len()
+            &&& sh.width matches Some(n) ==> n <= 0x7fff_ffff
+            &&& forall|names: Seq<String>|
+                names.len() == count ==> #[trigger] shows_at(
+                    f@,
+                    names,
+                    at as nat,
+                    next as nat,
+                    wide(last),
+                    Shown::Number(index as int, sh),
+                    end as nat,
+                    moved(next as nat, moves),
+                    Some(index as nat),
+                )
+        },
         r matches Asks::Text(index, most, moves, end) ==> {
             &&& index < count
             &&& at < end <= f@.len()
@@ -1503,14 +1650,65 @@ fn asked_at(f: &[char], at: usize, next: usize, last: Option<usize>, count: usiz
             return Asks::Unsaid;
         },
     };
+    let moves = of.position.is_none() && !of.previous;
     if of.letter != 's' {
-        return Asks::Pending;
+        let sh = Numbered {
+            hex: of.letter == 'x' || of.letter == 'X',
+            upper: of.letter == 'X',
+            comma: of.comma,
+            short: of.short,
+            width: match of.width {
+                Some(Some(width)) => Some(width),
+                _ => None,
+            },
+        };
+        proof {
+            assert(shapes(sh, m));
+            assert forall|names: Seq<String>| names.len() == count implies #[trigger] shows_at(
+                f@,
+                names,
+                at as nat,
+                next as nat,
+                wide(last),
+                Shown::Number(index as int, sh),
+                of.end as nat,
+                moved(next as nat, moves),
+                Some(index as nat),
+            ) by {
+                reveal(shows_at);
+                assert forall|q: Asked| #[trigger]
+                    formatted(q, f@, fields_of(q, names), at as nat, next as nat, wide(last))
+                        == followed(
+                        part_written(q, names, Shown::Number(index as int, sh)),
+                        formatted(
+                            q,
+                            f@,
+                            fields_of(q, names),
+                            of.end as nat,
+                            moved(next as nat, moves),
+                            Some(index as nat),
+                        ),
+                    ) by {
+                    lemma_one_number(
+                        q,
+                        f@,
+                        names,
+                        at as nat,
+                        next as nat,
+                        wide(last),
+                        m,
+                        index as nat,
+                        sh,
+                    );
+                }
+            }
+        }
+        return Asks::Number(index, sh, moves, of.end);
     }
     let most = match of.precision {
         Some(Some(most)) => Some(most),
         _ => None,
     };
-    let moves = of.position.is_none() && !of.previous;
     proof {
         assert(wide(most) == m.precision);
         assert forall|names: Seq<String>| names.len() == count implies #[trigger] shows_at(
@@ -1620,16 +1818,52 @@ proof fn lemma_plain_part(place: Place, t: Term, names: Seq<String>, plain: Text
     }
 }
 
-/// What the arguments of a call of `format()` are read as.
+/// What a format given as the default of a parameter is where the vendor says `*`.
+spec fn star() -> Text {
+    seq!['*']
+}
+
+/// What the arguments of a call of `format()` are read as: the format, which is `*`
+/// under the other reading where it is the default of a parameter, and the fields,
+/// which are none there where one of them is.
 #[verifier::opaque]
-spec fn call_reads(args: Seq<(Text, Arg)>, f: Text, names: Seq<String>, hedged: bool) -> bool {
-    &&& forall|q: Asked| #[trigger] literal_of(q, args, "format"@) == Some(f)
+spec fn call_reads(
+    args: Seq<(Text, Arg)>,
+    f: Text,
+    names: Seq<String>,
+    hedged: bool,
+    starred: bool,
+) -> bool {
+    &&& forall|q: Asked| #[trigger]
+        literal_of(q, args, "format"@) == Some(
+            if starred && other(q, "parameter_default"@) {
+                star()
+            } else {
+                f
+            },
+        )
     &&& forall|q: Asked| #[trigger]
         listed_fields(q, args, "field"@) == if hedged && other(q, "parameter_default"@) {
             None
         } else {
             Some(fields_of(q, names))
         }
+}
+
+/// The format `*` writes itself.
+proof fn lemma_star(q: Asked, values: Seq<Value>)
+    ensures
+        format_of(q, star(), values) == Some(Value::Str(star())),
+{
+    let f = star();
+    assert(f.len() == 1 && f[0] == '*');
+    assert(formatted(q, f, values, 1, 0, None) == Written::Said(Seq::empty()));
+    assert(formatted(q, f, values, 0, 0, None) == followed(
+        Written::Said(seq![f[0]]),
+        formatted(q, f, values, 1, 0, None),
+    ));
+    assert(seq!['*'] + Seq::<char>::empty() =~= f);
+    assert(seq![f[0]] =~= f);
 }
 
 /// Nothing is done with no parts.
@@ -1640,10 +1874,10 @@ proof fn lemma_no_parts(place: Place, names: Seq<String>)
     reveal(are_parts);
 }
 
-/// The format's value wherever the row is seen.
+/// The term is worth the format's value wherever the row is seen and there is one.
 spec fn is_format(place: Place, t: Term, f: Text, names: Seq<String>) -> bool {
     forall|q: Asked, w: World, s: Scope| #[trigger]
-        place.sees(q, w, s) ==> (format_of(q, f, fields_of(q, names)) matches Some(v) && worth(
+        place.sees(q, w, s) ==> (format_of(q, f, fields_of(q, names)) matches Some(v) ==> worth(
             w,
             t,
             s,
@@ -1651,52 +1885,292 @@ spec fn is_format(place: Place, t: Term, f: Text, names: Seq<String>) -> bool {
         ) && one_string(v))
 }
 
-/// What that says of the call.
+/// Whether the predicate says where the format has no value; without one it always
+/// has.
+spec fn says_unsaid(w: World, s: Scope, doubt: Option<Predicate>, unsaid: bool) -> bool {
+    match doubt {
+        None => !unsaid,
+        Some(p) => true_when(w, p, s, unsaid),
+    }
+}
+
+/// What `format_given` says of a call, and what its lowering is then.
+pub(in crate::cql) closed spec fn format_says(
+    place: Place,
+    of: Formatted,
+    args: Seq<(Text, Arg)>,
+) -> bool {
+    match of {
+        Formatted::Unsaid(starred) => forall|q: Asked| #[trigger]
+            format_given(q, args) == if starred && other(q, "parameter_default"@) {
+                Some(Value::Str(star()))
+            } else {
+                None
+            },
+        Formatted::Said(made, then, doubt) => forall|q: Asked, w: World, s: Scope| #[trigger]
+            place.sees(q, w, s) ==> if !(then is Same) && other(q, "parameter_default"@) {
+                format_given(q, args) == if then is Star {
+                    Some(Value::Str(star()))
+                } else {
+                    None
+                }
+            } else {
+                &&& says_unsaid(w, s, doubt, format_given(q, args) is None)
+                &&& format_given(q, args) matches Some(v) ==> worth(w, made, s, v) && one_string(v)
+            },
+    }
+}
+
+/// What is said of a call, or else what is given.
+pub(in crate::cql) open spec fn said_or(
+    args: Seq<(Text, Arg)>,
+    vendors: spec_fn(Asked) -> Value,
+) -> spec_fn(Asked) -> Value {
+    |q: Asked|
+        match format_given(q, args) {
+            Some(v) => v,
+            None => vendors(q),
+        }
+}
+
+/// What the parts say of their format says it of the call.
 proof fn lemma_said_given(
     place: Place,
     t: Term,
+    then: Otherwise,
+    doubt: Option<Predicate>,
     args: Seq<(Text, Arg)>,
     f: Text,
     names: Seq<String>,
     hedged: bool,
+    starred: bool,
 )
     requires
-        call_reads(args, f, names, hedged),
+        call_reads(args, f, names, hedged, starred),
+        then == (if hedged {
+            Otherwise::Boxed
+        } else if starred {
+            Otherwise::Star
+        } else {
+            Otherwise::Same
+        }),
         is_format(place, t, f, names),
-    ensures
         forall|q: Asked, w: World, s: Scope| #[trigger]
-            place.sees(q, w, s) ==> if hedged && other(q, "parameter_default"@) {
-                format_given(q, args) is None
-            } else {
-                format_given(q, args) matches Some(v) && worth(w, t, s, v) && one_string(v)
-            },
+            place.sees(q, w, s) ==> says_unsaid(
+                w,
+                s,
+                doubt,
+                format_of(q, f, fields_of(q, names)) is None,
+            ),
+    ensures
+        format_says(place, Formatted::Said(t, then, doubt), args),
 {
     reveal(call_reads);
-    assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies if hedged
-        && other(q, "parameter_default"@) {
-        format_given(q, args) is None
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies if !(
+    then is Same) && other(q, "parameter_default"@) {
+        format_given(q, args) == if then is Star {
+            Some(Value::Str(star()))
+        } else {
+            None
+        }
     } else {
-        format_given(q, args) matches Some(v) && worth(w, t, s, v) && one_string(v)
+        &&& says_unsaid(w, s, doubt, format_given(q, args) is None)
+        &&& format_given(q, args) matches Some(v) ==> worth(w, t, s, v) && one_string(v)
     } by {
-        assert(literal_of(q, args, "format"@) == Some(f));
-        if !(hedged && other(q, "parameter_default"@)) {
-            assert(listed_fields(q, args, "field"@) == Some(fields_of(q, names)));
+        assert(literal_of(q, args, "format"@) == Some(
+            if starred && other(q, "parameter_default"@) {
+                star()
+            } else {
+                f
+            },
+        ));
+        assert(listed_fields(q, args, "field"@) == if hedged && other(q, "parameter_default"@) {
+            None
+        } else {
+            Some(fields_of(q, names))
+        });
+        if !(then is Same) && other(q, "parameter_default"@) {
+            if !hedged {
+                lemma_star(q, fields_of(q, names));
+            }
+        } else {
+            assert(says_unsaid(w, s, doubt, format_of(q, f, fields_of(q, names)) is None));
         }
     }
 }
 
-/// Where a part of a format says nothing, the call says nothing.
-proof fn lemma_no_format(args: Seq<(Text, Arg)>, f: Text, names: Seq<String>, hedged: bool)
+/// Where a part of a format says nothing, the call says nothing, but for a `*`.
+proof fn lemma_no_format(
+    place: Place,
+    args: Seq<(Text, Arg)>,
+    f: Text,
+    names: Seq<String>,
+    hedged: bool,
+    starred: bool,
+)
     requires
         forall|q: Asked| #[trigger] format_of(q, f, fields_of(q, names)) is None,
-        call_reads(args, f, names, hedged),
+        call_reads(args, f, names, hedged, starred),
     ensures
-        forall|q: Asked| #[trigger] format_given(q, args) is None,
+        format_says(place, Formatted::Unsaid(starred && !hedged), args),
 {
     reveal(call_reads);
-    assert forall|q: Asked| #[trigger] format_given(q, args) is None by {
-        assert(literal_of(q, args, "format"@) == Some(f));
+    assert forall|q: Asked| #[trigger]
+        format_given(q, args) == if starred && !hedged && other(q, "parameter_default"@) {
+            Some(Value::Str(star()))
+        } else {
+            None
+        } by {
+        assert(literal_of(q, args, "format"@) == Some(
+            if starred && other(q, "parameter_default"@) {
+                star()
+            } else {
+                f
+            },
+        ));
+        assert(listed_fields(q, args, "field"@) == if hedged && other(q, "parameter_default"@) {
+            None
+        } else {
+            Some(fields_of(q, names))
+        });
         assert(format_of(q, f, fields_of(q, names)) is None);
+        lemma_star(q, fields_of(q, names));
+    }
+}
+
+// ---- Where nothing is said
+/// Whether the predicate says where nothing is said of one of the parts; there is
+/// none where no part is a number.
+#[verifier::opaque]
+spec fn doubted(
+    place: Place,
+    doubt: Option<Predicate>,
+    names: Seq<String>,
+    done: Seq<Shown>,
+) -> bool {
+    match doubt {
+        None => forall|i: int| 0 <= i < done.len() ==> !(#[trigger] done[i] is Number),
+        Some(p) => forall|q: Asked, w: World, s: Scope| #[trigger]
+            place.sees(q, w, s) ==> true_when(w, p, s, any_unsaid(q, names, done)),
+    }
+}
+
+proof fn lemma_no_doubt(place: Place, names: Seq<String>)
+    ensures
+        doubted(place, None, names, Seq::empty()),
+{
+    reveal(doubted);
+}
+
+/// One part more of which nothing is left unsaid changes nothing.
+proof fn lemma_still_doubted(
+    place: Place,
+    doubt: Option<Predicate>,
+    names: Seq<String>,
+    done: Seq<Shown>,
+    p: Shown,
+)
+    requires
+        doubted(place, doubt, names, done),
+        !(p is Number),
+    ensures
+        doubted(place, doubt, names, done.push(p)),
+{
+    reveal(doubted);
+    let all = done.push(p);
+    assert forall|q: Asked| #[trigger] any_unsaid(q, names, all) == any_unsaid(q, names, done) by {
+        if any_unsaid(q, names, all) {
+            let i = choose|i: int| 0 <= i < all.len() && part_unsaid(q, names, #[trigger] all[i]);
+            assert(i < done.len() && all[i] == done[i]);
+        }
+        if any_unsaid(q, names, done) {
+            let i = choose|i: int| 0 <= i < done.len() && part_unsaid(q, names, #[trigger] done[i]);
+            assert(all[i] == done[i]);
+        }
+    }
+    if doubt is None {
+        assert forall|i: int| 0 <= i < all.len() implies !(#[trigger] all[i] is Number) by {
+            if i < done.len() {
+                assert(all[i] == done[i]);
+            }
+        }
+    }
+}
+
+/// With a part more, something is unsaid where it was, or of that part.
+proof fn lemma_one_more(q: Asked, names: Seq<String>, done: Seq<Shown>, p: Shown)
+    ensures
+        any_unsaid(q, names, done.push(p)) == (any_unsaid(q, names, done) || part_unsaid(
+            q,
+            names,
+            p,
+        )),
+{
+    let all = done.push(p);
+    if any_unsaid(q, names, all) {
+        let i = choose|i: int| 0 <= i < all.len() && part_unsaid(q, names, #[trigger] all[i]);
+        if i < done.len() {
+            assert(all[i] == done[i]);
+        }
+    }
+    if any_unsaid(q, names, done) {
+        let i = choose|i: int| 0 <= i < done.len() && part_unsaid(q, names, #[trigger] done[i]);
+        assert(all[i] == done[i]);
+    }
+    if part_unsaid(q, names, p) {
+        assert(all[done.len() as int] == p);
+    }
+}
+
+/// Nothing is unsaid of parts none of which is a number.
+proof fn lemma_none_unsaid(
+    place: Place,
+    doubt: Option<Predicate>,
+    names: Seq<String>,
+    done: Seq<Shown>,
+)
+    requires
+        doubted(place, doubt, names, done),
+    ensures
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            place.sees(q, w, s) ==> says_unsaid(w, s, doubt, any_unsaid(q, names, done)),
+{
+    reveal(doubted);
+}
+
+/// What the doubt says of the parts is what it says of their format.
+proof fn lemma_doubt_of_format(
+    place: Place,
+    doubt: Option<Predicate>,
+    f: Text,
+    names: Seq<String>,
+    done: Seq<Shown>,
+)
+    requires
+        doubted(place, doubt, names, done),
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            place.sees(q, w, s) ==> (format_of(q, f, fields_of(q, names)) is None) == any_unsaid(
+                q,
+                names,
+                done,
+            ),
+    ensures
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            place.sees(q, w, s) ==> says_unsaid(
+                w,
+                s,
+                doubt,
+                format_of(q, f, fields_of(q, names)) is None,
+            ),
+{
+    lemma_none_unsaid(place, doubt, names, done);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies says_unsaid(
+        w,
+        s,
+        doubt,
+        format_of(q, f, fields_of(q, names)) is None,
+    ) by {
+        assert(says_unsaid(w, s, doubt, any_unsaid(q, names, done)));
     }
 }
 
@@ -1721,9 +2195,11 @@ proof fn lemma_value(
         forall|i: int|
             0 <= i < all.len() ==> (as_text(#[trigger] part_values(q, names, all)[i]) is None
                 <==> part_values(q, names, all)[i] is Missing),
-        format_of(q, f, fields_of(q, names)) == Some(
-            read_by(part_values(q, names, all), reading_of(w.env)),
-        ),
+        format_of(q, f, fields_of(q, names)) == if any_unsaid(q, names, all) {
+            None
+        } else {
+            Some(read_by(part_values(q, names, all), reading_of(w.env)))
+        },
         one_string(read_by(part_values(q, names, all), reading_of(w.env))),
 {
     reveal(is_part);
@@ -1745,16 +2221,10 @@ proof fn lemma_value(
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// The value of a `format()` whose conversions are all proved.
+    /// The value of a `format()`.
     #[verus_spec(r =>
         ensures
-            r is Unsaid ==> forall|q: Asked| #[trigger] format_given(q, args_of(*call)) is None,
-            r matches Formatted::Said(made, hedged) ==> forall|q: Asked, w: World, s: Scope|
-                #[trigger] self.place(*cols).sees(q, w, s) ==> if hedged && other(q, "parameter_default"@) {
-                    format_given(q, args_of(*call)) is None
-                } else {
-                    format_given(q, args_of(*call)) matches Some(v) && worth(w, made, s, v) && one_string(v)
-                },
+            format_says(self.place(*cols), r, args_of(*call)),
     )]
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
@@ -1763,31 +2233,23 @@ impl Lowerer<'_> {
             let ghost place = self.place(*cols);
             let ghost args = args_of(*call);
         }
-        proof! { lemma_argument(call.args@, "format"@); }
-        let Some(arg) = given(call, "format") else {
-            proof! {
-                assert forall|q: Asked| #[trigger] format_given(q, args) is None by {
-                    assert(literal_of(q, args, "format"@) is None);
-                }
-            }
-            return Formatted::Unsaid;
+        let Some((written, starred)) = format_of_call(call) else {
+            return Formatted::Unsaid(false);
         };
-        // A format that is not written, such as a saved search's parameter.
-        let Some(written) = arg.literal() else {
-            return Formatted::Pending;
-        };
-        proof! {
-            assert forall|q: Asked| #[trigger] literal_of(q, args, "format"@) == Some(written@) by {
-                assert(literal(q, *arg) == Some(written@));
-            }
-        }
         let Some((names, hedged)) = listed(call, "field") else {
             proof! {
                 assert forall|q: Asked| #[trigger] format_given(q, args) is None by {
                     assert(listed_fields(q, args, "field"@) is None);
                 }
             }
-            return Formatted::Unsaid;
+            return Formatted::Unsaid(false);
+        };
+        let then = if hedged {
+            Otherwise::Boxed
+        } else if starred {
+            Otherwise::Star
+        } else {
+            Otherwise::Same
         };
         let items = call.every("field");
         let f = characters(written.as_str());
@@ -1797,12 +2259,14 @@ impl Lowerer<'_> {
         let mut parts: Vec<Term> = Vec::new();
         let mut plain = String::new();
         let mut pending = false;
+        let mut doubt: Option<Predicate> = None;
         proof_decl! { let ghost mut done: Seq<Shown> = Seq::empty(); }
         proof! {
             lemma_start(f@, names@);
             lemma_no_parts(place, names@);
+            lemma_no_doubt(place, names@);
             reveal(call_reads);
-            assert(call_reads(args, written@, names@, hedged));
+            assert(call_reads(args, written@, names@, hedged, starred));
         }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -1815,7 +2279,8 @@ impl Lowerer<'_> {
                 pending == (plain@.len() > 0),
                 so_far(f@, names@, done, plain@, at as nat, next as nat, wide(last)),
                 are_parts(place, parts@, names@, done),
-                call_reads(args, written@, names@, hedged),
+                doubted(place, doubt, names@, done),
+                call_reads(args, written@, names@, hedged, starred),
             decreases f@.len() - at,
         ))]
         while at < f.len() {
@@ -1835,20 +2300,24 @@ impl Lowerer<'_> {
                 at += 2;
                 continue;
             }
-            let (index, most, moves, end) = match asked_at(&f, at, next, last, names.len()) {
-                Asks::Text(index, most, moves, end) => (index, most, moves, end),
-                Asks::Pending => return Formatted::Pending,
+            let (index, most, number, moves, end) = match asked_at(&f, at, next, last, names.len())
+            {
+                Asks::Text(index, most, moves, end) => (index, most, None, moves, end),
+                Asks::Number(index, sh, moves, end) => (index, None, Some(sh), moves, end),
                 Asks::Unsaid => {
                     proof! {
                         assert(silent_at(f@, names@, at as nat, next as nat, wide(last)));
                         lemma_unsaid(f@, names@, done, plain@, at as nat, next as nat, wide(last));
-                        lemma_no_format(args, f@, names@, hedged);
+                        lemma_no_format(place, args, f@, names@, hedged, starred);
                     }
-                    return Formatted::Unsaid;
+                    return Formatted::Unsaid(starred && !hedged);
                 }
             };
             proof_decl! {
-                let ghost shown = Shown::Field(index as int, wide(most));
+                let ghost shown = match number {
+                    Some(sh) => Shown::Number(index as int, sh),
+                    None => Shown::Field(index as int, wide(most)),
+                };
                 let ghost before = (done, plain@);
                 let ghost after_next = moved(next as nat, moves);
             }
@@ -1861,6 +2330,7 @@ impl Lowerer<'_> {
                 proof! {
                     assert(is_part(place, text, names@, Shown::Plain(plain@)));
                     lemma_part_more(place, parts@, names@, done, text, Shown::Plain(plain@));
+                    lemma_still_doubted(place, doubt, names@, done, Shown::Plain(plain@));
                     done = done.push(Shown::Plain(plain@));
                 }
                 parts.push(text);
@@ -1874,7 +2344,17 @@ impl Lowerer<'_> {
             } else {
                 call.at
             };
-            let part = self.field_part(&names, index, most, written_at, cols, call.at);
+            let part = if let Some(sh) = number {
+                let (part, unsaid) = self.number_part(&names, index, sh, written_at, cols, call.at);
+                proof_with! { Ghost(names@), Ghost(done), Ghost(shown) }
+                let more = self.doubt_more(doubt, unsaid, cols, call.at);
+                doubt = more;
+                part
+            } else {
+                let part = self.field_part(&names, index, most, written_at, cols, call.at);
+                proof! { lemma_still_doubted(place, doubt, names@, done, shown); }
+                part
+            };
             proof! {
                 lemma_part_more(place, parts@, names@, done, part, shown);
                 done = done.push(shown);
@@ -1890,8 +2370,296 @@ impl Lowerer<'_> {
         proof! { lemma_end(f@, names@, done, plain@, next as nat, wide(last)); }
         proof_with! { Ghost(f@), Ghost(names@), Ghost(done) }
         let made = self.put_together(parts, plain.as_str(), pending, cols, call.at);
-        proof! { lemma_said_given(place, made, args, f@, names@, hedged); }
-        Formatted::Said(made, hedged)
+        proof! {
+            lemma_doubt_of_format(place, doubt, f@, names@, done);
+            lemma_said_given(place, made, then, doubt, args, f@, names@, hedged, starred);
+        }
+        Formatted::Said(made, then, doubt)
+    }
+
+    /// Where nothing is said, with a part more.
+    #[verus_spec(r =>
+        with Ghost(names): Ghost<Seq<String>>, Ghost(done): Ghost<Seq<Shown>>, Ghost(p): Ghost<Shown>
+        requires
+            doubted(self.place(*_cols), doubt, names, done),
+            forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*_cols).sees(q, w, s) ==> true_when(w, unsaid, s, part_unsaid(q, names, p)),
+        ensures
+            doubted(self.place(*_cols), r, names, done.push(p)),
+    )]
+    fn doubt_more(
+        &self,
+        doubt: Option<Predicate>,
+        unsaid: Predicate,
+        _cols: &Columns,
+        at: ByteSpan,
+    ) -> Option<Predicate> {
+        proof! { reveal(doubted); }
+        proof_decl! { let ghost (was, new) = (doubt, unsaid); }
+        let Some(doubt) = doubt else {
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*_cols).sees(q, w, s) implies
+                    true_when(w, new, s, any_unsaid(q, names, done.push(p))) by {
+                    lemma_one_more(q, names, done, p);
+                    assert(!any_unsaid(q, names, done)) by {
+                        if any_unsaid(q, names, done) {
+                            let i = choose|i: int| 0 <= i < done.len() && part_unsaid(q, names, #[trigger] done[i]);
+                            assert(!(done[i] is Number));
+                        }
+                    }
+                    assert(true_when(w, new, s, part_unsaid(q, names, p)));
+                }
+            }
+            return Some(unsaid);
+        };
+        proof_decl! { let ghost old = doubt; }
+        let of = vec![doubt, unsaid];
+        proof_decl! { let ghost given = of@; }
+        let r = any(&self.s, of, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*_cols).sees(q, w, s) implies
+                true_when(w, r, s, any_unsaid(q, names, done.push(p))) by {
+                lemma_one_more(q, names, done, p);
+                let hold = seq![any_unsaid(q, names, done), part_unsaid(q, names, p)];
+                assert(true_when(w, old, s, hold[0]));
+                assert(true_when(w, new, s, hold[1]));
+                assert(each_when(w, given, s, hold));
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == any_unsaid(q, names, done.push(p))) by {
+                    if any_unsaid(q, names, done.push(p)) {
+                        let i: int = if hold[0] { 0 } else { 1 };
+                        assert(0 <= i < hold.len() && hold[i]);
+                    }
+                }
+            }
+        }
+        Some(r)
+    }
+
+    /// The term of a field that a specification of a whole number takes, and whether
+    /// nothing is said of it.
+    #[verus_spec(r =>
+        requires
+            index < names@.len(),
+            sh.width matches Some(n) ==> n <= 0x7fff_ffff,
+        ensures
+            is_part(self.place(*cols), r.0, names@, Shown::Number(index as int, sh)),
+            forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*cols).sees(q, w, s) ==> true_when(w, r.1, s, part_unsaid(q, names@, Shown::Number(index as int, sh))),
+    )]
+    fn number_part(
+        &self,
+        names: &[String],
+        index: usize,
+        sh: Numbered,
+        place: ByteSpan,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> (Term, Predicate) {
+        let value = self.read(names[index].as_str(), cols, place).0;
+        proof_decl! { let ghost read = value; }
+        let (r, unsaid) = self.number_shown(&value, sh, at);
+        proof! {
+            reveal(is_part);
+            let p = Shown::Number(index as int, sh);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) implies
+                worth(w, r, s, part_value(q, names@, p)) && has_text_or_none(q, names@, p)
+                    && true_when(w, unsaid, s, part_unsaid(q, names@, p)) by {
+                let v = field(q, names@[index as int]@);
+                lemma_field_seen(self.place(*cols), q, w, s, names@[index as int]@);
+                assert(worth(w, read, s, v));
+                lemma_scalar_text(number_value(sh, v));
+            }
+        }
+        (r, unsaid)
+    }
+
+    /// The value, or `*` where the vendor says that for a parameter.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope, v: Value|
+                #![trigger self.place(*cols).sees(q, w, s), worth(w, built, s, v)]
+                self.place(*cols).sees(q, w, s) && !other(q, "parameter_default"@) && worth(w, built, s, v) ==> worth(w, r, s, v),
+            forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*cols).sees(q, w, s) && other(q, "parameter_default"@) ==> worth(w, r, s, Value::Str(star())),
+    )]
+    fn or_star(&self, built: Term, cols: &Columns, at: ByteSpan) -> Term {
+        let written = self.text_part("*", cols, at);
+        proof_decl! { let ghost (starred, first) = (written, built); }
+        let r = self.hedged(built, true, written, cols, at);
+        proof! {
+            reveal_strlit("*");
+            assert("*"@ =~= star());
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) && other(q, "parameter_default"@)
+                implies worth(w, r, s, Value::Str(star())) by {
+                reveal(is_part);
+                assert(is_part(self.place(*cols), starred, Seq::empty(), Shown::Plain("*"@)));
+                assert(part_value(q, Seq::empty(), Shown::Plain("*"@)) == Value::Str(star()));
+                assert(worth(w, starred, s, Value::Str(star())));
+            }
+        }
+        r
+    }
+
+    /// The value made, or the call's box where nothing is said of a number.
+    #[verus_spec(r =>
+        requires
+            doubt is Some ==> boxed is Some,
+            boxed matches Some(b) ==> forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*_cols).sees(q, w, s) ==> worth(w, *b, s, vendors_worth(*_call, self.depth as nat)(q)),
+        ensures
+            forall|q: Asked, w: World, s: Scope, v: Value|
+                #![trigger self.place(*_cols).sees(q, w, s), worth(w, made, s, v)]
+                self.place(*_cols).sees(q, w, s) && worth(w, made, s, v) && says_unsaid(w, s, doubt, false) ==> worth(w, r.0, s, v),
+            forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*_cols).sees(q, w, s) && says_unsaid(w, s, doubt, true) && doubt is Some ==> worth(w, r.0, s, vendors_worth(*_call, self.depth as nat)(q)),
+            !(r.1 is Num),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    fn undoubted(
+        &self,
+        made: Term,
+        doubt: Option<Predicate>,
+        boxed: Option<&Term>,
+        _cols: &Columns,
+        _call: &Call,
+    ) -> (Term, Ty) {
+        let Some(doubt) = doubt else {
+            return (made, Ty::Str);
+        };
+        let Some(boxed) = boxed else {
+            proof! { assert(false); }
+            return (made, Ty::Str);
+        };
+        let copy = boxed.again();
+        proof_decl! { let ghost (test, asked, value) = (doubt, copy, made); }
+        let r = chosen_if(doubt, copy, made);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*_cols).sees(q, w, s) && says_unsaid(w, s, Some(test), true) implies worth(w, r, s, vendors_worth(*_call, self.depth as nat)(q)) by {
+                assert(true_when(w, test, s, true));
+                assert(worth(w, *boxed, s, vendors_worth(*_call, self.depth as nat)(q)));
+                assert(worth(w, asked, s, vendors_worth(*_call, self.depth as nat)(q)));
+            }
+            assert forall|q: Asked, w: World, s: Scope, v: Value|
+                #![trigger self.place(*_cols).sees(q, w, s), worth(w, value, s, v)]
+                self.place(*_cols).sees(q, w, s) && worth(w, value, s, v) && says_unsaid(w, s, Some(test), false) implies worth(w, r, s, v) by {
+                assert(true_when(w, test, s, false));
+            }
+        }
+        (r, Ty::Any)
+    }
+
+    /// What `format()` is worth, with the call's box where it is asked for.
+    #[verus_spec(r =>
+        requires
+            format_says(self.place(*cols), of, args_of(*call)),
+            needs_box(of) ==> boxed is Some,
+            boxed matches Some(b) ==> forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*cols).sees(q, w, s) ==> worth(w, b, s, vendors_worth(*call, self.depth as nat)(q))
+                    && one_string(vendors_worth(*call, self.depth as nat)(q)),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*cols).sees(q, w, s) ==> worth(w, r.0, s, said_or(args_of(*call), vendors_worth(*call, self.depth as nat))(q))
+                    && one_string(said_or(args_of(*call), vendors_worth(*call, self.depth as nat))(q)),
+            !(r.1 is Num),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    pub(in crate::cql) fn format_value(
+        &self,
+        of: Formatted,
+        boxed: Option<Term>,
+        call: &Call,
+        cols: &Columns,
+    ) -> (Term, Ty) {
+        proof_decl! {
+            let ghost place = self.place(*cols);
+            let ghost args = args_of(*call);
+            let ghost vendors = vendors_worth(*call, self.depth as nat);
+        }
+        match of {
+            Formatted::Unsaid(starred) => {
+                let Some(boxed) = boxed else {
+                    proof! { assert(false); }
+                    return (self.text_part("*", cols, call.at), Ty::Str);
+                };
+                if !starred {
+                    proof! {
+                        assert forall|q: Asked| #[trigger] said_or(args, vendors)(q) == vendors(q) by {
+                            assert(format_given(q, args) is None);
+                        }
+                    }
+                    return (boxed, Ty::Any);
+                }
+                proof_decl! { let ghost asked = boxed; }
+                let r = self.or_star(boxed, cols, call.at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                        worth(w, r, s, said_or(args, vendors)(q)) && one_string(said_or(args, vendors)(q)) by {
+                        assert(worth(w, asked, s, vendors(q)));
+                        assert(format_given(q, args) == if other(q, "parameter_default"@) {
+                            Some(Value::Str(star()))
+                        } else {
+                            None
+                        });
+                        reveal_with_fuel(one, 2);
+                    }
+                }
+                (r, Ty::Any)
+            }
+            Formatted::Said(made, then, doubt) => {
+                proof_decl! { let ghost (built, unsure) = (made, doubt); }
+                let (value, ty) = self.undoubted(made, doubt, boxed.as_ref(), cols, call);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #![trigger place.sees(q, w, s)]
+                        place.sees(q, w, s) && !(!(then is Same) && other(q, "parameter_default"@)) implies
+                            worth(w, value, s, said_or(args, vendors)(q)) && one_string(said_or(args, vendors)(q)) by {
+                        assert(says_unsaid(w, s, unsure, format_given(q, args) is None));
+                        if unsure is Some {
+                            assert(worth(w, boxed->0, s, vendors(q)));
+                        }
+                    }
+                }
+                proof_decl! { let ghost first = value; }
+                match then {
+                    Otherwise::Same => (value, ty),
+                    Otherwise::Boxed => {
+                        let Some(boxed) = boxed else {
+                            proof! { assert(false); }
+                            return (value, ty);
+                        };
+                        proof_decl! { let ghost asked = boxed; }
+                        let r = self.hedged(value, true, boxed, cols, call.at);
+                        proof! {
+                            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                                worth(w, r, s, said_or(args, vendors)(q)) && one_string(said_or(args, vendors)(q)) by {
+                                assert(worth(w, asked, s, vendors(q)));
+                                if other(q, "parameter_default"@) {
+                                    assert(format_given(q, args) is None);
+                                } else {
+                                    assert(worth(w, first, s, said_or(args, vendors)(q)));
+                                }
+                            }
+                        }
+                        (r, Ty::Any)
+                    }
+                    Otherwise::Star => {
+                        let r = self.or_star(value, cols, call.at);
+                        proof! {
+                            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                                worth(w, r, s, said_or(args, vendors)(q)) && one_string(said_or(args, vendors)(q)) by {
+                                if other(q, "parameter_default"@) {
+                                    assert(format_given(q, args) == Some(Value::Str(star())));
+                                    reveal_with_fuel(one, 2);
+                                } else {
+                                    assert(worth(w, first, s, said_or(args, vendors)(q)));
+                                }
+                            }
+                        }
+                        (r, ty)
+                    }
+                }
+            }
+        }
     }
 
     /// The parts that are made, with the text after them, as one value.
@@ -1903,6 +2671,8 @@ impl Lowerer<'_> {
             pending == (plain@.len() > 0),
         ensures
             is_format(self.place(*cols), r, f, names),
+            forall|q: Asked, w: World, s: Scope| #[trigger]
+                self.place(*cols).sees(q, w, s) ==> (format_of(q, f, fields_of(q, names)) is None) == any_unsaid(q, names, done),
     )]
     fn put_together(
         &self,
@@ -1928,7 +2698,8 @@ impl Lowerer<'_> {
                 reveal(is_part);
                 assert(is_part(place, text, names, Shown::Plain(plain@)));
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                    (format_of(q, f, fields_of(q, names)) matches Some(v) && worth(w, text, s, v) && one_string(v)) by {
+                    (format_of(q, f, fields_of(q, names)) matches Some(v) && worth(w, text, s, v) && one_string(v))
+                        && !any_unsaid(q, names, done) by {
                     lemma_flushed_written(q, names, done, plain@);
                     lemma_followed_nothing(Written::Said(plain@));
                     assert(formatted(q, f, fields_of(q, names), 0, 0, None) == Written::Said(plain@));
@@ -1950,9 +2721,13 @@ impl Lowerer<'_> {
         let made = self.read_three_ways(parts, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                (format_of(q, f, fields_of(q, names)) matches Some(v) && worth(w, made, s, v) && one_string(v)) by {
+                (format_of(q, f, fields_of(q, names)) matches Some(v) ==> worth(w, made, s, v) && one_string(v))
+                    && (format_of(q, f, fields_of(q, names)) is None) == any_unsaid(q, names, done) by {
                 assert(formatted(q, f, fields_of(q, names), 0, 0, None) == all_written(q, names, all));
                 lemma_value(q, w, s, place, terms, f, names, all);
+                if plain@.len() > 0 {
+                    lemma_one_more(q, names, done, Shown::Plain(plain@));
+                }
             }
         }
         made
@@ -2072,6 +2847,97 @@ impl Lowerer<'_> {
         }
         term(&self.s, r, at)
     }
+}
+
+verus! {
+
+/// Whether the call's box is a part of what a `format()` is worth.
+pub(in crate::cql) open spec fn needs_box(of: Formatted) -> bool {
+    match of {
+        Formatted::Unsaid(_) => true,
+        Formatted::Said(_, then, doubt) => doubt is Some || then is Boxed,
+    }
+}
+
+} // verus!
+
+/// The same, of the code.
+#[verus_spec(r => ensures r == needs_box(*of))]
+pub(in crate::cql) fn asks_box(of: &Formatted) -> bool {
+    match of {
+        Formatted::Unsaid(_) => true,
+        Formatted::Said(_, then, doubt) => doubt.is_some() || matches!(then, Otherwise::Boxed),
+    }
+}
+
+/// The text of the format of a call, and whether it is the default of a parameter.
+/// `None` where the call has no format, or one that is no text: `format_given` says
+/// nothing of it.
+#[verus_spec(r =>
+    ensures
+        r is None ==> forall|q: Asked| #[trigger] format_given(q, args_of(*call)) is None,
+        r matches Some((written, starred)) ==> forall|q: Asked| #[trigger]
+            literal_of(q, args_of(*call), "format"@) == Some(
+                if starred && other(q, "parameter_default"@) {
+                    seq!['*']
+                } else {
+                    written@
+                },
+            ),
+)]
+#[expect(clippy::question_mark, reason = "the proof stands on the way out")]
+#[expect(clippy::collapsible_if, reason = "Verus reads no chain of `let`")]
+fn format_of_call(call: &Call) -> Option<(String, bool)> {
+    proof_decl! { let ghost args = args_of(*call); }
+    proof! { lemma_argument(call.args@, "format"@); }
+    let Some(arg) = given(call, "format") else {
+        proof! {
+            assert forall|q: Asked| #[trigger] format_given(q, args) is None by {
+                assert(literal_of(q, args, "format"@) is None);
+            }
+        }
+        return None;
+    };
+    // A saved search's `?p`: its default, or `*`.
+    if let Given::Expr(expr) = &arg.is {
+        if let Kind::Parameter(parameter) = &expr.is {
+            let r = match &parameter.default {
+                Some(default) => (default.clone(), true),
+                None => {
+                    proof! { reveal_strlit("*"); }
+                    ("*".to_owned(), false)
+                }
+            };
+            proof! {
+                reveal_strlit("*");
+                assert("*"@ =~= seq!['*']);
+                assert forall|q: Asked| #[trigger] literal_of(q, args, "format"@) == Some(
+                    if r.1 && other(q, "parameter_default"@) {
+                        seq!['*']
+                    } else {
+                        r.0@
+                    },
+                ) by {
+                    assert(literal(q, *arg) == Some(parameter_text(q, *parameter)));
+                }
+            }
+            return Some(r);
+        }
+    }
+    let Some(written) = arg.literal() else {
+        proof! {
+            assert forall|q: Asked| #[trigger] format_given(q, args) is None by {
+                assert(literal(q, *arg) is None);
+            }
+        }
+        return None;
+    };
+    proof! {
+        assert forall|q: Asked| #[trigger] literal_of(q, args, "format"@) == Some(written@) by {
+            assert(literal(q, *arg) == Some(written@));
+        }
+    }
+    Some((written, false))
 }
 
 /// A `concat` of copies of the parts, with `word` for a missing one.

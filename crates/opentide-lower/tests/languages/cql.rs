@@ -1975,6 +1975,37 @@ fn a_grouping_that_counts_keeps_so_many_groups_and_counts_in_part_past_them() {
     }
 }
 
+/// Of `%d`, `%i`, `%x` and `%X` the page says what `,`, `0` with a width, a width of
+/// zeros and the length `h` write. What it does not say is the vendor's: blanks, a
+/// `0` without a width, `,` in hexadecimal and the length `l`. So is a number that
+/// is none or that the length does not hold, which is asked for where an event has it.
+#[test]
+fn a_whole_number_of_format_is_written_as_its_page_says() {
+    for of in ["%,05d", "%hd", "%hx", "%08hX", "%,i", "%05d"] {
+        let lowered = module(&format!("y := format(\"{of}\", field=a)"));
+        assert!(lowered.contains("\"format_number\""), "{of}: {lowered}");
+        // The box is the value of an event whose number is not one of these.
+        assert!(lowered.contains("\"box\":\"format\""), "{of}: {lowered}");
+    }
+    for of in ["%0d", "%5d", "%,x", "%lx", "%x %lx", "%+d"] {
+        let lowered = module(&format!("y := format(\"{of}\", field=[a, a])"));
+        assert!(lowered.contains("\"box\":\"format\""), "{of}: {lowered}");
+        assert!(!lowered.contains("\"format_number\""), "{of}: {lowered}");
+    }
+}
+
+/// A format that is a saved search's parameter is its default, or `*`; where the vendor
+/// says `*` for a parameter that has a default, the text is `*`.
+#[test]
+fn a_format_may_be_the_parameter_of_a_saved_search() {
+    let lowered = module(r#"y := format(?{p="<%s>"}, field=a)"#);
+    assert!(lowered.contains("cql:parameter_default"), "{lowered}");
+    assert!(!lowered.contains("\"box\":\"format\""), "{lowered}");
+    let lowered = module("y := format(?p, field=a)");
+    assert!(lowered.contains("\"const\":\"*\""), "{lowered}");
+    assert!(!lowered.contains("\"box\":\"format\""), "{lowered}");
+}
+
 /// A `%s` that the page of `format()` gives no meaning is the vendor's: `,` groups
 /// the digits of a number, and the page lists the length `h` for a whole number only,
 /// and no length `l`. A field that no `%` reads changes nothing in the text.
