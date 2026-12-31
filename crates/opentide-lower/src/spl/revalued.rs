@@ -88,21 +88,21 @@ use crate::told::worth;
 verus! {
 
 // ---- One column of what a field holds
-/// Whether a term is worth, wherever a row of the table is asked, `f` of what a field holds.
+/// Whether a term is worth, wherever a row of the table is asked whose field holds what is `good`,
+/// `f` of it.
 pub(in crate::spl) open spec fn worth_of(
     me: Lowering,
     table: Table,
     source: Text,
     term: Term,
-    f: spec_fn(Value) -> Value,
+    f: spec_fn(Ground, Value) -> Value,
+    good: spec_fn(Ground, Value) -> bool,
 ) -> bool {
     forall|on: super::meaning::On, w: World, here: Scope| #[trigger]
-        asked(me, table, on, w, here) && me.elements() == Map::<Text, Text>::empty() ==> worth(
-            w,
-            term,
-            here,
-            f(super::meaning::field(on, source)),
-        )
+        asked(me, table, on, w, here) && me.elements() == Map::<Text, Text>::empty() && good(
+            ground(w),
+            super::meaning::field(on, source),
+        ) ==> worth(w, term, here, f(ground(w), super::meaning::field(on, source)))
 }
 
 /// What each row of a table has in the field, put through `f`.
@@ -110,21 +110,35 @@ pub(in crate::spl) open spec fn value_at(
     me: Lowering,
     cols: Layout,
     source: Text,
-    f: spec_fn(Value) -> Value,
+    f: spec_fn(Ground, Value) -> Value,
 ) -> spec_fn(Ground, Record) -> Value {
-    |g: Ground, row: Record| f(field_of(asks_of(g, me.whole()), cols, row, source))
+    |g: Ground, row: Record| f(g, field_of(asks_of(g, me.whole()), cols, row, source))
+}
+
+/// The same whatever a run is told.
+pub(in crate::spl) open spec fn everywhere(f: spec_fn(Value) -> Value) -> spec_fn(
+    Ground,
+    Value,
+) -> Value {
+    |g: Ground, v: Value| f(v)
+}
+
+/// Whatever a field holds.
+pub(in crate::spl) open spec fn whatever() -> spec_fn(Ground, Value) -> bool {
+    |g: Ground, v: Value| true
 }
 
 /// Whether the rows of a table are those of another, each with one column written: `f` of what
 /// a field holds.
 pub(in crate::spl) open spec fn revalued(
-    s: Searched,
+    g: Ground,
+    whole: super::held::Whole,
     before: Flow,
     after: Flow,
     source: Text,
     name: Text,
     column: Column,
-    f: spec_fn(Value) -> Value,
+    f: spec_fn(Ground, Value) -> Value,
 ) -> bool {
     &&& after.cols == set_layout(before.cols, name, column)
     &&& after.rows.len() == before.rows.len()
@@ -134,7 +148,7 @@ pub(in crate::spl) open spec fn revalued(
             put_in_row(
                 before.rows[i],
                 column_of(name),
-                f(field_of(s, before.cols, before.rows[i], source)),
+                f(g, field_of(asks_of(g, whole), before.cols, before.rows[i], source)),
             ),
         )
 }
@@ -170,25 +184,31 @@ pub(in crate::spl) proof fn lemma_revalued(
     name: Text,
     term: Term,
     column: Column,
-    f: spec_fn(Value) -> Value,
-    good: spec_fn(Value) -> bool,
+    f: spec_fn(Ground, Value) -> Value,
+    good: spec_fn(Ground, Value) -> bool,
     may: spec_fn(Ground, Flow) -> bool,
     more: spec_fn(Ground, Flow) -> bool,
 )
     requires
         flows(me, from, may),
         exists|pin: Table| #[trigger] put_from(from, pin, name, term, column, to),
-        worth_of(me, from, source, term, f),
+        worth_of(me, from, source, term, f, good),
         forall|g: Ground, b: Flow, i: int|
             #![trigger may(g, b), b.rows[i]]
             may(g, b) && b.cols == cols_of(from) && 0 <= i < b.rows.len() ==> good(
+                g,
                 field_of(asks_of(g, me.whole()), cols_of(from), b.rows[i], source),
             ),
-        forall|v: Value| #[trigger]
-            good(v) && is_held(known_of(cols_of(from), source), v) ==> is_held(column, one(f(v))),
+        forall|g: Ground, v: Value|
+            #![trigger f(g, v)]
+            good(g, v) && is_held(known_of(cols_of(from), source), v) ==> is_held(
+                column,
+                one(f(g, v)),
+            ),
         forall|g: Ground, before: Flow, after: Flow| #[trigger]
             may(g, before) && before.cols == cols_of(from) && #[trigger] revalued(
-                asks_of(g, me.whole()),
+                g,
+                me.whole(),
                 before,
                 after,
                 source,
@@ -219,6 +239,14 @@ pub(in crate::spl) proof fn lemma_revalued(
             here.row,
         ) implies #[trigger] worth(w, term, here, value(ground(w), here.row)) by {
         lemma_asked(me, from, w, here);
+        let g = ground(w);
+        let near = choose|near: Flow| #[trigger]
+            some(g, near) && near.cols == cols && near.rows.contains(here.row);
+        let i = choose|i: int| 0 <= i < near.rows.len() && near.rows[i] == here.row;
+        let was = choose|was: Flow| #[trigger] less(g, was) && flow_alike(near, was);
+        assert(row_alike(near.rows[i], was.rows[i]));
+        lemma_field_alike(asks_of(g, whole), cols, here.row, was.rows[i], source);
+        assert(good(g, field_of(asks_of(g, whole), cols, here.row, source)));
         assert(asked(me, from, on_row(asks_of(ground(w), whole), cols, here.row), w, here));
     }
     assert forall|g: Ground, row: Record| is_given(me, from, some, g, row) implies is_held(
@@ -232,7 +260,7 @@ pub(in crate::spl) proof fn lemma_revalued(
         assert(row_alike(near.rows[i], was.rows[i]));
         lemma_field_alike(asks_of(g, whole), cols, row, was.rows[i], source);
         let v = field_of(asks_of(g, whole), cols, row, source);
-        assert(good(v));
+        assert(good(g, v));
         lemma_field_cell(asks_of(g, whole), cols, row, source);
         lemma_known_held(g, whole, cols, row, source);
     }
@@ -253,14 +281,14 @@ pub(in crate::spl) proof fn lemma_revalued(
         let s = asks_of(g, whole);
         assert forall|i: int| 0 <= i < r.rows.len() implies row_alike(
             #[trigger] r.rows[i],
-            put_in_row(was.rows[i], column_of(name), f(field_of(s, cols, was.rows[i], source))),
+            put_in_row(was.rows[i], column_of(name), f(g, field_of(s, cols, was.rows[i], source))),
         ) by {
             let (x, y) = (near.rows[i], was.rows[i]);
             assert(row_alike(x, y));
             lemma_field_alike(s, cols, x, y, source);
             lemma_put_alike(r.rows[i], x, y, column_of(name), value(g, x));
         }
-        assert(revalued(s, was, r, source, name, column, f));
+        assert(revalued(g, whole, was, r, source, name, column, f));
     }
     lemma_wider_flow(me, to, next, more);
 }
@@ -395,7 +423,10 @@ pub(super) fn split_field(
         Some(by) => by.as_str(),
         None => " ",
     };
-    if super::time::characters(by).is_empty() || !only_delim(of) || !is_written(name, &table) {
+    if super::time::characters(by).is_empty()
+        || super::headed::only_option(of, "delim").is_none()
+        || !is_written(name, &table)
+    {
         return Err(table);
     }
     let read = lower.field(name, &table);
@@ -411,10 +442,10 @@ pub(super) fn split_field(
     // keeps one without the field (measured).
     lower.emptied = true;
     proof! {
-        assert(worth_of(was, from, name@, term, parted(by@))) by {
+        assert(worth_of(was, from, name@, term, everywhere(parted(by@)), whatever())) by {
             assert forall|on: super::meaning::On, w: World, here: Scope| #[trigger]
                 asked(was, from, on, w, here) && was.elements() == Map::<Text, Text>::empty()
-                implies worth(w, term, here, parted(by@)(super::meaning::field(on, name@))) by {
+                implies worth(w, term, here, everywhere(parted(by@))(ground(w), super::meaning::field(on, name@))) by {
                 lemma_field_told(was, from, on, w, here, name@, read);
                 let v = super::meaning::field(on, name@);
                 assert(as_splunk_holds(v));
@@ -435,29 +466,6 @@ pub(super) fn split_field(
         }
     }
     Ok(to)
-}
-
-/// Whether a stage has no option but `delim`, once.
-#[verus_spec(r => ensures options_in(*of, seq!["delim"@]) ==> r)]
-fn only_delim(of: &Stage) -> bool {
-    let all = of.options.as_slice();
-    proof! {
-        assert(seq!["delim"@][0] == "delim"@);
-        assert forall|x: Text| #[trigger] seq!["delim"@].contains(x) implies x == "delim"@ by {}
-    }
-    if all.is_empty() {
-        return true;
-    }
-    proof! {
-        if options_in(*of, seq!["delim"@]) {
-            assert(seq!["delim"@].contains(of.options@[0].name@));
-            if of.options@.len() > 1 {
-                assert(seq!["delim"@].contains(of.options@[1].name@));
-                assert(of.options@[0].name@ != of.options@[1].name@);
-            }
-        }
-    }
-    all.len() == 1 && !all[0].joins && all[0].name.as_str() == "delim"
 }
 
 verus! {
@@ -565,7 +573,7 @@ proof fn lemma_split_field(
         of.does == Does::Makemv(makemv),
         makemv.field matches Some(n) && n@ == name,
         exists|pin: Table| #[trigger] put_from(from, pin, name, term, super::table::any_text(), to),
-        worth_of(was, from, name, term, parted(split_by(makemv))),
+        worth_of(was, from, name, term, everywhere(parted(split_by(makemv))), whatever()),
     ensures
         stage_said(was, from, me, to, of, first),
 {
@@ -574,7 +582,7 @@ proof fn lemma_split_field(
         lemma_makemv_name(cols_of(from), of, makemv);
         let (whole, cols) = (was.whole(), cols_of(from));
         let by = split_by(makemv);
-        let (f, column) = (parted(by), super::table::any_text());
+        let (f, column) = (everywhere(parted(by)), super::table::any_text());
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(whole, cols, of, may) implies flows(
             me,
@@ -585,23 +593,29 @@ proof fn lemma_split_field(
             assert(cols.elements == Map::<Text, Text>::empty());
             let reach = |g: Ground, b: Flow| may(g, b) && b.cols == cols && rows_plain(b);
             lemma_wider_flow(was, from, may, reach);
-            let good = |v: Value| splits(by, v);
+            let good = |g: Ground, v: Value| splits(by, v);
             assert forall|g: Ground, b: Flow, i: int|
                 #![trigger reach(g, b), b.rows[i]]
                 reach(g, b) && b.cols == cols && 0 <= i < b.rows.len() implies good(
+                g,
                 field_of(asks_of(g, whole), cols, b.rows[i], name),
             ) && is_there_or_not(b.rows[i], column_of(name)) by {
                 assert(may(g, b));
                 assert(in_reach(asks_of(g, whole), cols, of, b.rows[i]));
                 reveal(split_in_reach);
             }
-            assert forall|v: Value| #[trigger]
-                good(v) && is_held(known_of(cols, name), v) implies is_held(column, one(f(v))) by {
+            assert forall|g: Ground, v: Value|
+                #![trigger f(g, v)]
+                good(g, v) && is_held(known_of(cols, name), v) implies is_held(
+                column,
+                one(f(g, v)),
+            ) by {
                 lemma_parts_held(by, v);
             }
             assert forall|g: Ground, before: Flow, after: Flow| #[trigger]
                 reach(g, before) && before.cols == cols && #[trigger] revalued(
-                    asks_of(g, whole),
+                    g,
+                    whole,
                     before,
                     after,
                     name,
@@ -616,11 +630,12 @@ proof fn lemma_split_field(
                     before.rows[i],
                     column_of(name),
                 ) by {
-                    assert(good(field_of(s, cols, before.rows[i], name)));
+                    assert(good(g, field_of(s, cols, before.rows[i], name)));
                 }
                 lemma_split_rows(s, of, makemv, first, name, before, after);
                 assert(may(g, before));
             }
+            assert(worth_of(was, from, name, term, f, good));
             lemma_revalued(was, from, to, name, name, term, column, f, good, reach, more);
             lemma_flows_on(me, was, to, more);
         }
@@ -708,7 +723,17 @@ proof fn lemma_split_rows(
                 split_by(makemv),
                 field_of(s, before.cols, before.rows[i], name),
             ) && is_there_or_not(before.rows[i], column_of(name)),
-        revalued(s, before, after, name, name, super::table::any_text(), parted(split_by(makemv))),
+        after.cols == set_layout(before.cols, name, super::table::any_text()),
+        after.rows.len() == before.rows.len(),
+        forall|i: int|
+            0 <= i < after.rows.len() ==> row_alike(
+                #[trigger] after.rows[i],
+                put_in_row(
+                    before.rows[i],
+                    column_of(name),
+                    parted(split_by(makemv))(field_of(s, before.cols, before.rows[i], name)),
+                ),
+            ),
     ensures
         command(s, of, first, before, after),
 {
@@ -848,10 +873,10 @@ pub(super) fn one_line_field(
     proof_decl! { let ghost (from, made, me) = (table, term, *lower); }
     let to = put(table, name, term, column);
     proof! {
-        assert(worth_of(me, from, name@, made, as_lines(was.list))) by {
+        assert(worth_of(me, from, name@, made, everywhere(as_lines(was.list)), whatever())) by {
             assert forall|on: super::meaning::On, w: World, here: Scope| #[trigger]
                 asked(me, from, on, w, here) && me.elements() == Map::<Text, Text>::empty()
-                implies worth(w, made, here, as_lines(was.list)(super::meaning::field(on, name@))) by {
+                implies worth(w, made, here, everywhere(as_lines(was.list))(ground(w), super::meaning::field(on, name@))) by {
                 lemma_field_told(me, from, on, w, here, name@, held);
                 let v = super::meaning::field(on, name@);
                 let a = super::meaning::values::Made { v, ty: Ty::Field };
@@ -995,7 +1020,14 @@ proof fn lemma_nomv_field(
                 lined_column(known_of(from.layout(Map::empty()), name)),
                 to,
             ),
-        worth_of(me, from, name, term, as_lines(known_of(cols_of(from), name).list)),
+        worth_of(
+            me,
+            from,
+            name,
+            term,
+            everywhere(as_lines(known_of(cols_of(from), name).list)),
+            whatever(),
+        ),
     ensures
         stage_said(me, from, me, to, of, first),
 {
@@ -1003,7 +1035,7 @@ proof fn lemma_nomv_field(
     if told_nomv(cols_of(from), of, field) {
         let (whole, cols) = (me.whole(), cols_of(from));
         let was = known_of(cols, name);
-        let (f, column) = (as_lines(was.list), lined_column(was));
+        let (f, column) = (everywhere(as_lines(was.list)), lined_column(was));
         assert(is_filled(cols, name)) by {
             reveal(told_nomv);
         }
@@ -1018,25 +1050,26 @@ proof fn lemma_nomv_field(
             let reach = |g: Ground, b: Flow|
                 may(g, b) && b.cols == cols && super::flows::rows_in(g, whole, b);
             lemma_wider_flow(me, from, may, reach);
-            let good = |v: Value| is_lined(was.list, v);
+            let good = |g: Ground, v: Value| is_lined(was.list, v);
             assert forall|g: Ground, b: Flow, i: int|
                 #![trigger reach(g, b), b.rows[i]]
                 reach(g, b) && b.cols == cols && 0 <= i < b.rows.len() implies good(
+                g,
                 field_of(asks_of(g, whole), cols, b.rows[i], name),
             ) && is_there_or_not(b.rows[i], column_of(name)) by {
                 assert(may(g, b));
                 assert(in_reach(asks_of(g, whole), cols, of, b.rows[i]));
                 reveal(nomv_in_reach);
             }
-            assert forall|v: Value| #[trigger] good(v) && is_held(was, v) implies is_held(
-                column,
-                one(f(v)),
-            ) by {
+            assert forall|g: Ground, v: Value|
+                #![trigger f(g, v)]
+                good(g, v) && is_held(was, v) implies is_held(column, one(f(g, v))) by {
                 lemma_lines_held(was, column, v);
             }
             assert forall|g: Ground, before: Flow, after: Flow| #[trigger]
                 reach(g, before) && before.cols == cols && #[trigger] revalued(
-                    asks_of(g, whole),
+                    g,
+                    whole,
                     before,
                     after,
                     name,
@@ -1052,12 +1085,13 @@ proof fn lemma_nomv_field(
                     nomv_row(place, before.rows[i]),
                 ) by {
                     assert(super::flows::is_row(g, whole, cols, before.rows[i]));
-                    assert(good(field_of(s, cols, before.rows[i], name)));
+                    assert(good(g, field_of(s, cols, before.rows[i], name)));
                     lemma_nomv_row(g, whole, cols, after.cols, after.rows[i], before.rows[i], name);
                 }
                 lemma_nomv_command(s, of, field, first, name, before, after);
                 assert(may(g, before));
             }
+            assert(worth_of(me, from, name, term, f, good));
             lemma_revalued(me, from, to, name, name, term, column, f, good, reach, more);
         }
     }

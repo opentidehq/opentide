@@ -2398,6 +2398,78 @@ proof fn lemma_open_name(why: Unknown, zone: means::Choice<Text>)
     lemma_under(of, "id"@, 1);
 }
 
+/// The text of a time; nothing of nothing.
+pub(super) open spec fn dated(format: Text, zone: Text, of: Held) -> Held {
+    match of {
+        Held::Time(at) => Held::Str(format_time(format, zone, at)),
+        _ => Held::Missing,
+    }
+}
+
+/// `format_time` of a time or of nothing by a format, on the user's clocks.
+pub(super) proof fn lemma_format_of(
+    me: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    of: Term,
+    call_of: formal::Json,
+    dressed: formal::Json,
+    zj: formal::Json,
+    r: Term,
+    format: Text,
+    given: Held,
+)
+    requires
+        me.timely(on, w),
+        me.writes_zone(zj),
+        call_of == call_json("format_time"@, each(seq![of])),
+        put_in(call_of, "format"@, formal::Json::Str(format), dressed),
+        put_in(dressed, "zone"@, zj, r.formal()),
+        given is Time || given is Missing,
+        worth(w, of, sc, given),
+    ensures
+        worth(w, r, sc, dated(format, zone_of(on), given)),
+{
+    let v = dated(format, zone_of(on), given);
+    let args = each(seq![of]);
+    lemma_calls("format_time"@, args);
+    call_names!();
+    lemma_option(call_of, "format_time"@, args, "format"@, formal::Json::Str(format), dressed);
+    lemma_option(dressed, "format_time"@, args, "zone"@, zj, r.formal());
+    assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        v,
+    ) by {
+        let deep = lemma_called(r.formal(), "format_time"@, args, x);
+        reveal(form::function_form);
+        reveal(form::format_time_form);
+        let zone = form::name_option(zj)->0;
+        let f = means::Function::FormatTime { format, zone };
+        assert(x->Call_0 == f);
+        lemma_zone(me, on, w, zj, zone);
+        let values = seq![given];
+        lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
+        assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
+            w.env,
+            f,
+            values,
+            false,
+            inner_of(w, f, here),
+        ) == Fate::<Held>::Ok(v) by {
+            reveal(call);
+            reveal(opentide_semantics::function::function);
+            let own = values.map_values(|v: Held| one(v));
+            assert(own =~= values);
+            assert(own[0] == values[0]);
+        }
+        lemma_call_gives(w, f, x->Call_1, sc, values, v);
+    }
+}
+
 /// `format_time` of a time by a format, on the user's clocks.
 pub(super) proof fn lemma_format_worth(
     me: Lowering,
@@ -2422,43 +2494,7 @@ pub(super) proof fn lemma_format_worth(
     ensures
         worth(w, r, sc, Held::Str(format_time(format, zone_of(on), at))),
 {
-    let v = Held::Str(format_time(format, zone_of(on), at));
-    let args = each(seq![of]);
-    lemma_calls("format_time"@, args);
-    call_names!();
-    lemma_option(call_of, "format_time"@, args, "format"@, formal::Json::Str(format), dressed);
-    lemma_option(dressed, "format_time"@, args, "zone"@, zj, r.formal());
-    assert(get(r.formal(), "format"@) == Some(formal::Json::Str(format)));
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
-        w,
-        x,
-        sc,
-        v,
-    ) by {
-        let deep = lemma_called(r.formal(), "format_time"@, args, x);
-        reveal(form::function_form);
-        reveal(form::format_time_form);
-        let zone = form::name_option(zj)->0;
-        let f = means::Function::FormatTime { format, zone };
-        assert(x->Call_0 == f);
-        lemma_zone(me, on, w, zj, zone);
-        let values = seq![Held::Time(at)];
-        lemma_arguments_give(w, seq![of], x->Call_1, sc, values);
-        assert forall|here: Scope| #[trigger] alike(here, sc) implies call(
-            w.env,
-            f,
-            values,
-            false,
-            inner_of(w, f, here),
-        ) == Fate::<Held>::Ok(v) by {
-            reveal(call);
-            reveal(opentide_semantics::function::function);
-            let own = values.map_values(|v: Held| one(v));
-            assert(own =~= values);
-            assert(own[0] == values[0]);
-        }
-        lemma_call_gives(w, f, x->Call_1, sc, values, v);
-    }
+    lemma_format_of(me, on, w, sc, of, call_of, dressed, zj, r, format, Held::Time(at));
 }
 
 /// The same of nothing, which has no text.

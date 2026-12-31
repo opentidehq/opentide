@@ -37,6 +37,7 @@ use vstd::prelude::*;
 use super::Lowering;
 use super::assigned::{eval_in_reach, told_eval};
 use super::columns::texts_of;
+use super::converted::{dates_in_reach, told_convert, writes_the_zone};
 use super::deduped::{dedup_in_reach, told_dedup};
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
@@ -84,6 +85,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Sort(sort) => told_sort(cols, of, sort),
         Does::Makemv(makemv) => told_makemv(cols, of, makemv),
         Does::Nomv(field) => told_nomv(cols, of, field),
+        Does::Convert(words) => told_convert(cols, of, words@),
         _ => false,
     }
 }
@@ -114,6 +116,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Sort(sort) => keys_in_reach(s, cols, sort.keys@, row),
         Does::Makemv(makemv) => split_in_reach(s, cols, makemv, row),
         Does::Nomv(field) => nomv_in_reach(s, cols, field, row),
+        Does::Convert(words) => dates_in_reach(s, cols, of, words@, row),
         _ => true,
     }
 }
@@ -161,7 +164,8 @@ pub(in crate::spl) open spec fn stage_said(
     of: Stage,
     first: bool,
 ) -> bool {
-    told_stage(cols_of(from), of) && runs_for(from.order, of) && stands(of, first) ==> {
+    told_stage(cols_of(from), of) && runs_for(from.order, of) && stands(of, first)
+        && writes_the_zone(was, of) ==> {
         &&& goes_on(me, was)
         &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(was.whole(), cols_of(from), of, may) ==> flows(
