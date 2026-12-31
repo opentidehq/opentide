@@ -667,6 +667,13 @@ impl Lowering<'_, '_> {
                 )
             },
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::manual_unwrap_or_default,
+            reason = "Verus knows no contract of `unwrap_or_default` for a list"
+        )
+    )]
     pub(super) fn total_line(
         &mut self,
         value: &Part,

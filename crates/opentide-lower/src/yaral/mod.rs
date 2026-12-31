@@ -24,6 +24,8 @@ mod coded;
 mod columns;
 mod compare;
 #[cfg(verus_keep_ghost)]
+mod conditions;
+#[cfg(verus_keep_ghost)]
 mod counts;
 mod dates;
 #[cfg(verus_keep_ghost)]

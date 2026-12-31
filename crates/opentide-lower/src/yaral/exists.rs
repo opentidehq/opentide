@@ -440,7 +440,7 @@ impl Lowering<'_, '_> {
         ensures
             btree_set_inv(&self.optional) ==> r == (input matches Some(i) && none_optional(*self, i as int)),
     )]
-    fn is_needed(&self, input: Option<usize>) -> bool {
+    pub(super) fn is_needed(&self, input: Option<usize>) -> bool {
         let Some(input) = input else {
             return false;
         };

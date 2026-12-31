@@ -6,11 +6,15 @@
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::starts;
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
 use super::NEST;
+#[cfg(verus_keep_ghost)]
+use super::conditions::{is_filtered, is_sifted, tests_of};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::outcomes::is_aggregate;
 #[cfg(verus_keep_ghost)]
@@ -18,11 +22,16 @@ use super::meaning::{aggregated, asked_there, call_storeys, reach, reach_under};
 use super::parts::under;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, pointed};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed, lemma_dressed_plan, says_plan};
 use crate::words::BoxRows;
 
 /// The most filters or columns in a row before they are written as one, so
 /// that a long section does not nest a plan past what a module may.
+#[verus_verify]
 pub(super) const APART: usize = 8;
 
 /// The most objects above one another in a plan: its nodes, predicates and
@@ -80,16 +89,85 @@ fn hull(places: impl Iterator<Item = ByteSpan> + Clone) -> ByteSpan {
 
 /// The filters in the order they are written, or their `and` where there are
 /// many.
-pub(super) fn filtered(mut plan: Plan, mut filters: Vec<(Predicate, ByteSpan)>) -> Plan {
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> is_sifted(plan.formal(), filters@, p),
+)]
+pub(super) fn filtered(plan: Plan, filters: Vec<(Predicate, ByteSpan)>) -> Plan {
+    let mut plan = plan;
+    let mut filters = filters;
+    proof_decl! { let ghost (from, given) = (plan.formal(), filters@); }
     if filters.len() > APART {
-        let at = hull(filters.iter().map(|(_, at)| *at));
-        let all = filters.drain(..).map(|(f, _)| f).collect();
-        return plan.filter(Predicate::all(all).at(at, &[])).at(at, &[]);
+        let at = hull_of(&filters);
+        let mut all: Vec<Predicate> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all@.len() + filters@.len() == given.len(),
+                forall|k: int| 0 <= k < all@.len() ==> #[trigger] all@[k] == given[k].0,
+                forall|k: int|
+                    0 <= k < filters@.len() ==> #[trigger] filters@[k] == given[all@.len() + k],
+            decreases filters@.len(),
+        ))]
+        while !filters.is_empty() {
+            let (one, _) = filters.remove(0);
+            all.push(one);
+        }
+        proof_decl! { let ghost each = all@; }
+        let whole = Predicate::all(all);
+        proof_decl! { let ghost bare = whole; }
+        let placed = whole.at(at, &[]);
+        proof_decl! { let ghost test = placed; }
+        let first = plan.filter(placed);
+        proof_decl! { let ghost made = first; }
+        let r = first.at(at, &[]);
+        proof! {
+            assert(each =~= tests_of(given));
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies is_sifted(from, given, p) by {
+                lemma_dressed_plan(r.formal(), made.formal(), p);
+                lemma_dressed(test.formal(), bare.formal(), p->Filter_condition);
+            }
+        }
+        return r;
     }
-    for (filter, at) in filters {
-        plan = plan.filter(filter).at(at, &[]);
+    proof_decl! { let ghost mut n: int = 0; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= n,
+            given.len() <= APART,
+            n + filters@.len() == given.len(),
+            forall|k: int| 0 <= k < filters@.len() ==> #[trigger] filters@[k] == given[n + k],
+            forall|p: means::Plan| #[trigger] says_plan(plan.formal(), p) ==> is_filtered(
+                from,
+                given.take(n),
+                p,
+            ),
+        decreases filters@.len(),
+    ))]
+    while !filters.is_empty() {
+        proof_decl! { let ghost was = plan.formal(); }
+        let (one, at) = filters.remove(0);
+        let first = plan.filter(one);
+        proof_decl! { let ghost made = first; }
+        plan = first.at(at, &[]);
+        proof! {
+            let now = given.take(n + 1);
+            assert(now.drop_last() =~= given.take(n));
+            assert(now.last() == given[n]);
+            assert forall|p: means::Plan| #[trigger] says_plan(plan.formal(), p) implies is_filtered(from, now, p) by {
+                lemma_dressed_plan(plan.formal(), made.formal(), p);
+            }
+            n = n + 1;
+        }
     }
+    proof! { assert(given.take(n) =~= given); }
     plan
+}
+
+/// Where all of some filters are together.
+// unproved(library): it claims nothing
+#[verus_verify(external_body)]
+fn hull_of(filters: &[(Predicate, ByteSpan)]) -> ByteSpan {
+    hull(filters.iter().map(|(_, at)| *at))
 }
 
 /// The columns, each in the order it is written: one `map` for those that read

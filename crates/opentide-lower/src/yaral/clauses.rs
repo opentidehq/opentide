@@ -6,10 +6,16 @@
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Part, Path, Query, Says, Sign, WindowKind as Windows};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
 
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_placed, reads};
-use super::expr::conjuncts_of;
+#[cfg(verus_keep_ghost)]
+use super::conditions::{
+    are_conditions, ctx_above, is_event_there, lemma_line_left, lemma_line_tested, lines_covered,
+    says_there,
+};
 #[cfg(verus_keep_ghost)]
 use super::expr::lemma_still;
 use super::fields;
@@ -18,7 +24,7 @@ use super::fits::{grows, placeholder_input, proved_in, read_term};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{keys_covered, lemma_placeholder_worth, names_part, names_parts};
 #[cfg(verus_keep_ghost)]
-use super::page::{lemma_one_more, terms_worth};
+use super::page::{lemma_grows_aside, lemma_one_more, terms_worth};
 use super::query::{
     Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable, placeholder_names,
 };
@@ -29,7 +35,7 @@ use super::spelled::written_of_path;
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Agg, Aggregate, Argument, Boxed, Term, Why};
+use crate::form::{Agg, Aggregate, Argument, Boxed, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::plainly;
 
@@ -298,37 +304,150 @@ impl Lowering<'_, '_> {
             .iter()
             .any(|n| self.outcomes.contains(n))
     }
+}
 
+#[verus_verify]
+impl Lowering<'_, '_> {
     /// `condition`: what is above the group.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            proved_in(*old(self)) && btree_set_inv(&old(self).optional) && lines_covered(parts.condition@) ==> {
+                &&& grows(*old(self), *final(self))
+                &&& exists|of: Seq<Part>| #[trigger] are_conditions(
+                    *old(self),
+                    *final(self),
+                    ctx_above(grouped),
+                    r.filters@,
+                    of,
+                    parts.condition@,
+                )
+            },
+    )]
     pub(super) fn condition(&mut self, parts: &Query, grouped: bool) -> Conditions {
-        let mut filters = Vec::new();
-        for statement in &parts.condition {
-            let Says::Part(whole) = &statement.says else {
-                let at = statement.at;
+        let ctx = if grouped { Ctx::Grouped } else { Ctx::Above };
+        let lines = parts.condition.as_slice();
+        proof_decl! {
+            let ghost first = *self;
+            let ghost all = proved_in(first) && btree_set_inv(&first.optional) && lines_covered(lines@);
+            let ghost mut of: Seq<Part> = Seq::empty();
+        }
+        proof! { lemma_still(first); }
+        let mut filters: Vec<(Predicate, ByteSpan)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= lines@.len(),
+                first == *old(self),
+                lines@ == parts.condition@,
+                ctx == ctx_above(grouped),
+                all == (proved_in(first) && btree_set_inv(&first.optional) && lines_covered(lines@)),
+                all ==> grows(first, *self) && proved_in(*self) && are_conditions(
+                    first,
+                    *self,
+                    ctx,
+                    filters@,
+                    of,
+                    lines@.take(i as int),
+                ),
+            decreases lines@.len() - i,
+        ))]
+        while i < lines.len() {
+            let statement = &lines[i];
+            let at = statement.at;
+            proof_decl! { let ghost (was, had) = (*self, filters@); }
+            if let Says::Part(whole) = &statement.says {
+                if self.is_there_anyway(whole) {
+                    self.session.leave_out(
+                        at,
+                        "an inner join, or the source itself, already says that these events are there",
+                    );
+                    proof! {
+                        if all {
+                            lemma_grows_aside(was, *self);
+                            lemma_line_left(first, was, *self, ctx, filters@, of, lines@, i as int);
+                        }
+                    }
+                } else {
+                    self.tell(whole, 0);
+                    proof_decl! { let ghost mid = *self; }
+                    let made = self.truth(whole, ctx, 0);
+                    proof_decl! { let ghost test = made; }
+                    filters.push((made, at));
+                    proof! {
+                        if all {
+                            assert(filters@.drop_last() =~= had);
+                            lemma_grows_aside(was, mid);
+                            lemma_line_tested(first, was, mid, *self, ctx, had, filters@, of, lines@, i as int, *whole, test);
+                        }
+                        of = of.push(*whole);
+                    }
+                }
+            } else {
                 self.session.stage(at);
                 self.session
                     .leave_out(at, "a cross join tests nothing of a detection");
-                continue;
-            };
-            let at = statement.at;
-            let only_existence = conjuncts_of(whole).iter().all(|part| {
-                bare_variable(part)
-                    .and_then(|name| self.input_named(&name))
-                    .is_some_and(|input| !self.optional.contains(&input))
-            });
-            if only_existence {
-                self.session.leave_out(
-                    at,
-                    "an inner join, or the source itself, already says that these events are there",
-                );
-                continue;
+                proof! {
+                    if all {
+                        lemma_grows_aside(was, *self);
+                        lemma_line_left(first, was, *self, ctx, filters@, of, lines@, i as int);
+                    }
+                }
             }
-            self.tell(whole, 0);
-            let ctx = if grouped { Ctx::Grouped } else { Ctx::Above };
-            filters.push((self.truth(whole, ctx, 0), at));
+            i += 1;
         }
-        Conditions { filters }
+        proof! {
+            assert(lines@.take(lines@.len() as int) =~= lines@);
+            if all {
+                assert(are_conditions(first, *self, ctx_above(grouped), filters@, of, parts.condition@));
+            }
+        }
+        proof_decl! { let ghost made = filters@; }
+        let r = Conditions { filters };
+        proof! {
+            assert(r.filters@ == made);
+            assert(all ==> are_conditions(*old(self), *self, ctx_above(grouped), r.filters@, of, parts.condition@));
+            assert(all ==> grows(*old(self), *self));
+        }
+        r
+    }
+
+    /// Whether a line of `condition` says no more than that events are there which every row
+    /// has.
+    #[verus_spec(r =>
+        ensures
+            r && btree_set_inv(&self.optional) ==> says_there(*self, *whole),
+    )]
+    fn is_there_anyway(&self, whole: &Part) -> bool {
+        let Kind::And(parts) = &whole.is else {
+            return self.is_there(whole);
+        };
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                btree_set_inv(&self.optional) ==> forall|k: int|
+                    0 <= k < i ==> is_event_there(*self, #[trigger] parts@[k]),
+            decreases parts@.len() - i,
+        ))]
+        while i < parts.len() {
+            if !self.is_there(&parts[i]) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// Whether a part is `$e` of an event that every row has.
+    #[verus_spec(r =>
+        ensures
+            r && btree_set_inv(&self.optional) ==> is_event_there(*self, *part),
+    )]
+    fn is_there(&self, part: &Part) -> bool {
+        match &part.is {
+            Kind::Variable(name) => self.is_needed(self.input_named(name.as_str())),
+            _ => false,
+        }
     }
 }
 

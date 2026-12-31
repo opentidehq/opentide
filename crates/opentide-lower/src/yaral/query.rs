@@ -378,6 +378,8 @@ pub(super) struct Outcomes {
     pub(super) rows: Vec<(String, Term, ByteSpan)>,
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Conditions {
     /// The filters above the group or above the joins.
     pub(super) filters: Vec<(Predicate, ByteSpan)>,
@@ -398,6 +400,14 @@ impl Lowering<'_, '_> {
             ),
             forall|i: int, j: int|
                 0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0@ != (#[trigger] r@[j]).0@,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::collapsible_if,
+            clippy::manual_map,
+            reason = "Verus reads no let chains, and follows a match further than a closure"
+        )
     )]
     pub(super) fn match_names<'p>(&mut self, parts: &'p Query) -> Vec<(String, Option<&'p Part>)> {
         self.match_fields(parts);
