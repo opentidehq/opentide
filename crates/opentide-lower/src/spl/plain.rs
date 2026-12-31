@@ -429,7 +429,8 @@ pub(super) struct Aggregation {
     pub(super) function: String,
     /// The name after `as`, where it has one.
     pub(super) alias: Option<String>,
-    /// What it reads, where it has parentheses with a part in them.
+    /// What it reads, where it has parentheses: [`Reads::Other`] where nothing is in them,
+    /// which is every field to Splunk.
     pub(super) of: Option<Reads>,
 }
 
