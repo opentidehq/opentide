@@ -388,7 +388,6 @@ impl Lowering<'_> {
     }
 
     // unproved(pending #5244)
-    #[expect(clippy::too_many_lines, reason = "one arm for each command")]
     fn coded_stage(
         &mut self,
         name: &str,
@@ -644,7 +643,7 @@ impl Lowering<'_> {
     }
 
     /// A row for each value of a field, the first `most` of them where it is not 0.
-    // unproved(order): its rows run by the keys before it and then by the place of the value, so
+    // unproved(pending #5244): its rows run by the keys before it and then by the place of the value, so
     // of two rows that tie the values may mix, which the meaning keeps apart.
     fn mvexpand(&mut self, name: &str, most: i64, at: &At, table: Table) -> Table {
         if name == "_time" && table.clock == Clock::Own || table.is_arrival(name) {
@@ -1069,7 +1068,6 @@ fn union(tables: Vec<Table>) -> Table {
 const NUMBER: &str = r"^[ \t]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)";
 
 /// The part of a text that [`NUMBER`] finds, or its group.
-// unproved(pending #5244)
 fn numbered(of: Term, group: u32) -> Term {
     Term::call("capture", vec![of])
         .with("pattern", NUMBER)

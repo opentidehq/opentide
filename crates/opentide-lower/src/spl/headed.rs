@@ -113,6 +113,10 @@ pub(super) fn count_of(of: &str) -> Option<u32> {
             Some(ten) => ten.checked_add(one),
             None => None,
         };
+        #[expect(
+            clippy::question_mark,
+            reason = "the proof stands where nothing is given"
+        )]
         let Some(more) = more else {
             proof! {
                 lemma_value_grows(s@, (i + 1) as nat);
@@ -137,6 +141,10 @@ pub(super) fn count_of(of: &str) -> Option<u32> {
             Some(value) => options_in(*of, seq![name@]) && option(*of, name@) == match value { Some(t) => Some(t@), None => None },
             None => !options_in(*of, seq![name@]),
         },
+)]
+#[expect(
+    clippy::option_option,
+    reason = "an option that is not there is not one that is refused"
 )]
 pub(super) fn only_option<'a>(of: &'a Stage, name: &str) -> Option<Option<&'a str>> {
     let all = of.options.as_slice();
@@ -176,6 +184,10 @@ pub(super) fn only_option<'a>(of: &'a Stage, name: &str) -> Option<Option<&'a st
             Some(limit) => options_in(*of, seq!["limit"@]) && option(*of, "limit"@) == match limit { Some(t) => Some(t@), None => None },
             None => !options_in(*of, seq!["limit"@]),
         },
+)]
+#[expect(
+    clippy::option_option,
+    reason = "an option that is not there is not one that is refused"
 )]
 pub(super) fn limit_of(of: &Stage) -> Option<Option<&str>> {
     only_option(of, "limit")

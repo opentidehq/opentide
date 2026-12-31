@@ -392,11 +392,9 @@ pub(in crate::spl) open spec fn split_in_reach(
 /// Whether a field is one that a stage may write a column of.
 #[verus_spec(r => ensures r == is_filled(cols_of(*table), name@))]
 pub(super) fn is_written(name: &str, table: &Table) -> bool {
-    !(super::time::characters(name).is_empty()
-        || has_char(name, '*')
-        || name == "_time"
-        || matches!(table.column(name).kind, Kind::Time))
-        && !(table.arrival && name == "_indextime")
+    let own = name == "_time" || table.arrival && name == "_indextime";
+    let timed = matches!(table.column(name).kind, Kind::Time);
+    !(super::time::characters(name).is_empty() || has_char(name, '*') || own || timed)
 }
 
 /// `makemv`: the parts of a field that have a character.
@@ -842,6 +840,7 @@ pub(in crate::spl) open spec fn nomv_in_reach(
             Err(from) => from == table && *final(lower) == *old(lower) && !told_nomv(cols_of(table), *of, *field),
         },
 )]
+#[expect(clippy::ref_option, reason = "the contract names the field as it is")]
 pub(super) fn one_line_field(
     lower: &mut Lowering<'_>,
     of: &Stage,

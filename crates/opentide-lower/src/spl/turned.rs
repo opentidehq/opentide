@@ -621,7 +621,7 @@ pub(super) fn from_its_end(of: &Running) -> Running {
 }
 
 /// The keys the other way, with what lacks one last: that is not the order turned round.
-// unproved(cap): more keys than are doubled again.
+// unproved(no-promise): it is not the order turned round, only near it, past the keys doubled.
 #[verus_verify(external_body)]
 fn other_way(keys: &[(Term, bool)]) -> Vec<(Term, bool)> {
     keys.iter().map(|(t, down)| (t.again(), !*down)).collect()
