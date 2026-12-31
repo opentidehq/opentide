@@ -1474,6 +1474,16 @@ fn a_text_function_gives_a_value_of_no_known_type() {
     // that held a number before holds one after (`:=` keeps a value where there is no new one).
     assert!(module("y := length(x) | y = 1").contains("cql:number_equality"));
     assert!(!module("y := 1 | y := length(x) | y = 1").contains("cql:number_equality"));
+    // The vendor is asked of a text that `math:abs()` or `time:hour()` is given, and no page
+    // says that it answers with a number.
+    for call in ["now()", "length(x)"] {
+        let query = format!("y := 1 | y := {call} | y = 1");
+        assert!(!module(&query).contains("cql:number_equality"), "{query}");
+    }
+    for call in ["math:abs(x)", "round(x)", "time:hour(x)", "length(?{p=x})"] {
+        let query = format!("y := 1 | y := {call} | y = 1");
+        assert!(module(&query).contains("cql:number_equality"), "{query}");
+    }
 }
 
 #[test]

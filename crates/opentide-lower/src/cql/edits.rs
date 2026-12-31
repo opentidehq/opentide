@@ -17,7 +17,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Op, Predicate, Term, Why};
+use crate::form::{Constant, Op, Predicate, Term};
 use crate::placed::term;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
@@ -36,7 +36,7 @@ use super::meaning::texts::{
 use super::meaning::{Asked, args_of, field, other};
 #[cfg(verus_keep_ghost)]
 use super::seen::{lemma_field_seen, lemma_seen};
-use super::values::{Claim, kind_of, plain_pattern};
+use super::values::{Claim, plain_pattern};
 use super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
@@ -274,31 +274,6 @@ impl Lowerer<'_> {
     /// is not of them, `Mine(None)` one that is and is not lowered as written.
     pub(super) fn edited(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
-            "length" => {
-                if !call.only(&["field", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let boxed = self.box_of(call, cols);
-                let counted = self.length(call, cols, boxed);
-                return Claim::Mine(Some((self.at(counted, call.at), Ty::Num)));
-            }
-            "urlDecode" => {
-                if !call.only(&["field", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let boxed = self.box_of(call, cols);
-                let decoded = self.url_decode(call, cols, boxed);
-                Some((decoded, kind_of(&call.name)))
-            }
-            "base64Decode" | "parseHexString" => {
-                if !call.only(&["field", "charset", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let hex = call.name == "parseHexString";
-                let boxed = self.box_of(call, cols);
-                let decoded = self.coded(call, cols, boxed, hex);
-                Some((decoded, kind_of(&call.name)))
-            }
             "text:length" if self.by_row(call) => {
                 return Claim::Mine(self.row_value(call, cols));
             }
@@ -309,12 +284,6 @@ impl Lowerer<'_> {
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// The box of a call, for where its value is not said.
-    fn box_of(&mut self, call: &Call, cols: &Columns) -> Term {
-        let of = self.signature_box(call, Why::Unsupported, cols);
-        self.at(Term::boxed(of), call.at)
     }
 
     fn replace(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {

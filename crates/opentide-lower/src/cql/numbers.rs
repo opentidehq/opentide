@@ -623,22 +623,6 @@ impl Lowerer<'_> {
     /// is not of them, `Mine(None)` one that is and is not lowered as written.
     pub(super) fn numbered(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
-            "round" => {
-                if !call.only(&["field", "how", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let boxed = self.boxed_of(call, cols);
-                Some((self.round(call, cols, boxed), Ty::Num))
-            }
-            "math:abs" | "math:arccos" | "math:arcsin" | "math:arctan" | "math:ceil"
-            | "math:cos" | "math:exp" | "math:floor" | "math:log" | "math:log10" | "math:log2"
-            | "math:sin" | "math:sqrt" | "math:tan" => {
-                if !call.only(&["field", "as"]) {
-                    return Claim::Mine(None);
-                }
-                let boxed = self.boxed_of(call, cols);
-                Some((self.math_one(call, cols, boxed), Ty::Num))
-            }
             // Both are rounded down first.
             "math:mod" => self
                 .two_numbers(call, cols, "modulo", "field", "divisor", true)
@@ -660,12 +644,6 @@ impl Lowerer<'_> {
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// The box of a call, for where its value is not said.
-    fn boxed_of(&mut self, call: &Call, cols: &Columns) -> Term {
-        let of = self.signature_box(call, Why::Unsupported, cols);
-        self.at(Term::boxed(of), call.at)
     }
 
     /// `duration()`: the milliseconds it writes.

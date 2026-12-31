@@ -5,9 +5,9 @@
 //! gives the vendor's answer for every input the documentation speaks of.
 //!
 //! What is proved: `if`, `coalesce`, `concat`, `getField`, `lower`, `upper` and the
-//! `crypto:` digests are worth what `meaning` says of them, wherever the row is seen, and
-//! are the vendor's where it says nothing. The other functions are stated under
-//! `pending_holds` and not proved yet.
+//! `crypto:` digests, and the functions of `leaves`, are worth what `meaning` says of them,
+//! wherever the row is seen, and are the vendor's where it says nothing. The other
+//! functions are stated under `pending_holds` and not proved yet.
 
 use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
@@ -75,6 +75,8 @@ fn gives_a_parameter_twice(call: &Call) -> bool {
 macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
+
+mod leaves;
 
 /// What is known of a call's value before there is a row: a number where the function's
 /// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
@@ -290,29 +292,15 @@ proof fn lemma_takes(call: Call, names: Seq<&str>)
             args_of(call),
         ),
 {
-    let args = args_of(call);
     let name = call.name@;
     lemma_own(name);
-    if each_once(call.args@, names) {
-        assert forall|i: int| 0 <= i < args.len() implies (#[trigger] args[i]).0 == "as"@
-            || has_parameter(name, args[i].0) by {
-            assert(args[i].0 == call.args@[i].0@);
-            assert(own_parameter(name, args[i].0));
-        }
-        assert forall|i: int, j: int| 0 <= i < j < args.len() implies (#[trigger] args[i]).0 != (
-        #[trigger] args[j]).0 by {
-            assert(args[i].0 == call.args@[i].0@ && args[j].0 == call.args@[j].0@);
-        }
+    assert forall|of: Text| #[trigger]
+        leaves::has(name, of) <==> exists|k: int|
+            0 <= k < names.len() && (#[trigger] names[k])@ == of by {
+        reveal(leaves::has);
+        assert(own_parameter(name, of) == (of == "as"@ || has_parameter(name, of)));
     }
-    if exists|i: int| #[trigger] misfits(call.args@, names, i) {
-        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
-        assert(args[i].0 == call.args@[i].0@);
-        if takes(name, args) {
-            assert(own_parameter(name, args[i].0));
-            let j = choose|j: int| 0 <= j < i && (#[trigger] call.args@[j]).0@ == call.args@[i].0@;
-            assert(args[j].0 == call.args@[j].0@);
-        }
-    }
+    leaves::lemma_only(call, names);
 }
 
 /// Whether a call is the vendor's whatever the row is.
@@ -448,7 +436,10 @@ impl Lowerer<'_> {
         }
         let name = call.name.as_str();
         if !own(name) {
-            return self.other_worth(call, cols);
+            return match leaves::leaf(name) {
+                Some(leaf) => self.leaf_worth(leaf, call, cols),
+                None => self.other_worth(call, cols),
+            };
         }
         // No filter's `!` and no argument that fits no parameter has a meaning here.
         if call.stray || call.negated || !as_is_a_name(call) {
@@ -499,6 +490,7 @@ impl Lowerer<'_> {
             crate::cql::steps::pending_holds(),
             old(self).depth < DEPTH,
             !is_own(call.name@),
+            leaves::leaf_of(call.name@) is None,
         ensures
             final(self).as_before(*old(self)),
             r matches Some(v) ==> has_value(old(self).place(*cols), v.0, v.1, |q: Asked| call_value(q, *call, old(self).depth as nat)),
