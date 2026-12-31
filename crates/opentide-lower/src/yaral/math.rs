@@ -1076,6 +1076,9 @@ mod tests {
         // What an aggregate goes over is in the group, and takes no room in the chain.
         let score = "sum(if($e.principal.port = 22, 1, 0))";
         let long = chain("if($e.principal.port > 1, 1, 2)", 15);
+        let matched = "if(re.regex($e.principal.hostname, `a`), 1, 0)";
+        assert!(!module(&chain(matched, 19)).contains("\"box\""));
+        assert!(module(&chain(matched, 20)).contains("\"box\":\"yaral.nesting\""));
         for value in [
             chain(score, 18),
             chain(score, 20),
@@ -1145,6 +1148,24 @@ mod tests {
             format!("timestamp.get_minute({number})"),
             format!("timestamp.get_timestamp({number}, \"WEEK\")"),
             format!("timestamp.get_week({number})"),
+            format!("if(arrays.contains({list}, \"a\"), 1)"),
+            format!("if(cast.as_bool({text}) or {number} = 1, 1)"),
+            format!("if(math.is_increasing({number}, 2, 3), 1)"),
+            format!("if(net.ip_in_range_cidr({text}, \"10.0.0.0/8\"), 1)"),
+            format!("if(not re.regex({text}, `a`), 1)"),
+            format!("if({text} != \"a\", 1)"),
+            format!("if({text} = /a/ nocase, 1)"),
+            format!("if({text} in %names, 1)"),
+            format!("if({text} in regex %names, 1)"),
+            format!("if({text} in cidr %nets, 1)"),
+            format!("if({text} in %names nocase, 1)"),
+            format!("if({text} in %table.column, 1)"),
+            format!("if({text} in regex %table.column, 1)"),
+            format!("if(not {text} in %names, 1)"),
+            format!("if({text} = \"a\" and {number} = 1, 1)"),
+            format!("if(strings.contains({text}, \"a\"), 1)"),
+            format!("if(strings.ends_with({text}, \"a\") and {number} = 1, 1)"),
+            format!("if(strings.starts_with({text}, \"a\"), 1)"),
         ] {
             // The longest chain that is lowered has terms for as many operators as the
             // call leaves room for: one more is a box, and none stands higher than `HIGH`.

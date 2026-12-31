@@ -14,7 +14,7 @@ use super::NEST;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::outcomes::is_aggregate;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{aggregated, call_storeys, reach, reach_under};
+use super::meaning::{aggregated, asked_there, call_storeys, reach, reach_under};
 use super::parts::under;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, pointed};
@@ -266,6 +266,11 @@ pub(super) fn reached(part: &Part, depth: u32) -> usize {
         Kind::Math(_, rest) => rest.len(),
         Kind::Call(call) if aggregates(&call.name) => return 2,
         Kind::Call(call) => above_arguments(call),
+        Kind::Not(_) => 2,
+        Kind::In(_, _, right, _) => match &right.is {
+            Kind::Column(..) => 6,
+            _ => 5,
+        },
         _ => 1,
     };
     let own = own + reached_under(part, depth);
@@ -273,6 +278,41 @@ pub(super) fn reached(part: &Part, depth: u32) -> usize {
         1
     } else {
         own
+    }
+}
+
+/// Whether a part right under a part is a call that the profile has as a test, and stands
+/// where a test is asked for.
+#[verus_spec(r =>
+    requires
+        i < children(*part).len(),
+        *child == children(*part)[i as int],
+    ensures
+        r == asked_there(*part, i as int),
+)]
+fn is_asked_there(part: &Part, child: &Part, i: usize) -> bool {
+    proof! { reveal(asked_there); }
+    let asked = match &part.is {
+        Kind::And(_) | Kind::Or(_) | Kind::Not(_) => true,
+        Kind::If(_) => i == 0,
+        _ => false,
+    };
+    if !asked {
+        return false;
+    }
+    match &child.is {
+        Kind::Call(call) => {
+            let name = call.name.as_str();
+            name == "re.regex"
+                || name == "net.ip_in_range_cidr"
+                || name == "strings.contains"
+                || name == "strings.starts_with"
+                || name == "strings.ends_with"
+                || name == "arrays.contains"
+                || name == "cast.as_bool"
+                || name == "math.is_increasing"
+        }
+        _ => false,
     }
 }
 
@@ -305,7 +345,12 @@ pub(super) fn reached_under(part: &Part, depth: u32) -> usize {
             lemma_child_below(*part, i as int);
             assert(*below@[i as int] == pointed(below@)[i as int]);
         }
-        let one = reached(below[i], depth + 1);
+        let whole = reached(below[i], depth + 1);
+        let one = if whole > 1 && is_asked_there(part, below[i], i) {
+            whole - 1
+        } else {
+            whole
+        };
         if one > most {
             most = one;
         }

@@ -1178,12 +1178,34 @@ pub open spec fn call_storeys(call: Call) -> nat {
 }
 
 /// What a part takes of the room for terms above one another, but for the parts in
-/// it: a chain nests one term for each operator.
+/// it: a chain nests one term for each operator, `not` settles its test, and `in` asks the rows of a
+/// list.
 pub open spec fn storeys(part: Part) -> nat {
     match part.is {
         Kind::Math(_, rest) => rest@.len(),
         Kind::Call(call) => call_storeys(call),
+        Kind::Not(_) => 2,
+        Kind::In(_, _, right, _) => if right.is is Column {
+            6
+        } else {
+            5
+        },
         _ => 1,
+    }
+}
+
+/// Whether a part is a call that the profile has as a test, and stands where a test is
+/// asked for: right in `and`, `or` or `not`, or as the first of `if`. It is one term less
+/// there than it is as a value.
+#[verifier::opaque]
+pub open spec fn asked_there(part: Part, i: int) -> bool {
+    &&& part.is is And || part.is is Or || part.is is Not || (part.is is If && i == 0)
+    &&& 0 <= i < children(part).len()
+    &&& children(part)[i].is matches Kind::Call(call) && {
+        let name = call.name@;
+        name == "re.regex"@ || name == "net.ip_in_range_cidr"@ || name == "strings.contains"@
+            || name == "strings.starts_with"@ || name == "strings.ends_with"@ || name
+            == "arrays.contains"@ || name == "cast.as_bool"@ || name == "math.is_increasing"@
     }
 }
 
@@ -1218,7 +1240,12 @@ pub open spec fn reach_under(part: Part, depth: nat, n: nat) -> nat
     decreases part, 0nat, n,
 {
     if 0 < n <= children(part).len() && is_smaller_than(children(part)[n - 1], part) {
-        let last = reach(children(part)[n - 1], depth + 1);
+        let whole = reach(children(part)[n - 1], depth + 1);
+        let last = if whole > 1 && asked_there(part, n - 1) {
+            (whole - 1) as nat
+        } else {
+            whole
+        };
         let before = reach_under(part, depth, (n - 1) as nat);
         if last > before {
             last
