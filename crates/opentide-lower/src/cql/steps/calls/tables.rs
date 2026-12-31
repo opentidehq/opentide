@@ -99,6 +99,32 @@ proof fn lemma_kept_on(may: May, g: Ground, after: Events)
     assert(all_alike(after, after));
 }
 
+/// Whether some of the names is this one.
+spec fn has_name(of: Seq<String>, name: Text) -> bool {
+    exists|k: int| 0 <= k < of.len() && (#[trigger] of[k])@ == name
+}
+
+/// The names up to one more have what those before have, and that one.
+proof fn lemma_has_one_more(of: Seq<String>, k: int, name: Text)
+    requires
+        0 <= k < of.len(),
+    ensures
+        has_name(of.take(k + 1), name) == (has_name(of.take(k), name) || of[k]@ == name),
+{
+    let (less, more) = (of.take(k), of.take(k + 1));
+    assert(more[k] == of[k]);
+    if has_name(less, name) {
+        let j = choose|j: int| 0 <= j < less.len() && (#[trigger] less[j])@ == name;
+        assert(more[j]@ == name);
+    }
+    if has_name(more, name) {
+        let j = choose|j: int| 0 <= j < more.len() && (#[trigger] more[j])@ == name;
+        if j < k {
+            assert(less[j]@ == name);
+        }
+    }
+}
+
 } // verus!
 
 /// The pipeline that an argument writes in braces.
@@ -117,13 +143,19 @@ fn in_braces(arg: &Arg) -> Option<&Pipeline> {
 }
 
 /// Each name once: a column asked for twice is one column.
-#[verus_spec()]
+#[verus_spec(r =>
+    ensures
+        forall|name: Text| #[trigger] has_name(r@, name) == has_name(names@, name),
+        forall|a: int, b: int| 0 <= a < b < r@.len() ==> (#[trigger] r@[a])@ != (#[trigger] r@[b])@,
+)]
 fn each_name_once(names: Vec<String>) -> Vec<String> {
     let mut once: Vec<String> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= names@.len(),
+            forall|name: Text| #[trigger] has_name(once@, name) == has_name(names@.take(i as int), name),
+            forall|a: int, b: int| 0 <= a < b < once@.len() ==> (#[trigger] once@[a])@ != (#[trigger] once@[b])@,
         decreases names@.len() - i,
     ))]
     while i < names.len() {
@@ -133,19 +165,43 @@ fn each_name_once(names: Vec<String>) -> Vec<String> {
             invariant
                 i < names@.len(),
                 k <= once@.len(),
+                seen == has_name(once@.take(k as int), names@[i as int]@),
             decreases once@.len() - k,
         ))]
         while k < once.len() {
-            if once[k].as_str() == names[i].as_str() {
+            let same = once[k].as_str() == names[i].as_str();
+            proof! { lemma_has_one_more(once@, k as int, names@[i as int]@); }
+            if same {
                 seen = true;
             }
             k += 1;
         }
+        proof_decl! { let ghost had = once@; }
+        proof! { assert(once@.take(once@.len() as int) =~= once@); }
         if !seen {
             once.push(names[i].clone());
         }
+        proof! {
+            assert forall|name: Text| #[trigger] has_name(once@, name) == has_name(names@.take(i + 1), name) by {
+                lemma_has_one_more(names@, i as int, name);
+                assert(has_name(had, name) == has_name(names@.take(i as int), name));
+                if !seen {
+                    assert(once@.take(had.len() as int) =~= had);
+                    assert(once@.take(once@.len() as int) =~= once@);
+                    lemma_has_one_more(once@, had.len() as int, name);
+                }
+            }
+            if !seen {
+                assert forall|a: int, b: int| 0 <= a < b < once@.len() implies (#[trigger] once@[a])@ != (#[trigger] once@[b])@ by {
+                    if b == had.len() {
+                        assert(once@[a] == had[a]);
+                    }
+                }
+            }
+        }
         i += 1;
     }
+    proof! { assert(names@.take(names@.len() as int) =~= names@); }
     once
 }
 
