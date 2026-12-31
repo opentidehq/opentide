@@ -20,9 +20,10 @@
 //! In a union a column is one thing. A name is a number, and every row has it, only
 //! where that is so of every branch. Where one branch made a column of `@timestamp`,
 //! `@ingesttimestamp` or `@id`, or took `@timestamp` away, each other branch that
-//! has the field writes it as a column, so that its rows still have it. Each event keeps its place among the others, so the rows stay ordered by the
-//! columns they were ordered by before the statement, which are the module's own and
-//! which no stage of a branch writes.
+//! has the field writes it as a column, so that its rows still have it. Each event
+//! keeps its place among the others, so the rows stay ordered by the columns they were
+//! ordered by before the statement, which are the module's own and which no stage of a
+//! branch writes.
 //!
 //! Verus: pending #5245
 

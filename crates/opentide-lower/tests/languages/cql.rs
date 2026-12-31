@@ -376,6 +376,60 @@ fn what_a_sort_cannot_be_asked_for_is_a_box() {
     boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
 }
 
+/// functions-join ("Minimum 1", "Maximum 200000"), functions-match ("Maximum 500"),
+/// functions-selfjoin and functions-readfile ("Minimum 1"): a number of rows outside of
+/// what the page allows is a box.
+#[test]
+fn a_join_asked_for_more_or_fewer_rows_than_its_page_allows_is_a_box() {
+    boxes(
+        "join",
+        &[
+            ("join({x=1}, field=u, limit=0)", true),
+            ("join({x=1}, field=u, limit=1)", false),
+            ("join({x=1}, field=u, limit=200000)", false),
+            ("join({x=1}, field=u, limit=200001)", true),
+            ("join({x=1}, field=u, max=0)", true),
+            ("join({x=1}, field=u, max=1)", false),
+        ],
+    );
+    boxes(
+        "match",
+        &[
+            ("match(file=\"a.csv\", field=u, include=r, nrows=0)", true),
+            ("match(file=\"a.csv\", field=u, include=r, nrows=1)", false),
+            (
+                "match(file=\"a.csv\", field=u, include=r, nrows=500)",
+                false,
+            ),
+            ("match(file=\"a.csv\", field=u, include=r, nrows=501)", true),
+        ],
+    );
+    boxes(
+        "selfJoin",
+        &[
+            (
+                "selfJoin(u, where=[{a=1}, {b=1}], collect=[a], limit=0)",
+                true,
+            ),
+            (
+                "selfJoin(u, where=[{a=1}, {b=1}], collect=[a], limit=1000000)",
+                false,
+            ),
+            (
+                "selfJoin(u, where=[{a=1}, {b=1}], collect=[a], limit=1000001)",
+                true,
+            ),
+        ],
+    );
+    boxes(
+        "readFile",
+        &[
+            ("readFile(\"a.csv\", include=[a], limit=0)", true),
+            ("readFile(\"a.csv\", include=[a], limit=1)", false),
+        ],
+    );
+}
+
 /// A filter or a value that no page gives a meaning is a box of the event and of its
 /// own text, so it has one answer for an event and no value where it fails.
 #[test]
