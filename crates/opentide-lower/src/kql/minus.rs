@@ -9,18 +9,21 @@ use opentide_semantics::function::{call, function, some_list};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
-use opentide_semantics::number::{Operation, arithmetic};
+use opentide_semantics::number::{Operation, arithmetic, rounded};
+use opentide_semantics::text::fits;
 use opentide_semantics::value::{Value, one};
+use opentide_semantics::words::Half;
 use vstd::prelude::*;
 
-use super::meaning::values::negated;
+use super::meaning::values::{mapped, negated};
 use super::rows::no_constant;
 use super::texts::reads::{
     lemma_comes_through, lemma_made_multiply, lemma_of_nothing, lemma_of_values, lemma_two,
 };
+use super::tree::{Expr, Says};
 use super::types::Type;
 use crate::called::{lemma_calls, lemma_one_again, made_call};
-use crate::form::{Term, Value as _};
+use crate::form::{Constant, Term, Value as _};
 use crate::made::{call_json, each};
 use crate::told::outcomes::{
     Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
@@ -31,6 +34,48 @@ verus! {
 /// Whether a type is one that KQL negates.
 pub(in crate::kql) open spec fn has_minus(ty: Type) -> bool {
     super::meaning::number_type(ty) || ty == Type::Span
+}
+
+/// Whether an expression is a literal whole number or span whose minus 64 bits hold.
+pub(in crate::kql) open spec fn writes_minus(of: Expr) -> bool {
+    of.says matches Says::Literal(l) && match l.value {
+        Some((Constant::Int(n), _)) => n != i64::MIN,
+        Some((Constant::Duration(d), _)) => d.0 != i64::MIN,
+        _ => false,
+    }
+}
+
+/// Whether a constant of a type is the minus of a literal.
+pub(in crate::kql) open spec fn is_minus_written(of: Expr, c: Constant, ty: Type) -> bool {
+    writes_minus(of) && (of.says matches Says::Literal(l) && match (l.value, c) {
+        (Some((Constant::Int(n), said)), Constant::Int(m)) => said == ty && m == -n,
+        (Some((Constant::Duration(d), said)), Constant::Duration(m)) => said == ty && m.0 == -d.0,
+        _ => false,
+    })
+}
+
+/// What a constant comes to, negated, is the one value.
+pub(in crate::kql) proof fn lemma_negated_constant(v: Value, minus: Value, ty: Type)
+    requires
+        has_minus(ty),
+        match (v, minus) {
+            (Value::Int(n), Value::Int(m)) => m == -n && fits(m),
+            (Value::Duration(n), Value::Duration(m)) => m == -n && fits(m),
+            _ => false,
+        },
+    ensures
+        negated(just(v), ty) == just(minus),
+{
+    let f = |v: Value| arithmetic(Operation::Multiply, one(v), Value::Int(-1));
+    if let Value::Duration(n) = v {
+        assert(rounded(n * -1, 1, Half::Even) == -n);
+    }
+    assert(f(v) == minus);
+    let made = mapped(just(v), f);
+    assert forall|out: Fate<Value>| #[trigger] made(out) <==> just(minus)(out) by {
+        assert(just(v)(Ok::<Value, Stop>(v)));
+    }
+    assert(made =~= just(minus));
 }
 
 /// What the lowering makes of `-x`, where the query does not write `x`: the product with -1.

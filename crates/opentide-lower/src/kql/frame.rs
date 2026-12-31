@@ -37,13 +37,15 @@ use super::meaning::values::{
 use super::meaning::{
     self, Asked, constant, found, is_test, kept_as, loose, number_type, outside, type_of,
 };
-use super::minus::{has_minus, is_negated};
+use super::member::{is_member, lemma_looked_means, looked};
+use super::minus::{has_minus, is_minus_written, is_negated, lemma_negated_constant, writes_minus};
 use super::own::constant_in;
 use super::rows::no_constant;
 use super::scalar::{Expressed, Row};
 use super::searched::{
     TextOp, lemma_text_says, looks, negated_as, said_of_text, text_says, texts_only,
 };
+use super::texts::reads::lemma_text_worth;
 use super::tree::{Argument, Expr, Of, Says, Set, Sign, Stands};
 use super::types::Type;
 use crate::esql::value::doubled;
@@ -56,7 +58,7 @@ use crate::told::exact::{
     May, all_of, any_of, comes_to, lemma_all_comes, lemma_any_comes, lemma_dressed_may,
     lemma_not_comes, lemma_wider, may_be, not_of,
 };
-use crate::told::outcomes::drafts::lemma_wider_worth_any;
+use crate::told::outcomes::drafts::{lemma_constant_worth_any, lemma_wider_worth_any};
 use crate::told::outcomes::{
     Comes, as_truth, as_value, comes, just, lemma_bool_comes, lemma_plain_comes, lemma_truth_again,
     lemma_truth_of_comes, lemma_wider_worth, told_truth, worth_any,
@@ -237,7 +239,15 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
         Says::Minus(of) => {
             &&& covered(q, *of)
             &&& has_minus(type_of(q, *of))
+            &&& constant(q, *of) is None || writes_minus(*of)
+        },
+        // What the query writes may be a list of one bag, which has no members, and a module
+        // reads as the bag.
+        Says::Member(of, _) => {
+            &&& covered(q, *of)
+            &&& loose(type_of(q, *of))
             &&& constant(q, *of) is None
+            &&& !meaning::written_here(q, *of)
         },
         _ => false,
     }
@@ -614,6 +624,10 @@ proof fn lemma_settled_value(q: Asked, e: Expr)
         !is_test(e),
     decreases e,
 {
+    if let Says::Minus(of) = e.says {
+        lemma_settled_value(q, *of);
+        lemma_negated_constant(constant(q, *of)->0, constant(q, e)->0, type_of(q, *of));
+    }
     if let Says::Name(name) = e.says {
         if let Stands::Let(one) = name.stands {
             if let Of::Value(value) = one.of {
@@ -2169,6 +2183,7 @@ pub(in crate::kql) proof fn lemma_minus(
         of.says matches Says::Minus(one) && *one == a,
         walks_term(k, row0, after, row1, a, made),
         is_negated(made.0, made.1, r),
+        !writes_minus(a),
     ensures
         walks_term(k, row0, after, row1, of, r),
 {
@@ -2181,6 +2196,86 @@ pub(in crate::kql) proof fn lemma_minus(
             let v = meaning::value(q, a);
             assert(meaning::value(q, of) == negated(v, type_of(q, a)));
             assert(worth_any(w, made.0, at, v));
+        }
+    }
+}
+
+/// The minus of a literal is the constant that is made of it.
+pub(in crate::kql) proof fn lemma_minus_written(
+    k: Kql,
+    row: Row,
+    of: Expr,
+    a: Expr,
+    c: Constant,
+    t: Term,
+    ty: Type,
+)
+    requires
+        of.says matches Says::Minus(one) && *one == a,
+        is_minus_written(a, c, ty),
+        is_constant(t, c),
+    ensures
+        walks(k, row, k, row, of, Expressed::Value(t, ty)),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row, q), asks(q, w, at)]
+        asked(k, row, q) && asks(q, w, at) && covered(q, of) implies means(
+        Expressed::Value(t, ty),
+        q,
+        w,
+        at,
+        of,
+    ) by {
+        let v = value_in(c)->0;
+        assert(constant(q, of) == Some(v));
+        lemma_settled_value(q, of);
+        lemma_constant_worth_any(w, c, t, at);
+    }
+}
+
+/// `a.b` comes to what KQL means by it; `made` is the value as a `dynamic`, the name and the
+/// member.
+pub(in crate::kql) proof fn lemma_a_member(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    of: Expr,
+    a: Expr,
+    value: (Term, Type),
+    made: (Term, Term, Term),
+)
+    requires
+        of.says matches Says::Member(one, name) && *one == a && forall|x: means_as::Term|
+         #[trigger]
+            says_term(made.1.formal(), x) ==> x == means_as::Term::Const(Value::Str(name@)),
+        walks_term(k, row0, after, row1, a, value),
+        is_converted(after.s.follows().says().rows, value.0, value.1, Type::Dyn, made.0),
+        is_member(made.0, made.1, made.2),
+    ensures
+        walks_term(k, row0, after, row1, of, (made.2, Type::Dyn)),
+{
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger asked(k, row0, q), asks(q, w, at)]
+        asked(k, row0, q) && asks(q, w, at) && covered(q, of) implies goes_on(k, after) && row1
+        == row0 && (had_room(k, after) ==> means_term((made.2, Type::Dyn), q, w, at, of)) by {
+        if had_room(k, after) {
+            let name = match of.says {
+                Says::Member(_, name) => name@,
+                _ => arbitrary(),
+            };
+            let v = meaning::value(q, a);
+            assert(means_term(value, q, w, at, a));
+            assert(worth_any(w, value.0, at, v));
+            assert(worth_any(w, made.0, at, v));
+            lemma_text_worth(w, made.1, at, name);
+            assert(worth_any(w, made.2, at, looked(v, name)));
+            let more = meaning::value(q, of);
+            assert(more == meaning::values::member(v, type_of(q, a), false, name));
+            assert forall|out: Fate<Value>| #[trigger] looked(v, name)(out) implies more(out) by {
+                lemma_looked_means(v, type_of(q, a), name, out);
+            }
+            lemma_wider_worth_any(w, made.2, at, looked(v, name), more);
         }
     }
 }
