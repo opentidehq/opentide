@@ -364,7 +364,7 @@ pub open spec fn join_says(query: Text, call: Call, depth: nat, negated: bool, s
             &&& fields.len() > 0
             &&& names.len() == fields.len()
             &&& exists|s: Stage| #[trigger]
-                inner(query, first_layout(), p, depth, s) && stage == joined(
+                stage_tried(s) && inner(query, first_layout(), p, depth, s) && stage == joined(
                     query,
                     own_window(args),
                     s,
