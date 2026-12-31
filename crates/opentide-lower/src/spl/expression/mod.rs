@@ -62,6 +62,7 @@ mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_said;
 mod times;
+mod wholes;
 
 pub(super) use finds::{matches, pattern};
 pub(super) use texts::{groups, swapped};

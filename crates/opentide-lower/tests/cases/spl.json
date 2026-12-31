@@ -8966,5 +8966,32 @@
     "rows": [
       {"a": "10", "b": "9", "c": "abc", "d": "3", "e": "x", "f": 5, "g": 7, "i": "10", "j": "9", "k": "10", "m": "3"}
     ]
+  },
+  {
+    "name": "function: whole numbers",
+    "query": "index=main | makemv delim=\",\" l | eval a=if(isint(x),1,0), b=if(isint(l),1,0), c=if(isint(gone),1,0), d=if(isint(upper(x)),1,0), e=if(isint(coalesce(null(),5)),1,0), f=if(isint(max(1,2)),1,0), g=if(isint(\"5\"),1,0) | table x a b c d e f g",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::isint", "eval::if", "eval::upper", "eval::coalesce", "eval::max", "eval::null"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a field's text is a whole number with digits alone and a sign or none, or as Infinity, a made text is none, and a number that is whole always is",
+    "events": [
+      {"fields": {"index": "main", "x": "+05", "l": "1,2"}},
+      {"fields": {"index": "main", "x": "-12"}},
+      {"fields": {"index": "main", "x": "-"}},
+      {"fields": {"index": "main", "x": "5.0"}},
+      {"fields": {"index": "main", "x": "5\n"}},
+      {"fields": {"index": "main", "x": "x5"}},
+      {"fields": {"index": "main", "x": "-Infinity"}},
+      {"fields": {"index": "main", "x": "123456789012345678901234567890"}}
+    ],
+    "rows": [
+      {"x": "+05", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-12", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "5.0", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "5\n", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "x5", "a": 0, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "-Infinity", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
+      {"x": "123456789012345678901234567890", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0}
+    ]
   }
 ]

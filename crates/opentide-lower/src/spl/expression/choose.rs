@@ -602,6 +602,28 @@ fn present_term(kind: Kind, of: &[Val], emptied: bool) -> Term {
     term
 }
 
+/// Whether each of these is a whole number, or `null()`. Nothing is proved by it: it says
+/// which numbers Splunk has as whole ones.
+#[verus_spec]
+pub(super) fn are_whole(of: &[Val]) -> bool {
+    let mut some = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if of[i].whole {
+            some = true;
+        } else if !matches!(of[i].check, Check::Null) {
+            return false;
+        }
+        i += 1;
+    }
+    some
+}
+
 /// The value of these that the tests pick, or the first that is there without a test.
 #[verus_spec(r =>
     requires
@@ -626,7 +648,7 @@ fn picked_from(of: &[Val], tests: Vec<Predicate>, two: bool, emptied: bool) -> V
         list: known.list,
         types: known.types,
         check: known.check,
-        whole: false,
+        whole: are_whole(of),
         whole_of: None,
     }
 }

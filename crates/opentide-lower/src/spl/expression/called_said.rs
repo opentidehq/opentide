@@ -25,6 +25,8 @@ use super::said::lemma_truth_is;
 #[cfg(verus_keep_ghost)]
 use super::texts_said::{is_shown, is_text_call};
 #[cfg(verus_keep_ghost)]
+use super::wholes::is_whole_call;
+#[cfg(verus_keep_ghost)]
 use super::{
     Made, Meant, Val, asked, compare_holds, held_by, is_covered, made_said, told_condition,
     told_covered, told_known, told_made, told_truth, told_type, told_val, value_said,
@@ -103,6 +105,7 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_in(name, args)
     ||| is_number_call(name, args)
     ||| is_extreme(name, args)
+    ||| is_whole_call(name, args)
 }
 
 /// An argument is a smaller expression.

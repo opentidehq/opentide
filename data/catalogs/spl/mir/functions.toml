@@ -150,7 +150,7 @@ source = "Splunk 10.6.1: `isstr(z)` with z=010 → true, false for a list and fo
 of = "eval"
 names = ["isint"]
 gives = "bool"
-code = "true for a field's text of digits with a sign or none, and for a whole number the search computes; of another computed number it is a box"
+code = "true for a field's text of digits with a sign or none, and of Infinity, and for a whole number the search computes; of another computed number it is a box"
 status = "measured"
 source = "Splunk 10.6.1: `isint(f)` → true for 5, -5, +5 and 05, false for 5.0, 1e3 and x; `isint(2.5*2)` → false"
 

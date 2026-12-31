@@ -33,6 +33,8 @@ use crate::spl::Lowering;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls;
 #[cfg(verus_keep_ghost)]
+use crate::spl::meaning::calls::conditions::is_whole;
+#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::made_number;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::calls::numbers::{
@@ -141,13 +143,15 @@ pub(in crate::spl) open spec fn digits_of(written: Seq<Expr>) -> nat {
 
 /// Whether what a function of numbers computes is one that the module holds: the meaning has
 /// a number where Splunk's is within 64 bits; `round` counts within them too; and no text is
-/// a zero with a sign, which the module's arithmetic has without it.
+/// a zero with a sign, which the module's arithmetic has without it. And whether the meaning
+/// says of a number that it is whole.
 pub(in crate::spl) open spec fn numbers_reached(
     name: Text,
     args: Seq<Meant>,
     written: Seq<Expr>,
 ) -> bool {
-    is_one(name) && args.len() > 0 ==> {
+    &&& name == "isint"@ && args.len() == 1 ==> is_whole(args[0]) is Some
+    &&& is_one(name) && args.len() > 0 ==> {
         &&& given(name, args, written) is Some
         &&& name == "round"@ ==> (as_number(args[0]) matches Some(x) ==> (rounded_count(
             x,

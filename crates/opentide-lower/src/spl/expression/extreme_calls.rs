@@ -2,7 +2,7 @@
 //! field's text is a number where it reads as one, and a text that a function makes never is.
 #[cfg(verus_keep_ghost)]
 use super::called_said::{calls_it, lemma_argument_smaller};
-use super::choose::{are_nulls_empty, fixed};
+use super::choose::{are_nulls_empty, are_whole, fixed};
 #[cfg(verus_keep_ghost)]
 use super::chosen_said::{told_vals, types_in};
 #[cfg(verus_keep_ghost)]
@@ -408,7 +408,7 @@ fn as_picked(vals: &[Val], term: Term) -> Val {
             text: known.types.text,
         },
         check: known.check,
-        whole: false,
+        whole: are_whole(vals),
         whole_of: None,
     }
 }

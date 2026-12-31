@@ -47,7 +47,8 @@ macro_rules! names {
 verus! {
 
 /// The functions of numbers, of a field: `tonumber(a)` and the others of one argument,
-/// `round(a,2)`, `log(a,2)`, `atan2(a,b)`, `min(a,b)`, `max(a,b)` and `pi()`.
+/// `round(a,2)`, `log(a,2)`, `atan2(a,b)`, `min(a,b)`, `max(a,b)` and `pi()`; and `isint(a)`,
+/// a condition.
 #[verifier::spinoff_prover]
 proof fn check_numbers(cols: Layout, of: Expr)
     requires
@@ -58,10 +59,11 @@ proof fn check_numbers(cols: Layout, of: Expr)
             ||| args@.len() == 2 && (name@ == "atan2"@ || name@ == "min"@ || name@ == "max"@)
                 && args@[0].says is Field && args@[1].says is Field
             ||| args@.len() == 0 && name@ == "pi"@
+            ||| args@.len() == 1 && name@ == "isint"@ && args@[0].says is Field
         },
     ensures
         told_covered(cols, of),
-        !told_condition(of),
+        of.says matches Says::Call(name, _) && told_condition(of) == (name@ == "isint"@),
 {
     names!();
     reveal(told_covered);
@@ -74,7 +76,7 @@ proof fn check_numbers(cols: Layout, of: Expr)
     }
 }
 
-/// Something is said of `tonumber`, `abs` and `max` of a field of 7, and of `round` of it.
+/// Something is said of `tonumber`, `abs`, `max` and `isint` of a field of 7, and of `round` of it.
 #[verifier::spinoff_prover]
 proof fn check_reached(written: Seq<Expr>)
     requires
@@ -85,6 +87,7 @@ proof fn check_reached(written: Seq<Expr>)
             &&& numbers_reached("tonumber"@, a, written)
             &&& numbers_reached("abs"@, a, written)
             &&& numbers_reached("max"@, a, written)
+            &&& numbers_reached("isint"@, a, written)
             &&& numbers_reached("round"@, a, written)
         }),
 {

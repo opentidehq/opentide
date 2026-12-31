@@ -167,9 +167,7 @@ impl Lowering<'_> {
     )]
     fn coded(&mut self, of: &Expr, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         match (name, args) {
-            ("cidrmatch" | "match" | "like" | "isint", _) => {
-                self.coded_conditions(name, args, table)
-            }
+            ("cidrmatch" | "match" | "like", _) => self.coded_conditions(name, args, table),
             ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "tostring", _) => {
                 self.coded_texts(of, name, args, table)
             }

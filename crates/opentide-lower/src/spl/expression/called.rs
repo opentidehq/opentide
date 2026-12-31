@@ -140,7 +140,7 @@ pub(super) fn either(a: Predicate, b: Predicate) -> Predicate {
         forall|w: World, at: Scope, first: bool, second: bool| #[trigger]
             two_hold(w, a, b, at, first, second) ==> true_when(w, r, at, first && second),
 )]
-fn both(a: Predicate, b: Predicate) -> Predicate {
+pub(super) fn both(a: Predicate, b: Predicate) -> Predicate {
     let parts = vec![a, b];
     proof_decl! { let ghost given = parts@; }
     let r = Predicate::all(parts);
@@ -280,7 +280,7 @@ impl Val {
         ensures
             forall|w: World, at: Scope, a: Meant| #[trigger] told_val(*self, w, at, a) ==> true_when(w, r, at, is_one(a) == wanted),
     )]
-    fn is_single(&self, wanted: bool) -> Predicate {
+    pub(super) fn is_single(&self, wanted: bool) -> Predicate {
         let of = self.plain();
         proof_decl! { let ghost own = of; }
         let text = as_a(of, crate::words::Kind::Str, None);
@@ -919,6 +919,9 @@ impl Lowering<'_> {
             proof! { assert(args@ =~= seq![args@[0]]); }
             if let Some(asks) = asked_of_one(name.as_str()) {
                 return Made::Test(self.asks_call(of, asks, &args[0], table));
+            }
+            if name.as_str() == "isint" {
+                return Made::Test(self.whole_call(of, &args[0], table));
             }
         }
         if args.len() == 2 {
