@@ -10,6 +10,7 @@ use crate::form::{Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term}
 use crate::words::{DropKeep, Maps, MissingKey, OnEmpty, Truth};
 
 use super::array::flat;
+use super::names::listed;
 use super::stats::{Folds, Source};
 use super::{DEPTH, Event, Flow, Lowerer};
 use opentide_cql::reading::{Arg, Call, Kind};
@@ -37,7 +38,6 @@ impl Lowerer<'_> {
     /// An aggregate that gives an array.
     pub(super) fn list_column(&mut self, folds: &mut Folds, aggregate: Aggregate, name: &str) {
         folds.aggs.push(aggregate);
-        folds.columns.push((name.to_owned(), false));
         folds.lists.push(name.to_owned());
         folds.counts = true;
     }
@@ -103,7 +103,7 @@ impl Lowerer<'_> {
         let at = call.at;
         let of = self.elements(&of, from.cols, (0, None), at);
         let of = self.texts_of(of, at);
-        let aggregate = Aggregate::new(&out, Agg::Set(of))
+        let aggregate = Aggregate::new(&listed(&out), Agg::Set(of))
             .with("elements", "each")
             .with("empty", "missing");
         let aggregate = match from.only {
@@ -161,7 +161,7 @@ impl Lowerer<'_> {
         );
         self.node(flow, at, |plan| plan.filter(every));
         let mut folds = Folds::default();
-        let values = Aggregate::new(&out, Agg::Set(each(self))).with("empty", "missing");
+        let values = Aggregate::new(&listed(&out), Agg::Set(each(self))).with("empty", "missing");
         let values = self.at(values, at);
         self.list_column(&mut folds, values, &out);
         self.grouped(flow, at, Vec::new(), None, folds);
@@ -199,12 +199,7 @@ impl Lowerer<'_> {
             .filter(new)
             .any(|n| n.starts_with('@'))
             && inner.cols.lists.all_in(&flow.cols.lists)
-            && !flow
-                .cols
-                .lists
-                .list()
-                .iter()
-                .any(|n| inner.cols.made.contains(n) && !inner.cols.lists.contains(n));
+            && !inner.cols.made.list().iter().any(|n| flow.cols.within(n));
         if done.is_none() || !inner.aggregated || !alike {
             return self.box_call(call, flow, at);
         }

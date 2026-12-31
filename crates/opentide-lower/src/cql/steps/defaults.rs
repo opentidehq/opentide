@@ -63,8 +63,6 @@ use super::super::{DEPTH, Flow, Lowerer};
 use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::chain::between;
-#[cfg(verus_keep_ghost)]
-use super::drops::lemma_columns_of_list;
 use super::written::{each_once, given, names_written, switched};
 
 /// What is known of a value before it is lowered.
@@ -531,9 +529,8 @@ impl Lowerer<'_> {
         ))]
         while next < names.len() {
             let name = &names[next];
-            proof! { lemma_columns_of_list(flow.cols, name@); }
             // An array that is one column cannot take a field beside its elements.
-            if name.is_empty() || flow.cols.lists.contains(name) || flow.cols.within(name) {
+            if name.is_empty() || flow.cols.within(name) {
                 return false;
             }
             next += 1;

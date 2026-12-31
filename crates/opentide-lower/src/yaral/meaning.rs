@@ -621,6 +621,15 @@ pub open spec fn equal(a: Value, b: Value, case: Case) -> bool {
     }
 }
 
+/// [`equal`] of two sides; `enums` where the schema makes both enums. An enum
+/// that an event does not have is the value whose number is 0, also where the
+/// page names none for it (only `EntityType`): that value has no name here, so
+/// it is missing, and two of them are the same number. The zero of another enum
+/// has a name, and the two compare as different values.
+pub open spec fn same(enums: bool, a: Value, b: Value, case: Case) -> bool {
+    enums && one(a) is Missing && one(b) is Missing || equal(a, b, case)
+}
+
 /// `<`, `<=`, `>` and `>=` of two values of one kind; no other two stand in an
 /// order.
 pub open spec fn ordered(a: Value, b: Value, sign: Sign) -> bool {
@@ -972,10 +981,11 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat, bound: Option<Value>) ->
                     } else {
                         y
                     };
+                    let enums = types.0 is Enum && types.1 is Enum;
                     if sign == Sign::Eq {
-                        equal(left, right, case)
+                        same(enums, left, right, case)
                     } else if sign == Sign::Ne {
-                        !equal(left, right, case)
+                        !same(enums, left, right, case)
                     } else if types.0 is Enum || types.1 is Enum {
                         // The profile's box "enum order".
                         one(boxed_as_at(q, "yaral.enum_order"@, part, bound)) == Value::Bool(true)

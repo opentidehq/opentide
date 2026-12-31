@@ -22,13 +22,17 @@ use vstd::slice::slice_subrange;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
 
+#[cfg(verus_keep_ghost)]
+use super::catalogue::zero_of_enum;
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
+#[cfg(verus_keep_ghost)]
+use super::fields::{enum_as, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
     is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, located, names_itself,
-    path_fits, plain, read_term, stage_fits, steps_at,
+    path_fits, plain, read_term, read_typing, stage_fits, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -167,14 +171,18 @@ impl Lowering<'_, '_> {
             expr.is matches Kind::Field(path) ==> match r {
                 Some((input, typed)) => located(*old(self), path) == Some(
                     (input as int, all_said(typed.steps@)),
-                ) && input < old(self).inputs@.len(),
+                ) && input < old(self).inputs@.len() && enum_as(
+                    zero_of_enum(typed.zero),
+                    read_typing(*old(self), path),
+                    keyed(path.steps@),
+                ),
                 None => located(*old(self), path) is None,
             },
             expr.is matches Kind::Column(table, name) ==> match r {
                 Some((input, typed)) => input_of(*old(self), "%"@ + table@) == Some(input as int)
                     && input < old(self).inputs@.len() && all_said(typed.steps@) == seq![
                     Said::Field(name@, false),
-                ],
+                ] && !zero_of_enum(typed.zero),
                 None => input_of(*old(self), "%"@ + table@) is None,
             },
     )]
@@ -190,12 +198,20 @@ impl Lowering<'_, '_> {
                     proof! { reveal_strlit(""); assert(path.of@ =~= ""@); }
                     let input = self.input_named("")?;
                     let (root, raw) = fields::root_in(&self.inputs[input].source, steps);
+                    proof! { lemma_keyed(path.steps@, raw@); }
                     let path = fields::walk(root, raw);
                     Some((input, path))
                 } else {
                     let input = self.input_named(path.of.as_str())?;
                     let (root, raw) = fields::root_in(&self.inputs[input].source, steps);
+                    proof! { lemma_keyed(path.steps@, raw@); }
+                    proof_decl! { let ghost below = raw@; }
                     let raw = self.strip_graph(input, raw);
+                    proof! {
+                        if raw@ != below {
+                            lemma_keyed(below, raw@);
+                        }
+                    }
                     let path = fields::walk(root, raw);
                     Some((input, path))
                 }
@@ -531,6 +547,19 @@ proof fn lemma_placed(placed: Term, of: Term, x: means::Term)
 }
 
 /// A column more in one input is a lowering that has grown.
+/// Steps behind the first have no key that all of them do not have.
+proof fn lemma_keyed(all: Seq<Raw>, some: Seq<Raw>)
+    requires
+        some == all || (all.len() > 0 && some == all.skip(1)),
+    ensures
+        keyed(some) ==> keyed(all),
+{
+    if some != all && keyed(some) {
+        let k = choose|k: int| 0 <= k < some.len() && (#[trigger] some[k]) is Key;
+        assert(all[k + 1] is Key);
+    }
+}
+
 proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
     requires
         0 <= input < was.inputs@.len(),
