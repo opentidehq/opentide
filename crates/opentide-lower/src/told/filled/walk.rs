@@ -65,24 +65,29 @@ pub ghost struct Case {
     pub of: Seq<formal::Json>,
     /// Where the draft has its arguments.
     pub at: Scope,
-    /// The elements that the arguments read, by name.
-    pub keep: Set<Text>,
+    /// The scopes in which the arguments have their values besides those that
+    /// differ in nothing else: what the elements they read hold.
+    pub keep: spec_fn(Scope) -> bool,
     /// The values of the arguments.
     pub args: Seq<Value>,
 }
 
 /// Whether a scope differs from the one of the arguments in elements that none
-/// of them reads.
-pub open spec fn kept(here: Scope, at: Scope, keep: Set<Text>) -> bool {
+/// of them reads, and holds what those that they read hold.
+pub open spec fn kept(here: Scope, at: Scope, keep: spec_fn(Scope) -> bool) -> bool {
     &&& elsewhere(here, at)
-    &&& forall|name: Text| #[trigger]
-        keep.contains(name) ==> here.elements.contains_key(name) && at.elements.contains_key(name)
-            && here.elements[name] == at.elements[name]
+    &&& keep(here)
 }
 
 /// Whether every reading of a value as a term has this value in every such
 /// scope.
-pub open spec fn answers(w: World, j: formal::Json, at: Scope, keep: Set<Text>, v: Value) -> bool {
+pub open spec fn answers(
+    w: World,
+    j: formal::Json,
+    at: Scope,
+    keep: spec_fn(Scope) -> bool,
+    v: Value,
+) -> bool {
     forall|deep: nat|
         (#[trigger] (readers(deep).term)(j)) matches Some(x) ==> forall|here: Scope| #[trigger]
             kept(here, at, keep) ==> term(w, x, here) == Ok::<Value, Stop>(v)
@@ -103,7 +108,14 @@ pub open spec fn held(h: Case) -> bool {
             h.keep,
             h.args[i],
         )
-    &&& forall|name: Text| #[trigger] h.keep.contains(name) ==> name == "it"@
+    // What the arguments read stays as it is where the scope moves to a part of the
+    // module, and where an element that a row may bind is added.
+    &&& forall|b: Scope, n: nat| (h.keep)(b) ==> #[trigger] (h.keep)(b.part(n))
+    &&& forall|a: Scope, b: Scope|
+        #![trigger (h.keep)(a), (h.keep)(b)]
+        (h.keep)(a) && crate::told::alike(a, b) ==> (h.keep)(b)
+    &&& forall|b: Scope, name: Text, i: nat, v: Value|
+        (h.keep)(b) && may_bind(name) ==> #[trigger] (h.keep)(b.element(i, name, v))
 }
 
 /// A scope of the row alone and one of the draft, inside the elements `bound`:
@@ -254,14 +266,9 @@ pub proof fn lemma_bind(
     ensures
         paired(h, a.element(i, name, v), b.element(i, name, v), bound.push(name)),
 {
-    reveal_strlit("it");
     let a2 = a.element(i, name, v);
     let b2 = b.element(i, name, v);
-    assert(name != "it"@);
-    assert forall|n: Text| #[trigger] h.keep.contains(n) implies b2.elements.contains_key(n)
-        && h.at.elements.contains_key(n) && b2.elements[n] == h.at.elements[n] by {
-        assert(n != name);
-    }
+    assert((h.keep)(b2));
     assert forall|k: int| 0 <= k < h.args.len() implies a2.elements.contains_key(
         #[trigger] reference(k),
     ) && a2.elements[reference(k)] == h.args[k] by {
@@ -282,10 +289,13 @@ pub proof fn lemma_bind(
 /// Moving to a part of the module changes only where a scope is.
 pub proof fn lemma_moved(h: Case, a: Scope, b: Scope, bound: Seq<Seq<char>>, n: nat, m: nat)
     requires
+        held(h),
         paired(h, a, b, bound),
     ensures
         paired(h, a.part(n), b.part(m), bound),
 {
+    assert((h.keep)(b));
+    assert((h.keep)(b.part(m)));
 }
 
 /// A hole for one argument.

@@ -6,7 +6,7 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{args_of, argument, items_of};
+use super::super::meaning::{args_of, argument, is_array, items_of};
 #[cfg(verus_keep_ghost)]
 use super::super::names::texts_of;
 use super::super::names::{bare, has_char};
@@ -37,7 +37,7 @@ pub(in crate::cql) fn field_written(arg: &Arg) -> Option<String> {
 /// The items of an argument where it is `[…]`.
 #[verus_spec(r =>
     ensures
-        r matches Some(items) ==> items_of(*arg) == items@ && spelled(*arg) is None,
+        r matches Some(items) ==> items_of(*arg) == items@ && spelled(*arg) is None && is_array(*arg),
         r is None ==> items_of(*arg) == seq![*arg],
 )]
 pub(in crate::cql) fn items_in(arg: &Arg) -> Option<&Vec<Arg>> {

@@ -31,6 +31,8 @@ use super::array_proof::{
     lemma_array_item, lemma_array_refused, list_items,
 };
 #[cfg(verus_keep_ghost)]
+use super::call_proof::is_call;
+#[cfg(verus_keep_ghost)]
 use super::compared_said::gives_opaque_not;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
@@ -547,6 +549,12 @@ pub fn terms(of: Vec<Val>) -> Vec<Term> {
 }
 
 /// A text with its ASCII letters in upper case, as a box is called.
+// unproved(library): vstd has no specification of `str::to_ascii_uppercase`
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::upper(of@),
+)]
 pub fn uppercase(of: &str) -> String {
     of.to_ascii_uppercase()
 }
@@ -795,7 +803,11 @@ impl Lower<'_> {
             }
             Says::Chain(first, rest) => self.chained(expr, first, rest, stands),
             Says::Cast(of, to) => self.cast(expr, of, to, stands),
-            Says::Call(call) => self.call(call, expr.at, stands),
+            Says::Call(call) => {
+                let r = self.call(call, expr.at, stands);
+                proof! { assert(is_call(*expr, *call)); }
+                r
+            }
             Says::Compare(..)
             | Says::All(_)
             | Says::Any(_)

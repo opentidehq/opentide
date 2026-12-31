@@ -234,10 +234,17 @@ pub open spec fn binds(shape: Shape) -> bool {
     shape is Call || shape is Some || shape is Every
 }
 
+/// Whether a name begins as the names of the elements that hold a large argument
+/// do: `once`, and a number.
+pub open spec fn held_name(name: Seq<char>) -> bool {
+    name.len() >= 4 && name[0] == 'o' && name[1] == 'n' && name[2] == 'c' && name[3] == 'e'
+}
+
 /// Whether a template may give an element this name: not one that begins as the
-/// names of the arguments do, and not the one of an argument written once.
+/// names of the arguments do, not the one of an argument written once, and not
+/// one that holds a large argument.
 pub open spec fn may_bind(name: Seq<char>) -> bool {
-    name.len() > 0 && name[0] != '\0' && name != "it"@
+    name.len() > 0 && name[0] != '\0' && name != "it"@ && !held_name(name)
 }
 
 /// What an object of this kind has to be, besides its parts: it says nothing of
@@ -517,7 +524,16 @@ fn fits(t: &Json, shape: Shape, bound: &[String]) -> bool {
         reveal_strlit("it");
     }
     let taken = match text_under(t, "as") {
-        Some(name) => name.unicode_len() == 0 || name.get_char(0) == '\0' || name == "it",
+        Some(name) => {
+            name.unicode_len() == 0
+                || name.get_char(0) == '\0'
+                || name == "it"
+                || (name.unicode_len() >= 4
+                    && name.get_char(0) == 'o'
+                    && name.get_char(1) == 'n'
+                    && name.get_char(2) == 'c'
+                    && name.get_char(3) == 'e')
+        }
         None => false,
     };
     if taken && matches!(shape, Shape::Call | Shape::Some | Shape::Every) {

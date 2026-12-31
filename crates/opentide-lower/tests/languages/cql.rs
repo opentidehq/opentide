@@ -545,7 +545,8 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
 
 /// Where a stage would not be what the query says, it is a box: a turned `regex()`
 /// that keeps every event, a column or a named group written over an element of an array
-/// that is one column, and an array given to `eval()`. A field of the array's own name is
+/// that is one column, an array given to `eval()`, and a value of `in()` without the square
+/// brackets that its page asks for. A field of the array's own name is
 /// another field.
 #[test]
 fn a_stage_that_would_be_wrong_is_a_box() {
@@ -555,6 +556,10 @@ fn a_stage_that_would_be_wrong_is_a_box() {
             (r#"!regex("a", strict=false)"#, true),
             (r#"!regex("a")"#, false),
         ],
+    );
+    boxes(
+        "in",
+        &[("in(x, values=abc)", true), ("in(x, values=[abc])", false)],
     );
     boxes(
         "regex",
@@ -585,6 +590,42 @@ fn a_stage_that_would_be_wrong_is_a_box() {
         ],
     );
     boxes("eval", &[("eval(x=[1,2])", true), ("eval(x=1)", false)]);
+}
+
+/// `regex()` that repeats makes an event of each match, which this crate does not write, so
+/// it is a box; and the groups of an expression that is a box have a value of the vendor's
+/// each, where an event would else keep the field it had.
+#[test]
+fn a_regular_expression_that_is_a_box_still_sets_its_groups() {
+    boxes(
+        "regex",
+        &[
+            (r#"regex("(?<n>.)", field=y, repeat=true)"#, true),
+            (r#"regex("(?<n>.)", field=y, repeat=false)"#, false),
+        ],
+    );
+    for query in [r"a=/(?<n>x)\k<n>/ | n=x", r"/(?<n>x)\k<n>/ | n=x"] {
+        let group = the_box(query, "regex group");
+        assert_eq!(group["on_failure"], "missing", "{query}: {}", module(query));
+        let args = group["args"].as_array().cloned().unwrap_or_default();
+        assert_eq!(args.last().unwrap()["const"], "n", "{query}: {group}");
+    }
+    // One that is negated says nothing of an event it keeps.
+    boxes("regex group", &[(r"a!=/(?<n>x)\k<n>/ | n=x", false)]);
+}
+
+/// The groups of an expression that looks in every field come "from the original
+/// `@rawstring`": where the query wrote over that field, their value is open.
+#[test]
+fn the_groups_of_free_text_come_from_the_original_event() {
+    for (query, open) in [
+        ("/id=(?<n>.)/ | n=7", false),
+        ("@rawstring := x | /id=(?<n>.)/ | n=7", true),
+    ] {
+        let made = module(query);
+        assert_eq!(made.contains(r#""call":"capture""#), !open, "{made}");
+        assert!(made.contains("cql:free_text_capture"), "{made}");
+    }
 }
 
 /// After the branches of `case`, a column is one thing: where one branch makes an

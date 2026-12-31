@@ -5,7 +5,7 @@
 //!
 //! Verus: pending #5245
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Expr, Filter};
+use opentide_cql::reading::{Arg, Expr};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Given, Kind};
 use vstd::prelude::*;
@@ -17,7 +17,6 @@ use crate::told::plans::{Names, ground, has_plans};
 use crate::told::true_when;
 
 use super::expr::Ty;
-use super::filter::Cond;
 #[cfg(verus_keep_ghost)]
 use super::flow::bridge::{lemma_true_there, lemma_worth_there};
 #[cfg(verus_keep_ghost)]
@@ -101,24 +100,5 @@ impl Lowerer<'_> {
     pub(super) fn argued(&mut self, of: &Arg, cols: &Columns) -> (Term, bool) {
         let (term, ty) = self.arg_value(of, cols);
         (term, ty == Ty::Num)
-    }
-
-    /// A condition. What its named groups add to a row stands beside it, and nothing is
-    /// said of that here.
-    #[verus_spec(r =>
-        ensures
-            final(self).plans() == old(self).plans(),
-            final(self).query == old(self).query,
-            final(self).depth == old(self).depth,
-            true_there(old(self).plans(), old(self).query@, cols.layout(), r.test, |q: Asked| holds(q, *of, old(self).depth as nat)),
-    )]
-    pub(super) fn tested(&mut self, of: &Filter, cols: &Columns) -> Cond {
-        proof_decl! { let ghost was = *self; }
-        let r = self.condition(of, cols);
-        proof! {
-            lemma_plans_vendors(was);
-            lemma_true_there(was.plans(), was.query@, cols.layout(), r.test, |q: Asked| holds(q, *of, was.depth as nat));
-        }
-        r
     }
 }
