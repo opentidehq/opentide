@@ -105,6 +105,7 @@ impl Lowering<'_> {
                     Err(table) => Err(table),
                 }
             }
+            Does::Counts(counts) => super::counted::counted(self, of, counts, table),
             _ => Err(table),
         };
         match done {

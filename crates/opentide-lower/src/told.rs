@@ -122,6 +122,8 @@ pub mod pending;
 #[cfg(verus_keep_ghost)]
 pub mod plans;
 #[cfg(verus_keep_ghost)]
+pub mod repeated;
+#[cfg(verus_keep_ghost)]
 pub mod rows;
 #[cfg(verus_keep_ghost)]
 pub mod sequences;
