@@ -268,6 +268,7 @@ mod tests {
             ("-a", true),
             ("@a:(-x)", true),
             ("@a:(x* AND y)", true),
+            ("@a:((x AND y) OR z)", true),
             ("a", false),
             // Texts of one field make one test.
             ("@a:(x OR y)", false),
