@@ -1,5 +1,5 @@
-//! `match { }` in its usual form: each branch has a guard, then filters and at most one
-//! assignment.
+//! `match { }` in its usual form: each branch has a guard, then the filters and assignments of
+//! a branch of `case`'s usual form.
 //!
 //! LogScale "will apply each clause from top to bottom until one returns a value (matches the
 //! input)" (syntax-conditional). Such a statement is the filter and the `map` that the usual

@@ -696,6 +696,21 @@ fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
     }
 }
 
+/// An assignment after another reads the event that the other one changed, so a copy of a
+/// field that the branch has set, or a computed value after the first assignment, is read
+/// branch by branch and not by one `map` over the event as it came.
+#[test]
+fn a_value_that_may_read_what_the_branch_set_is_read_branch_by_branch() {
+    for query in [
+        "case { x=a | y := n | z := y ; * }",
+        r#"case { x=a | y := "k" | z := lower(y) ; * }"#,
+        r#"case { x=a | y := "k" | y := n ; * }"#,
+    ] {
+        let made = module(query);
+        assert!(made.contains(r#""union""#), "{query}: {made}");
+    }
+}
+
 /// After the branches of `case`, a column is one thing: where one branch makes an
 /// array of a name and another does not, the stage is a box, and a name is a number
 /// only where every branch makes it one.
