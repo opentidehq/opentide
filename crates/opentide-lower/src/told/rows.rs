@@ -28,6 +28,8 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::outcomes::in_order;
+#[cfg(verus_keep_ghost)]
 use super::*;
 
 verus! {
@@ -308,6 +310,130 @@ pub proof fn lemma_map_on(
             }
             lemma_each_one(rows.len(), f, want);
             assert(want.take(rows.len() as int) =~= want);
+            assert(nodes::map(rows, made, keep, drop, there) == each_row(rows.len(), f));
+        }
+    }
+}
+
+/// What the terms of a `map` give at a row, each at its own place.
+pub open spec fn set_fates(w: World, set: Seq<(Text, means::Term)>, here: Scope) -> Seq<
+    Fate<Value>,
+> {
+    Seq::new(set.len(), |k: int| term(w, set[k].1, here.part(k as nat)))
+}
+
+/// What a `map` makes of one row: the row with its columns, or what stops one of them.
+pub open spec fn mapped(
+    w: World,
+    set: Seq<(Text, means::Term)>,
+    keep: Option<means::Naming>,
+    drop: means::Naming,
+    t: Tuple,
+    here: Scope,
+) -> Fate<Table> {
+    match in_order(set_fates(w, set, here)) {
+        Err(stop) => Err(stop),
+        Ok(values) => Ok(seq![Tuple { row: set_on(t.row, set, keep, drop, values), ..t }]),
+    }
+}
+
+/// Two that agree on each number below `n` give the same.
+pub proof fn lemma_each_alike<T>(n: nat, f: spec_fn(int) -> Fate<T>, g: spec_fn(int) -> Fate<T>)
+    requires
+        forall|i: int| 0 <= i < n ==> #[trigger] f(i) == g(i),
+    ensures
+        each(n, f) == each(n, g),
+    decreases n,
+{
+    if n > 0 {
+        lemma_each_alike((n - 1) as nat, f, g);
+        assert(f(n - 1) == g(n - 1));
+    }
+}
+
+/// The same of rows.
+pub proof fn lemma_each_row_alike<T>(
+    n: nat,
+    f: spec_fn(int) -> Fate<Seq<T>>,
+    g: spec_fn(int) -> Fate<Seq<T>>,
+)
+    requires
+        forall|i: int| 0 <= i < n ==> #[trigger] f(i) == g(i),
+    ensures
+        each_row(n, f) == each_row(n, g),
+    decreases n,
+{
+    if n > 0 {
+        lemma_each_row_alike((n - 1) as nat, f, g);
+        assert(f(n - 1) == g(n - 1));
+    }
+}
+
+/// "Each row with the new columns", whatever its terms come to.
+pub proof fn lemma_map_each(w: World, p: means::Plan, at: Scope)
+    requires
+        p is Map,
+    ensures
+        p matches means::Plan::Map { input, set, keep, drop } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => each_row(
+                rows.len(),
+                |i: int| mapped(w, set, keep, drop, rows[i], at.part(9).on(i as nat, rows[i].row)),
+            ),
+        },
+{
+    map_is(w, p, at);
+    if let means::Plan::Map { input, set, keep, drop } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            reveal(opentide_semantics::meaning::sets);
+            reveal(opentide_semantics::nodes::map);
+            let (there, made) = (at.part(9), opentide_semantics::meaning::sets(w, set));
+            let terms = made.map_values(|s: (Text, Reads)| s.1);
+            let f = |i: int|
+                {
+                    let t = rows[i];
+                    match read_all(
+                        made.map_values(|s: (Text, Reads)| s.1),
+                        there.on(i as nat, t.row),
+                    ) {
+                        Err(stop) => Err(stop),
+                        Ok(read) => Ok(
+                            seq![
+                                Tuple {
+                                    row: over(
+                                        staying(t.row, keep, drop),
+                                        Seq::new(made.len(), |k: int| (made[k].0, read[k])),
+                                    ),
+                                    ..t
+                                },
+                            ],
+                        ),
+                    }
+                };
+            let g = |i: int|
+                mapped(w, set, keep, drop, rows[i], at.part(9).on(i as nat, rows[i].row));
+            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] f(i) == g(i) by {
+                let here = there.on(i as nat, rows[i].row);
+                let fates = set_fates(w, set, here);
+                let a = |k: int| (terms[k])(here.part(k as nat));
+                let b = |k: int| fates[k];
+                assert forall|k: int| 0 <= k < terms.len() implies #[trigger] a(k) == b(k) by {
+                    assert(terms[k] == made[k].1);
+                }
+                lemma_each_alike(terms.len(), a, b);
+                assert(read_all(terms, here) == each(terms.len(), a));
+                if let Ok(read) = in_order(fates) {
+                    assert(Seq::new(made.len(), |k: int| (made[k].0, read[k])) =~= Seq::new(
+                        set.len(),
+                        |k: int| (set[k].0, read[k]),
+                    ));
+                }
+            }
+            lemma_each_row_alike(rows.len(), f, g);
             assert(nodes::map(rows, made, keep, drop, there) == each_row(rows.len(), f));
         }
     }

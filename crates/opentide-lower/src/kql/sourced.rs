@@ -27,21 +27,23 @@ use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
 use super::Kql;
-use super::frame::{had_room, has_its_strings, known};
+use super::frame::{had_room, known};
+use super::meaning::tables::named::items_of;
 use super::meaning::tables::rows::{
     events_of, exactly, has_column, in_any_order, in_order_of, reorders,
 };
+use super::meaning::tables::shapes::{item_types, shape_step};
 use super::meaning::tables::{
     self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_table, on_row, own_kept,
     source, staged, step, tabled, texts_kept, workspace,
 };
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::staged::{
-    after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage, covers_stages, gives,
-    gives_so, in_window, is_in, lemma_gives, lemma_placed_plan, moves_on, runs, sees, stands,
-    walks_stages, works,
+    after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
+    covers_stages, fits_row, gives, gives_so, in_window, is_in, lemma_gives, lemma_placed_plan,
+    moves_on, runs, sees, stands, walks_stages, works,
 };
-use super::tree::{Does, Primary, Query, Source, Stands, Tabular};
+use super::tree::{Does, Primary, Query, Source, Stage, Stands, Tabular};
 use super::types::{Table, Type};
 use crate::esql::value::doubled;
 use crate::form::{Plan, Term, Value as _};
@@ -149,9 +151,12 @@ pub(in crate::kql) open spec fn makes(
     q: Asked,
     t: Tabled,
 ) -> bool {
-    &&& moves_on(before, after)
-    &&& works(after, r, q, t)
-    &&& had_room(before, after) ==> stands(after, r, q, t)
+    &&& after.s.large().len() >= before.s.large().len()
+    &&& after.s.large().len() == before.s.large().len() ==> {
+        &&& moves_on(before, after)
+        &&& works(after, r, q, t)
+        &&& had_room(before, after) ==> stands(after, r, q, t)
+    }
 }
 
 /// What the walk of a pipeline's beginning promises.
@@ -444,7 +449,7 @@ pub(in crate::kql) proof fn lemma_reads_events(
 }
 
 /// A `map` of a draft that only sets columns, as a module has it.
-proof fn lemma_map_read(
+pub(in crate::kql) proof fn lemma_map_read(
     j: formal::Json,
     of: formal::Json,
     set: Seq<(String, Term)>,
@@ -828,15 +833,13 @@ proof fn lemma_row_fits(q: Asked, k: Kql, name: Text, columns: Seq<(Text, Type)>
         forall|i: int|
             0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0,
     ensures
-        has_its_strings(
-            on_row(q, workspace(q, name), as_kql_has(all_kept(q, columns), event_row(v))),
-        ),
+        fits_row(q, workspace(q, name), as_kql_has(all_kept(q, columns), event_row(v))),
 {
     let kept = all_kept(q, columns);
     let row = event_row(v);
     let set = Seq::new(kept.len(), |i: int| (kept[i].name, kept_value(kept[i], row)));
     let made = as_kql_has(kept, row);
-    let of = on_row(q, workspace(q, name), made);
+    let t = workspace(q, name);
     lemma_kept_kinds(q, columns, columns.len(), true);
     let first = first_kept(q, columns);
     let texts = texts_kept(q, columns, columns.len());
@@ -857,12 +860,14 @@ proof fn lemma_row_fits(q: Asked, k: Kql, name: Text, columns: Seq<(Text, Type)>
     lemma_over_in_order(row, set);
     lemma_over_map(row, set);
     assert forall|c: Text| #[trigger]
-        found(of.columns, c) == Some(Type::Str) && of.names.contains(c) implies !(one(
-        column(Value::Map(of.row), kept_as(of.stored, c)),
+        found(t.columns, c) == Some(Type::Str) && q.names.contains(c) implies as_map(
+        made,
+    ).contains_key(kept_as(t.stored, c)) && !(one(
+        as_map(made)[kept_as(t.stored, c)],
     ) is Missing) by {
         lemma_found_there(columns, c);
         let j = choose|j: int| 0 <= j < columns.len() && #[trigger] columns[j] == (c, Type::Str);
-        assert(kept_as(of.stored, c) == c);
+        assert(kept_as(t.stored, c) == c);
         assert(exists|i: int| 0 <= i < set.len() && (#[trigger] set[i]).0 == c) by {
             if c == "Type"@ {
                 assert(has_column(columns, c));
@@ -880,7 +885,6 @@ proof fn lemma_row_fits(q: Asked, k: Kql, name: Text, columns: Seq<(Text, Type)>
         }
         lemma_set_are_there(set, c);
         assert(as_map(made).contains_key(c) && as_map(made)[c] == as_map(set)[c]);
-        lemma_column_there(made, c);
     }
 }
 
@@ -946,9 +950,7 @@ proof fn lemma_events_give(
             lemma_kept_gives(q, w, p, at, name, kept);
         }
         lemma_as_they_come(want);
-        assert forall|i: int| 0 <= i < want.len() implies has_its_strings(
-            on_row(q, t, #[trigger] want[i]),
-        ) by {
+        assert forall|i: int| 0 <= i < want.len() implies fits_row(q, t, #[trigger] want[i]) by {
             let own = |v: Event| v.source == name;
             let mine = q.events.filter(own);
             assert(of[i] == event_row(mine[i]));
@@ -1067,6 +1069,7 @@ pub(in crate::kql) proof fn lemma_pipeline(
     requires
         walks_source(k, mid, first, *of.source),
         walks_stages(mid, first, after, r, of.stages@),
+        after.s.large().len() >= mid.s.large().len(),
     ensures
         walks_tabular(k, after, r, of),
 {
@@ -1082,15 +1085,50 @@ pub(in crate::kql) proof fn lemma_pipeline(
         let t = source(q, *of.source);
         assert(makes(k, mid, first, q, t));
         lemma_staged(q, of, of.stages@.len());
-        assert(super::staged::carries(
-            mid,
-            first,
-            after,
-            r,
-            q,
-            t,
-            after_stages(q, t, of.stages@, of.stages@.len()),
-        ));
+        if mid.s.large().len() == k.s.large().len() {
+            assert(super::staged::carries(
+                mid,
+                first,
+                after,
+                r,
+                q,
+                t,
+                after_stages(q, t, of.stages@, of.stages@.len()),
+            ));
+        }
+    }
+}
+
+/// The types of the items of a stage are asked of its columns and not of its rows.
+proof fn lemma_same_types(q: Asked, was: Tabled, before: Tabled, stage: Stage, n: nat)
+    requires
+        on_row(q, was, Seq::empty()) == on_row(q, before, Seq::empty()),
+    ensures
+        item_types(q, was, stage, n) == item_types(q, before, stage, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_same_types(q, was, before, stage, (n - 1) as nat);
+    }
+}
+
+/// What a stage makes has the columns of its shape.
+proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+        covers_stage(q, before, stage),
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    if stage.is is Extend {
+        lemma_same_types(q, was, before, stage, items_of(stage).len());
     }
 }
 
@@ -1104,6 +1142,7 @@ proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
         tables::shapes::shape_staged(q, of, n).columns == staged(q, of, n).columns,
         tables::shapes::shape_staged(q, of, n).open == staged(q, of, n).open,
         tables::shapes::shape_staged(q, of, n).stored == staged(q, of, n).stored,
+        tables::shapes::shape_staged(q, of, n).given == staged(q, of, n).given,
     decreases n,
 {
     let t = source(q, *of.source);
@@ -1119,14 +1158,14 @@ proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
         );
         assert(is == tables::shapes::shape_step(q, was, stage));
         assert(was.columns == before.columns && was.open == before.open && was.stored
-            == before.stored);
-        let made = step(q, before, stage);
-        assert(is.columns == made.columns && is.open == made.open && is.stored == made.stored);
+            == before.stored && was.given == before.given);
+        let made = after_stage(q, before, stage);
+        lemma_same_shape(q, was, before, stage);
         assert(staged(q, of, n) == (Tabled {
             columns: is.columns,
             open: is.open,
             stored: is.stored,
-            ..made
+            ..step(q, before, stage)
         }));
         assert(staged(q, of, n) == made);
     }
