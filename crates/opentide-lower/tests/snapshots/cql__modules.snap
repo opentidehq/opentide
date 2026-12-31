@@ -585,6 +585,10 @@ x =~ in(values=[a1])
 x =~ !in(values=[a1])
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[5,21],"not":{"at":[6,21],"settle":{"as":"string","at":[6,21],"missing":false,"op":"eq","test":{"at":[6,21],"field":"x"},"values":[{"at":[17,19],"const":"a1"}]}}}}},"profile":"cql/1"}
 
+## test of a bare word reads the field of that name
+test(expression=enabled)
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"settle":{"as":"string","at":[16,23],"missing":false,"op":"eq","test":{"at":[16,23],"field":"enabled"},"values":[{"at":[16,23],"const":"true"}]}}}},"profile":"cql/1"}
+
 ## test keeps the events its expression is true for
 test(a > b)
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"settle":{"as":"number","at":[5,10],"missing":false,"op":"gt","test":{"at":[5,6],"field":"a"},"values":[{"at":[9,10],"field":"b"}],"written":">"}}}},"profile":"cql/1"}

@@ -1639,8 +1639,29 @@ pub open spec fn cidr_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     }
 }
 
+/// `test()`: it "evaluates an arbitrary expression as a boolean value", and in it
+/// "unquoted strings are interpreted as field names" (functions-test), also behind
+/// `expression=`. No page gives it an assignment, or an expression with attributes.
+pub open spec fn test_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Option<bool>
+    decreases room(depth), 1nat, 0nat,
+{
+    if depth >= DEPTH {
+        None
+    } else {
+        match argument(args, "expression"@) {
+            Some(arg) => if arg.is is Expr || arg.is is Word {
+                Some(arg_truth(q, arg, depth + 1))
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
 /// The two texts of `text:contains()` and the like, as they stand to each other:
-/// both are expressions. A side without a value has no text.
+/// both are expressions. A side without a value has no text. A list is no "plain text,
+/// field values, or results of an expression" (functions-text-contains).
 pub open spec fn text_said(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: nat) -> Option<bool>
     decreases room(depth), 1nat, 0nat,
 {
@@ -1648,7 +1669,9 @@ pub open spec fn text_said(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: 
         None
     } else {
         match (argument(args, "string"@), argument(args, "substring"@)) {
-            (Some(a), Some(b)) => {
+            (Some(a), Some(b)) => if super::asks::is_list(a) || super::asks::is_list(b) {
+                None
+            } else {
                 let s = as_text(expr_arg(q, a, depth + 1));
                 let w = as_text(expr_arg(q, b, depth + 1));
                 Some(
@@ -1847,10 +1870,7 @@ pub open spec fn said(
     if depth >= DEPTH {
         None
     } else if name == "test"@ {
-        match argument(args, "expression"@) {
-            Some(arg) => Some(arg_truth(q, arg, depth + 1)),
-            None => None,
-        }
+        test_said(q, args, depth)
     } else if name == "in"@ {
         in_said(q, args)
     } else if name == "wildcard"@ {
