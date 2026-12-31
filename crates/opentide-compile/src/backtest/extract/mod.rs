@@ -12,6 +12,7 @@
 use std::time::Duration;
 
 use opentide_schema::platforms::PlatformId;
+use vstd::prelude::*;
 
 use super::NotModelled;
 use super::alert_model::AlertModel;
@@ -41,6 +42,8 @@ mod sysdig;
 pub mod unsupported;
 
 /// What a block says about when its rule runs and what it raises.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extracted {
     /// When the rule runs and what each run reads.
@@ -89,6 +92,7 @@ pub struct Extracted {
 }
 
 /// A block, read once: what its module says, and what a backtest replays.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Read {
     /// The rule's alert level.
@@ -110,6 +114,8 @@ fn no_key(platform: &str, vendor: &str) -> Unknown {
 }
 
 /// Why a block has no schedule and alert model to extract.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Unsupported {
     /// The function that extracts it is not filled in yet.
