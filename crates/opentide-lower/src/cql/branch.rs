@@ -5,10 +5,16 @@
 //! one filter and one `map` (`steps/calls/branches.rs`). Any other is lowered here.
 //!
 //! Where the filters of each branch come first, `$case` holds the number of a row's
-//! branch, the first whose filters the row meets. Each branch is a plan of its own
-//! over the rows with its number: its stages are lowered one after another, so that
-//! a value reads what the stages before it in the branch set, and no branch reads
-//! what another wrote. The result is the union of those plans.
+//! branch, the first whose filters the row meets. Where the branches then only assign,
+//! one filter keeps the rows that some branch takes, and each assignment of each branch
+//! is a `map` over them, which sets its field on the rows of that branch and leaves it on
+//! every other: the input is read once (`one_reading`). The end of the proof of this form
+//! and what each `map` makes of a row are in `steps/calls/branches/moves.rs`.
+//!
+//! With any other stage, each branch is a plan of its own over the rows with its number:
+//! its stages are lowered one after another, so that a value reads what the stages before
+//! it in the branch set, and no branch reads what another wrote. The result is the union of
+//! those plans.
 //!
 //! A filter after another stage may read what that stage set, and a row that it
 //! refuses falls to the next branch as it came to the statement. So the rows are
