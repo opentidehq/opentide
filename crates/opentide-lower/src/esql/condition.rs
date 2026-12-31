@@ -25,8 +25,8 @@ use super::condition_proof::{
 use super::expr::{Lower, Stands, pure_of};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    asked_parts, can_read, cols_of, const_agrees, is_a_condition, keeps, order_holds, proved,
-    read_at, seen_ask_one, seen_asks, seen_constant, seen_constant_of, seen_contradiction,
+    asked_parts, can_read, cols_of, const_agrees, in_of_casing, is_a_condition, keeps, order_holds,
+    proved, read_at, seen_ask_one, seen_asks, seen_constant, seen_constant_of, seen_contradiction,
     seen_gather_one, seen_gather_parts, seen_gone, seen_holds, seen_is_null_constant, seen_lone,
     seen_neutral, seen_null, seen_order, seen_plain, seen_read, seen_ruled_out, seen_same,
     seen_settled, seen_shares, seen_shares_with, seen_simplified, seen_tested, seen_with_true,
@@ -1340,6 +1340,7 @@ impl Lower<'_> {
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            r is Some ==> in_of_casing(*expr),
     )]
     fn open_in(&mut self, expr: &Expr, stands: Stands) -> Option<Predicate> {
         let (inner, negated) = match &expr.says {
