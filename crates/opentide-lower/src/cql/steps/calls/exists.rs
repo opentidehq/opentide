@@ -933,7 +933,7 @@ impl Lowerer<'_> {
             r is None ==> is_left(old(self).place(*cols), *call, old(self).depth as nat) || meaning::adds_fields(*call),
         decreases meaning::room(old(self).depth as nat), 2nat,
     )]
-    fn call_passes(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
+    pub(in crate::cql) fn call_passes(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let cond = self.filter_call(call, cols)?;
         if !cond.extracts.is_empty() {
             return None;

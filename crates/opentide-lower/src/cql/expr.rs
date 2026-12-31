@@ -65,11 +65,13 @@ use super::meaning::{
 use super::numbers::made::{lemma_double_is_real, lemma_double_kind};
 use super::passing::turned_on;
 #[cfg(verus_keep_ghost)]
-use super::place::{argument_worth, told_of};
+use super::place::{Told, argument_worth, told_of};
 #[cfg(verus_keep_ghost)]
 use super::seen::{Place, lemma_field_seen, lemma_seen, one_string};
 #[cfg(verus_keep_ghost)]
 use super::stages::read::calls::says_call;
+#[cfg(verus_keep_ghost)]
+use super::steps::calls::passed::is_left;
 use super::{Columns, DEPTH, Lowerer};
 
 /// The most operands one expression may chain.
@@ -277,9 +279,7 @@ proof fn lemma_filtered(q: Asked, expr: Expr, depth: nat)
     ensures
         ({
             let call = call_of(expr)->0;
-            meaning::value(q, expr, depth) == Value::Bool(
-                expression_holds(q, call, depth),
-            )
+            meaning::value(q, expr, depth) == Value::Bool(expression_holds(q, call, depth))
         }),
 {
 }
@@ -1814,40 +1814,65 @@ impl Lowerer<'_> {
             let ghost place = old(self).place(*cols);
             let ghost depth = old(self).depth as nat;
         }
-        // "No page says what `!` makes of" a `regex()` that keeps every event.
-        let kept = call.negated
-            && call.name.as_str() == "regex"
-            && !matches!(turned_on(call, "strict", true), Some(true));
-        let found = if kept {
-            None
-        } else {
-            self.filter_call(call, cols)
-        };
-        proof! { lemma_said_of(*call, depth); }
-        let test = match found {
-            Some(cond) if cond.extracts.is_empty() => Some(cond.test),
-            _ => None,
-        };
-        if let Some(test) = test {
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
-                    true_when(w, test, s, expression_holds(q, *call, depth) != call.negated) by {
-                    assert(call_said(q, *call, depth));
-                }
-            }
+        if let Some(test) = self.call_told(call, cols) {
             return self.as_negated(test, call);
         }
         let more = self.arguments(call, cols);
-        proof_decl! { let ghost values = |q: Asked| arg_values(q, args_of(*call), depth); }
+        proof_decl! { let ghost values = call_told_of(*call, depth); }
         proof_with! { Ghost(values) }
         let test = self.boxed_filter(call.at, call.name.as_str(), more, cols);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
                 true_when(w, test, s, expression_holds(q, *call, depth) != call.negated) by {
-                assert(says_so(q.env, call.name@, form_args(q, call.at) + values(q)));
+                lemma_vendors_hold(place, *call, depth, q);
             }
         }
         self.as_negated(test, call)
+    }
+
+    /// Whether a filter's call holds, before the `!` it may have, where that is said here.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                true_when(w, p, s, expression_holds(q, *call, old(self).depth as nat) != call.negated),
+            r is None ==> is_vendors(old(self).place(*cols), *call, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 3nat,
+    )]
+    fn call_told(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+        }
+        // "No page says what `!` makes of" a `regex()` that keeps every event.
+        if call.negated && call.name.as_str() == "regex" {
+            let strict = turned_on(call, "strict", true);
+            if !matches!(strict, Some(true)) {
+                proof! {
+                    reveal(crate::cql::passing::flag_unsaid);
+                    lemma_is_vendors(place, *call, depth);
+                }
+                return None;
+            }
+        }
+        let outcome = self.call_passes(call, cols);
+        proof! {
+            if outcome is None {
+                lemma_is_vendors(place, *call, depth);
+            }
+        }
+        let test = outcome?;
+        proof! {
+            lemma_said_of(*call, depth);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                true_when(w, test, s, expression_holds(q, *call, depth) != call.negated) by {
+                assert(call_said(q, *call, depth));
+            }
+        }
+        Some(test)
     }
 
     /// A call as it stands, with the `!` before it.
@@ -1870,7 +1895,7 @@ impl Lowerer<'_> {
             old(self).depth < DEPTH,
         ensures
             final(self).as_before(*old(self)),
-            told_of(old(self).place(*cols), r@, |q: Asked| arg_values(q, args_of(*call), old(self).depth as nat)),
+            told_of(old(self).place(*cols), r@, call_told_of(*call, old(self).depth as nat)),
         decreases room(old(self).depth as nat), 3nat,
     )]
     fn arguments(&mut self, call: &Call, cols: &Columns) -> Vec<Argument> {
@@ -1898,20 +1923,12 @@ impl Lowerer<'_> {
         ))]
         while i < call.args.len() {
             let (name, value) = &call.args[i];
-            self.depth += 1;
-            let of = self.arg_told(value, cols);
-            self.depth -= 1;
-            let of = placed::term(&self.s, of, value.at);
-            // The name of an argument is empty where the catalogue has none for it.
-            r.push(if name.as_str() == "" {
-                Argument::Of(of)
-            } else {
-                Argument::Named(name.clone(), of)
-            });
+            let told = self.argument_told(name, value, cols);
+            r.push(told);
             i += 1;
         }
         proof! {
-            let values = |q: Asked| arg_values(q, args_of(*call), depth);
+            let values = call_told_of(*call, depth);
             assert forall|q: Asked, w: World, s: Scope, j: int|
                 #![trigger place.sees(q, w, s), r@[j]]
                 place.sees(q, w, s) && 0 <= j < r@.len() implies argument_worth(w, r@[j], s, values(q)[j]) by {
@@ -1919,6 +1936,26 @@ impl Lowerer<'_> {
             }
         }
         r
+    }
+
+    /// One argument of a box, by its name where the catalogue has one for it.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
+                argument_worth(w, r, s, meaning::arg_value(q, *value, old(self).depth as nat + 1)),
+        decreases room(old(self).depth as nat), 2nat,
+    )]
+    fn argument_told(&mut self, name: &str, value: &Arg, cols: &Columns) -> Argument {
+        self.depth += 1;
+        let of = self.arg_told(value, cols);
+        self.depth -= 1;
+        let of = placed::term(&self.s, of, value.at);
+        let name = if name.is_empty() { "unnamed" } else { name };
+        Argument::Named(name.to_owned(), of)
     }
 
     /// What a box is told of one argument: its value, and of `[…]` those of its items.
@@ -2017,6 +2054,66 @@ impl Lowerer<'_> {
 
 verus! {
 
+/// Whether a filter's call holds where the vendor says so, asked with its arguments.
+#[verifier::opaque]
+spec fn is_vendors(of: Place, call: Call, depth: nat) -> bool {
+    forall|q: Asked|
+        q.cols == of.cols ==> (#[trigger] expression_holds(q, call, depth) != call.negated)
+            == says_so(
+            q.env,
+            call.name@,
+            form_args(q, call.at) + arg_values(q, args_of(call), depth),
+        )
+}
+
+/// The values of a call's arguments, of each row.
+spec fn call_told_of(call: Call, depth: nat) -> Told {
+    |q: Asked| arg_values(q, args_of(call), depth)
+}
+
+/// What the box of such a call says of a row.
+proof fn lemma_vendors_hold(of: Place, call: Call, depth: nat, q: Asked)
+    requires
+        is_vendors(of, call, depth),
+        q.cols == of.cols,
+    ensures
+        says_so(q.env, call.name@, form_args(q, call.at) + call_told_of(call, depth)(q)) == (
+        expression_holds(q, call, depth) != call.negated),
+{
+    reveal(is_vendors);
+}
+
+/// It does where nothing is said of it here, or its groups would be fields.
+proof fn lemma_is_vendors(of: Place, call: Call, depth: nat)
+    requires
+        depth < DEPTH,
+        ({
+            ||| is_left(of, call, depth)
+            ||| meaning::adds_fields(call)
+            ||| call.negated && call.name@ == "regex"@ && forall|q: Asked| #[trigger]
+                meaning::flag(q, args_of(call), "strict"@, true) != Some(true)
+        }),
+    ensures
+        is_vendors(of, call, depth),
+{
+    reveal(is_vendors);
+    lemma_said_of(call, depth);
+    assert forall|q: Asked| q.cols == of.cols implies (#[trigger] expression_holds(q, call, depth)
+        != call.negated) == says_so(
+        q.env,
+        call.name@,
+        form_args(q, call.at) + arg_values(q, args_of(call), depth),
+    ) by {
+        assert(is_left(of, call, depth) ==> !call_said(q, call, depth));
+        assert(call.negated && call.name@ == "regex"@ && meaning::flag(
+            q,
+            args_of(call),
+            "strict"@,
+            true,
+        ) != Some(true) || is_left(of, call, depth) || meaning::adds_fields(call));
+    }
+}
+
 /// A filter's call in an expression holds where it is said to, and where nothing is said
 /// of it, or its groups would be fields, where the vendor says so.
 proof fn lemma_said_of(call: Call, depth: nat)
@@ -2044,8 +2141,6 @@ proof fn lemma_said_of(call: Call, depth: nat)
                 }
             }),
 {
-    hide(form_args);
-    hide(arg_values);
 }
 
 /// What `!` gives is one of the two ways, or nothing.
