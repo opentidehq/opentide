@@ -520,11 +520,19 @@ pub open spec fn is_found(ctx: Ctx, rows: Seq<Found>) -> bool {
         }
 }
 
-/// The fields that `select` and `unselect` keep whatever they list. The page says that the
-/// Timestamp and Event columns display by default (select and unselect): the event's identity
-/// and its time.
+/// The fields that `select` and `unselect` keep whatever they list: "Google SecOps always returns
+/// the following core metadata fields, even if you omit them from `select` or include them in
+/// `unselect`: UDM events: `metadata.id`, `metadata.event_timestamp`, `metadata.enrichment_state`;
+/// ECG entities: `graph.metadata.entity_type`, `graph.metadata.interval.start_time`" (UDM search).
+/// The first two are the event's identity and its time. No UDM event has the fields of an entity.
 pub open spec fn is_mandatory(name: Text) -> bool {
-    name == "$id"@ || name == "$time"@
+    name == "$id"@ || name == "$time"@ || is_kept_field(name)
+}
+
+/// Those of them that are fields with a column of their own name.
+pub open spec fn is_kept_field(name: Text) -> bool {
+    name == "metadata.enrichment_state"@ || name == "metadata.entity_type"@ || name
+        == "metadata.interval.start_time"@
 }
 
 /// The names of a path, dotted.

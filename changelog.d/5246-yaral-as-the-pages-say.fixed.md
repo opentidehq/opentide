@@ -8,3 +8,4 @@
   - `window.median` and `window.range` give floats, of whole numbers too.
   - `window.last` takes no event without a value to sort by, where it took that one first.
   - `earliest` and `latest` give a time in microseconds. Whether it is cut or rounded to them is open.
+  - `select` and `unselect` of a search of single events keep `metadata.enrichment_state`, and of entities `metadata.entity_type` and the start of the interval.

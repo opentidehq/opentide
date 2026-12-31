@@ -319,6 +319,40 @@ impl Lowering<'_, '_> {
         }
     }
 
+    /// The input of a search of single events or entities, and the fields of it that the page
+    /// always returns. A join is not affected by `select`, the page says.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn mandatory(&self) -> &'static [&'static str] {
+        match self.inputs.as_slice() {
+            [one] if one.source == Source::Events => &["metadata.enrichment_state"],
+            [one] if one.source == Source::Graph => {
+                &["metadata.entity_type", "metadata.interval.start_time"]
+            }
+            _ => &[],
+        }
+    }
+
+    /// The fields that a search returns whatever `select` lists, beside those that it does.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn keep_mandatory(&mut self, set: &mut Vec<(String, Term)>, at: ByteSpan) {
+        let place = self.session.place(at);
+        for name in self.mandatory() {
+            if has_column(set, name) {
+                continue;
+            }
+            let column = format!("$whole.{name}");
+            let one = &mut self.inputs[0];
+            if one.source == Source::Graph {
+                one.table.insert((*name).to_owned());
+            }
+            one.set(0, &column, Term::field(name, None).at(place, &[]));
+            let value = self.named(0, &column, Ctx::Above).at(place, &[]);
+            set.push(((*name).to_owned(), value));
+        }
+    }
+
     /// The columns of events that `unselect` names. Of a map or a repeated field they are
     /// the whole and those that the query made of its keys and elements.
     // unproved(pending #5246)
@@ -352,6 +386,8 @@ impl Lowering<'_, '_> {
                 .iter()
                 .map(|(input, name)| self.carried(*input, name)),
         );
+        let kept = self.mandatory();
+        names.retain(|name| !kept.contains(&name.as_str()));
         names
     }
 
@@ -780,7 +816,11 @@ impl Lowering<'_, '_> {
         while i < parts.select.len() {
             let section = &parts.select[i];
             proof_decl! { let ghost before = *self; }
-            let set = self.set_of(&section.of, ctx);
+            #[cfg_attr(verus_keep_ghost, allow(unused_mut))]
+            let mut set = self.set_of(&section.of, ctx);
+            if matches!(ctx, Ctx::Above) {
+                self.keep_mandatory(&mut set, section.at);
+            }
             proof! {
                 if proved {
                     lemma_grows_on(first, before, *self);

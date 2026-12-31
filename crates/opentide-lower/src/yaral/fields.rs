@@ -1537,7 +1537,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             laid_out(old(self).depths@, message_at(old(self).source)) && beside(name@) && answers(term)
                 ==> laid_out(final(self).depths@, message_at(old(self).source)),
     )]
-    fn set(&mut self, depth: usize, name: &str, term: Term) {
+    pub(super) fn set(&mut self, depth: usize, name: &str, term: Term) {
         self.deepen(depth);
         proof! { assert(old(self).right() ==> self.right()); }
         proof_decl! { let ghost deep = *self; }
