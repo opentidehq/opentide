@@ -16,6 +16,7 @@ mod asks;
 mod branch;
 mod buckets;
 mod call;
+mod captures;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;
@@ -37,6 +38,7 @@ mod matches;
 pub mod meaning;
 mod names;
 mod numbers;
+mod passing;
 mod patterns;
 mod place;
 mod read;
