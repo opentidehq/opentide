@@ -5,14 +5,22 @@ use super::asked::{compares, followable, followed};
 #[cfg(verus_keep_ghost)]
 use super::chain;
 #[cfg(verus_keep_ghost)]
-use super::connected::{answers, lemma_is};
+use super::computed::{
+    asked_sign, asks_beside, carried_so, concluded_answer, concludes, is_computed,
+    lemma_beside_computed, lemma_kinds_boxed, script_answer,
+};
+#[cfg(verus_keep_ghost)]
+use super::connected::{answers, lemma_is, lemma_some_of, one_of_them};
+#[cfg(verus_keep_ghost)]
+use super::doubles::{equal_asked, is_followed, is_parted, one_zero, order_asked};
 #[cfg(verus_keep_ghost)]
 use super::kinds::is_sound;
 use super::kinds::{Kind, Over, as_indexed, is_above_zero, reads_minus_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::listed::lemma_pair;
 #[cfg(verus_keep_ghost)]
-use super::nulls::{field_name, one_names, sign_of};
+use super::nulls::{constant_answer, field_name, lacking, one_names, sign_of, some_lack};
+use super::nulls::{has_named_run, reads_places_only};
 #[cfg(verus_keep_ghost)]
 use super::planned::lemma_scaled_none;
 use super::planned::texts_in_order;
@@ -21,6 +29,8 @@ use super::planned::{
     holds_in, lemma_compare_answer, lemma_literals_values, lemma_numbers, lemma_units,
     order_of_numbers, order_of_units,
 };
+#[cfg(verus_keep_ghost)]
+use super::script::sign_value;
 use super::script::{Number, signed};
 #[cfg(verus_keep_ghost)]
 use super::script::{all_optional, views, went_on};
@@ -40,7 +50,11 @@ use super::{
 #[cfg(verus_keep_ghost)]
 use super::{asked_of, renamed, truth_of};
 #[cfg(verus_keep_ghost)]
+use crate::eql::admits;
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::conditions::only_places;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
     another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order,
@@ -51,7 +65,7 @@ use crate::eql::meaning::conditions::{
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{are_picks, literal_in, names_a_field, reads, type_in};
+use crate::eql::meaning::values::{are_picks, literal_in, names_a_field, needed, reads, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{
     Asked, asked, column_of, is_mapped, kind as column_kind, open_name, read_as, value_of,
@@ -62,13 +76,15 @@ use crate::eql::value::{Literal, Reading, java_double};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Op, Predicate};
+use crate::form::{Op, Predicate, Term};
 use crate::index::{Order, Val, equal, ordered, test};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{
     Stands, Written, all_stand, beside, compared, is_beside, is_literal, is_one, is_ranged, itself,
     op_of, stands,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, true_when};
 #[cfg(verus_keep_ghost)]
@@ -848,10 +864,24 @@ impl Lower<'_> {
         if is_negated(left) && matches!(literal, Some(Literal::Text(_) | Literal::Bool(_))) {
             return self.not_followed(left, right, sign);
         }
+        // What is a constant where no index has the optional places that it reads.
+        if reads_places_only(left)
+            || !reads_a_field(left) && literal_of(left).is_none() && has_named_run(left)
+        {
+            return self.not_followed(left, right, sign);
+        }
         // A field whose type nobody gave beside minus zero, which its mapping decides, also
         // after a sign has gone over to the number, and also of what the query computes: a
         // box of this comparison, whatever sign the field stands under.
         if self.is_minus_zero_unknown(left, right, literal.as_ref()) {
+            return self.not_followed(left, right, sign);
+        }
+        // What a factor that goes over leaves unsaid, and a number of 2^53 or more beside
+        // what a script computes, which Elasticsearch may compare as doubles.
+        if let Some(number @ (Literal::Int(_) | Literal::Real(..))) = &literal
+            && literal_of(left).is_none()
+            && self.is_unsaid(left, right, number)
+        {
             return self.not_followed(left, right, sign);
         }
         // A sign before what reads a field goes over to the literal.
@@ -1088,59 +1118,314 @@ impl Lower<'_> {
     }
 
     /// What a script computes beside a literal, whatever stood before it settled.
-    // unproved(pending #5241): it is the end of `beside_value`, whose contract stands for it
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            is_sound(literal),
+            !(literal.means() is Null),
+            is_computed(*left, literal.means()),
+            is_followed(itself(literal.means())),
+            literal_in(*right) matches Some(w) && !(w is Null),
+        ensures
+            followed(*old(self), *final(self)),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> answers(
+                    w,
+                    r,
+                    at,
+                    script_answer(q, old(self).asking, *left, sign, literal.means()),
+                ),
+    )]
     fn beside_computed(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        proof_decl! { let ghost (written, v) = (literal.means(), itself(literal.means())); }
         let minus = is_minus_zero(&literal);
         let literal = if minus {
             Literal::Real(0.0, "0.0".to_owned())
         } else {
             literal
         };
+        proof! {
+            assert(itself(literal.means()) == one_zero(v));
+        }
         self.start(true);
         self.reads.signs = literal.is_zero();
+        proof_decl! { let ghost start = *self; }
         let Number {
             val: of,
             sign: zeros,
         } = self.number(left);
+        proof_decl! { let ghost (read, term, carried) = (*self, of.term, zeros); }
         // Of what is computed and of a literal of another type, neither `==`
         // nor `!=` is true.
         if !reads_a_field(left) && literal_of(left).is_none() && of_other_kinds(of.ty, literal.ty())
         {
-            return self.not_followed(left, right, sign);
+            let r = self.not_followed(left, right, sign);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                    old(self).fits(q, w, at) implies answers(
+                        w,
+                        r,
+                        at,
+                        Some(meaning::asked(q, text_of_sign(sign), old(self).asking)),
+                    ) by {
+                    assert(start.fits(q, w, at));
+                    assert(read.fits(q, w, at));
+                }
+                lemma_kinds_boxed(*old(self), start, r, *left, sign, written, of.ty, carried is Some);
+            }
+            return r;
         }
-        let readings = self.readings(&of, &literal);
+        let holds = self.literal_beside(left, &of, zeros, sign, &literal, minus);
+        proof_decl! { let ghost (last, asker) = (holds, *self); }
+        let r = self.concluded(left, right, sign, holds);
+        proof! {
+            lemma_beside_computed(*old(self), start, read, asker, *left, sign, written, of.ty, term, carried, last, r);
+        }
+        r
+    }
+
+    /// Whether a computed value stands to a literal as `==` or an order says.
+    #[verus_spec(r =>
+        requires
+            plainly(of.term.formal()),
+            !(literal.means() is Null),
+            itself(literal.means()) != MeansValue::Real(0x8000_0000_0000_0000u64),
+            minus ==> itself(literal.means()) == MeansValue::Real(0u64),
+        ensures
+            followed(*old(self), *final(self)),
+            final(self).reads == old(self).reads,
+            old(self).reads.script is Some ==> asks_beside(
+                r,
+                of.term,
+                zeros,
+                asked_sign(sign),
+                if minus { MeansValue::Real(0x8000_0000_0000_0000u64) } else { itself(literal.means()) },
+            ),
+    )]
+    fn literal_beside(
+        &mut self,
+        left: &Expr,
+        of: &Val,
+        zeros: Option<Term>,
+        sign: Sign,
+        literal: &Literal,
+        minus: bool,
+    ) -> Predicate {
+        let readings = self.readings(of, literal);
         if matches!(sign, Sign::Eq | Sign::Ne) {
-            let is = equal(&of, &literal, readings);
-            let holds = match zeros {
-                Some(zeros) => Predicate::all(vec![is, signed(zeros, minus)]),
-                None if minus => self.never(left),
-                None => is,
-            };
-            let is = self.answered(holds, false);
-            return Self::turned(is, sign == Sign::Ne);
+            return self.equal_beside(left, of, zeros, literal, minus, readings);
         }
-        // Java puts minus zero before zero, and a module takes them for one.
+        proof_decl! { let ghost carried = zeros; }
+        let r = self.placed_beside(of, zeros, sign, literal, minus, readings);
+        proof! {
+            if self.reads.script is Some {
+                lemma_placed_asks(r, of.term, carried, sign, minus, itself(literal.means()));
+            }
+        }
+        r
+    }
+
+    /// What a script answers that `holds` of what it goes through: an order has no answer
+    /// where no index has a field of it, nor of a constant without a value.
+    #[verus_spec(r =>
+        requires
+            old(self).reads.script is Some,
+            literal_in(*right) matches Some(w) && !(w is Null),
+        ensures
+            followed(*old(self), *final(self)),
+            concludes(*old(self), r, *left, sign, holds),
+    )]
+    fn concluded(&mut self, left: &Expr, right: &Expr, sign: Sign, holds: Predicate) -> Cond {
+        proof_decl! { let ghost last = holds; }
+        let found = self.answered(holds, false);
+        proof_decl! { let ghost (was, asker) = (found, *self); }
+        let equality = matches!(sign, Sign::Eq | Sign::Ne);
+        let r = if equality {
+            Self::turned(found, matches!(sign, Sign::Ne))
+        } else if reads_a_field(left) {
+            Cond {
+                holds: found.holds,
+                has: self.has_mapped(left),
+                safe: true,
+            }
+        } else {
+            self.of_constants(found, &[left, right], false)
+        };
+        proof! {
+            let of = seq![left, right];
+            lemma_literal_no_name(*right);
+            assert(of[0] == left && of[1] == right);
+            assert(!names_a_field(*left) ==> !one_names(of));
+            assert forall|q: Asked, w: World, at: Scope, t: bool|
+                #![trigger old(self).fits(q, w, at), true_when(w, was.holds, at, t)]
+                old(self).fits(q, w, at) && true_when(w, was.holds, at, t) && (
+                    is_order(sign) && names_a_field(*left) && !mapped_in(q, *left) ==> !t) implies answers(
+                    w, r, at, concluded_answer(q, *left, sign, t)) by {
+                assert(asker.fits(q, w, at));
+                assert(answers(w, was, at, Some(t)));
+                if is_order(sign) && !names_a_field(*left) {
+                    lemma_two_constants(q, left, right);
+                    assert(answers(w, r, at, constant_answer(q, of, false, t)));
+                }
+            }
+        }
+        r
+    }
+
+    /// Whether a computed value is a literal, with the sign of a zero.
+    #[verus_spec(r =>
+        requires
+            plainly(of.term.formal()),
+            !(literal.means() is Null),
+            itself(literal.means()) != MeansValue::Real(0x8000_0000_0000_0000u64),
+            minus ==> itself(literal.means()) == MeansValue::Real(0u64),
+        ensures
+            followed(*old(self), *final(self)),
+            final(self).reads == old(self).reads,
+            old(self).reads.script is Some && all_stand(readings@, seq![Stands::Value(itself(literal.means()))])
+                ==> asks_beside(r, of.term, zeros, Sign::Eq, if minus { MeansValue::Real(0x8000_0000_0000_0000u64) } else { itself(literal.means()) }),
+    )]
+    fn equal_beside(
+        &mut self,
+        left: &Expr,
+        of: &Val,
+        zeros: Option<Term>,
+        literal: &Literal,
+        minus: bool,
+        readings: Vec<Reading>,
+    ) -> Predicate {
+        proof_decl! {
+            let ghost (made, v) = (readings@, itself(literal.means()));
+            let ghost ss = seq![Stands::Value(v)];
+        }
+        let is = equal(of, literal, readings);
+        proof_decl! { let ghost first = is; }
+        proof! {
+            assert forall|w: World, at: Scope, x: MeansValue|
+                #![trigger worth(w, of.term, at, x)]
+                admits(w.module, w.env) && worth(w, of.term, at, x) && all_stand(made, ss) implies true_when(
+                    w, first, at, compared(w.env, w.module.tokenizers, means::Op::Eq, x, v)) by {
+                lemma_one_reading(w.env, w.module.tokenizers, MeansValue::Time(w.run.now), x, of.ty, Order::Lt, v, false);
+            }
+        }
+        let Some(zeros) = zeros else {
+            if minus {
+                let r = self.never(left);
+                proof! { lemma_equal_asks(r, of.term, None, minus, v); }
+                return r;
+            }
+            proof! {
+                if all_stand(made, ss) { lemma_equal_asks(is, of.term, None, minus, v); }
+            }
+            return is;
+        };
+        let under = signed(zeros, minus);
+        proof_decl! { let ghost last = under; }
+        let r = Predicate::all(vec![is, under]);
+        proof! {
+            if all_stand(made, ss) {
+                assert forall|w: World, at: Scope, x: MeansValue, under: Option<bool>|
+                    #![trigger worth(w, of.term, at, x), carried_so(w, Some(zeros), at, under)]
+                    admits(w.module, w.env) && worth(w, of.term, at, x) && carried_so(w, Some(zeros), at, under)
+                        implies true_when(w, r, at, equal_so(w, x, v, minus, under)) by {
+                    let is_equal = compared(w.env, w.module.tokenizers, means::Op::Eq, x, v);
+                    assert(true_when(w, first, at, is_equal));
+                    assert(true_when(w, last, at, under->0 == minus));
+                    lemma_pair(w, r, seq![first, last], at, is_equal, under->0 == minus);
+                }
+                lemma_equal_asks(r, of.term, Some(zeros), minus, v);
+            }
+        }
+        r
+    }
+
+    /// Whether a computed value is before or after a literal. Java puts minus zero before
+    /// zero, and a module takes them for one: where the literal is one of them and a sign is
+    /// carried, a zero is before it or after it by its sign.
+    #[verus_spec(r =>
+        requires
+            plainly(of.term.formal()),
+            !(literal.means() is Null),
+            is_order(sign),
+            !minus ==> itself(literal.means()) != MeansValue::Real(0x8000_0000_0000_0000u64),
+        ensures
+            self.reads.script is Some ==> forall|w: World, at: Scope, x: MeansValue, under: Option<bool>|
+                #![trigger worth(w, of.term, at, x), carried_so(w, zeros, at, under)]
+                admits(w.module, w.env) && worth(w, of.term, at, x) && carried_so(w, zeros, at, under)
+                    && all_stand(readings@, seq![Stands::Value(itself(literal.means()))]) ==> true_when(
+                    w,
+                    r,
+                    at,
+                    placed_so(w, x, itself(literal.means()), minus, under, sign),
+                ),
+    )]
+    fn placed_beside(
+        &self,
+        of: &Val,
+        zeros: Option<Term>,
+        sign: Sign,
+        literal: &Literal,
+        minus: bool,
+        readings: Vec<Reading>,
+    ) -> Predicate {
+        let version = self.unknown("version", None);
+        let below = matches!(sign, Sign::Lt | Sign::Le);
         let parted = matches!(
             (sign, minus),
             (Sign::Lt | Sign::Ge, false) | (Sign::Le | Sign::Gt, true)
         );
-        let below = matches!(sign, Sign::Lt | Sign::Le);
-        let zeros = zeros.filter(|_| parted);
-        let order = match (parted, below) {
-            (false, _) => order(sign),
-            (true, true) if zeros.is_some() => Order::Le,
-            (true, true) => Order::Lt,
-            (true, false) => Order::Ge,
+        proof_decl! {
+            let ghost made = readings@;
+            let ghost v = itself(literal.means());
+            let ghost ss = seq![Stands::Value(v)];
+        }
+        if !parted {
+            let r = ordered(of, order(sign), literal, readings, &version);
+            proof! { lemma_plain_order(*of, zeros, sign, v, minus, made, version.name(), r, order_of(sign)); }
+            return r;
+        }
+        let Some(zeros) = zeros else {
+            let order = if below { Order::Lt } else { Order::Ge };
+            let r = ordered(of, order, literal, readings, &version);
+            proof! { lemma_plain_order(*of, None, sign, v, minus, made, version.name(), r, order); }
+            return r;
         };
-        let version = self.unknown("version", None);
-        let is = ordered(&of, order, &literal, readings, &version);
-        let holds = match zeros {
-            Some(zeros) => Predicate::all(vec![is, signed(zeros, below)]),
-            None => is,
-        };
-        let of = self.answered(holds, true);
-        self.of_constants(of, &[left, right], false)
+        let strict = if below { Order::Lt } else { Order::Gt };
+        let apart = ordered(of, strict, literal, readings, &version);
+        let zero = equal(of, literal, self.readings(of, literal));
+        proof_decl! { let ghost (carried, first, is_zero) = (zeros, apart, zero); }
+        let under = signed(zeros, below);
+        proof_decl! { let ghost last = under; }
+        let beside = Predicate::all(vec![zero, under]);
+        proof_decl! { let ghost second_one = beside; }
+        let r = Predicate::some_of(vec![apart, beside]);
+        proof! {
+            if self.reads.script is Some {
+                assert forall|w: World, at: Scope, x: MeansValue, under: Option<bool>|
+                    #![trigger worth(w, of.term, at, x), carried_so(w, Some(carried), at, under)]
+                    admits(w.module, w.env) && worth(w, of.term, at, x) && carried_so(w, Some(carried), at, under)
+                        && all_stand(made, ss) implies true_when(w, r, at, placed_so(w, x, v, minus, under, sign)) by {
+                    let own = w.module.tokenizers;
+                    let below_zero = under->0;
+                    lemma_one_reading(w.env, own, MeansValue::Time(w.run.now), x, of.ty, strict, v, second(w.env, version.name()));
+                    let is_apart = compared(w.env, own, op_of(strict), x, v);
+                    let is_equal = compared(w.env, own, means::Op::Eq, x, v);
+                    assert(true_when(w, first, at, is_apart));
+                    assert(true_when(w, is_zero, at, is_equal));
+                    assert(true_when(w, last, at, below_zero == below));
+                    lemma_pair(w, second_one, seq![is_zero, last], at, is_equal, below_zero == below);
+                    let hold = seq![is_apart, is_equal && below_zero == below];
+                    let of_all = seq![first, second_one];
+                    assert forall|i: int| 0 <= i < of_all.len() implies true_when(w, #[trigger] of_all[i], at, hold[i]) by {}
+                    lemma_some_of(w, r, of_all, at, hold);
+                    assert(one_of_them(hold) == (is_apart || is_equal && below_zero == below)) by {
+                        assert(hold[0] == is_apart);
+                        assert(hold[1] == (is_equal && below_zero == below));
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// A condition beside what is no field. It is equal to `true`, `false` or
@@ -1191,8 +1476,54 @@ impl Lower<'_> {
         }
     }
 
+    /// Whether an index has a field that it names, where that is not known.
+    #[verus_spec(r =>
+        requires
+            names_a_field(*of),
+        ensures
+            r is None ==> forall|q: Asked| #[trigger] mapped_in(q, *of),
+            r matches Some(has) ==> forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> true_when(w, has, at, mapped_in(q, *of)),
+    )]
+    fn has_mapped(&self, of: &Expr) -> Option<Predicate> {
+        proof! {
+            if anywhere(*of, is_sure()) {
+                assert forall|q: Asked| #[trigger] mapped_in(q, *of) by {
+                    lemma_sure_mapped(q, *of);
+                }
+            }
+        }
+        if reads_a_sure_field(of) {
+            None
+        } else {
+            let fields = fields_in(of);
+            let mut names: Vec<String> = Vec::new();
+            let mut n = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    n <= fields@.len(),
+                    names@.len() == n,
+                    forall|i: int| 0 <= i < n ==> (#[trigger] names@[i])@ == fields@[i].0@,
+                decreases fields@.len() - n,
+            ))]
+            while n < fields.len() {
+                names.push(fields[n].0.clone());
+                n += 1;
+            }
+            proof! {
+                assert forall|q: Asked| mapped_in(q, *of) == #[trigger] any_mapped(q, names@) by {
+                    lemma_unmapped(q, *of, fields@, names@);
+                }
+            }
+            Some(self.mapped(names.as_slice()))
+        }
+    }
+
     /// False where an index has a field that it names, and no answer else.
     #[verus_spec(r =>
+        requires
+            names_a_field(*of),
         ensures
             followed(*old(self), *final(self)),
             forall|q: Asked, w: World, at: Scope|
@@ -1219,30 +1550,7 @@ impl Lower<'_> {
                 lemma_never(start, read, *of, last, holds, q, w, at);
             }
         }
-        let has = if reads_a_sure_field(of) {
-            None
-        } else {
-            let fields = fields_in(of);
-            let mut names: Vec<String> = Vec::new();
-            let mut n = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    n <= fields@.len(),
-                    names@.len() == n,
-                    forall|i: int| 0 <= i < n ==> (#[trigger] names@[i])@ == fields@[i].0@,
-                decreases fields@.len() - n,
-            ))]
-            while n < fields.len() {
-                names.push(fields[n].0.clone());
-                n += 1;
-            }
-            proof! {
-                assert forall|q: Asked| mapped_in(q, *of) == #[trigger] any_mapped(q, names@) by {
-                    lemma_unmapped(q, *of, fields@, names@);
-                }
-            }
-            Some(self.mapped(names.as_slice()))
-        };
+        let has = self.has_mapped(of);
         let r = Cond {
             holds,
             has,
@@ -1252,9 +1560,6 @@ impl Lower<'_> {
             assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
                 old(self).fits(q, w, at) implies answers(w, r, at, falsely(q, *of)) by {
                 assert(self.fits(q, w, at));
-                if anywhere(*of, is_sure()) {
-                    lemma_sure_mapped(q, *of);
-                }
             }
         }
         r
@@ -1374,6 +1679,221 @@ impl Lower<'_> {
 }
 
 verus! {
+
+/// Whether a computed value is a literal, as the module asks it: `v` is the literal, 0 in the
+/// place of a minus zero.
+spec fn equal_so(w: World, x: MeansValue, v: MeansValue, minus: bool, under: Option<bool>) -> bool {
+    equal_asked(
+        compared(w.env, w.module.tokenizers, means::Op::Eq, x, v),
+        under,
+        if minus {
+            MeansValue::Real(0x8000_0000_0000_0000u64)
+        } else {
+            v
+        },
+    )
+}
+
+/// A constant and a literal lack a value where the constant does.
+proof fn lemma_two_constants(q: Asked, left: &Expr, right: &Expr)
+    requires
+        literal_in(*right) matches Some(w) && !(w is Null),
+    ensures
+        some_lack(q, seq![left, right]) == !there(meaning::conditions::constant(q, *left)),
+{
+    let of = seq![left, right];
+    assert(of[0] == left && of[1] == right);
+    assert(!lacking(q, of, 1));
+    if !there(meaning::conditions::constant(q, *left)) {
+        assert(lacking(q, of, 0));
+    }
+}
+
+/// A test that says so of each value asks what is asked of a script.
+proof fn lemma_equal_asks(r: Predicate, term: Term, zeros: Option<Term>, minus: bool, v: MeansValue)
+    requires
+        v != MeansValue::Real(0x8000_0000_0000_0000u64),
+        minus ==> v == MeansValue::Real(0u64),
+        forall|w: World, at: Scope, x: MeansValue, under: Option<bool>|
+            #![trigger worth(w, term, at, x), carried_so(w, zeros, at, under)]
+            admits(w.module, w.env) && worth(w, term, at, x) && carried_so(w, zeros, at, under)
+                ==> true_when(w, r, at, equal_so(w, x, v, minus, under)),
+    ensures
+        asks_beside(
+            r,
+            term,
+            zeros,
+            Sign::Eq,
+            if minus {
+                MeansValue::Real(0x8000_0000_0000_0000u64)
+            } else {
+                v
+            },
+        ),
+{
+}
+
+/// The same of an order.
+proof fn lemma_placed_asks(
+    r: Predicate,
+    term: Term,
+    zeros: Option<Term>,
+    sign: Sign,
+    minus: bool,
+    v: MeansValue,
+)
+    requires
+        is_order(sign),
+        v != MeansValue::Real(0x8000_0000_0000_0000u64),
+        minus ==> v == MeansValue::Real(0u64),
+        forall|w: World, at: Scope, x: MeansValue, under: Option<bool>|
+            #![trigger worth(w, term, at, x), carried_so(w, zeros, at, under)]
+            admits(w.module, w.env) && worth(w, term, at, x) && carried_so(w, zeros, at, under)
+                ==> true_when(w, r, at, placed_so(w, x, v, minus, under, sign)),
+    ensures
+        asks_beside(
+            r,
+            term,
+            zeros,
+            sign,
+            if minus {
+                MeansValue::Real(0x8000_0000_0000_0000u64)
+            } else {
+                v
+            },
+        ),
+{
+}
+
+/// Whether a computed value is before or after a literal, as the module asks it: `v` is the
+/// literal, 0 in the place of a minus zero.
+spec fn placed_so(
+    w: World,
+    x: MeansValue,
+    v: MeansValue,
+    minus: bool,
+    under: Option<bool>,
+    sign: Sign,
+) -> bool {
+    order_asked(
+        |op: means::Op| compared(w.env, w.module.tokenizers, op, x, v),
+        under,
+        sign,
+        if minus {
+            MeansValue::Real(0x8000_0000_0000_0000u64)
+        } else {
+            v
+        },
+    )
+}
+
+/// Beside one value an order and `==` are those of that value.
+proof fn lemma_one_reading(
+    e: Env,
+    own: Map<Seq<char>, Seq<char>>,
+    now: MeansValue,
+    x: MeansValue,
+    ty: Ty,
+    order: Order,
+    v: MeansValue,
+    as_version: bool,
+)
+    ensures
+        is_ranged(e, own, now, x, ty, order, v, seq![Stands::Value(v)], as_version) == compared(
+            e,
+            own,
+            op_of(order),
+            x,
+            v,
+        ),
+        is_literal(e, own, x, ty, v, seq![Stands::Value(v)]) == compared(
+            e,
+            own,
+            means::Op::Eq,
+            x,
+            v,
+        ),
+{
+    let ss = seq![Stands::Value(v)];
+    assert(ss[0] == Stands::Value(v));
+    assert(is_beside(e, own, now, x, ty, order, v, ss[0]) == compared(e, own, op_of(order), x, v));
+    assert(is_one(e, own, x, ty, v, ss[0]) == compared(e, own, means::Op::Eq, x, v));
+}
+
+/// An order that needs no sign.
+proof fn lemma_plain_order(
+    of: Val,
+    zeros: Option<Term>,
+    sign: Sign,
+    v: MeansValue,
+    minus: bool,
+    made: Seq<Reading>,
+    why: Seq<char>,
+    r: Predicate,
+    order: Order,
+)
+    requires
+        is_order(sign),
+        order == if !is_parted(sign, minus) {
+            order_of(sign)
+        } else if sign is Lt || sign is Le {
+            Order::Lt
+        } else {
+            Order::Ge
+        },
+        is_parted(sign, minus) ==> zeros is None,
+        !minus ==> v != MeansValue::Real(0x8000_0000_0000_0000u64),
+        forall|ss: Seq<Stands>, w: World, at: Scope, x: MeansValue|
+            #![trigger all_stand(made, ss), worth(w, of.term, at, x)]
+            admits(w.module, w.env) && all_stand(made, ss) && worth(w, of.term, at, x)
+                ==> true_when(
+                w,
+                r,
+                at,
+                is_ranged(
+                    w.env,
+                    w.module.tokenizers,
+                    MeansValue::Time(w.run.now),
+                    x,
+                    of.ty,
+                    order,
+                    v,
+                    ss,
+                    second(w.env, why),
+                ),
+            ),
+    ensures
+        forall|w: World, at: Scope, x: MeansValue, under: Option<bool>|
+            #![trigger worth(w, of.term, at, x), carried_so(w, zeros, at, under)]
+            admits(w.module, w.env) && worth(w, of.term, at, x) && carried_so(w, zeros, at, under)
+                && all_stand(made, seq![Stands::Value(v)]) ==> true_when(
+                w,
+                r,
+                at,
+                placed_so(w, x, v, minus, under, sign),
+            ),
+{
+    assert forall|w: World, at: Scope, x: MeansValue, under: Option<bool>|
+        #![trigger worth(w, of.term, at, x), carried_so(w, zeros, at, under)]
+        admits(w.module, w.env) && worth(w, of.term, at, x) && carried_so(w, zeros, at, under)
+            && all_stand(made, seq![Stands::Value(v)]) implies true_when(
+        w,
+        r,
+        at,
+        placed_so(w, x, v, minus, under, sign),
+    ) by {
+        lemma_one_reading(
+            w.env,
+            w.module.tokenizers,
+            MeansValue::Time(w.run.now),
+            x,
+            of.ty,
+            order,
+            v,
+            second(w.env, why),
+        );
+    }
+}
 
 /// Whether `r` is what the meaning says of two sides of which not only the right
 /// one reads a field.
@@ -2541,12 +3061,7 @@ proof fn lemma_values_unboxed(
                 ),
             )
         } else {
-            meaning::conditions::constants(
-                q,
-                meaning::conditions::constant(q, left),
-                sign,
-                meaning::conditions::planned(q, right),
-            )
+            meaning::conditions::both_constant(q, left, sign, right)
         },
 {
     hide(boxed_run);
@@ -2555,7 +3070,7 @@ proof fn lemma_values_unboxed(
     hide(meaning::conditions::computed_beside);
     hide(meaning::conditions::minus_zero_unknown);
     hide(meaning::conditions::beside_constant);
-    hide(meaning::conditions::constants);
+    hide(meaning::conditions::both_constant);
     hide(meaning::conditions::constant);
     hide(meaning::conditions::planned);
     hide(meaning::conditions::nulled);
@@ -2594,7 +3109,7 @@ proof fn lemma_field_values(
     hide(meaning::conditions::computed_beside);
     hide(meaning::conditions::minus_zero_unknown);
     hide(meaning::conditions::beside_constant);
-    hide(meaning::conditions::constants);
+    hide(meaning::conditions::both_constant);
     hide(meaning::conditions::nulled);
     hide(unordered);
     hide(mapped_in);
@@ -2625,12 +3140,7 @@ proof fn lemma_field_unmapped(q: Asked, left: Expr, sign: Sign, right: Expr, of:
         literal_in(right) == Some(of),
     ensures
         !mapped_in(q, right),
-        meaning::conditions::constants(
-            q,
-            meaning::conditions::constant(q, left),
-            sign,
-            meaning::conditions::planned(q, right),
-        ) == Some(found(q, left, sign, of)),
+        meaning::conditions::both_constant(q, left, sign, right) == Some(found(q, left, sign, of)),
 {
     lemma_field_bare(q, left);
     lemma_null_written(right);
@@ -2646,6 +3156,9 @@ proof fn lemma_field_unmapped(q: Asked, left: Expr, sign: Sign, right: Expr, of:
         lemma_absent_constant(q, left);
     }
     lemma_nothing(q, field_name(left), type_in(q, left), of);
+    assert(!meaning::conditions::meets(q, MeansValue::Missing, Sign::Eq, itself(of))) by {
+        super::computed::lemma_missing_meets(q, Sign::Eq, itself(of));
+    }
     assert(sign is Eq || sign is Ne);
     assert(field_kind(q, field_name(left), type_in(q, left)) is Float ==> type_in(
         q,
@@ -2704,7 +3217,25 @@ proof fn lemma_nothing(q: Asked, name: Seq<char>, ty: Ty, of: Written)
     ) by {}
 }
 
+/// A field is no place alone, and nothing is computed of it beside a number.
+proof fn lemma_field_said(q: Asked, left: Expr, right: Expr)
+    requires
+        left.says is Field,
+    ensures
+        !only_places(left),
+        !meaning::conditions::unsaid_beside(q, left, right),
+        names_a_field(left),
+{
+    let name = field_name(left);
+    assert(needed(left) =~= seq![name]);
+    assert(needed(left)[0] == name);
+    assert(needed(left).contains(name));
+    assert(meaning::conditions::product(left) is None);
+}
+
 /// No other box is made of it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(20)]
 proof fn lemma_field_unboxed(
     q: Asked,
     whole: Expr,
@@ -2729,8 +3260,12 @@ proof fn lemma_field_unboxed(
         !meaning::conditions::unsure_text_order(q, left, sign, right),
         !meaning::conditions::scaled_beside(q, left, right),
 {
+    hide(only_places);
+    hide(meaning::conditions::unsaid_beside);
+    hide(meaning::conditions::names_on_the_way);
     reveal(meaning::conditions::unsure_text_order);
     reveal(meaning::conditions::scaled_beside);
+    lemma_field_said(q, left, right);
     lemma_field_bare(q, left);
     lemma_null_written(right);
     assert(!planned_null(left)) by {
