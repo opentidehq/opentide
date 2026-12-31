@@ -39,7 +39,7 @@ use super::super::expr::{has_value, vendors_worth};
 use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{
-    duration_given, is_math, math_given, math_of, round_given, round_of,
+    duration_given, is_math, math_given, math_of, round_given, round_of, subnet_given,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::texts::{
@@ -109,6 +109,8 @@ pub(super) enum Leaf {
     Pair(Pair),
     /// `duration()`.
     Lasting,
+    /// `subnet()`.
+    Subnet,
 }
 
 /// What a parameter writes where a whole number is asked for.
@@ -183,6 +185,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Replace)
     } else if name == "duration"@ {
         Some(Leaf::Lasting)
+    } else if name == "subnet"@ {
+        Some(Leaf::Subnet)
     } else if pair_of(name) is Some {
         Some(Leaf::Pair(pair_of(name)->0))
     } else {
@@ -211,6 +215,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Part => split_string_given(q, args),
         Leaf::Replace => replace_given(q, args),
         Leaf::Lasting => duration_given(q, args),
+        Leaf::Subnet => subnet_given(q, args),
     }
 }
 
@@ -301,6 +306,7 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
         Leaf::Replace => of == "field"@ || of == "regex"@ || of == "replacement"@ || of == "with"@
             || of == "flags"@,
         Leaf::Lasting => of == "duration"@,
+        Leaf::Subnet => of == "field"@ || of == "bits"@,
         Leaf::Pair(pair) => of == first_of(pair) || of == second_of(pair),
     }
 }
@@ -623,6 +629,7 @@ proof fn lemma_one_string_given(
     hide(text_length_given);
     hide(substring_given);
     hide(trim_given);
+    hide(subnet_given);
     match leaf {
         Leaf::Math | Leaf::Round => lemma_one_number(q, leaf, name, args, depth),
         Leaf::Time(_) | Leaf::Now | Leaf::Start | Leaf::End => {
@@ -630,6 +637,7 @@ proof fn lemma_one_string_given(
         },
         Leaf::Replace => lemma_one_replaced(q, args),
         Leaf::Pair(pair) => lemma_one_of_pair(q, pair, name, args),
+        Leaf::Subnet => super::super::numbers::subnets::lemma_one_subnet(q, args),
         _ => {},
     }
 }
@@ -685,6 +693,8 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Replace)
     } else if name == "duration" {
         Some(Leaf::Lasting)
+    } else if name == "subnet" {
+        Some(Leaf::Subnet)
     } else {
         let of = pair(name)?;
         Some(Leaf::Pair(of))
@@ -968,8 +978,28 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Part => fits_parts(call),
         Leaf::Replace => fits_replace(call),
         Leaf::Lasting => fits_lasting(call),
+        Leaf::Subnet => fits_subnet(call),
         Leaf::Pair(pair) => fits_pair(call, pair),
     }
+}
+
+/// The same of `subnet()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Subnet),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_subnet(call: &Call) -> bool {
+    let of = ["field", "bits", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "field"@ && n[1]@ == "bits"@ && n[2]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
 }
 
 /// The side that `text:trim()` writes, both when it writes none.
@@ -1209,6 +1239,7 @@ impl Lowerer<'_> {
             Leaf::Round => self.round(call, cols, boxed),
             Leaf::Math => self.math_one(call, cols, boxed),
             Leaf::Part => self.split_part(call, cols, boxed),
+            Leaf::Subnet => self.subnet(call, cols, boxed),
             Leaf::Replace => self.replace(call, cols, boxed),
             Leaf::Pair(pair) => self.math_two(pair, call, cols, boxed),
             Leaf::Lasting => match lasting(call) {
