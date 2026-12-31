@@ -2271,3 +2271,28 @@ fn a_table_that_no_page_writes_is_a_box() {
         assert!(made.contains(r#""box":"defineTable""#), "{table}: {made}");
     }
 }
+
+#[test]
+fn the_flags_as_one_text_read_digits_alone_and_stand_from_the_lowest_bit() {
+    let lowered = module("s := bitfield:extractFlagsAsString(field=f, flagNames=[[2,c],[0,a]])");
+    // The number is held where the sum of its text and 0 is an `int`, as for one flag.
+    assert!(lowered.contains("\"call\":\"type_of\""), "{lowered}");
+    assert!(!lowered.contains("-?[0-9]+"), "{lowered}");
+    let (a, c) = (
+        lowered.find("\"const\":\"a\"").expect("the flag of bit 0"),
+        lowered.find("\"const\":\"c\"").expect("the flag of bit 2"),
+    );
+    assert!(a < c, "{lowered}");
+    // Two flags of one bit, a field that is computed and a parameter have no value here.
+    for query in [
+        "s := bitfield:extractFlagsAsString(field=f, flagNames=[[0,a],[0,b]])",
+        "s := bitfield:extractFlagsAsString(field=lower(f), flagNames=[[0,a]])",
+        "s := bitfield:extractFlagsAsString(field=?f, flagNames=[[0,a]])",
+    ] {
+        let lowered = module(query);
+        assert!(
+            !lowered.contains("\"call\":\"bit_and\""),
+            "{query}: {lowered}"
+        );
+    }
+}
