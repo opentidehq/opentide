@@ -3,11 +3,13 @@
 //! What is proved: its predicate holds of a row where `meaning`'s `exists_said` says so.
 //! The element goes by the name that the query gives it, in the module as in the
 //! meaning, and each filter of the condition is the one that a stage of its kind is
-//! proved to be.
+//! proved to be. It is left to the vendor only where `meaning` says nothing of it.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::misfits;
 use opentide_cql::reading::{Kind, Stage as Written, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -33,11 +35,13 @@ use super::super::super::expr::filters;
 use super::super::super::filter::lemma_connected;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    array_name, bound as bound_to, element, exists_said, literal_of, passed_by, passes_condition,
-    pipeline_holds, some_meets, step_holds,
+    array_name, bound as bound_to, condition_said, element, exists_said, literal_of,
+    names_an_element, passed_by, passes_condition, pipeline_holds, some_meets, step_holds,
+    step_said,
 };
+use super::super::super::passing::turned_on;
 #[cfg(verus_keep_ghost)]
-use super::super::super::passing::{always, lemma_binds, passes_as};
+use super::super::super::passing::{always, leaves, lemma_binds, lemma_misfit, passes_as};
 #[cfg(verus_keep_ghost)]
 use super::super::super::seen::{Place, one_string};
 use super::super::given;
@@ -68,6 +72,41 @@ proof fn lemma_parameters()
         && "regex"@.len() == 5 && "text:contains"@.len() == 13 && "text:startsWith"@.len() == 15
         && "text:endsWith"@.len() == 13 && "array:contains"@.len() == 14 && "array:regex"@.len()
         == 11 && "array:exists"@.len() == 12);
+}
+
+/// A parameter that `array:exists()` has is one of the three.
+proof fn lemma_its_names(name: Text)
+    requires
+        meaning::is_parameter("array:exists"@, name),
+    ensures
+        name == "array"@ || name == "condition"@ || name == "var"@,
+{
+    lemma_parameters();
+    reveal_strlit("test");
+    reveal_strlit("in");
+    reveal_strlit("cidr");
+    reveal_strlit("wildcard");
+    reveal_strlit("regex");
+    reveal_strlit("text:contains");
+    reveal_strlit("text:startsWith");
+    reveal_strlit("text:endsWith");
+    reveal_strlit("array:contains");
+    reveal_strlit("array:regex");
+    reveal_strlit("array:exists");
+    assert("in"@.len() == 2 && "test"@.len() == 4 && "cidr"@.len() == 4 && "wildcard"@.len() == 8
+        && "regex"@.len() == 5 && "text:contains"@.len() == 13 && "text:startsWith"@.len() == 15
+        && "text:endsWith"@.len() == 13 && "array:contains"@.len() == 14 && "array:regex"@.len()
+        == 11 && "array:exists"@.len() == 12);
+}
+
+/// A name that is not written out is that of no element here.
+proof fn lemma_unwritten(call: Call, named: Arg)
+    requires
+        argument(args_of(call), "var"@) == Some(named),
+        opentide_cql::reading::arg_written(named) is None,
+    ensures
+        forall|q: Asked| !#[trigger] meaning::written_out(q, args_of(call), "var"@),
+{
 }
 
 /// The columns that the condition of an element sees.
@@ -190,10 +229,13 @@ proof fn lemma_says_exists(
     hold: Holding,
 )
     requires
-        depth < DEPTH,
+        depth + 1 < DEPTH,
         array_name(q, args) == Some(array),
         literal_of(q, args, "var"@) == Some(var),
         argument(args, "condition"@) == Some(condition),
+        meaning::written_out(q, args, "var"@),
+        names_an_element(q, var),
+        condition_said(bound_to(q, var, Value::Missing), condition, depth + 1),
         all_there(q, array),
         forall|u: Value| #[trigger]
             hold(q, u) == (!(u is Missing) && passed_by(q, var, condition, depth + 1)(u)),
@@ -285,6 +327,131 @@ proof fn lemma_asks(
     }
 }
 
+/// Whether this is said wherever the row is seen.
+spec fn wherever(of: Place, said: spec_fn(Asked) -> bool) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) ==> said(q)
+}
+
+/// Whether it is said of no row of these columns.
+spec fn nowhere(of: Place, said: spec_fn(Asked) -> bool) -> bool {
+    forall|q: Asked| q.cols == of.cols ==> !(#[trigger] said(q))
+}
+
+/// What a condition is said of is said of an element that has no value too.
+proof fn lemma_said_inside(of: Place, var: Text, condition: Arg, depth: nat)
+    requires
+        wherever(inside(of, var), |q: Asked| condition_said(q, condition, depth)),
+        var.len() > 0,
+        forall|other: Text| #[trigger]
+            of.cols.elements.contains_key(other) && other != var ==> of.cols.elements[other] != var,
+    ensures
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            of.sees(q, w, s) ==> names_an_element(q, var) && condition_said(
+                bound_to(q, var, Value::Missing),
+                condition,
+                depth,
+            ),
+{
+    hide(condition_said);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies names_an_element(
+        q,
+        var,
+    ) && condition_said(bound_to(q, var, Value::Missing), condition, depth) by {
+        lemma_inside(of, q, w, s, s, 0, var, Value::Missing);
+        let to = bound_to(q, var, Value::Missing);
+        assert(inside(of, var).sees(to, w, s.element(0, var, Value::Missing)));
+        assert((|q: Asked| condition_said(q, condition, depth))(to));
+    }
+}
+
+/// Whether `array:exists()` is given what its page leaves open.
+#[verifier::opaque]
+spec fn exists_left(of: Place, call: Call, depth: nat) -> bool {
+    leaves(of, call, "array:exists"@, |q: Asked| exists_said(q, args_of(call), depth))
+}
+
+/// It is with an argument twice.
+proof fn lemma_exists_only(of: Place, call: Call, names: Seq<&str>, depth: nat)
+    requires
+        names =~= seq!["array", "condition", "var"],
+        call.stray || exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        exists_left(of, call, depth),
+{
+    reveal(exists_left);
+    if !call.stray && meaning::binds("array:exists"@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "array:exists"@, names, i);
+        assert(names[0]@ == "array"@ && names[1]@ == "condition"@ && names[2]@ == "var"@);
+        lemma_its_names(args_of(call)[i].0);
+    }
+}
+
+/// It is without an array, a condition or a name for the element, and with a name that
+/// can't be one.
+proof fn lemma_exists_left(of: Place, call: Call, depth: nat)
+    requires
+        ({
+            let args = args_of(call);
+            ||| forall|q: Asked| (#[trigger] array_name(q, args)) is None
+            ||| argument(args, "condition"@) is None
+            ||| argument(args, "var"@) is None
+            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "var"@)
+            ||| exists|var: Text| #[trigger]
+                no_element(of, var) && forall|q: Asked| #[trigger]
+                    literal_of(q, args, "var"@) == Some(var)
+        }),
+    ensures
+        exists_left(of, call, depth),
+{
+    reveal(exists_left);
+    hide(condition_said);
+    hide(some_meets);
+    hide(passed_by);
+    let args = args_of(call);
+    assert forall|q: Asked| q.cols == of.cols implies (#[trigger] exists_said(q, args, depth)) is None by {
+        let named = meaning::written_out(q, args, "var"@) && array_name(q, args) is Some;
+        if exists|var: Text| #[trigger]
+            no_element(of, var) && forall|q: Asked| #[trigger]
+                literal_of(q, args, "var"@) == Some(var) {
+            let var = choose|var: Text| #[trigger]
+                no_element(of, var) && forall|q: Asked| #[trigger]
+                    literal_of(q, args, "var"@) == Some(var);
+            assert(literal_of(q, args, "var"@) == Some(var));
+            assert(!names_an_element(q, var));
+        }
+    }
+}
+
+/// Whether no element can go by this name among these columns.
+spec fn no_element(of: Place, var: Text) -> bool {
+    var.len() == 0 || exists|other: Text| #[trigger]
+        of.cols.elements.contains_key(other) && other != var && of.cols.elements[other] == var
+}
+
+/// It is with a condition of which nothing is said here.
+proof fn lemma_condition_left(of: Place, call: Call, var: Text, condition: Arg, depth: nat)
+    requires
+        argument(args_of(call), "condition"@) == Some(condition),
+        forall|q: Asked| #[trigger] literal_of(q, args_of(call), "var"@) == Some(var),
+        nowhere(inside(of, var), |q: Asked| condition_said(q, condition, depth + 1)),
+    ensures
+        exists_left(of, call, depth),
+{
+    reveal(exists_left);
+    hide(condition_said);
+    hide(some_meets);
+    hide(passed_by);
+    let args = args_of(call);
+    assert forall|q: Asked| q.cols == of.cols implies (#[trigger] exists_said(q, args, depth)) is None by {
+        assert(literal_of(q, args, "var"@) == Some(var));
+        let to = bound_to(q, var, Value::Missing);
+        assert(to.cols == inside(of, var).cols);
+        assert(!(|q: Asked| condition_said(q, condition, depth + 1))(to));
+    }
+}
+
 /// What is asked of each element: that it is there, and that it passes.
 spec fn holding(var: Text, condition: Arg, depth: nat) -> Holding {
     |q: Asked, u: Value| !(u is Missing) && passed_by(q, var, condition, depth)(u)
@@ -300,6 +467,7 @@ proof fn lemma_given(call: Call, parameters: Seq<&str>, named: Arg, var: Text)
     ensures
         meaning::binds("array:exists"@, args_of(call)),
         forall|q: Asked| #[trigger] literal_of(q, args_of(call), "var"@) == Some(var),
+        forall|q: Asked| #[trigger] meaning::written_out(q, args_of(call), "var"@),
 {
     lemma_parameters();
     assert forall|k: int| 0 <= k < parameters.len() implies meaning::is_parameter(
@@ -324,8 +492,15 @@ proof fn lemma_concludes(
     hold: Holding,
 )
     requires
-        depth < DEPTH,
+        depth + 1 < DEPTH,
         forall|q: Asked| #[trigger] array_name(q, args) == Some(array),
+        forall|q: Asked| #[trigger] meaning::written_out(q, args, "var"@),
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            of.sees(q, w, s) ==> names_an_element(q, var) && condition_said(
+                bound_to(q, var, Value::Missing),
+                condition,
+                depth + 1,
+            ),
         forall|q: Asked| #[trigger] literal_of(q, args, "var"@) == Some(var),
         argument(args, "condition"@) == Some(condition),
         forall|q: Asked, w: World, s: Scope| #[trigger]
@@ -351,6 +526,7 @@ proof fn lemma_concludes(
     ) matches Some(b) && true_when(w, r, s, b)) by {
         assert(array_name(q, args) == Some(array));
         assert(literal_of(q, args, "var"@) == Some(var));
+        assert(meaning::written_out(q, args, "var"@));
         lemma_says_exists(q, args, array, var, condition, depth, hold);
     }
 }
@@ -368,6 +544,7 @@ impl Lowerer<'_> {
             final(self).as_before(*old(self)),
             r matches Some(p) ==> !call.stray && meaning::binds("array:exists"@, args_of(*call))
                 && passes_as(old(self).place(*cols), p, |q: Asked| exists_said(q, args_of(*call), (old(self).depth - 1) as nat)),
+            r is None ==> leaves(old(self).place(*cols), *call, "array:exists"@, |q: Asked| exists_said(q, args_of(*call), (old(self).depth - 1) as nat)),
         decreases meaning::room(old(self).depth as nat), 6nat,
     )]
     pub(in crate::cql) fn array_exists(
@@ -375,28 +552,75 @@ impl Lowerer<'_> {
         call: &Call,
         cols: &Columns,
     ) -> Option<Predicate> {
-        let name = self.array(call, "array")?;
-        let parameters = ["array", "condition", "var"];
-        if !call.only(&parameters) {
-            return None;
-        }
-        let condition = given(call, "condition")?;
-        let named = given(call, "var")?;
-        let var = named.literal()?;
-        // A module has no element without a name, or two of one name at a place.
-        if var.as_str() == "" || cols.taken(&var) {
-            return None;
-        }
-        let test = self.element_test_of(condition, &var, cols, call.at)?;
         proof_decl! {
             let ghost place = old(self).place(*cols);
             let ghost depth = (old(self).depth - 1) as nat;
+        }
+        let outcome = self.array(call, "array");
+        proof! {
+            reveal(exists_left);
+            if outcome is None {
+                lemma_exists_left(place, *call, depth);
+            }
+        }
+        let name = outcome?;
+        let parameters = ["array", "condition", "var"];
+        if !call.only(&parameters) {
+            proof! { lemma_exists_only(place, *call, parameters@, depth); }
+            return None;
+        }
+        let outcome = given(call, "condition");
+        proof! {
+            if outcome is None {
+                lemma_exists_left(place, *call, depth);
+            }
+        }
+        let condition = outcome?;
+        let outcome = given(call, "var");
+        proof! {
+            if outcome is None {
+                lemma_exists_left(place, *call, depth);
+            }
+        }
+        let named = outcome?;
+        let outcome = named.literal();
+        proof! {
+            if outcome is None {
+                lemma_unwritten(*call, *named);
+                lemma_exists_left(place, *call, depth);
+            }
+        }
+        let var = outcome?;
+        proof! { lemma_given(*call, parameters@, *named, var@); }
+        // A module has no element without a name, or two of one name at a place.
+        if var.as_str() == "" || cols.taken(&var) {
+            proof! {
+                reveal_strlit("");
+                assert(no_element(place, var@));
+                lemma_exists_left(place, *call, depth);
+            }
+            return None;
+        }
+        let outcome = self.element_test_of(condition, &var, cols, call.at);
+        proof! {
+            if outcome is None {
+                lemma_condition_left(place, *call, var@, *condition, depth);
+            }
+        }
+        let test = outcome?;
+        proof! {
+            assert(var@.len() > 0) by {
+                reveal_strlit("");
+                assert(var@.len() == 0 ==> var@ =~= ""@);
+            }
+            lemma_said_inside(place, var@, *condition, depth + 1);
+        }
+        proof_decl! {
             let ghost hold = holding(var@, *condition, depth + 1);
         }
         proof_with! { Ghost(hold) }
         let r = self.some_of_array(&name, &var, test, cols, call.at);
         proof! {
-            lemma_given(*call, parameters@, *named, var@);
             lemma_concludes(place, r, args_of(*call), name@, var@, *condition, depth, hold);
         }
         Some(r)
@@ -411,7 +635,9 @@ impl Lowerer<'_> {
                 ==> cols.layout().elements[other] != var@,
         ensures
             final(self).as_before(*old(self)),
-            r matches Some(p) ==> asks_each(old(self).place(*cols), p, var@, holding(var@, *condition, old(self).depth as nat)),
+            r matches Some(p) ==> asks_each(old(self).place(*cols), p, var@, holding(var@, *condition, old(self).depth as nat))
+                && wherever(inside(old(self).place(*cols), var@), |q: Asked| condition_said(q, *condition, old(self).depth as nat)),
+            r is None ==> nowhere(inside(old(self).place(*cols), var@), |q: Asked| condition_said(q, *condition, old(self).depth as nat)),
         decreases meaning::room(old(self).depth as nat), 5nat,
     )]
     fn element_test_of(
@@ -422,6 +648,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> Option<Predicate> {
         let inner = cols.around_element(var);
+        proof! { assert(old(self).place(inner) == inside(old(self).place(*cols), var@)); }
         let passes = self.element_passes(condition, &inner)?;
         proof_decl! { let ghost first = passes; }
         let held = self.element_term(var, at);
@@ -448,7 +675,9 @@ impl Lowerer<'_> {
             old(self).depth < DEPTH,
         ensures
             final(self).as_before(*old(self)),
-            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| passes_condition(q, *of, old(self).depth as nat)),
+            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| passes_condition(q, *of, old(self).depth as nat))
+                && wherever(old(self).place(*cols), |q: Asked| condition_said(q, *of, old(self).depth as nat)),
+            r is None ==> nowhere(old(self).place(*cols), |q: Asked| condition_said(q, *of, old(self).depth as nat)),
         decreases meaning::room(old(self).depth as nat), 4nat,
     )]
     fn element_passes(&mut self, of: &Arg, cols: &Columns) -> Option<Predicate> {
@@ -476,7 +705,9 @@ impl Lowerer<'_> {
             old(self).depth < DEPTH,
         ensures
             final(self).as_before(*old(self)),
-            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| pipeline_holds(q, *pipeline, old(self).depth as nat)),
+            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| pipeline_holds(q, *pipeline, old(self).depth as nat))
+                && wherever(old(self).place(*cols), |q: Asked| all_said(q, pipeline.steps@, old(self).depth as nat)),
+            r is None ==> nowhere(old(self).place(*cols), |q: Asked| all_said(q, pipeline.steps@, old(self).depth as nat)),
         decreases meaning::room(old(self).depth as nat), 3nat,
     )]
     fn all_pass(&mut self, pipeline: &Pipeline, cols: &Columns) -> Option<Predicate> {
@@ -500,14 +731,32 @@ impl Lowerer<'_> {
                 depth == was.depth,
                 was.depth < DEPTH,
                 forall|j: int| 0 <= j < i ==> tells_of(place, #[trigger] tests@[j], |q: Asked| step_holds(q, steps[j], depth)),
+                forall|j: int| 0 <= j < i ==> step_is_said(place, #[trigger] steps[j], depth),
             decreases steps.len() - i,
         ))]
         while i < pipeline.steps.len() {
-            let test = self.step_passes(&pipeline.steps[i], cols)?;
+            let outcome = self.step_passes(&pipeline.steps[i], cols);
+            proof! {
+                if outcome is None {
+                    let said = |q: Asked| all_said(q, steps, depth);
+                    assert forall|q: Asked| q.cols == place.cols implies !(#[trigger] said(q)) by {
+                        assert(!(|q: Asked| step_said(q, steps[i as int], depth))(q));
+                    }
+                }
+            }
+            let test = outcome?;
             tests.push(test);
             i += 1;
         }
         proof_decl! { let ghost given = tests@; }
+        proof! {
+            let said = |q: Asked| all_said(q, steps, depth);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies said(q) by {
+                assert forall|j: int| 0 <= j < steps.len() implies step_said(q, #[trigger] steps[j], depth) by {
+                    assert(step_is_said(place, steps[j], depth));
+                }
+            }
+        }
         let r = match tests.len() {
             0 => Predicate::literal(Truth::True),
             1 => tests.pop()?,
@@ -540,7 +789,9 @@ impl Lowerer<'_> {
             old(self).depth < DEPTH,
         ensures
             final(self).as_before(*old(self)),
-            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| step_holds(q, *step, old(self).depth as nat)),
+            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| step_holds(q, *step, old(self).depth as nat))
+                && step_is_said(old(self).place(*cols), *step, old(self).depth as nat),
+            r is None ==> nowhere(old(self).place(*cols), |q: Asked| step_said(q, *step, old(self).depth as nat)),
         decreases meaning::room(old(self).depth as nat), 2nat,
     )]
     fn step_passes(&mut self, step: &Step, cols: &Columns) -> Option<Predicate> {
@@ -565,7 +816,7 @@ impl Lowerer<'_> {
             Written::Not(call) => {
                 // "No page says what `!` makes of" a `regex()` that keeps every event.
                 if call.name.as_str() == "regex"
-                    && !matches!(switched(call, "strict", true), Some(true))
+                    && !matches!(turned_on(call, "strict", true), Some(true))
                 {
                     return None;
                 }
@@ -573,7 +824,7 @@ impl Lowerer<'_> {
                 if !cond.extracts.is_empty() {
                     return None;
                 }
-                proof! { lemma_turned(*call, old(self).depth as nat); }
+                proof! { lemma_turns(*call, old(self).depth as nat); }
                 Some(self.not_at(cond.test, call.at, step.at))
             }
             _ => None,
@@ -582,6 +833,40 @@ impl Lowerer<'_> {
 }
 
 verus! {
+
+/// Whether it is said here what each of some stages makes of the row.
+spec fn all_said(q: Asked, steps: Seq<Step>, depth: nat) -> bool {
+    forall|i: int| 0 <= i < steps.len() ==> step_said(q, #[trigger] steps[i], depth)
+}
+
+/// Whether it is of a stage, wherever the row is seen.
+spec fn step_is_said(of: Place, step: Step, depth: nat) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) ==> step_said(q, step, depth)
+}
+
+/// `!f()` holds where `f()` does not, but for a `regex()` that keeps every event.
+proof fn lemma_turns(call: Call, depth: nat)
+    requires
+        call.name@ == "regex"@ ==> forall|q: Asked| #[trigger]
+            meaning::flag(q, args_of(call), "strict"@, true) == Some(true),
+    ensures
+        forall|q: Asked| #[trigger]
+            says_call(call, true, depth)(q) == !says_call(call, false, depth)(q),
+{
+    assert forall|q: Asked| #[trigger]
+        says_call(call, true, depth)(q) == !says_call(call, false, depth)(q) by {
+        let args = args_of(call);
+        assert(call.name@ == "regex"@ ==> meaning::flag(q, args, "strict"@, true) == Some(true));
+        assert(meaning::said(q, call.name@, args, true, call.at, depth) == meaning::said(
+            q,
+            call.name@,
+            args,
+            false,
+            call.at,
+            depth,
+        ));
+    }
+}
 
 /// A pipeline of filters holds where each of its stages does.
 proof fn lemma_steps(q: Asked, pipeline: Pipeline, depth: nat, hold: Seq<bool>)

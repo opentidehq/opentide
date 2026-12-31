@@ -1647,7 +1647,7 @@ pub open spec fn cidr_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
 pub open spec fn test_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Option<bool>
     decreases room(depth), 1nat, 0nat,
 {
-    if depth >= DEPTH {
+    if depth + 1 >= DEPTH {
         None
     } else {
         match argument(args, "expression"@) {
@@ -1667,7 +1667,7 @@ pub open spec fn test_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Opti
 pub open spec fn text_said(q: Asked, name: Text, args: Seq<(Text, Arg)>, depth: nat) -> Option<bool>
     decreases room(depth), 1nat, 0nat,
 {
-    if depth >= DEPTH {
+    if depth + 1 >= DEPTH {
         None
     } else {
         match (argument(args, "string"@), argument(args, "substring"@)) {
@@ -1768,18 +1768,76 @@ pub open spec fn found_in_some(q: Asked, array: Text, pattern: Text, flags: Text
 /// non-aggregate pipeline", by the name `var` (functions-array-exists). The page
 /// names it after the array without `var`; the profile has a box there
 /// ("without `var` a box"), and so has this.
+///
+/// The condition is a filter, or a pipeline of filters each of which is said here
+/// ([`condition_said`]): what another one makes of an element, no page says.
 pub open spec fn exists_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Option<bool>
     decreases room(depth), 1nat, 0nat,
 {
-    if depth >= DEPTH {
+    if depth + 1 >= DEPTH {
         None
     } else {
         match (array_name(q, args), literal_of(q, args, "var"@), argument(args, "condition"@)) {
-            (Some(array), Some(var), Some(condition)) => Some(
-                some_meets(q, array, passed_by(q, var, condition, depth + 1)),
-            ),
+            (Some(array), Some(var), Some(condition)) => if written_out(q, args, "var"@)
+                && names_an_element(q, var)
+                && condition_said(bound(q, var, Value::Missing), condition, depth + 1) {
+                Some(some_meets(q, array, passed_by(q, var, condition, depth + 1)))
+            } else {
+                None
+            },
             _ => None,
         }
+    }
+}
+
+/// Whether a name can be an element's: it is not empty, and no other name of the query
+/// stands for an element that goes by it in the scope.
+pub open spec fn names_an_element(q: Asked, var: Text) -> bool {
+    &&& var.len() > 0
+    &&& forall|other: Text| #[trigger]
+        q.cols.elements.contains_key(other) && other != var ==> q.cols.elements[other]
+            != element_name(var)
+}
+
+/// Whether it is said here what a call of a filter holds of, with no `!` before it.
+pub open spec fn call_said(q: Asked, call: Call, depth: nat) -> bool
+    decreases room(depth), 2nat, 0nat,
+{
+    &&& !call.stray
+    &&& binds(call.name@, args_of(call))
+    &&& said(q, call.name@, args_of(call), false, call.at, depth) is Some
+}
+
+/// Whether it is said here what a stage of a condition makes of an element. One that adds
+/// a field is no filter alone, and no page says where the field would go. "No page says
+/// what `!` makes of" a `regex()` that keeps every event.
+pub open spec fn step_said(q: Asked, step: Step, depth: nat) -> bool
+    decreases room(depth), 3nat, 0nat,
+{
+    match step.is {
+        Stage::Filter(of) => captures::named_groups(of, depth).len() == 0,
+        Stage::Call(call) => !call.negated && call_said(q, call, depth) && !adds_fields(call),
+        Stage::Not(call) => call_said(q, call, depth) && !adds_fields(call) && (call.name@
+            == "regex"@ ==> flag(q, args_of(call), "strict"@, true) == Some(true)),
+        _ => false,
+    }
+}
+
+/// Whether a filter has named groups, whose fields it adds.
+pub open spec fn adds_fields(call: Call) -> bool {
+    call.name@ == "regex"@ && captures::regex_groups(call).len() > 0
+}
+
+/// Whether it is said here what a condition makes of an element: one call of a filter, or
+/// a pipeline of stages that each are.
+pub open spec fn condition_said(q: Asked, condition: Arg, depth: nat) -> bool
+    decreases room(depth), 4nat, 0nat,
+{
+    condition.is matches Given::Expr(x) && match x.is {
+        Kind::Subquery(Some(of)) => forall|i: int|
+            0 <= i < of.steps@.len() ==> step_said(q, #[trigger] of.steps@[i], depth),
+        Kind::Call(call) => is_filter(call.name@),
+        _ => false,
     }
 }
 
