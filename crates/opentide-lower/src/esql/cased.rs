@@ -69,6 +69,12 @@ use vstd::prelude::*;
 #[verus_verify]
 const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in the other";
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// What a call of `TO_LOWER` or `TO_UPPER` reads under every such call, and

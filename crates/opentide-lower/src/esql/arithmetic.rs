@@ -87,6 +87,12 @@ use crate::told::worth;
 use crate::words::{Elements, Truth};
 use vstd::prelude::*;
 
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
+
 #[verus_verify]
 impl Lower<'_> {
     /// `-a`.

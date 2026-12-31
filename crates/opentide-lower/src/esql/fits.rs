@@ -128,6 +128,38 @@ pub(super) open spec fn keeps(before: Lower<'_>, after: Lower<'_>) -> bool {
     &&& after.env == before.env
     &&& after.aggs is None <==> before.aggs is None
     &&& after.text@ == before.text@
+    &&& extends(before, after)
+}
+
+/// Whether the session of a lowering has, after a step, each plan it had a name for, in
+/// its place: the plans only grow. `x IN (FROM …)` lowers a query, which may push plans of
+/// its own.
+pub(super) open spec fn extends(before: Lower<'_>, after: Lower<'_>) -> bool {
+    before.s.named().is_prefix_of(after.s.named())
+}
+
+/// A lowering step that changes nothing extends.
+pub(super) broadcast proof fn lemma_extends_refl(l: Lower<'_>)
+    ensures
+        #[trigger] extends(l, l),
+{
+    assert(l.s.named().subrange(0, l.s.named().len() as int) =~= l.s.named());
+}
+
+/// Two steps that extend are one.
+pub(super) broadcast proof fn lemma_extends_trans(a: Lower<'_>, b: Lower<'_>, c: Lower<'_>)
+    requires
+        #[trigger] extends(a, b),
+        #[trigger] extends(b, c),
+    ensures
+        extends(a, c),
+{
+    let (x, y, z) = (a.s.named(), b.s.named(), c.s.named());
+    assert forall|i: int| 0 <= i < x.len() implies x[i] == z.subrange(0, x.len() as int)[i] by {
+        assert(x[i] == y.subrange(0, x.len() as int)[i]);
+        assert(y[i] == z.subrange(0, y.len() as int)[i]);
+    }
+    assert(x =~= z.subrange(0, x.len() as int));
 }
 
 /// Whether a column is said to hold no list.
