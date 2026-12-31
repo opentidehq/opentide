@@ -37,7 +37,7 @@ use super::like_proof::lemma_like_ready;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::same::same;
-use super::value::{Ty, Val};
+use super::value::{Ty, Val, version_ordered};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Predicate, Term, copy, under};
@@ -55,15 +55,21 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Value, one};
 use vstd::prelude::*;
 
-/// A literal, as far as one follows another.
-#[derive(PartialEq, PartialOrd)]
+/// A literal beside an operand.
 pub(super) enum Written {
     Text(String),
     /// A text beside a column of no known type.
     Open(String),
-    Number(f64),
+    Number(Number),
     /// An address, an IPv4 one as the IPv6 one it maps to.
     Address(Ipv6Addr),
+}
+
+/// A number that a query writes: a `double`, and the whole number where it is one.
+#[derive(Clone, Copy)]
+pub(super) struct Number {
+    real: f64,
+    whole: Option<i128>,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -669,7 +675,7 @@ impl Lower<'_> {
             (None, Some(right)) => Some(boolean(left)?.cmp(&true_text(right))),
             (None, None) => match boolean(left) {
                 Some(left) => Some(left.cmp(&boolean(right)?)),
-                None => number_of(left)?.partial_cmp(&number_of(right)?),
+                None => literals_order(number_of(left)?, number_of(right)?),
             },
         }
     }
@@ -1161,7 +1167,8 @@ impl Lower<'_> {
 
     /// The operand and the literal of an `IN` of one value, and of a `LIKE` or
     /// `RLIKE` that one plain text alone matches: the engine makes `==` of each. It
-    /// does not of `LIKE ""`, nor `!=` of a `NOT LIKE`.
+    /// does not of `LIKE ""`, nor `!=` of a `NOT LIKE`. A pattern with an escape is
+    /// left as it is, and so is `1 IN (n)`.
     // unproved(pending #5242)
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn asks_one_text<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
@@ -1208,7 +1215,12 @@ impl Lower<'_> {
             _ => Written::Number(number_of(literal)?),
         };
         let written = match written {
-            Written::Text(text) if column && matches!(ty, Ty::Unknown) => Written::Open(text),
+            // Only a text has a `LIKE`.
+            Written::Text(text)
+                if column && matches!(ty, Ty::Unknown) && !matches!(part.says, Says::Like(_)) =>
+            {
+                Written::Open(text)
+            }
             other => other,
         };
         Some((of, operator, written))
@@ -1640,10 +1652,20 @@ fn truth_written(of: bool) -> String {
 
 /// The number a literal writes, with its signs.
 // unproved(pending #5242)
-fn number_of(literal: &Expr) -> Option<f64> {
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn number_of(literal: &Expr) -> Option<Number> {
     match &literal.says {
-        Says::Number(written) => number_written(written),
-        Says::Minus(of) => Some(-number_of(of)?),
+        Says::Number(written) => Some(Number {
+            real: number_written(written)?,
+            whole: written.parse().ok(),
+        }),
+        Says::Minus(of) => {
+            let of = number_of(of)?;
+            Some(Number {
+                real: -of.real,
+                whole: of.whole.map(|whole| -whole),
+            })
+        }
         _ => None,
     }
 }
@@ -1653,9 +1675,64 @@ fn number_written(text: &str) -> Option<f64> {
     text.parse().ok()
 }
 
-/// How one literal stands to another.
-fn order_of(value: &Written, limit: &Written) -> Option<Ordering> {
-    value.partial_cmp(limit)
+/// How one number that the query writes stands to another: two whole ones as they
+/// are, past 2^53 too, and any others as doubles.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn literals_order(a: Number, b: Number) -> Option<Ordering> {
+    match (a.whole, b.whole) {
+        (Some(a), Some(b)) => Some(a.cmp(&b)),
+        _ => a.real.partial_cmp(&b.real),
+    }
+}
+
+/// Whether a value fails a comparison with a limit, whatever the type of the
+/// operand may be. Where only the mapping says it, that is an address, a time, a
+/// boolean and a version as well as a text; and a number may be a `long` or a
+/// `double`, which holds no whole number past 2^53. One type that lets the value
+/// stand is enough: a contradiction that the engine does not find would lose rows.
+// unproved(library): std's reading of an address, and the order of doubles.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn cannot_stand(value: &Written, operator: Compare, limit: &Written) -> bool {
+    match (value, limit) {
+        (Written::Number(a), Written::Number(b)) => {
+            literals_order(*a, *b).is_some_and(|order| fails(operator, order))
+                && a.real
+                    .partial_cmp(&b.real)
+                    .is_some_and(|order| fails(operator, order))
+        }
+        (Written::Address(a), Written::Address(b)) => fails(operator, a.cmp(b)),
+        (Written::Text(a), Written::Text(b) | Written::Open(b))
+        | (Written::Open(a), Written::Text(b)) => fails(operator, a.cmp(b)),
+        (Written::Open(a), Written::Open(b)) if a == b && instant(a).is_none() => {
+            fails(operator, Ordering::Equal)
+        }
+        (Written::Open(a), Written::Open(b)) => {
+            let ordered = !matches!(operator, Compare::Eq | Compare::Ne);
+            let address = |text: &str| match text.parse::<IpAddr>().ok()? {
+                IpAddr::V4(at) => Some(at.to_ipv6_mapped()),
+                IpAddr::V6(at) => Some(at),
+            };
+            // The engine finds no contradiction between two times.
+            let times = instant(a).is_some() && instant(b).is_some();
+            fails(operator, a.cmp(b))
+                && !times
+                && !(ordered && (version_ordered(a) || version_ordered(b)))
+                && fails_as(operator, address(a), address(b))
+                && fails_as(operator, boolean_written(a), boolean_written(b))
+        }
+        _ => false,
+    }
+}
+
+/// Whether two values of a type fail a comparison, or the texts are not both of it.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn fails_as<T: Ord>(operator: Compare, a: Option<T>, b: Option<T>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => fails(operator, a.cmp(&b)),
+        _ => true,
+    }
 }
 
 /// Whether a value that compares so with a limit fails the comparison.
@@ -1695,43 +1772,12 @@ fn ruled_out(
 ) -> bool {
     let mut i = 0;
     while i < all.len() {
-        if same(text, asked_for.0, all[i].0)
-            && let Some(order) = order_of(&asked_for.2, &all[i].2)
-            && fails(all[i].1, order)
-            && !(matches!(all[i].1, Compare::Eq) && may_be_one(&asked_for.2, &all[i].2))
-        {
+        if same(text, asked_for.0, all[i].0) && cannot_stand(&asked_for.2, all[i].1, &all[i].2) {
             return true;
         }
         i += 1;
     }
     false
-}
-
-/// Whether some type that a column may have makes two texts beside it one value:
-/// an address or an instant written two ways, or two words for one boolean. The
-/// engine finds no contradiction between those.
-// unproved(library): std's reading of an address.
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-fn may_be_one(a: &Written, b: &Written) -> bool {
-    let (Written::Open(a), Written::Open(b)) = (a, b) else {
-        return false;
-    };
-    let address = |text: &str| {
-        text.parse::<IpAddr>().ok().map(|at| match at {
-            IpAddr::V4(at) => at.to_ipv6_mapped(),
-            IpAddr::V6(at) => at,
-        })
-    };
-    one_of_both(address(a), address(b))
-        || one_of_both(instant(a), instant(b))
-        || one_of_both(boolean_written(a), boolean_written(b))
-}
-
-/// Whether two texts read as something, and as the same.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-fn one_of_both<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
-    a.is_some() && a == b
 }
 
 /// The predicate a term is, where it is one.

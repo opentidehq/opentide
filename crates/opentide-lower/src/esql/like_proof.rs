@@ -221,9 +221,15 @@ pub(super) open spec fn plain_like(l: Like) -> bool {
 /// - Of a casing with a plain text: what `agrees_cased` says of it, and, where the
 ///   engine joins it with other parts of an `OR` and so computes the casing
 ///   (`CombineDisjunctions.java`), that the test of the lowering says what it does.
+/// - `LIKE` has no empty pattern: `WHERE s LIKE ""` and `LIKE ("", "a")` find no empty text in
+///   Elasticsearch 9.5.6, where `EVAL x = s LIKE ""` does.
 pub(super) open spec fn agrees_like(q: Asked, of: Expr) -> bool {
     of.says matches Says::Like(l) ==> {
         &&& !written_only(*l.of)
+        &&& !l.is_regex ==> forall|i: int|
+            0 <= i < l.patterns@.len() ==> meaning::text_literal(#[trigger] l.patterns@[i]) != Some(
+                Seq::<char>::empty(),
+            )
         &&& l.is_regex ==> forall|i: int|
             0 <= i < l.patterns@.len() ==> {
                 meaning::text_literal(#[trigger] l.patterns@[i]) matches Some(t) ==> {
