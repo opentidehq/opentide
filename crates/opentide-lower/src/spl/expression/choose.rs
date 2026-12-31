@@ -93,11 +93,11 @@ const fn either_kind(a: Kind, b: Kind) -> Kind {
 
 /// What is known of one of some values.
 #[verus_verify]
-struct Fixed {
-    kind: Kind,
-    list: bool,
-    types: Types,
-    check: Check,
+pub(super) struct Fixed {
+    pub(super) kind: Kind,
+    pub(super) list: bool,
+    pub(super) types: Types,
+    pub(super) check: Check,
 }
 
 /// What is known of the one of some values that is picked, from the last to the first.
@@ -108,7 +108,7 @@ struct Fixed {
         r.check.says() == one_of(types_in(of@), 0, 1),
         is_one_of(r.kind, r.list, r.types, of@),
 )]
-fn fixed(of: &[Val]) -> Fixed {
+pub(super) fn fixed(of: &[Val]) -> Fixed {
     let mut found: Option<(Kind, bool)> = None;
     let mut types = Types {
         field: false,
@@ -175,7 +175,7 @@ fn fixed(of: &[Val]) -> Fixed {
 
 /// Whether no value that has the type of `null()` can be there.
 #[verus_spec(r => ensures r ==> nulls_empty(of@))]
-fn are_nulls_empty(of: &[Val]) -> bool {
+pub(super) fn are_nulls_empty(of: &[Val]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

@@ -13,6 +13,7 @@ use super::called_said::{
     opposite,
 };
 use super::choose::{choice_of, literal, null_value};
+use super::extreme_calls::extreme_of;
 use super::finds::matches;
 #[cfg(verus_keep_ghost)]
 use super::finds::{is_match, lemma_match_said};
@@ -946,6 +947,9 @@ impl Lowering<'_> {
         }
         if let Some(how) = how_of(name.as_str(), args.as_slice()) {
             return Made::Value(self.text_call(of, how, &args[0], table));
+        }
+        if let Some(greatest) = extreme_of(name.as_str(), args.len()) {
+            return Made::Value(self.extreme_call(of, greatest, args.as_slice(), table));
         }
         if let Some(how) = number_of(name.as_str(), args.as_slice()) {
             return Made::Value(self.number_call(of, how, &args[0], table));

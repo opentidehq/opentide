@@ -1571,6 +1571,7 @@ fn spl_cuts_calls_within_calls() {
         ("tonumber(", ")"),
         ("round(", ",2)"),
         ("abs(", ")"),
+        ("max(", ",1)"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));
@@ -1597,6 +1598,7 @@ fn spl_keeps_a_long_choice() {
         format!("validate({})", join(&|i| format!("u!=\"a{i}\",\"b{i}\""))),
         format!("coalesce({})", join(&|i| format!("f{i}"))),
         format!("if(in(u,{}),1,2)", join(&|i| format!("\"a{i}\""))),
+        format!("max({})", join(&|i| format!("f{i}"))),
     ] {
         let lowered = lower("spl", &format!("index=main | eval x={value}"));
         assert!(

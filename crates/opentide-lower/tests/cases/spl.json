@@ -1973,14 +1973,14 @@
       {"fields": {"index": "main", "id": "8", "st": "200"}}
     ],
     "rows": [
-      {"a": "ok", "b": 300.0, "id": "3", "index": "main", "st": "ok"},
-      {"a": 300.0, "b": 200.0, "id": "2", "index": "main", "st": "200"},
-      {"a": 300.0, "b": 200.0, "id": "5", "index": "main", "st": "200"},
-      {"a": 300.0, "b": 200.0, "id": "8", "index": "main", "st": "200"},
-      {"a": 404.0, "b": 300.0, "id": "1", "index": "main", "st": "404"},
-      {"a": 404.0, "b": 300.0, "id": "6", "index": "main", "st": "404"},
-      {"a": 500.0, "b": 300.0, "id": "4", "index": "main", "st": "500"},
-      {"a": 500.0, "b": 300.0, "id": "7", "index": "main", "st": "500"}
+      {"a": "ok", "b": 300, "id": "3", "index": "main", "st": "ok"},
+      {"a": 300, "b": "200", "id": "2", "index": "main", "st": "200"},
+      {"a": 300, "b": "200", "id": "5", "index": "main", "st": "200"},
+      {"a": 300, "b": "200", "id": "8", "index": "main", "st": "200"},
+      {"a": "404", "b": 300, "id": "1", "index": "main", "st": "404"},
+      {"a": "404", "b": 300, "id": "6", "index": "main", "st": "404"},
+      {"a": "500", "b": 300, "id": "4", "index": "main", "st": "500"},
+      {"a": "500", "b": 300, "id": "7", "index": "main", "st": "500"}
     ]
   },
   {
@@ -8952,6 +8952,19 @@
     ],
     "rows": [
       {"a": 9007199254740993, "c": 12, "d": 2.68, "e": 1.0, "f": -2, "h": -3, "i": -2, "j": 2.0, "k": 3.0, "p": 3.14159265358, "q": 1, "t": 0.0, "v": 2.5}
+    ]
+  },
+  {
+    "name": "function: the least and the greatest",
+    "query": "index=main | makemv delim=\",\" l | eval a=max(x,y), b=min(x,y), c=max(x,t), d=min(l,5), e=max(l), f=min(upper(t),5), g=max(7,2.5), h=min(gone), i=min(\"10\",\"9\"), j=min(gone,x), k=max(y,10), m=min(l,x,y,t) | table a b c d e f g h i j k m",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::min", "eval::max", "eval::upper"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: every value of every argument, a number before a text, a field's text is a number where it reads as one, a made text is none, and the first of two that are equal",
+    "events": [
+      {"fields": {"index": "main", "x": "9", "y": "10", "t": "abc", "l": "20,3,x"}}
+    ],
+    "rows": [
+      {"a": "10", "b": "9", "c": "abc", "d": "3", "e": "x", "f": 5, "g": 7, "i": "10", "j": "9", "k": "10", "m": "3"}
     ]
   }
 ]

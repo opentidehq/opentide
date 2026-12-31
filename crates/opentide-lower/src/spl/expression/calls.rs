@@ -176,7 +176,7 @@ impl Lowering<'_> {
             ("mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
                 self.coded_lists(of, name, args, table)
             }
-            ("round" | "min" | "max", _) => self.coded_numbers(of, name, args, table),
+            ("round", _) => self.coded_numbers(of, name, args, table),
             ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
             _ => None,
         }

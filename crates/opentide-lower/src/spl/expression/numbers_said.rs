@@ -6,6 +6,8 @@ use super::called_said::{calls_it, lemma_argument_taken, lemma_call_is, lemma_he
 #[cfg(verus_keep_ghost)]
 use super::doubles::{SIGN, lemma_same_double};
 #[cfg(verus_keep_ghost)]
+use super::extremes_said::are_held;
+#[cfg(verus_keep_ghost)]
 use super::number_calls::How;
 #[cfg(verus_keep_ghost)]
 use super::numbered::{Of, angle_of, is_counted, log_to, rounded_value};
@@ -96,6 +98,15 @@ pub(in crate::spl) open spec fn of_one_number(name: Text) -> bool {
     ||| name == "atan"@
 }
 
+/// The functions of numbers that are proved, by their name.
+pub(in crate::spl) open spec fn is_computed(name: Text) -> bool {
+    ||| of_one_number(name)
+    ||| name == "atan2"@
+    ||| name == "pi"@
+    ||| name == "min"@
+    ||| name == "max"@
+}
+
 /// The digits of `round` that are proved: 10 to the power of more is no whole number of a
 /// module.
 pub(in crate::spl) open spec fn digits_held(of: Expr) -> bool {
@@ -145,6 +156,7 @@ pub(in crate::spl) open spec fn numbers_reached(
         &&& name == "tonumber"@ ==> (to_number(args[0]).v matches Value::Real(bits) ==> is_finite(
             bits,
         ) && bits != SIGN)
+        &&& name == "min"@ || name == "max"@ ==> are_held(args)
     }
 }
 
@@ -207,7 +219,7 @@ impl How {
 #[verifier::spinoff_prover]
 proof fn lemma_no_other(name: Text)
     requires
-        of_one_number(name) || name == "atan2"@ || name == "pi"@,
+        is_computed(name),
     ensures
         name != "mvfilter"@,
         name != "mvmap"@,
@@ -224,7 +236,7 @@ proof fn lemma_no_other(name: Text)
         is_one(name),
 {
     letters!["tonumber" "round" "abs" "floor" "ceil" "ceiling" "ln" "log" "sqrt" "sin" "cos" "tan"
-        "asin" "acos" "atan" "atan2" "pi" "mvfilter" "mvmap" "split" "if" "case" "validate"
+        "asin" "acos" "atan" "atan2" "pi" "min" "max" "mvfilter" "mvmap" "split" "if" "case" "validate"
         "coalesce" "ifnull" "nullif" "len" "length" "lower" "ltrim" "md5" "replace" "rtrim" "sha1"
         "sha256" "sha512" "substr" "tostring" "trim" "upper" "urldecode" "mvappend" "mvcount"
         "mvdedup" "mvfind" "mvindex" "mvjoin" "mvsort" "mvzip" "isint" "isnum" "isstr" "like"
@@ -235,20 +247,20 @@ proof fn lemma_no_other(name: Text)
 #[verifier::spinoff_prover]
 proof fn lemma_chooses_none(name: Text, args: Seq<Meant>)
     requires
-        of_one_number(name) || name == "atan2"@ || name == "pi"@,
+        is_computed(name),
     ensures
         chosen(name, args) is None,
 {
     letters!["tonumber" "round" "abs" "floor" "ceil" "ceiling" "ln" "log" "sqrt" "sin" "cos" "tan"
-        "asin" "acos" "atan" "atan2" "pi" "isnull" "isnotnull" "if" "case" "validate" "coalesce"
+        "asin" "acos" "atan" "atan2" "pi" "min" "max" "isnull" "isnotnull" "if" "case" "validate" "coalesce"
         "ifnull" "nullif" "null" "true" "false"];
 }
 
 /// What the meaning gives of a call.
 #[verifier::spinoff_prover]
-proof fn lemma_given(on: On, name: Text, args: Seq<Meant>, written: Seq<Expr>)
+pub(super) proof fn lemma_given(on: On, name: Text, args: Seq<Meant>, written: Seq<Expr>)
     requires
-        is_number_call(name, written),
+        is_computed(name),
         args.len() == written.len(),
         given(name, args, written) is Some,
     ensures
@@ -672,6 +684,9 @@ pub(super) proof fn lemma_number_said(
         ) && !(told_made(on, of).ty is Bool) by {
             let values = args.map_values(|e: Expr| told_made(on, e));
             let made = given(name, values, args)->0;
+            assert(is_computed(name)) by {
+                reveal(is_number_call);
+            }
             lemma_given(on, name, values, args);
             lemma_call_is(on, of, name, args);
             assert(listed(made.v) =~= seq![made.v]);

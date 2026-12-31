@@ -439,9 +439,9 @@ impl Lowering<'_> {
         proof_decl! { let ghost second = *self; }
         self.guess_where(up.textual() || along.textual(), of);
         proof_decl! { let ghost guessed = *self; }
-        let (a, b) = (up.plain(), along.plain());
-        proof_decl! { let ghost (one, other) = (a, b); }
-        let r = as_number(angle(a, b), false);
+        let (rise, run) = (up.plain(), along.plain());
+        proof_decl! { let ghost (one, other) = (rise, run); }
+        let r = as_number(angle(rise, run), false);
         proof! {
             second.lemma_aside_trans(first, start);
             guessed.lemma_aside_trans(second, start);

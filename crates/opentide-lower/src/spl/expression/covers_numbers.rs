@@ -11,7 +11,7 @@ use super::{Meant, checked, is_covered, told_condition, told_covered};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::calls::numbers::rounded_count;
+use crate::spl::meaning::calls::numbers::{candidates, rounded_count};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::Ty;
 #[cfg(verus_keep_ghost)]
@@ -47,7 +47,7 @@ macro_rules! names {
 verus! {
 
 /// The functions of numbers, of a field: `tonumber(a)` and the others of one argument,
-/// `round(a,2)`, `log(a,2)`, `atan2(a,b)` and `pi()`.
+/// `round(a,2)`, `log(a,2)`, `atan2(a,b)`, `min(a,b)`, `max(a,b)` and `pi()`.
 #[verifier::spinoff_prover]
 proof fn check_numbers(cols: Layout, of: Expr)
     requires
@@ -55,8 +55,8 @@ proof fn check_numbers(cols: Layout, of: Expr)
             ||| args@.len() == 1 && of_one_number(name@) && args@[0].says is Field
             ||| args@.len() == 2 && (name@ == "round"@ || name@ == "log"@) && args@[0].says is Field
                 && args@[1].says is Number && place_written(args@[1]) == Some(2int)
-            ||| args@.len() == 2 && name@ == "atan2"@ && args@[0].says is Field
-                && args@[1].says is Field
+            ||| args@.len() == 2 && (name@ == "atan2"@ || name@ == "min"@ || name@ == "max"@)
+                && args@[0].says is Field && args@[1].says is Field
             ||| args@.len() == 0 && name@ == "pi"@
         },
     ensures
@@ -74,7 +74,7 @@ proof fn check_numbers(cols: Layout, of: Expr)
     }
 }
 
-/// Something is said of `tonumber` and `abs` of a field of 7, and of `round` of it.
+/// Something is said of `tonumber`, `abs` and `max` of a field of 7, and of `round` of it.
 #[verifier::spinoff_prover]
 proof fn check_reached(written: Seq<Expr>)
     requires
@@ -84,6 +84,7 @@ proof fn check_reached(written: Seq<Expr>)
             let a = seq![Meant { v: Value::Str(seq!['7']), ty: Ty::Field }];
             &&& numbers_reached("tonumber"@, a, written)
             &&& numbers_reached("abs"@, a, written)
+            &&& numbers_reached("max"@, a, written)
             &&& numbers_reached("round"@, a, written)
         }),
 {
@@ -93,6 +94,7 @@ proof fn check_reached(written: Seq<Expr>)
     assert(one(v) == v);
     reveal_with_fuel(leading, 2);
     reveal_with_fuel(digits_value, 3);
+    reveal_with_fuel(candidates, 3);
     assert(s.skip(1) =~= Seq::empty());
     assert(s.drop_last() =~= Seq::empty());
     assert(read_number(s) == Some(Value::Int(7)));

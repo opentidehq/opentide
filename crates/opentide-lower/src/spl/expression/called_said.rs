@@ -7,6 +7,8 @@ use super::addresses::is_cidr;
 #[cfg(verus_keep_ghost)]
 use super::chosen_said::{asks_none, chooses};
 #[cfg(verus_keep_ghost)]
+use super::extremes_said::is_extreme;
+#[cfg(verus_keep_ghost)]
 use super::finds::is_match;
 #[cfg(verus_keep_ghost)]
 use super::included::is_in;
@@ -100,6 +102,7 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| is_split(name, args)
     ||| is_in(name, args)
     ||| is_number_call(name, args)
+    ||| is_extreme(name, args)
 }
 
 /// An argument is a smaller expression.

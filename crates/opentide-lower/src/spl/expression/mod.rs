@@ -25,6 +25,10 @@ mod covers_numbers;
 mod covers_replace;
 #[cfg(verus_keep_ghost)]
 mod doubles;
+mod extreme_calls;
+mod extremes;
+#[cfg(verus_keep_ghost)]
+mod extremes_said;
 mod finds;
 mod included;
 mod joins;
