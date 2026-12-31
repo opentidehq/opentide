@@ -22,8 +22,8 @@ use super::super::super::lemma_plans_vendors;
 use super::super::super::meaning::captures::regex_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    DEPTH as DEEPEST, arg_truth, argument, array_regex_said, cidr_said, contains_said, exists_said,
-    in_said, regex_said, text_said, wildcard_said,
+    DEPTH as DEEPEST, array_regex_said, cidr_said, contains_said, exists_said, in_said, regex_said,
+    test_said, text_said, wildcard_said,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::passing::passes_as;
@@ -48,10 +48,7 @@ proof fn lemma_says(call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>
             ||| call.name@ == "in"@ && said == (|q: Asked| in_said(q, args))
             ||| call.name@ == "cidr"@ && said == (|q: Asked| cidr_said(q, args))
             ||| call.name@ == "wildcard"@ && said == (|q: Asked| wildcard_said(q, args, call.at))
-            ||| call.name@ == "test"@ && argument(args, "expression"@) is Some && said == (|
-                q: Asked,
-            |
-                Some(arg_truth(q, argument(args, "expression"@)->0, depth + 1)))
+            ||| call.name@ == "test"@ && said == (|q: Asked| test_said(q, args, depth))
             ||| is_of_texts(call.name@) && said == (|q: Asked|
                 text_said(q, call.name@, args, depth))
         }),
@@ -281,7 +278,7 @@ impl Lowerer<'_> {
             let args = args_of(*call);
             let depth = self.depth as nat;
             let said = if call.name@ == "test"@ {
-                |q: Asked| Some(arg_truth(q, argument(args, "expression"@)->0, depth + 1))
+                |q: Asked| test_said(q, args, depth)
             } else if call.name@ == "array:exists"@ {
                 |q: Asked| exists_said(q, args, depth)
             } else {
