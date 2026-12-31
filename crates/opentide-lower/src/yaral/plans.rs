@@ -10,6 +10,8 @@ use std::collections::HashSet;
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::{json as formal, module as means, value::Text};
 use opentide_yaral::reading::{Line, Query, Says, Sign};
 use vstd::prelude::*;
@@ -37,8 +39,7 @@ use super::sliding::far_end;
 use super::tail::is_true;
 use super::{Ctx, Lowering};
 use crate::form::{
-    Aggregate, Argument, Boxed, Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate,
-    Term, Why,
+    Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Value as _};
@@ -622,20 +623,30 @@ fn beside_none(plan: Plan, none: Option<Boxed>, at: ByteSpan) -> Plan {
 }
 
 /// The span a part's `at` says.
+#[verus_spec(r =>
+    ensures
+        r matches Some(span) ==> json(*of) == formal::Json::List(
+            seq![formal::Json::Int(span.start as int), formal::Json::Int(span.end as int)],
+        ),
+)]
 pub(super) fn places(of: &crate::form::Json) -> Option<ByteSpan> {
-    match &of.kind {
-        opentide_mir::Kind::List(items) => match items.as_slice() {
-            [a, b] => match (&a.kind, &b.kind) {
-                (opentide_mir::Kind::Int(a), opentide_mir::Kind::Int(b)) => Some(ByteSpan::new(
-                    usize::try_from(*a).ok()?,
-                    usize::try_from(*b).ok()?,
-                )),
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
+    let opentide_mir::Kind::List(items) = &of.kind else {
+        return None;
+    };
+    if items.len() != 2 {
+        return None;
     }
+    let (opentide_mir::Kind::Int(a), opentide_mir::Kind::Int(b)) = (&items[0].kind, &items[1].kind)
+    else {
+        return None;
+    };
+    let (Ok(start), Ok(end)) = (usize::try_from(*a), usize::try_from(*b)) else {
+        return None;
+    };
+    proof! {
+        assert(json(*of)->List_0 =~= seq![json(items@[0]), json(items@[1])]);
+    }
+    Some(ByteSpan { start, end })
 }
 
 /// Whether a name is that of a column a window adds.

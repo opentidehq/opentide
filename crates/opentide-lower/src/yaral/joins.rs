@@ -45,8 +45,12 @@ use super::{Ctx, Lowering, Placeholder};
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed_plan, says_plan};
+#[cfg(verus_keep_ghost)]
 use crate::told::worth;
 use crate::words::{JoinKind, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -324,10 +328,31 @@ impl Lowering<'_, '_> {
     /// Whether a search has several rows of one event or entity, one for each
     /// element of a repeated field, of which it gives one for each value that it
     /// shows. Known once all that the query reads is read.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == (self.search && self.rows && exists|i: int|
+                0 <= i < self.inputs@.len() && #[trigger] self.inputs@[i].unnests_some()),
+    )]
     pub(super) fn copies(&self) -> bool {
-        self.search && self.rows && self.inputs.iter().any(Input::unnests)
+        if !self.search || !self.rows {
+            return false;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.search && self.rows,
+                i <= self.inputs@.len(),
+                forall|k: int| 0 <= k < i ==> !#[trigger] self.inputs@[k].unnests_some(),
+            decreases self.inputs@.len() - i,
+        ))]
+        while i < self.inputs.len() {
+            if self.inputs[i].unnests() {
+                proof! { assert(self.inputs@[i as int].unnests_some()); }
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// The rows of the source of an input, before anything is read of them.
@@ -512,18 +537,38 @@ fn filters_of(events: &Events, input: usize, at: ByteSpan) -> Vec<(Predicate, By
 }
 
 /// Where a filter says that it is written.
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == at || get(filter.formal(), "at"@) == Some(
+            formal::Json::List(seq![formal::Json::Int(r.start as int), formal::Json::Int(r.end as int)]),
+        ),
+)]
 fn place_of(filter: &Predicate, at: ByteSpan) -> ByteSpan {
-    let span = crate::form::under(filter.draft(), "at").and_then(places);
-    span.unwrap_or(at)
+    let Some(said) = crate::form::under(filter.draft(), "at") else {
+        return at;
+    };
+    match places(said) {
+        Some(span) => span,
+        None => at,
+    }
 }
 
 /// The plan of an input that there is not.
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> p is Source,
+)]
 fn no_rows(at: ByteSpan) -> Plan {
-    Plan::source(&["events".to_owned()]).at(at, &[])
+    let names = vec!["events".to_owned()];
+    let made = Plan::source(&names);
+    proof_decl! { let ghost bare = made.formal(); }
+    let r = made.at(at, &[]);
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies p is Source by {
+            lemma_dressed_plan(r.formal(), bare, p);
+        }
+    }
+    r
 }
 
 // ---- The keys and tests of a join
