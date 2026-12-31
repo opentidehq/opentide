@@ -4,9 +4,9 @@
 //! wherever the row is seen, also where the expression is a box, and that value is one
 //! that a field may hold.
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
-use opentide_cql::reading::arg_written;
 use opentide_cql::reading::{Call, Given, Kind};
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::{arg_written, misfits};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -81,7 +81,7 @@ use super::meaning::{
 };
 use super::passing::turned_on;
 #[cfg(verus_keep_ghost)]
-use super::passing::{lemma_binds, passes_as};
+use super::passing::{flag_unsaid, leaves, lemma_binds, lemma_misfit, passes_as};
 use super::patterns::{Regexp, regexp};
 #[cfg(verus_keep_ghost)]
 use super::patterns::{open_case, reads, two_cases};
@@ -808,7 +808,9 @@ proof fn lemma_either_case(
 #[verus_spec(r =>
     ensures
         r matches Some(text) ==> spelled_or(*call, name@, left_out@) == Some(text@)
-            && forall|q: Asked| #[trigger] literal_of(q, args_of(*call), name@) == (if argument(args_of(*call), name@) is Some { Some(text@) } else { None }),
+            && (forall|q: Asked| #[trigger] literal_of(q, args_of(*call), name@) == (if argument(args_of(*call), name@) is Some { Some(text@) } else { None }))
+            && forall|q: Asked| #[trigger] meaning::written_out(q, args_of(*call), name@),
+        r is None ==> forall|q: Asked| !#[trigger] meaning::written_out(q, args_of(*call), name@),
 )]
 fn spelled(call: &Call, name: &str, left_out: &str) -> Option<String> {
     let Some(arg) = given(call, name) else {
@@ -871,11 +873,103 @@ proof fn lemma_regex_parameters()
         meaning::is_parameter("regex"@, "strict"@),
         meaning::is_parameter("regex"@, "repeat"@),
         meaning::is_parameter("regex"@, "limit"@),
+        forall|of: Text| #[trigger]
+            meaning::is_parameter("regex"@, of) ==> of == "field"@ || of == "regex"@ || of
+                == "flags"@ || of == "strict"@ || of == "repeat"@ || of == "limit"@,
 {
     letters!["regex" "test" "in" "wildcard" "cidr" "text:contains" "text:startsWith" "text:endsWith"];
     assert("regex"@.len() == 5 && "test"@.len() == 4 && "in"@.len() == 2 && "wildcard"@.len() == 8
         && "cidr"@.len() == 4 && "text:contains"@.len() == 13 && "text:startsWith"@.len() == 15
         && "text:endsWith"@.len() == 13);
+}
+
+/// Whether `regex()` is the vendor's.
+#[verifier::opaque]
+spec fn regex_left(call: Call) -> bool {
+    ||| call.stray
+    ||| !meaning::binds("regex"@, args_of(call))
+    ||| forall|q: Asked| (#[trigger] regex_said(q, args_of(call), false)) is None
+}
+
+/// It is with an argument twice.
+proof fn lemma_regex_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["field", "regex", "flags", "strict", "repeat", "limit"],
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        regex_left(call),
+{
+    reveal(regex_left);
+    if meaning::binds("regex"@, args_of(call)) {
+        lemma_regex_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "regex"@, names, i);
+        assert(names[0]@ == "field"@ && names[1]@ == "regex"@ && names[2]@ == "flags"@);
+        assert(names[3]@ == "strict"@ && names[4]@ == "repeat"@ && names[5]@ == "limit"@);
+    }
+}
+
+/// It is where one of its arguments is not what its page asks for.
+proof fn lemma_regex_left(call: Call)
+    requires
+        ({
+            let args = args_of(call);
+            ||| argument(args, "regex"@) is None
+            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "regex"@)
+            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "flags"@)
+            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "limit"@)
+            ||| forall|q: Asked| !#[trigger] meaning::written_out(q, args, "field"@)
+            ||| argument(args, "field"@) is Some && forall|q: Asked|
+                (#[trigger] field_of(q, args, "field"@)) is None
+            ||| flag_unsaid(call, "strict"@, true)
+            ||| flag_unsaid(call, "repeat"@, false)
+            ||| forall|q: Asked| #[trigger] meaning::flag(q, args, "repeat"@, false) == Some(true)
+        }),
+    ensures
+        regex_left(call),
+{
+    reveal(regex_left);
+    reveal(flag_unsaid);
+    let args = args_of(call);
+    assert forall|q: Asked| (#[trigger] regex_said(q, args, false)) is None by {
+        let written = meaning::written_out(q, args, "regex"@) && meaning::written_out(
+            q,
+            args,
+            "flags"@,
+        ) && meaning::written_out(q, args, "limit"@) && meaning::written_out(q, args, "field"@);
+        let strict = meaning::flag(q, args, "strict"@, true);
+        let repeat = meaning::flag(q, args, "repeat"@, false);
+        let field = field_of(q, args, "field"@);
+    }
+}
+
+/// It is where its expression is none that a module can say.
+proof fn lemma_regex_unread(call: Call, pattern: Text, flags: Text)
+    requires
+        !meaning::captures::is_read(pattern, flags),
+        spelled_or(call, "flags"@, "m"@) == Some(flags),
+        argument(args_of(call), "regex"@) is Some,
+        forall|q: Asked| #[trigger] literal_of(q, args_of(call), "regex"@) == Some(pattern),
+        forall|q: Asked| #[trigger]
+            literal_of(q, args_of(call), "flags"@) == (if argument(
+                args_of(call),
+                "flags"@,
+            ) is Some {
+                Some(flags)
+            } else {
+                None
+            }),
+    ensures
+        regex_left(call),
+{
+    reveal(regex_left);
+    let args = args_of(call);
+    assert forall|q: Asked| (#[trigger] regex_said(q, args, false)) is None by {
+        assert(literal_of(q, args, "regex"@) == Some(pattern));
+        if argument(args, "flags"@) is Some {
+            assert(literal_of(q, args, "flags"@) == Some(flags));
+        }
+    }
 }
 
 } // verus!
@@ -884,31 +978,72 @@ proof fn lemma_regex_parameters()
 #[verus_spec(r =>
     ensures
         r matches Some(of) ==> searches(*call, of),
+        r is None ==> regex_left(*call),
 )]
 fn regex_given(call: &Call) -> Option<Searches> {
     let parameters = ["field", "regex", "flags", "strict", "repeat", "limit"];
     if !call.only(&parameters) {
+        proof! {
+            if call.stray {
+                reveal(regex_left);
+            } else {
+                lemma_regex_only(*call, parameters@);
+            }
+        }
         return None;
     }
+    let outcome = given(call, "regex");
+    proof! {
+        if outcome is None {
+            lemma_regex_left(*call);
+        }
+    }
+    outcome?;
+    let (Some(pattern), Some(flags)) = (spelled(call, "regex", ""), spelled(call, "flags", "m"))
+    else {
+        proof! { lemma_regex_left(*call); }
+        return None;
+    };
+    // The limit changes nothing that is lowered, but a query in it would be read by
+    // nobody.
+    let (Some(_), Some(name)) = (spelled(call, "limit", ""), spelled(call, "field", RAW)) else {
+        proof! { lemma_regex_left(*call); }
+        return None;
+    };
+    if is_ticked(&name) {
+        proof! {
+            reveal_strlit("@rawstring");
+            assert(argument(args_of(*call), "field"@) is Some);
+            assert forall|q: Asked| (#[trigger] field_of(q, args_of(*call), "field"@)) is None by {
+                assert(literal_of(q, args_of(*call), "field"@) == Some(name@));
+                assert(meaning::written_out(q, args_of(*call), "field"@));
+            }
+            lemma_regex_left(*call);
+        }
+        return None;
+    }
+    let outcome = turned_on(call, "strict", true);
+    proof! {
+        if outcome is None {
+            lemma_regex_left(*call);
+        }
+    }
+    let strict = outcome?;
+    let Some(false) = turned_on(call, "repeat", false) else {
+        proof! { lemma_regex_left(*call); }
+        return None;
+    };
+    let outcome = regexp(&pattern, &flags);
+    proof! {
+        if outcome is None {
+            lemma_regex_unread(*call, pattern@, flags@);
+        }
+    }
+    let re = outcome?;
     proof! {
         lemma_regex_parameters();
         lemma_binds(*call, "regex"@, parameters@);
     }
-    given(call, "regex")?;
-    let pattern = spelled(call, "regex", "")?;
-    let flags = spelled(call, "flags", "m")?;
-    // The limit changes nothing that is lowered, but a query in it would be read by
-    // nobody.
-    spelled(call, "limit", "")?;
-    let name = spelled(call, "field", RAW)?;
-    if is_ticked(&name) {
-        return None;
-    }
-    let strict = turned_on(call, "strict", true)?;
-    if turned_on(call, "repeat", false)? {
-        return None;
-    }
-    let re = regexp(&pattern, &flags)?;
     let r = Searches {
         field: name,
         pattern,
@@ -926,6 +1061,8 @@ fn regex_given(call: &Call) -> Option<Searches> {
             assert(literal_of(q, args, "regex"@) == Some(r.pattern@));
             assert(meaning::flag(q, args, "strict"@, true) == Some(r.strict));
             assert(meaning::flag(q, args, "repeat"@, false) == Some(false));
+            assert(meaning::written_out(q, args, "regex"@) && meaning::written_out(q, args, "flags"@));
+            assert(meaning::written_out(q, args, "limit"@) && meaning::written_out(q, args, "field"@));
             if argument(args, "flags"@) is Some {
                 assert(literal_of(q, args, "flags"@) == Some(r.flags@));
             }
@@ -946,9 +1083,16 @@ impl Lowerer<'_> {
             r matches Some(c) ==> !call.stray && meaning::binds("regex"@, args_of(*call))
                 && passes_as(self.place(*cols), c.test, |q: Asked| regex_said(q, args_of(*call), false))
                 && takes_groups(self.place(*cols), c.extracts@, regex_groups(*call)),
+            r is None ==> leaves(self.place(*cols), *call, "regex"@, |q: Asked| regex_said(q, args_of(*call), false)),
     )]
     pub(super) fn regex(&self, call: &Call, cols: &Columns) -> Option<Cond> {
-        let of = regex_given(call)?;
+        let outcome = regex_given(call);
+        proof! {
+            if outcome is None {
+                reveal(regex_left);
+            }
+        }
+        let of = outcome?;
         let read = self.read(&of.field, cols, call.at).0;
         proof_decl! { let ghost first = read; }
         let test = if of.strict {
