@@ -511,6 +511,20 @@ proof fn a_stored_number_plus_a_text(on: On, e: Expr, k: Expr, a: Expr)
     lemma_settled(on.cols, e, Made { v: Value::Str("5a"@), ty: Ty::Str });
 }
 
+/// A text and a field put together by `+`: `55`.
+#[verifier::spinoff_prover]
+proof fn lemma_five_and_five(a: Made, b: Made)
+    requires
+        a == (Made { v: Value::Str("5"@), ty: Ty::Str }),
+        b == (Made { v: Value::Str("5"@), ty: Ty::Field }),
+    ensures
+        joined_by(Join::Plus, a, b) == (Made { v: Value::Str("55"@), ty: Ty::Str }),
+{
+    reveal_strlit("5");
+    reveal_strlit("55");
+    assert("5"@ + "5"@ =~= "55"@);
+}
+
 /// `"5"+n` with n x1 is 5x1, with n 5 it is 55: a written text is never a number, so
 /// nothing is added (Splunk: 5x1 and 55).
 #[verifier::spinoff_prover]
@@ -527,13 +541,11 @@ proof fn a_text_plus_a_field(on: On, e: Expr, five: Expr, n: Expr)
 {
     hide(made);
     hide(settled);
-    reveal_strlit("5");
-    reveal_strlit("55");
+    hide(joined_by);
     lemma_text(on, five, "5"@);
     lemma_name(on, n, "n"@, Value::Str("5"@));
-    lemma_five();
     lemma_joined(on, e, five, Join::Plus, n);
-    assert("5"@ + "5"@ =~= "55"@);
+    lemma_five_and_five(made(on, five), made(on, n));
     lemma_settled(on.cols, e, Made { v: Value::Str("55"@), ty: Ty::Str });
 }
 
@@ -1539,6 +1551,21 @@ proof fn nullif_of_a_number_and_a_text(on: On, e: Expr, five: Expr, t: Expr)
     lemma_settled(on.cols, e, Made { v: Value::Int(5), ty: Ty::Num });
 }
 
+/// `nullif` gives a list beside a text as it is.
+#[verifier::spinoff_prover]
+proof fn lemma_nullif_keeps_a_list(l: Made, b: Made)
+    requires
+        l == (Made { v: Value::List(b_a_b()), ty: Ty::Field }),
+        b == (Made { v: Value::Str("b"@), ty: Ty::Str }),
+    ensures
+        super::chosen("nullif"@, seq![l, b]) == Some(l),
+{
+    hide(super::operators::compared);
+    hide(super::paired);
+    hide(super::first_there);
+    lemma_chosen_names();
+}
+
 /// Fault 8 of #5244: `nullif(l,"b")` keeps the list b, a, b: a list and one value are
 /// never equal (Splunk: b, a, b).
 #[verifier::spinoff_prover]
@@ -1558,7 +1585,7 @@ proof fn nullif_of_a_list_and_a_value(on: On, e: Expr, l: Expr, b: Expr)
     lemma_text(on, b, "b"@);
     lemma_chosen_names();
     lemma_call2(on, e, "nullif"@, l, b);
-    assert(super::chosen("nullif"@, seq![made(on, l), made(on, b)]) is Some);
+    lemma_nullif_keeps_a_list(made(on, l), made(on, b));
     lemma_settled_list(on.cols, e, Made { v: Value::List(b_a_b()), ty: Ty::Field });
 }
 
