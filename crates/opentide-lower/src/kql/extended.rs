@@ -80,10 +80,14 @@ pub(in crate::kql) open spec fn may_be_column(e: Expr, name: Text) -> bool
     }
 }
 
-/// The column that an item names.
+/// The column that an item names, or is.
 pub(in crate::kql) open spec fn item_name(it: Item) -> Text {
     match it.gives {
         Gives::Named(name, _) => name@,
+        Gives::Unnamed(e) => match e.says {
+            Says::Name(n) => n.text@,
+            _ => Seq::empty(),
+        },
         _ => Seq::empty(),
     }
 }
@@ -92,6 +96,7 @@ pub(in crate::kql) open spec fn item_name(it: Item) -> Text {
 pub(in crate::kql) open spec fn item_value(it: Item) -> Expr {
     match it.gives {
         Gives::Named(_, Some(e)) => e,
+        Gives::Unnamed(e) => e,
         _ => arbitrary(),
     }
 }
@@ -111,6 +116,34 @@ pub(in crate::kql) open spec fn all_new(of: Seq<Item>) -> bool {
     &&& forall|i: int| 0 <= i < of.len() ==> is_new(#[trigger] of[i])
     &&& forall|i: int, j: int|
         0 <= i < j < of.len() ==> item_name(#[trigger] of[i]) != item_name(#[trigger] of[j])
+}
+
+/// Whether an item is a column by its name alone, one of the rows'.
+pub(in crate::kql) open spec fn is_plain(it: Item) -> bool {
+    it.gives matches Gives::Unnamed(e) && e.says matches Says::Name(n) && n.stands is Nothing
+}
+
+/// Whether each of some items is a column or names a new one, no two of one name.
+pub(in crate::kql) open spec fn all_own(of: Seq<Item>) -> bool {
+    &&& forall|i: int| 0 <= i < of.len() ==> is_own(#[trigger] of[i])
+    &&& forall|i: int, j: int|
+        0 <= i < j < of.len() ==> item_name(#[trigger] of[i]) != item_name(#[trigger] of[j])
+}
+
+/// Whether an item is one of the two.
+pub(in crate::kql) open spec fn is_own(it: Item) -> bool {
+    is_new(it) || is_plain(it)
+}
+
+proof fn lemma_new_is_own(of: Seq<Item>)
+    requires
+        all_new(of),
+    ensures
+        all_own(of),
+{
+    assert forall|i: int| 0 <= i < of.len() implies is_own(#[trigger] of[i]) by {
+        assert(is_new(of[i]));
+    }
 }
 
 /// Whether a module has the name of each as it is: none begins with `$`.
@@ -175,14 +208,20 @@ pub(in crate::kql) open spec fn walks_extend(
 
 // ------------------------------------------------------------------ the columns
 /// Whose names the columns have, and their types.
-proof fn lemma_named_so(q: Asked, t: Tabled, s: Stage, n: nat)
+pub(in crate::kql) proof fn lemma_named_so(
+    q: Asked,
+    t: Tabled,
+    s: Stage,
+    counted: Seq<(Text, Type)>,
+    n: nat,
+)
     requires
-        s.is is Extend,
-        all_new(items_of(s)),
+        s.is is Extend || s.is is Project,
+        all_own(items_of(s)),
         n <= items_of(s).len(),
     ensures
         ({
-            let (items, names) = (items_of(s), first_names(t.columns, t.columns, items_of(s), n));
+            let (items, names) = (items_of(s), first_names(t.columns, counted, items_of(s), n));
             let (types, shape) = (item_types(q, t, s, n), on_row(q, t, Seq::empty()));
             &&& names.len() == n && types.len() == n
             &&& forall|k: int| 0 <= k < n ==> #[trigger] names[k] == item_name(items[k])
@@ -192,8 +231,8 @@ proof fn lemma_named_so(q: Asked, t: Tabled, s: Stage, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_named_so(q, t, s, (n - 1) as nat);
-        assert(is_new(items_of(s)[n - 1]));
+        lemma_named_so(q, t, s, counted, (n - 1) as nat);
+        assert(is_own(items_of(s)[n - 1]));
     }
 }
 
@@ -207,7 +246,8 @@ proof fn lemma_taken(q: Asked, t: Tabled, s: Stage)
         !gives_many(s),
 {
     let items = items_of(s);
-    lemma_named_so(q, t, s, items.len());
+    lemma_new_is_own(items);
+    lemma_named_so(q, t, s, t.columns, items.len());
     let names = made_names(t.columns, s);
     assert forall|k: int| 0 <= k < items.len() implies is_new(#[trigger] items[k]) by {}
     assert forall|j: int, k: int| 0 <= j < k < names.len() implies #[trigger] names[j]
@@ -402,7 +442,7 @@ pub(in crate::kql) open spec fn bared(of: Fate<Tuples>) -> Fate<Seq<Record>> {
 
 /// The rows that some places give, one after the other, without what stands behind each;
 /// and each is one that some place gives.
-proof fn lemma_bare_each(
+pub(in crate::kql) proof fn lemma_bare_each(
     n: nat,
     f: spec_fn(int) -> Fate<Tuples>,
     g: spec_fn(int) -> Fate<Seq<Record>>,
@@ -459,7 +499,7 @@ pub(in crate::kql) open spec fn all_mean(
 }
 
 /// What a term gives where it stands in a `map` is what its item may come to.
-proof fn lemma_one_fate(
+pub(in crate::kql) proof fn lemma_one_fate(
     made: (Term, Type),
     x: means_as::Term,
     e: Expr,
@@ -574,7 +614,8 @@ proof fn lemma_row_made(
     let n = items.len();
     let names = made_names(t.columns, s);
     let types = item_types(q, t, s, n);
-    lemma_named_so(q, t, s, n);
+    lemma_new_is_own(items);
+    lemma_named_so(q, t, s, t.columns, n);
     let at = |k: int| vs[k];
     lemma_each(vs.len(), at);
     assert(outcomes::in_order(vs) == opentide_semantics::env::each(vs.len(), at));
@@ -765,7 +806,7 @@ proof fn lemma_extend_here(
 }
 
 /// What the walk of covered items promises, where it had room.
-proof fn lemma_all_mean(
+pub(in crate::kql) proof fn lemma_all_mean(
     k: Kql,
     row0: Row,
     after: Kql,
@@ -1032,7 +1073,8 @@ pub(in crate::kql) proof fn lemma_extended(
             let u = after_stage(q, t, s);
             lemma_taken(q, t, s);
             if had_room(k, after) {
-                lemma_named_so(q, t, s, of.len());
+                lemma_new_is_own(of);
+                lemma_named_so(q, t, s, t.columns, of.len());
                 let more = columns_typed(made_names(t.columns, s), item_types(q, t, s, of.len()));
                 assert(known(columns) =~= more) by {
                     assert forall|i: int| 0 <= i < of.len() implies known(columns)[i]

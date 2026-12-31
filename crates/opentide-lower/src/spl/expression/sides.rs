@@ -734,7 +734,7 @@ pub(super) open spec fn says_of(
 }
 
 /// A test says nothing by what it tests or by the values it names: those are given.
-proof fn lemma_bare(
+pub(super) proof fn lemma_bare(
     e: Env,
     own: Map<Text, Text>,
     p: means::Test,
@@ -1371,7 +1371,7 @@ proof fn lemma_meant_undecided(sign: Sign, a: Meant, b: Meant)
 
 /// A comparison of what is no list, or that a list leaves undecided: what [`says_of`] says.
 #[verifier::spinoff_prover]
-proof fn lemma_says_single(
+pub(super) proof fn lemma_says_single(
     sign: Sign,
     how: Elements,
     left: Val,
@@ -1495,7 +1495,15 @@ proof fn lemma_nothing(
 
 /// `=` and `!=` of a list and one value that is no number: as texts.
 #[verifier::spinoff_prover]
-proof fn lemma_says_text(sign: Sign, left: Val, right: Val, w: World, at: Scope, a: Meant, b: Meant)
+pub(super) proof fn lemma_says_text(
+    sign: Sign,
+    left: Val,
+    right: Val,
+    w: World,
+    at: Scope,
+    a: Meant,
+    b: Meant,
+)
     requires
         told_both(left, right, w, at, a, b),
         sign is Eq || sign is Ne,
@@ -1730,8 +1738,25 @@ fn wholly(sign: Sign, left: &Val, right: &Val) -> Predicate {
 
 verus! {
 
+/// Each value of a side has a text, which is that of the meaning's value.
+pub(super) proof fn lemma_typed_text(of: Val, w: World, at: Scope, a: Meant, i: int)
+    requires
+        told_val(of, w, at, a),
+        !(a.v is Missing),
+        0 <= i < listed(one(side(a))).len(),
+    ensures
+        listed(one(side(a))).len() == listed(a.v).len(),
+        as_text(listed(one(side(a)))[i]) is Some,
+        as_text(listed(one(side(a)))[i]) == as_text(as_splunk_has(listed(a.v)[i])),
+{
+    lemma_side(of, w, at, a);
+    if let Value::List(items) = a.v {
+        assert(of_a_list(items[i]));
+    }
+}
+
 /// A side that is one value by its column has no list.
-proof fn lemma_no_list(of: Val, w: World, at: Scope, a: Meant)
+pub(super) proof fn lemma_no_list(of: Val, w: World, at: Scope, a: Meant)
     requires
         told_val(of, w, at, a),
     ensures
@@ -1777,7 +1802,7 @@ proof fn lemma_says_never(
 
 /// Where no side has several by its column, or a list leaves it undecided, one test says it.
 #[verifier::spinoff_prover]
-proof fn lemma_says_plain(
+pub(super) proof fn lemma_says_plain(
     sign: Sign,
     how: Elements,
     left: Val,

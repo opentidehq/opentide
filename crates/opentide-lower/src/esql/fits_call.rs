@@ -63,15 +63,16 @@ pub open spec fn plain_operator(name: Text) -> bool {
     }
 }
 
-/// The calls that are proved of a function whose row is a term: the row is a call that
-/// reads each argument once, and it gives one value of a type of its own.
+/// The calls that are proved of a function whose row is a term: it gives one value, of a
+/// type of its own.
 pub open spec fn row_called(name: Text, args: nat) -> bool {
     ||| args == 1 && (name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@
         || name == "sin"@ || name == "tan"@ || name == "sqrt"@ || name == "log10"@ || name
         == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@ || name
         == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
-        || name == "mv_count"@)
-    ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@)
+        || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@)
+    ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
+        || name == "right"@)
     ||| args >= 1 && name == "concat"@
 }
 

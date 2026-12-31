@@ -100,6 +100,18 @@
 //!   keeps both: for a zero below zero. So do `MV_SORT([0.0, -0.0])`, which is
 //!   `[-0.0, 0.0]`, and `LEAST(0.0, -0.0)`, which is `-0.0` in either order.
 //!   `ATAN2(-0.0, -1)` is -π and `ATAN2(0, -0.0)` is π, and here π and 0.
+//!   `CEIL(-0.5)` and `SIGNUM(-0.0)` are `-0.0`.
+//! - A list of whole numbers that a document holds for a `double` field whose type
+//!   the query does not say, in `CEIL`, `FLOOR` and `ROUND` without decimals: null to
+//!   the engine, and here left as it is, which is right of an `integer` and a `long`
+//!   ([`left_whole`]). Measured on 9.5.6: `WHERE CEIL(d) IS NULL` finds `"d": [1, 2]`.
+//! - `MV_AVG` of whole numbers whose sum is past a `long` or past 2^53, and of
+//!   `double`s whose sum is past a `double` or loses digits on the way: the engine adds
+//!   them as `double`s one by one. Measured on 9.5.6: of 9223372036854775807 and 1 it
+//!   is 4.611686018427388E18, and here null; of 1e16, 1.0 and -1e16 it is 0.0, and
+//!   here a third.
+//! - `RIGHT` with a length near -2^31, where the engine's own subtraction overflows:
+//!   `RIGHT("abc", -2147483648)` is `"abc"`, and here `""`.
 //! - A list of an event that is empty, or that holds a null: the index keeps
 //!   neither. Measured on 9.5.6: of `"s": []` `MV_COUNT(s)` and
 //!   `MV_CONCAT(s, ",")` are null, and here 0 and `""`; of `"s": ["a", null]`
@@ -2356,11 +2368,18 @@ pub open spec fn all_whole(v: Value) -> bool {
     forall|i: int| 0 <= i < listed(v).len() ==> (#[trigger] listed(v)[i]) is Int
 }
 
+/// Whether `CEIL`, `FLOOR` and `ROUND` without decimals leave a value as it is: a whole
+/// number, or a list of them (`EVALUATOR_IDENTITY` in `Round.java`).
+pub open spec fn left_whole(t: Ty, v: Value) -> bool {
+    whole_type(t) || (t is Unknown && all_whole(v))
+}
+
 /// `ROUND`: "`half` = `away`, after a multiplication by the power of ten where
 /// there are digits; a whole number is itself. A box for negative digits, or
 /// where the query does not write them." Without the second argument a whole
 /// number is left as it is, a list too; with it, `0` also, it is one value, so a
-/// list is null (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`).
+/// list is null (`toEvaluator` of `Round.java`, `RoundIntEvaluator.java`). Of a
+/// `double` it is a `double`, however large.
 pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
     let digits = if args.len() < 2 {
         Some(0int)
@@ -2368,23 +2387,35 @@ pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
         written_whole(c, 1)
     };
     match digits {
-        Some(d) if d >= 0 => if args.len() < 2 && (whole_type(t) || (t is Unknown && all_whole(
-            args[0],
-        ))) {
+        Some(d) if d >= 0 => if args.len() < 2 && left_whole(t, args[0]) {
             args[0]
         } else {
             match one(args[0]) {
                 Value::Missing | Value::List(_) => Value::Missing,
                 Value::Int(n) => Value::Int(n),
-                v => if d == 0 {
-                    round(v, Half::Away, 0)
-                } else {
-                    let scale = Value::Int(opentide_semantics::number::ten_to(d as nat) as int);
-                    divide(
-                        round(arithmetic(Operation::Multiply, v, scale), Half::Away, 0),
-                        scale,
-                        Quotient::Real,
-                    )
+                v => {
+                    let nearest = if d == 0 {
+                        match round(v, Half::Away, 0) {
+                            Value::Int(n) => real_value(n, 1),
+                            _ => Value::Missing,
+                        }
+                    } else {
+                        let scale = Value::Int(opentide_semantics::number::ten_to(d as nat) as int);
+                        let scaled = arithmetic(Operation::Multiply, v, scale);
+                        let nearest = divide(round(scaled, Half::Away, 0), scale, Quotient::Real);
+                        // Past a `long` nothing is rounded, and the way there and back
+                        // can move the last digit.
+                        if nearest is Missing {
+                            divide(scaled, scale, Quotient::Real)
+                        } else {
+                            nearest
+                        }
+                    };
+                    if nearest is Missing {
+                        arithmetic(Operation::Add, v, Value::Int(0))
+                    } else {
+                        nearest
+                    }
                 },
             }
         },
@@ -3100,6 +3131,8 @@ pub open spec fn called(
         // parts, neither as texts. Where only the mapping says the type, which
         // order it is is open.
         call_box(q, c, args)
+    } else if (name == "ceil"@ || name == "floor"@) && args.len() == 1 && left_whole(t, args[0]) {
+        args[0]
     } else if name == "abs"@ || name == "mv_sum"@ {
         // Past the type of the argument there is none (`absExact` in `Abs.java`,
         // `addExact` in `MvSum.java`).
