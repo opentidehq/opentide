@@ -18,7 +18,11 @@ mod calls;
 pub(super) mod chain;
 mod columns;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod computed;
 mod connected;
+#[cfg(verus_keep_ghost)]
+mod doubles;
 mod kinds;
 mod listed;
 mod merged;
