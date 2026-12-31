@@ -106,6 +106,7 @@ impl Lowering<'_> {
                 }
             }
             Does::Counts(counts) => super::counted::counted(self, of, counts, table),
+            Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
             _ => Err(table),
         };
         match done {

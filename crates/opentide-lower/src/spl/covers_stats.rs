@@ -3,23 +3,33 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::binned::{lemma_one_option, told_bin};
+#[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted::{is_plain_item, told_stats};
 #[cfg(verus_keep_ghost)]
 use super::counted_said::told_groups;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::rows::{option, options_in};
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
-    Asked, Function, Of, all_asked, function, names_of, said_again,
+    Asked, Function, Of, Span, all_asked, function, names_of, said_again, time_span,
 };
+#[cfg(verus_keep_ghost)]
+use super::meaning::terms::{Unit, nanos, unit};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Item, Reads, Stage};
+use super::plain::{Does, Item, Reads, Stage, Word};
 #[cfg(verus_keep_ghost)]
 use super::staged::told_stage;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_value, fold, leading};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 verus! {
@@ -214,6 +224,65 @@ proof fn check_numbers(cols: Layout, of: Stage, items: Seq<Item>)
     reveal(told_stats);
     lemma_three(items);
     lemma_three_groups(cols, all_asked(items));
+}
+
+/// `bin _time span=1h`, and `bin _time span=1d as a`.
+#[verifier::spinoff_prover]
+proof fn check_bin(cols: Layout, of: Stage, words: Seq<Word>, by: Text)
+    requires
+        of.does matches Does::Bin(all) && all@ == words,
+        of.options@.len() == 1,
+        of.options@[0].name@ == "span"@ && !of.options@[0].joins && of.options@[0].value@ == by,
+        by == seq!['1', 'h'] && words.len() == 1 || by == seq!['1', 'd'] && words.len() == 3
+            && words[1].name@ == "as"@ && words[1].kind is Name && words[2].name@ == "a"@
+            && words[2].kind is Name,
+        words[0].name@ == "_time"@ && words[0].kind is Name,
+        !cols.known.contains_key("a"@),
+        cols.clock is Own,
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    reveal(told_bin);
+    letters();
+    reveal_strlit("as");
+    reveal_strlit("span");
+    assert(seq!["span"@][0] == "span"@);
+    lemma_one_option(of);
+    assert(option(of, "span"@) == Some(by));
+    assert(options_in(of, seq!["span"@]));
+    lemma_one_run(by);
+    if words.len() == 3 {
+        assert(fold(Case::Ascii, words[1].name@) =~= "as"@);
+    }
+}
+
+/// `1h` is an hour and `1d` a day.
+proof fn lemma_one_run(by: Text)
+    requires
+        by == seq!['1', 'h'] || by == seq!['1', 'd'],
+    ensures
+        by[1] == 'h' ==> time_span(by) == Some(Span::Fixed(3600 * nanos())),
+        by[1] == 'd' ==> time_span(by) == Some(Span::Days(1)),
+{
+    let end = seq![by[1]];
+    assert(by.skip(1) =~= end);
+    assert(leading(by) == 1) by {
+        reveal_with_fuel(leading, 3);
+    }
+    assert(by.take(1) =~= seq!['1']);
+    assert(digits_value(seq!['1']) == 1) by {
+        reveal_with_fuel(digits_value, 3);
+    }
+    reveal_strlit("h");
+    reveal_strlit("d");
+    assert(fold(Case::Ascii, end) =~= end);
+    assert(end =~= "h"@ || end =~= "d"@);
+    assert(unit(end) == if by[1] == 'h' {
+        Some(Unit::Fixed(3600 * nanos()))
+    } else {
+        Some(Unit::Days(1))
+    });
 }
 
 } // verus!

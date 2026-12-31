@@ -371,7 +371,7 @@ pub proof fn lemma_shown(row: Record)
 }
 
 /// The columns of a row in order that are seen.
-proof fn lemma_seen(row: Record, seen: spec_fn((Text, Value)) -> bool, n: Text)
+pub proof fn lemma_seen(row: Record, seen: spec_fn((Text, Value)) -> bool, n: Text)
     requires
         in_order(row),
     ensures

@@ -9582,5 +9582,20 @@
       {"h": "a", "s": 12.5, "a": 6.25, "l": 10, "g": 20, "count": 3},
       {"h": "b", "count": 1}
     ]
+  },
+  {
+    "name": "bin: the start of an hour in another field",
+    "query": "index=main | bin _time span=h as a | table i _time a",
+    "covers": ["command::search", "command::bin", "option::bin:span", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `bin_command` and `span_of` of the meaning say: a unit alone is one of it, and the field stays beside the other",
+    "events": [
+      {"fields": {"index": "main", "i": "1"}, "time": "2001-01-02T16:35:01Z"},
+      {"fields": {"index": "main", "i": "2"}, "time": "2001-01-02T15:59:59Z"}
+    ],
+    "rows": [
+      {"i": "1", "_time": "2001-01-02T16:35:01Z", "a": "2001-01-02T16:00:00Z"},
+      {"i": "2", "_time": "2001-01-02T15:59:59Z", "a": "2001-01-02T15:00:00Z"}
+    ]
   }
 ]
