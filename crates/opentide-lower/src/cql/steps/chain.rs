@@ -531,6 +531,7 @@ impl Lowerer<'_> {
                 &&& final(flow).may() == one_after_another(old(flow).may(), said)
             },
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(in crate::cql) fn pipeline(&mut self, of: &Pipeline, flow: &mut Flow) {
         self.stages(&of.steps, flow);
     }
