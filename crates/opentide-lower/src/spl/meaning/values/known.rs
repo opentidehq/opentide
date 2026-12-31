@@ -37,9 +37,11 @@ verus! {
 
 // ---- What the proof takes of the row and of Splunk
 /// What Splunk's own answer can be: texts, numbers and conditions' values, one or
-/// several, and never a time, which Splunk has as its seconds, nor a map.
+/// several, and never a time, which Splunk has as its seconds, nor a map. A list of one
+/// value is that value.
 pub open spec fn as_a_field(v: Value) -> bool {
-    forall|i: int|
+    &&& one(v) == v
+    &&& forall|i: int|
         0 <= i < listed(v).len() ==> {
             let x = #[trigger] listed(v)[i];
             !(x is List) && !(x is Map) && !(x is Time)
@@ -105,7 +107,7 @@ proof fn lemma_bool_held(v: Value)
 /// What a field holds is what is known of it.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_field_held(on: On, name: Text)
+pub(in crate::spl) proof fn lemma_field_held(on: On, name: Text)
     requires
         laid_out(on),
         elements_held(on),
@@ -133,7 +135,7 @@ proof fn lemma_field_held(on: On, name: Text)
 /// known.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_answer_held(e: Env, name: Text, args: Seq<Value>)
+pub(in crate::spl) proof fn lemma_answer_held(e: Env, name: Text, args: Seq<Value>)
     requires
         answers_as_splunk(e),
     ensures

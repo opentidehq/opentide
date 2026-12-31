@@ -492,6 +492,7 @@ pub(super) fn ordered(keys: impl Iterator<Item = (Term, bool)>) -> Order {
 /// A whole number.
 #[verus_spec(r =>
     ensures
+        plainly(r.formal()),
         forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(of as int)),
 )]
 pub(super) fn whole(of: i64) -> Term {

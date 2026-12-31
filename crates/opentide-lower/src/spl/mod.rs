@@ -355,6 +355,31 @@ impl Lowering<'_> {
     {
     }
 
+    /// A part that is too large for a module is told of, and no more.
+    pub(in crate::spl) proof fn lemma_aside_large(self, of: Self)
+        requires
+            self == (Self { session: self.session, ..of }),
+            exists|at: opentide_core::ByteSpan| #[trigger] of.session.large().push(at)
+                == self.session.large(),
+            self.session.named() == of.session.named(),
+            self.session.alone() == of.session.alone(),
+            self.session.cuts() == of.session.cuts(),
+            self.session.speaks() == of.session.speaks(),
+        ensures
+            self.stays_but_aside(of),
+            self.cut_parts().len() == of.cut_parts().len() + 1,
+    {
+    }
+
+    /// What stays but for what is left out keeps the elements.
+    pub proof fn lemma_aside_elements(self, of: Self)
+        requires
+            self.stays_but_aside(of),
+        ensures
+            self.elements() == of.elements(),
+    {
+    }
+
     /// What stays but for what is left out keeps who may ask for a time and what
     /// a place is asked of.
     pub proof fn lemma_aside_fits(

@@ -1,25 +1,28 @@
 //! One function for each kind of expression that `made` tells apart: what each says of the
 //! whole expression is what `made` says (`made_said`), so that `made` is a dispatch.
 //!
-//! Each is a stub, `// TEMP(spl): proved by T3`, until its proof is in.
+//! One that is still a stub is marked `// TEMP(spl): proved by T3`.
 
 #[cfg(verus_keep_ghost)]
-use super::connected::{lemma_field_known, lemma_field_made, lemma_text_known, lemma_text_made};
-use super::{Made, Val, constant, macro_box};
+use super::said::{
+    lemma_field_said, lemma_macro_said, lemma_number_said, lemma_plus_said, lemma_text_said,
+    lemma_unread_said, lemma_value_at,
+};
+use super::{Made, Val, any_value, constant, macro_box, written};
 #[cfg(verus_keep_ghost)]
-use super::{cut_free, has, made_said, meant, refused};
+use super::{cut_free, made_said};
 use crate::form::{Argument, Term};
-use crate::spl::Lowering;
-#[cfg(verus_keep_ghost)]
-use crate::spl::meaning;
 use crate::spl::plain::{Expr, Says};
 use crate::spl::table::{Kind, Table, whole};
+use crate::spl::{Lowering, settled};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, worth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -65,8 +68,6 @@ impl Lowering<'_> {
 
     /// A number the search writes. One beyond what a module holds is recorded as a part that
     /// was cut (the meaning gives such a number its own value, which no module has).
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Number(_),
@@ -74,14 +75,26 @@ impl Lowering<'_> {
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(r)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the table")
+    )]
     pub(super) fn number_arm(&mut self, of: &Expr, table: &Table) -> Val {
+        proof! { old(self).lemma_aside_self(); }
         let Says::Number(number) = &of.says else {
-            return self.unknown(of, table);
+            proof! { assert(false); }
+            return Val::whole(0);
         };
-        let made = constant(number);
-        if made.kind == Kind::Str {
+        let made = written(number);
+        proof! {
+            if made.kind is Num {
+                lemma_number_said(*old(self), *table, *of, number@, made);
+            }
+        }
+        if matches!(made.kind, Kind::Str) {
             // A number that a module cannot hold.
             self.session.too_large(of.at.span);
+            proof! { self.lemma_aside_large(*old(self)); }
         }
         made
     }
@@ -94,25 +107,13 @@ impl Lowering<'_> {
             made_said(*self, *table, *of, Made::Value(r)),
     )]
     pub(super) fn field_arm(&self, of: &Expr, table: &Table) -> Val {
-        match &of.says {
-            Says::Field(name) => {
-                let r = self.field(name.as_str(), table);
-                proof! {
-                    let cols = table.layout(self.elements());
-                    assert forall|on: meaning::On, w: World, at: Scope|
-                        self.fits(*table, on, w, at) && !refused(cols, *of) implies !(meant(on, *of).ty is Bool)
-                        && #[trigger] worth(w, r.term, at, meant(on, *of).v) && has(r.types, meant(on, *of).ty) by {
-                        lemma_field_made(on, *of, name@);
-                    }
-                    lemma_field_known(cols, *of, name@);
-                }
-                r
-            }
-            _ => {
-                proof! { assert(false); }
-                self.field("", table)
-            }
-        }
+        let Says::Field(name) = &of.says else {
+            proof! { assert(false); }
+            return Val::whole(0);
+        };
+        let r = self.field(name.as_str(), table);
+        proof! { lemma_field_said(*self, *table, *of, name@, r); }
+        r
     }
 
     /// A text the search writes.
@@ -127,49 +128,47 @@ impl Lowering<'_> {
         expect(unused_variables, reason = "the contract names the table")
     )]
     pub(super) fn text_arm(&self, of: &Expr, table: &Table) -> Val {
-        match &of.says {
-            Says::Text(text) => {
-                let term = Term::text(text.as_str());
-                let r = Val::made(term, Kind::Str);
-                proof! {
-                    let cols = table.layout(self.elements());
-                    assert forall|on: meaning::On, w: World, at: Scope|
-                        self.fits(*table, on, w, at) && !refused(cols, *of) implies !(meant(on, *of).ty is Bool)
-                        && #[trigger] worth(w, r.term, at, meant(on, *of).v) && has(r.types, meant(on, *of).ty) by {
-                        lemma_text_made(on, *of, text@);
-                        lemma_text_worth(w, term, at, text@);
-                    }
-                    lemma_text_known(cols, *of);
-                }
-                r
+        let Says::Text(text) = &of.says else {
+            proof! { assert(false); }
+            return Val::whole(0);
+        };
+        let term = Term::text(text.as_str());
+        let r = Val::made(term, Kind::Str);
+        proof! {
+            assert forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, Value::Str(text@)) by {
+                lemma_text_worth(w, term, at, text@);
             }
-            _ => {
-                proof! { assert(false); }
-                Val::made(Term::text(""), Kind::Str)
-            }
+            lemma_text_said(*self, *table, *of, text@, r);
         }
+        r
     }
 
     /// A macro nobody gave.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Macro(_),
         ensures
             made_said(*self, *table, *of, Made::Value(r)),
     )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the table")
+    )]
     pub(super) fn macro_arm(&self, of: &Expr, table: &Table) -> Val {
         let Says::Macro(called) = &of.says else {
-            return self.unknown(of, table);
+            proof! { assert(false); }
+            return Val::whole(0);
         };
-        let of = macro_box(called, vec![Argument::Row]);
-        Val::made(Term::boxed(of), Kind::Text).listed(true)
+        let row = vec![Argument::Row];
+        proof! { assert(row@ =~= seq![Argument::Row]); }
+        let boxed = settled(macro_box(called, row));
+        proof_decl! { let ghost asks = boxed; }
+        let r = any_value(Term::boxed(boxed));
+        proof! { lemma_macro_said(*self, *table, *of, *called, asks, r); }
+        r
     }
 
     /// A part that no module says: a box of what is read there.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Unread(..),
@@ -177,7 +176,13 @@ impl Lowering<'_> {
             made_said(*self, *table, *of, Made::Value(r)),
     )]
     pub(super) fn unread_arm(&self, of: &Expr, table: &Table) -> Val {
-        self.unknown(of, table)
+        let Says::Unread(name, reads) = &of.says else {
+            proof! { assert(false); }
+            return Val::whole(0);
+        };
+        let r = self.unread_box(name, reads.as_slice(), table);
+        proof! { lemma_unread_said(*self, *table, *of, name@, reads@, r); }
+        r
     }
 
     /// `-a`.
@@ -205,25 +210,49 @@ impl Lowering<'_> {
     }
 
     /// `+a` is `a`, whatever it is.
-    // TEMP(spl): proved by T3
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Plus(_),
         ensures
             final(self).stays_but_aside(*old(self)),
             cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn plus_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Plus(inner) = &of.says else {
-            return self.unknown(of, table).into();
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(Val::whole(0));
         };
         match self.made(inner, table) {
-            Made::Value(value) => Made::Value(Val {
-                term: value.term.at(inner.outer.span, &inner.outer.via),
-                ..value
-            }),
-            test @ Made::Test(_) => test,
+            Made::Value(value) => {
+                proof_decl! { let ghost bare = value; }
+                let r = Val {
+                    term: value.term.at(inner.outer.span, &inner.outer.via),
+                    kind: value.kind,
+                    list: value.list,
+                    types: value.types,
+                    whole: value.whole,
+                };
+                proof! {
+                    if cut_free(*self, *old(self)) {
+                        lemma_value_at(*old(self), *table, **inner, bare, r);
+                        lemma_plus_said(*old(self), *table, *of, **inner, Made::Value(r));
+                    }
+                }
+                Made::Value(r)
+            }
+            Made::Test(test) => {
+                let r = Made::Test(test);
+                proof! {
+                    if cut_free(*self, *old(self)) {
+                        lemma_plus_said(*old(self), *table, *of, **inner, r);
+                    }
+                }
+                r
+            }
         }
     }
 

@@ -3,7 +3,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::{Made, Meant, made_said, test_said, told_truth, truth};
+use super::{
+    Made, asked, made_said, test_said, told_condition, told_made, told_taken, told_truth, truth,
+};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -11,15 +13,7 @@ use crate::made::{dressed, each_says, lemma_dressed, says};
 #[cfg(verus_keep_ghost)]
 use crate::spl::Lowering;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::Ty;
-#[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::operators::holds;
-#[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::typing::refused;
-#[cfg(verus_keep_ghost)]
-use crate::spl::meaning::values::{known, made as meant};
-#[cfg(verus_keep_ghost)]
-use crate::spl::meaning::{Layout, On, field, known_of};
+use crate::spl::meaning::{Layout, On};
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Says};
 #[cfg(verus_keep_ghost)]
@@ -32,8 +26,6 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 verus! {
@@ -49,18 +41,20 @@ pub(in crate::spl) proof fn lemma_part_smaller(of: Expr, i: int)
 {
 }
 
-/// What an expression that is not refused has of its parts: none is refused.
-pub(in crate::spl) proof fn lemma_parts_not_refused(cols: Layout, of: Expr, i: int)
+/// What an expression that the check takes has of its parts: it takes each.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_parts_taken(cols: Layout, of: Expr, i: int)
     requires
-        !refused(cols, of),
+        told_taken(cols, of),
     ensures
         match of.says {
-            Says::All(parts) => 0 <= i < parts@.len() ==> !refused(cols, parts@[i]),
-            Says::Any(parts) => 0 <= i < parts@.len() ==> !refused(cols, parts@[i]),
-            Says::Not(part) => !refused(cols, *part),
+            Says::All(parts) => 0 <= i < parts@.len() ==> told_taken(cols, parts@[i]),
+            Says::Any(parts) => 0 <= i < parts@.len() ==> told_taken(cols, parts@[i]),
+            Says::Not(part) => told_taken(cols, *part),
             _ => true,
         },
 {
+    reveal(told_taken);
 }
 
 /// `AND`: it holds when each part does.
@@ -121,8 +115,8 @@ pub(in crate::spl) proof fn lemma_told_at(
 )
     requires
         test_said(me, table, part, one),
-        me.fits(table, on, w, at),
-        !refused(table.layout(me.elements()), part),
+        asked(me, table, on, w, at),
+        told_taken(table.layout(me.elements()), part),
     ensures
         true_when(w, one, at, told_truth(on, part)),
 {
@@ -193,7 +187,7 @@ pub(in crate::spl) proof fn lemma_all_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && !refused(cols, of) implies #[trigger] true_when(
+        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
@@ -219,7 +213,7 @@ pub(in crate::spl) proof fn lemma_all_test(
                 at,
                 hold[i],
             ) by {
-                lemma_parts_not_refused(cols, of, i);
+                lemma_parts_taken(cols, of, i);
                 lemma_told_at(me, table, parts[i], made[i], on, w, at);
                 assert(says(made[i].formal(), ps[i]));
             }
@@ -249,7 +243,7 @@ pub(in crate::spl) proof fn lemma_any_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && !refused(cols, of) implies #[trigger] true_when(
+        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
@@ -275,7 +269,7 @@ pub(in crate::spl) proof fn lemma_any_test(
                 at,
                 hold[i],
             ) by {
-                lemma_parts_not_refused(cols, of, i);
+                lemma_parts_taken(cols, of, i);
                 lemma_told_at(me, table, parts[i], made[i], on, w, at);
                 assert(says(made[i].formal(), ps[i]));
             }
@@ -313,13 +307,13 @@ pub(in crate::spl) proof fn lemma_not_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && !refused(cols, of) implies #[trigger] true_when(
+        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
         told_truth(on, of),
     ) by {
-        lemma_parts_not_refused(cols, of, 0);
+        lemma_parts_taken(cols, of, 0);
         lemma_truth_not(on, of, part);
         assert(true_when(w, one, at, told_truth(on, part)));
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
@@ -356,14 +350,14 @@ pub(in crate::spl) proof fn lemma_test_said_stays(
 {
     let cols = table.layout(was.elements());
     assert forall|on: On, w: World, at: Scope|
-        was.fits(table, on, w, at) && !refused(cols, of) implies #[trigger] true_when(
+        #[trigger] asked(was, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
         told_truth(on, of),
     ) by {
         me.lemma_aside_fits(was, table, on, w, at);
-        assert(me.fits(table, on, w, at));
+        assert(asked(me, table, on, w, at));
         assert(table.layout(me.elements()) == cols);
     }
 }
@@ -385,7 +379,7 @@ pub(in crate::spl) proof fn lemma_test_said_at(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && !refused(cols, of) implies #[trigger] true_when(
+        #[trigger] asked(me, table, on, w, at) && told_taken(cols, of) implies true_when(
         w,
         r,
         at,
@@ -420,56 +414,11 @@ pub(in crate::spl) proof fn lemma_made_test(me: Lowering, table: Table, of: Expr
     ensures
         made_said(me, table, of, Made::Test(r)),
 {
-    let cols = table.layout(me.elements());
-    assert(known(cols, of).kind is Text && !known(cols, of).list);
-    assert forall|on: On, w: World, at: Scope|
-        me.fits(table, on, w, at) && !refused(cols, of) implies meant(on, of).ty is Bool
-        && #[trigger] true_when(w, r, at, holds(meant(on, of))) by {
-        assert(true_when(w, r, at, told_truth(on, of)));
-        reveal(told_truth);
+    reveal(told_condition);
+    assert forall|on: On, w: World, at: Scope| #[trigger]
+        asked(me, table, on, w, at) implies told_made(on, of).ty is Bool by {
+        reveal(told_made);
     }
-}
-
-/// A text the search writes: what it gives.
-#[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_text_made(on: On, of: Expr, text: Seq<char>)
-    requires
-        of.says matches Says::Text(t) && t@ == text,
-    ensures
-        meant(on, of) == (Meant { v: Value::Str(text), ty: Ty::Str }),
-{
-}
-
-/// A text the search writes: what is known of it.
-#[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_text_known(cols: Layout, of: Expr)
-    requires
-        of.says matches Says::Text(_),
-    ensures
-        known(cols, of).kind is Str,
-        !known(cols, of).list,
-{
-}
-
-/// A name in quotes: what it gives.
-#[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_field_made(on: On, of: Expr, name: Seq<char>)
-    requires
-        of.says matches Says::Field(n) && n@ == name,
-    ensures
-        meant(on, of) == (Meant { v: field(on, name), ty: Ty::Field }),
-{
-}
-
-/// A name in quotes: what is known of it.
-#[verifier::spinoff_prover]
-pub(in crate::spl) proof fn lemma_field_known(cols: Layout, of: Expr, name: Seq<char>)
-    requires
-        of.says matches Says::Field(n) && n@ == name,
-    ensures
-        known(cols, of).kind == known_of(cols, name).kind,
-        known(cols, of).list == known_of(cols, name).list,
-{
 }
 
 } // verus!
