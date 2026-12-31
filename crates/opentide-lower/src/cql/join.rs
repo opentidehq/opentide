@@ -430,14 +430,14 @@ impl Lowerer<'_> {
         true
     }
 
-    /// `defineTable()`: a table a later `match()` reads.
+    /// `defineTable()` with a window of its own: a table a later `match()` reads.
     pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let name = call.literal("name");
         let include = self.included(call).filter(|i| !i.is_empty());
         let pipeline = call.get("query").and_then(subquery);
         let whole = include.iter().flatten().any(|column| column == "*");
         let (Some(name), Some(include), Some(pipeline), Some(source), true) = (
-            name.clone(),
+            name,
             include,
             pipeline,
             self.subquery_source(call),
@@ -445,17 +445,7 @@ impl Lowerer<'_> {
                 && !whole
                 && self.depth < DEPTH / 4,
         ) else {
-            // No lookup file is meant where the name is read.
-            if let Some(name) = name {
-                let table = Table {
-                    plan: None,
-                    columns: None,
-                    at: self.s.place(at),
-                };
-                if let Some(old) = self.tables.insert(name, table) {
-                    self.unread(&old);
-                }
-            }
+            self.shadow_table(call, at);
             return self.box_call(call, flow, at);
         };
         let mut sub = self.inner(pipeline, source);
