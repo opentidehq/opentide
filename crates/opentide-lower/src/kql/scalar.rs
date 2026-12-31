@@ -75,6 +75,15 @@ pub(super) struct Row<'t> {
 
 #[verus_verify]
 impl<'t> Row<'t> {
+    #[verus_spec(r =>
+        ensures
+            r.columns@ == table.columns@,
+            r.open == table.open,
+            r.side is None,
+            r.windows is None,
+            r.aggregates is None,
+            r.search is None,
+    )]
     pub(super) fn of(table: &'t Table) -> Self {
         Self {
             columns: &table.columns,
@@ -1140,6 +1149,7 @@ impl Kql<'_> {
         ensures
             final(self).s.follows() == old(self).s.follows(),
             final(self).s.large() == old(self).s.large(),
+            final(self).s.named() == old(self).s.named(),
             final(self).work == old(self).work,
     )]
     pub(super) fn enter(&mut self, name: &str, at: ByteSpan) {

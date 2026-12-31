@@ -205,7 +205,16 @@ pub(super) struct Table {
     pub(super) copies: Copies,
 }
 
+#[verus_verify]
 impl Table {
+    #[verus_spec(r =>
+        ensures
+            r.plan == plan,
+            r.columns == columns,
+            r.open == open,
+            r.order@.len() == 0,
+            r.copies.keeps_none(),
+    )]
     pub(super) fn new(plan: Plan, columns: Columns, open: bool) -> Self {
         Self {
             plan,
@@ -213,20 +222,29 @@ impl Table {
             open,
             order: Vec::new(),
             split: Vec::new(),
-            copies: Copies::default(),
+            copies: Copies::none(),
         }
     }
 
+    /// The same, as a source gives it: each list is there as it came.
+    #[verus_spec(r =>
+        ensures
+            r == (Table { copies: r.copies, ..self }),
+            r.copies.keeps_none(),
+    )]
+    pub(super) fn sourced(self) -> Self {
+        Self {
+            copies: Copies::of_source(),
+            ..self
+        }
+    }
+}
+
+impl Table {
     /// The name a column had before a `union` named it by its type.
     pub(super) fn before<'n>(&'n self, name: &'n str) -> &'n str {
         let found = self.split.iter().find(|(now, _)| now == name);
         found.map_or(name, |(_, before)| before)
-    }
-
-    /// The same, as a source gives it: each list is there as it came.
-    pub(super) fn sourced(mut self) -> Self {
-        self.copies = Copies::of_source();
-        self
     }
 
     pub(super) fn find(&self, name: &str) -> Option<Type> {
