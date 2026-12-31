@@ -677,26 +677,16 @@ pub fn network(text: &str) -> bool {
     })
 }
 
-/// Whether a text could be a version: `10`, `1.2.3`, `1.0.0-beta`, `2.1+build`.
-// unproved(library): `str::split_once` and `str::split`.
-pub fn versioned(text: &str) -> bool {
-    let numbers = |of: &str| {
-        of.split('.')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-    };
-    match text.split_once(['-', '+']) {
-        // A pre-release or a build stands after numbers with a dot, which no
-        // date has.
-        Some((first, rest)) => {
-            first.contains('.')
-                && numbers(first)
-                && !rest.is_empty()
-                && rest
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
-        }
-        None => numbers(text),
-    }
+/// Whether a `version` column may order a text otherwise than a `keyword` does:
+/// its first character is no later than the digits, or it has none. `10`,
+/// `2024-01-01` and `1.2.x` are such texts, and `abc` is not.
+#[verus_spec(r =>
+    ensures
+        r == meaning::version_ordered(text@),
+)]
+pub fn version_ordered(text: &str) -> bool {
+    let s = characters(text);
+    s.is_empty() || s[0] <= '9'
 }
 
 /// A Java date format as the MIR writes one, where every letter has one.
