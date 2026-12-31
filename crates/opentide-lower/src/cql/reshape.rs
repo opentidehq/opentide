@@ -11,7 +11,7 @@ use crate::form::{
 };
 use crate::words::{Dir, DropKeep, Maps, MissingKey, OnEmpty, Place};
 
-use super::array::{ELEMENTS, flat};
+use super::elements::{ELEMENTS, flat};
 use super::names::listed;
 use super::stats::Folds;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};

@@ -22037,5 +22037,112 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "array:contains finds the exact value of the page's example",
+  "query": "array:contains(\"incidents[]\", value=\"Cozy Bear\")",
+  "covers": [
+   "function::array:contains"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-contains.html",
+  "events": [
+   {
+    "fields": {
+     "host": "v1",
+     "incidents[0]": "Evil Bear",
+     "incidents[1]": "Cozy Bear"
+    }
+   },
+   {
+    "fields": {
+     "host": "v15",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cozy Bears"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "array:regex finds the start of an element, as the page's example",
+  "query": "array:regex(\"incidents[]\", regex=\"^Cozy Bear.*\")",
+  "covers": [
+   "function::array:regex"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-regex.html",
+  "events": [
+   {
+    "fields": {
+     "host": "v1",
+     "incidents[0]": "Evil Bear",
+     "incidents[1]": "Cozy Bear"
+    }
+   },
+   {
+    "fields": {
+     "host": "v15",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cozy Bears"
+    }
+   },
+   {
+    "fields": {
+     "host": "v22",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cold Bears"
+    }
+   },
+   {
+    "fields": {
+     "host": "v4",
+     "incidents[0]": "Fancy Fly",
+     "incidents[1]": "Tiny Cat",
+     "incidents[2]": "Cozy Bearskins"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "array:contains takes the stated default of a parameter",
+  "query": "array:contains(\"x[]\", value=?{p=b})",
+  "covers": [
+   "function::array:contains",
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "x[1]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
  }
 ]
