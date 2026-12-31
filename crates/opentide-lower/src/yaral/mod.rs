@@ -116,6 +116,8 @@ mod quantify;
 mod query;
 mod read_rows;
 mod readings;
+#[cfg(verus_keep_ghost)]
+mod rule_met;
 mod setup;
 mod several;
 mod shape;

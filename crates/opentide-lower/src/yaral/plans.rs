@@ -3,8 +3,11 @@
 //!
 //! What is proved: the `group` has the keys of `match` and the bounds of its window behind them,
 //! with the aggregates (`summed`), and the columns of `outcome` and the filters of `condition`
-//! stand over it, or over the joined rows, in their order (`over_rows`). `found_groups` says what
-//! the rows of those are. The rest of the file is pending #5246.
+//! stand over it, or over the joined rows, in their order (`over_rows`); the counts that
+//! `condition` reads are behind the aggregates of `outcome` (`gathered`), and an absent event reads
+//! its zeros (`zeros_above`). Behind them stand the steps that come after, in their order
+//! (`steps_behind`, `behind`). `found_groups` says what the rows of those are. The rest of the file
+//! is pending #5246, `materialize` with it, which calls these.
 
 use std::collections::HashSet;
 
@@ -12,23 +15,41 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::{json as formal, module as means, value::Text};
+use opentide_semantics::{
+    env::Scope,
+    json as formal,
+    meaning::World,
+    module as means,
+    value::{Text, Value},
+};
 use opentide_yaral::reading::{Line, Query, Says, Sign};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::columns::{lemma_placed, reads};
+use super::carried::above;
+use super::carried::under;
+use super::coded::or_else;
+#[cfg(verus_keep_ghost)]
+use super::columns::{lemma_placed, none_optional, reads};
 #[cfg(verus_keep_ghost)]
 use super::conditions::{is_sifted, tests_of};
 use super::exists::ROW;
+#[cfg(verus_keep_ghost)]
+use super::expr::lemma_placed_worth;
+#[cfg(verus_keep_ghost)]
+use super::fields::Input;
 use super::fields::{self, Source};
 #[cfg(verus_keep_ghost)]
-use super::fits::read_term;
+use super::fits::{count_column, read_term};
 #[cfg(verus_keep_ghost)]
 use super::found::{lemma_sifted_alike, sets_of, stands_over};
 use super::funcs::duration;
 #[cfg(verus_keep_ghost)]
 use super::grouping::{adds_bounds, groups_by, is_summed, lemma_groups_by};
+#[cfg(verus_keep_ghost)]
+use super::joins::{events_at, may_time};
+#[cfg(verus_keep_ghost)]
+use super::keyed::are_ids;
 use super::query::{
     Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
@@ -36,15 +57,19 @@ use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
 #[cfg(verus_keep_ghost)]
 use super::sifted::sets_turned;
 use super::sliding::far_end;
-use super::tail::is_true;
+#[cfg(verus_keep_ghost)]
+use super::steps::{is_over, is_step, same_keys, set_members};
+use super::tail::{After, has_column, is_true};
 use super::{Ctx, Lowering};
 use crate::form::{
-    Aggregate, Argument, Boxed, Choice, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why,
+    Aggregate, Argument, Boxed, Choice, From, Keys, Op, Order, Plan, Predicate, Term, Why,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Chosen as _, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_plan;
+use crate::made::{dressed, nodes::is_node, plainly, says_plan};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, worth};
 use crate::words::{BoxRows, MissingKey, OnEmpty, Truth};
 
 impl Lowering<'_, '_> {
@@ -133,30 +158,6 @@ impl Lowering<'_, '_> {
                 )
             })
             .collect();
-        if set.is_empty() {
-            return plan;
-        }
-        plan.map(set).at(at, &[])
-    }
-
-    /// The columns of an absent event read their zeros. A row of a data table
-    /// that is not there has none: the page counts no value of it.
-    pub(super) fn zeros_above(&self, plan: Plan, input: usize, at: ByteSpan) -> Plan {
-        let Some(one) = self.inputs.get(input) else {
-            return plan;
-        };
-        let mut set: Vec<(String, Term)> = Vec::new();
-        for (name, zero) in &one.zeros {
-            let column = format!("{}.{name}", one.shown);
-            if set.iter().any(|(made, _)| *made == column) {
-                continue;
-            }
-            let value = vec![
-                Term::field(&column, None).at(at, &[]),
-                zero.again().at(at, &[]),
-            ];
-            set.push((column, Term::call("coalesce", value).at(at, &[])));
-        }
         if set.is_empty() {
             return plan;
         }
@@ -279,92 +280,497 @@ impl Lowering<'_, '_> {
         } else {
             self.joined(&events, window.as_ref(), &order, joins)
         };
-        let (counted, counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
-            .into_iter()
-            .map(|(name, one)| (format!("$count.{name}"), one))
-            .unzip();
+        let (counted, counts) = self.taken_counts();
         let group_at = self.session.place(rest.at.unwrap_or(parts.at));
         let blocks = window
             .as_ref()
             .is_some_and(|w| w.kind == WindowKind::Tumbling);
         // The page has a row with a count of 0 for a block without events.
         let none = (blocks && self.may_hold_of_none(parts)).then(|| self.empty_windows());
-        plan = if grouped {
-            let mut aggs = outcomes.aggregates;
-            aggs.extend(counts);
-            let first = self.timed_first();
-            let bounded = window.as_ref().map(|window| (first, window));
-            let plan = self.summed(plan, rest.keys, bounded, aggs, group_at);
-            self.over_rows(
-                beside_none(plan, none, group_at),
-                outcomes.after,
-                condition.filters,
-            )
-        } else {
-            self.over_rows(
-                beside_none(plan, none, group_at),
-                outcomes.rows,
-                condition.filters,
-            )
-        };
+        let by = grouped.then(|| Grouping {
+            keys: rest.keys,
+            window: window.as_ref().map(|window| (self.timed_first(), window)),
+            counts,
+        });
+        plan = self.gathered(plan, by, outcomes, condition, none, group_at);
         // Copies of an event, or several rows of a table that match it, are
         // one detection of the event.
-        if !grouped
+        let once = !grouped
             && !self.search
-            && (self.inputs.len() > 1 || self.inputs.iter().any(fields::Input::unnests))
-        {
-            let ids = (0..self.inputs.len())
-                .filter(|i| !self.has_no_id(*i))
-                .map(|i| self.named(i, "$id", Ctx::Above).at(at, &[]))
-                .collect();
-            plan = plan
-                .keep(
-                    Limit::stated(1),
-                    Keys::by(ids, MissingKey::Same),
-                    Order::default(),
-                )
-                .at(at, &[]);
-        }
-        for (step, at) in tail {
-            plan = step.over(plan, at);
-        }
+            && (self.inputs.len() > 1 || self.inputs.iter().any(fields::Input::unnests));
         // A count that is no outcome is not a column of the result.
-        if grouped && !counted.is_empty() {
-            plan = plan.without(counted).at(at, &[]);
-        }
+        let counted = if grouped { counted } else { Vec::new() };
+        plan = behind(plan, self.steps_behind(once, tail, counted, at));
         if height(plan.draft()) > TALL {
             return too_tall(at);
         }
         plan
     }
+}
 
-    /// The input whose window is that of the groups: one that is there in every row, or the one
-    /// the joins gave a window.
-    // unproved(pending #5246): which input it is; what is proved of its columns holds of any
-    fn timed_first(&self) -> usize {
-        let timed: Vec<usize> = (0..self.inputs.len())
-            .filter(|i| self.has_time(*i))
-            .collect();
-        timed
-            .iter()
-            .find(|i| !self.optional.contains(i))
-            .or(timed.first())
-            .copied()
-            .unwrap_or(0)
+/// What a query groups its joined rows by, where it does.
+#[verus_verify]
+struct Grouping<'w> {
+    /// The things that `match` lists.
+    keys: Vec<(String, Term)>,
+    /// The window of `match`, and the input that its bounds are read from.
+    window: Option<(usize, &'w Window)>,
+    /// What `condition` counts, which the group has behind the aggregates of `outcome`.
+    counts: Vec<Aggregate>,
+}
+
+verus! {
+
+/// Whether some rows are what a query makes of its joined rows: over them a `group` by the keys
+/// and the window, with the aggregates of `outcome` and then the counts, where it groups; and
+/// over that, or over the joined rows, the columns of `outcome` and the filters of `condition`.
+pub(super) open spec fn are_gathered(
+    l: Lowering,
+    j: formal::Json,
+    from: formal::Json,
+    by: Option<(Seq<(String, Term)>, Option<(int, WindowKind, int)>, Seq<Aggregate>)>,
+    outcomes: Outcomes,
+    filters: Seq<(Predicate, ByteSpan)>,
+) -> bool {
+    match by {
+        Some((keys, window, counts)) => exists|group: formal::Json| #[trigger]
+            is_summed(l, group, from, keys, window, outcomes.aggregates@ + counts) && stands_over(
+                j,
+                group,
+                outcomes.after@,
+                filters,
+            ),
+        None => stands_over(j, from, outcomes.rows@, filters),
     }
 }
 
+/// A window as the lemmas have it.
+pub(super) open spec fn window_of(window: Option<(usize, &Window)>) -> Option<
+    (int, WindowKind, int),
+> {
+    match window {
+        Some((first, window)) => Some((first as int, window.kind, window.seconds as int)),
+        None => None,
+    }
+}
+
+/// Whether a column reads a zero of an input: it stands under the name of the first zero of that
+/// name, and is worth what the row has there, or the zero where the row has nothing.
+pub(super) open spec fn is_zeroed(one: Input, i: int, column: (String, Term)) -> bool {
+    let (name, zero) = one.zeros@[i];
+    &&& 0 <= i < one.zeros@.len()
+    &&& column.0@ == above(one, name@)
+    &&& forall|j: int| 0 <= j < i ==> above(one, (#[trigger] one.zeros@[j]).0@) != column.0@
+    &&& plainly(zero.formal()) ==> forall|w: World, at: Scope, v: Value, u: Value|
+        #![trigger gives(w, means::Term::Field(column.0@, None), at, v), worth(w, zero, at, u)]
+        gives(w, means::Term::Field(column.0@, None), at, v) && worth(w, zero, at, u) ==> worth(
+            w,
+            column.1,
+            at,
+            if v is Missing {
+                u
+            } else {
+                v
+            },
+        )
+}
+
+/// Whether a column reads one of the first `n` zeros of an input.
+pub(super) open spec fn reads_zero(one: Input, n: int, column: (String, Term)) -> bool {
+    exists|i: int| 0 <= i < n && #[trigger] is_zeroed(one, i, column)
+}
+
+/// Whether one of some columns has a name.
+pub(super) open spec fn has_name(set: Seq<(String, Term)>, name: Text) -> bool {
+    exists|k: int| 0 <= k < set.len() && (#[trigger] set[k]).0@ == name
+}
+
+/// Whether some columns are those of the first `n` zeros of an input, one for each name.
+pub(super) open spec fn are_zeroed(one: Input, set: Seq<(String, Term)>, n: int) -> bool {
+    &&& forall|k: int| 0 <= k < set.len() ==> reads_zero(one, n, #[trigger] set[k])
+    &&& forall|i: int| 0 <= i < n ==> has_name(set, above(one, (#[trigger] one.zeros@[i]).0@))
+    &&& forall|a: int, b: int|
+        0 <= a < b < set.len() ==> (#[trigger] set[a]).0@ != (#[trigger] set[b]).0@
+}
+
+/// One zero more, of a name that has no column yet.
+proof fn lemma_one_zero(
+    one: Input,
+    had: Seq<(String, Term)>,
+    now: Seq<(String, Term)>,
+    column: (String, Term),
+    n: int,
+)
+    requires
+        0 <= n < one.zeros@.len(),
+        are_zeroed(one, had, n),
+        now == had.push(column),
+        is_zeroed(one, n, column),
+        column.0@ == above(one, one.zeros@[n].0@),
+        !has_name(had, column.0@),
+    ensures
+        are_zeroed(one, now, n + 1),
+{
+    hide(is_zeroed);
+    assert forall|k: int| 0 <= k < now.len() implies reads_zero(one, n + 1, #[trigger] now[k]) by {
+        if k < had.len() {
+            assert(reads_zero(one, n, had[k]));
+            let i = choose|i: int| 0 <= i < n && #[trigger] is_zeroed(one, i, had[k]);
+            assert(is_zeroed(one, i, now[k]));
+        } else {
+            assert(is_zeroed(one, n, now[k]));
+        }
+    }
+    assert forall|i: int| 0 <= i < n + 1 implies has_name(
+        now,
+        above(one, (#[trigger] one.zeros@[i]).0@),
+    ) by {
+        let name = above(one, one.zeros@[i].0@);
+        if i < n {
+            assert(has_name(had, name));
+            let k = choose|k: int| 0 <= k < had.len() && (#[trigger] had[k]).0@ == name;
+            assert(now[k].0@ == name);
+        } else {
+            assert(now[had.len() as int].0@ == name);
+        }
+    }
+}
+
+/// One zero more, of a name that has its column.
+proof fn lemma_same_zeros(one: Input, had: Seq<(String, Term)>, n: int)
+    requires
+        0 <= n < one.zeros@.len(),
+        are_zeroed(one, had, n),
+        has_name(had, above(one, one.zeros@[n].0@)),
+    ensures
+        are_zeroed(one, had, n + 1),
+{
+    hide(is_zeroed);
+    assert forall|k: int| 0 <= k < had.len() implies reads_zero(one, n + 1, #[trigger] had[k]) by {
+        assert(reads_zero(one, n, had[k]));
+        let i = choose|i: int| 0 <= i < n && #[trigger] is_zeroed(one, i, had[k]);
+        assert(is_zeroed(one, i, had[k]));
+    }
+}
+
+/// Whether some rows are others with the zeros of an input: the same rows where it has none,
+/// else with these columns set in one step.
+pub(super) open spec fn zeros_set(j: formal::Json, from: formal::Json, one: Input) -> bool {
+    exists|set: Seq<(String, Term)>| #[trigger]
+        are_zeroed(one, set, one.zeros@.len() as int) && if set.len() == 0 {
+            j == from
+        } else {
+            is_step(j, "map"@, set_members(from, set))
+        }
+}
+
+/// Whether a step keeps one row for each choice of events: the first of each combination of the
+/// ids of the inputs whose rows have one, where a missing id is one of its own.
+pub(super) open spec fn keeps_once(l: Lowering, step: After) -> bool {
+    step matches After::Keep(n, per, _) && n == 1 && same_keys(per) && exists|
+        keys: Seq<(String, Term)>,
+        of: Seq<int>,
+    | #[trigger]
+        are_ids(l, keys, of, l.inputs@.len()) && per.of() == keys.map_values(
+            |key: (String, Term)| key.1,
+        )
+}
+
+/// Whether these are the steps that stand over the rows of a query, the first below the others:
+/// one row for each choice of events where `once` says so, what the query says after its
+/// `condition`, and the columns of the counts taken away where there are any.
+pub(super) open spec fn are_steps(
+    l: Lowering,
+    steps: Seq<(After, ByteSpan)>,
+    once: bool,
+    tail: Seq<(After, ByteSpan)>,
+    counted: Seq<String>,
+) -> bool {
+    exists|kept: Seq<(After, ByteSpan)>, dropped: Seq<(After, ByteSpan)>|
+        {
+            &&& steps == #[trigger] (kept + tail + dropped)
+            &&& if once {
+                kept.len() == 1 && keeps_once(l, kept[0].0)
+            } else {
+                kept.len() == 0
+            }
+            &&& if counted.len() > 0 {
+                dropped.len() == 1 && (dropped[0].0 matches After::Unselect(names) && names@
+                    == counted)
+            } else {
+                dropped.len() == 0
+            }
+        }
+}
+
+/// Whether some rows are others with these steps over them, the first below the others.
+pub(super) open spec fn are_behind(
+    j: formal::Json,
+    from: formal::Json,
+    steps: Seq<(After, ByteSpan)>,
+) -> bool
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        j == from
+    } else {
+        exists|m: formal::Json| #[trigger]
+            is_over(j, steps.last().0, m) && are_behind(m, from, steps.drop_last())
+    }
+}
+
+} // verus!
 #[verus_verify]
 impl Lowering<'_, '_> {
+    /// The columns of an absent event read their zeros. A row of a data table
+    /// that is not there has none: the page counts no value of it.
+    #[verus_spec(r =>
+        ensures
+            input >= self.inputs@.len() ==> r == plan,
+            input < self.inputs@.len() ==> zeros_set(r.formal(), plan.formal(), self.inputs@[input as int]),
+    )]
+    pub(super) fn zeros_above(&self, plan: Plan, input: usize, at: ByteSpan) -> Plan {
+        if input >= self.inputs.len() {
+            return plan;
+        }
+        let one = &self.inputs[input];
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= one.zeros@.len(),
+                are_zeroed(*one, set@, i as int),
+            decreases one.zeros@.len() - i,
+        ))]
+        while i < one.zeros.len() {
+            let (name, zero) = &one.zeros[i];
+            proof_decl! { let ghost had = set@; }
+            let column = under(one, name.as_str());
+            proof! { assert(name@ == one.zeros@[i as int].0@ && *zero == one.zeros@[i as int].1); }
+            if has_column(set.as_slice(), column.as_str()) {
+                proof! {
+                    assert(has_name(had, column@));
+                    lemma_same_zeros(*one, had, i as int);
+                }
+            } else {
+                let first = Term::field(column.as_str(), None);
+                proof_decl! { let ghost bare = first; }
+                let there = first.at(at, &[]);
+                let other = zero.again().at(at, &[]);
+                proof_decl! { let ghost (read, given) = (there, other); }
+                let value = or_else(there, other);
+                proof_decl! { let ghost made = value; }
+                let value = value.at(at, &[]);
+                proof_decl! { let ghost (named, set_to) = (column, value); }
+                set.push((column, value));
+                proof! {
+                    assert forall|w: World, s: Scope, v: Value, u: Value|
+                        #![trigger gives(w, means::Term::Field(named@, None), s, v), worth(w, *zero, s, u)]
+                        plainly(zero.formal()) && gives(w, means::Term::Field(named@, None), s, v)
+                            && worth(w, *zero, s, u) implies worth(w, set_to, s, if v is Missing { u } else { v }) by {
+                        assert(worth(w, bare, s, v));
+                        lemma_placed_worth(w, read, bare, s, v);
+                        lemma_placed_worth(w, given, *zero, s, u);
+                        lemma_placed_worth(w, set_to, made, s, if v is Missing { u } else { v });
+                    }
+                    assert(!has_name(had, named@));
+                    assert forall|j: int| 0 <= j < i implies above(*one, (#[trigger] one.zeros@[j]).0@)
+                        != named@ by {
+                        assert(has_name(had, above(*one, one.zeros@[j].0@)));
+                    }
+                    assert(is_zeroed(*one, i as int, (named, set_to)));
+                    lemma_one_zero(*one, had, set@, (named, set_to), i as int);
+                }
+            }
+            i += 1;
+        }
+        if set.is_empty() {
+            return plan;
+        }
+        proof_decl! { let ghost (from, all) = (plan.formal(), set@); }
+        let node = plan.map(set);
+        proof! { assert(is_node(node.formal(), "map"@, set_members(from, all))); }
+        node.at(at, &[])
+    }
+
+    /// The input whose window is that of the groups: the first with a time that is there in every
+    /// row, or the first that the joins gave a window.
+    #[verus_spec(r =>
+        ensures
+            forall|i: int| 0 <= i < self.inputs@.len() && #[trigger] events_at(*self, i) ==> may_time(*self, r as int)
+                && (none_optional(*self, i) ==> none_optional(*self, r as int) && r <= i),
+    )]
+    fn timed_first(&self) -> usize {
+        let mut any: Option<usize> = None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.inputs@.len(),
+                forall|k: int| 0 <= k < i && #[trigger] events_at(*self, k) ==> any is Some
+                    && !none_optional(*self, k),
+                any matches Some(k) ==> may_time(*self, k as int),
+            decreases self.inputs@.len() - i,
+        ))]
+        while i < self.inputs.len() {
+            if self.has_time(i) {
+                proof! {
+                    broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+                    assert(self.optional@.contains(i) ==> !none_optional(*self, i as int));
+                }
+                if !self.optional.contains(&i) {
+                    return i;
+                }
+                if any.is_none() {
+                    any = Some(i);
+                }
+            }
+            i += 1;
+        }
+        any.unwrap_or(0)
+    }
+
+    /// The columns and the aggregates of what `condition` counts, in the order they were asked
+    /// for. The lowering has none left.
+    #[verus_spec(r =>
+        ensures
+            r.0@.len() == old(self).counts@.len(),
+            forall|k: int| 0 <= k < r.0@.len() ==> (#[trigger] r.0@[k])@ == count_column(
+                old(self).counts@[k].0@,
+            ),
+            r.1@ == old(self).counts@.map_values(|one: (String, Aggregate)| one.1),
+            *final(self) == (Lowering { counts: final(self).counts, ..*old(self) }),
+            final(self).counts@.len() == 0,
+    )]
+    fn taken_counts(&mut self) -> (Vec<String>, Vec<Aggregate>) {
+        proof_decl! { let ghost all = self.counts@; }
+        let mut counted: Vec<String> = Vec::new();
+        let mut counts: Vec<Aggregate> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                counted@.len() == counts@.len(),
+                counted@.len() + self.counts@.len() == all.len(),
+                self.counts@ == all.skip(counted@.len() as int),
+                forall|k: int| 0 <= k < counted@.len() ==> (#[trigger] counted@[k])@
+                    == count_column(all[k].0@),
+                forall|k: int| 0 <= k < counts@.len() ==> #[trigger] counts@[k] == all[k].1,
+                *self == (Lowering { counts: self.counts, ..*old(self) }),
+            decreases self.counts@.len(),
+        ))]
+        while !self.counts.is_empty() {
+            let (name, one) = self.counts.remove(0);
+            let mut column = "$count.".to_owned();
+            column.push_str(name.as_str());
+            counted.push(column);
+            counts.push(one);
+            proof! { assert(self.counts@ =~= all.skip(counted@.len() as int)); }
+        }
+        proof! { assert(counts@ =~= all.map_values(|one: (String, Aggregate)| one.1)); }
+        (counted, counts)
+    }
+
+    /// The steps over the rows for which the condition is met: `tail` between the `keep` that
+    /// leaves one row for each choice of events, where `once` says so, and the columns of
+    /// `counted` taken away.
+    #[verus_spec(r =>
+        ensures
+            are_steps(*self, r@, once, tail@, counted@),
+    )]
+    fn steps_behind(
+        &self,
+        once: bool,
+        tail: Vec<(After, ByteSpan)>,
+        counted: Vec<String>,
+        at: ByteSpan,
+    ) -> Vec<(After, ByteSpan)> {
+        proof_decl! { let ghost (between, names) = (tail@, counted@); }
+        let mut steps: Vec<(After, ByteSpan)> = Vec::new();
+        if once {
+            let ids = terms_in(self.event_ids(at));
+            let per = Keys::by(ids, MissingKey::Same);
+            proof! { assert(same_keys(per)); }
+            steps.push((After::Keep(1, per, Order::default()), at));
+            proof! { assert(keeps_once(*self, steps@[0].0)); }
+        }
+        proof_decl! { let ghost kept = steps@; }
+        let mut tail = tail;
+        steps.append(&mut tail);
+        proof_decl! { let ghost mut dropped: Seq<(After, ByteSpan)> = Seq::empty(); }
+        if !counted.is_empty() {
+            steps.push((After::Unselect(counted), at));
+            proof! { dropped = seq![steps@.last()]; }
+        }
+        proof! { assert(steps@ =~= kept + between + dropped); }
+        steps
+    }
+
+    /// What stands over the joined rows: the `group` where the query makes one, the columns of
+    /// `outcome` and the filters of `condition`. `none` is the box of the windows without events.
+    #[verus_spec(r =>
+        ensures
+            none is None ==> are_gathered(*old(self), r.formal(), plan.formal(), match by {
+                Some(by) => Some((by.keys@, window_of(by.window), by.counts@)),
+                None => None,
+            }, outcomes, condition.filters@),
+            *final(self) == (Lowering { session: final(self).session, ..*old(self) }),
+            final(self).session.keeps(*old(self).session),
+            final(self).session.source() == old(self).session.source(),
+    )]
+    fn gathered(
+        &mut self,
+        plan: Plan,
+        by: Option<Grouping>,
+        outcomes: Outcomes,
+        condition: Conditions,
+        none: Option<Boxed>,
+        at: ByteSpan,
+    ) -> Plan {
+        proof_decl! {
+            let ghost (made, from, tests) = (outcomes, plan.formal(), condition.filters@);
+        }
+        if let Some(by) = by {
+            proof_decl! { let ghost all = by; }
+            let mut aggs = outcomes.aggregates;
+            let mut counts = by.counts;
+            aggs.append(&mut counts);
+            proof! { assert(aggs@ =~= made.aggregates@ + all.counts@); }
+            let plan = self.summed(plan, by.keys, by.window, aggs, at);
+            proof_decl! { let ghost group = plan.formal(); }
+            let r = self.over_rows(
+                beside_none(plan, none, at),
+                outcomes.after,
+                condition.filters,
+            );
+            proof! {
+                if none is None {
+                    let (keys, window, counts) = (all.keys@, window_of(all.window), all.counts@);
+                    assert(is_summed(*old(self), group, from, keys, window, made.aggregates@ + counts));
+                    assert(stands_over(r.formal(), group, made.after@, tests));
+                    assert(are_gathered(*old(self), r.formal(), from, Some((keys, window, counts)),
+                        made, tests));
+                }
+            }
+            r
+        } else {
+            let r = self.over_rows(
+                beside_none(plan, none, at),
+                outcomes.rows,
+                condition.filters,
+            );
+            proof! {
+                if none is None {
+                    assert(are_gathered(*old(self), r.formal(), from, None, made, tests));
+                }
+            }
+            r
+        }
+    }
+
     /// The `group` of a query: by the things of `match` and the bounds of its window, which
     /// `window` has with the input that they are read from. Without either a rule has a row for
     /// each choice of events, and a search one of them all.
     #[verus_spec(r =>
         ensures
-            is_summed(*self, r.formal(), plan.formal(), keys@, match window {
-                Some((first, window)) => Some((first as int, window.kind, window.seconds as int)),
-                None => None,
-            }, aggs@),
+            is_summed(*self, r.formal(), plan.formal(), keys@, window_of(window), aggs@),
     )]
     fn summed(
         &self,
@@ -561,6 +967,69 @@ impl Lowering<'_, '_> {
         proof! { assert(tests_of(filters@) =~= tests_of(all)); }
         filters
     }
+}
+
+/// The terms of some keys.
+#[verus_spec(r =>
+    ensures
+        r@ == keys@.map_values(|key: (String, Term)| key.1),
+)]
+fn terms_in(keys: Vec<(String, Term)>) -> Vec<Term> {
+    proof_decl! { let ghost all = keys@; }
+    let mut keys = keys;
+    let mut out: Vec<Term> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            out@.len() + keys@.len() == all.len(),
+            keys@ == all.skip(out@.len() as int),
+            forall|k: int| 0 <= k < out@.len() ==> #[trigger] out@[k] == all[k].1,
+        decreases keys@.len(),
+    ))]
+    while !keys.is_empty() {
+        let (_, term) = keys.remove(0);
+        out.push(term);
+        proof! { assert(keys@ =~= all.skip(out@.len() as int)); }
+    }
+    proof! { assert(out@ =~= all.map_values(|key: (String, Term)| key.1)); }
+    out
+}
+
+/// The rows of a plan after some steps, each over the one before it.
+#[verus_spec(r =>
+    ensures
+        are_behind(r.formal(), plan.formal(), steps@),
+)]
+fn behind(plan: Plan, steps: Vec<(After, ByteSpan)>) -> Plan {
+    proof_decl! {
+        let ghost (from, all) = (plan.formal(), steps@);
+        let ghost mut done: int = 0;
+    }
+    let mut plan = plan;
+    let mut steps = steps;
+    proof! { assert(all.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= done <= all.len(),
+            done + steps@.len() == all.len(),
+            steps@ == all.skip(done),
+            are_behind(plan.formal(), from, all.take(done)),
+        decreases steps@.len(),
+    ))]
+    while !steps.is_empty() {
+        proof_decl! { let ghost below = plan.formal(); }
+        let (step, at) = steps.remove(0);
+        plan = step.over(plan, at);
+        proof! {
+            let now = all.take(done + 1);
+            assert(now.drop_last() =~= all.take(done));
+            assert(now.last() == all[done]);
+            assert(is_over(plan.formal(), now.last().0, below));
+            done = done + 1;
+            assert(steps@ =~= all.skip(done));
+        }
+    }
+    proof! { assert(all.take(done) =~= all); }
+    plan
 }
 
 /// A row for each combination of keys, a missing one being like any other.

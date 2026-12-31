@@ -181,19 +181,27 @@ pub(super) open spec fn is_summed(
     window: Option<(int, WindowKind, int)>,
     of: Seq<Aggregate>,
 ) -> bool {
-    exists|by: Seq<(String, Term)>|
-        {
-            &&& #[trigger] groups_by(j, from, by, of)
-            &&& match window {
-                Some((first, kind, seconds)) => adds_bounds(l, first, kind, seconds, had, by),
-                None if had.len() > 0 => by == had,
-                None => if l.search {
-                    by.len() == 0
-                } else {
-                    exists|ids: Seq<int>| #[trigger] are_ids(l, by, ids, l.inputs@.len())
-                },
-            }
-        }
+    exists|by: Seq<(String, Term)>| #[trigger]
+        groups_by(j, from, by, of) && are_keys(l, had, window, by)
+}
+
+/// Whether these are the keys of a `group`: what `match` lists and the bounds of its window
+/// behind them; without either the ids of the events of a rule, and none of a search.
+pub(super) open spec fn are_keys(
+    l: Lowering,
+    had: Seq<(String, Term)>,
+    window: Option<(int, WindowKind, int)>,
+    by: Seq<(String, Term)>,
+) -> bool {
+    match window {
+        Some((first, kind, seconds)) => adds_bounds(l, first, kind, seconds, had, by),
+        None if had.len() > 0 => by == had,
+        None => if l.search {
+            by.len() == 0
+        } else {
+            exists|ids: Seq<int>| #[trigger] are_ids(l, by, ids, l.inputs@.len())
+        },
+    }
 }
 
 /// The node of a `group`, with a place or without one, is read as that.

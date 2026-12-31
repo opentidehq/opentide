@@ -38,8 +38,8 @@ use super::grouped::{
     Aim, has_key_at, has_row, have_rows, is_by_events, is_odd, key_at, keyed_in, lemma_group_gives,
     lemma_grouped, one_each, pages, reads_aim, shows_group, shows_keyed,
 };
-use super::grouping::{groups_by, is_group, names_of};
-use super::lines::{Steps, asked_at, steps_through};
+use super::grouping::{are_keys, groups_by, is_group, is_summed, names_of};
+use super::lines::{Steps, asked_at, columns_of, steps_through};
 use super::meaning::asked::Asked;
 use super::meaning::stages::after::{Found, found_of, group_asked};
 use super::meaning::stages::conditions::condition_met;
@@ -47,6 +47,8 @@ use super::meaning::stages::events::{Ctx as Pages, Member};
 use super::meaning::stages::groups::{Group, GroupKey, Span, grouped, key_of, with_member};
 use super::meaning::stages::reads::match_by;
 use super::page::rows_fit;
+use super::plans::are_gathered;
+use super::query::{Outcomes, WindowKind};
 use super::shown::{is_named, is_of_match, is_steady, lemma_shown_asked, totals_allowed};
 use super::sifted::{pairs_with, turned_told};
 use super::{Ctx, Lowering};
@@ -61,9 +63,10 @@ use crate::told::{gives, worth};
 verus! {
 
 // ---- One group
-/// Whether what stands above the `group` can be asked of a group, whatever values its
-/// aggregates have that the pages allow: each expression of `outcome` and each line of
-/// `condition` reads what is there, of variables that are from where the lowering reads them.
+/// Whether what stands above the `group` can be asked of a group, with the values that its row
+/// has for its aggregates, where the pages allow several, as for the order of an `array`: each
+/// expression of `outcome` and each line of `condition` reads what is there, of variables that
+/// are from where the lowering reads them.
 /// Of a second expression, that its term has its value before the columns that it does not read.
 pub(super) open spec fn can_ask(
     steps: Steps,
@@ -78,7 +81,7 @@ pub(super) open spec fn can_ask(
     let lines = ctx.query.outcome@;
     let n = lines.len() as int;
     forall|totals: Map<ByteSpan, Value>| #[trigger]
-        totals_allowed(ctx, lines, m, g, totals) ==> {
+        are_totals(l, ctx, m, g, row, totals) ==> {
             let q = group_asked(ctx, g, totals);
             &&& lines_asked(steps, lines, m, Ctx::Grouped, q)
             &&& env_fits(l, asked_at(q, lines, m), w)
@@ -792,7 +795,8 @@ pub(super) open spec fn are_aims(
 }
 
 /// Whether the rows below the `group` are the joined rows of the pages: each with the values of
-/// its keys, and with what the aggregates read.
+/// its keys, and with what the aggregates read. The theorem is of the rows and the windows that it
+/// is given: that these are all that the pages have of the events is of what stands below.
 pub(super) open spec fn are_joined(
     l: Lowering,
     ctx: Pages,
@@ -826,8 +830,8 @@ pub(super) open spec fn are_joined(
             ==> #[trigger] are_aims(l, ctx, m, w, at, names_of(by), aims, members, rows, good, aggs)
 }
 
-/// Whether each row that shows a group of the joined rows is one that what stands above the
-/// `group` can be asked of.
+/// Whether each row that shows a group of the joined rows, under the names of the query, is one
+/// that what stands above the `group` can be asked of.
 pub(super) open spec fn groups_ask(
     steps: Steps,
     l: Lowering,
@@ -848,16 +852,14 @@ pub(super) open spec fn groups_ask(
             aims,
             g,
             t,
-        ) ==> is_steady(l, ctx, ctx.query.outcome@, m, g, t.row) && can_ask(
-            steps,
+        ) && is_named(l, ctx, ctx.query.outcome@, m, names, aggs, aims) ==> is_steady(
             l,
             ctx,
+            ctx.query.outcome@,
             m,
-            w,
-            at,
             g,
             t.row,
-        )
+        ) && can_ask(steps, l, ctx, m, w, at, g, t.row)
 }
 
 /// Whether some rows are what the pages give for the groups of the joined rows.
@@ -1257,8 +1259,128 @@ proof fn lemma_joined_groups(
         &&& can_ask(steps, l, ctx, m, w, at, g, out[i].row)
     } by {
         assert(pages(ctx, windows, members, windows[first[i]]).contains(groups[i]));
+        assert(is_named(l, ctx, ctx.query.outcome@, m, names, aggs, aims));
     }
     (groups, first)
+}
+
+/// The rows of a query that groups as the lowering puts it together (`plans::gathered`): over the
+/// joined rows a `group` by what `match` lists and its window (`are_keys`), with the aggregates
+/// of `outcome` and then the counts, and over it the columns and the filters. They are what
+/// [`lemma_query_groups`] says.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+pub(super) proof fn lemma_gathered_groups(
+    steps: Steps,
+    l: Lowering,
+    ctx: Pages,
+    grouped: bool,
+    m: int,
+    w: World,
+    by_then: Lowering,
+    j: formal::Json,
+    below: formal::Json,
+    keys: Seq<(String, Term)>,
+    window: Option<(int, WindowKind, int)>,
+    counts: Seq<Aggregate>,
+    outcomes: Outcomes,
+    aims: Seq<Aim>,
+    filters: Seq<(Predicate, ByteSpan)>,
+    of: Seq<Part>,
+    p: means::Plan,
+    at: Scope,
+) -> (r: (Seq<(String, Term)>, means::Plan, Scope))
+    requires
+        steps_through(steps, ctx.query.outcome@, grouped, true),
+        grouped || m == ctx.query.outcome@.len(),
+        proved_in(steps.at[0]),
+        columns_of(outcomes) == steps.made[ctx.query.outcome@.len() as int],
+        comes_before(steps.at[ctx.query.outcome@.len() as int], l),
+        are_conditions(
+            steps.at[ctx.query.outcome@.len() as int],
+            l,
+            Ctx::Grouped,
+            filters,
+            of,
+            ctx.query.condition@,
+        ),
+        are_gathered(by_then, j, below, Some((keys, window, counts)), outcomes, filters),
+        says_plan(j, p),
+        w.env == ctx.base.env,
+        !is_by_events(ctx),
+    ensures
+        are_keys(by_then, keys, window, r.0),
+        says_plan(below, r.1),
+        within(r.2, at),
+        table(w, r.1, r.2) matches Ok(rows) ==> forall|
+            windows: Seq<Option<Span>>,
+            members: Seq<Member>,
+            values: spec_fn(Record) -> Seq<Value>,
+            good: spec_fn(Record) -> bool,
+        | #[trigger]
+            are_joined(
+                l,
+                ctx,
+                m,
+                w,
+                at,
+                r.0,
+                outcomes.aggregates@ + counts,
+                aims,
+                windows,
+                members,
+                values,
+                good,
+                rows,
+            ) && groups_ask(steps, l, ctx, m, w, at, windows, members, names_of(r.0), aims) ==> (
+            table(w, p, at) matches Ok(out) && are_found_of(
+                l,
+                ctx,
+                m,
+                w,
+                at,
+                windows,
+                members,
+                out,
+            )),
+{
+    hide(are_conditions);
+    hide(stands_over);
+    hide(comes_before);
+    hide(are_keys);
+    hide(are_found_of);
+    hide(are_joined);
+    hide(groups_ask);
+    let made = outcomes.aggregates@ + counts;
+    let from = choose|from: formal::Json| #[trigger]
+        is_summed(by_then, from, below, keys, window, made) && stands_over(
+            j,
+            from,
+            outcomes.after@,
+            filters,
+        );
+    let by = choose|by: Seq<(String, Term)>| #[trigger]
+        groups_by(from, below, by, made) && are_keys(by_then, keys, window, by);
+    let source = lemma_query_groups(
+        steps,
+        l,
+        ctx,
+        grouped,
+        m,
+        w,
+        j,
+        from,
+        below,
+        by,
+        made,
+        aims,
+        outcomes.after@,
+        filters,
+        of,
+        p,
+        at,
+    );
+    (by, source.0, source.1)
 }
 
 } // verus!
