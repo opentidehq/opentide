@@ -42,9 +42,9 @@ use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::coded::Coding;
 
-mod characters;
+pub(super) mod characters;
 mod coded;
-mod made;
+pub(super) mod made;
 pub(super) mod parts;
 pub(super) mod replaced;
 #[cfg(verus_keep_ghost)]

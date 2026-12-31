@@ -9,6 +9,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::constants::known_constant;
+#[cfg(verus_keep_ghost)]
 use super::values::{
     all_reads, all_stars, all_worked, are_picks, as_double, calc_of, computed,
     divides_by_a_literal, every_expression, index_finds, index_holds, is_below, is_field,
@@ -202,8 +204,11 @@ pub open spec fn only_places(of: Expr) -> bool {
 /// query computes: Elasticsearch takes the sign over and fails the search (`-n ==
 /// "1"`, `-n == true`, `-x == true` of a field of any type, `-n == concat("1")`,
 /// measured; `+n == "1"` finds 1). And what reads fields only as places ([`only_places`]), and a
-/// long run of constants, which a script goes through by name.
+/// long run of constants, which a script goes through by name. And where what the query
+/// computes is not known here, on either side ([`unknown_beside`], [`unknown_side`]).
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    ||| unknown_beside(q, left, right)
+    ||| unknown_side(q, left) && !planned_null(right)
     ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
         type_in(q, left),
@@ -221,6 +226,39 @@ pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ||| literal_in(left) is None && !names_a_field(left) && names_on_the_way(left) && !planned_null(
         right,
     )
+}
+
+/// Whether a side is beside a constant that is computed and not known here
+/// ([`known_constant`]), or, computed itself, beside one of 2^53 or more ([`unsaid`]), or a
+/// field whose type nobody gave beside a number that a `float` may round ([`may_round`]).
+pub open spec fn unknown_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    &&& literal_in(right) is None && !planned_null(right)
+    &&& !known_constant(q, right) || signed_field(bare(q, left)) is None && past_doubles(
+        planned(q, right),
+    ) || may_round(q, left, planned(q, right))
+}
+
+/// Whether a side is a constant that the query computes and that is not known here, but no
+/// `null`: past the greatest `double` it is infinite for Java (`1e200 * 1e200 > 5` finds every
+/// event) and none for a script, and past an `int` the search fails (`65536 * 65536 > 5`), as
+/// it does at `concat~("a")` (measured). One that writes `null` comes to it: `length(null) ==
+/// null` finds every event (measured).
+pub open spec fn unknown_side(q: Asked, of: Expr) -> bool {
+    &&& literal_in(of) is None && !names_a_field(of)
+    &&& !has_null(of) && !known_constant(q, of)
+}
+
+/// Whether a field whose type nobody gave is beside a whole number of 2^24 or more, or one
+/// that is not whole and that no `float` is, which the index rounds where the field is a
+/// `float`: `x == 4096 * 4096 + 1` finds 16777216 there, and `x == 0.1 + 0.2` finds 0.3
+/// (measured).
+pub open spec fn may_round(q: Asked, left: Expr, v: Value) -> bool {
+    &&& signed_field(left) matches Some((field, _)) && number_kind(q, field) is Unknown
+    &&& match v {
+        Value::Int(n) => !(-0x100_0000 < n < 0x100_0000),
+        Value::Real(bits) => to_float(bits) != bits,
+        _ => false,
+    }
 }
 
 /// Whether a number is so large that it stands otherwise beside a whole number when both
@@ -425,10 +463,14 @@ pub open spec fn constant_place(of: Expr) -> bool {
 /// - `number()` of the text "-0.0" is minus zero, which a box of the module does not hold:
 ///   `number(s) == 0` does not find it.
 /// - Of `n + indexOf("a", "b") <= 4`, where the place is none, it finds every event with an
-///   `n`. All measured.
+///   `n`.
+/// - `concat~` and `string~` fail the search. (`string~` of a text field is read as the field,
+///   as `string` is: [`bare`].) All measured.
 pub open spec fn unlike_java(q: Asked, of: Expr) -> bool {
     ||| constant_place(of)
     ||| of.says matches Says::Call { name, .. } && name@ == "number"@
+    ||| of.says matches Says::Call { name, folded, .. } && folded && (name@ == "concat"@ || name@
+        == "string"@) && !(bare(q, of).says is Field)
     ||| is_run(of) && exists|i: int, j: int|
         #![trigger parts_of(of)[i], parts_of(of)[j]]
         0 <= i < parts_of(of).len() && 0 <= j < parts_of(of).len() && is_a_double(
@@ -1368,8 +1410,9 @@ pub open spec fn constants(q: Asked, a: Value, sign: Sign, b: Value) -> Option<b
 }
 
 /// What the query computes, or a side of fields that no index has, beside a literal that is
-/// not `null`. The two are of one kind: where their types say otherwise it is a box
-/// ([`computed_beside`]). `null` is not equal to the literal and is in no order with it.
+/// not `null`, or beside a constant that Elasticsearch has made one of. The two are of one
+/// kind: where their types say otherwise it is a box ([`computed_beside`]). `null` is not
+/// equal to the literal and is in no order with it.
 pub open spec fn computed_constant(q: Asked, a: Value, sign: Sign, v: Value) -> Option<bool> {
     if is_order(sign) && a is Missing {
         None
@@ -1384,7 +1427,7 @@ pub open spec fn computed_constant(q: Asked, a: Value, sign: Sign, v: Value) -> 
 /// Two sides that read no field an index has.
 pub open spec fn both_constant(q: Asked, left: Expr, sign: Sign, right: Expr) -> Option<bool> {
     let (a, b) = (constant(q, left), planned(q, right));
-    if literal_in(left) is None && (literal_in(right) matches Some(w) && !(w is Null)) {
+    if literal_in(left) is None && !(b is Missing) {
         computed_constant(q, a, sign, b)
     } else {
         constants(q, a, sign, b)
@@ -1464,10 +1507,14 @@ pub open spec fn names_on_the_way(of: Expr) -> bool {
 
 /// `== null` or `!= null` of such a run is a box. A script stops where the run
 /// comes to `null` on the way, and Elasticsearch finds every event of
-/// `null+1+1+1+1+1+1+1+1+1 == null` (measured).
-pub open spec fn named_beside_null(left: Expr, sign: Sign, right: Expr) -> bool {
+/// `null+1+1+1+1+1+1+1+1+1 == null` (measured). So is that of a constant that is not known
+/// here ([`unknown_side`]): `1e200 * 1e200 == null` finds none, and a script has no value.
+pub open spec fn named_beside_null(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
     !is_order(sign) && {
-        ||| planned_null(right) && !names_a_field(right) && names_on_the_way(left)
+        ||| planned_null(right) && !names_a_field(right) && (names_on_the_way(left) || unknown_side(
+            q,
+            left,
+        ))
         ||| left.says is Null && names_a_field(right) && names_on_the_way(right)
     }
 }
@@ -1530,7 +1577,7 @@ pub open spec fn of_values(
             None
         }
     } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right)
-        || twice_box(q, whole, right, sign, left) || named_beside_null(left, sign, right)
+        || twice_box(q, whole, right, sign, left) || named_beside_null(q, left, sign, right)
         || computed_beside(q, left, right) || minus_zero_unknown(q, left, right)
         || unsure_text_order(q, left, sign, right) || asked_beside(q, left, right) || scaled_beside(
         q,
@@ -2144,7 +2191,7 @@ pub open spec fn one_value(values: Seq<Expr>) -> bool {
 
 /// Whether a list is a box in an `or`: `in` of one value makes `==` of it there.
 pub open spec fn ored_box(q: Asked, whole: Expr, how: How, of: Expr, values: Seq<Expr>) -> bool {
-    &&& how is In && !is_field(bare(q, of))
+    &&& how is In && !(bare(q, of).says is Field)
     &&& is_ored(whole) && one_value(values)
     &&& exists|i: int|
         0 <= i < values.len() && another_in_a_list(q, unplussed(of), #[trigger] values[i])
@@ -2279,15 +2326,48 @@ pub open spec fn finds(q: Asked, how: How, of: Expr, among: Seq<Written>) -> boo
     if bare(q, of).says is Field {
         finds_in_field(q, how, bare(q, of), among)
     } else {
-        exists|picks: Seq<Value>| #[trigger]
-            are_picks(q, reads(of), picks) && !(computed(q, of, picks) is Missing) && script_finds(
-                q,
-                how,
-                computed(q, of, picks),
-                all_rounded(q, of, among),
-                false,
-            )
+        script_lists(q, how, of, among, false)
     }
+}
+
+/// What a script computes for a list to be asked of. Only `in` asks for the sign of a zero, as
+/// `==` does: the other operators ask for texts.
+pub open spec fn listed_value(q: Asked, how: How, of: Expr, picks: Seq<Value>) -> Value {
+    if how is In {
+        computed(q, of, picks)
+    } else {
+        worked(q, of, picks)
+    }
+}
+
+/// Whether for some picks of its fields what a script computes is among the literals. Where no
+/// index has a field of it there is one pick, that each has no value. `constant`: it reads none,
+/// or none that an index has.
+pub open spec fn script_lists(
+    q: Asked,
+    how: How,
+    of: Expr,
+    among: Seq<Written>,
+    constant: bool,
+) -> bool {
+    exists|picks: Seq<Value>| #[trigger]
+        are_picks(q, reads(of), picks) && !stops(q, of, picks, false) && script_finds(
+            q,
+            how,
+            listed_value(q, how, of, picks),
+            all_rounded(q, of, among),
+            constant,
+        )
+}
+
+/// What stands on the left of a list and is a box, as beside `==` ([`computed_beside`]): what
+/// reads fields only as places ([`only_places`]), which Elasticsearch computes when it plans the
+/// query and compares as a constant then (`substring("abc", ?gone) : "ABC"` finds every event
+/// and `substring("abc", ?gone) : "AB*"` none, measured); and a long run without a field, which a
+/// script stops at where it comes to `null` on the way.
+pub open spec fn unfollowed(of: Expr) -> bool {
+    ||| only_places(of)
+    ||| literal_in(of) is None && !names_a_field(of) && names_on_the_way(of)
 }
 
 /// Whether a list is a box: what only Elasticsearch says of `null` in a list, and of
@@ -2297,9 +2377,10 @@ pub open spec fn boxed_list(q: Asked, whole: Expr, how: How, of: Expr, values: S
     decreases of, 1nat,
 {
     ||| !takes(how, values)
-    ||| lists_null(values) && !(how is In) && !((how is Is || how is InFold) && !is_field(
-        bare(q, of),
-    ) && !is_field(of) && !is_condition(of))
+    ||| lists_null(values) && !(how is In) && !((how is Is || how is InFold) && !(bare(
+        q,
+        of,
+    ).says is Field) && !is_field(of) && !is_condition(of))
 }
 
 /// What a list asks about: the field it is, or what a script computes.
@@ -2311,13 +2392,67 @@ pub open spec fn listed_side(q: Asked, of: Expr) -> Expr {
     }
 }
 
+/// Whether a number is further than 2^24 from 0, where a `float` does not hold every
+/// whole number.
+pub open spec fn past_floats(v: Value) -> bool {
+    is_numeric(v) && bits_of(v) % 0x8000_0000_0000_0000u64 > 0x4170_0000_0000_0000u64
+}
+
+/// Whether what a script computes is an `integer`: Elasticsearch reads the numbers of a list
+/// as one then.
+pub open spec fn int_typed(q: Asked, of: Expr) -> bool
+    decreases of,
+    via int_typed_ends
+{
+    match of.says {
+        Says::Number(text) => number_written(text@) matches Some(Written::Int(n)) && !past_int(
+            Written::Int(n),
+        ),
+        Says::Field { .. } => type_in(q, of) is Int,
+        Says::Signed { of: a, .. } => int_typed(q, *a),
+        Says::Math(..) => forall|i: int|
+            0 <= i < parts_of(of).len() ==> int_typed(q, #[trigger] parts_of(of)[i]),
+        Says::Call { name, .. } => name@ == "length"@ || name@ == "indexOf"@ || calc_of(
+            name@,
+        ) is Some && forall|i: int|
+            0 <= i < parts_of(of).len() ==> int_typed(q, #[trigger] parts_of(of)[i]),
+        _ => false,
+    }
+}
+
+#[via_fn]
+proof fn int_typed_ends(q: Asked, of: Expr) {
+    lemma_parts_smaller(of);
+}
+
+/// Whether a whole number is none of 32 bits.
+pub open spec fn past_int(of: Written) -> bool {
+    of matches Written::Int(n) && !(-0x8000_0000 <= n < 0x8000_0000)
+}
+
+/// Whether Elasticsearch refuses a number in a list, as it reads each as the `integer` that a
+/// script computes: `length(s) in (2147483648, 2)` fails with "out of [integer] range"
+/// (measured), also of 2147483647.5, which it rounds first.
+pub open spec fn refused_int(q: Asked, side: Expr, among: Seq<Written>) -> bool {
+    int_typed(q, side) && exists|i: int|
+        0 <= i < among.len() && past_int(rounded_to(number_kind(q, side), #[trigger] among[i]))
+}
+
 /// Whether no node says `in` of a number: of a kind nobody gave, a field's mapping
-/// says which number minus zero is, and a script may round a fraction.
+/// says which number minus zero is, and a script may round a fraction. What a script computes
+/// of such a kind may also be a whole number, for which -0.0 is 0 (`(n + 1) in (-0.0)` finds
+/// -1), or a `float`, for which 16777217 is 16777216 (both measured), or an `integer`. And beside what a script
+/// computes no node says a number of 2^53 or more, as beside `==` ([`unsaid`]): Elasticsearch
+/// compares it as a double where one of the two is one, and the module exactly.
 pub open spec fn unsaid_number(kind: Kind, field: bool, of: Written) -> bool {
-    kind is Unknown && if field {
-        written_minus(of)
+    if field {
+        kind is Unknown && written_minus(of)
     } else {
-        of matches Written::Real(bits, _) && scaled(bits) % (two_to(1074) as int) != 0
+        kind is Unknown && ((of matches Written::Real(bits, _) && scaled(bits) % (two_to(
+            1074,
+        ) as int) != 0) || written_minus(of) || past_floats(itself(of))) || past_doubles(
+            itself(rounded_to(kind, of)),
+        )
     }
 }
 
@@ -2335,25 +2470,25 @@ pub open spec fn listed_box(q: Asked, how: How, of: Expr, values: Seq<Expr>) -> 
         patterns_in(among),
     )
     ||| how is In && anywhere(of, scaled_field(q))
+    ||| how is In && !field && refused_int(q, side, among)
 }
 
-/// A list beside what is known when the query is planned: `v`.
+/// A list beside what is known when the query is planned.
 pub open spec fn listed_constant(
     q: Asked,
     how: How,
     negated: bool,
     of: Expr,
-    v: Value,
     values: Seq<Expr>,
 ) -> Option<bool> {
     let among = listed_literals(values);
-    if v is Missing {
+    if constant(q, of) is Missing {
         if false_of_null(how, among) {
             Some(negated)
         } else {
             None
         }
-    } else if script_finds(q, how, v, all_rounded(q, of, among), true) {
+    } else if script_lists(q, how, of, among, true) {
         Some(!negated)
     } else if lists_null(values) {
         // A constant that is not found beside a `null`.
@@ -2372,25 +2507,38 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
             if boxed_list(q, whole, how, *of, values@) || how is In && anywhere(
                 *of,
                 scaled_field(q),
-            ) || listed_box(q, how, *of, values@) && !ored_box(q, whole, how, *of, values@) {
+            ) || !is_condition(*of) && listed_box(q, how, *of, values@) && !ored_box(
+                q,
+                whole,
+                how,
+                *of,
+                values@,
+            ) {
                 Some(asked(q, text_of_how(how), c.at) != negated)
             } else if how is In && lists_null(values@) && forall|i: int|
                 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) {
                 // "With nothing else in it `not in` does not either."
                 None
-            } else if !mapped_in(q, *of) {
-                let v = if is_condition(*of) {
-                    match answer(q, whole, *of) {
-                        Some(holds) => Value::Bool(holds),
-                        None => Value::Missing,
-                    }
+            } else if is_condition(*of) {
+                // A box says whether the truth value is in the list. Without an answer the list
+                // has none (`not ((?gone > 1) in (true))` finds nothing), and beside a `null`
+                // neither has one that is not found when the query is planned (`not ((1 > 2) in
+                // (true, null))` finds nothing, measured).
+                let says = asked(q, text_of_how(how), c.at);
+                if answer(q, whole, *of) is None || lists_null(values@) && !mapped_in(q, *of)
+                    && !says {
+                    None
                 } else {
-                    constant(q, *of)
-                };
-                if ored_box(q, whole, how, *of, values@) && !(v is Missing) {
+                    Some(says != negated)
+                }
+            } else if unfollowed(*of) && !(bare(q, *of).says is Field) && !(lists_null(values@)
+                && forall|i: int| 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i])) {
+                Some(asked(q, text_of_how(how), c.at) != negated)
+            } else if !mapped_in(q, *of) {
+                if ored_box(q, whole, how, *of, values@) && !(constant(q, *of) is Missing) {
                     Some(asked(q, text_of_how(how), c.at) != negated)
                 } else {
-                    listed_constant(q, how, negated, *of, v, values@)
+                    listed_constant(q, how, negated, *of, values@)
                 }
             } else if ored_box(q, whole, how, *of, values@) {
                 Some(asked(q, text_of_how(how), c.at) != negated)

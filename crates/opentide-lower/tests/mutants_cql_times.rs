@@ -32,14 +32,58 @@ fn boxed(module: &str, name: &str) -> bool {
     module.contains(&format!("\"box\":\"{name}\""))
 }
 
+/// Whether the value is written, and is not the box alone.
+fn formats(module: &str) -> bool {
+    module.contains("\"call\":\"format_time\"")
+}
+
+/// A row whose number is no time is the box's, and no other row.
+#[test]
+fn format_time_boxes_the_row_whose_number_is_no_time() {
+    let module = format_time("\"%F\"");
+    assert!(boxed(&module, "formatTime") && formats(&module), "{module}");
+    assert!(module.contains("\"choose\""), "{module}");
+}
+
+#[test]
+fn format_time_takes_the_unit_as_it_is_written() {
+    for unit in ["auto", "seconds", "milliseconds"] {
+        assert!(
+            formats(&format_time(&format!("\"%F\", unit={unit}"))),
+            "{unit}"
+        );
+    }
+    for unit in ["Seconds", "millis", "nanoseconds"] {
+        let module = format_time(&format!("\"%F\", unit={unit}"));
+        assert!(!module.contains("\"call\":\"format_time\""), "{unit}");
+    }
+}
+
+#[test]
+fn format_time_writes_the_century_and_the_hour_of_twelve() {
+    let century = format_time("\"%C\"");
+    assert!(century.contains("\"call\":\"substring\""), "{century}");
+    assert!(format_time("\"%l\"").contains("\"format\":\"%-I\""));
+    assert!(format_time("\"%c\"").contains("\"format\":\"%a %b %d %H:%M:%S UTC %Y\""));
+    // No page says what a letter outside the table writes.
+    let unsaid = format_time("\"%q\"");
+    assert!(!unsaid.contains("\"call\":\"format_time\""), "{unsaid}");
+}
+
 #[test]
 fn format_time_takes_english_and_no_other_locale() {
-    for locale in ["US", "en", "en_GB"] {
+    for locale in ["US", "en", "en_US", "en_GB"] {
         let module = format_time(&format!("\"%F\", locale={locale}"));
-        assert!(!boxed(&module, "formatTime"), "{locale}");
+        assert!(formats(&module), "{locale}");
     }
-    for rest in ["\"%F\", locale=fr", "\"%F\", locale=?p", "\"%F\", foo=1"] {
-        assert!(boxed(&format_time(rest), "formatTime"), "{rest}");
+    for rest in [
+        "\"%F\", locale=fr",
+        "\"%F\", locale=en_AU",
+        "\"%F\", locale=?p",
+        "\"%F\", foo=1",
+    ] {
+        let module = format_time(rest);
+        assert!(boxed(&module, "formatTime") && !formats(&module), "{rest}");
     }
 }
 
@@ -55,14 +99,8 @@ fn format_time_writes_each_letter_as_the_format_of_the_engine_has_it() {
         let module = format_time(&format!("\"%Z\"{zone}"));
         assert!(module.contains("\"format\":\"UTC\""), "{module}");
     }
-    assert!(boxed(
-        &format_time("\"%Z\", timezone=\"Europe/Paris\""),
-        "formatTime"
-    ));
-    assert!(!boxed(
-        &format_time("\"%F\", timezone=\"Europe/Paris\""),
-        "formatTime"
-    ));
+    assert!(!formats(&format_time("\"%Z\", timezone=\"Europe/Paris\"")));
+    assert!(formats(&format_time("\"%F\", timezone=\"Europe/Paris\"")));
 }
 
 #[test]
@@ -77,8 +115,8 @@ fn format_time_writes_seconds_milliseconds_the_day_and_the_hour_as_numbers() {
         millis.contains("\"to\":\"int\",\"unit\":\"1ms\",\"fraction\":\"floor\""),
         "{millis}"
     );
-    assert!(format_time("\"%e\"").contains("\"part\":\"day\""));
-    assert!(format_time("\"%k\"").contains("\"part\":\"hour\""));
+    assert!(format_time("\"%e\"").contains("\"format\":\"%-d\""));
+    assert!(format_time("\"%k\"").contains("\"format\":\"%-H\""));
 }
 
 #[test]

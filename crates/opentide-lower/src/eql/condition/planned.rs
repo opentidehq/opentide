@@ -120,31 +120,48 @@ pub fn settled(node: &Expr) -> Settled {
         r matches Settled::Is(b) ==> literal_in(*left) is Some && literal_in(*right) is Some
             && forall|q: Asked| #[trigger] constants(q, itself(literal_in(*left)->0), sign, itself(literal_in(*right)->0)) == Some(b),
 )]
-#[expect(clippy::collapsible_if, reason = "Verus reads no `let` in a condition")]
 pub(in crate::eql) fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -> Settled {
     let (Some(a), Some(b)) = (literal_of(left), literal_of(right)) else {
         return Settled::Unsure;
     };
-    if let Some(order) = numbers_in_order(&a, &b) {
+    match known_order(&a, sign, &b) {
+        Some(is) => Settled::Is(is),
+        None => Settled::Unsure,
+    }
+}
+
+/// What a comparison of two literals is; `None` for literals of two kinds, and for an order
+/// of two that have none.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(t) => crate::eql::value::of_a_kind(a.means(), b.means()) && forall|q: Asked|
+                #[trigger] constants(q, itself(a.means()), sign, itself(b.means())) == Some(t),
+            None => !crate::eql::value::of_a_kind(a.means(), b.means()) || a is Bool || a is Null,
+        },
+)]
+#[expect(clippy::collapsible_if, reason = "Verus reads no `let` in a condition")]
+pub(super) fn known_order(a: &Literal, sign: Sign, b: &Literal) -> Option<bool> {
+    if let Some(order) = numbers_in_order(a, b) {
         proof! {
             assert forall|q: Asked| #[trigger] constants(q, itself(a.means()), sign, itself(b.means())) == Some(holds_in(sign, order)) by {
                 lemma_numbers(q, itself(a.means()), sign, itself(b.means()), order);
             }
         }
-        return Settled::Is(holds_of(sign, order));
+        return Some(holds_of(sign, order));
     }
     if !matches!(sign, Sign::Eq | Sign::Ne) {
-        if let (Literal::Text(x), Literal::Text(y)) = (&a, &b) {
+        if let (Literal::Text(x), Literal::Text(y)) = (a, b) {
             let order = texts_in_order(x, y);
             proof! {
                 assert forall|q: Asked| #[trigger] constants(q, itself(a.means()), sign, itself(b.means())) == Some(holds_in(sign, order)) by {
                     lemma_units(q, x@, sign, y@, order);
                 }
             }
-            return Settled::Is(holds_of(sign, order));
+            return Some(holds_of(sign, order));
         }
     }
-    let same = same_of_a_kind(&a, &b);
+    let same = same_of_a_kind(a, b);
     proof! {
         if let Some(same) = same {
             assert forall|q: Asked| {
@@ -156,9 +173,9 @@ pub(in crate::eql) fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -
         }
     }
     match (same, sign) {
-        (Some(same), Sign::Eq) => Settled::Is(same),
-        (Some(same), Sign::Ne) => Settled::Is(!same),
-        _ => Settled::Unsure,
+        (Some(same), Sign::Eq) => Some(same),
+        (Some(same), Sign::Ne) => Some(!same),
+        _ => None,
     }
 }
 
@@ -166,6 +183,8 @@ pub(in crate::eql) fn compared_literals(left: &Expr, sign: Sign, right: &Expr) -
 /// numbers, and for literals of two kinds.
 #[verus_spec(r =>
     ensures
+        r is Some == (crate::eql::value::of_a_kind(left.means(), right.means()) && !(left is Int)
+            && !(left is Real)),
         r matches Some(same) ==> forall|q: Asked|
             {
                 &&& #[trigger] constants(q, itself(left.means()), Sign::Eq, itself(right.means())) == Some(same)

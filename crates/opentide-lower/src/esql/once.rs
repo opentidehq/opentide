@@ -398,17 +398,22 @@ proof fn lemma_read_of(name: Text, args: Seq<formal::Json>, x: means::Term) -> (
     x->Call_1
 }
 
-/// It is no constant and no column.
+/// It is no constant, no column and no predicate.
 pub(crate) open spec fn unvalued(of: Term) -> bool {
-    get(of.formal(), "const"@) is None && get(of.formal(), "field"@) is None
+    get(of.formal(), "const"@) is None && get(of.formal(), "field"@) is None && get(
+        of.formal(),
+        "bool"@,
+    ) is None
 }
 
-/// A call is no constant and no column.
+/// A call is no constant, no column and no predicate.
 proof fn lemma_no_value(name: Text, args: formal::Json)
     ensures
         get(call_json(name, args), "const"@) is None,
         get(call_json(name, args), "field"@) is None,
+        get(call_json(name, args), "bool"@) is None,
 {
+    reveal_strlit("bool");
     reveal_strlit("const");
     reveal_strlit("field");
     reveal_strlit("call");
@@ -416,6 +421,7 @@ proof fn lemma_no_value(name: Text, args: formal::Json)
     lemma_calls(name, args);
     assert("const"@[0] != "call"@[1] && "const"@.len() != "args"@.len());
     assert("field"@[0] != "call"@[0] && "field"@[0] != "args"@[0]);
+    assert("bool"@[0] != "call"@[0] && "bool"@[0] != "args"@[0]);
 }
 
 /// A call of `list` or `get` is that function.

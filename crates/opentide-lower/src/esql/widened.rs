@@ -1,5 +1,5 @@
-//! A number as the double nearest to it, which `CASE` makes of the later values
-//! that stand beside a `double` ("the rest of the numeric field or value" is cast
+//! A number as the double nearest to it, which `CASE` and `COALESCE` make of the later
+//! values that stand beside a `double` ("the rest of the numeric field or value" is cast
 //! to the first, `ImplicitCasting` of `Analyzer.java`).
 
 #[cfg(verus_keep_ghost)]
@@ -33,7 +33,8 @@ use crate::form::Term;
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, call_json, each, lemma_absent, lemma_there, put_in, says_function, says_term,
+    Reads as _, call_json, each, lemma_absent, lemma_there, plainly, put_in, says_function,
+    says_term,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::many::{is_call, lemma_call_gives, lemma_is_call};
@@ -102,6 +103,10 @@ proof fn lemma_widened_made(parts: Seq<formal::Json>, given: Seq<Term>)
         get(parts[2], "on_fail"@) is None,
         get(parts[2], "unit"@) is None,
         get(parts[2], "fraction"@) is None,
+        plainly(parts[2]),
+        get(parts[2], "const"@) is None,
+        get(parts[2], "field"@) is None,
+        get(parts[2], "bool"@) is None,
 {
     reveal_strlit("call");
     reveal_strlit("args");
@@ -112,6 +117,8 @@ proof fn lemma_widened_made(parts: Seq<formal::Json>, given: Seq<Term>)
     reveal_strlit("fraction");
     reveal_strlit("field");
     reveal_strlit("const");
+    reveal_strlit("bool");
+    reveal_strlit("row");
     let all = parts[0]->Object_0;
     lemma_absent(all);
     lemma_there(all, 0);
@@ -156,6 +163,10 @@ proof fn lemma_widened_read(j: formal::Json, f: means::Function)
 #[verus_spec(r =>
     ensures
         widened_of(of, r),
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        get(r.formal(), "bool"@) is None,
 )]
 pub(super) fn widened(of: Term) -> Term {
     let args = vec![of];

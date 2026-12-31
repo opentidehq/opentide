@@ -13,7 +13,9 @@ use super::super::stages::Asked;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::{rows_asked, selects};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::orders::{all_sortable, in_any_order, sortable, sorted, tabled};
+use super::super::stages::read::orders::{
+    all_compared, compared_by, in_any_order, sorted_by, tabled_by,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows;
 #[cfg(verus_keep_ghost)]
@@ -65,12 +67,12 @@ proof fn lemma_alike_stand(
 }
 
 /// An event that a sort compares is alike only to such events.
-proof fn lemma_alike_sortable(by: Seq<rows::By>, a: Event, x: Event)
+proof fn lemma_alike_compared(by: Seq<rows::By>, a: Event, x: Event)
     requires
         forall|i: int| 0 <= i < by.len() ==> (#[trigger] by[i]).field.len() > 0,
         alike(a, x),
     ensures
-        sortable(by, a) == sortable(by, x),
+        compared_by(by, a) == compared_by(by, x),
 {
     reveal_strlit("@timestamp");
     assert(a("@timestamp"@) == x("@timestamp"@));
@@ -92,8 +94,8 @@ pub(in crate::cql) proof fn lemma_by_fields(by: Seq<rows::By>, ways: Seq<Way>)
     assert forall|g: Ground, a: Event, b: Event, x: Event, y: Event|
         #![trigger is(g, a, b), is(g, x, y)]
         alike(a, x) && alike(b, y) implies is(g, a, b) == is(g, x, y) by {
-        lemma_alike_sortable(by, a, x);
-        lemma_alike_sortable(by, b, y);
+        lemma_alike_compared(by, a, x);
+        lemma_alike_compared(by, b, y);
         lemma_alike_stand(
             profiled(g.env),
             by,
@@ -179,12 +181,12 @@ pub(in crate::cql) proof fn lemma_sorted_behind(
         ways.len() == by.len(),
         kept_may(may, page_order(by, ways), limit, lost)(g, after),
     ensures
-        behind(may, in_any_order(lost, sorted(by, limit)))(g, after),
+        behind(may, in_any_order(lost, sorted_by(by, limit)))(g, after),
 {
-    let (is, stage) = (page_order(by, ways), sorted(by, limit));
+    let (is, stage) = (page_order(by, ways), sorted_by(by, limit));
     assert forall|before: Events, made: Events| #[trigger]
         firsts(is, limit)(g, before, made) implies stage(g, before, made) by {
-        if all_sortable(by, before) {
+        if all_compared(by, before) {
             lemma_sorts(g, by, ways, limit, before, made);
         }
     }
@@ -203,21 +205,21 @@ pub(in crate::cql) proof fn lemma_table_behind(
     after: Events,
 )
     requires
-        behind(behind(may, in_any_order(lost, sorted(by, limit))), selects(fields))(g, after),
+        behind(behind(may, in_any_order(lost, sorted_by(by, limit))), selects(fields))(g, after),
     ensures
-        behind(may, in_any_order(lost, tabled(fields, by, limit)))(g, after),
+        behind(may, in_any_order(lost, tabled_by(fields, by, limit)))(g, after),
 {
-    let first = behind(may, in_any_order(lost, sorted(by, limit)));
+    let first = behind(may, in_any_order(lost, sorted_by(by, limit)));
     let (mid, shown) = choose|mid: Events, shown: Events| #[trigger]
         first(g, mid) && #[trigger] selects(fields)(g, mid, shown) && all_alike(shown, after);
     let (before, out) = choose|before: Events, out: Events| #[trigger]
-        may(g, before) && #[trigger] in_any_order(lost, sorted(by, limit))(g, before, out)
+        may(g, before) && #[trigger] in_any_order(lost, sorted_by(by, limit))(g, before, out)
             && all_alike(out, mid);
     let pick = |e: Event| rows::select(rows_asked(g), e, fields);
     let (made, order) = if lost {
         let (made, order) = choose|made: Events, order: Seq<int>|
             {
-                &&& #[trigger] sorted(by, limit)(g, before, made)
+                &&& #[trigger] sorted_by(by, limit)(g, before, made)
                 &&& #[trigger] is_order(order, made.len())
                 &&& out == arranged(made, order)
             };
@@ -226,8 +228,8 @@ pub(in crate::cql) proof fn lemma_table_behind(
         (out, None::<Seq<int>>)
     };
     let table = made.map_values(pick);
-    assert(tabled(fields, by, limit)(g, before, table)) by {
-        if all_sortable(by, before) {
+    assert(tabled_by(fields, by, limit)(g, before, table)) by {
+        if all_compared(by, before) {
             assert(rows::sort(rows_asked(g), before, by, limit, made));
             assert(rows::table(rows_asked(g), before, fields, by, limit, table));
         }
@@ -236,7 +238,7 @@ pub(in crate::cql) proof fn lemma_table_behind(
         Some(order) => arranged(table, order),
         None => table,
     };
-    assert(in_any_order(lost, tabled(fields, by, limit))(g, before, gives)) by {
+    assert(in_any_order(lost, tabled_by(fields, by, limit))(g, before, gives)) by {
         if let Some(order) = order {
             assert(is_order(order, table.len()));
         }

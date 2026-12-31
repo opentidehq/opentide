@@ -253,32 +253,60 @@ pub(crate) fn is_past(text: &str) -> bool {
         is_exponent(s@.skip(r.2 as int)),
         decimal_parts(s@).2 == power_of(s@.skip(r.2 as int)),
 )]
+fn mantissa(s: &[char]) -> (Vec<char>, usize, usize) {
+    let from = after_sign(s);
+    let (end, at) = digits_and_fraction(s, from);
+    let mut all = Vec::new();
+    push_part(&mut all, s, from, end);
+    let mut many: usize = 0;
+    if end < at {
+        many = at - (end + 1);
+        push_part(&mut all, s, end + 1, at);
+    }
+    proof! {
+        assert(s@.subrange(from as int, end as int) + Seq::empty() =~= s@.subrange(from as int, end as int));
+        assert(Seq::<char>::empty() + s@.subrange(from as int, end as int) =~= s@.subrange(from as int, end as int));
+        lemma_mantissa(s@, from as int, end as int, at as int, all@);
+    }
+    (all, many, at)
+}
+
+/// Where a number starts, after its sign.
+#[verus_spec(r =>
+    ensures
+        r <= s@.len(),
+        unsigned(s@) == s@.skip(r as int),
+)]
 #[expect(
     clippy::bool_to_int_with_if,
     reason = "Verus gives the number of a truth value no meaning"
 )]
-fn mantissa(s: &[char]) -> (Vec<char>, usize, usize) {
+fn after_sign(s: &[char]) -> usize {
     let from: usize = if !s.is_empty() && (s[0] == '+' || s[0] == '-') {
         1
     } else {
         0
     };
     proof! { assert(unsigned(s@) =~= s@.skip(from as int)); }
+    from
+}
+
+/// Where the digits from a place on end, and where those behind their point do: at the same
+/// place when there is no point.
+#[verus_spec(r =>
+    requires
+        from <= s@.len(),
+    ensures
+        are_parts(s@, from as int, r.0 as int, r.1 as int),
+)]
+fn digits_and_fraction(s: &[char], from: usize) -> (usize, usize) {
     let end = digits(s, from);
-    let mut all = Vec::new();
-    push_part(&mut all, s, from, end);
-    let mut at = end;
-    let mut many: usize = 0;
-    if end < s.len() && s[end] == '.' {
-        at = digits(s, end + 1);
-        many = at - (end + 1);
-        push_part(&mut all, s, end + 1, at);
-    }
-    proof! {
-        lemma_parts(s@, from as int, end as int, at as int);
-        assert(all@ =~= decimal_parts(s@).0);
-    }
-    (all, many, at)
+    let at = if end < s.len() && s[end] == '.' {
+        digits(s, end + 1)
+    } else {
+        end
+    };
+    (end, at)
 }
 
 /// The exponent that stands from a place on: one past 64 bits is the first past
@@ -981,6 +1009,52 @@ spec fn power_of(power: Text) -> int {
         -(digits_value(unsigned(power.skip(1))) as int)
     } else {
         digits_value(unsigned(power.skip(1))) as int
+    }
+}
+
+/// Whether digits stand from a place to an end, and from the point that stands there, if one
+/// does, to the last of these places.
+spec fn are_parts(s: Text, from: int, end: int, at: int) -> bool {
+    &&& 0 <= from <= end <= at <= s.len()
+    &&& leading(s.skip(from)) == end - from
+    &&& if end < s.len() && s[end] == '.' {
+        end < at && leading(s.skip(end + 1)) == at - end - 1
+    } else {
+        at == end
+    }
+    &&& forall|i: int| from <= i < end ==> '0' <= #[trigger] s[i] && s[i] <= '9'
+    &&& forall|i: int| end < i < at ==> '0' <= #[trigger] s[i] && s[i] <= '9'
+}
+
+/// What the digits of such a number are, all of them after each other.
+proof fn lemma_mantissa(s: Text, from: int, end: int, at: int, all: Text)
+    requires
+        is_number(s),
+        unsigned(s) == s.skip(from),
+        are_parts(s, from, end, at),
+        all == s.subrange(from, end) + if end < at {
+            s.subrange(end + 1, at)
+        } else {
+            Seq::empty()
+        },
+    ensures
+        all == decimal_parts(s).0,
+        decimal_parts(s).1 == if end < at {
+            at - end - 1
+        } else {
+            0
+        },
+        forall|i: int| 0 <= i < all.len() ==> '0' <= #[trigger] all[i] <= '9',
+        is_exponent(s.skip(at)),
+        decimal_parts(s).2 == power_of(s.skip(at)),
+{
+    lemma_parts(s, from, end, at);
+    assert forall|i: int| 0 <= i < all.len() implies '0' <= #[trigger] all[i] <= '9' by {
+        if i < end - from {
+            assert(all[i] == s[from + i]);
+        } else {
+            assert(all[i] == s[end + 1 + (i - (end - from))]);
+        }
     }
 }
 

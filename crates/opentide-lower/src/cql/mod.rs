@@ -13,6 +13,7 @@
 mod aggregate;
 mod among;
 mod array;
+mod arrays;
 mod asks;
 mod branch;
 mod buckets;
@@ -446,6 +447,20 @@ spec fn columns_of(names: Set<Text>) -> Set<Text> {
 /// The columns that some arrays have in a module.
 spec fn list_columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::list_column(name))
+}
+
+/// The column of an array ends in `]`, so no other name is one.
+proof fn lemma_no_list_is(names: Set<Text>, column: Text)
+    requires
+        column.len() > 0,
+        column.last() != ']',
+    ensures
+        !list_columns_of(names).contains(column),
+{
+    if list_columns_of(names).contains(column) {
+        let name = choose|name: Text| names.contains(name) && meaning::list_column(name) == column;
+        assert(meaning::list_column(name).last() == ']');
+    }
 }
 
 /// The columns of some arrays with one more, and with one less.
