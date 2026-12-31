@@ -75,7 +75,7 @@ pub open spec fn order_name(at: int) -> Text {
 }
 
 /// Two numbers that are written alike are one.
-proof fn lemma_decimal_once(a: nat, b: nat)
+pub(in crate::spl) proof fn lemma_decimal_once(a: nat, b: nat)
     requires
         decimal_text(a) == decimal_text(b),
     ensures

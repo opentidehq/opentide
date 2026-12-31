@@ -21,7 +21,7 @@ use crate::form::{
 };
 use crate::profile::Lowers;
 use crate::words::{
-    As, BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
+    BoxRows, Case, Clash, Dialect, DropKeep, JoinKind, Maps, MissingKey, OnEmpty, Truth,
 };
 use vstd::prelude::*;
 
@@ -108,6 +108,7 @@ impl Lowering<'_> {
             Does::Counts(counts) => super::counted::counted(self, of, counts, table),
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),
+            Does::Lookup(Some(asks)) => super::looked::looked(self, of, asks, table),
             _ => Err(table),
         };
         match done {
@@ -817,7 +818,7 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244)
+    // unproved(vendor): what `transforms.conf` says of a lookup by its name is unknown
     fn lookup(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Lookup(Some(lookup)) = &of.does else {
             return Err(table);
@@ -827,24 +828,23 @@ impl Lowering<'_> {
         let Some(name) = name.filter(|name| fits(name, keys, outputs)) else {
             return Err(table);
         };
+        if super::filed::names_file(name) {
+            // What of a file is not proved is a box.
+            return Err(table);
+        }
         let mut read: Vec<String> = keys.iter().chain(outputs).map(|(c, _)| own(c)).collect();
         read.sort();
         read.dedup();
-        let file = name.to_lowercase().ends_with(".csv");
         let unknown = self.session.profile.unknown("lookup");
         let mut params = Vec::new();
         let mut tests = Vec::new();
-        for (i, (column, field)) in keys.iter().enumerate() {
+        for (i, (_, field)) in keys.iter().enumerate() {
+            // `transforms.conf` may match by wildcard, network or without letter case, and may
+            // give a value where nothing matches.
+            tests.push(Predicate::from_json(crate::form::Value::json(Term::any(
+                &unknown,
+            ))));
             let param = format!("k{i}");
-            let of = Term::param(&param);
-            let same = is(of, Op::Eq(None), Term::field(&own(column), None)).converted(As::Str);
-            tests.push(if file {
-                same
-            } else {
-                // `transforms.conf` may match by wildcard, network or without
-                // letter case, and may give a value where nothing matches.
-                Predicate::from_json(crate::form::Value::json(Term::any(&unknown)))
-            });
             params.push((param, self.field(field, &table).plain()));
         }
         let test = if tests.len() == 1 {
