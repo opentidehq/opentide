@@ -296,6 +296,75 @@ proof fn lemma_spread_groups(cols: Layout, all: Seq<Asked>)
     assert(!(known_of(cols, "b"@).kind is Time));
 }
 
+/// `stats earliest(b) as c, latest(b) as d by h`.
+#[verifier::spinoff_prover]
+proof fn check_ends(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_of(items[0], "earliest"@, "b"@, "c"@),
+        is_of(items[1], "latest"@, "b"@, "d"@),
+        !cols.known.contains_key("h"@),
+        cols.clock is Own,
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(told_groups);
+    hide(said_again);
+    hide(is_plain_item);
+    reveal(told_stats);
+    lemma_two_ends(items);
+    lemma_end_groups(cols, all_asked(items));
+}
+
+/// What the two ask.
+#[verifier::spinoff_prover]
+proof fn lemma_two_ends(items: Seq<Item>)
+    requires
+        items.len() == 2,
+        is_of(items[0], "earliest"@, "b"@, "c"@),
+        is_of(items[1], "latest"@, "b"@, "d"@),
+    ensures
+        is_plain_item(items[0]) && is_plain_item(items[1]),
+        all_asked(items)[0].name == "c"@ && all_asked(items)[0].function is Earliest && all_asked(
+            items,
+        )[0].of == Of::Field("b"@),
+        all_asked(items)[1].name == "d"@ && all_asked(items)[1].function is Latest && all_asked(
+            items,
+        )[1].of == Of::Field("b"@),
+{
+    hide(function);
+    letters();
+    super::counted::lemma_words();
+}
+
+/// Its groups are said, where `h` holds no time and each row has its own.
+#[verifier::spinoff_prover]
+proof fn lemma_end_groups(cols: Layout, all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "c"@ && all[0].function is Earliest && all[0].of == Of::Field("b"@),
+        all[1].name == "d"@ && all[1].function is Latest && all[1].of == Of::Field("b"@),
+        !cols.known.contains_key("h"@),
+        cols.clock is Own,
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_groups(cols, seq!["h"@], all),
+        !said_again(all, 0) && !said_again(all, 1),
+{
+    letters();
+    let by = seq!["h"@];
+    assert(names_of(all) =~= seq!["c"@, "d"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+}
+
 /// `bin _time span=1h`, and `bin _time span=1d as a`.
 #[verifier::spinoff_prover]
 proof fn check_bin(cols: Layout, of: Stage, words: Seq<Word>, by: Text)

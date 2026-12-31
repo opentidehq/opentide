@@ -1,5 +1,5 @@
-//! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min`, `max`, `stdev` and `var`, by the fields
-//! that it names.
+//! `stats` of `count`, `dc`, `values`, `sum`, `avg`, `min`, `max`, `stdev`, `var`, `earliest` and
+//! `latest`, by the fields that it names.
 //!
 //! What is proved: the table has a row for each key, once, in the order of the keys' texts, and in
 //! it what the meaning's `stats` gives ([`counted`], through
@@ -12,6 +12,7 @@
 //! - one function of one text that is asked for twice;
 //! - a key that is a time, which stays one;
 //! - `sum`, `avg` and a spread of a time, and `min` and `max` of a field that may hold texts;
+//! - `earliest` and `latest` of rows whose `_time` is not known to be a time;
 //! - neither `count` nor `dc` without `by`: of no value Splunk gives no row, and a module gives
 //!   one without a field.
 //!
@@ -44,9 +45,14 @@ use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
+use super::counted_ends::{
+    as_ended, by_time, first_of, has_time, lemma_first_of, lemma_words_ended,
+};
+use super::counted_ends::{at_an_end, first_value};
+#[cfg(verus_keep_ghost)]
 use super::counted_flow::{
-    all_few, asks_read, groups_of, is_ask, is_groups, lemma_groups_flow, reads_field, reads_texts,
-    runs_by, texts_read,
+    all_few, asks_read, groups_of, is_ask, is_groups, lemma_groups_flow, reads_field, reads_first,
+    reads_texts, runs_by, texts_read,
 };
 #[cfg(verus_keep_ghost)]
 use super::counted_said::{ask_column, columns_of, grouped_cols, key_column, told_groups};
@@ -73,11 +79,13 @@ use super::meaning::stages::{Flow, Searched, command};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Layout, On, column_of, known_of};
 #[cfg(verus_keep_ghost)]
+use super::pins::is_held;
+#[cfg(verus_keep_ghost)]
 use super::plain::Does;
 use super::plain::{At, Counts, Item, Reads, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said, told_stage};
-use super::table::{Column, Kind, Running, Table, own, read_column};
+use super::table::{Clock, Column, Kind, Running, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Choice, Keys, Order, Term};
@@ -130,6 +138,10 @@ enum Word {
     Variance,
     /// `varp`.
     VarianceAll,
+    /// `earliest`.
+    Earliest,
+    /// `latest`.
+    Latest,
 }
 
 #[verus_verify]
@@ -156,7 +168,15 @@ impl Word {
                 | (Self::DeviationAll, Self::DeviationAll)
                 | (Self::Variance, Self::Variance)
                 | (Self::VarianceAll, Self::VarianceAll)
+                | (Self::Earliest, Self::Earliest)
+                | (Self::Latest, Self::Latest)
         )
+    }
+
+    /// Whether it goes by the time of the rows.
+    #[verus_spec(r => ensures r == by_time(self.function()))]
+    const fn timed(self) -> bool {
+        matches!(self, Self::Earliest | Self::Latest)
     }
 
     /// Whether it gives a number of no value too.
@@ -182,7 +202,7 @@ impl Word {
             | Self::Variance
             | Self::VarianceAll => !matches!(kind, Kind::Time),
             Self::Least | Self::Greatest => matches!(kind, Kind::Time | Kind::Num),
-            Self::Count | Self::Distinct | Self::Values => true,
+            Self::Count | Self::Distinct | Self::Values | Self::Earliest | Self::Latest => true,
         }
     }
 }
@@ -216,6 +236,8 @@ impl Word {
             Word::DeviationAll => Function::Deviation(Over::Population),
             Word::Variance => Function::Variance(Over::Sample),
             Word::VarianceAll => Function::Variance(Over::Population),
+            Word::Earliest => Function::Earliest,
+            Word::Latest => Function::Latest,
         }
     }
 
@@ -251,6 +273,7 @@ pub open spec fn is_word(w: Text) -> bool {
     ||| w == "count"@ || w == "c"@ || w == "dc"@ || w == "distinct_count"@ || w == "values"@
     ||| w == "sum"@ || w == "avg"@ || w == "mean"@ || w == "min"@ || w == "max"@
     ||| w == "stdev"@ || w == "stdevp"@ || w == "var"@ || w == "varp"@
+    ||| w == "earliest"@ || w == "latest"@
 }
 
 /// Whether a name is one of a field.
@@ -407,10 +430,13 @@ pub(in crate::spl) proof fn lemma_words()
         function("stdevp"@) == Some(Function::Deviation(Over::Population)),
         function("var"@) == Some(Function::Variance(Over::Sample)),
         function("varp"@) == Some(Function::Variance(Over::Population)),
+        function("earliest"@) == Some(Function::Earliest),
+        function("latest"@) == Some(Function::Latest),
 {
     lemma_words_counted();
     lemma_words_summed();
     lemma_words_spread();
+    lemma_words_ended();
 }
 
 } // verus!
@@ -426,7 +452,7 @@ pub(in crate::spl) proof fn lemma_words()
 fn word(name: &str) -> Option<Word> {
     proof! {
         lemma_words();
-        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp"];
+        letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest"];
         assert("sum"@[0] == 's' && "avg"@[0] == 'a' && "mean"@[0] == 'm' && "min"@[0] == 'm' && "max"@[0] == 'm');
         assert("dc"@[0] != "c"@[0] && "dc"@.len() != "count"@.len());
     }
@@ -452,6 +478,10 @@ fn word(name: &str) -> Option<Word> {
         Some(Word::Variance)
     } else if name == "varp" {
         Some(Word::VarianceAll)
+    } else if name == "earliest" {
+        Some(Word::Earliest)
+    } else if name == "latest" {
+        Some(Word::Latest)
     } else {
         None
     }
@@ -604,6 +634,12 @@ fn are_keys(names: &[String], table: &Table) -> bool {
     true
 }
 
+/// Whether the rows have a time that is known to be one.
+#[verus_spec(r => ensures r == has_time(cols_of(*table)))]
+fn is_timely(table: &Table) -> bool {
+    !matches!(table.clock, Clock::Gone) && matches!(table.column("_time").kind, Kind::Time)
+}
+
 /// Whether the aggregates are proved beside these keys.
 #[verus_spec(r =>
     ensures
@@ -638,7 +674,7 @@ fn are_asks(asks: &[Ask], names: &[String], table: &Table) -> bool {
             Some((_, of)) => ask.word.reads(table.column(of).kind),
             None => true,
         };
-        if !read {
+        if !read || (ask.word.timed() && !is_timely(table)) {
             return false;
         }
         if among(names, &ask.name) {
@@ -821,11 +857,14 @@ fn ask_known(ask: &Ask, table: &Table) -> Column {
     if ask.word.lists() {
         return Column::TEXT;
     }
-    let of_time = match ask.of {
-        Some((_, of)) => matches!(table.column(of).kind, Kind::Time),
-        None => false,
+    let kind = match ask.of {
+        Some((_, of)) => table.column(of).kind,
+        None => Kind::Num,
     };
-    if of_time && matches!(ask.word, Word::Least | Word::Greatest) {
+    if ask.word.timed() {
+        return Column::one(kind);
+    }
+    if matches!(kind, Kind::Time) && matches!(ask.word, Word::Least | Word::Greatest) {
         return Column::one(Kind::Time);
     }
     Column::one(Kind::Num)
@@ -944,6 +983,8 @@ spec fn is_made(me: Lowering, from: Table, ask: Asked, t: Option<Term>, r: Aggre
         ask.function,
     ) {
         reads_field(me, from, name, t)
+    } else if by_time(ask.function) {
+        reads_first(me, from, name, t)
     } else {
         reads_texts(me, from, name, t)
     }
@@ -1219,6 +1260,7 @@ fn aggregate(me: &Lowering, ask: &Ask, table: &Table) -> Aggregate {
         Word::Deviation | Word::DeviationAll | Word::Variance | Word::VarianceAll => {
             spread(me, ask, &name, field.term, table)
         }
+        Word::Earliest | Word::Latest => at_a_time(me, ask, &name, field, table),
     }
 }
 
@@ -1341,6 +1383,48 @@ fn spread(me: &Lowering, ask: &Ask, name: &str, term: Term, table: &Table) -> Ag
     proof! {
         assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
             lemma_spread_read(cols_of(*table), ask.asked(), made, t, r.formal(), a);
+        }
+        assert(is_made(*me, *table, ask.asked(), Some(t), r));
+    }
+    r
+}
+
+/// `earliest(f)`, `latest(f)`: the first value of the row that has the field and stands first, or
+/// last, by `_time`.
+#[verus_spec(r =>
+    requires
+        ask.word is Earliest || ask.word is Latest,
+        ask.of matches Some((_, of)) && reads_field(*me, *table, of@, field.term) && (me.elements() == Map::<Text, Text>::empty() ==> field.list == known_of(cols_of(*table), of@).list),
+        name@ == column_of(ask.name@),
+    ensures
+        exists|t: Option<Term>| #[trigger] is_made(*me, *table, ask.asked(), t, r),
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "the proof names them")
+)]
+fn at_a_time(me: &Lowering, ask: &Ask, name: &str, field: Val, table: &Table) -> Aggregate {
+    proof_decl! { let ghost whole = field.term; }
+    let first = if field.list {
+        first_value(field.term)
+    } else {
+        field.term
+    };
+    proof_decl! { let ghost t = first; }
+    let r = at_an_end(name, first, table, ask.word.is(Word::Latest));
+    proof! {
+        let of = (ask.of->0).1@;
+        assert(reads_first(*me, *table, of, t)) by {
+            if me.elements() == Map::<Text, Text>::empty() {
+                let known = known_of(cols_of(*table), of);
+                assert forall|on: meaning::On, w: World, at: Scope| #[trigger] me.fits(*table, on, w, at) && is_held(known, meaning::field(on, of)) implies worth(w, t, at, first_of(meaning::field(on, of))) by {
+                    assert(worth(w, whole, at, meaning::field(on, of)));
+                    lemma_first_of(known, meaning::field(on, of));
+                }
+            }
+        }
+        assert forall|a: means::Aggregate| #[trigger] says_aggregate(r.formal(), a) implies is_ask(cols_of(*table), ask.asked(), Some(t), a) by {
+            assert(as_ended(cols_of(*table), ask.asked().function, a));
         }
         assert(is_made(*me, *table, ask.asked(), Some(t), r));
     }
@@ -1736,7 +1820,7 @@ proof fn lemma_word_plain(w: Text)
 {
     hide(function);
     lemma_words();
-    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp"];
+    letters!["count" "c" "dc" "distinct_count" "values" "sum" "avg" "mean" "min" "max" "stdev" "stdevp" "var" "varp" "earliest" "latest"];
 }
 
 /// What a plain item asks.

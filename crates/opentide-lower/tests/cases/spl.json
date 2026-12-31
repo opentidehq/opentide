@@ -10063,5 +10063,24 @@
       {"h": "b", "s": 0, "v": 0, "p": 0.0},
       {"h": "c"}
     ]
+  },
+  {
+    "name": "stats: the earliest and the latest value of a field",
+    "query": "index=main | stats earliest(b) as e, latest(b) as l by h",
+    "covers": ["command::search", "command::stats", "aggregate::earliest", "aggregate::latest", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `at_time` of the meaning says: by `_time`, of the rows that have the field; of a list, its first value",
+    "events": [
+      {"time": "2026-01-01T10:00:00Z", "fields": {"index": "main", "h": "a", "b": "10"}},
+      {"time": "2026-01-01T09:00:00Z", "fields": {"index": "main", "h": "a", "b": ["x", "y"]}},
+      {"time": "2026-01-01T11:00:00Z", "fields": {"index": "main", "h": "a"}},
+      {"time": "2026-01-01T08:00:00Z", "fields": {"index": "main", "h": "a"}},
+      {"time": "2026-01-01T09:30:00Z", "fields": {"index": "main", "h": "a", "b": "7"}},
+      {"time": "2026-01-01T10:00:00Z", "fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "e": "x", "l": "10"},
+      {"h": "b"}
+    ]
   }
 ]

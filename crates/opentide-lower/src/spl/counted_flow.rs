@@ -17,6 +17,7 @@ use vstd::prelude::*;
 
 use super::Lowering;
 use super::cells::{cell, is_plain_row, lemma_one_twice, lemma_reads_itself};
+use super::counted_ends::{as_ended, by_time, first_of, reads_ends, spot};
 use super::counted_rows::{
     a_text, all_textual, is_texts, lemma_arranged_bag, lemma_ways_texts, rows_in_turn, textual,
 };
@@ -95,6 +96,18 @@ pub(in crate::spl) open spec fn reads_field(
 ) -> bool {
     me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
         me.fits(from, on, w, at) ==> worth(w, t, at, meaning::field(on, name))
+}
+
+/// Whether it reads the first value of the field.
+pub(in crate::spl) open spec fn reads_first(
+    me: Lowering,
+    from: Table,
+    name: Text,
+    t: Term,
+) -> bool {
+    me.elements() == Map::<Text, Text>::empty() ==> forall|on: On, w: World, at: Scope| #[trigger]
+        me.fits(from, on, w, at) && is_held(known_of(cols_of(from), name), meaning::field(on, name))
+            ==> worth(w, t, at, first_of(meaning::field(on, name)))
 }
 
 /// One value of a field and its text.
@@ -252,6 +265,8 @@ pub(in crate::spl) proof fn lemma_all_kept<T>(items: Seq<T>, keep: spec_fn(T) ->
 pub(in crate::spl) open spec fn ask_read(cols: Layout, a: Asked, v: Value) -> Value {
     if is_raw(a.function) {
         v
+    } else if by_time(a.function) {
+        first_of(v)
     } else {
         texts_read(meaning::stages::statistics::known_read(cols, a.of).kind, v)
     }
@@ -269,7 +284,7 @@ pub(in crate::spl) open spec fn is_ask(
     &&& if ask.of is Rows {
         a.of is None && a.agg is Count && a.order is None
     } else {
-        &&& a.each || is_timed(cols, ask)
+        &&& a.each || is_timed(cols, ask) || by_time(ask.function)
         &&& a.of matches Some(x) && t matches Some(t) && says_term(t.formal(), x)
         &&& match ask.function {
             Function::Count => a.agg is Count && a.order is None,
@@ -282,6 +297,7 @@ pub(in crate::spl) open spec fn is_ask(
             ),
             Function::Deviation(_) | Function::Variance(_) => as_spread(ask.function, a)
                 && a.order is None,
+            Function::Earliest | Function::Latest => as_ended(cols, ask.function, a),
             _ => a.agg is Distincts && (forall|w: World| #[trigger] by_value(w, a)) && a.max is None
                 && a.empty == Some(Value::Missing),
         }
@@ -300,6 +316,8 @@ pub(in crate::spl) open spec fn asks_read(
         0 <= j < asks.len() ==> ((#[trigger] asks[j]).of matches Of::Field(name)
             ==> terms[j] matches Some(t) && if is_raw(asks[j].function) {
             reads_field(me, from, name, t)
+        } else if by_time(asks[j].function) {
+            reads_first(me, from, name, t)
         } else {
             reads_texts(me, from, name, t)
         })
@@ -560,7 +578,18 @@ proof fn lemma_ask_so(
             assert(value(there.row) == ask_read(cols, ask, meaning::field(on, name)));
             assert(worth(w, t, there, value(there.row)));
         }
-        if is_raw(ask.function) {
+        if by_time(ask.function) {
+            assert(reads_ends(s, cols, ask, good, value)) by {
+                assert forall|row: Record| #[trigger] good(row) implies {
+                    let time = field_of(s, cols, row, "_time"@);
+                    &&& is_held(known_of(cols, "_time"@), time)
+                    &&& spot(cols)(row) == seq![opentide_semantics::value::key(time)]
+                    &&& value(row) == first_of(read_of(s, cols, row, ask.of))
+                } by {
+                    lemma_field_held(g, of, cols, row, "_time"@);
+                }
+            }
+        } else if is_raw(ask.function) {
             assert(reads_items(s, cols, ask, a.each, good, value)) by {
                 assert forall|row: Record| #[trigger] good(row) implies {
                     let items = values_of(read_of(s, cols, row, ask.of));
