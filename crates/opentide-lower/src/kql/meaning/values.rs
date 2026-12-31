@@ -381,10 +381,15 @@ pub(in crate::kql) open spec fn by_box(q: Asked, name: Text, args: Seq<Comes>) -
 /// The box of a function that gives a string: as it is, or "" where it is
 /// null, for a `string` is never null.
 pub(in crate::kql) open spec fn text_box(q: Asked, name: Text, args: Seq<Comes>) -> Comes {
+    or_no_text(by_box(q, name, args))
+}
+
+/// Of a function that gives a string, "" where it gives null: "a `string` is never null".
+pub(in crate::kql) open spec fn or_no_text(may: Comes) -> Comes {
     either(
-        by_box(q, name, args),
+        may,
         mapped(
-            by_box(q, name, args),
+            may,
             |v: Value|
                 if one(v) is Missing {
                     Value::Str(Seq::empty())
@@ -397,7 +402,7 @@ pub(in crate::kql) open spec fn text_box(q: Asked, name: Text, args: Seq<Comes>)
 
 /// What an entry of the profile gives: the outcomes of its row's own expression,
 /// or of the box of its name. A name without such an expression gives only that
-/// box.
+/// box. A function of the entry's that gives a string may give "" for null.
 pub(in crate::kql) open spec fn by_row(
     q: Asked,
     kind: Text,
@@ -406,15 +411,15 @@ pub(in crate::kql) open spec fn by_row(
 ) -> Comes {
     match row_for(q.rows, kind, name, args.len()) {
         Some(row) => {
-            let boxed = if kind == "function"@ && row.gives == Some("string"@) {
-                text_box(q, name, args)
+            let made = if row.template is Some {
+                either(expressed(q, row, args), by_box(q, name, args))
             } else {
                 by_box(q, name, args)
             };
-            if row.template is Some {
-                either(expressed(q, row, args), boxed)
+            if kind == "function"@ && row.gives == Some("string"@) {
+                or_no_text(made)
             } else {
-                boxed
+                made
             }
         },
         None => by_box(q, name, args),

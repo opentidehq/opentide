@@ -373,7 +373,8 @@ impl Lower<'_> {
         known.is_some_and(|field| field.type_name == "scaled_float")
     }
 
-    /// Whether an expression reads a field that the index holds as a `scaled_float`.
+    /// Whether an expression reads a field that the index holds as a `scaled_float`, or has
+    /// arithmetic that Java does otherwise.
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, at: Scope|
@@ -381,12 +382,13 @@ impl Lower<'_> {
                 self.fits(q, w, at) ==> r == anywhere(*node, scaled_field(q)),
         decreases node,
     )]
-    #[expect(clippy::collapsible_if, reason = "Verus reads no `let` in a condition")]
     pub(super) fn reads_scaled(&self, node: &Expr) -> bool {
         if let Says::Field { name, .. } = &node.says {
             if self.is_scaled(self.stands_for(name)) {
                 return true;
             }
+        } else if self.is_unlike_java(node) {
+            return true;
         }
         let parts = node.parts();
         proof! { lemma_parts_smaller(*node); }

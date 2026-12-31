@@ -60,7 +60,7 @@ use super::own::is_kept;
 use super::own::{constant_in, constant_int, constant_text, is_own, lemma_comes_to_its_own};
 #[cfg(verus_keep_ghost)]
 use super::rows::{all_given, as_rowed, makes_row, no_constant, row_makes};
-use super::rows::{given, made, of_row, row_of};
+use super::rows::{given, made, made_or, of_row, of_row_or, row_of};
 use super::types::Type;
 use crate::exabeam::glyphs;
 #[cfg(verus_keep_ghost)]
@@ -404,6 +404,7 @@ fn one_given(term: Term) -> Vec<Given> {
         plainly(term.formal()),
     ensures
         plainly(r.formal()),
+        no_constant(term.formal()) ==> no_constant(r.formal()),
         forall|q: Asked, w: World, at: Scope, may: Comes|
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, term, at, may)
                 ==> worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(term))),
@@ -421,6 +422,7 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
         return term;
     }
     let kept = is_kept(&term);
+    let constant = term.as_constant().is_some();
     // A real that is a constant is written as one, `5.0`: its text says so. A
     // real does not hold every larger whole number, which stays as it is.
     if kept && from.is_whole() && to.is(Type::Real) {
@@ -480,7 +482,7 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
         // A number of ticks has no row: the box of the pair's name.
         let given = one_given(term);
         proof_decl! { let ghost all = given@; }
-        let r = of_row(None, &name, given, Why::Unsupported);
+        let r = of_row_or(None, &name, given, Why::Unsupported, constant);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, may: Comes|
                 q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
@@ -509,7 +511,7 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
     }
     let given = one_given(term);
     proof_decl! { let ghost all = given@; }
-    let r = made(profile, "conversion", &name, given);
+    let r = made_or(profile, "conversion", &name, given, constant);
     proof! {
         assert forall|q: Asked, w: World, at: Scope, may: Comes|
             q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
