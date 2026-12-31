@@ -6,4 +6,3 @@ mod correlate;
 mod joins;
 mod orders;
 mod parsed;
-mod values;

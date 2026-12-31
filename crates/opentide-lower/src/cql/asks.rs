@@ -3,7 +3,7 @@
 //! What is proved: a field, an expression and an argument are worth what `meaning` says of
 //! them at every row of a flow with these columns, and each is what a field may hold.
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Expr};
+use opentide_cql::reading::{Arg, Call, Expr};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Given, Kind};
 #[cfg(verus_keep_ghost)]
@@ -37,7 +37,9 @@ use super::lemma_plans_vendors;
 use super::meaning::{Asked, Layout, arg_value, expr_arg, field, is_number, value};
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
-use super::{Columns, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::stages::read::calls::value_of_call;
+use super::{Columns, DEPTH, Lowerer};
 
 verus! {
 
@@ -130,6 +132,28 @@ impl Lowerer<'_> {
 
         }
         (term, matches!(ty, Ty::Num))
+    }
+
+    /// The value of a function, and whether it is a number. `None` where the call is not
+    /// lowered.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            r matches Some(v) ==> worth_there(old(self).plans(), old(self).query@, cols.layout(), v.0, value_of_call(*call, old(self).depth as nat))
+                && holds_field(old(self).plans(), old(self).query@, cols.layout(), value_of_call(*call, old(self).depth as nat), v.1),
+    )]
+    pub(super) fn call_valued(&mut self, call: &Call, cols: &Columns) -> Option<(Term, bool)> {
+        proof_decl! { let ghost depth = self.depth as nat; }
+        if self.depth >= DEPTH {
+            return None;
+        }
+        let (term, ty) = self.function_worth(call, cols)?;
+        proof! { lemma_valued_there(*self, *cols, term, ty, value_of_call(*call, depth)); }
+        Some((term, matches!(ty, Ty::Num)))
     }
 
     /// The value of an argument, a bare word being its text, and whether it is a number.
