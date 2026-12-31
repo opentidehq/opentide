@@ -1195,7 +1195,7 @@ proof fn lemma_parameters()
 }
 
 /// The arguments that a call is given are its filter's, where only those are given.
-proof fn lemma_binds(call: Call, name: Text, names: Seq<&str>)
+pub(super) proof fn lemma_binds(call: Call, name: Text, names: Seq<&str>)
     requires
         opentide_cql::reading::each_once(call.args@, names),
         meaning::is_filter(name),
@@ -1247,23 +1247,23 @@ pub(super) fn written(arg: &Arg) -> Option<(String, bool)> {
     Some((text, false))
 }
 
-/// A `true` or `false` of a call, `false` where it is left out.
+/// A `true` or `false` of a call, `left_out` where it has none.
 #[verus_spec(r =>
     ensures
-        r matches Some(on) ==> forall|q: Asked| #[trigger] meaning::flag(q, args_of(*call), name@, false) == Some(on),
+        r matches Some(on) ==> forall|q: Asked| #[trigger] meaning::flag(q, args_of(*call), name@, left_out) == Some(on),
 )]
-pub(super) fn turned_on(call: &Call, name: &str) -> Option<bool> {
+pub(super) fn turned_on(call: &Call, name: &str, left_out: bool) -> Option<bool> {
     proof! {
         reveal_strlit("true");
         reveal_strlit("false");
         assert("true"@.len() == 4 && "false"@.len() == 5);
     }
     let Some(arg) = given(call, name) else {
-        return Some(false);
+        return Some(left_out);
     };
     let (text, _) = written(arg)?;
     proof! {
-        assert forall|q: Asked| #[trigger] meaning::flag(q, args_of(*call), name@, false) == (if text@ == "true"@ {
+        assert forall|q: Asked| #[trigger] meaning::flag(q, args_of(*call), name@, left_out) == (if text@ == "true"@ {
             Some(true)
         } else if text@ == "false"@ {
             Some(false)
@@ -1334,7 +1334,7 @@ fn in_given(call: &Call) -> Option<(String, &Arg, bool)> {
     };
     let list = given(call, "values")?;
     items_in(list)?;
-    let ignore = turned_on(call, "ignoreCase")?;
+    let ignore = turned_on(call, "ignoreCase", false)?;
     Some((field, list, ignore))
 }
 
@@ -1361,8 +1361,8 @@ fn wildcard_given(call: &Call) -> Option<(String, bool, bool, bool)> {
     }
     let arg = given(call, "pattern")?;
     let (pattern, parameter) = written(arg)?;
-    let ignore = turned_on(call, "ignoreCase")?;
-    let everything = turned_on(call, "includeEverythingOnAsterisk")?;
+    let ignore = turned_on(call, "ignoreCase", false)?;
+    let everything = turned_on(call, "includeEverythingOnAsterisk", false)?;
     proof! {
         assert forall|q: Asked| #[trigger] literal_of(q, args_of(*call), "pattern"@) == Some(pattern@) by {
             assert(literal(q, *arg) == Some(pattern@));
