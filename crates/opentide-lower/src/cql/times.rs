@@ -7,7 +7,8 @@
 //! What is proved (see [`super::meaning::times`]): `now()`, `start()`, `end()`,
 //! `formatTime()` and the functions of one part of a time (`time:year()` and its
 //! like), each worth what `meaning` says of its arguments, and what the box of the
-//! call is worth where it says nothing. The others are `// unproved(pending #5245)`.
+//! call is worth where it says nothing. So is `parseTimestamp()` of the numbers since
+//! the epoch (`epochs`). The others are `// unproved(pending #5245)`.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
@@ -590,12 +591,9 @@ impl Lowerer<'_> {
     /// `parseTimestamp()`, which gives milliseconds since the epoch.
     fn parse_timestamp(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
         // It also writes `@timezone`, and `@error` where it fails, which this
-        // leaves out: a query that names one of them, or has a function of a part of a
-        // time, whose zone is that field's, gets the box.
+        // leaves out: a query that may read one of them gets the box.
         if !call.only(&["field", "format", "timezone", "as", "caseSensitive"])
-            || ["@timezone", "@error"].iter().any(|n| self.mentions(n))
-            || reads_zone_field(self.whole)
-            || self.saved.any(reads_zone_field)
+            || self.stamp_read
             || !call.flag("caseSensitive", true)?
         {
             return None;
