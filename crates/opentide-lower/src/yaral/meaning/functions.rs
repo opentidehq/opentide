@@ -223,16 +223,41 @@ pub open spec fn template(new: Text) -> Text
     }
 }
 
+/// Whether a replacement has only escapes that something says: `\0` to `\9` of a group
+/// that the pattern has (the page of re.replace), and `\\`, which RE2's own rewriting has
+/// beside them. The page is silent on any other, and RE2 refuses it.
+pub open spec fn names_groups(new: Text, groups: nat) -> bool
+    decreases new.len(),
+{
+    if new.len() == 0 {
+        true
+    } else if new[0] != '\\' {
+        names_groups(new.skip(1), groups)
+    } else {
+        &&& new.len() >= 2
+        &&& new[1] == '\\' || ('0' <= new[1] <= '9' && new[1] as int - '0' as int <= groups)
+        &&& names_groups(new.skip(2), groups)
+    }
+}
+
 /// `re.replace`: "all substrings that match the pattern ... are replaced", "the
-/// function replaces non-overlapping matches" from the first one.
+/// function replaces non-overlapping matches" from the first one. It has no meaning here
+/// where an escape of the replacement has none ([`names_groups`]).
 pub open spec fn replace(value: Value, pattern: Text, new: Text, unknown: Value) -> Value {
-    match one(value) {
-        Value::Str(text) => match matches_of(pattern, value, Asks::Groups) {
-            Some(found) => Value::Str(rewritten(text, found, template(new), 0, false)),
-            None => unknown,
+    match (one(value), matches_of(pattern, value, Asks::Groups)) {
+        (Value::Str(text), Some(found)) => if replaces(pattern, new) {
+            Value::Str(rewritten(text, found, template(new), 0, false))
+        } else {
+            unknown
         },
         _ => unknown,
     }
+}
+
+/// Whether a pattern is read and has the groups that a replacement names.
+pub open spec fn replaces(pattern: Text, new: Text) -> bool {
+    read_pattern(Dialect::Re2, pattern, Seq::empty(), Case::Exact, Asks::Groups) matches Some(of)
+        && names_groups(new, of.groups)
 }
 
 /// Whether a value is the number 0.
@@ -317,6 +342,9 @@ pub open spec fn coalesce(args: Seq<Value>) -> Value
 /// `strings.concat`: "the concatenation of an unlimited number of items, each of
 /// which can be a string, integer, or float ... floats that are whole numbers
 /// are formatted without the decimal point".
+///
+/// The page also cuts a float after its sixteenth decimal. That is not said here: a float
+/// is its shortest text, which has more decimals than that only for one below 1.
 pub open spec fn concat(args: Seq<Value>) -> Value {
     Value::Str(joined(args.map_values(|v: Value| text_of(one(v))), Seq::empty()))
 }

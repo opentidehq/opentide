@@ -41,7 +41,9 @@ use super::coded::or_else;
 #[cfg(verus_keep_ghost)]
 use super::coded::{lemma_same_worth, terms_of};
 #[cfg(verus_keep_ghost)]
-use super::meaning::functions::{argument, capture, captured_text, matches_of, replace, template};
+use super::meaning::functions::{
+    argument, capture, captured_text, matches_of, names_groups, replace, replaces, template,
+};
 use crate::called::plain_call;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
@@ -76,11 +78,6 @@ pub(super) open spec fn asked_of(every: bool) -> Asks {
     } else {
         Asks::First
     }
-}
-
-/// Whether a regular expression is one that the evaluator reads.
-pub(super) open spec fn is_read_of(pattern: Text) -> bool {
-    read_pattern(Dialect::Re2, pattern, Seq::empty(), Case::Exact, Asks::Groups) is Some
 }
 
 /// Whether the group of a pattern that has one holds a text in each match: one that no
@@ -566,6 +563,51 @@ pub(super) fn found(
     r
 }
 
+/// Whether a replacement has only escapes that have a meaning in a pattern with so many
+/// groups.
+#[verus_spec(r =>
+    ensures
+        r == names_groups(new@, groups as nat),
+)]
+pub(super) fn is_said(new: &str, groups: usize) -> bool {
+    let of = characters(new);
+    let mut i = 0;
+    proof! { assert(of@.skip(0) =~= new@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            of@ == new@,
+            names_groups(of@.skip(i as int), groups as nat) == names_groups(new@, groups as nat),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! {
+            let rest = of@.skip(i as int);
+            assert(rest[0] == of@[i as int]);
+            assert(rest.skip(1) =~= of@.skip(i + 1));
+            if i + 1 < of@.len() {
+                assert(rest[1] == of@[i + 1]);
+                assert(rest.skip(2) =~= of@.skip(i + 2));
+            }
+        }
+        if of[i] == '\\' {
+            if i + 1 >= of.len() {
+                return false;
+            }
+            let next = of[i + 1];
+            if next != '\\'
+                && !(next.is_ascii_digit() && (next as u32 - '0' as u32) as usize <= groups)
+            {
+                return false;
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    true
+}
+
 /// The replacement of `re.replace` as the module writes it: `\1` is `$1`, `\\` is `\`, and
 /// a `$` is itself.
 #[verus_spec(r =>
@@ -722,7 +764,7 @@ proof fn lemma_swaps(
 )
     requires
         one(v) is Str,
-        read_pattern(Dialect::Re2, pattern, Seq::empty(), Case::Exact, Asks::Groups) is Some,
+        replaces(pattern, new),
     ensures
         call(e, swaps(), seq![v, Value::Str(pattern), Value::Str(template(new))], false, inner)
             == Ok::<Value, Stop>(replace(v, pattern, new, unknown)),
@@ -743,7 +785,7 @@ proof fn lemma_swaps(
 #[verus_spec(r =>
     requires
         given@.len() > 0,
-        read_pattern(Dialect::Re2, pattern@, Seq::empty(), Case::Exact, Asks::Groups) is Some,
+        replaces(pattern@, new@),
     ensures
         plainly(r.formal()),
         open is None ==> forall|w: World, at: Scope, values: Seq<Value>, unknown: Value|
@@ -816,7 +858,7 @@ pub(super) fn swapped(
 
 #[cfg(test)]
 mod tests {
-    use super::{groups_in, replacement};
+    use super::{groups_in, is_said, replacement};
 
     #[test]
     fn a_pattern_has_the_groups_that_capture() {
@@ -836,13 +878,22 @@ mod tests {
 
     #[test]
     fn a_replacement_names_groups_with_a_dollar_sign() {
-        for (new, core) in [
-            (r"\2.\1", "$2.$1"),
-            ("$1", "$$1"),
-            (r"\\", r"\"),
-            (r"\.\", r"\.\"),
-        ] {
+        for (new, core) in [(r"\2.\1", "$2.$1"), ("$1", "$$1"), (r"\\", r"\")] {
             assert_eq!(replacement(new), core);
+        }
+    }
+
+    #[test]
+    fn a_replacement_is_said_where_each_escape_is() {
+        for (new, groups, said) in [
+            (r"\2.\1", 2, true),
+            (r"\2.\1", 1, false),
+            (r"\0$1\\", 0, true),
+            (r"\.", 9, false),
+            (r"a\", 9, false),
+            ("", 0, true),
+        ] {
+            assert_eq!(is_said(new, groups), said, "{new}");
         }
     }
 }

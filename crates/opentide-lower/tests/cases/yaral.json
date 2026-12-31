@@ -15811,8 +15811,8 @@
   "name": "a capture whose group takes no part is empty",
   "query": "rule r {\n  events:\n    re.capture($e.principal.hostname, `^a(b)?`) = \"\"\n  condition:\n    $e\n}",
   "covers": [],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "says": "hand",
+  "source": "By hand: the page names no group that takes no part in a match. Nothing is captured there, which is the empty text.",
   "events": [
    {
     "fields": {
@@ -15864,10 +15864,10 @@
  },
  {
   "name": "replace with a dollar sign and a backslash",
-  "query": "rule r {\n  events:\n    re.replace($e.principal.hostname, `x`, `$1\\\\\\.`) = `$1\\\\.`\n  condition:\n    $e\n}",
+  "query": "rule r {\n  events:\n    re.replace($e.principal.hostname, `x`, `$1\\\\.`) = `$1\\.`\n  condition:\n    $e\n}",
   "covers": [],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "says": "hand",
+  "source": "By hand: RE2's own rewriting has `\\\\` for a backslash, and a dollar sign is itself.",
   "events": [
    {
     "fields": {

@@ -2470,11 +2470,11 @@ rule r {
 ## replace with a dollar sign and a backslash
 rule r {
   events:
-    re.replace($e.principal.hostname, `x`, `$1\\\.`) = `$1\\.`
+    re.replace($e.principal.hostname, `x`, `$1\\.`) = `$1\.`
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,81],"input":{"at":[0,103],"input":{"at":[0,103],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,81],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":"x"},{"const":"$$1\\\\."}],"at":[23,71],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[74,81],"const":"$1\\\\."}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,79],"input":{"at":[0,101],"input":{"at":[0,101],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,79],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":"x"},{"const":"$$1\\."}],"at":[23,70],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[73,79],"const":"$1\\."}]}}},"profile":"yaral/1"}
 
 ## replace in a pattern that ignores case
 rule r {

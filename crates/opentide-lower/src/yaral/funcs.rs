@@ -31,8 +31,8 @@ use super::boxes::{
 };
 use super::captures::replacement;
 #[cfg(verus_keep_ghost)]
-use super::captures::{each_holds, is_read_of, mir_groups, text_or_none};
-use super::captures::{found, groups_in, swapped};
+use super::captures::{each_holds, mir_groups, text_or_none};
+use super::captures::{found, groups_in, is_said, swapped};
 #[cfg(verus_keep_ghost)]
 use super::coded::{as_flagged, speaks_of, terms_of};
 use super::coded::{cut_at, first_written, in_a_row, text_or_default};
@@ -48,7 +48,7 @@ use super::fields::Source;
 use super::fits::{
     fits, grows, lemma_fits_elsewhere, lemma_fits_fewer, proved_in, row_says, rows_hold,
 };
-use super::kinds::{pattern_cased, put_case};
+use super::kinds::{behind_flag, pattern_cased, put_case};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
@@ -56,8 +56,8 @@ use super::meaning::fields::column_value;
 #[cfg(verus_keep_ghost)]
 use super::meaning::functions::{
     argument, as_string, call_value, capture, coalesce, coded, coded_of, concat, folded, found_in,
-    has_metric_argument, letter_case, literal_at, metric_argument, replace, settings_written,
-    split_text, takes, tests_text, text_or, trim, vendor_told,
+    has_metric_argument, letter_case, literal_at, metric_argument, names_groups, replace, replaces,
+    settings_written, split_text, takes, tests_text, text_or, trim, vendor_told,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -301,7 +301,7 @@ pub(super) open spec fn is_trim(name: Seq<char>) -> bool {
 }
 
 /// Whether a call takes a regular expression that is read and has one group at most, and
-/// for `re.replace` a text to put there.
+/// for `re.replace` a text to put there whose escapes have a meaning.
 pub(super) open spec fn of_regex(part: Part, call: Call, depth: nat) -> bool {
     let (name, many) = (call.name@, call.args@.len());
     &&& is_regex(name)
@@ -314,8 +314,11 @@ pub(super) open spec fn of_regex(part: Part, call: Call, depth: nat) -> bool {
     &&& one_text(children(part)[1]) matches Some(pattern) && (mir_groups(
         pattern,
         name != "re.capture"@,
-    ) matches Some(groups) && (name == "re.replace"@ || (groups <= 1 && pattern.len() > 0)))
-    &&& name == "re.replace"@ ==> one_text(children(part)[2]) is Some
+    ) matches Some(groups) && if name == "re.replace"@ {
+        one_text(children(part)[2]) matches Some(new) && names_groups(new, groups as nat)
+    } else {
+        groups <= 1 && pattern.len() > 0
+    })
 }
 
 /// Whether a call is one of the functions of texts that [`super::coded`],
@@ -692,13 +695,13 @@ spec fn takes_these(name: Seq<char>, values: Seq<Has>, by: Seq<char>, new: Seq<c
 }
 
 /// Whether a text is one that the term of a function takes as its setting.
-spec fn takes_setting(name: Seq<char>, many: nat, by: Seq<char>) -> bool {
+spec fn takes_setting(name: Seq<char>, by: Seq<char>, new: Seq<char>) -> bool {
     &&& name == "strings.split"@ ==> by.len() > 0
     &&& name == "re.capture"@ || name == "re.capture_all"@ ==> (mir_groups(
         by,
         name == "re.capture_all"@,
     ) matches Some(groups) && groups <= 1 && by.len() > 0)
-    &&& name == "re.replace"@ ==> is_read_of(by)
+    &&& name == "re.replace"@ ==> replaces(by, new)
 }
 
 /// Whether a function of texts is made in code by a term of its own.
@@ -1546,7 +1549,7 @@ impl Lowering<'_, '_> {
             }
         }
         // A search's own setting may have it ignore letter case; a rule's call has none.
-        let open = if pattern_cased(&by) {
+        let open = if behind_flag(&by).is_none() && pattern_cased(&by) {
             self.case_of(false, None)
         } else {
             None
@@ -1707,7 +1710,7 @@ macro_rules! name_letters {
 #[verus_spec(r =>
     ensures
         r is Some ==> args@.len() > 0 && is_made(name@) && (name@ == "cast.as_string"@ ==> args@.len() <= 2),
-        r matches Some((by, _)) ==> takes_setting(name@, args@.len(), by@),
+        r matches Some((by, new)) ==> takes_setting(name@, by@, new@),
         forall|part: Part, call: Call, depth: nat|
             #![trigger of_texts(part, call, depth)]
             of_texts(part, call, depth) && call.name@ == name@ && call.args@.len() == args@.len() && children(
@@ -1748,8 +1751,12 @@ fn setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String
         }
         let pattern = text_of_one(args[1].1)?;
         let new = text_of_one(args[2].1)?;
-        let _ = groups_in(&pattern, true)?;
-        Some((pattern, new))
+        let groups = groups_in(&pattern, true)?;
+        if is_said(&new, groups) {
+            Some((pattern, new))
+        } else {
+            None
+        }
     } else if (name == "cast.as_string" && args.len() <= 2)
         || name == "strings.concat"
         || name == "strings.coalesce"
@@ -1786,7 +1793,7 @@ fn text_of_one(part: &Part) -> Option<String> {
         literal@.len() == given@.len(),
         is_made(name@),
         name@ == "cast.as_string"@ ==> given@.len() <= 2,
-        takes_setting(name@, given@.len(), setting.0@),
+        takes_setting(name@, setting.0@, setting.1@),
     ensures
         plainly(given@[0].term.formal()) ==> plainly(r.formal()),
         plainly(given@[0].term.formal()) && why.name() == "yaral:trimmed_space"@ && (open is None
@@ -1840,6 +1847,14 @@ fn text_term(
     } else {
         text_or_default(given, literal)
     }
+}
+
+/// How many groups a pattern has: what the evaluator reads, or a count of its parentheses
+/// where it does not read it.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
+fn groups_of(pattern: &str, every: bool) -> usize {
+    groups_in(pattern, every).unwrap_or_else(|| groups(pattern))
 }
 
 /// The delimiter of `strings.split`: "The default delimiter is a comma". There is none
@@ -2194,14 +2209,17 @@ impl Lowering<'_, '_> {
                 };
                 let patterns = patterns_of(pattern)?;
                 // `capture` has no empty pattern.
-                if patterns.iter().any(|p| p.is_empty() || groups(p) > 1) {
+                if patterns
+                    .iter()
+                    .any(|p| p.is_empty() || groups_of(p, name == "re.capture_all") > 1)
+                {
                     return None;
                 }
                 let of = self.value(of, ctx, depth + 1);
                 let mut made: Vec<Term> = patterns
                     .iter()
                     .map(|pattern| {
-                        let count = groups(pattern);
+                        let count = groups_of(pattern, name == "re.capture_all");
                         let (pattern, case) = self.case_of_pattern(pattern, call.nocase);
                         let found = call_of("capture", vec![of.again()])
                             .with("pattern", pattern)
@@ -2227,7 +2245,11 @@ impl Lowering<'_, '_> {
                     return None;
                 };
                 let patterns = patterns_of(pattern)?;
-                let with = replacement(&string_of(with)?);
+                let with = string_of(with)?;
+                if !patterns.iter().all(|p| is_said(&with, groups_of(p, true))) {
+                    return None;
+                }
+                let with = replacement(&with);
                 let of = self.value(of, ctx, depth + 1);
                 let nocase = call.nocase;
                 let (_, case) = self.case_of_pattern(patterns.first()?, nocase);
