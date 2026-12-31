@@ -2967,7 +2967,12 @@ impl Plan {
                 seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("drop"@, each(drop@)), ("drop_like"@, each(like@))]
             }),
     )]
-    pub fn moving_all(self, set: Vec<(String, Term)>, drop: Vec<String>, like: Vec<String>) -> Self {
+    pub fn moving_all(
+        self,
+        set: Vec<(String, Term)>,
+        drop: Vec<String>,
+        like: Vec<String>,
+    ) -> Self {
         proof_decl! { let ghost (of, more) = (seq![("input"@, self.formal()), ("set"@, each_pair(set@)), ("drop"@, each(drop@))], each(like@)); }
         let map = self.moving(set, drop);
         if like.is_empty() {

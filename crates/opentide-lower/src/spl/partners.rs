@@ -23,9 +23,9 @@ use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
-use super::expression::{as_splunk_holds, asked, told_val};
-#[cfg(verus_keep_ghost)]
 use super::expression::said::lemma_field_told;
+#[cfg(verus_keep_ghost)]
+use super::expression::{as_splunk_holds, asked, told_val};
 #[cfg(verus_keep_ghost)]
 use super::firsts::{
     counts, first_each, keeps, lemma_first_each_told, lemma_first_told, upto, whole_key,
@@ -52,9 +52,9 @@ use super::meaning::{Layout, field, known_of};
 use super::table::{Running, Table};
 #[cfg(verus_keep_ghost)]
 use super::table::{keys_of, runs_by};
-use crate::form::{Keys, Plan, Term};
+use crate::form::{Keys, Term};
 #[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
+use crate::form::{Plan, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::each;
 #[cfg(verus_keep_ghost)]
@@ -120,20 +120,13 @@ pub(in crate::spl) open spec fn few_from(
 /// Whether a term is worth the key of a field on each row.
 pub(in crate::spl) open spec fn is_key(me: Lowering, table: Table, name: Text, term: Term) -> bool {
     forall|w: World, here: Scope| #[trigger]
-        asked(
-            me,
-            table,
-            on_row(asks_of(ground(w), me.whole()), cols_of(table), here.row),
-            w,
-            here,
-        ) ==> worth(
+        asked(me, table, on_row(asks_of(ground(w), me.whole()), cols_of(table), here.row), w, here)
+            ==> worth(
             w,
             term,
             here,
             Value::Str(
-                join_key(
-                    field_of(asks_of(ground(w), me.whole()), cols_of(table), here.row, name),
-                ),
+                join_key(field_of(asks_of(ground(w), me.whole()), cols_of(table), here.row, name)),
             ),
         )
 }
@@ -194,11 +187,14 @@ impl Lowering<'_> {
             forall|may: spec_fn(Ground, Flow) -> bool| #[trigger] flows(*self, inner, may) && inner.order is By
                 ==> flows(*self, r, few_from(self.whole(), cols_of(inner), texts_of(fields@), how.most as nat, may)),
     )]
-    pub(super) fn few(&self, inner: Table, fields: &[String], how: &Asked) -> Table {
+    pub(super) fn few(&self, inner: Table, fields: &[String], how: Asked) -> Table {
         let keys = self.join_keys(fields, &inner);
         let order = inner.running(self.session.profile());
         let again = inner.running(self.session.profile());
-        let (all, most) = (limited(MOST_OF_A_JOIN, false), limited(how.most, how.stated));
+        let (all, most) = (
+            limited(MOST_OF_A_JOIN, false),
+            limited(how.most, how.stated),
+        );
         proof_decl! { let ghost (from, terms, by, then, n, m) = (inner, keys@, order.formal(), again.formal(), all.formal(), most.formal()); }
         let first = inner.plan.keep(all, Keys::None, order);
         proof_decl! { let ghost mid = first; }
@@ -457,8 +453,10 @@ proof fn lemma_unordered(
         as_told(whole, cols, order, values, may),
         as_told(whole, cols, Running::Unknown, values, more),
     );
-    assert forall|g: Ground, rows: opentide_semantics::env::Table| #[trigger]
-        a(g, rows) implies b(g, rows) by {
+    assert forall|g: Ground, rows: opentide_semantics::env::Table| #[trigger] a(g, rows) implies b(
+        g,
+        rows,
+    ) by {
         assert(flowing(g, whole, cols, order, values, may, rows));
         let found = lemma_a_flow(g, whole, cols, order, values, may, rows);
         assert(may(g, flow_in(cols, rows, found)));
