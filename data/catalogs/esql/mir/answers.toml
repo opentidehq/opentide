@@ -339,6 +339,62 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 
 [[row]]
 of = "operator"
+names = ["ceil_open"]
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"not": {"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}}}]}, "op": "eq", "values": [{"const": 0}], "missing": false}, {"arg": 0}]], "else": {"call": "subtract", "args": [{"arg": 0}, {"call": "modulo", "args": [{"arg": 0}, {"const": -1}], "result": "floor"}]}}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): CEIL of a column whose type only the mapping says: whole numbers as they are, a list too"
+
+[[row]]
+of = "operator"
+names = ["floor_open"]
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"not": {"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}}}]}, "op": "eq", "values": [{"const": 0}], "missing": false}, {"arg": 0}]], "else": {"call": "subtract", "args": [{"arg": 0}, {"call": "modulo", "args": [{"arg": 0}, {"const": 1}], "result": "floor"}]}}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): FLOOR of such a column"
+
+[[row]]
+of = "operator"
+names = ["round_open"]
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"not": {"test": {"call": "type_of", "args": [{"element": "v"}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}}}]}, "op": "eq", "values": [{"const": 0}], "missing": false}, {"arg": 0}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "round", "args": [{"arg": 0}], "half": "away"}], "to": "real"}, {"call": "add", "args": [{"arg": 0}, {"const": 0}]}]}}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): ROUND of such a column, without decimals"
+
+[[row]]
+of = "operator"
+names = ["round_double"]
+term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "round", "args": [{"arg": 0}], "half": "away"}], "to": "real"}, {"call": "add", "args": [{"arg": 0}, {"const": 0}]}]}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): ROUND of a double: a double, however large"
+
+[[row]]
+of = "operator"
+names = ["round_whole"]
+term = '{"call": "round", "args": [{"arg": 0}], "half": "away"}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): ROUND(n, 0) of whole numbers: one value, null of several"
+
+[[row]]
+of = "operator"
+names = ["round_one_open"]
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"arg": 0}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "round", "args": [{"arg": 0}], "half": "away"}], "to": "real"}, {"call": "add", "args": [{"arg": 0}, {"const": 0}]}]}}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): ROUND(x, 0) where only the mapping says the type: one value"
+
+[[row]]
+of = "operator"
+names = ["round_at_double"]
+term = '{"call": "coalesce", "args": [{"call": "divide", "args": [{"call": "round", "args": [{"call": "multiply", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"arg": 1}]}], "half": "away"}, {"arg": 1}], "result": "real"}, {"call": "divide", "args": [{"call": "multiply", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"arg": 1}]}, {"arg": 1}], "result": "real"}, {"call": "add", "args": [{"arg": 0}, {"const": 0}]}]}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): ROUND with decimals of a double; the second argument is the power of ten. Past a long nothing is rounded, and the way there and back can move the last digit"
+
+[[row]]
+of = "operator"
+names = ["round_at_open"]
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"arg": 0}]], "else": {"call": "coalesce", "args": [{"call": "divide", "args": [{"call": "round", "args": [{"call": "multiply", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"arg": 1}]}], "half": "away"}, {"arg": 1}], "result": "real"}, {"call": "divide", "args": [{"call": "multiply", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"arg": 1}]}, {"arg": 1}], "result": "real"}, {"call": "add", "args": [{"arg": 0}, {"const": 0}]}]}}'
+status = "measured"
+source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): ROUND with decimals where only the mapping says the type"
+
+[[row]]
+of = "operator"
 names = ["cast"]
 code = "The conversion function of the type."
 status = "documented"

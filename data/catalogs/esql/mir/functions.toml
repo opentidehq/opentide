@@ -131,7 +131,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["round"]
 gives = "same"
-code = "`round` with `half` = `away`, after a multiplication by the power of ten where there are digits; a whole number is itself. A box for negative digits, or where the query does not write them."
+code = "One of the `round_*` rows of answers.toml, by what is known of the type and by the digits. A box for negative digits, for more than 15 of a number that is not known to be whole, or where the query does not write them."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/round and Elasticsearch 9.5.6: 2.5 is 3, -2.5 is -3; ROUND(2.675, 2) is 2.68"
 

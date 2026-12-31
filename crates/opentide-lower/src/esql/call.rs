@@ -6,7 +6,7 @@ use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};
 use opentide_mir::Kind as Is;
 
-use super::arithmetic::{whole_or, within_32_bits};
+use super::arithmetic::within_32_bits;
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
     given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
@@ -28,11 +28,12 @@ use super::fits::{
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
     box_row, esql_says, pending_name, plain_function, plain_operator, plain_signature, proved_name,
-    row_called,
+    rounding_rows, row_called,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::once::{bound, held, held_one};
+use super::rounded::is_rounding;
 use super::value::{Ty, Val};
 use crate::fill::writes_again;
 #[cfg(verus_keep_ghost)]
@@ -314,6 +315,9 @@ impl Lower<'_> {
         if is_row_called(function, args.len()) && !has_options(args) {
             return self.row_call(function, args, stands);
         }
+        if is_rounding(function, args.len()) && !has_options(args) {
+            return self.rounded(function, args, stands);
+        }
         match rows().row("function", function) {
             None => self.boxed(function, args, None, stands),
             Some(row) => match &row.lowers {
@@ -424,26 +428,6 @@ impl Lower<'_> {
         };
         let args = as_taken(&row.takes, &args);
         let gives = gives_of(row);
-        if (name == "ceil" || name == "floor")
-            && args.len() == 1
-            && let Some(as_it_is) = self.already_whole(&args[0])
-        {
-            return as_it_is;
-        }
-        if (name == "ceil" || name == "floor")
-            && args.len() == 1
-            && matches!(args[0].ty, Ty::Unknown)
-            && !args[0].one
-        {
-            let (of, held) = held_one(&args[0]);
-            if let Some(made) = filled_with(row, &of) {
-                return Val {
-                    term: bound(whole_or(of.term, made), held),
-                    ty: Ty::Unknown,
-                    one: false,
-                };
-            }
-        }
         if (name == "mv_min" || name == "mv_max")
             && args.len() == 1
             && let Some(plain) = filled_with(row, &args[0])
@@ -508,23 +492,6 @@ impl Lower<'_> {
             term
         };
         Val { term, ty, one }
-    }
-
-    /// A value that `CEIL`, `FLOOR` and `ROUND` leave as it is: a whole number,
-    /// or a list of them.
-    #[verus_spec(r =>
-        ensures
-            match r {
-                    Some(v) => (of.ty is Int || of.ty is Long) && v.ty == of.ty && v.one == of.one
-                        && v.term.formal() == of.term.formal(),
-                    None => !(of.ty is Int || of.ty is Long),
-                },
-    )]
-    pub(super) fn already_whole(&self, of: &Val) -> Option<Val> {
-        match of.ty {
-            Ty::Int | Ty::Long => Some(of.again()),
-            _ => None,
-        }
     }
 
     /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
@@ -610,7 +577,8 @@ impl Lower<'_> {
 /// The profile that ES|QL's lowering reads its rows from: the data of the catalogue,
 /// read once by `crate::esql::profile`. Tests read that the rows of `-x` and `%` are the
 /// calls it claims (`each_row_that_is_a_term_or_a_test_is_tidy_and_takes_nothing`), and
-/// those of the functions of [`row_called`] (`the_row_of_a_proved_call_is_a_call`). That
+/// those of the functions of [`row_called`] (`the_row_of_a_proved_call_is_a_call`) and of a
+/// rounding (`the_rows_of_a_rounding_are_plain`). That
 /// they are the rows the meaning names (`row_of`) is what the meaning's name stands for.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
@@ -618,6 +586,7 @@ impl Lower<'_> {
         r.says() == esql_says(),
         plain_operator("neg"@) && plain_operator("mod"@),
         forall|name: Text, args: nat| #[trigger] row_called(name, args) ==> plain_function(name),
+        rounding_rows(),
 )]
 pub(super) fn rows() -> &'static Profile {
     super::profile()
@@ -1030,7 +999,7 @@ fn again_each(args: &[Val]) -> Vec<Val> {
         r matches Some(term) ==> row_worth(row.says(), args@, term),
         r matches Some(term) ==> row_bare(row.says(), term),
 )]
-fn row_holding(row: &Row, args: &[Val]) -> Option<Term> {
+pub(super) fn row_holding(row: &Row, args: &[Val]) -> Option<Term> {
     let again = match &row.lowers {
         Lowers::Term(template) => writes_again(template, args.len(), true),
         Lowers::Test(template) => writes_again(template, args.len(), true),
@@ -1291,6 +1260,43 @@ mod tests {
                 crate::esql::profile().row("function", name).is_some(),
                 "`{name}` is named by the meaning and has no row",
             );
+        }
+    }
+
+    /// What `rows` claims of the rows of a rounding (`fits_call::rounding_rows`): each that
+    /// `meaning::rounding_row` names is a call or a choice that takes what it is given.
+    #[test]
+    fn the_rows_of_a_rounding_are_plain() {
+        let mut seen = BTreeSet::new();
+        for name in ["ceil", "floor", "round"] {
+            for ty in [Ty::Unknown, Ty::Double, Ty::Int, Ty::Text] {
+                for (several, digits) in [(false, None), (true, Some(0)), (true, Some(15))] {
+                    let row = crate::esql::rounded::rounding_row(name, ty, several, digits);
+                    let (of, row) = row.expect("a row");
+                    let args = if row.starts_with("round_at") { 2 } else { 1 };
+                    seen.insert((of, row, args));
+                }
+            }
+        }
+        assert_eq!(seen.len(), 10);
+        for (of, name, args) in seen {
+            let row = crate::esql::profile().row(of, name).expect("a row");
+            let Lowers::Term(template) = &row.lowers else {
+                panic!("`{name}` is a term");
+            };
+            assert!(crate::told::filled::is_tidy(template), "{name}");
+            assert!(row.absent.is_none() && row.takes.is_empty(), "{name}");
+            assert!(takes_all(template, args), "{name}");
+            let holes: Vec<Given> = (0..args)
+                .map(|_| Given {
+                    term: Term::field("a", None),
+                    test: None,
+                })
+                .collect();
+            let filled = Term::from_json(row.fill(&holes).expect("each hole is filled"));
+            for key in ["row", "const", "field", "bool"] {
+                assert!(under(filled.draft(), key).is_none(), "{name}: {key}");
+            }
         }
     }
 
