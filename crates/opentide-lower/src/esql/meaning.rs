@@ -1728,45 +1728,7 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
                 None
             }
         },
-        Says::In(x, is_not, values) => if values@.len() == 1 && is_casing(*x) && row_free(
-            values@[0],
-        ) && value(q, values@[0]) is Str {
-            Some(
-                test_of(
-                    q,
-                    *x,
-                    uncased(q, *x),
-                    value(q, values@[0]),
-                    if is_not {
-                        1
-                    } else {
-                        0
-                    },
-                ),
-            )
-        } else {
-            None
-        },
-        Says::Like(like) => if is_casing(*like.of) && patterns_read(like) && one_text(
-            pattern_texts(like),
-            like.is_regex,
-        ) is Some {
-            Some(
-                test_of(
-                    q,
-                    *like.of,
-                    uncased(q, *like.of),
-                    Value::Str(one_text(pattern_texts(like), like.is_regex)->0),
-                    if like.is_not {
-                        1
-                    } else {
-                        0
-                    },
-                ),
-            )
-        } else {
-            None
-        },
+        Says::In(..) | Says::Like(_) => tested_alone(q, of),
         Says::Not(x) => match one_test(q, *x) {
             Some(t) => Some(under_not(t)),
             None => None,
@@ -1812,6 +1774,56 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
             one_test(q, parts@[i])
         } else {
             said_again(q, of)
+        },
+        _ => None,
+    }
+}
+
+/// The one test that an `IN` of one text, or a pattern that is one text, is.
+///
+/// Apart from [`one_test`], whose check of its end made the solver crash (z3 4.16.0).
+pub open spec fn tested_alone(q: Asked, of: Expr) -> Option<OneTest>
+    decreases of, 3nat, 0nat,
+{
+    match of.says {
+        Says::In(x, is_not, values) => if values@.len() == 1 && is_casing(*x) && row_free(
+            values@[0],
+        ) && value(q, values@[0]) is Str {
+            Some(
+                test_of(
+                    q,
+                    *x,
+                    uncased(q, *x),
+                    value(q, values@[0]),
+                    if is_not {
+                        1
+                    } else {
+                        0
+                    },
+                ),
+            )
+        } else {
+            None
+        },
+        Says::Like(like) => if is_casing(*like.of) && patterns_read(like) && one_text(
+            pattern_texts(like),
+            like.is_regex,
+        ) is Some {
+            Some(
+                test_of(
+                    q,
+                    *like.of,
+                    uncased(q, *like.of),
+                    Value::Str(one_text(pattern_texts(like), like.is_regex)->0),
+                    if like.is_not {
+                        1
+                    } else {
+                        0
+                    },
+                ),
+            )
+        } else {
+            None
         },
         _ => None,
     }
