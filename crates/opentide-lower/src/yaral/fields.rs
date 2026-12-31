@@ -10,18 +10,20 @@ use opentide_core::ByteSpan;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
-use super::catalogue::{field_of, has_field, nowhere, start_at, zero_at};
 #[cfg(verus_keep_ghost)]
-use super::catalogue::{meant, message_of};
+use super::catalogue::{enum_at, meant, message_of, zero_of_enum};
+use super::catalogue::{field_of, has_field, nowhere, start_at, zero_at};
 #[cfg(verus_keep_ghost)]
 use super::fits::source_root;
 #[cfg(verus_keep_ghost)]
-use super::meaning::fields::step_of;
+use super::meaning::asked::{Step as Meant, Typing};
+#[cfg(verus_keep_ghost)]
+use super::meaning::fields::{start, step_of, stepped, typed_after};
 use super::named::Names;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{
-    Said, all_said, below_root, consumed, ends_repeated, escaped, named_root, not_unnested,
-    read_name, said, walked, with_step, written_as,
+    Said, all_said, below_root, consumed, ends_repeated, escaped, message_in, named_root,
+    not_unnested, read_name, said, walked, with_step, written_as,
 };
 use crate::eql::value::written as number;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
@@ -178,12 +180,76 @@ pub(super) fn root_in<'r>(source: &Source, raw: &'r [Raw]) -> (Root, &'r [Raw]) 
     (root, below)
 }
 
+verus! {
+
+/// The type that the schema gives what some steps read from a source's message.
+pub(super) open spec fn typed_by_steps(root: super::meaning::asked::Root, raw: Seq<Raw>) -> Typing {
+    typed_after(start(root), raw.map_values(|step: Raw| step_of(step)))
+}
+
+/// Whether some step is a key.
+pub(super) open spec fn keyed(raw: Seq<Raw>) -> bool {
+    exists|k: int| 0 <= k < raw.len() && (#[trigger] raw[k]) is Key
+}
+
+/// Whether a path is an enum to the lowering where the schema says so. What a
+/// key gives is text to the lowering, whatever the schema says of the value.
+pub(super) open spec fn enum_as(found: bool, typing: Typing, keyed: bool) -> bool {
+    &&& found ==> typing is Enum
+    &&& !keyed && typing is Enum ==> found
+}
+
+/// The type behind the steps and one more.
+proof fn lemma_typed_push(of: Typing, steps: Seq<Meant>, step: Meant)
+    ensures
+        typed_after(of, steps.push(step)) == stepped(typed_after(of, steps), step).0,
+    decreases steps.len(),
+{
+    let all = steps.push(step);
+    if steps.len() == 0 {
+        assert(all.skip(1) =~= Seq::<Meant>::empty());
+        assert(typed_after(stepped(of, all[0]).0, all.skip(1)) == stepped(of, step).0);
+    } else {
+        assert(all.skip(1) =~= steps.skip(1).push(step));
+        lemma_typed_push(stepped(of, steps[0]).0, steps.skip(1), step);
+    }
+}
+
+/// The type and the keys of one more step of a path.
+proof fn lemma_one_more_step(root: super::meaning::asked::Root, raw: Seq<Raw>, i: int)
+    requires
+        0 <= i < raw.len(),
+    ensures
+        typed_by_steps(root, raw.take(i + 1)) == stepped(
+            typed_by_steps(root, raw.take(i)),
+            step_of(raw[i]),
+        ).0,
+        keyed(raw.take(i + 1)) == (keyed(raw.take(i)) || raw[i] is Key),
+{
+    let to = |step: Raw| step_of(step);
+    assert(raw.take(i + 1).map_values(to) =~= raw.take(i).map_values(to).push(step_of(raw[i])));
+    lemma_typed_push(start(root), raw.take(i).map_values(to), step_of(raw[i]));
+    assert(raw.take(i + 1)[i] == raw[i]);
+    assert forall|k: int| 0 <= k < i implies raw.take(i + 1)[k] == #[trigger] raw.take(i)[k] by {}
+    if keyed(raw.take(i)) {
+        let k = choose|k: int| 0 <= k < i && (#[trigger] raw.take(i)[k]) is Key;
+        assert(raw.take(i + 1)[k] is Key);
+    }
+    if keyed(raw.take(i + 1)) && !(raw[i] is Key) {
+        let k = choose|k: int| 0 <= k < i + 1 && (#[trigger] raw.take(i + 1)[k]) is Key;
+        assert(raw.take(i)[k] is Key);
+    }
+}
+
+} // verus!
+
 /// The catalogue's types along a path.
 #[verus_spec(r =>
     ensures
         all_said(r.steps@) == walked(meant(root), raw@).steps,
         r.list == ends_repeated(all_said(r.steps@)),
         r.open@.len() == r.steps@.len(),
+        enum_as(zero_of_enum(r.zero), typed_by_steps(meant(root), raw@), keyed(raw@)),
 )]
 pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     let mut current = start_at(root);
@@ -192,17 +258,32 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     // Whether the value read is free text: a key of a map or of a label.
     let mut mapped = false;
     let mut i = 0;
-    proof! { assert(all_said(steps@) =~= Seq::empty()); }
+    proof! {
+        assert(all_said(steps@) =~= Seq::empty());
+        assert(raw@.take(0).map_values(|step: Raw| step_of(step)) =~= Seq::<Meant>::empty());
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= raw@.len(),
             message_of(current) == walked(meant(root), raw@.take(i as int)).at,
             all_said(steps@) == walked(meant(root), raw@.take(i as int)).steps,
             open@.len() == steps@.len(),
+            message_of(current) is Some ==> message_in(
+                typed_by_steps(meant(root), raw@.take(i as int)),
+            ) == message_of(current),
+            enum_as(
+                enum_at(current) && !mapped,
+                typed_by_steps(meant(root), raw@.take(i as int)),
+                keyed(raw@.take(i as int)),
+            ),
+            !keyed(raw@.take(i as int)) ==> !mapped && message_of(current) == message_in(
+                typed_by_steps(meant(root), raw@.take(i as int)),
+            ),
         decreases raw@.len() - i,
     ))]
     while i < raw.len() {
         proof_decl! { let ghost before = all_said(steps@); }
+        proof! { lemma_one_more_step(meant(root), raw@, i as int); }
         proof! {
             assert(raw@.take(i + 1).drop_last() =~= raw@.take(i as int));
             assert(all_said(steps@).len() == steps@.len());

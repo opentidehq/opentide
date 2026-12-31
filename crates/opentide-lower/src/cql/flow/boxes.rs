@@ -51,7 +51,7 @@ use crate::told::plans::{Ground, Names, ground, has_plans, table_of};
 #[cfg(verus_keep_ghost)]
 use super::super::Kept;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, Layout, column_of};
+use super::super::meaning::{Asked, Layout, column_of, list_column};
 #[cfg(verus_keep_ghost)]
 use super::super::seen::one_string;
 #[cfg(verus_keep_ghost)]
@@ -804,13 +804,12 @@ pub proof fn lemma_answered_row(
         assert(value_at(new, "$arrived"@) == value_at(row, "$arrived"@));
         assert(value_at(new, "$id"@) == value_at(row, "$id"@));
         let at = super::super::meaning::last_open(name);
-        if 0 <= at && cols.lists.contains(column_of(name.take(at))) {
-            let l = column_of(name.take(at));
+        if 0 <= at && cols.lists.contains(list_column(name.take(at))) {
+            let l = list_column(name.take(at));
             assert(!stored_as(fields).contains(l)) by {
                 if stored_as(fields).contains(l) {
                     let i = choose|i: int| 0 <= i < fields.len() && stored_as(fields)[i] == l;
                     assert(can_set(cols, fields[i]));
-                    lemma_columns_apart(fields[i], name.take(at));
                 }
             }
             assert(value_at(new, l) == value_at(row, l));

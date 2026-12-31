@@ -2,7 +2,6 @@
 //!
 //! Verus: pending #5245
 
-use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as Part;
 use crate::form::{Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Unknown};
@@ -51,7 +50,7 @@ use super::flow::{sort_number, sort_reads};
 use super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, args_of};
-use super::names::bare;
+use super::names::{bare, listed};
 #[cfg(verus_keep_ghost)]
 use super::stages::digits;
 #[cfg(verus_keep_ghost)]
@@ -218,8 +217,7 @@ impl Clone for SortKey {
 
 impl Lowerer<'_> {
     /// `splitString()` without `index`: a list, which `split()` may take apart.
-    // unproved(pending #5245): the list's column hides what the event had under
-    // the array's name, which `rows::split_string` keeps
+    // unproved(pending #5245): behind the entry of `splitString()` in `steps`
     pub(super) fn split_list(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let by = call.literal("by").and_then(|by| plain_pattern(&by));
         let field = match call.get("field") {
@@ -233,12 +231,15 @@ impl Lowerer<'_> {
         else {
             return self.box_call(call, flow, at);
         };
+        // The page does not say whether the elements past those written stay.
+        if flow.cols.lists.contains(&column) {
+            return self.box_call(call, flow, at);
+        }
         let read = self.read(&field, &flow.cols, at).0;
         let by = self.at(Term::text(&by), at);
         let parts = self.at(Term::call("split", vec![read, by]), at);
-        flow.cols.set(&column, false);
-        flow.cols.lists.insert(column.clone());
-        self.node(flow, at, |plan| plan.map(vec![(stored(&column), parts)]));
+        flow.cols.set_list(&column);
+        self.node(flow, at, |plan| plan.map(vec![(listed(&column), parts)]));
     }
 
     /// The order an earlier stage left, or its reverse. `None` where the rows no

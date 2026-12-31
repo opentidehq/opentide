@@ -315,6 +315,87 @@ pub(in crate::cql) proof fn lemma_either_way(
     reveal(table_of);
 }
 
+/// Rows in an order of the keys are, from the last to the first, in the order that turns
+/// each key, where each has a date and a time.
+proof fn lemma_turned(
+    g: Ground,
+    s: Shape,
+    field: Text,
+    ways: Seq<Way>,
+    sources: Seq<Says>,
+    timed: bool,
+    rows_of: Table,
+    order: Seq<int>,
+)
+    requires
+        field == "@timestamp"@ || field == "@ingesttimestamp"@,
+        ways.len() == 1,
+        sources.len() == 1,
+        sorts_said(s, time_key(field, true), ways, sources, timed),
+        s.by == by_keys(ways, true),
+        in_turn(g, by_keys(ways, false), rows_of, order),
+        forall|i: int|
+            #![trigger rows_of[i]]
+            0 <= i < rows_of.len() ==> {
+                let row = rows_of[i].row;
+                let e = event_of(g, s.query, s.cols, row);
+                &&& fit(g, s, row)
+                &&& in_columns(ways, row) == seen(sources, asked(g, s.query, s.cols, row))
+                &&& dated(field, e)
+                &&& there(rows::time_of(e))
+            },
+    ensures
+        in_turn(g, s.by, rows_of, order.reverse()),
+{
+    let n = rows_of.len();
+    let back = order.reverse();
+    assert(order.len() == n);
+    assert(is_order(back, n)) by {
+        assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] back[i] < n by {
+            assert(back[i] == order[n - 1 - i]);
+        }
+        assert forall|i: int, k: int| 0 <= i < k < n implies #[trigger] back[i]
+            != #[trigger] back[k] by {
+            assert(back[i] == order[n - 1 - i] && back[k] == order[n - 1 - k]);
+            assert(order[n - 1 - k] != order[n - 1 - i]);
+        }
+    }
+    assert forall|i: int, k: int| 0 <= i < k < back.len() implies (s.by)(
+        g,
+        rows_of[#[trigger] back[i]].row,
+        rows_of[#[trigger] back[k]].row,
+    ) by {
+        let (x, y) = (order[n - 1 - k], order[n - 1 - i]);
+        assert(back[i] == y && back[k] == x);
+        assert(0 <= x < n && 0 <= y < n);
+        let (a, b) = (rows_of[x].row, rows_of[y].row);
+        assert(by_keys(ways, false)(g, a, b));
+        lemma_keys_there(g, s, field, ways, sources, timed, a, b);
+    }
+}
+
+/// What is turned twice is in the order it had.
+proof fn lemma_turned_twice(all: Events, order: Seq<int>, newest: Events)
+    requires
+        order.len() == all.len(),
+        is_order(order, all.len()),
+        all_alike(newest, arranged(all, order.reverse())),
+    ensures
+        all_alike(newest.reverse(), arranged(all, order)),
+{
+    let n = order.len();
+    let (back, oldest, after) = (order.reverse(), newest.reverse(), arranged(all, order));
+    let other = arranged(all, back);
+    assert(newest.len() == n);
+    assert forall|i: int| 0 <= i < n implies super::alike(#[trigger] oldest[i], after[i]) by {
+        let k = n - 1 - i;
+        assert(super::alike(newest[k], other[k]));
+        assert(oldest[i] == newest[k]);
+        assert(other[k] == all[back[k]]);
+        assert(back[k] == order[i]);
+    }
+}
+
 /// The same of one table and one order.
 proof fn lemma_one_order(
     g: Ground,
@@ -370,34 +451,19 @@ proof fn lemma_one_order(
     let n = rows_of.len();
     let back = order.reverse();
     assert(order.len() == n);
-    assert(in_turn(g, s.by, rows_of, back)) by {
-        assert(is_order(back, n)) by {
-            assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] back[i] < n by {
-                assert(back[i] == order[n - 1 - i]);
-            }
-            assert forall|i: int, k: int| 0 <= i < k < n implies #[trigger] back[i]
-                != #[trigger] back[k] by {
-                assert(back[i] == order[n - 1 - i] && back[k] == order[n - 1 - k]);
-                assert(order[n - 1 - k] != order[n - 1 - i]);
-            }
-        }
-        assert forall|i: int, k: int| 0 <= i < k < back.len() implies (s.by)(
-            g,
-            rows_of[#[trigger] back[i]].row,
-            rows_of[#[trigger] back[k]].row,
-        ) by {
-            let (x, y) = (order[n - 1 - k], order[n - 1 - i]);
-            assert(back[i] == y && back[k] == x);
-            assert(0 <= x < n && 0 <= y < n);
-            let (a, b) = (rows_of[x].row, rows_of[y].row);
-            assert(by_keys(ways, false)(g, a, b));
-            assert(fit(g, s, a) && fit(g, s, b));
-            assert((s.also)(g, a) && (s.also)(g, b));
-            assert(dated(field, all[x]) && there(rows::time_of(all[x])));
-            assert(dated(field, all[y]) && there(rows::time_of(all[y])));
-            lemma_keys_there(g, s, field, ways, sources, timed, a, b);
-        }
+    assert forall|i: int| #![trigger rows_of[i]] 0 <= i < rows_of.len() implies {
+        let row = rows_of[i].row;
+        &&& fit(g, s, row)
+        &&& in_columns(ways, row) == seen(sources, asked(g, s.query, s.cols, row))
+        &&& dated(field, event_of(g, s.query, s.cols, row))
+        &&& there(rows::time_of(event_of(g, s.query, s.cols, row)))
+    } by {
+        assert(all[i] == event_of(g, s.query, s.cols, rows_of[i].row));
+        assert(fit(g, s, rows_of[i].row));
+        assert((s.also)(g, rows_of[i].row));
+        assert(dated(field, all[i]) && there(rows::time_of(all[i])));
     }
+    lemma_turned(g, s, field, ways, sources, timed, rows_of, order);
     let other = arranged(all, back);
     assert(kept(g, other));
     let (earlier, newest) = choose|earlier: Events, newest: Events| #[trigger]
@@ -413,16 +479,7 @@ proof fn lemma_one_order(
         assert(rows::newest_of(earlier, limit, newest));
         assert(rows::tail(rows_asked(g), earlier, limit, oldest));
     }
-    assert(all_alike(oldest, after)) by {
-        assert(newest.len() == n);
-        assert forall|i: int| 0 <= i < n implies super::alike(#[trigger] oldest[i], after[i]) by {
-            let k = n - 1 - i;
-            assert(super::alike(newest[k], other[k]));
-            assert(oldest[i] == newest[k]);
-            assert(other[k] == all[back[k]]);
-            assert(back[k] == order[i]);
-        }
-    }
+    lemma_turned_twice(all, order, newest);
     assert(behind(may, stage)(g, after));
 }
 

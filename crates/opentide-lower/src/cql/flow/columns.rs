@@ -23,7 +23,8 @@ use crate::told::plans::Ground;
 use super::super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{
-    Asked, Layout, column_of, field, index_of, is_number, item, last_open, list_of, millis, read,
+    Asked, Layout, column_of, field, index_of, is_number, item, last_open, list_column, list_of,
+    millis, read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, there};
@@ -164,6 +165,14 @@ pub proof fn lemma_columns_apart(a: Text, b: Text)
     }
 }
 
+/// The column of an array is none that the module names itself.
+pub proof fn lemma_list_columns(array: Text)
+    ensures
+        !own(list_column(array)),
+{
+    super::super::columns::lemma_list_columns(array, array);
+}
+
 // ---- Setting a column
 /// The layout behind a stage that sets a field.
 pub open spec fn set_in(cols: Layout, name: Text, number: bool) -> Layout {
@@ -175,9 +184,14 @@ pub open spec fn set_in(cols: Layout, name: Text, number: bool) -> Layout {
         } else {
             cols.numbers.remove(c)
         },
-        lists: cols.lists.remove(c),
         ..cols
     }
+}
+
+/// The layout behind a stage that makes an array one column.
+pub open spec fn list_in(cols: Layout, array: Text) -> Layout {
+    let c = list_column(array);
+    Layout { numbers: cols.numbers.remove(c), lists: cols.lists.insert(c), ..cols }
 }
 
 /// Whether a name can be set as a field: it is no element of an array that is one
@@ -186,7 +200,7 @@ pub open spec fn can_set(cols: Layout, name: Text) -> bool {
     let at = last_open(name);
     &&& name.len() > 0
     &&& !cols.lists.contains(column_of(name))
-    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
+    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(list_column(name.take(at))))
 }
 
 /// Whether a value is one that a field holds: no map, and not a list of one.
@@ -221,7 +235,7 @@ pub proof fn lemma_field_settled(g: Ground, query: Text, cols: Layout, row: Reco
         let list = list_of(q, name)->0;
         if index_of(name) is Some {
             lemma_lists(g, query, cols, row, list);
-            let held = column(Value::Map(q.row), column_of(list));
+            let held = column(Value::Map(q.row), list_column(list));
             let at = Value::Int(index_of(name)->0 as int);
             assert(one(at) == at);
             assert(flat(held));
@@ -271,7 +285,7 @@ pub proof fn lemma_field_one(q: Asked, name: Text)
         if index_of(name) is Some {
             lemma_one_is_settled(
                 get(
-                    column(Value::Map(q.row), column_of(list_of(q, name)->0)),
+                    column(Value::Map(q.row), list_column(list_of(q, name)->0)),
                     Value::Int(index_of(name)->0 as int),
                 ),
             );
@@ -317,11 +331,11 @@ pub proof fn lemma_lists(g: Ground, query: Text, cols: Layout, row: Record, list
     requires
         forall|c: Text| !own(c) ==> flat(#[trigger] value_at(row, c)),
     ensures
-        column(Value::Map(row), column_of(list)) == value_at(row, column_of(list)),
+        column(Value::Map(row), list_column(list)) == value_at(row, list_column(list)),
 {
     reveal(column);
-    lemma_columns_apart(list, list);
-    let c = column_of(list);
+    lemma_list_columns(list);
+    let c = list_column(list);
     assert forall|at: int| 0 < at < c.len() && c[at] == '.' implies flat(
         #[trigger] value_at(row, c.take(at)),
     ) by {

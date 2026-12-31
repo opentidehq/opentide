@@ -229,7 +229,9 @@ impl Lowerer<'_> {
         for name in one.cols.made.list() {
             flow.cols.set(name, one.cols.numbers.contains(name));
         }
-        flow.cols.lists.extend(one.cols.lists.list());
+        for name in one.cols.lists.list() {
+            flow.cols.set_list(name);
+        }
         true
     }
 
@@ -788,7 +790,10 @@ impl Lowerer<'_> {
             let mut seen = std::collections::HashSet::new();
             !names.into_iter().all(|name| seen.insert(name))
         };
-        if twice(keys.iter().collect()) || twice(folds.columns.iter().map(|c| &c.0).collect()) {
+        if twice(keys.iter().collect())
+            || twice(folds.columns.iter().map(|c| &c.0).collect())
+            || twice(folds.lists.iter().collect())
+        {
             return self.opaque(flow, at, "groupBy", crate::form::Why::Unsupported);
         }
         let pairs: Vec<(String, Term)> = keys
@@ -861,7 +866,9 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
-        flow.cols.lists.extend(&folds.lists);
+        for name in &folds.lists {
+            flow.cols.set_list(name);
+        }
         flow.cols.present = Names::of_all(&folds.always);
         let ahead = self.ahead;
         let written = self.as_written();
