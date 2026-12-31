@@ -79,8 +79,14 @@ pub(super) fn height(draft: &Json) -> usize {
 
 /// The stages [`filtered`] makes of conditions written at these places: one
 /// for each, or one for all where they are too many to stand apart.
-// unproved(no-promise): it says where the query has a stage, which no value depends on
-#[verus_verify]
+///
+/// Proved: places that are not too many come back as they are, in their order, and more of them as
+/// one place. Which place that is is [`hull`]'s, which says nothing of it.
+#[verus_spec(r =>
+    ensures
+        written@.len() <= APART ==> r@ == written@,
+        written@.len() > APART ==> r@.len() == 1,
+)]
 pub(super) fn stages(written: Vec<ByteSpan>) -> Vec<ByteSpan> {
     if written.len() > APART {
         vec![hull(written.as_slice())]
