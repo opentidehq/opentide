@@ -125,6 +125,18 @@ pub(super) fn has_field(at: At, name: &str) -> bool {
     matches!(at.0, Some(TypeKind::Message(m)) if m.fields.iter().any(|f| f.name == name))
 }
 
+/// Whether the type is a time, whose `seconds` are read of it where the event has no
+/// column of them.
+// unproved(library): `Udm` holds the catalogue's tables
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == (message_of(at) == Some("google.protobuf.Timestamp"@)),
+)]
+pub(super) fn is_time(at: At) -> bool {
+    matches!(at.0, Some(TypeKind::Message(m)) if m.name == "google.protobuf.Timestamp")
+}
+
 /// The zero value of what a path reads; `mapped` where that is under a key,
 /// whose values are free text.
 // unproved(vendor): the catalogue's scalar types and enum values are Google's
@@ -154,7 +166,7 @@ pub(super) fn zero_at(at: At, mapped: bool) -> Zero {
 
 #[cfg(test)]
 mod tests {
-    use super::{Root, Zero, field_of, has_field, nowhere, start_at, zero_at};
+    use super::{Root, Zero, field_of, has_field, is_time, nowhere, start_at, zero_at};
 
     #[test]
     fn a_source_starts_in_its_message() {
@@ -195,6 +207,7 @@ mod tests {
         assert_eq!(zero_at(kind, true), Zero::Text);
         // The parts of a time are whole numbers or nothing: no enum, no message.
         let (_, time) = field_of(metadata, "event_timestamp");
+        assert!(is_time(time) && !is_time(metadata) && !is_time(nowhere()));
         for part in ["seconds", "nanos"] {
             let (_, of) = field_of(time, part);
             assert!(matches!(zero_at(of, false), Zero::Int | Zero::Open));
