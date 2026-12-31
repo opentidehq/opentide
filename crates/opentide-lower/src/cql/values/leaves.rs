@@ -1,7 +1,7 @@
 //! The functions of a call that take only fields and written texts and give one value by one
 //! expression: `length()`, `urlDecode()`, `base64Decode()`, `parseHexString()`, `now()`,
 //! `start()`, `end()`, the parts of a time, `round()`, the `math:` functions, `array:length()`,
-//! `concatArray()` and `beta:param()`.
+//! `concatArray()`, `beta:param()` and `parseInt()`.
 //!
 //! What each gives is proved where it is made (`edits`, `times`, `numbers`, `arrays`, `param`). Here a call is
 //! told apart by its name, its arguments are asked for, and it is the vendor's where the
@@ -40,7 +40,8 @@ use super::super::expr::{has_value, vendors_worth};
 use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::{
-    duration_given, is_math, math_given, math_of, round_given, round_of, subnet_given,
+    duration_given, is_math, math_given, math_of, parse_int_given, round_given, round_of,
+    subnet_given,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::texts::{
@@ -63,7 +64,7 @@ use super::super::numbers::two::{Pair, pair};
 #[cfg(verus_keep_ghost)]
 use super::super::numbers::two::{first_of, lemma_one_of_pair, pair_of, second_of};
 #[cfg(verus_keep_ghost)]
-use super::super::seen::one_string;
+use super::super::seen::{one_string, vendors};
 use super::super::steps::given;
 #[cfg(verus_keep_ghost)]
 use super::super::times::time_part;
@@ -119,6 +120,8 @@ pub(super) enum Leaf {
     Joined,
     /// `beta:param()`.
     Parameter,
+    /// `parseInt()`.
+    Integer,
 }
 
 /// What a parameter writes where a whole number is asked for.
@@ -201,6 +204,8 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Joined)
     } else if name == "beta:param"@ {
         Some(Leaf::Parameter)
+    } else if name == "parseInt"@ {
+        Some(Leaf::Integer)
     } else if pair_of(name) is Some {
         Some(Leaf::Pair(pair_of(name)->0))
     } else {
@@ -233,6 +238,7 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Count => array_length_given(q, args),
         Leaf::Joined => concat_array_given(q, args),
         Leaf::Parameter => param_given(q, args),
+        Leaf::Integer => parse_int_given(q, args),
     }
 }
 
@@ -334,6 +340,7 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
         Leaf::Joined => of == "field"@ || of == "from"@ || of == "to"@ || of == "prefix"@ || of
             == "separator"@ || of == "suffix"@,
         Leaf::Parameter => of == "parameter"@,
+        Leaf::Integer => of == "field"@ || of == "radix"@ || of == "endian"@,
         Leaf::Pair(pair) => of == first_of(pair) || of == second_of(pair),
     }
 }
@@ -648,6 +655,7 @@ proof fn lemma_one_string_given(
     requires
         !of_a_text(leaf),
         !reads_more(leaf),
+        !(leaf is Integer),
         leaf matches Leaf::Pair(pair) ==> pair_of(name) == Some(pair),
     ensures
         leaf_given(q, leaf, name, args, depth) matches Some(v) ==> one_string(v),
@@ -732,6 +740,8 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Joined)
     } else if name == "beta:param" {
         Some(Leaf::Parameter)
+    } else if name == "parseInt" {
+        Some(Leaf::Integer)
     } else {
         let of = pair(name)?;
         Some(Leaf::Pair(of))
@@ -1076,6 +1086,7 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Count => fits_array(call),
         Leaf::Joined => fits_joined(call),
         Leaf::Parameter => fits_parameter(call),
+        Leaf::Integer => fits_integer(call),
         Leaf::Pair(pair) => fits_pair(call, pair),
     }
 }
@@ -1094,6 +1105,25 @@ fn fits_subnet(call: &Call) -> bool {
         lemma_parameters(call.name@);
         let n = of@;
         assert(n[0]@ == "field"@ && n[1]@ == "bits"@ && n[2]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `parseInt()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Integer),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_integer(call: &Call) -> bool {
+    let of = ["field", "radix", "endian", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "field"@ && n[1]@ == "radix"@ && n[2]@ == "endian"@ && n[3]@ == "as"@);
         lemma_only(*call, n);
     }
     call.only(&of)
@@ -1382,6 +1412,7 @@ impl Lowerer<'_> {
             Leaf::Math => self.math_one(call, cols, boxed),
             Leaf::Part => self.split_part(call, cols, boxed),
             Leaf::Subnet => self.subnet(call, cols, boxed),
+            Leaf::Integer => self.parse_int(call, cols, boxed),
             Leaf::Replace => self.replace(call, cols, boxed),
             Leaf::Pair(pair) => self.math_two(pair, call, cols, boxed),
             Leaf::Lasting => match lasting(call) {
@@ -1414,7 +1445,13 @@ impl Lowerer<'_> {
                 if leaf is Replace {
                     super::super::edits::replaced::lemma_replaced_given(q, args_of(*call));
                 }
-                lemma_one_string_given(q, leaf, call.name@, args_of(*call), depth);
+                if leaf is Integer {
+                    super::super::seen::lemma_seen(place, q, w, s);
+                    assert(vendors(w.env));
+                    super::super::numbers::based::lemma_one_parsed(q, args_of(*call));
+                } else {
+                    lemma_one_string_given(q, leaf, call.name@, args_of(*call), depth);
+                }
             }
         }
         (r, ty)

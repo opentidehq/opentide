@@ -352,8 +352,8 @@ pub open spec fn parse_int_of(q: Asked, v: Value, radix: int, little: bool) -> O
 pub open spec fn parse_int_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match (
         named_value(q, args, "field"@),
-        written_int(literal_or(q, args, "radix"@, "16"@)),
-        literal_or(q, args, "endian"@, "big"@),
+        written_int(written_or(args, "radix"@, "16"@)),
+        written_or(args, "endian"@, "big"@),
     ) {
         (Some(v), Some(radix), Some(endian)) => if 2 <= radix <= 36 && (endian == "big"@ || (endian
             == "little"@ && radix == 16)) {
