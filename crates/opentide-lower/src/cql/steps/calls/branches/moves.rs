@@ -22,8 +22,12 @@
 //!    a plan that may choose among its rows (the first of equal keys) need not choose the
 //!    same.
 //! 2. That the rows of that chain are [`gets`] of the events: `flow/turns.rs` turns rows
-//!    through `map`s. For each row, [`lemma_set_row`] says what one such `map` makes of its
-//!    event, and [`lemma_chained_more`] puts the link on the chain.
+//!    through `map`s. For each row, [`lemma_set_own`] says that the `map` of `$case` leaves
+//!    its event, [`lemma_set_row`] what each `map` of an assignment makes of it, and
+//!    [`lemma_chained_more`] puts the link on the chain. What is missing is the relation
+//!    between a row and the event it came from after `n` of those `map`s (its `$case`, and a
+//!    chain of the assignments of that branch among the first `n`), and the induction over
+//!    them.
 //! 3. Branches where a filter follows an assignment: the second way of `branch.rs`, with
 //!    `$row<depth>` and an anti join.
 //!
@@ -144,6 +148,29 @@ proof fn lemma_chained_fewer(
         assert(less[i] == to[i]);
         assert(under[i] == lays[i]);
         assert(fewer[i] == events[i] && fewer[i + 1] == events[i + 1]);
+    }
+}
+
+/// A `map` that sets only columns of the module's own, as `$case`, leaves the event of a
+/// row as it was.
+pub(super) proof fn lemma_set_own(g: Ground, query: Text, lay: Layout, row: Record, new: Record)
+    requires
+        sound(g, query, lay, row),
+        sets(row, new, Seq::empty(), Seq::empty()),
+    ensures
+        sound(g, query, lay, new),
+        alike(event_of(g, query, lay, row), event_of(g, query, lay, new)),
+{
+    let none = Seq::<(Text, bool)>::empty();
+    let values = Seq::<Value>::empty();
+    lemma_fields_set(g, query, lay, row, new, none, values);
+    assert(sets_in(lay, none) == lay);
+    let x = event_of(g, query, lay, row);
+    let y = event_of(g, query, lay, new);
+    assert forall|n: Text| n.len() > 0 implies #[trigger] x(n) == y(n) by {
+        assert(columns_of(none) =~= Seq::<Text>::empty());
+        lemma_last(columns_of(none), column_of(n));
+        assert(y(n) == with_all(x, none, values)(n));
     }
 }
 
