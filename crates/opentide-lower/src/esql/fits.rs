@@ -7,7 +7,7 @@
 //! scope that [`fits`] the state, and for an expression that is [`covered`].
 //!
 //! The theorem holds of an expression that is `proved` (no part [`waits`]) and
-//! [`covered`]. Waiting are calls, `LIKE` and
+//! [`covered`]. Waiting are the calls of `fits_call::call_pending`, `LIKE` and
 //! `RLIKE` as `like_proof::like_waits` says, `IN` of a query, a list
 //! that holds more than plain values, casts, chains of operators with an
 //! `unsigned_long` operand, and a chain or `-x` of constants alone but `-` before a
@@ -37,6 +37,8 @@
 //!   not what the meaning does, or where the two see different parts that are
 //!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
 //!   `choosing`);
+//! - a call whose row gives a list, or that the engine answers otherwise than its row
+//!   says where the row is too large to be written (`rows`);
 //! - an `IN` that lists a null, or, beside another value, a value that is a list of
 //!   several (`among`);
 //! - a whole number past 2^53 beside a fraction, which Elasticsearch compares as two
@@ -90,7 +92,7 @@ use super::condition::Written;
 use super::dates_proof::quoted;
 use super::expr;
 use super::expr::{Lower, Stands};
-use super::fits_call::{agrees_call_types, agrees_calls, call_pending};
+use super::fits_call::{agrees_call_types, agrees_calls, agrees_rows, call_pending};
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val, address_of};
 use crate::form::{Constant, Predicate, Term, Value as _};
@@ -1559,6 +1561,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
                 &&& agrees_calls(e)
+                &&& agrees_rows(q, e)
                 &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
                 &&& agrees_compared(q, e)
