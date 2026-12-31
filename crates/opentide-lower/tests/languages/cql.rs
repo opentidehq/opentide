@@ -683,6 +683,8 @@ fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
         "sort(n) | case { x=a | y := 1 ; x=b | z := 2 ; * }",
         r#"case { x=a | "y" := n ; in(x, values=[b, c]) | !in(x, values=[d]) | y := "k" }"#,
         "x=a | case { y=1 | z := 1 ; * | z := 2 }",
+        r#"sort(n) | case { x=a | y := 1 | z := "k" ; * | y := 2 }"#,
+        "sort(n) | x match { a => y := 1 | z := 2 ; * => y := 3 }",
     ] {
         let made = module(query);
         assert!(!made.contains(r#""union""#), "{query}: {made}");

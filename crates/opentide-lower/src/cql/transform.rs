@@ -334,7 +334,9 @@ impl Lowerer<'_> {
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
             final(self).ahead == old(self).ahead,
+            !ways::columns(final(flow).cols.kept().1).contains("$event"@),
             final(flow).cols.layout() == old(flow).cols.layout(),
             final(flow).cols.kept().0 == old(flow).cols.kept().0,
             final(flow).aggregated == old(flow).aggregated,
@@ -396,7 +398,9 @@ impl Lowerer<'_> {
                 self.plans() == plans,
                 self.query == old(self).query,
                 self.query@ == query,
+                self.depth == old(self).depth,
                 self.ahead == ahead,
+                forall|k: int| 0 <= k < made.found.len() ==> (#[trigger] made.found[k]).0 != "$event"@,
                 cols == was.cols.layout(),
                 present == was.cols.kept().0,
                 keeps == (ahead && room),
@@ -448,6 +452,13 @@ impl Lowerer<'_> {
         proof! {
             if !lost {
                 assert(flow.cols.kept().1 =~= made.found);
+            }
+            let kept = flow.cols.kept().1;
+            assert(!ways::columns(kept).contains("$event"@)) by {
+                if ways::columns(kept).contains("$event"@) {
+                    let k = choose|k: int| 0 <= k < ways::columns(kept).len() && ways::columns(kept)[k] == "$event"@;
+                    assert(kept[k] == made.found[k]);
+                }
             }
             assert(sort_ready::ready(flow.plan.formal(), plans, query, cols, present, was.may(), order.0@,
                 reverse, made.found, made.sources, flow.cols.kept().2));
@@ -544,7 +555,9 @@ impl Lowerer<'_> {
         ensures
             final(self).plans() == old(self).plans(),
             final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
             final(self).ahead == old(self).ahead,
+            r.0.says().0 != "$event"@,
             final(self).orders <= old(self).orders + 1,
             sort_made::so_far(old(self).plans(), old(self).query@, cols.layout(), cols.kept().0, all,
                 final(order)@, reverse, keeps, lost || !r.1, first, final(self).orders as nat,
@@ -604,6 +617,13 @@ impl Lowerer<'_> {
                 sort_names::lemma_order_name(self.orders as nat);
             }
             assert(time == sort_keys::timed_key(layout, asked, final_key));
+            // The column that keeps the event is none of the keys'.
+            reveal_strlit("$event");
+            reveal_strlit("$time");
+            reveal_strlit("$order");
+            assert("$event"@[1] == 'e' && "$time"@[1] == 't');
+            assert(!time ==> sort_names::order_name(self.orders as nat)[1] == 'o');
+            assert(column@ != "$event"@);
             if !time {
                 sort_keys::lemma_reads_field(plans, query, layout, read, asked, final_key);
             }

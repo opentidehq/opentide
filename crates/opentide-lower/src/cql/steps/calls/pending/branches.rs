@@ -57,7 +57,8 @@ impl Lowerer<'_> {
         self.case_step(branches, flow, at);
     }
 
-    /// Stated and not proved yet: `match { }`.
+    /// Stated and not proved yet: a `match { }` that is not of the usual form
+    /// (`steps/calls/branches/matches.rs` proves that one).
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
@@ -75,7 +76,7 @@ impl Lowerer<'_> {
                 (match_means(old(self).query@, old(flow).cols.layout(), *field, branches@, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    pub(in crate::cql) fn match_entry(
+    pub(in crate::cql) fn match_rest(
         &mut self,
         field: &Arg,
         branches: &[Matched],

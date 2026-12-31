@@ -18,6 +18,7 @@ use crate::words::{JoinKind, MissingKey, Truth};
 
 use super::filter::{Cond, literal_regexp};
 use super::names::Names;
+use super::patterns::may_name_a_group;
 use super::{Columns, DEPTH, Flow, Lowerer};
 
 vstd::prelude::verus! {
@@ -280,11 +281,9 @@ impl Lowerer<'_> {
                 let settled = self.at(Predicate::settle(inner), call.at);
                 Cond::of(Predicate::not(settled))
             }
+            // "`*` where a filter or a function takes it": the field has to be there.
             Guard::Parameter(parameter) => {
-                if parameter.default.is_some() {
-                    return None;
-                }
-                Cond::of(Predicate::literal(Truth::True))
+                Cond::of(self.parameter_filter(&name, Sign::Eq, parameter, cols, guard_at))
             }
             Guard::Call(Called::Broken) | Guard::Broken => return None,
         };
@@ -406,20 +405,6 @@ impl Lowerer<'_> {
         flow.plan = self.at(Plan::union(arms), at);
         self.merged(flow, &columns, at);
     }
-}
-
-/// Whether a regular expression may name a group: a `(` is followed by `?<name>`, which
-/// is no look behind. A `\(` counts too, so that this says so of more patterns than
-/// name one.
-fn may_name_a_group(pattern: &str) -> bool {
-    let chars: Vec<char> = pattern.chars().collect();
-    chars.iter().enumerate().any(|(at, c)| {
-        let rest = &chars[at + 1..];
-        *c == '('
-            && rest.starts_with(&['?', '<'])
-            && !matches!(rest.get(2), Some('=' | '!'))
-            && rest.iter().skip(2).any(|c| *c == '>')
-    })
 }
 
 /// Whether a call is a `regex()` that may keep every event: "No page says what `!`
