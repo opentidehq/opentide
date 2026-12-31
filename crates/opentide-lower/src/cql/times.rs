@@ -355,7 +355,7 @@ fn part_term(of: Term, part: DatePart, zone: Choice<String>) -> Term {
             None => None,
         },
 )]
-fn field_or(call: &Call, name: &str, left_out: &str) -> Named {
+pub(super) fn field_or(call: &Call, name: &str, left_out: &str) -> Named {
     proof! { lemma_argument(call.args@, name@); }
     match call.get(name) {
         Some(arg) => field_in(arg),

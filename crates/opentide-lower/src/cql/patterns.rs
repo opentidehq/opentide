@@ -451,7 +451,7 @@ pub(super) fn group_names(source: &str) -> Vec<String> {
         r == if starts_insensitive(all@) { 4int } else { 0 },
         r <= all@.len(),
 )]
-fn after_insensitive(all: &[char]) -> usize {
+pub(super) fn after_insensitive(all: &[char]) -> usize {
     if all.len() >= 4 && all[0] == '(' && all[1] == '?' && all[2] == 'i' && all[3] == ')' {
         4
     } else {

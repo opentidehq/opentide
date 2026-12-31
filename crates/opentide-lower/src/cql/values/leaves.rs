@@ -20,6 +20,8 @@ use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::civil;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::split;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
@@ -39,15 +41,16 @@ use super::super::given::{Named, named};
 use super::super::meaning::numbers::{is_math, math_given, math_of, round_given, round_of};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::texts::{
-    base64_given, cluster_length, hex_given, length_given, substring_given, substring_of,
-    text_length_given, trim_given, trimmed, url_given, written_of, written_or,
+    base64_given, cluster_length, groups_that_match, hex_given, length_given, plain_replacement,
+    replace_flags, replace_given, replace_of, substring_given, substring_of, text_length_given,
+    trim_given, trimmed, url_given, written_of, written_or,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::times::{TimePart, part_of, time_given, time_part_of};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::{
-    call_value, given as said_of, has_parameter, named_as, named_value, takes, window_value,
-    written_int,
+    call_value, field_value, given as said_of, has_parameter, named_as, named_value,
+    split_string_given, takes, window_value, written_int,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, args_of, argument, expr_arg, millis, room};
@@ -92,10 +95,14 @@ pub(super) enum Leaf {
     Substring,
     /// `text:trim()`.
     Trim,
+    /// `splitString()`, of which only the part at an `index` is a value.
+    Part,
+    /// `replace()`.
+    Replace,
 }
 
 /// What a parameter writes where a whole number is asked for.
-enum Written {
+pub(in crate::cql) enum Written {
     /// It is left out.
     LeftOut,
     /// A whole number.
@@ -160,6 +167,10 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Substring)
     } else if name == "text:trim"@ {
         Some(Leaf::Trim)
+    } else if name == "splitString"@ {
+        Some(Leaf::Part)
+    } else if name == "replace"@ {
+        Some(Leaf::Replace)
     } else {
         None
     }
@@ -183,6 +194,8 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Characters => text_length_given(q, args, depth),
         Leaf::Substring => substring_given(q, args, depth),
         Leaf::Trim => trim_given(q, args, depth),
+        Leaf::Part => split_string_given(q, args),
+        Leaf::Replace => replace_given(q, args),
     }
 }
 
@@ -269,6 +282,9 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
         Leaf::Characters => of == "string"@,
         Leaf::Substring => of == "string"@ || of == "begin"@ || of == "end"@,
         Leaf::Trim => of == "field"@ || of == "mode"@,
+        Leaf::Part => of == "field"@ || of == "by"@ || of == "index"@,
+        Leaf::Replace => of == "field"@ || of == "regex"@ || of == "replacement"@ || of == "with"@
+            || of == "flags"@,
     }
 }
 
@@ -520,6 +536,31 @@ proof fn lemma_one_time(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>
     }
 }
 
+/// What `replace()` gives of a value is no list and no map.
+proof fn lemma_one_of_replace(q: Asked, pattern: Text, new: Text, flags: Text, v: Value)
+    ensures
+        replace_of(q, pattern, new, flags, v) matches Some(r) ==> one_string(r),
+{
+}
+
+/// The same of a call of it.
+proof fn lemma_one_replaced(q: Asked, args: Seq<(Text, Arg)>)
+    ensures
+        replace_given(q, args) matches Some(v) ==> one_string(v),
+{
+    hide(replace_of);
+    hide(plain_replacement);
+    hide(groups_that_match);
+    hide(replace_flags);
+    hide(written_of);
+    hide(written_or);
+    hide(field_value);
+    assert forall|pattern: Text, new: Text, flags: Text, v: Value|
+        (#[trigger] replace_of(q, pattern, new, flags, v)) matches Some(r) ==> one_string(r) by {
+        lemma_one_of_replace(q, pattern, new, flags, v);
+    }
+}
+
 /// What is said of a call is no list and no map.
 proof fn lemma_one_string_given(
     q: Asked,
@@ -536,6 +577,8 @@ proof fn lemma_one_string_given(
     hide(math_given);
     hide(round_given);
     hide(time_given);
+    hide(split);
+    hide(replace_given);
     hide(text_length_given);
     hide(substring_given);
     hide(trim_given);
@@ -544,6 +587,7 @@ proof fn lemma_one_string_given(
         Leaf::Time(_) | Leaf::Now | Leaf::Start | Leaf::End => {
             lemma_one_time(q, leaf, name, args, depth);
         },
+        Leaf::Replace => lemma_one_replaced(q, args),
         _ => {},
     }
 }
@@ -593,6 +637,10 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Substring)
     } else if name == "text:trim" {
         Some(Leaf::Trim)
+    } else if name == "splitString" {
+        Some(Leaf::Part)
+    } else if name == "replace" {
+        Some(Leaf::Replace)
     } else {
         None
     }
@@ -774,6 +822,44 @@ fn fits_mode(call: &Call) -> bool {
     call.only(&of)
 }
 
+/// The same of `splitString()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Part),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_parts(call: &Call) -> bool {
+    let of = ["field", "by", "index", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "field"@ && n[1]@ == "by"@ && n[2]@ == "index"@ && n[3]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `replace()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Replace),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_replace(call: &Call) -> bool {
+    let of = ["field", "regex", "replacement", "with", "flags", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "field"@ && n[1]@ == "regex"@ && n[2]@ == "replacement"@ && n[3]@ == "with"@ && n[4]@ == "flags"@ && n[5]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
 /// Whether a call gives only parameters that its function has, each once.
 #[verus_spec(r =>
     requires
@@ -792,6 +878,8 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Characters => fits_string(call),
         Leaf::Substring => fits_places(call),
         Leaf::Trim => fits_mode(call),
+        Leaf::Part => fits_parts(call),
+        Leaf::Replace => fits_replace(call),
     }
 }
 
@@ -820,7 +908,7 @@ fn mode_of(call: &Call) -> Option<String> {
             }
         }),
 )]
-fn place_of(call: &Call, name: &str) -> Written {
+pub(in crate::cql) fn place_of(call: &Call, name: &str) -> Written {
     let Some(arg) = given(call, name) else {
         return Written::LeftOut;
     };
@@ -881,6 +969,14 @@ impl Lowerer<'_> {
                 assert(said_of(q, call.name@, args, depth) == leaf_given(q, leaf, call.name@, args, depth));
                 assert(named_as(q, args));
             }
+        }
+        // Without an `index` it is the array of the parts, which a stage of its own writes.
+        if let (Leaf::Part, None) = (leaf, given(call, "index")) {
+            proof! {
+                assert(argument(args, "index"@) is None);
+                assert forall|q: Asked| leaf_given(q, leaf, call.name@, args, depth) is None by {}
+            }
+            return None;
         }
         let (made, ty) = match leaf {
             Leaf::Now => (self.now_value(cols, call.at), Ty::Num),
@@ -1023,6 +1119,8 @@ impl Lowerer<'_> {
             Leaf::Time(part) => self.dated(call, cols, boxed, part),
             Leaf::Round => self.round(call, cols, boxed),
             Leaf::Math => self.math_one(call, cols, boxed),
+            Leaf::Part => self.split_part(call, cols, boxed),
+            Leaf::Replace => self.replace(call, cols, boxed),
             Leaf::Now
             | Leaf::Start
             | Leaf::End
@@ -1037,6 +1135,12 @@ impl Lowerer<'_> {
             } by {
                 let v0 = vendors_worth(*call, depth)(q);
                 assert(worth(w, asked, s, v0) && one_string(v0));
+                if leaf is Part {
+                    super::super::edits::parts::lemma_part_given(q, args_of(*call));
+                }
+                if leaf is Replace {
+                    super::super::edits::replaced::lemma_replaced_given(q, args_of(*call));
+                }
                 lemma_one_string_given(q, leaf, call.name@, args_of(*call), depth);
             }
         }

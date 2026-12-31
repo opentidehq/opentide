@@ -807,32 +807,23 @@ impl Lowerer<'_> {
                 place == was.place(*cols),
                 depth == was.depth,
                 was.depth < DEPTH,
-                forall|j: int| 0 <= j < i ==> tells_of(place, #[trigger] tests@[j], |q: Asked| step_holds(q, steps[j], depth)),
-                forall|j: int| 0 <= j < i ==> step_is_said(place, #[trigger] steps[j], depth),
+                each_tells(place, tests@, steps, depth),
             decreases steps.len() - i,
         ))]
         while i < pipeline.steps.len() {
             let outcome = self.step_passes(&pipeline.steps[i], cols);
             proof! {
                 if outcome is None {
-                    let said = |q: Asked| all_said(q, steps, depth);
-                    assert forall|q: Asked| q.cols == place.cols implies !(#[trigger] said(q)) by {
-                        reveal(step_left);
-                        assert(!step_said(q, steps[i as int], depth));
-                    }
+                    lemma_one_left(place, steps, i as int, depth);
                 }
             }
             let test = outcome?;
+            proof! { lemma_tells_step(place, test, steps[i as int], depth); }
             tests.push(test);
             i += 1;
         }
         proof! {
-            let said = |q: Asked| all_said(q, steps, depth);
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies said(q) by {
-                assert forall|j: int| 0 <= j < steps.len() implies step_said(q, #[trigger] steps[j], depth) by {
-                    assert(step_is_said(place, steps[j], depth));
-                }
-            }
+            lemma_each_said(place, tests@, steps, depth);
         }
         proof_with! { Ghost(place), Ghost(*pipeline), Ghost(depth) }
         let r = every_test(tests);
@@ -928,7 +919,7 @@ impl Lowerer<'_> {
     with Ghost(place): Ghost<Place>, Ghost(pipeline): Ghost<Pipeline>, Ghost(depth): Ghost<nat>
     requires
         tests@.len() == pipeline.steps@.len(),
-        forall|j: int| 0 <= j < tests@.len() ==> tells_of(place, #[trigger] tests@[j], |q: Asked| step_holds(q, pipeline.steps@[j], depth)),
+        each_tells(place, tests@, pipeline.steps@, depth),
     ensures
         tells_of(place, r, |q: Asked| pipeline_holds(q, pipeline, depth)),
 )]
@@ -946,11 +937,7 @@ fn every_test(tests: Vec<Predicate>) -> Predicate {
     proof! {
         assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
             true_when(w, r, s, pipeline_holds(q, pipeline, depth)) by {
-            let hold = Seq::new(steps.len(), |j: int| step_holds(q, steps[j], depth));
-            assert forall|j: int| 0 <= j < steps.len() implies true_when(w, #[trigger] given[j], s, hold[j]) by {
-                assert(tells_of(place, given[j], |q: Asked| step_holds(q, steps[j], depth)));
-            }
-            lemma_steps(q, pipeline, depth, hold);
+            let hold = lemma_each_true(place, given, pipeline, depth, q, w, s);
             if steps.len() == 0 {
                 lemma_literal_tells(w, opentide_semantics::truth::Truth::True, s);
             } else if steps.len() == 1 {
@@ -968,6 +955,121 @@ verus! {
 /// Whether it is of a stage, wherever the row is seen.
 spec fn step_is_said(of: Place, step: Step, depth: nat) -> bool {
     forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) ==> step_said(q, step, depth)
+}
+
+/// Whether a test tells whether an event passes a stage, and the stage is of the meaning.
+#[verifier::opaque]
+spec fn tells_step(of: Place, test: Predicate, step: Step, depth: nat) -> bool {
+    &&& tells_of(of, test, |q: Asked| step_holds(q, step, depth))
+    &&& step_is_said(of, step, depth)
+}
+
+/// Whether each of these tests is that of a stage, in their order.
+spec fn each_tells(of: Place, tests: Seq<Predicate>, steps: Seq<Step>, depth: nat) -> bool {
+    &&& tests.len() <= steps.len()
+    &&& forall|j: int| 0 <= j < tests.len() ==> tells_step(of, #[trigger] tests[j], steps[j], depth)
+}
+
+/// The test that `step_passes` gives is one that tells of the stage.
+proof fn lemma_tells_step(of: Place, test: Predicate, step: Step, depth: nat)
+    requires
+        tells_of(of, test, |q: Asked| step_holds(q, step, depth)),
+        step_is_said(of, step, depth),
+    ensures
+        tells_step(of, test, step, depth),
+{
+    reveal(tells_step);
+}
+
+/// What each stage says of a row, which its test tells, and which all hold where the
+/// pipeline does.
+proof fn lemma_each_true(
+    of: Place,
+    tests: Seq<Predicate>,
+    pipeline: Pipeline,
+    depth: nat,
+    q: Asked,
+    w: World,
+    s: Scope,
+) -> (hold: Seq<bool>)
+    requires
+        each_tells(of, tests, pipeline.steps@, depth),
+        tests.len() == pipeline.steps@.len(),
+        of.sees(q, w, s),
+    ensures
+        hold.len() == tests.len(),
+        forall|j: int| 0 <= j < tests.len() ==> true_when(w, #[trigger] tests[j], s, hold[j]),
+        pipeline_holds(q, pipeline, depth) == (forall|j: int|
+            0 <= j < hold.len() ==> #[trigger] hold[j]),
+{
+    let steps = pipeline.steps@;
+    let hold = Seq::new(steps.len(), |j: int| step_holds(q, steps[j], depth));
+    assert forall|j: int| 0 <= j < steps.len() implies true_when(
+        w,
+        #[trigger] tests[j],
+        s,
+        hold[j],
+    ) by {
+        lemma_true_of_step(of, tests[j], steps[j], depth, q, w, s);
+    }
+    lemma_steps(q, pipeline, depth, hold);
+    hold
+}
+
+/// Such a test is true of a row that the stage holds of, and of no other.
+proof fn lemma_true_of_step(
+    of: Place,
+    test: Predicate,
+    step: Step,
+    depth: nat,
+    q: Asked,
+    w: World,
+    s: Scope,
+)
+    requires
+        tells_step(of, test, step, depth),
+        of.sees(q, w, s),
+    ensures
+        true_when(w, test, s, step_holds(q, step, depth)),
+        step_said(q, step, depth),
+{
+    reveal(tells_step);
+}
+
+/// Nothing is said of a pipeline with a stage of which nothing is said.
+proof fn lemma_one_left(of: Place, steps: Seq<Step>, i: int, depth: nat)
+    requires
+        0 <= i < steps.len(),
+        step_left(of, steps[i], depth),
+    ensures
+        nowhere(of, |q: Asked| all_said(q, steps, depth)),
+{
+    let said = |q: Asked| all_said(q, steps, depth);
+    assert forall|q: Asked| q.cols == of.cols implies !(#[trigger] said(q)) by {
+        reveal(step_left);
+        assert(!step_said(q, steps[i], depth));
+    }
+}
+
+/// A pipeline is of the meaning where each stage is.
+proof fn lemma_each_said(of: Place, tests: Seq<Predicate>, steps: Seq<Step>, depth: nat)
+    requires
+        each_tells(of, tests, steps, depth),
+        tests.len() == steps.len(),
+    ensures
+        wherever(of, |q: Asked| all_said(q, steps, depth)),
+{
+    let said = |q: Asked| all_said(q, steps, depth);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies said(q) by {
+        assert forall|j: int| 0 <= j < steps.len() implies step_said(
+            q,
+            #[trigger] steps[j],
+            depth,
+        ) by {
+            assert(tells_step(of, tests[j], steps[j], depth));
+            lemma_true_of_step(of, tests[j], steps[j], depth, q, w, s);
+        }
+    }
 }
 
 /// `!f()` holds where `f()` does not, but for a `regex()` that keeps every event.
