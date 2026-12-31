@@ -23,10 +23,8 @@ slack = 100.0
 # About how long each crate takes on CI's runner (ubuntu-latest, 4 vCPU), in seconds, proving beside
 # the others: the median of the ten push runs of `development` of 28 December 2026 (aa2a68ba7d back
 # to 17e75dbba9, the "opentide-<crate>  <s> s" rows of each Proofs job). `opentide-lower` is proved
-# in three parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
-# `opentide-lower:1`: the first from the median of the merge trains of 31 December 2026 (644 s to
-# 1009 s at about 3460 M of solver work), the other two from their first run, in #5853 (846 s at
-# 1871 M and 684 s at 1942 M).
+# in four parts (`[parts]` of xtask/verus.toml) and each part is a row of its own,
+# `opentide-lower:1`, from the first run of the four, in the merge train #5893 of 31 December 2026.
 # The table plans the proof job's shards (scripts/ci/changes.py) and the nightly's spec gaps
 # (scripts/ci/nightly_mutants.py), and holds nothing. Refresh it from the jobs' logs when a crate's
 # time has clearly changed: a stale table puts a crate that grew into a shard that then hits the
@@ -49,9 +47,10 @@ opentide-falco = 44.2
 opentide-highlight = 4.0
 opentide-kql = 211.9
 opentide-kuery = 64.7
-"opentide-lower:1" = 850.0
-"opentide-lower:2" = 850.0
-"opentide-lower:3" = 680.0
+"opentide-lower:1" = 815.0
+"opentide-lower:2" = 405.0
+"opentide-lower:3" = 920.0
+"opentide-lower:4" = 545.0
 opentide-lsp = 6.5
 opentide-lucene = 28.2
 opentide-mir = 615.0
@@ -87,9 +86,10 @@ opentide-falco = 96.3
 opentide-highlight = 1.9
 opentide-kql = 458.3
 opentide-kuery = 188.8
-"opentide-lower:1" = 3640.0
-"opentide-lower:2" = 2857.0
-"opentide-lower:3" = 1939.1
+"opentide-lower:1" = 2402.6
+"opentide-lower:2" = 1250.9
+"opentide-lower:3" = 2856.0
+"opentide-lower:4" = 1944.9
 opentide-lsp = 23.1
 opentide-lucene = 82.0
 opentide-mir = 1826.6
