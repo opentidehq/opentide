@@ -515,7 +515,7 @@ fn is_a_call(expr: &Expr) -> bool {
 
 /// Whether a function is one of the filters.
 #[verus_spec(r => ensures r == is_filter(name@))]
-fn filters(name: &str) -> bool {
+pub(super) fn filters(name: &str) -> bool {
     name == "test"
         || name == "in"
         || name == "wildcard"
