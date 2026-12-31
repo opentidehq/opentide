@@ -1,13 +1,14 @@
-//! The functions that are conditions, `nullif`, and the patterns they read: `isnum`, `isstr`,
-//! `isint`, `match`, `like`, `cidrmatch` and `in`.
+//! The functions that are conditions and not proved yet, and the patterns they read: `isint`,
+//! `match`, `cidrmatch`, `in`, and `like` with a pattern that a call gives. The others are
+//! [`called`](super::called)'s.
 
-use super::{Made, Val, is, plain_kind};
+use super::{Made, Val, is};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said};
-use crate::form::{Choice, Constant, Op, Predicate, Term, under};
+use crate::form::{Choice, Op, Predicate, Term, under};
 use crate::spl::Lowering;
-use crate::spl::plain::{Expr, Sign};
-use crate::spl::table::{Kind, Table, number};
+use crate::spl::plain::Expr;
+use crate::spl::table::{Kind, Table};
 use crate::words::{Case, Dialect, Elements, Span, Truth};
 use vstd::prelude::*;
 
@@ -29,18 +30,6 @@ impl Lowering<'_> {
         table: &Table,
     ) -> Option<Made> {
         let made: Made = match (name, args) {
-            ("nullif", [a, b]) => {
-                let a = self.value(a, table);
-                let b = self.value(b, table);
-                let same = self.compare(of.at.span, Sign::Eq, &a, &b);
-                let none = Term::constant(Constant::Missing);
-                let of = Term::choose(vec![(same, none)], Some(a.plain()));
-                Val {
-                    types: a.types,
-                    ..Val::made(of, plain_kind(a.kind)).listed(a.list)
-                }
-                .into()
-            }
             ("cidrmatch", [net, ip]) => {
                 let net = self.value(net, table);
                 if net.literal().is_some_and(|n| !n.contains('/')) {
@@ -66,9 +55,9 @@ impl Lowering<'_> {
                 let values: Vec<Val> = values.iter().map(|v| self.value(v, table)).collect();
                 Made::Test(self.one_of(of.at.span, &tested, &values))
             }
-            ("isnum" | "isstr" | "isint", [of]) => {
+            ("isint", [of]) => {
                 let made = self.value(of, table);
-                let test = typed(name, &made)?;
+                let test = whole_number(&made)?;
                 if under(test.draft(), "lit").is_some() {
                     self.needless(of, "what is no field has one type, whatever it says");
                 }
@@ -99,21 +88,17 @@ pub(in crate::spl) fn matches(of: Term, regex: &str) -> Predicate {
     )
 }
 
-/// `isnum`, `isstr` and `isint`: a field's text is a number when it reads as
-/// one, and what a function made is what the function makes.
+/// `isint`: a field's text is a whole number when it has digits alone, and what a function
+/// made is what the function makes.
 // unproved(pending #5244)
-fn typed(name: &str, of: &Val) -> Option<Predicate> {
-    let there = Predicate::present(Term::call("cast", vec![of.plain()]).with("to", "string"));
-    Some(match (name, of.kind) {
-        ("isnum", Kind::Str) if !of.types.field => Predicate::literal(Truth::False),
-        ("isnum", Kind::Num | Kind::Time) => there,
-        ("isnum", _) => Predicate::present(number(of.plain())),
-        ("isstr", Kind::Num | Kind::Time) if !of.types.field => Predicate::literal(Truth::False),
-        ("isstr", _) => there,
-        ("isint", Kind::Num) if of.whole => there,
-        ("isint", Kind::Str) if !of.types.field => Predicate::literal(Truth::False),
-        ("isint", Kind::Str | Kind::Text) => matches(of.plain(), r"^[+-]?\d+$"),
+fn whole_number(of: &Val) -> Option<Predicate> {
+    match of.kind {
+        Kind::Num if of.whole => Some(Predicate::present(
+            Term::call("cast", vec![of.plain()]).with("to", "string"),
+        )),
+        Kind::Str if !of.types.field => Some(Predicate::literal(Truth::False)),
+        Kind::Str | Kind::Text => Some(matches(of.plain(), r"^[+-]?\d+$")),
         // `2.5*2` is `5.0` to Splunk, and no whole number.
-        _ => return None,
-    })
+        _ => None,
+    }
 }

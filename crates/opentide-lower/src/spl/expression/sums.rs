@@ -74,10 +74,6 @@ pub(in crate::spl) enum Check {
     /// A number.
     Num,
     /// `null()`.
-    #[expect(
-        dead_code,
-        reason = "the functions that give it are not proved yet (#5244)"
-    )]
     Null,
     /// The several texts of `split` and `mvzip`.
     #[expect(
