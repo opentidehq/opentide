@@ -335,10 +335,13 @@ impl Asked<'_> {
                 assert(texts_of(all@)[i as int] == name@);
                 assert(texts_of(all@).contains(name@));
             }
-            if self.stays(name) {
-                if let Some(column) = columns.get(name) {
-                    r.insert(name, column);
-                }
+            let there = if self.stays(name) {
+                columns.get(name)
+            } else {
+                None
+            };
+            if let Some(column) = there {
+                r.insert(name, column);
             }
             i += 1;
         }
@@ -388,6 +391,10 @@ impl Asked<'_> {
         ensures
             exists|pin: Table, keep: Option<means::Naming>, drop: means::Naming, term: Option<Term>| #[trigger]
                 kept_by(table, pin, r, self.only, self.minus, texts_of(self.names@), keep, drop, term),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
     )]
     fn of(&self, table: Table) -> Table {
         proof_decl! { let ghost (from, texts) = (table, texts_of(self.names@)); }
@@ -514,7 +521,7 @@ impl Asked<'_> {
     // unproved(only what is known of the names for the commands that go through all of them): no
     // proof reads it.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-    fn known_after(&self, table: &Table, patterns: bool) -> Option<Vec<String>> {
+    fn known_after(&self, table: &Table, patterns: bool) -> Option<Box<[String]>> {
         if table.closed || self.only && !patterns {
             return None;
         }
@@ -529,7 +536,7 @@ impl Asked<'_> {
                 left.push(name.clone());
             }
         }
-        Some(left)
+        Some(left.into_boxed_slice())
     }
 
     /// The keys that are read of a column that goes, or that is written over.
@@ -555,10 +562,12 @@ impl Asked<'_> {
                 assert(texts_of(all@)[i as int] == one@);
                 assert(texts_of(all@).contains(one@));
             }
-            if let Some(name) = searched_name(one) {
-                if !self.stays(&name) || moved && one == "_indextime" {
-                    r.push(one.to_owned());
-                }
+            let goes = match searched_name(one) {
+                Some(name) => !self.stays(&name) || moved && one == "_indextime",
+                None => false,
+            };
+            if goes {
+                r.push(one.to_owned());
             }
             proof! { lemma_one_text(was, r@); }
             i += 1;
@@ -745,6 +754,7 @@ proof fn lemma_asked_columns(names: Seq<String>, whole: Seq<String>, like: Seq<S
 
 /// What the module lets stay is what the meaning keeps, and those of the module's own that a
 /// later stage goes by.
+#[verifier::spinoff_prover]
 proof fn lemma_stays(
     names: Seq<String>,
     only: bool,
@@ -823,6 +833,27 @@ proof fn lemma_stays(
             }
         }
         assert(internal(c) == internal(name_of(c)));
+        assert(is_own("$time"@) && is_own("$arrived"@));
+        let asked = exists|i: int| 0 <= i < likes.len() && fits_name(#[trigger] likes[i], c);
+        let there = texts_of(whole).contains(c);
+        assert((there || asked) == listed_name(texts, name_of(c)));
+        if minus {
+            assert(drop.like == likes && drop.names == texts_of(whole));
+            assert(!is_own(c));
+            if asked {
+                let i = choose|i: int| 0 <= i < likes.len() && fits_name(#[trigger] likes[i], c);
+                assert(fits_name(drop.like[i], c));
+            }
+            assert(names_it(drop, c) == (there || asked));
+        } else {
+            assert(keep->0.names.contains(c) == there);
+            if only {
+                assert(names_it(keep->0, c) == (there || asked));
+            } else {
+                assert(names_it(keep->0, c) == (there || asked || internal(c)));
+            }
+            assert(!names_it(drop, c));
+        }
     }
     assert forall|c: Text| minus && is_own(c) implies #[trigger] stays(keep, drop, c) by {
         if texts_of(whole).contains(c) {

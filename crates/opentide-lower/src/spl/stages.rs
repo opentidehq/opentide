@@ -999,7 +999,7 @@ impl Lowering<'_> {
             // Every field that both have.
             return Err(table);
         }
-        let inner = self.pipeline(pipeline);
+        let (table, inner) = (table.all_known(), self.pipeline(pipeline).all_known());
         self.slow();
         let order = || inner.running(self.session.profile);
         let key = |table: &Table, name: &String| {

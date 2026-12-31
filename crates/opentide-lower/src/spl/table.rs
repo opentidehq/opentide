@@ -159,7 +159,7 @@ pub struct Table {
     pub arrival: bool,
     pub order: Running,
     /// Where it may have other columns, but only such as begin with `_`: the names of the rest.
-    pub listed: Option<Vec<String>>,
+    pub listed: Option<Box<[String]>>,
 }
 
 #[verus_verify]

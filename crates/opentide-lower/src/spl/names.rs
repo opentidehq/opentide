@@ -22,44 +22,44 @@ use super::time::characters;
 /// Whether a name is one that a pattern asks for.
 #[verus_spec(r => ensures r == fits_name(pattern@, name@))]
 pub(super) fn fits(pattern: &str, name: &str) -> bool {
-    let (p, s) = (characters(pattern), characters(name));
+    let (asks, of) = (characters(pattern), characters(name));
     // For each place of the name, whether what is left of the pattern fits what is left of it.
     let mut fit: Vec<bool> = Vec::new();
     let mut j = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            s@ == name@,
-            j <= s@.len(),
+            of@ == name@,
+            j <= of@.len(),
             fit@.len() == j,
             forall|k: int| 0 <= k < j ==> !#[trigger] fit@[k],
-        decreases s@.len() - j,
+        decreases of@.len() - j,
     ))]
-    while j < s.len() {
+    while j < of.len() {
         fit.push(false);
         j += 1;
     }
     fit.push(true);
-    let mut i = p.len();
+    let mut i = asks.len();
     proof! {
-        assert(p@.skip(i as int) =~= Seq::empty());
-        assert forall|k: int| 0 <= k < fit@.len() implies #[trigger] fit@[k] == fits_name(p@.skip(i as int), s@.skip(k)) by {}
+        assert(asks@.skip(i as int) =~= Seq::empty());
+        assert forall|k: int| 0 <= k < fit@.len() implies #[trigger] fit@[k] == fits_name(asks@.skip(i as int), of@.skip(k)) by {}
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            p@ == pattern@,
-            s@ == name@,
-            i <= p@.len(),
-            fit@.len() == s@.len() + 1,
-            forall|k: int| 0 <= k < fit@.len() ==> #[trigger] fit@[k] == fits_name(p@.skip(i as int), s@.skip(k)),
+            asks@ == pattern@,
+            of@ == name@,
+            i <= asks@.len(),
+            fit@.len() == of@.len() + 1,
+            forall|k: int| 0 <= k < fit@.len() ==> #[trigger] fit@[k] == fits_name(asks@.skip(i as int), of@.skip(k)),
         decreases i,
     ))]
     while i > 0 {
         i -= 1;
-        fit = fitted(&p, &s, i, &fit);
+        fit = fitted(&asks, &of, i, &fit);
     }
     proof! {
-        assert(p@.skip(0) =~= p@);
-        assert(s@.skip(0) =~= s@);
+        assert(asks@.skip(0) =~= asks@);
+        assert(of@.skip(0) =~= of@);
     }
     fit[0]
 }
@@ -67,22 +67,22 @@ pub(super) fn fits(pattern: &str, name: &str) -> bool {
 /// The same for one character of the pattern more.
 #[verus_spec(r =>
     requires
-        i < p@.len(),
-        fit@.len() == s@.len() + 1,
-        forall|k: int| 0 <= k < fit@.len() ==> #[trigger] fit@[k] == fits_name(p@.skip(i + 1), s@.skip(k)),
+        i < asks@.len(),
+        fit@.len() == of@.len() + 1,
+        forall|k: int| 0 <= k < fit@.len() ==> #[trigger] fit@[k] == fits_name(asks@.skip(i + 1), of@.skip(k)),
     ensures
-        r@.len() == s@.len() + 1,
-        forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] == fits_name(p@.skip(i as int), s@.skip(k)),
+        r@.len() == of@.len() + 1,
+        forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] == fits_name(asks@.skip(i as int), of@.skip(k)),
 )]
-fn fitted(p: &[char], s: &[char], i: usize, fit: &[bool]) -> Vec<bool> {
+fn fitted(asks: &[char], of: &[char], i: usize, fit: &[bool]) -> Vec<bool> {
     let mut r: Vec<bool> = Vec::new();
-    let star = p[i] == '*';
+    let star = asks[i] == '*';
     let mut j = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             j <= fit@.len(),
             r@.len() == j,
-            fit@.len() == s@.len() + 1,
+            fit@.len() == of@.len() + 1,
         decreases fit@.len() - j,
     ))]
     while j < fit.len() {
@@ -91,30 +91,30 @@ fn fitted(p: &[char], s: &[char], i: usize, fit: &[bool]) -> Vec<bool> {
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i < p@.len(),
-            star == (p@[i as int] == '*'),
+            i < asks@.len(),
+            star == (asks@[i as int] == '*'),
             j <= fit@.len(),
             r@.len() == fit@.len(),
-            fit@.len() == s@.len() + 1,
-            forall|k: int| 0 <= k < fit@.len() ==> #[trigger] fit@[k] == fits_name(p@.skip(i + 1), s@.skip(k)),
-            forall|k: int| j <= k < fit@.len() ==> #[trigger] r@[k] == fits_name(p@.skip(i as int), s@.skip(k)),
+            fit@.len() == of@.len() + 1,
+            forall|k: int| 0 <= k < fit@.len() ==> #[trigger] fit@[k] == fits_name(asks@.skip(i + 1), of@.skip(k)),
+            forall|k: int| j <= k < fit@.len() ==> #[trigger] r@[k] == fits_name(asks@.skip(i as int), of@.skip(k)),
         decreases j,
     ))]
     while j > 0 {
         j -= 1;
-        let more = j < s.len();
+        let more = j < of.len();
         let one = if star {
             fit[j] || more && r[j + 1]
         } else {
-            more && s[j] == p[i] && fit[j + 1]
+            more && of[j] == asks[i] && fit[j + 1]
         };
         proof! {
-            let (left, rest) = (p@.skip(i as int), s@.skip(j as int));
-            assert(left.skip(1) =~= p@.skip(i + 1));
-            assert(left[0] == p@[i as int]);
+            let (left, rest) = (asks@.skip(i as int), of@.skip(j as int));
+            assert(left.skip(1) =~= asks@.skip(i + 1));
+            assert(left[0] == asks@[i as int]);
             if more {
-                assert(rest.skip(1) =~= s@.skip(j + 1));
-                assert(rest[0] == s@[j as int]);
+                assert(rest.skip(1) =~= of@.skip(j + 1));
+                assert(rest[0] == of@[j as int]);
             }
             assert(one == fits_name(left, rest));
         }
@@ -215,20 +215,22 @@ pub(super) fn columns_asked(names: &[String], patterns: bool) -> Vec<String> {
 // unproved(only what is known of the names for the commands that go through all of them): no proof
 // reads it.
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-pub(super) fn with_name(mut names: Vec<String>, name: &str) -> Vec<String> {
+pub(super) fn with_name(names: Box<[String]>, name: &str) -> Box<[String]> {
+    let mut names = names.into_vec();
     if !name.starts_with('_') && !names.iter().any(|n| n == name) {
         names.push(name.to_owned());
     }
-    names
+    names.into_boxed_slice()
 }
 
 /// Some names without one.
 // unproved(only what is known of the names for the commands that go through all of them): no proof
 // reads it.
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-pub(super) fn without_name(mut names: Vec<String>, name: &str) -> Vec<String> {
+pub(super) fn without_name(names: Box<[String]>, name: &str) -> Box<[String]> {
+    let mut names = names.into_vec();
     names.retain(|n| n != name);
-    names
+    names.into_boxed_slice()
 }
 
 verus! {
