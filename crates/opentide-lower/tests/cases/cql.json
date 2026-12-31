@@ -6295,6 +6295,139 @@
   ]
  },
  {
+  "name": "groupBy of no field is one group of all events",
+  "query": "groupBy([])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "groupBy of a field named twice",
+  "query": "groupBy([u, u])",
+  "covers": [
+   "function::groupBy"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   }
+  ]
+ },
+ {
+  "name": "groupBy with count() written out counts as the default does",
+  "query": "groupBy(u, function=count())",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2
+   },
+   {
+    "u": "b",
+    "_count": 1
+   },
+   {
+    "_count": 1
+   }
+  ]
+ },
+ {
+  "name": "groupBy with a list of count() alone counts as the default does",
+  "query": "groupBy(u, function=[count()])",
+  "covers": [
+   "function::groupBy",
+   "function::count"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 1
+   },
+   {
+    "u": "b",
+    "_count": 2
+   }
+  ]
+ },
+ {
   "name": "a search with no aggregate keeps every event for the rule",
   "query": "n=*",
   "covers": [

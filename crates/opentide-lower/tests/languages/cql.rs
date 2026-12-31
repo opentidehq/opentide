@@ -906,6 +906,39 @@ fn group_by_keeps_the_events_of_head_only_where_every_parameter_is_read() {
     );
 }
 
+/// `count()` written out is the default of `groupBy()`: one node, with no `on_empty`, which a
+/// grouping with keys has no use for.
+#[test]
+fn group_by_with_count_written_out_is_the_node_of_its_default() {
+    for query in [
+        "groupBy(u)",
+        "groupBy(u, function=count())",
+        "groupBy(u, function=[count()])",
+    ] {
+        let written = module(query);
+        assert!(written.contains(r#""node":"group""#), "{query}: {written}");
+        assert!(!written.contains("on_empty"), "{query}: {written}");
+    }
+}
+
+/// A count, a number or an array under the name of a key would take the key's place, so the
+/// call is asked of the vendor. A text collected from the key's own field is the key.
+#[test]
+fn group_by_gives_no_column_the_name_of_a_key() {
+    boxes(
+        "groupBy",
+        &[
+            ("groupBy(_count)", true),
+            ("groupBy([u, _count])", true),
+            ("groupBy(u, function=count(as=u))", true),
+            ("groupBy(u, function=sum(n, as=u))", true),
+            ("groupBy(u, function=array:union(v, as=u))", true),
+            ("groupBy(u, function=collect([u]))", false),
+            ("groupBy([u, u])", false),
+        ],
+    );
+}
+
 #[test]
 fn top_gives_no_row_for_the_rest_where_no_page_says_what_it_holds() {
     boxes(

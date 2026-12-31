@@ -625,6 +625,22 @@ not not not a=1
 groupBy(u)
 {"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[0,10],"name":"_count"}],"at":[0,10],"input":{"name":"events","node":"source"},"keys":[["u",{"args":[{"at":[0,10],"field":"u"}],"at":[0,10],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
 
+## groupBy of no field is one group of all events
+groupBy([])
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[0,11],"name":"_count"}],"at":[0,11],"input":{"name":"events","node":"source"},"keys":[],"node":"group","on_empty":{"id":"cql:empty_aggregate","open":["row","none"],"reason":"No page says whether an aggregate of no events gives a row or none."}}},"profile":"cql/1"}
+
+## groupBy of a field named twice
+groupBy([u, u])
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[0,15],"name":"_count"}],"at":[0,15],"input":{"name":"events","node":"source"},"keys":[["u",{"args":[{"at":[0,15],"field":"u"}],"at":[0,15],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
+
+## groupBy with count() written out counts as the default does
+groupBy(u, function=count())
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[0,28],"name":"_count"}],"at":[0,28],"input":{"name":"events","node":"source"},"keys":[["u",{"args":[{"at":[0,28],"field":"u"}],"at":[0,28],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
+
+## groupBy with a list of count() alone counts as the default does
+groupBy(u, function=[count()])
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"count","at":[0,30],"name":"_count"}],"at":[0,30],"input":{"name":"events","node":"source"},"keys":[["u",{"args":[{"at":[0,30],"field":"u"}],"at":[0,30],"call":"cast","to":"string"}]],"max_groups":{"from":"default","value":20000},"missing_key":"same","node":"group","past":"partial"}},"profile":"cql/1"}
+
 ## a search with no aggregate keeps every event for the rule
 n=*
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,3],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,3],"present":{"at":[0,1],"field":"n"},"written":"="}}},"profile":"cql/1"}

@@ -295,7 +295,10 @@ impl Lowerer<'_> {
             if name.is_empty() {
                 return None;
             }
-            keys.push(name);
+            // A field named twice groups as it does once.
+            if !keys.contains(&name) {
+                keys.push(name);
+            }
         }
         let limit = self.group_limit(call)?;
         let from = Source { cols, only: None };
@@ -793,6 +796,11 @@ impl Lowerer<'_> {
         if twice(keys.iter().collect())
             || twice(folds.columns.iter().map(|c| &c.0).collect())
             || twice(folds.lists.iter().collect())
+            // A number or an array under the name of a key would take the key's place:
+            // `groupBy(_count)` asks for two columns named `_count`, and no page says what
+            // the engine then gives.
+            || folds.columns.iter().any(|(name, number)| *number && keys.contains(name))
+            || folds.lists.iter().any(|name| keys.contains(name))
         {
             return self.opaque(flow, at, "groupBy", crate::form::Why::Unsupported);
         }

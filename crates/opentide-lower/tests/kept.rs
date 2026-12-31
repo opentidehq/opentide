@@ -1344,7 +1344,7 @@ fn a_deep_cql_query_is_lowered_as_drafted() {
     let mut stages = "{count() | y := 1}".to_owned();
     for _ in 0..6 {
         let function = nested(&stages);
-        stages = format!("{{count() | groupBy(_count, function={function})}}");
+        stages = format!("{{count() | groupBy(n, function={function})}}");
     }
     let query = format!("groupBy(x, function={})", nested(&stages));
     let lowered = lower("cql", &query);
