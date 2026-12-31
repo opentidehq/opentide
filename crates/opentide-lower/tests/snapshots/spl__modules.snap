@@ -663,7 +663,7 @@ index=main | head 3
 
 ## tail: the oldest
 index=main | tail 2
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,19],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"n":2,"node":"keep","order":[{"by":{"field":"$time"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"spl/1"}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,19],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"n":2,"node":"keep","order":[{"by":{"bool":{"empty_list":true,"present":{"field":"$time"}}},"dir":"asc","missing":"last"},{"by":{"field":"$time"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"spl/1"}
 
 ## head: after a sort
 index=main | sort 0 -n, id | head 3
@@ -671,7 +671,7 @@ index=main | sort 0 -n, id | head 3
 
 ## reverse: the oldest are first
 index=main | reverse | head 2
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[23,29],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"n":2,"node":"keep","order":[{"by":{"field":"$time"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"spl/1"}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[23,29],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"n":2,"node":"keep","order":[{"by":{"bool":{"empty_list":true,"present":{"field":"$time"}}},"dir":"asc","missing":"last"},{"by":{"field":"$time"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"spl/1"}
 
 ## sort: numbers, then texts, then nothing
 index=main | sort 4 u, id
@@ -1459,7 +1459,7 @@ index=main | head 5,
 
 ## tail: commas around the number
 index=main | tail ,5,
-{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,21],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"n":5,"node":"keep","order":[{"by":{"field":"$time"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"spl/1"}
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,21],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"n":5,"node":"keep","order":[{"by":{"bool":{"empty_list":true,"present":{"field":"$time"}}},"dir":"asc","missing":"last"},{"by":{"field":"$time"},"dir":"asc","missing":"last"}],"per":[]}},"profile":"spl/1"}
 
 ## fillnull: the option after a field, a name of several tokens
 index=main | fillnull y value=x a>b | table id y a>b
@@ -1984,3 +1984,23 @@ index=main | eval k=if(n="",null(),n) | sort 0 h | makemv delim="," l | fillnull
 ## convert: a time that a time was written to
 | makeresults | eval x=86400, y=0 | convert timeformat="%Y-%m-%d" ctime(x) ctime(y) as z | table x y z
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[91,102],"input":{"at":[36,88],"input":{"input":{"at":[16,33],"input":{"at":[21,28],"input":{"at":[2,13],"columns":["_time"],"node":"values","rows":[[{"run":"now"}]]},"node":"map","set":[["x",{"at":[23,28],"const":86400}]]},"node":"map","set":[["y",{"at":[32,33],"const":0}]]},"node":"map","set":[["x",{"args":[{"args":[{"field":"x"}],"call":"cast","to":"time","unit":"1s"}],"call":"format_time","format":"%Y-%m-%d","zone":"UTC"}]]},"node":"map","set":[["z",{"args":[{"args":[{"field":"y"}],"call":"cast","to":"time","unit":"1s"}],"call":"format_time","format":"%Y-%m-%d","zone":"UTC"}]]},"keep":["x","y","z"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## mvexpand: _indextime stays
+index=main | mvexpand _indextime | eval t=if(isnull(_indextime),"gone","there") | table h t
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[82,91],"input":{"at":[35,79],"input":{"at":[13,32],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[]},"node":"map","set":[["t",{"at":[42,79],"choose":[[{"at":[45,63],"not":{"present":{"args":[{"at":[52,62],"field":"$arrived"}],"call":"cast","to":"real","unit":"1s"}}},{"at":[64,70],"const":"gone"}]],"else":{"at":[71,78],"const":"there"}}]]},"keep":["h","t","$time"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## mvexpand: its limit
+| makeresults | eval a=split("p,q,r",",") | mvexpand a limit=2 | table a
+{"alert":null,"bounds":[{"max":{"from":"engine","value":500},"name":"megabytes of an mvexpand","reason":"An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb)."}],"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[65,72],"input":{"at":[44,62],"input":{"at":[44,62],"input":{"at":[44,62],"columns":[["a","a"]],"empty":"drop","index":"$index1","input":{"at":[16,41],"input":{"at":[2,13],"columns":["_time"],"node":"values","rows":[[{"run":"now"}]]},"node":"map","set":[["a",{"at":[23,41],"choose":[[{"missing":false,"negated":true,"op":"eq","test":{"at":[29,36],"const":"p,q,r"},"values":[{"const":""}]},{"args":[{"at":[29,36],"const":"p,q,r"},{"at":[37,40],"const":","}],"call":"split"}]]}]]},"maps":"one","missing":"keep","node":"expand"},"node":"filter","where":{"any":[{"not":{"present":{"field":"$index1"}}},{"missing":false,"op":"lt","test":{"field":"$index1"},"values":[{"const":2}]}]}},"node":"map","set":[["a",{"args":[{"field":"a"},{"const":""}],"call":"coalesce"}]]},"keep":["a"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## reverse: a row without the key is first
+index=main | eval n=tonumber(v) | sort 0 n | reverse | head 1 | table id
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[64,72],"input":{"input":{"at":[55,61],"input":{"at":[13,31],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["n",{"args":[{"at":[29,30],"field":"v"}],"at":[20,31],"call":"cast","to":"real"}]]},"n":1,"node":"keep","order":[{"by":{"bool":{"empty_list":true,"present":{"field":"n"}}},"dir":"asc","missing":"last"},{"by":{"field":"n"},"dir":"desc","missing":"last"}],"per":[]},"node":"map","set":[["$order0",{"bool":{"empty_list":true,"present":{"field":"n"}}}],["$order1",{"field":"n"}]]},"keep":["id","$order0","$order1"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## tail: a row without the key is first
+index=main | eval n=tonumber(v) | sort 0 - n | tail limit=2 | table id
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[62,70],"input":{"input":{"at":[47,59],"input":{"at":[13,31],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["n",{"args":[{"at":[29,30],"field":"v"}],"at":[20,31],"call":"cast","to":"real"}]]},"n":2,"node":"keep","order":[{"by":{"bool":{"empty_list":true,"present":{"field":"n"}}},"dir":"asc","missing":"last"},{"by":{"field":"n"},"dir":"asc","missing":"last"}],"per":[]},"node":"map","set":[["$order0",{"bool":{"empty_list":true,"present":{"field":"n"}}}],["$order1",{"field":"n"}]]},"keep":["id","$order0","$order1"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## mvexpand: a limit keeps a row without the field
+index=main | makemv delim="," v | mvexpand v limit=1 | table id v
+{"alert":null,"bounds":[{"max":{"from":"engine","value":500},"name":"megabytes of an mvexpand","reason":"An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb)."}],"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[55,65],"input":{"at":[34,52],"input":{"at":[34,52],"input":{"at":[34,52],"columns":[["v","v"]],"empty":"drop","index":"$index1","input":{"at":[13,31],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"map","set":[["v",{"args":[{"args":[{"args":[{"field":"v"},{"const":"\n"}],"call":"join"},{"const":","}],"call":"split"}],"as":"t","call":"list_filter","where":{"not":{"settle":{"missing":false,"op":"eq","test":{"element":"t"},"values":[{"const":""}]}}}}]]},"maps":"one","missing":"keep","node":"expand"},"node":"filter","where":{"any":[{"not":{"present":{"field":"$index1"}}},{"missing":false,"op":"lt","test":{"field":"$index1"},"values":[{"const":1}]}]}},"node":"map","set":[["v",{"args":[{"field":"v"},{"id":"spl:mvexpand","open":[{"const":null},{"const":""}],"reason":"A row without the field has no value after `mvexpand`, or an empty text where another row of the results has the field (measured)."}],"call":"coalesce"}]]},"keep":["id","v","$time","$index1"],"node":"map","set":[]}},"profile":"spl/1"}

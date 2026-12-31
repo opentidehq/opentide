@@ -38,6 +38,8 @@ use super::staged::{in_reach, runs_for, stands, told_stage};
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 #[cfg(verus_keep_ghost)]
+use super::turned::tells_unread;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, find, leading, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value};
@@ -276,6 +278,27 @@ proof fn check_convert(s: Searched, cols: Layout, of: Stage, words: Vec<Word>, r
     assert(dates_in_reach(s, cols, of, words@, row)) by {
         reveal(dates_in_reach);
     }
+}
+
+/// `tail`, `reverse` and `noop` over events, whatever is known of the columns.
+proof fn check_from_end(cols: Layout, tail: Stage, reverse: Stage, noop: Stage, order: Running)
+    requires
+        tail.name@ == "tail"@,
+        tail.does matches Does::Head(cut) && !cut.other && cut.number is None && !cut.parts,
+        tail.options@.len() == 0,
+        reverse.name@ == "reverse"@ && reverse.does is Unread && reverse.options@.len() == 0,
+        noop.name@ == "noop"@ && noop.does is Unread,
+        order matches Running::By(keys) && keys@.len() == 1,
+    ensures
+        told_stage(cols, tail) && runs_for(order, tail) && stands(tail, false),
+        told_stage(cols, reverse) && runs_for(order, reverse) && stands(reverse, false),
+        told_stage(cols, noop) && runs_for(Running::Unknown, noop) && stands(noop, true),
+{
+    reveal(told_cut);
+    reveal(tells_unread);
+    reveal_strlit("tail");
+    reveal_strlit("reverse");
+    reveal_strlit("noop");
 }
 
 } // verus!

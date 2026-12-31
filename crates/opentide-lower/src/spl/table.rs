@@ -489,17 +489,6 @@ impl Table {
     pub(super) fn is_known(&self) -> bool {
         self.closed || self.listed.is_some()
     }
-
-    /// The other way round.
-    // unproved(pending #5244)
-    pub(super) fn backwards(&self, profile: &Profile) -> Choice<Order> {
-        match &self.order {
-            Running::By(keys) => Choice::of(ordered(
-                keys.iter().map(|(t, d)| (t.again(), !*d)).collect(),
-            )),
-            Running::Unknown => Choice::any(&profile.unknown("order")),
-        }
-    }
 }
 
 #[verus_verify]

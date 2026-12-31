@@ -52,7 +52,7 @@ use super::held::Whole;
 use super::kept::told_columns;
 use super::meaning::Layout;
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
-use super::meaning::stages::{Flow, Searched, command, on_row};
+use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
 use super::plain::{Columns, Does, Expr, Stage};
 use super::regexed::told_regex;
 use super::renamed::told_rename;
@@ -60,6 +60,7 @@ use super::revalued::{nomv_in_reach, split_in_reach, told_makemv, told_nomv};
 use super::searched::{search_in_reach, told_search};
 use super::sorted::{keys_in_reach, told_sort};
 use super::table::{Running, Table};
+use super::turned::{tells_unread, turns};
 use crate::form::{Predicate, Value as _};
 use crate::made::{dressed, says, says_plan};
 use crate::told::plans::{Ground, ground, has_plans};
@@ -80,12 +81,13 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Rename(Some(pairs)) => told_rename(rename_items(pairs@)),
         Does::Regex(Some(what)) => told_regex(what),
         Does::Rex(Some(pattern)) => told_rex(cols, of, pattern@),
-        Does::Head(cut) => of.name@ == "head"@ && told_cut(of, cut),
+        Does::Head(cut) => (of.name@ == "head"@ || of.name@ == "tail"@) && told_cut(of, cut),
         Does::Dedup(dedup) => told_dedup(cols, of, dedup),
         Does::Sort(sort) => told_sort(cols, of, sort),
         Does::Makemv(makemv) => told_makemv(cols, of, makemv),
         Does::Nomv(field) => told_nomv(cols, of, field),
         Does::Convert(words) => told_convert(cols, of, words@),
+        Does::Unread => tells_unread(of),
         _ => false,
     }
 }
@@ -94,7 +96,8 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
 /// the order is known.
 pub(in crate::spl) open spec fn runs_for(order: Running, of: Stage) -> bool {
     match of.does {
-        Does::Head(_) => runs_known(order),
+        Does::Head(_) => runs_known(order) && (of.name@ == "head"@ || turns(order)),
+        Does::Unread => shown_only(of.name@) || turns(order),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> runs_known(order),
         _ => true,
     }
