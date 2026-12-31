@@ -802,10 +802,9 @@ impl Columns {
         while i < self.elements.len() {
             let other = self.elements[i].name.as_str();
             // The last element of a name is the one that it stands for.
-            if other != name
-                && self.elements[i].element.as_str() == name
-                && self.element(other).is_some_and(|element| element == name)
-            {
+            let element = self.element(other).unwrap_or(other);
+            proof! { lemma_named_element(self.elements@, i as int); }
+            if other != name && self.elements[i].element.as_str() == name && element == name {
                 return true;
             }
             i += 1;

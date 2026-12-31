@@ -1430,33 +1430,84 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
         !meaning::conditions::scaled_beside(q, left, right),
 {
     hide(literal_in);
+    hide(meaning::conditions::copied_beside);
+    hide(meaning::conditions::boxed_run);
+    lemma_literals_no_run(q, left, sign, right);
+    assert(!meaning::conditions::copied_beside(left, right)) by {
+        lemma_literal_no_copy(left, right);
+    }
     reveal(meaning::conditions::unsure_text_order);
     reveal(meaning::conditions::scaled_beside);
     lemma_literal_no_field(left);
     lemma_literal_no_field(right);
     lemma_scaled_none(q, left);
     lemma_scaled_none(q, right);
-    lemma_literal_no_run(q, left);
-    lemma_literal_no_run(q, right);
-    lemma_literal_no_risky(q, left);
-    lemma_literal_no_field(left);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
 }
 
-/// What names no field reads no `scaled_float`.
+/// Two literals are no run.
+#[verifier::spinoff_prover]
+proof fn lemma_literals_no_run(q: Asked, left: Expr, sign: Sign, right: Expr)
+    requires
+        literal_in(left) is Some,
+        literal_in(right) is Some,
+    ensures
+        !boxed_run(q, left, sign, right),
+{
+    hide(literal_in);
+    hide(run_with_null);
+    hide(meaning::conditions::optional_among);
+    hide(optional_beside);
+    hide(anywhere);
+    hide(meaning::conditions::planned_null);
+    hide(unordered);
+    hide(names_a_field);
+    lemma_literal_no_run(q, left);
+    lemma_literal_no_run(q, right);
+    lemma_literal_no_risky(q, left);
+}
+
+/// A literal copies no field.
+proof fn lemma_literal_copies_none(of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        !meaning::conditions::copies_a_field(of),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) =~= seq![*x]);
+        lemma_literal_copies_none(*x);
+    } else {
+        assert(parts_of(of) =~= Seq::<Expr>::empty());
+    }
+}
+
+proof fn lemma_literal_no_copy(left: Expr, right: Expr)
+    requires
+        literal_in(left) is Some,
+    ensures
+        !meaning::conditions::copied_beside(left, right),
+{
+    lemma_literal_copies_none(left);
+}
+
+/// A literal reads no `scaled_float` and computes nothing.
 pub(super) proof fn lemma_scaled_none(q: Asked, of: Expr)
     requires
-        !names_a_field(of),
+        literal_in(of) is Some,
     ensures
         !meaning::conditions::anywhere(of, meaning::conditions::scaled_field(q)),
+    decreases of,
 {
-    if meaning::conditions::anywhere(of, meaning::conditions::scaled_field(q)) {
-        assert forall|x: Expr| #[trigger]
-            meaning::conditions::scaled_field(q)(x) implies names_a_field(x) by {
-            lemma_names(x);
-        }
-        lemma_anywhere_names(of, meaning::conditions::scaled_field(q));
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) =~= seq![*x]);
+        lemma_scaled_none(q, *x);
+    } else {
+        assert(parts_of(of) =~= Seq::<Expr>::empty());
     }
 }
 

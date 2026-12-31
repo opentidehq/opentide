@@ -22278,6 +22278,48 @@
   ]
  },
  {
+  "name": "array:contains inside array:exists whose element has a name of ours",
+  "query": "array:exists(array=\"x[]\", var=\"element::1\", condition={\"element::1\"=\"a\" | array:contains(\"y[]\", value=\"b\")})",
+  "covers": [
+   "function::array:exists",
+   "function::array:contains"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "y[0]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "b",
+     "y[0]": "a"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "a",
+     "y[0]": "a"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "c",
+     "x[1]": "a",
+     "y[0]": "c",
+     "y[1]": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
   "name": "array:exists inside array:exists compares two arrays",
   "query": "array:exists(array=\"x[]\", var=v, condition={array:exists(array=\"y[]\", var=w, condition={test(v == w)})})",
   "covers": [

@@ -67,6 +67,8 @@ use super::meaning::times::{delimiter, stamp};
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{anything, bind, mapped, of_all};
 use super::rows::{given, made};
+#[cfg(verus_keep_ghost)]
+use super::rows::{lemma_call_is_no_constant, no_constant};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
 #[cfg(verus_keep_ghost)]
@@ -75,7 +77,7 @@ use crate::called::{lemma_calls, made_call};
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term, int, list, under};
 #[cfg(verus_keep_ghost)]
-use crate::made::{constant_says, plainly, says_term};
+use crate::made::{constant_says, each as each_written_out, plainly, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
 use crate::profile::Profile;
@@ -120,8 +122,8 @@ const MOST_POINTS: i64 = 10_000;
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
+        no_constant(r.formal()),
         forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, of, at, may)
-            && (forall|f: Fate<Value>| #[trigger] may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing))
             ==> worth_any(w, r, at, mapped_text(may)),
 )]
 pub(super) fn or_empty(of: Term) -> Term {
@@ -133,8 +135,8 @@ pub(super) fn or_empty(of: Term) -> Term {
     proof! {
         assert(args =~= seq![of, none]);
         lemma_made_coalesce(r, args);
+        lemma_call_is_no_constant(r, "coalesce"@, each_written_out(args));
         assert forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, of, at, may)
-            && (forall|f: Fate<Value>| #[trigger] may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing))
             implies worth_any(w, r, at, mapped_text(may)) by {
             lemma_or_empty(w, r, of, none, at, may);
         }
@@ -1286,7 +1288,6 @@ proof fn lemma_or_empty(w: World, r: Term, of: Term, none: Term, at: Scope, may:
         forall|x: means::Term| #[trigger]
             says_term(none.formal(), x) ==> x == means::Term::Const(Value::Str(""@)),
         worth_any(w, of, at, may),
-        forall|f: Fate<Value>| #[trigger] may(f) ==> (f matches Ok(v) ==> v is Str || v is Missing),
     ensures
         worth_any(w, r, at, mapped_text(may)),
 {

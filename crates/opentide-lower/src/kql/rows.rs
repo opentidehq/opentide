@@ -55,6 +55,24 @@ pub(super) open spec fn no_constant(j: opentide_semantics::json::Json) -> bool {
     get(j, "const"@) is None && get(j, "row"@) is None
 }
 
+/// A call is neither.
+pub(super) proof fn lemma_call_is_no_constant(
+    r: Term,
+    function: Text,
+    args: opentide_semantics::json::Json,
+)
+    requires
+        r.formal() == crate::made::call_json(function, args),
+    ensures
+        no_constant(r.formal()),
+{
+    crate::called::lemma_calls(function, args);
+    reveal_strlit("const");
+    reveal_strlit("row");
+    reveal_strlit("call");
+    reveal_strlit("args");
+}
+
 /// A box is neither.
 proof fn lemma_box_is_no_constant(of: Boxed)
     ensures
@@ -290,7 +308,13 @@ fn is_no_constant(of: &Json) -> bool {
         makes_row(r, row, name@, given@),
         !constant ==> no_constant(r.formal()),
 )]
-fn of_row_or(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why, constant: bool) -> Term {
+pub(super) fn of_row_or(
+    row: Option<&Row>,
+    name: &str,
+    given: Vec<Given>,
+    why: Why,
+    constant: bool,
+) -> Term {
     // These would make a call of nothing.
     let empty = given.is_empty() && splices(name);
     if let (Some(row), false, true) = (row, empty, all_kept(&given)) {
@@ -327,6 +351,37 @@ fn of_row_or(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why, constan
     r
 }
 
+/// [`made`], by a row that may write a constant or, where it computes, may not.
+#[verus_spec(r =>
+    requires
+        suits_box(given@),
+    ensures
+        plainly(r.formal()),
+        !constant ==> no_constant(r.formal()),
+        forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, given@, args)
+                ==> worth_any(w, r, at, by_row(q, of@, name@, args)),
+)]
+pub(super) fn made_or(
+    profile: &Profile,
+    of: &str,
+    name: &str,
+    given: Vec<Given>,
+    constant: bool,
+) -> Term {
+    let row = row_of(profile, of, name, given.len());
+    proof_decl! { let ghost all = given@; }
+    let r = of_row_or(row, name, given, Why::Unsupported, constant);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                implies worth_any(w, r, at, by_row(q, of@, name@, args)) by {
+            lemma_by_row(q, w, at, r, row, of@, name@, all, args);
+        }
+    }
+    r
+}
+
 /// [`made`] by a row that computes, so what it makes is no constant.
 #[verus_spec(r =>
     requires
@@ -339,17 +394,7 @@ fn of_row_or(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why, constan
                 ==> worth_any(w, r, at, by_row(q, of@, name@, args)),
 )]
 pub(super) fn computed(profile: &Profile, of: &str, name: &str, given: Vec<Given>) -> Term {
-    let row = row_of(profile, of, name, given.len());
-    proof_decl! { let ghost all = given@; }
-    let r = of_row_or(row, name, given, Why::Unsupported, false);
-    proof! {
-        assert forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
-            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
-                implies worth_any(w, r, at, by_row(q, of@, name@, args)) by {
-            lemma_by_row(q, w, at, r, row, of@, name@, all, args);
-        }
-    }
-    r
+    made_or(profile, of, name, given, false)
 }
 
 /// The term a row of the profile makes of arguments, for a name that the profile
@@ -364,17 +409,7 @@ pub(super) fn computed(profile: &Profile, of: &str, name: &str, given: Vec<Given
                 ==> worth_any(w, r, at, by_row(q, of@, name@, args)),
 )]
 pub(super) fn made(profile: &Profile, of: &str, name: &str, given: Vec<Given>) -> Term {
-    let row = row_of(profile, of, name, given.len());
-    proof_decl! { let ghost all = given@; }
-    let r = of_row(row, name, given, Why::Unsupported);
-    proof! {
-        assert forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
-            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
-                implies worth_any(w, r, at, by_row(q, of@, name@, args)) by {
-            lemma_by_row(q, w, at, r, row, of@, name@, all, args);
-        }
-    }
-    r
+    made_or(profile, of, name, given, true)
 }
 
 verus! {

@@ -61,9 +61,7 @@ use crate::cql::terms::lemma_with_option;
 use crate::form::Value as _;
 use crate::form::{Constant, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{
-    call_json, each, lemma_dressed_term, plainly, says_function, says_term, terms_say,
-};
+use crate::made::{call_json, each, plainly, says_function, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
 use crate::told::algebra::lemma_choose_gives;
 #[cfg(verus_keep_ghost)]
@@ -423,6 +421,48 @@ spec fn box_name(part: Part) -> Seq<char> {
 
 } // verus!
 
+/// One operator of two terms.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, s: Scope, u: Value, v: Value|
+            #![trigger worth(w, a, s, u), worth(w, b, s, v)]
+            worth(w, a, s, u) && worth(w, b, s, v) ==> worth(w, r, s, applied(operator, u, v)),
+)]
+pub(super) fn operate(operator: Operator, a: Term, b: Term) -> Term {
+    proof_decl! { let ghost (x, y) = (a, b); }
+    let args = vec![a, b];
+    proof_decl! { let ghost asked = args@; }
+    let name = match operator {
+        Operator::Add => "add",
+        Operator::Subtract => "subtract",
+        Operator::Multiply => "multiply",
+        Operator::Divide => "divide",
+        Operator::Modulo => "modulo",
+    };
+    let first = Term::call(name, args);
+    proof_decl! { let ghost called = first; }
+    let r = match operator {
+        // A quotient is a float: `(2/1)` is how the page makes one.
+        Operator::Divide => first.with("result", "real"),
+        Operator::Modulo => first.with("result", "truncate"),
+        _ => first,
+    };
+    proof! {
+        let f = function_of(operator);
+        assert(asked =~= seq![x, y]);
+        assert(name@ == name_of(operator));
+        lemma_operator_made(operator, called, r, asked);
+        assert forall|w: World, s: Scope, u: Value, v: Value|
+            #![trigger worth(w, x, s, u), worth(w, y, s, v)]
+            worth(w, x, s, u) && worth(w, y, s, v) implies worth(w, r, s, applied(operator, u, v)) by {
+            lemma_operator_comes(w.env, operator, u, v);
+            lemma_call_worth(w, r, f, asked, s, seq![u, v], applied(operator, u, v));
+        }
+    }
+    r
+}
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// `if(a, b)` and `if(a, b, c)` as a value.
@@ -528,41 +568,14 @@ impl Lowering<'_, '_> {
     )]
     fn operated(&self, operator: Operator, a: Term, b: Term, at: ByteSpan) -> Term {
         proof_decl! { let ghost (x, y) = (a, b); }
-        let args = vec![a, b];
-        proof_decl! { let ghost asked = args@; }
-        let name = match operator {
-            Operator::Add => "add",
-            Operator::Subtract => "subtract",
-            Operator::Multiply => "multiply",
-            Operator::Divide => "divide",
-            Operator::Modulo => "modulo",
-        };
-        let first = Term::call(name, args);
-        proof_decl! { let ghost called = first; }
-        let made = match operator {
-            // A quotient is a float: `(2/1)` is how the page makes one.
-            Operator::Divide => first.with("result", "real"),
-            Operator::Modulo => first.with("result", "truncate"),
-            _ => first,
-        };
+        let made = operate(operator, a, b);
         proof_decl! { let ghost bare = made; }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
-            let f = function_of(operator);
-            assert(asked =~= seq![x, y]);
-            assert(name@ == name_of(operator));
-            lemma_operator_made(operator, called, bare, asked);
-            assert(made_call(r, f, asked)) by {
-                assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies (
-                t matches means::Term::Call(g, xs, false) && g == f && terms_say(each(asked), xs)) by {
-                    lemma_dressed_term(r.formal(), bare.formal(), t);
-                }
-            }
             assert forall|w: World, s: Scope, u: Value, v: Value|
                 #![trigger worth(w, x, s, u), worth(w, y, s, v)]
                 worth(w, x, s, u) && worth(w, y, s, v) implies worth(w, r, s, applied(operator, u, v)) by {
-                lemma_operator_comes(w.env, operator, u, v);
-                lemma_call_worth(w, r, f, asked, s, seq![u, v], applied(operator, u, v));
+                lemma_placed_worth(w, r, bare, s, applied(operator, u, v));
             }
         }
         r
