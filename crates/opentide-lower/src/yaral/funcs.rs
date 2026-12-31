@@ -34,6 +34,7 @@ pub(super) fn takes_list(name: &str) -> bool {
         (forall|i: int| 0 <= i < call.args@.len() ==> (#[trigger] call.args@[i]).value is Some)
             ==> coded::stand(*call, r@),
 )]
+#[expect(clippy::manual_map, reason = "a closure carries no contract")]
 pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
     let mut all: Vec<(Option<&str>, &Part)> = Vec::new();
     let mut i = 0;

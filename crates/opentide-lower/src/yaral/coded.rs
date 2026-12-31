@@ -172,7 +172,7 @@ pub open spec fn taken_as(e: Env, f: means::Function, g: means::Function) -> boo
 
 /// A call of such a function has the value [`meaning::applied`] says.
 #[verifier::spinoff_prover]
-proof fn lemma_applied(
+pub(super) proof fn lemma_applied(
     e: Env,
     f: means::Function,
     g: means::Function,
@@ -330,6 +330,7 @@ pub open spec fn split_by(c: Call) -> Option<Text> {
                 c.name@ == "strings.split"@ ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
         },
 )]
+#[expect(clippy::manual_map, reason = "the proof reads both arms; a closure carries no contract")]
 pub(super) fn split_form<'a>(args: &Arguments<'a>) -> Option<(&'a Part, String)> {
     let r = if args.len() == 1 {
         Some((args[0].1, ",".to_owned()))
@@ -1853,13 +1854,14 @@ pub open spec fn in_format(c: Call, format: Text) -> bool {
                 #[trigger] meaning::of_time(q, name@, c.args@, given, otherwise) == otherwise,
         },
 )]
+#[expect(clippy::manual_map, reason = "the proof reads both arms; a closure carries no contract")]
 pub(super) fn time_form<'a>(
     name: &str,
     args: &Arguments<'a>,
 ) -> Option<(&'a Part, Option<String>, String)> {
     let stamped = name == "timestamp.get_timestamp";
     let at = if stamped { 2 } else { 1 };
-    let r = if args.len() == 0 {
+    let r = if args.is_empty() {
         None
     } else {
         let format = if !stamped {
@@ -2169,6 +2171,7 @@ fn week_number(time: Term, zone: &str, place: ByteSpan) -> Term {
             None => forall|e: Env, t: Value| #[trigger] shown_of(e, name@, format_text(format), zone@, t) is None,
         },
 )]
+#[expect(clippy::too_many_lines, reason = "one arm for each kind of format")]
 fn shown(
     name: &str,
     time: Term,
@@ -2232,9 +2235,7 @@ fn shown(
             reveal_strlit("MONTH");
             reveal_strlit("WEEK");
         }
-        let Some(format_name) = format else {
-            return None;
-        };
+        let format_name = format?;
         let fixed = if format_name == "DATE" {
             Some("%F")
         } else if format_name == "YEAR" {
@@ -2417,6 +2418,7 @@ pub(super) fn timed(
                 c.name@ == "timestamp.as_unix_seconds"@ ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
         },
 )]
+#[expect(clippy::manual_map, reason = "the proof reads both arms; a closure carries no contract")]
 pub(super) fn seconds_form<'a>(args: &Arguments<'a>) -> Option<(&'a Part, String)> {
     let r = if args.len() == 1 {
         Some((args[0].1, "UTC".to_owned()))
@@ -3314,6 +3316,7 @@ pub(super) fn patterns_of(part: &Part) -> Option<Vec<String>> {
     ensures
         r@ == meaning::replacement(text@),
 )]
+#[expect(clippy::manual_range_contains, reason = "a range has no contract for a character")]
 pub(super) fn replacement(text: &str) -> String {
     let of = characters(text);
     let mut out = String::new();
@@ -3383,6 +3386,7 @@ pub(super) fn replacement(text: &str) -> String {
                     ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
         },
 )]
+#[expect(clippy::manual_map, reason = "the proof reads both arms; a closure carries no contract")]
 pub(super) fn capture_form<'a>(args: &Arguments<'a>) -> Option<(&'a Part, Vec<String>)> {
     let r = if args.len() == 2 {
         match patterns_of(args[1].1) {
@@ -3524,9 +3528,9 @@ fn capture_one(
                 && worth(q.world, *of, here, given[0])
                 ==> (r matches Some(made) && worth(q.world, made, here, meaning::coded(q, c, span, given, otherwise))),
 )]
-pub(super) fn captured<'a>(
+pub(super) fn captured(
     of: &Term,
-    patterns: Vec<(&'a str, Choice<Case>, u32)>,
+    patterns: Vec<(&str, Choice<Case>, u32)>,
     all: bool,
     place: ByteSpan,
 ) -> Option<Term> {

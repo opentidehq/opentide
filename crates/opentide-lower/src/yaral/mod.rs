@@ -24,6 +24,8 @@ mod kinds;
 mod meaning;
 mod plans;
 mod query;
+#[cfg(verus_keep_ghost)]
+mod rows;
 mod setup;
 mod shape;
 mod tail;
