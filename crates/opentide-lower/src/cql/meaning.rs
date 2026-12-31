@@ -1779,8 +1779,11 @@ pub open spec fn exists_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Op
     } else {
         match (array_name(q, args), literal_of(q, args, "var"@), argument(args, "condition"@)) {
             (Some(array), Some(var), Some(condition)) => if written_out(q, args, "var"@)
-                && names_an_element(q, var)
-                && condition_said(bound(q, var, Value::Missing), condition, depth + 1) {
+                && names_an_element(q, var) && condition_said(
+                bound(q, var, Value::Missing),
+                condition,
+                depth + 1,
+            ) {
                 Some(some_meets(q, array, passed_by(q, var, condition, depth + 1)))
             } else {
                 None
@@ -1823,6 +1826,13 @@ pub open spec fn step_said(q: Asked, step: Step, depth: nat) -> bool
     }
 }
 
+/// Whether it is of each of some stages.
+pub open spec fn all_said(q: Asked, steps: Seq<Step>, depth: nat) -> bool
+    decreases room(depth), 3nat, 1nat,
+{
+    forall|i: int| 0 <= i < steps.len() ==> step_said(q, #[trigger] steps[i], depth)
+}
+
 /// Whether a filter has named groups, whose fields it adds.
 pub open spec fn adds_fields(call: Call) -> bool {
     call.name@ == "regex"@ && captures::regex_groups(call).len() > 0
@@ -1834,8 +1844,7 @@ pub open spec fn condition_said(q: Asked, condition: Arg, depth: nat) -> bool
     decreases room(depth), 4nat, 0nat,
 {
     condition.is matches Given::Expr(x) && match x.is {
-        Kind::Subquery(Some(of)) => forall|i: int|
-            0 <= i < of.steps@.len() ==> step_said(q, #[trigger] of.steps@[i], depth),
+        Kind::Subquery(Some(of)) => all_said(q, of.steps@, depth),
         Kind::Call(call) => is_filter(call.name@),
         _ => false,
     }

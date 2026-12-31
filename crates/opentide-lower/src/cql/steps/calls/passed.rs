@@ -118,7 +118,11 @@ proof fn lemma_says_regex(call: Call, depth: nat)
                 depth,
             )(q) == regex_said(q, args_of(call), false)->0,
         forall|q: Asked| #[trigger]
-            call_said(q, call, depth) == (fits(call) && regex_said(q, args_of(call), false) is Some),
+            call_said(q, call, depth) == (fits(call) && regex_said(
+                q,
+                args_of(call),
+                false,
+            ) is Some),
 {
     reveal_strlit("test");
     reveal_strlit("in");
