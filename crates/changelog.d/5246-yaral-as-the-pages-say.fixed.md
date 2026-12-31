@@ -3,3 +3,4 @@
   - An entity of the graph is bounded only by the ends of `metadata.interval` that it has, from its start and before its end. `yaral:interval_edges` is no open value any more.
   - An aggregate of an argument that reads several events that may be absent leaves out a row only where all of them are.
   - A `group` in a sliding window has no `$pivot` key, only the bounds of the window.
+  - The `group` of a query with `match` has `missing_key` of `drop`. That of a rule without `match`, by the ids of its events, keeps `same`.

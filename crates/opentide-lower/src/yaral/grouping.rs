@@ -151,6 +151,7 @@ pub(super) open spec fn is_group(
             0 <= k < by.len() ==> says_term((#[trigger] by[k]).1.formal(), keys.terms[k])
         &&& keys.list == means::Choice::Set(ListKey::Whole)
         &&& keys.missing matches Some(missing) ==> missing == means::Choice::Set(MissingKey::Same)
+            || missing == means::Choice::Set(MissingKey::Drop)
         &&& aggs.len() == of.len()
         &&& forall|k: int|
             0 <= k < of.len() ==> says_aggregate((#[trigger] of[k]).formal(), aggs[k])
@@ -200,6 +201,7 @@ pub(super) proof fn lemma_groups_by(
     from: formal::Json,
     by: Seq<(String, Term)>,
     of: Seq<Aggregate>,
+    missing: MissingKey,
     options: Seq<(Text, formal::Json)>,
     last: Seq<(Text, formal::Json)>,
 )
@@ -211,14 +213,15 @@ pub(super) proof fn lemma_groups_by(
             seq![("input"@, from), ("keys"@, each_pair(by))] + options + seq![("aggs"@, each(of))]
                 + last,
         ),
-        options =~= Seq::empty() || options =~= seq![("missing_key"@, MissingKey::Same.formal())],
+        options =~= Seq::empty() || options =~= seq![("missing_key"@, missing.formal())],
+        missing is Same || missing is Drop,
         last.len() == 0 || (last.len() == 1 && last[0].0 == "on_empty"@),
     ensures
         groups_by(j, from, by, of),
 {
     assert forall|p: means::Plan| #[trigger] says_plan(j, p) implies is_group(p, from, by, of) by {
         lemma_dressed_plan(j, bare, p);
-        lemma_group_node(bare, from, by, of, options, last, p);
+        lemma_group_node(bare, from, by, of, missing, options, last, p);
     }
 }
 
@@ -228,6 +231,7 @@ proof fn lemma_group_node(
     from: formal::Json,
     by: Seq<(String, Term)>,
     of: Seq<Aggregate>,
+    missing: MissingKey,
     options: Seq<(Text, formal::Json)>,
     last: Seq<(Text, formal::Json)>,
     p: means::Plan,
@@ -240,7 +244,8 @@ proof fn lemma_group_node(
             seq![("input"@, from), ("keys"@, each_pair(by))] + options + seq![("aggs"@, each(of))]
                 + last,
         ),
-        options =~= Seq::empty() || options =~= seq![("missing_key"@, MissingKey::Same.formal())],
+        options =~= Seq::empty() || options =~= seq![("missing_key"@, missing.formal())],
+        missing is Same || missing is Drop,
         last.len() == 0 || (last.len() == 1 && last[0].0 == "on_empty"@),
     ensures
         is_group(p, from, by, of),
@@ -276,7 +281,7 @@ proof fn lemma_group_node(
     assert(get(bare, "max_groups"@) is None);
     assert(get(bare, "list_key"@) is None);
     assert(get(bare, "missing_key"@) == if options.len() > 0 {
-        Some(MissingKey::Same.formal())
+        Some(missing.formal())
     } else {
         None
     });
@@ -298,7 +303,7 @@ proof fn lemma_group_node(
             assert(each(of)->List_0[k] == of[k].formal());
         }
         if options.len() > 0 {
-            lemma_set::<MissingKey>(MissingKey::Same, keys.missing->0);
+            lemma_set::<MissingKey>(missing, keys.missing->0);
         }
     }
 }

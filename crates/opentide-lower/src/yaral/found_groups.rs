@@ -16,7 +16,7 @@
 use opentide_core::ByteSpan;
 use opentide_semantics::env::{Scope, Stop, Table, Tuple};
 use opentide_semantics::json as formal;
-use opentide_semantics::keys::as_keys;
+use opentide_semantics::keys::{as_keys, lacks};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value};
@@ -58,6 +58,7 @@ use crate::made::{says_plan, says_term};
 use crate::told::groups::ended::{all_any, ends_on};
 use crate::told::groups::read_on;
 use crate::told::rows::within;
+use crate::told::windowed::ones;
 use crate::told::{gives, worth};
 
 verus! {
@@ -796,7 +797,8 @@ pub(super) open spec fn are_aims(
 
 /// Whether the rows below the `group` are the joined rows of the pages: each with the values of
 /// its keys, and with what the aggregates read. The theorem is of the rows and the windows that it
-/// is given: that these are all that the pages have of the events is of what stands below.
+/// is given: that these are all that the pages have of the events is of what stands below. A row without a value of a key is of no group
+/// in either (`grouped_by` drops it), and the theorem is of the others.
 pub(super) open spec fn are_joined(
     l: Lowering,
     ctx: Pages,
@@ -816,6 +818,7 @@ pub(super) open spec fn are_joined(
     &&& super::grouped::rows_fit(ctx, windows, members, match_by(ctx.query).len(), rows, values)
     &&& forall|i: int| 0 <= i < rows.len() ==> #[trigger] keyed_in(ctx, windows, members, i)
     &&& forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row)
+    &&& forall|i: int| 0 <= i < rows.len() ==> !lacks(ones(values((#[trigger] rows[i]).row)))
     &&& forall|row: Record| (#[trigger] values(row)).len() == by.len()
     &&& forall|here: Scope, k: int|
         within(here, at) && good(here.row) && 0 <= k < by.len() ==> #[trigger] worth(

@@ -15,7 +15,7 @@ use opentide_semantics::algebra::seqs::lemma_filter_map;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Stop, Table, Tuple, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{self, as_keys, with_ints};
+use opentide_semantics::keys::{self, as_keys, lacks, with_ints};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
@@ -62,12 +62,15 @@ use crate::told::groups::ended::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::groups::{
-    counted, has_key, in_a_group, is_grouped, is_said, keys_by, lemma_one_key_in, read_on, rises,
+    counted, has_key, in_a_group, is_grouped, is_said, keys_by, keys_in, lemma_one_key_in, read_on,
+    rises,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
-use crate::told::windowed::{lemma_keys_ones, ones};
+use crate::told::windowed::{
+    lemma_keys_ones, lemma_one_key, lemma_one_present, lemma_whole_ways, ones,
+};
 
 verus! {
 
@@ -1797,6 +1800,19 @@ proof fn lemma_is_odd(
     assert(t.row == over(keys_shown(names, ones(values(rows[i].row))), rest));
 }
 
+/// With `missing_key` of `drop` too a row that has a value of each key has the one of its values.
+proof fn lemma_one_key_there(values: Seq<Value>)
+    requires
+        !lacks(ones(values)),
+    ensures
+        keys_in(MissingKey::Drop, ListKey::Whole, values) == seq![ones(values)],
+{
+    let row = ones(values);
+    lemma_whole_ways(ListKey::Whole, values);
+    lemma_one_key(row);
+    lemma_one_present(row, |k: Seq<Value>| !lacks(k));
+}
+
 /// A `group` by the values of `match` and the bounds of the window gives a row for each group
 /// that the pages make in each window, with its key, and no other but for rows that have no key
 /// in the pages. That holds whatever the aggregates are. Under each aggregate that is told of
@@ -1829,7 +1845,11 @@ pub proof fn lemma_group_gives(
             &&& names.len() == keys.terms.len() && (names.len() > 0 || rows.len() > 0)
             &&& max_groups is None
             &&& taken(w.env, keys.list) is Whole
-            &&& keys.missing matches Some(missing) ==> taken(w.env, missing) is Same
+            &&& keys.missing matches Some(missing) ==> taken(w.env, missing) is Same || (taken(
+                w.env,
+                missing,
+            ) is Drop && forall|i: int|
+                0 <= i < rows.len() ==> !lacks(ones(values((#[trigger] rows[i]).row))))
             &&& forall|here: Scope, k: int|
                 within(here, at) && good(here.row) && 0 <= k < keys.terms.len()
                     ==> #[trigger] gives(w, keys.terms[k], here, values(here.row)[k])
@@ -1920,6 +1940,9 @@ pub proof fn lemma_group_gives(
             ones(values(rows[i].row)),
         ] by {
             lemma_one_key_in(values(rows[i].row));
+            if keys.missing is Some && taken(w.env, keys.missing->0) is Drop {
+                lemma_one_key_there(values(rows[i].row));
+            }
         }
         assert forall|span: Option<Span>|
             groups_shown(ctx, names, aggs, aims, #[trigger] pages(ctx, windows, members, span), out)

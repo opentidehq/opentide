@@ -17062,5 +17062,46 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a group without a value of match is no row",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $ip = $b.principal.ip\n  match:\n    $h, $ip by 5m\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "y"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "y",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "y",
+    "ip": "1",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
