@@ -8818,6 +8818,37 @@
     "rows": [{"r": ["b", "a", "b"]}, {}]
   },
   {
+    "name": "function: a makemv that leaves no value is nothing to coalesce",
+    "query": "index=main | makemv delim=\",\" l | eval a=coalesce(l,k), b=ifnull(l,\"none\"), c=if(isnull(l),1,0) | table a b c",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::coalesce", "eval::ifnull"],
+    "says": "hand",
+    "source": "rows by hand, from the rule that Splunk has no list without values, so a field that makemv leaves none is not there to a function: coalesce takes the next",
+    "events": [
+      {"fields": {"index": "main", "l": "", "k": "k"}},
+      {"fields": {"index": "main", "l": ",", "k": "k"}},
+      {"fields": {"index": "main", "l": "a,b", "k": "k"}},
+      {"fields": {"index": "main", "k": "k"}}
+    ],
+    "rows": [
+      {"a": "k", "b": "none", "c": 1},
+      {"a": "k", "b": "none", "c": 1},
+      {"a": ["a", "b"], "b": ["a", "b"], "c": 0},
+      {"a": "k", "b": "none", "c": 1}
+    ]
+  },
+  {
+    "name": "function: what is always decided is there",
+    "query": "index=main | eval a=if(isnull(isnum(n)),1,0), b=if(isnotnull(isnull(n)),1,0), c=if(isnotnull(false()),1,0) | table a b c",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment", "eval::if", "eval::isnull", "eval::isnotnull", "eval::isnum", "eval::false"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 that isnum, isnull and false() are true or false for every row",
+    "events": [
+      {"fields": {"index": "main", "n": "5"}},
+      {"fields": {"index": "main"}}
+    ],
+    "rows": [{"a": 0, "b": 1, "c": 1}, {"a": 0, "b": 1, "c": 1}]
+  },
+  {
     "name": "function: the value that a choice picks",
     "query": "index=main | makemv delim=\",\" l | eval a=if(n>4,\"big\",\"small\"), b=case(n=1,\"one\",n=5,\"five\"), c=validate(n=5,\"not five\",s=\"x\",\"not x\"), d=coalesce(gone,l), e=coalesce(null(),n)+1, f=if(gone=\"q\",1,2), g=if(n=5,_time,_time-60)-_time, h=ifnull(gone,\"\").\"-\" | table a b c d e f g h",
     "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::if", "eval::case", "eval::validate", "eval::coalesce", "eval::ifnull", "eval::null"],

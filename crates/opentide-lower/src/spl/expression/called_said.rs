@@ -415,6 +415,36 @@ pub(in crate::spl) proof fn lemma_connective_decided(on: On, of: Expr)
     reveal(told_made);
 }
 
+/// Whether an expression is a call that is always true or false: `isnull(x)` and the others
+/// that ask one thing of a value, `true()` and `false()`.
+pub(in crate::spl) open spec fn is_question(of: Expr) -> bool {
+    ||| of.says matches Says::Call(name, args) && asks_one(name@) && calls_it(
+        of,
+        name@,
+        seq![args@[0]],
+    )
+    ||| calls_it(of, "true"@, Seq::empty())
+    ||| calls_it(of, "false"@, Seq::empty())
+}
+
+/// Such a call has a value.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_question_decided(on: On, of: Expr)
+    requires
+        is_question(of),
+    ensures
+        some(told_made(on, of).v),
+{
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "null" "true" "false"];
+    if calls_it(of, "true"@, Seq::empty()) {
+        super::chosen_said::lemma_bare_made(on, of, "true"@);
+    } else if calls_it(of, "false"@, Seq::empty()) {
+        super::chosen_said::lemma_bare_made(on, of, "false"@);
+    } else if let Says::Call(name, args) = of.says {
+        lemma_condition_made(on, of, name@, seq![args@[0]]);
+    }
+}
+
 /// The sign that says the opposite.
 pub(in crate::spl) open spec fn opposite(sign: Sign) -> Sign {
     match sign {

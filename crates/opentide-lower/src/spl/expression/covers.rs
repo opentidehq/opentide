@@ -4,7 +4,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::called_said::asks_one;
+use super::called_said::{asks_one, calls_it};
 #[cfg(verus_keep_ghost)]
 use super::points::has_no_infinite;
 #[cfg(verus_keep_ghost)]
@@ -216,6 +216,29 @@ proof fn check_calls(cols: Layout, of: Expr)
             args@[i],
         ).0 is Str) by {
             assert(i == 0 || i == 1);
+        }
+    }
+}
+
+/// So are `true()` and `false()`, and what asks whether such a call is there: `isnull(true())`.
+#[verifier::spinoff_prover]
+proof fn check_decided(cols: Layout, of: Expr)
+    requires
+        calls_it(of, "true"@, Seq::empty()) || calls_it(of, "false"@, Seq::empty()) || (
+        of.says matches Says::Call(name, args) && name@ == "isnull"@ && args@.len() == 1 && (
+        calls_it(args@[0], "true"@, Seq::empty()) || calls_it(args@[0], "false"@, Seq::empty()))),
+    ensures
+        told_covered(cols, of),
+        told_condition(of),
+{
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "coalesce" "ifnull" "null" "true" "false"];
+    reveal(told_covered);
+    reveal(told_condition);
+    if let Says::Call(name, args) = of.says {
+        if args@.len() == 1 {
+            assert(is_covered(args@[0]));
+            assert(!checked(args@[0]).1);
         }
     }
 }

@@ -222,7 +222,8 @@ pub(in crate::spl) open spec fn told_covered(cols: meaning::Layout, of: Expr) ->
 
 /// Whether an expression is made of the kinds that are proved: fields, numbers, texts,
 /// macros nobody gave, names with points, signs, chains of operators, `AND`, `OR`, `XOR`,
-/// `NOT`, comparisons, `IN`, and `LIKE` with a pattern that is written. Nothing is claimed of
+/// `NOT`, comparisons, `IN`, `LIKE` with a pattern that is written, and calls of the functions
+/// that [`is_proved_call`] names. Nothing is claimed of
 /// one with another kind in it (opentide#5244). A box answers texts and numbers
 /// here (`as_a_field`), never a truth value, so of a macro that stands as a condition
 /// (`` where `m` ``) this says no more than that it does not hold of those.
@@ -709,6 +710,16 @@ fn is_too_deep(of: &Json) -> bool {
 #[verus_spec]
 fn is_too_large_twice(one: &Json, other: &Json) -> bool {
     parts(one) + parts(other) > TWICE
+}
+
+/// Whether a call that chooses has become too large or too deep for a module. It may be long,
+/// as a `case` of thousands of pairs is; one that doubles with each call within it is soon past
+/// any limit.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
+#[verus_verify(external_body)]
+#[verus_spec]
+fn is_too_large_a_choice(of: &Json) -> bool {
+    parts(of) > 200_000 || levels(of) > DEEP
 }
 
 /// Whether a chain has become too large or too deep for a module.
@@ -1552,5 +1563,8 @@ mod tests {
         assert!(!is_too_large_twice(half.draft(), more.draft()));
         assert!(is_too_large_twice(more.draft(), more.draft()));
         assert!(!is_too_large(wide(9_998).draft()) && is_too_large(wide(9_999).draft()));
+        let (long, longer) = (wide(99_998), wide(99_999));
+        assert!(!is_too_large_a_choice(long.draft()) && is_too_large_a_choice(longer.draft()));
+        assert!(is_too_large_a_choice(nested(18).draft()));
     }
 }

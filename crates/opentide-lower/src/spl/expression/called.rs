@@ -4,9 +4,10 @@
 use super::among::{is_among, told_among};
 #[cfg(verus_keep_ghost)]
 use super::called_said::{
-    asks_one, calls_it, condition_of, lemma_argument_smaller, lemma_comparison_decided,
-    lemma_condition_reached, lemma_condition_said, lemma_connective_decided, lemma_nullif_said,
-    lemma_sides_taken, opposite,
+    asks_one, calls_it, condition_of, is_question, lemma_argument_smaller,
+    lemma_comparison_decided, lemma_condition_reached, lemma_condition_said,
+    lemma_connective_decided, lemma_nullif_said, lemma_question_decided, lemma_sides_taken,
+    opposite,
 };
 use super::choose::{choice_of, literal, null_value};
 #[cfg(verus_keep_ghost)]
@@ -816,6 +817,32 @@ fn asked_of_one(name: &str) -> Option<Asks> {
     }
 }
 
+/// Whether an expression is a call that is always true or false, whatever it is asked of.
+#[verus_spec(r =>
+    ensures
+        r ==> is_question(*of),
+)]
+fn is_decided(of: &Expr) -> bool {
+    let Says::Call(name, args) = &of.says else {
+        return false;
+    };
+    if args.is_empty() {
+        proof! { assert(args@ =~= Seq::empty()); }
+        return name.as_str() == "true" || name.as_str() == "false";
+    }
+    if args.len() == 1 {
+        proof! { assert(args@ =~= seq![args@[0]]); }
+        return asked_of_one(name.as_str()).is_some();
+    }
+    false
+}
+
+/// The name of `isnotnull` or `isnull`.
+#[verus_spec(r => ensures r@ == if wanted { "isnotnull"@ } else { "isnull"@ })]
+fn null_name(wanted: bool) -> &'static str {
+    if wanted { "isnotnull" } else { "isnull" }
+}
+
 /// The sign that says the opposite.
 #[verus_spec(r => ensures r == opposite(sign))]
 fn turned(sign: Sign) -> Sign {
@@ -958,41 +985,15 @@ impl Lowering<'_> {
                 }
                 r
             }
-            Says::Compare(sign, _, left, right) => {
-                let tested = self.value(left, table);
-                proof_decl! { let ghost first = *self; }
-                let value = self.value(right, table);
-                proof_decl! { let ghost second = *self; }
-                let one = self.compare(x.at.span, *sign, &tested, &value);
-                proof_decl! { let ghost third = *self; }
-                let other = self.compare(x.at.span, turned(*sign), &tested, &value);
-                let decided = either(one, other);
-                proof_decl! { let ghost bare = decided; }
-                let r = if wanted { decided } else { not_so(decided) };
+            Says::Compare(..) => self.null_comparison(of, wanted, x, table),
+            _ if is_decided(x) => {
+                let r = always(wanted);
                 proof! {
-                    second.lemma_aside_trans(first, start);
-                    third.lemma_aside_trans(second, start);
-                    self.lemma_aside_trans(third, start);
-                    if cut_free(*self, start) {
-                        lemma_cut_free_chain(start, third, *self);
-                        lemma_cut_free_chain(start, second, third);
-                        lemma_cut_free_chain(start, first, second);
-                        lemma_value_said_stays(first, start, *table, **right, value);
-                        let cols = table.layout(start.elements());
-                        if told_covered(cols, *x) {
-                            lemma_sides_taken(cols, *x, **left, **right);
-                        }
-                        assert forall|on: On, w: World, at: Scope| told_covered(cols, *x) && #[trigger] asked(start, *table, on, w, at)
-                            && told_reach(on, *x) implies true_when(w, r, at, holds(condition_of(name, told_made(on, *x), seq![*x]))) by {
-                            let (a, b) = (told_made(on, **left), told_made(on, **right));
-                            lemma_reach_parts(on, *x);
-                            assert(told_both(tested, value, w, at, a, b));
-                            assert(two_hold(w, one, other, at, compare_holds(*sign, a, b), compare_holds(opposite(*sign), a, b)));
-                            lemma_comparison_decided(on, *x, *sign, **left, **right);
-                            assert(true_when(w, bare, at, some(told_made(on, *x).v)));
-                        }
-                        lemma_condition_reached(start, *table, *of, name, seq![*x], r);
+                    assert forall|on: On, w: World, at: Scope| #[trigger] asked(start, *table, on, w, at) && told_reach(on, *x)
+                        implies true_when(w, r, at, holds(condition_of(name, told_made(on, *x), seq![*x]))) by {
+                        lemma_question_decided(on, *x);
                     }
+                    lemma_condition_reached(start, *table, *of, name, seq![*x], r);
                 }
                 r
             }
@@ -1032,12 +1033,82 @@ impl Lowering<'_> {
                         self.lemma_aside_trans(before, start);
                         before.lemma_aside_cuts(start);
                     }
-                    let name = if wanted { "isnotnull" } else { "isnull" };
                     let args = vec![Argument::Of(Term::bool(test))];
-                    self.unsure(settled(Boxed::new(name, Why::Unsupported, args)))
+                    self.unsure(settled(Boxed::new(
+                        null_name(wanted),
+                        Why::Unsupported,
+                        args,
+                    )))
                 }
             },
         }
+    }
+
+    /// `isnull(a=b)` and `isnotnull(a=b)`: a comparison is there where it or its opposite holds.
+    #[verus_spec(r =>
+        requires
+            calls_it(*of, if wanted { "isnotnull"@ } else { "isnull"@ }, seq![*x]),
+            x.says is Compare,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Test(r)),
+        decreases *x, 3int,
+    )]
+    fn null_comparison(&mut self, of: &Expr, wanted: bool, x: &Expr, table: &Table) -> Predicate {
+        proof_decl! { let ghost name = if wanted { "isnotnull"@ } else { "isnull"@ }; }
+        proof_decl! { let ghost start = *self; }
+        proof! { old(self).lemma_aside_self(); }
+        let Says::Compare(sign, _, left, right) = &x.says else {
+            proof! { assert(false); }
+            return always(false);
+        };
+        let tested = self.value(left, table);
+        proof_decl! { let ghost first = *self; }
+        let value = self.value(right, table);
+        proof_decl! { let ghost second = *self; }
+        if super::is_too_large_twice(tested.term.draft(), value.term.draft()) {
+            // Both sides are written twice below, which doubles with each call within one.
+            self.session.too_large(of.at.span);
+            proof! {
+                self.lemma_aside_large(second);
+                second.lemma_aside_trans(first, start);
+                self.lemma_aside_trans(second, start);
+            }
+            let args = vec![Argument::Row];
+            return self.unsure(Boxed::new(null_name(wanted), Why::Unsupported, args));
+        }
+        let one = self.compare(x.at.span, *sign, &tested, &value);
+        proof_decl! { let ghost third = *self; }
+        let other = self.compare(x.at.span, turned(*sign), &tested, &value);
+        let decided = either(one, other);
+        proof_decl! { let ghost bare = decided; }
+        let r = if wanted { decided } else { not_so(decided) };
+        proof! {
+            second.lemma_aside_trans(first, start);
+            third.lemma_aside_trans(second, start);
+            self.lemma_aside_trans(third, start);
+            if cut_free(*self, start) {
+                lemma_cut_free_chain(start, third, *self);
+                lemma_cut_free_chain(start, second, third);
+                lemma_cut_free_chain(start, first, second);
+                lemma_value_said_stays(first, start, *table, **right, value);
+                let cols = table.layout(start.elements());
+                if told_covered(cols, *x) {
+                    lemma_sides_taken(cols, *x, **left, **right);
+                }
+                assert forall|on: On, w: World, at: Scope| told_covered(cols, *x) && #[trigger] asked(start, *table, on, w, at)
+                    && told_reach(on, *x) implies true_when(w, r, at, holds(condition_of(name, told_made(on, *x), seq![*x]))) by {
+                    let (a, b) = (told_made(on, **left), told_made(on, **right));
+                    lemma_reach_parts(on, *x);
+                    assert(told_both(tested, value, w, at, a, b));
+                    assert(two_hold(w, one, other, at, compare_holds(*sign, a, b), compare_holds(opposite(*sign), a, b)));
+                    lemma_comparison_decided(on, *x, *sign, **left, **right);
+                    assert(true_when(w, bare, at, some(told_made(on, *x).v)));
+                }
+                lemma_condition_reached(start, *table, *of, name, seq![*x], r);
+            }
+        }
+        r
     }
 
     /// `like(x, "a%")`, which is `x LIKE "a%"`.

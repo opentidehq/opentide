@@ -939,7 +939,7 @@ pub(in crate::spl) open spec fn asks_none(name: Seq<char>) -> bool {
 
 /// What the meaning says of them.
 #[verifier::spinoff_prover]
-proof fn lemma_bare_made(on: On, of: Expr, name: Seq<char>)
+pub(in crate::spl) proof fn lemma_bare_made(on: On, of: Expr, name: Seq<char>)
     requires
         calls_it(of, name, Seq::empty()),
         asks_none(name),

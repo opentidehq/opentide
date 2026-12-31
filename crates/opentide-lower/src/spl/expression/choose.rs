@@ -3,7 +3,7 @@
 //!
 //! What they pick keeps its own type, which only a row says ([`Types`]): `coalesce(a, "5")` is a
 //! field's or a text.
-use super::called::{always, not_so};
+use super::called::{always, is_there, not_so};
 #[cfg(verus_keep_ghost)]
 use super::called_said::{calls_it, lemma_argument_smaller};
 #[cfg(verus_keep_ghost)]
@@ -23,7 +23,7 @@ use super::sums::Check;
 use super::{
     Made, Meant, cut_free, has, lemma_cut_free_chain, made_said, test_said, told_val, value_said,
 };
-use super::{Types, Val, is_too_large};
+use super::{Types, Val, is_too_large_a_choice};
 #[cfg(verus_keep_ghost)]
 use crate::called::{all_worth, comes_out, lemma_call_worth};
 #[cfg(verus_keep_ghost)]
@@ -45,7 +45,10 @@ use crate::told::algebra::lemma_choose_gives;
 #[cfg(verus_keep_ghost)]
 use crate::told::either::lemma_is_coalesce;
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_constant_worth, tells, true_when, worth};
+use crate::told::{gives, lemma_constant_worth, tells, there, true_when, worth};
+#[cfg(verus_keep_ghost)]
+use crate::worked::one_case;
+use crate::worked::only_where;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, taken};
 #[cfg(verus_keep_ghost)]
@@ -314,14 +317,14 @@ proof fn lemma_coalesced(w: World, r: Term, args: Seq<Term>, at: Scope, of: Seq<
 } // verus!
 
 /// The values that a call may pick, as its column has them: a time is its seconds where the
-/// column is not of times.
+/// column is not of times. Where a field may be a list of no value (`emptied`), that is nothing.
 #[verus_spec(r =>
     ensures
         r@.len() == of@.len(),
         forall|w: World, at: Scope, a: Seq<Meant>| #[trigger] told_vals(of@, w, at, a)
             ==> all_worth(w, r@, at, known_as(kind, a)),
 )]
-fn terms_as(kind: Kind, of: &[Val]) -> Vec<Term> {
+fn terms_as(kind: Kind, of: &[Val], emptied: bool) -> Vec<Term> {
     let mut out: Vec<Term> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -335,6 +338,12 @@ fn terms_as(kind: Kind, of: &[Val]) -> Vec<Term> {
     while i < of.len() {
         proof_decl! { let ghost had = out@; }
         let one = term_as(kind, &of[i]);
+        proof_decl! { let ghost bare = one; }
+        let one = if emptied && of[i].list {
+            unless_empty(one)
+        } else {
+            one
+        };
         out.push(one);
         proof! {
             assert forall|w: World, at: Scope, a: Seq<Meant>, k: int| #![trigger told_vals(of@, w, at, a), out@[k]]
@@ -343,6 +352,8 @@ fn terms_as(kind: Kind, of: &[Val]) -> Vec<Term> {
                     assert(out@[k] == had[k]);
                 } else {
                     assert(told_val(of@[k], w, at, a[k]));
+                    assert(worth(w, bare, at, as_known(kind, a[k].v)));
+                    lemma_never_empty(kind, of@[k], w, at, a[k]);
                 }
             }
         }
@@ -350,6 +361,42 @@ fn terms_as(kind: Kind, of: &[Val]) -> Vec<Term> {
     }
     out
 }
+
+/// A list, or nothing where it has no value: `makemv` leaves such a field, which Splunk takes
+/// for one that is not there.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, list, at, v) ==> worth(w, r, at, if there(v) { v } else { Value::Missing }),
+)]
+fn unless_empty(list: Term) -> Term {
+    let same = list.again();
+    let asks = is_there(same, true);
+    proof_decl! { let ghost test = asks; }
+    let r = only_where(asks, list);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, list, at, v)
+            implies worth(w, r, at, if there(v) { v } else { Value::Missing }) by {
+            assert(worth(w, same, at, v));
+            assert(one_case(w, test, list, at, there(v), v));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// A value that the meaning gives is nothing, or is there, also as a column has it.
+proof fn lemma_never_empty(kind: Kind, of: Val, w: World, at: Scope, a: Meant)
+    requires
+        told_val(of, w, at, a),
+    ensures
+        as_known(kind, a.v) is Missing || there(as_known(kind, a.v)),
+{
+    lemma_side(of, w, at, a);
+}
+
+} // verus!
 
 /// One of them.
 #[verus_spec(r =>
@@ -519,7 +566,7 @@ fn known_of(of: &[Val], two: bool) -> Fixed {
             told_vals(of@, w, at, a) && all_true(w, tests@, at, so) ==> worth(w, r, at, as_known(kind, pick(so, a).v)),
 )]
 fn tested_term(kind: Kind, of: &[Val], tests: Vec<Predicate>) -> Term {
-    let terms = terms_as(kind, of);
+    let terms = terms_as(kind, of, false);
     proof_decl! { let ghost asked = tests@; }
     let term = by_tests(tests, &terms);
     proof! {
@@ -540,8 +587,8 @@ fn tested_term(kind: Kind, of: &[Val], tests: Vec<Predicate>) -> Term {
         forall|w: World, at: Scope, a: Seq<Meant>| #[trigger] told_vals(of@, w, at, a)
             ==> worth(w, r, at, as_known(kind, pick(there_of(a), a).v)),
 )]
-fn present_term(kind: Kind, of: &[Val]) -> Term {
-    let terms = terms_as(kind, of);
+fn present_term(kind: Kind, of: &[Val], emptied: bool) -> Term {
+    let terms = terms_as(kind, of, emptied);
     proof_decl! { let ghost given = terms@; }
     let term = by_presence(terms);
     proof! {
@@ -566,10 +613,10 @@ fn present_term(kind: Kind, of: &[Val]) -> Term {
         r.whole_of is None,
         picks_by(of@, tests@, r),
 )]
-fn picked_from(of: &[Val], tests: Vec<Predicate>, two: bool) -> Val {
+fn picked_from(of: &[Val], tests: Vec<Predicate>, two: bool, emptied: bool) -> Val {
     let known = known_of(of, two);
     let term = if tests.is_empty() {
-        present_term(known.kind, of)
+        present_term(known.kind, of, emptied)
     } else {
         tested_term(known.kind, of, tests)
     };
@@ -866,7 +913,7 @@ impl Lowering<'_> {
             self.guess(of.at.span);
         }
         proof_decl! { let ghost asked = tests@; }
-        let mut r = picked_from(&vals, tests, two);
+        let mut r = picked_from(&vals, tests, two, self.emptied);
         if matches!(how, Chooses::Validate) {
             // Splunk's check takes `validate` for a text.
             r.check = Check::Str;
@@ -894,7 +941,7 @@ impl Lowering<'_> {
     )]
     pub(super) fn if_not_too_large(&mut self, of: &Expr, value: Val, table: &Table) -> Val {
         proof! { old(self).lemma_aside_self(); }
-        if is_too_large(value.term.draft()) {
+        if is_too_large_a_choice(value.term.draft()) {
             self.session.too_large(of.at.span);
             proof_decl! { let ghost cut = *self; }
             proof! { self.lemma_aside_large(*old(self)); }
