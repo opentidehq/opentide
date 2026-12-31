@@ -7,7 +7,8 @@ use super::super::*;
 
 #[verus_verify]
 impl Lowerer<'_> {
-    /// Stated and not proved yet: `sort()`, `table()`, `head()` and `tail()`.
+    /// Stated and not proved yet: `head()` and `tail()`, and a `sort()` or a `table()` that
+    /// `steps/calls/orders.rs` does not prove: one whose last key is the time, or a box.
     // unproved(pending #5245): stated under `pending_holds`
     #[verus_verify(external_body)]
     #[verus_spec(
@@ -25,7 +26,7 @@ impl Lowerer<'_> {
                 (sort_means(old(self).query@, old(flow).cols.layout(), *call, old(self).depth as nat, s, final(flow).cols.layout()) || is_box(s))
                     && final(flow).may() == #[trigger] behind(old(flow).may(), s),
     )]
-    pub(in crate::cql) fn sort_entry(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    pub(in crate::cql) fn sort_rest(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         match call.name.as_str() {
             "sort" => self.sort(call, flow, at),
             "table" => self.table(call, flow, at),
