@@ -3,7 +3,7 @@
 //!
 //! A column with a list of one value is read as that value, where the meaning of a
 //! language has the list. What is proved here is that a row which asks for such an
-//! argument only where a list is read ([`reads_lists_at`], [`some_reads_lists`]) has
+//! argument only where a list is read (`reads_lists_at`, `some_reads_lists`) has
 //! one value for both (`lemma_row_listed`, `lemma_row_truth_listed`).
 
 use opentide_mir::Kind as Is;
@@ -928,7 +928,7 @@ fn called(t: &Json) -> Option<&str> {
     }
 }
 
-/// [`reads_lists_at`] of a value.
+/// `reads_lists_at` of a value.
 #[verus_spec(r =>
     requires
         sized(*t),
@@ -1016,7 +1016,7 @@ fn has_lists_at(t: &Json, k: usize, gets: bool, deep: usize) -> bool {
 pub const DEEP: usize = 8;
 
 /// Whether a row that is a term asks for its first `k` arguments only where a list is
-/// read ([`reads_lists_at`]).
+/// read (`reads_lists_at`).
 #[must_use]
 #[verus_spec(r =>
     ensures
@@ -1026,7 +1026,7 @@ pub fn has_lists(template: &Template, k: usize, gets: bool) -> bool {
     has_lists_at(template.as_json(), k, gets, DEEP)
 }
 
-/// The same of a row that is a test ([`some_reads_lists`]).
+/// The same of a row that is a test (`some_reads_lists`).
 #[must_use]
 #[verus_spec(r =>
     ensures
