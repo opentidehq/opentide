@@ -32,7 +32,7 @@ pub(super) proof fn lemma_spread_push<A, B>(xs: Seq<A>, x: A, f: spec_fn(A) -> S
 }
 
 /// None gives nothing.
-proof fn lemma_spread_none<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>)
+pub(super) proof fn lemma_spread_none<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>)
     requires
         xs.len() == 0,
     ensures

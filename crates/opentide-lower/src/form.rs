@@ -1612,6 +1612,7 @@ impl Term {
     #[must_use]
     #[verus_spec(r =>
         ensures
+            r.formal() == open_json(*why, formal::Json::Str("any"@)),
             plainly(r.formal()),
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None),

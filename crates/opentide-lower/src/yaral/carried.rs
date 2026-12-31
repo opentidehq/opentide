@@ -250,7 +250,7 @@ fn under(one: &Input, name: &str) -> String {
     ensures
         reads(r, means::Term::Field(name@, None)),
 )]
-fn column_term(name: &str, at: ByteSpan) -> Term {
+pub(super) fn column_term(name: &str, at: ByteSpan) -> Term {
     let bare = Term::field(name, None);
     proof_decl! { let ghost given = bare.formal(); }
     let r = bare.at(at, &[]);
@@ -508,7 +508,7 @@ proof fn lemma_none_stay(row: Record, drop: means::Naming)
 }
 
 /// A column's term has the value of the column.
-proof fn lemma_field_gives(w: World, of: Term, name: Text, s: Scope)
+pub(super) proof fn lemma_field_gives(w: World, of: Term, name: Text, s: Scope)
     requires
         reads(of, means::Term::Field(name, None)),
     ensures

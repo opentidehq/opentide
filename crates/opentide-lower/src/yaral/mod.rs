@@ -85,6 +85,9 @@ mod shape;
 mod shows;
 #[cfg(verus_keep_ghost)]
 mod sifted;
+mod sliding;
+#[cfg(verus_keep_ghost)]
+mod spans;
 #[cfg(verus_keep_ghost)]
 mod spelled;
 mod stamps;
@@ -98,6 +101,7 @@ mod trims;
 #[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
+mod windows;
 mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
