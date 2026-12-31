@@ -8,11 +8,17 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Reply, Scope};
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
+use opentide_semantics::env::{Ask, Reply, Scope, Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_field;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::second;
 #[cfg(verus_keep_ghost)]
@@ -24,7 +30,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::fields::{Input, Raw, Source, typed_by_steps};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{Asked, From, Root, Seen, Step, Typing};
+use super::meaning::asked::{Asked, Defined, From, Root, Seen, Step, Typing, defined};
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{
     column_value, field_value, in_copy, list_at, looked, or_zero, own_column, prefix, read_at,
@@ -44,7 +50,11 @@ use super::spelled::{
 #[cfg(verus_keep_ghost)]
 use super::{Ctx, Lowering, Placeholder};
 #[cfg(verus_keep_ghost)]
-use crate::told::gives;
+use crate::profile::{LowersSays, Profile};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{elsewhere, tidy, tidy_test};
+#[cfg(verus_keep_ghost)]
+use crate::told::{alike, gives};
 
 verus! {
 
@@ -412,8 +422,47 @@ pub(super) open spec fn answers_boxes(q: Asked, w: World) -> bool {
             == Reply::Gives((q.said)(ask.call.name, ask.args))
 }
 
-/// Whether a part is asked of what a place of the module sees: the same
-/// answers, run and query, each variable's rows from where the meaning says,
+/// What the profile's row of a function says that it is, in the words of the meaning.
+pub(super) open spec fn row_says(profile: Profile, name: Text) -> Option<Defined> {
+    if profile.says().rows.contains_key(("function"@, name)) {
+        Some(
+            match profile.says().rows[("function"@, name)].lowers {
+                LowersSays::Term(t) => Defined::Value(t),
+                LowersSays::Test(t) => Defined::Test(t),
+                LowersSays::Box(_) => Defined::Vendor,
+                LowersSays::Code(_) => Defined::Here,
+                LowersSays::Nothing(_) => Defined::Nothing,
+            },
+        )
+    } else {
+        None
+    }
+}
+
+/// What the profile's data is taken to be: the row of each function is what the
+/// meaning names (`defined`), and one that is an expression or a test is one that
+/// [`crate::told::filled`] covers and gives nothing of its own without an argument,
+/// which a test of the profile reads of them all. The row of `math.log` has an open value
+/// of any number in it, which that module does not cover.
+#[verifier::opaque]
+pub(super) open spec fn rows_hold(profile: Profile) -> bool {
+    forall|name: Text|
+        {
+            &&& #[trigger] defined(name) == row_says(profile, name)
+            &&& defined(name) matches Some(Defined::Value(t)) ==> name != "math.log"@ ==> tidy(t)
+                && get(t, "row"@) is None && profile.says().rows[("function"@, name)].absent is None
+            &&& defined(name) matches Some(Defined::Test(t)) ==> tidy_test(t)
+        }
+}
+
+/// The lowerings that the proofs speak of: of this profile, and not under an `any`
+/// or `all`, whose element stands for the path.
+pub(super) open spec fn proved_in(l: Lowering) -> bool {
+    l.quantified is None && rows_hold(*l.profile)
+}
+
+/// Whether a part is asked of what a place of the module sees: nothing was too large
+/// for it, the same answers, run and query, each variable's rows from where the meaning says,
 /// and under each column that the lowering reads the value that the meaning
 /// gives for it.
 pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
@@ -423,6 +472,8 @@ pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scop
     &&& q.search == l.search
     &&& q.grouped == (ctx is Grouped)
     &&& q.query == l.session.source()
+    &&& l.session.large().len() == 0
+    &&& admits(w.module, w.env)
     &&& answers_boxes(q, w)
     &&& fits_counts(ctx, q, w, at)
     &&& l.profile.says().language == "yaral"@
@@ -438,10 +489,69 @@ pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scop
     &&& fits_variables(l, ctx, q, w, at)
 }
 
+/// A column has one value whatever the elements are.
+proof fn lemma_column_stays(
+    w: World,
+    name: Text,
+    side: Option<Text>,
+    at: Scope,
+    here: Scope,
+    v: Value,
+)
+    requires
+        elsewhere(here, at),
+        gives(w, means::Term::Field(name, side), at, v),
+    ensures
+        gives(w, means::Term::Field(name, side), here, v),
+{
+    reveal(gives);
+    broadcast use lemma_field;
+
+    assert(alike(at, at));
+    let x = means::Term::Field(name, side);
+    assert(term(w, x, at) == Ok::<Value, Stop>(v));
+    assert forall|there: Scope| #[trigger] alike(there, here) implies (term(w, x, there) matches Ok(
+        u,
+    ) && u == v) by {}
+}
+
+/// What fits a place fits every other that differs from it in its elements alone.
+pub(super) proof fn lemma_fits_elsewhere(
+    l: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    w: World,
+    at: Scope,
+    here: Scope,
+)
+    requires
+        fits(l, ctx, q, w, at),
+        elsewhere(here, at),
+    ensures
+        fits(l, ctx, q, w, here),
+{
+    assert forall|name: Text, side: Option<Text>, v: Value| #[trigger]
+        gives(w, means::Term::Field(name, side), at, v) implies gives(
+        w,
+        means::Term::Field(name, side),
+        here,
+        v,
+    ) by {
+        lemma_column_stays(w, name, side, at, here, v);
+    }
+    assert forall|path: Path, all: bool| #[trigger] path_fits(l, ctx, q, w, here, path, all) by {
+        assert(path_fits(l, ctx, q, w, at, path, all));
+    }
+    assert forall|path: Path| #[trigger] stage_fits(l, ctx, q, w, here, path) by {
+        assert(stage_fits(l, ctx, q, w, at, path));
+    }
+}
+
 /// Whether a lowering is the one it was, with every column it had and maybe
 /// more.
 pub(super) open spec fn grows(was: Lowering, is: Lowering) -> bool {
     &&& is.session.source() == was.session.source()
+    &&& is.session.large().len() >= was.session.large().len()
     &&& is.search == was.search
     &&& is.profile == was.profile
     &&& is.placeholders == was.placeholders
@@ -965,6 +1075,8 @@ pub(super) open spec fn fits_one(l: Lowering, one: usize, q: Asked, w: World, at
     &&& q.search == l.search
     &&& !q.grouped
     &&& q.query == l.session.source()
+    &&& l.session.large().len() == 0
+    &&& admits(w.module, w.env)
     &&& answers_boxes(q, w)
     &&& l.profile.says().language == "yaral"@
     &&& forall|i: int|

@@ -20,6 +20,8 @@
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Run, RunId, Scope, Site, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form::readers;
@@ -40,7 +42,7 @@ use opentide_semantics::words::Edges;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::fill::{Absent, Given, Hole, filling, hole_of, is_element, once};
+use crate::fill::{Absent, Given, Hole, filling, has, hole_of, is_element, once, suits};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -202,6 +204,25 @@ pub open spec fn row_scope(args: Seq<Value>) -> Scope {
 /// readings of it have one value ([`lemma_row_worth`]).
 pub open spec fn row_term(t: formal::Json, args: nat) -> means::Term {
     choose|x: means::Term| says_term(filled_with(t, references(args)), x)
+}
+
+/// A row that is a term, filled with terms, has the shape of a term: it is one as an
+/// argument of a box too.
+pub proof fn lemma_row_plainly(t: formal::Json, given: Seq<Given>, r: Term)
+    requires
+        tidy(t),
+        get(t, "row"@) is None,
+        suits(t, given),
+        forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal()),
+        r.formal() == filling(t, given),
+    ensures
+        plainly(r.formal()),
+{
+    shape::lemma_filling(t, Spot::Term, Seq::empty(), given);
+    if let Some(hole) = hole_of(t) {
+        assert(has(t, hole));
+    }
+    node::lemma_tidy_plainly(t, formals(given));
 }
 
 /// The same read as a predicate.

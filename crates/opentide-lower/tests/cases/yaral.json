@@ -8144,6 +8144,35 @@
   "quiet": true
  },
  {
+  "name": "a list that a table's row does not have contains nothing",
+  "query": "rule r {\n  events:\n    $e.principal.hostname = %t.host\n    arrays.contains(%t.hosts, \"a\") = false\n  condition:\n    $e\n}",
+  "covers": [
+   "function::arrays.contains"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h"
+     }
+    ]
+   }
+  },
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
   "name": "two events of a search joined on a field that nothing else reads",
   "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$e.principal.hostname = $f.principal.hostname\nselect:\n  $e.principal.hostname",
   "covers": [
