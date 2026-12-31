@@ -20,9 +20,11 @@ mod compared;
 #[cfg(verus_keep_ghost)]
 mod computed;
 mod connected;
+mod constant;
 #[cfg(verus_keep_ghost)]
 mod doubles;
 mod kinds;
+mod known;
 mod listed;
 mod merged;
 mod nulls;
@@ -77,7 +79,7 @@ use crate::told::{
     argument_gives, asks_of_event, each_worth, gives, lemma_box_gives, lemma_plain_gives,
     lemma_truth_tells, of_event, tells, true_when, worth,
 };
-use crate::words::{Case, Truth};
+use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use crate::{made, told};
 use opentide_core::ByteSpan;
@@ -450,27 +452,6 @@ impl Lower<'_> {
             holds,
             has,
             safe: true,
-        }
-    }
-}
-
-#[verus_verify]
-impl Lower<'_> {
-    /// The letter case of a text beside an operator that ignores it. The index
-    /// folds ASCII only, a script every letter; a pattern folds ASCII in both.
-    #[verus_spec(r =>
-        ensures
-            r == if self.reads.script is Some {
-                Case::Simple
-            } else {
-                Case::Ascii
-            },
-    )]
-    pub(super) fn folds(&self) -> Case {
-        if self.reads.script.is_some() {
-            Case::Simple
-        } else {
-            Case::Ascii
         }
     }
 }

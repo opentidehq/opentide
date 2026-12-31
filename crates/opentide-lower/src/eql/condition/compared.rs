@@ -2,7 +2,6 @@
 
 #[cfg(verus_keep_ghost)]
 use super::asked::{compares, followable, followed};
-use super::beside::turns;
 #[cfg(verus_keep_ghost)]
 use super::chain;
 #[cfg(verus_keep_ghost)]
@@ -16,12 +15,11 @@ use super::connected::{answers, lemma_is, lemma_some_of, one_of_them};
 use super::doubles::{equal_asked, is_followed, is_parted, one_zero, order_asked};
 #[cfg(verus_keep_ghost)]
 use super::kinds::is_sound;
-use super::kinds::{Kind, as_indexed, is_above_zero, reads_minus_zero, unsigned};
+use super::kinds::{Kind, as_indexed, reads_minus_zero};
 #[cfg(verus_keep_ghost)]
 use super::listed::lemma_pair;
 #[cfg(verus_keep_ghost)]
 use super::nulls::{constant_answer, field_name, lacking, one_names, sign_of, some_lack};
-use super::nulls::{has_named_run, reads_places_only};
 #[cfg(verus_keep_ghost)]
 use super::planned::lemma_scaled_none;
 use super::planned::texts_in_order;
@@ -37,15 +35,15 @@ use super::script::{Number, signed};
 use super::script::{all_optional, views, went_on};
 #[cfg(verus_keep_ghost)]
 use super::script::{columns_of, keeps_sound};
+use super::shape::written;
 #[cfg(verus_keep_ghost)]
 use super::shape::{
     any_mapped, is_sure, lemma_anywhere_names, lemma_more, lemma_names, lemma_no_field,
     lemma_null_written, lemma_planned_null, lemma_sure_mapped, lemma_unmapped, null_before,
 };
-use super::shape::{is_negated, written};
 use super::{
-    Cond, Lower, Nulls, fields_in, has_null, holds_of, is_condition, is_field, is_minus_zero,
-    is_null, is_remainder, literal_of, mirrored, nulls_in, numbers_in_order, reads_a_field,
+    Cond, Lower, Nulls, fields_in, has_null, holds_of, is_condition, is_minus_zero, is_null,
+    is_remainder, literal_of, mirrored, nulls_in, numbers_in_order, reads_a_field,
     reads_a_sure_field, truth, without_plus,
 };
 #[cfg(verus_keep_ghost)]
@@ -54,6 +52,8 @@ use super::{asked_of, renamed, truth_of};
 use crate::eql::admits;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning;
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::conditions::is_condition as is_truth;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::only_places;
 #[cfg(verus_keep_ghost)]
@@ -64,8 +64,6 @@ use crate::eql::meaning::conditions::{
     unordered, unplussed, unsure_constant,
 };
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
-#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{are_picks, literal_in, names_a_field, needed, reads, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{
@@ -73,19 +71,19 @@ use crate::eql::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::of_a_kind;
-use crate::eql::value::{Literal, Reading, java_double};
+use crate::eql::value::{Literal, Reading};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Op, Predicate, Term};
-use crate::index::{Order, Val, equal, ordered, test};
+use crate::form::{Predicate, Term};
+use crate::index::{Order, Val, equal, ordered};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{
     Stands, Written, all_stand, beside, compared, is_beside, is_literal, is_one, is_ranged, itself,
     op_of, stands,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{each_says, plainly, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, true_when};
 #[cfg(verus_keep_ghost)]
@@ -93,7 +91,7 @@ use crate::told::{second, there, worth};
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{Calc, Expr, Says, Sign};
+use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
@@ -113,7 +111,7 @@ use vstd::prelude::*;
 /// Whether both types are known and only one is of numbers, of texts or of
 /// truth values. A field whose type nobody gave may be of any.
 #[verus_spec(r => ensures r == meaning::conditions::of_other_kinds(a, b))]
-const fn of_other_kinds(a: Ty, b: Ty) -> bool {
+pub(super) const fn of_other_kinds(a: Ty, b: Ty) -> bool {
     !matches!(a, Ty::Unknown)
         && !matches!(b, Ty::Unknown)
         && !matches!(
@@ -133,7 +131,7 @@ const fn of_other_kinds(a: Ty, b: Ty) -> bool {
         r == anywhere(*node, unsure_constant()),
     decreases node,
 )]
-fn is_unsure(node: &Expr) -> bool {
+pub(super) fn is_unsure(node: &Expr) -> bool {
     match &node.says {
         Says::Call { name, .. } => {
             if name.as_str() == "indexOf" {
@@ -176,128 +174,6 @@ fn is_unsure(node: &Expr) -> bool {
         n += 1;
     }
     false
-}
-
-/// The text that a side is, where the query writes all that it is made of: a text, or
-/// `concat` and `string` of texts and whole numbers.
-fn folded_text(node: &Expr) -> Option<String> {
-    if let Some(Literal::Text(text)) = literal_of(node) {
-        return Some(text);
-    }
-    let Says::Call { name, args, .. } = &node.says else {
-        return None;
-    };
-    if name != "concat" && !(name == "string" && args.len() == 1) {
-        return None;
-    }
-    let mut all = String::new();
-    for arg in args {
-        match fold_number(arg) {
-            Some(Folded::Whole(n)) => all.push_str(&n.to_string()),
-            Some(Folded::Real(_)) => return None,
-            None => all.push_str(&folded_text(arg)?),
-        }
-    }
-    Some(all)
-}
-
-/// Whether the query writes a text with a character of U+E000 or above anywhere in it.
-// unproved(no-promise): it is a test of the query's own text, and the meaning boxes by the
-// value that the query computes, which this over-approximates
-#[verus_verify(external_body)]
-fn has_high_text(node: &Expr) -> bool {
-    if let Says::Text(text) = &node.says
-        && text.chars().any(|c| c >= '\u{E000}')
-    {
-        return true;
-    }
-    node.parts().into_iter().any(has_high_text)
-}
-
-/// What a number the query computes of numbers it writes is, where that is known: `+`, `-`
-/// and `*` of numbers, `/` of a number that is not whole by one that is not 0, the signs
-/// before them, and `length` of a text that is known, as Java computes them.
-fn folded(node: &Expr) -> Option<Literal> {
-    let number = fold_number(node)?;
-    Some(match number {
-        Folded::Whole(n) => Literal::Int(n),
-        Folded::Real(x) => Literal::Real(x, java_double(x)),
-    })
-}
-
-#[derive(Clone, Copy)]
-enum Folded {
-    Whole(i64),
-    Real(f64),
-}
-
-impl Folded {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Java widens a long in the same way"
-    )]
-    fn real(self) -> f64 {
-        match self {
-            Self::Whole(n) => n as f64,
-            Self::Real(x) => x,
-        }
-    }
-}
-
-fn fold_number(node: &Expr) -> Option<Folded> {
-    const SMALL: u64 = 1 << 24;
-    let made = match &node.says {
-        Says::Signed { minus, of } => {
-            let inner = fold_number(of)?;
-            match (minus, inner) {
-                (false, inner) => inner,
-                (true, Folded::Whole(n)) => Folded::Whole(n.checked_neg()?),
-                (true, Folded::Real(x)) => Folded::Real(-x),
-            }
-        }
-        Says::Math(first, rest) => {
-            let mut all = fold_number(first)?;
-            for (calc, next) in rest {
-                let next = fold_number(next)?;
-                all = match (calc, all, next) {
-                    (Calc::Add, Folded::Whole(a), Folded::Whole(b)) => {
-                        Folded::Whole(a.checked_add(b)?)
-                    }
-                    (Calc::Subtract, Folded::Whole(a), Folded::Whole(b)) => {
-                        Folded::Whole(a.checked_sub(b)?)
-                    }
-                    (Calc::Multiply, Folded::Whole(a), Folded::Whole(b)) => {
-                        Folded::Whole(a.checked_mul(b)?)
-                    }
-                    (Calc::Add, a, b) => Folded::Real(a.real() + b.real()),
-                    (Calc::Subtract, a, b) => Folded::Real(a.real() - b.real()),
-                    (Calc::Multiply, a, b) => Folded::Real(a.real() * b.real()),
-                    (Calc::Divide, a, b)
-                        if !(matches!(a, Folded::Whole(_)) && matches!(b, Folded::Whole(_)))
-                            && b.real() != 0.0 =>
-                    {
-                        Folded::Real(a.real() / b.real())
-                    }
-                    _ => return None,
-                };
-            }
-            all
-        }
-        Says::Call { name, args, .. } if name == "length" && args.len() == 1 => {
-            let text = folded_text(&args[0])?;
-            Folded::Whole(i64::try_from(text.encode_utf16().count()).ok()?)
-        }
-        _ => match literal_of(node)? {
-            Literal::Int(n) => Folded::Whole(n),
-            Literal::Real(x, _) => Folded::Real(x),
-            _ => return None,
-        },
-    };
-    match made {
-        Folded::Whole(n) if n.unsigned_abs() >= SMALL => None,
-        Folded::Real(x) if !x.is_finite() => None,
-        made => Some(made),
-    }
 }
 
 /// Whether only the index says what a field is beside such a reading, which where the
@@ -595,7 +471,10 @@ impl Lower<'_> {
             lemma_followable(*old(self), *left, sign, *right);
             assert forall|q: Asked, w: World, at: Scope|
                 #![trigger old(self).fits(q, w, at)]
-                old(self).fits(q, w, at) implies !anywhere(*left, scaled_field(q)) by {
+                old(self).fits(q, w, at) implies !anywhere(*left, scaled_field(q)) && !anywhere(
+                    *right,
+                    scaled_field(q),
+                ) by {
                 assert(self.fits(q, w, at));
             }
         }
@@ -990,7 +869,6 @@ impl Lower<'_> {
                     sign,
                     itself(literal.means()),
                 ),
-            literal_in(*right) matches Some(w) && !(w is Null),
         ensures
             followed(*old(self), *final(self)),
             forall|q: Asked, w: World, at: Scope|
@@ -1049,7 +927,7 @@ impl Lower<'_> {
         }
         let holds = self.literal_beside(left, &of, zeros, sign, &literal, minus);
         proof_decl! { let ghost (last, asker) = (holds, *self); }
-        let r = self.concluded(left, right, sign, holds);
+        let r = self.concluded(left, sign, holds);
         proof! {
             lemma_beside_computed(*old(self), start, read, asker, *left, sign, written, of.ty, term, carried, last, r);
         }
@@ -1102,12 +980,11 @@ impl Lower<'_> {
     #[verus_spec(r =>
         requires
             old(self).reads.script is Some,
-            literal_in(*right) matches Some(w) && !(w is Null),
         ensures
             followed(*old(self), *final(self)),
             concludes(*old(self), r, *left, sign, holds),
     )]
-    fn concluded(&mut self, left: &Expr, right: &Expr, sign: Sign, holds: Predicate) -> Cond {
+    fn concluded(&mut self, left: &Expr, sign: Sign, holds: Predicate) -> Cond {
         proof_decl! { let ghost last = holds; }
         let found = self.answered(holds, false);
         proof_decl! { let ghost (was, asker) = (found, *self); }
@@ -1121,13 +998,9 @@ impl Lower<'_> {
                 safe: true,
             }
         } else {
-            self.of_constants(found, &[left, right], false)
+            self.of_one_constant(found, left)
         };
         proof! {
-            let of = seq![left, right];
-            lemma_literal_no_name(*right);
-            assert(of[0] == left && of[1] == right);
-            assert(!names_a_field(*left) ==> !one_names(of));
             assert forall|q: Asked, w: World, at: Scope, t: bool|
                 #![trigger old(self).fits(q, w, at), true_when(w, was.holds, at, t)]
                 old(self).fits(q, w, at) && true_when(w, was.holds, at, t) && (
@@ -1135,10 +1008,43 @@ impl Lower<'_> {
                     w, r, at, concluded_answer(q, *left, sign, t)) by {
                 assert(asker.fits(q, w, at));
                 assert(answers(w, was, at, Some(t)));
-                if is_order(sign) && !names_a_field(*left) {
-                    lemma_two_constants(q, left, right);
-                    assert(answers(w, r, at, constant_answer(q, of, false, t)));
-                }
+            }
+        }
+        r
+    }
+
+    /// The same condition where what it asks is a constant: no answer where it has no value.
+    #[verus_spec(r =>
+        requires
+            !names_a_field(*left),
+        ensures
+            followed(*old(self), *final(self)),
+            forall|q: Asked, w: World, at: Scope, t: bool|
+                #![trigger old(self).fits(q, w, at), true_when(w, found.holds, at, t)]
+                old(self).fits(q, w, at) && true_when(w, found.holds, at, t) ==> answers(
+                    w,
+                    r,
+                    at,
+                    if there(meaning::conditions::constant(q, *left)) {
+                        Some(t)
+                    } else {
+                        None
+                    },
+                ),
+    )]
+    fn of_one_constant(&mut self, found: Cond, left: &Expr) -> Cond {
+        // What the answer of one is is a lemma's to say.
+        verus_exec_expr! { { hide(constant_answer); hide(one_names); hide(answers); hide(true_when); } };
+        proof_decl! { let ghost was = found; }
+        let of = [left];
+        let r = self.of_constants(found, &of, false);
+        proof! {
+            lemma_one_constant(of@, left);
+            assert forall|q: Asked, w: World, at: Scope, t: bool|
+                #![trigger old(self).fits(q, w, at), true_when(w, was.holds, at, t)]
+                old(self).fits(q, w, at) && true_when(w, was.holds, at, t) implies answers(w, r, at,
+                    if there(meaning::conditions::constant(q, *left)) { Some(t) } else { None }) by {
+                assert(answers(w, r, at, constant_answer(q, of@, false, t)));
             }
         }
         r
@@ -1285,15 +1191,7 @@ impl Lower<'_> {
                     assert(true_when(w, first, at, is_apart));
                     assert(true_when(w, is_zero, at, is_equal));
                     assert(true_when(w, last, at, below_zero == below));
-                    lemma_pair(w, second_one, seq![is_zero, last], at, is_equal, below_zero == below);
-                    let hold = seq![is_apart, is_equal && below_zero == below];
-                    let of_all = seq![first, second_one];
-                    assert forall|i: int| 0 <= i < of_all.len() implies true_when(w, #[trigger] of_all[i], at, hold[i]) by {}
-                    lemma_some_of(w, r, of_all, at, hold);
-                    assert(one_of_them(hold) == (is_apart || is_equal && below_zero == below)) by {
-                        assert(hold[0] == is_apart);
-                        assert(hold[1] == (is_equal && below_zero == below));
-                    }
+                    lemma_apart_or_zero(w, r, seq![first, second_one], seq![is_zero, last], at, is_apart, is_equal, below_zero == below);
                 }
             }
         }
@@ -1436,131 +1334,6 @@ impl Lower<'_> {
         }
         r
     }
-
-    /// A comparison with what the query computes from literals.
-    // unproved(pending #5241): what is proved over it rests on this contract
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        requires
-            !is_truth(*left),
-            !nulls_within(*right),
-            !names_a_field(*right),
-            literal_in(*right) is None,
-            followable(*old(self), *left, sign, *right),
-            !unordered(*left, sign),
-            forall|q: Asked, w: World, at: Scope|
-                #![trigger old(self).fits(q, w, at)]
-                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
-        ensures
-            followed(*old(self), *final(self)),
-            compares(*old(self), r, *left, sign, *right),
-    )]
-    pub(super) fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
-        let reads = reads_a_field(left);
-        let left = if reads { without_plus(left) } else { left };
-        // What is a constant where no index has the optional places that it reads.
-        if reads_places_only(left)
-            || !reads && literal_of(left).is_none() && has_named_run(left)
-            || self.is_minus_zero_unknown(left, right)
-        {
-            return self.not_followed(left, right, sign);
-        }
-        // What is solved for beside a number that the query computes is not said.
-        if reads && self.taken_over(unsigned(left), sign, right, None).is_some() {
-            return self.not_followed(left, right, sign);
-        }
-        // Beside a field the index is asked, and the number the query computes is the
-        // one it writes: which zero it is goes over with the sign. A script's side is
-        // not followed in that. A text goes over only beside a field whose type nobody
-        // gave: its mapping says what `n == concat("1")` finds, as of a literal.
-        let fold = if !is_field(unsigned(left)) {
-            None
-        } else if self.kind(unsigned(left)) == Kind::Unknown {
-            folded(right).or_else(|| folded_text(right).map(Literal::Text))
-        } else {
-            folded(right)
-        };
-        // Elasticsearch may plan another constant than the script computes.
-        if is_unsure(right) {
-            return self.not_followed(left, right, sign);
-        }
-        // The index reads it as a `float`, which rounds what a script computes from whole
-        // numbers too (`f == 4096 * 4096 + 1` finds 16777216); and Elasticsearch takes a
-        // sign over.
-        let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
-        let turned = matches!(left.says, Says::Signed { minus: true, .. });
-        let turned = turned && !is_above_zero(right, false);
-        if rounded || (turned && fold.is_none() && self.kind(right) != Kind::Whole) {
-            return self.not_followed(left, right, sign);
-        }
-        self.start(!is_field(left));
-        self.reads.signs = true;
-        let of = self.number(left);
-        let to = self.number(right);
-        // Elasticsearch reads what it has computed as a literal of the other
-        // side's type, which a script does not.
-        if of_other_kinds(of.val.ty, to.val.ty) {
-            return self.not_followed(left, right, sign);
-        }
-        // A minus before a side beside a truth value or a computed text fails the search.
-        if is_negated(left) && matches!(to.val.ty, Ty::Text | Ty::Bool) {
-            return self.not_followed(left, right, sign);
-        }
-        // Texts a script computes are ordered by UTF-16 units, which the module cannot
-        // do, beside a text with a character of U+E000 or above.
-        if !matches!(sign, Sign::Eq | Sign::Ne)
-            && matches!(to.val.ty, Ty::Text)
-            && !is_field(unsigned(left))
-            && has_high_text(right)
-        {
-            return self.not_followed(left, right, sign);
-        }
-        // What the query computes from what it writes is known: it is that literal.
-        if let Some(literal) = fold {
-            return self.beside_literal(left, right, sign, literal);
-        }
-        // The mapping of a field whose type nobody gave says how the index reads a constant,
-        // which the module is not told of one that is not known here: `s > 5 / 2` finds the
-        // texts after "2".
-        if is_field(unsigned(left)) && matches!(self.kind(unsigned(left)), Kind::Unknown) {
-            return self.not_followed(left, right, sign);
-        }
-        // Which zero it is beside is not followed.
-        if to.sign.is_some() || (of.sign.is_some() && !is_above_zero(right, false)) {
-            return self.not_followed(left, right, sign);
-        }
-        if matches!(sign, Sign::Eq | Sign::Ne) {
-            let is = test(of.val.term, Op::Eq(None), vec![to.val.term]);
-            let is = self.answered(is, false);
-            return Self::turned(is, sign == Sign::Ne);
-        }
-        let holds = test(of.val.term, order(sign).op(), vec![to.val.term]);
-        let of = self.answered(holds, true);
-        self.of_constants(of, &[left, right], false)
-    }
-
-    /// Whether a field whose type nobody gave stands beside minus zero, as it is written or
-    /// computed, and after the signs before it have turned it.
-    // unproved(no-promise): it reads the query's signs and numbers for a box that the meaning
-    // names (`minus_zero_unknown`)
-    #[verus_verify(external_body)]
-    fn is_minus_zero_unknown(&self, left: &Expr, right: &Expr) -> bool {
-        if !matches!(unsigned(left).says, Says::Field { .. })
-            || self.kind(unsigned(left)) != Kind::Unknown
-        {
-            return false;
-        }
-        let number = folded(right).or_else(|| folded_text(right).map(Literal::Text));
-        if number.as_ref().is_some_and(reads_minus_zero) {
-            return true;
-        }
-        let number = if turns(left) {
-            number.and_then(|number| number.negative())
-        } else {
-            number
-        };
-        number.as_ref().is_some_and(is_minus_zero)
-    }
 }
 
 verus! {
@@ -1579,19 +1352,48 @@ spec fn equal_so(w: World, x: MeansValue, v: MeansValue, minus: bool, under: Opt
     )
 }
 
-/// A constant and a literal lack a value where the constant does.
-proof fn lemma_two_constants(q: Asked, left: &Expr, right: &Expr)
+/// A constant alone lacks a value where it has none.
+proof fn lemma_one_constant(of: Seq<&Expr>, left: &Expr)
     requires
-        literal_in(*right) matches Some(w) && !(w is Null),
+        of.len() == 1,
+        of[0] == left,
+        !names_a_field(*left),
     ensures
-        some_lack(q, seq![left, right]) == !there(meaning::conditions::constant(q, *left)),
+        !one_names(of),
+        forall|q: Asked, t: bool| #[trigger]
+            constant_answer(q, of, false, t) == if there(meaning::conditions::constant(q, *left)) {
+                Some(t)
+            } else {
+                None
+            },
 {
-    let of = seq![left, right];
-    assert(of[0] == left && of[1] == right);
-    assert(!lacking(q, of, 1));
-    if !there(meaning::conditions::constant(q, *left)) {
-        assert(lacking(q, of, 0));
+    hide(constant_answer);
+    assert forall|q: Asked, t: bool| #[trigger]
+        constant_answer(q, of, false, t) == if there(meaning::conditions::constant(q, *left)) {
+            Some(t)
+        } else {
+            None
+        } by {
+        lemma_one_answer(q, of, left, t);
     }
+}
+
+/// The same of one place in the module.
+proof fn lemma_one_answer(q: Asked, of: Seq<&Expr>, left: &Expr, t: bool)
+    requires
+        of.len() == 1,
+        of[0] == left,
+    ensures
+        constant_answer(q, of, false, t) == if there(meaning::conditions::constant(q, *left)) {
+            Some(t)
+        } else {
+            None
+        },
+{
+    // What the constant comes to says nothing here.
+    hide(meaning::conditions::constant);
+    assert(lacking(q, of, 0) == !there(meaning::conditions::constant(q, *left)));
+    assert(some_lack(q, of) == lacking(q, of, 0));
 }
 
 /// A test that says so of each value asks what is asked of a script.
@@ -1703,6 +1505,47 @@ proof fn lemma_one_reading(
     assert(ss[0] == Stands::Value(v));
     assert(is_beside(e, own, now, x, ty, order, v, ss[0]) == compared(e, own, op_of(order), x, v));
     assert(is_one(e, own, x, ty, v, ss[0]) == compared(e, own, means::Op::Eq, x, v));
+}
+
+/// An order that a sign decides at zero: one that is strict, or both that it is equal and
+/// that the sign is the one asked.
+proof fn lemma_apart_or_zero(
+    w: World,
+    r: Predicate,
+    either: Seq<Predicate>,
+    both: Seq<Predicate>,
+    at: Scope,
+    apart: bool,
+    equal: bool,
+    signed: bool,
+)
+    requires
+        either.len() == 2,
+        both.len() == 2,
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && each_says(either, ps)),
+        forall|p: means::Predicate| #[trigger]
+            says(either[1].formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                both,
+                ps,
+            )),
+        true_when(w, either[0], at, apart),
+        true_when(w, both[0], at, equal),
+        true_when(w, both[1], at, signed),
+    ensures
+        true_when(w, r, at, apart || equal && signed),
+{
+    lemma_pair(w, either[1], both, at, equal, signed);
+    let hold = seq![apart, equal && signed];
+    assert forall|i: int| 0 <= i < either.len() implies true_when(
+        w,
+        #[trigger] either[i],
+        at,
+        hold[i],
+    ) by {}
+    lemma_some_of(w, r, either, at, hold);
+    assert(hold[0] == apart);
+    assert(hold[1] == (equal && signed));
 }
 
 /// An order that needs no sign.

@@ -586,7 +586,7 @@ proof fn lemma_made_boxed(
 }
 
 /// The names of the functions of texts differ.
-proof fn lemma_text_names()
+pub(super) proof fn lemma_text_names()
     ensures
         "string"@ != "concat"@,
         "string"@ != "length"@,
@@ -5031,7 +5031,7 @@ pub(super) proof fn lemma_no_reads(of: Expr)
     }
 }
 
-proof fn lemma_no_run_reads(of: Seq<(Calc, Expr)>)
+pub(super) proof fn lemma_no_run_reads(of: Seq<(Calc, Expr)>)
     requires
         !run_names(of),
     ensures
@@ -5047,7 +5047,7 @@ proof fn lemma_no_run_reads(of: Seq<(Calc, Expr)>)
     }
 }
 
-proof fn lemma_no_all_reads(of: Seq<Expr>)
+pub(super) proof fn lemma_no_all_reads(of: Seq<Expr>)
     requires
         !some_names(of),
     ensures
@@ -8595,7 +8595,7 @@ proof fn lemma_call_boxed(
 
 // A call of arithmetic -------------------------------------------------------
 /// A function of arithmetic has the name of none of the others.
-proof fn lemma_calculation_name(name: Seq<char>)
+pub(super) proof fn lemma_calculation_name(name: Seq<char>)
     requires
         calc_of(name) is Some,
     ensures
@@ -8798,7 +8798,7 @@ proof fn lemma_two_stops(q: Asked, args: Seq<Expr>, p: Seq<Value>, place: bool)
 }
 
 /// What a call of two numbers reads, and what type it is.
-proof fn lemma_calculation_shape(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>)
+pub(super) proof fn lemma_calculation_shape(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>)
     requires
         of.says matches Says::Call { name, args: a, .. } && calc_of(name@) == Some(calc) && a@
             == args,
@@ -8827,7 +8827,13 @@ proof fn lemma_calculation_shape(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>
 }
 
 /// What a call of two numbers computes.
-proof fn lemma_calculation_value(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>, p: Seq<Value>)
+pub(super) proof fn lemma_calculation_value(
+    q: Asked,
+    of: Expr,
+    calc: Calc,
+    args: Seq<Expr>,
+    p: Seq<Value>,
+)
     requires
         of.says matches Says::Call { name, args: a, .. } && calc_of(name@) == Some(calc) && a@
             == args,
@@ -8855,7 +8861,7 @@ proof fn lemma_calculation_value(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>
 }
 
 /// Where a call of two numbers stops the script.
-proof fn lemma_calculation_stops(
+pub(super) proof fn lemma_calculation_stops(
     q: Asked,
     of: Expr,
     calc: Calc,
@@ -8882,7 +8888,13 @@ proof fn lemma_calculation_stops(
 
 /// The sign of a call of two numbers.
 #[verifier::spinoff_prover]
-proof fn lemma_calculation_sign(q: Asked, of: Expr, calc: Calc, args: Seq<Expr>, p: Seq<Value>)
+pub(super) proof fn lemma_calculation_sign(
+    q: Asked,
+    of: Expr,
+    calc: Calc,
+    args: Seq<Expr>,
+    p: Seq<Value>,
+)
     requires
         of.says matches Says::Call { name, args: a, .. } && calc_of(name@) == Some(calc) && a@
             == args,

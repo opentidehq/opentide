@@ -360,7 +360,7 @@ impl Lowering<'_, '_> {
             part.is matches Kind::Compare(left, _, right, _) ==> {
                 &&& r is None ==> *final(self) == *old(self)
                 &&& r is Some ==> counts_rows(*old(self), *left) || counts_rows(*old(self), *right)
-                &&& simple(*part) ==> grows(*old(self), *final(self))
+                &&& grows(*old(self), *final(self))
             },
             part.is is Variable || part.is is Count ==> tells_named(*old(self), *final(self), r, ctx, *part),
     )]
