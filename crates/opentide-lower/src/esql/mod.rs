@@ -56,6 +56,8 @@ mod keyed_proof;
 mod known_proof;
 #[cfg(verus_keep_ghost)]
 mod like_proof;
+#[cfg(verus_keep_ghost)]
+mod limited_proof;
 mod lists;
 #[cfg(verus_keep_ghost)]
 mod lists_proof;

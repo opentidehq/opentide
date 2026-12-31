@@ -28,12 +28,16 @@ use super::compared::is_in;
 use super::compared_proof::held;
 use super::expr::{Lower, Rank, Stands, terms, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{cols_of, extends, fits_64, keeps, mapping_of, typed, whole_literal};
+use super::fits::{
+    all_proved, cols_of, extends, fits_64, keeps, mapping_of, typed, whole_literal, written_only,
+};
 #[cfg(verus_keep_ghost)]
 use super::keyed_proof::{
     asked_way, engine_key, key_of, key_ready, lemma_end_worth, lemma_low_worth, lemma_own_key,
     lemma_text_there, low_of, own_key,
 };
+#[cfg(verus_keep_ghost)]
+use super::limited_proof::{covers_limit, lemma_gives_limit_by, limit_by_step};
 use super::lists::some_here;
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::{lemma_listing, lemma_open_worth};
@@ -573,39 +577,91 @@ impl Lower<'_> {
         made
     }
 
-    /// `LIMIT n BY …`, or one whose number is not read.
+    /// A `LIMIT` whose number is not read: a question to the engine.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
     )]
-    fn limit_other(
-        &mut self,
-        plan: Plan,
-        count: Val,
-        most: Option<u32>,
-        keys: &[Expr],
-        pipe: &Pipe,
-    ) -> Plan {
-        let Some(count) = most else {
-            let args = vec![Argument::Of(count.term)];
-            let of = Boxed::new("LIMIT", Why::Unresolved, args);
-            return Plan::boxed(of, vec![plan], BoxRows::Some).sets(Vec::new());
+    fn limit_unread(&mut self, plan: Plan, count: Val) -> Plan {
+        let args = vec![Argument::Of(count.term)];
+        let of = Boxed::new("LIMIT", Why::Unresolved, args);
+        Plan::boxed(of, vec![plan], BoxRows::Some).sets(Vec::new())
+    }
+
+    /// `LIMIT n BY …`: the first rows of each key, in the order of the last `SORT`.
+    #[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            forall|h: How, series: bool, may: spec_fn(Flow) -> bool, of: Expr|
+                #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(pipe.turns(), may)), whole_literal(of)]
+                old(self).aggs is None && keys@.len() > 0 && all_proved(keys@)
+                    && (forall|i: int| 0 <= i < keys@.len() ==> !written_only(#[trigger] keys@[i]))
+                    && of.says is Number && whole_literal(of) == Some(count as int)
+                    && h.t.text == old(self).text@ && h.named.is_prefix_of(old(self).s.named())
+                    && gives(plan.formal(), h, cols_of(old(self).env), series, turned(pipe.turns(), may))
+                    && covers_limit(plan.formal(), h, cols_of(old(self).env), keys@) ==> {
+                    let more = How { t: h.t, named: final(self).s.named() };
+                    &&& gives(
+                        r.formal(),
+                        more,
+                        cols_of(old(self).env),
+                        series,
+                        turned(pipe.turns(), then(may, limit_by_step(h.t, of, keys@))),
+                    )
+                    &&& tidy(plan.formal(), h, cols_of(old(self).env)) ==> tidy(r.formal(), more, cols_of(old(self).env))
+                },
+    )]
+    fn limit_by(&mut self, plan: Plan, count: u32, keys: &[Expr], pipe: &Pipe) -> Plan {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost input = plan.formal();
+            let ghost cols = cols_of(self.env);
+        }
+        let nowhere = Stands {
+            choosing: false,
+            several: false,
+            under_not: false,
         };
-        let keys = terms(self.values(keys, Stands::default()));
-        plan.keep(
-            Limit::stated(count),
-            Keys::by(keys, MissingKey::Same),
-            pipe.order(),
-        )
+        let values = self.values(keys, nowhere);
+        proof_decl! { let ghost given = values@; }
+        let per = terms(values);
+        proof_decl! { let ghost terms_of = per@; }
+        let order = pipe.order();
+        proof_decl! { let ghost turns = order; }
+        let made = plan.keep(Limit::stated(count), Keys::by(per, MissingKey::Same), order);
+        proof! {
+            assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool, of: Expr|
+                #![trigger gives(input, h, cols, series, turned(pipe.turns(), may)), whole_literal(of)]
+                before.aggs is None && keys@.len() > 0 && all_proved(keys@)
+                    && (forall|i: int| 0 <= i < keys@.len() ==> !written_only(#[trigger] keys@[i]))
+                    && of.says is Number && whole_literal(of) == Some(count as int)
+                    && h.t.text == before.text@ && h.named.is_prefix_of(before.s.named())
+                    && gives(input, h, cols, series, turned(pipe.turns(), may))
+                    && covers_limit(input, h, cols, keys@) implies {
+                    let more = How { t: h.t, named: self.s.named() };
+                    &&& gives(made.formal(), more, cols, series, turned(pipe.turns(), then(may, limit_by_step(h.t, of, keys@))))
+                    &&& tidy(input, h, cols) ==> tidy(made.formal(), more, cols)
+                } by {
+                lemma_prefix(h.named, before.s.named(), self.s.named());
+                lemma_by_members(made.formal(), input, count.formal(), terms_of, turns);
+                lemma_gives_limit_by(
+                    before, given, of, keys@, input, turns, pipe.turns(), count, made.formal(), h,
+                    How { t: h.t, named: self.s.named() }, series, may,
+                );
+            }
+        }
+        made
     }
 
     /// `LIMIT`: the first rows, in the order of the last `SORT`.
     ///
     /// For every table that its input may give, put in an order that the sort allows,
     /// it gives the first rows of it: [`stages::limit_command`], and any of them where
-    /// the query has no order there. The meaning of a `LIMIT n BY …` is not claimed.
+    /// the query has no order there; with `BY …`, those of each key
+    /// ([`stages::limited_by`](super::stages::limited_by)).
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
@@ -625,7 +681,27 @@ impl Lower<'_> {
                             cols_of(old(self).env),
                             series,
                             turned(old(pipe).turns(), then(may, limit_step(h.t, *count))),
+                        ) && (tidy(plan.formal(), h, cols_of(old(self).env))
+                            ==> tidy(r.formal(), h, cols_of(old(self).env)))
+            },
+            is_limit_by(*old(self), *count, keys@) ==> {
+                &&& final(pipe).most == old(pipe).most
+                &&& forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(old(pipe).turns(), may))]
+                    h.t.text == old(self).text@ && h.named == old(self).s.named()
+                        && gives(plan.formal(), h, cols_of(old(self).env), series, turned(old(pipe).turns(), may))
+                        && covers_limit(plan.formal(), h, cols_of(old(self).env), keys@) ==> {
+                        let more = How { t: h.t, named: final(self).s.named() };
+                        &&& gives(
+                            r.formal(),
+                            more,
+                            cols_of(old(self).env),
+                            series,
+                            turned(old(pipe).turns(), then(may, limit_by_step(h.t, *count, keys@))),
                         )
+                        &&& tidy(plan.formal(), h, cols_of(old(self).env))
+                            ==> tidy(r.formal(), more, cols_of(old(self).env))
+                    }
             },
     )]
     pub(super) fn limit(
@@ -671,10 +747,29 @@ impl Lower<'_> {
             _ => None,
         };
         let Some(most) = most else {
-            return self.limit_other(plan, number, None, keys, pipe);
+            return self.limit_unread(plan, number);
         };
         if !keys.is_empty() {
-            return self.limit_other(plan, number, Some(most), keys, pipe);
+            proof_decl! { let ghost mid = *self; }
+            let made = self.limit_by(plan, most, keys, pipe);
+            proof! {
+                if is_limit_by(before, *count, keys@) {
+                    assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
+                        #![trigger gives(input, h, cols_of(before.env), series, turned(by, may))]
+                        h.t.text == before.text@ && h.named == before.s.named()
+                            && gives(input, h, cols_of(before.env), series, turned(by, may))
+                            && covers_limit(input, h, cols_of(before.env), keys@) implies {
+                            let more = How { t: h.t, named: self.s.named() };
+                            &&& gives(made.formal(), more, cols_of(before.env), series, turned(by, then(may, limit_by_step(h.t, *count, keys@))))
+                            &&& tidy(input, h, cols_of(before.env)) ==> tidy(made.formal(), more, cols_of(before.env))
+                        } by {
+                        assert(extends(before, mid));
+                        assert(gives(input, h, cols_of(mid.env), series, turned(by, may)));
+                        assert(whole_literal(*count) == Some(most as int));
+                    }
+                }
+            }
+            return made;
         }
         pipe.at_most(most);
         let order = pipe.order();
@@ -692,7 +787,7 @@ impl Lower<'_> {
                         cols_of(before.env),
                         series,
                         turned(by, then(may, limit_step(h.t, *count))),
-                    ) by {
+                    ) && (tidy(input, h, cols_of(before.env)) ==> tidy(made.formal(), h, cols_of(before.env))) by {
                     lemma_gives_limit(
                         input, turns, by, *count, most, made.formal(), h, cols_of(before.env), series, may,
                     );
@@ -719,7 +814,8 @@ impl Lower<'_> {
                         cols_of(old(self).env),
                         series,
                         turned(old(pipe).turns(), then(may, first_step(last_cut(context, query.is_limited) as int))),
-                    ),
+                    ) && (tidy(plan.formal(), h, cols_of(old(self).env))
+                        ==> tidy(r.formal(), h, cols_of(old(self).env))),
     )]
     #[expect(clippy::collapsible_if, reason = "Verus does not take let chains")]
     pub(super) fn cut(
@@ -759,7 +855,8 @@ impl Lower<'_> {
             lemma_keep_members(made.formal(), input, count, turns);
             assert forall|h: How, series: bool, may: spec_fn(Flow) -> bool|
                 #[trigger] gives(input, h, cols, series, turned(by, may))
-                implies gives(made.formal(), h, cols, series, turned(by, then(may, first_step(most as int)))) by {
+                implies gives(made.formal(), h, cols, series, turned(by, then(may, first_step(most as int))))
+                    && (tidy(input, h, cols) ==> tidy(made.formal(), h, cols)) by {
                 lemma_gives_first(input, count, turns, by, most, made.formal(), h, cols, series, may);
             }
         }
@@ -779,6 +876,17 @@ pub(super) open spec fn is_limit(l: Lower<'_>, count: Expr, keys: Seq<Expr>) -> 
     &&& whole_literal(count) matches Some(n) && 0 <= n <= u32::MAX
 }
 
+/// A `LIMIT n BY …` whose keys are proved, none of them a `*`.
+pub(super) open spec fn is_limit_by(l: Lower<'_>, count: Expr, keys: Seq<Expr>) -> bool {
+    &&& l.aggs is None
+    &&& keys.len() > 0
+    &&& all_proved(keys)
+    &&& forall|i: int| 0 <= i < keys.len() ==> !written_only(#[trigger] keys[i])
+    &&& count.says is Number
+    &&& typed(cols_of(l.env), count)
+    &&& whole_literal(count) matches Some(n) && 0 <= n <= u32::MAX
+}
+
 /// How many rows the end of a query keeps.
 pub(super) open spec fn last_cut(context: Context, is_limited: bool) -> u32 {
     match context.limit {
@@ -793,6 +901,55 @@ pub(super) open spec fn last_cut(context: Context, is_limited: bool) -> u32 {
             DEFAULT_ROWS
         },
     }
+}
+
+/// What stands in front of some stands in front of those with more behind them.
+proof fn lemma_prefix<T>(a: Seq<T>, b: Seq<T>, c: Seq<T>)
+    requires
+        a.is_prefix_of(b),
+        b.is_prefix_of(c),
+    ensures
+        a.is_prefix_of(c),
+{
+    assert forall|i: int| 0 <= i < a.len() implies a[i] == c.subrange(0, a.len() as int)[i] by {
+        assert(a[i] == b.subrange(0, a.len() as int)[i]);
+        assert(b[i] == c.subrange(0, b.len() as int)[i]);
+    }
+    assert(a =~= c.subrange(0, a.len() as int));
+}
+
+/// What is under each name of a `keep` that has keys.
+proof fn lemma_by_members(node: Json, input: Json, count: Json, per: Seq<Term>, order: Order)
+    requires
+        is_node(
+            node,
+            "keep"@,
+            seq![("input"@, input), ("n"@, count), ("per"@, each(per))] + seq![
+                ("missing_key"@, MissingKey::Same.chosen()),
+            ] + seq![("order"@, order.chosen())],
+        ),
+    ensures
+        is_node(
+            node,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, count),
+                ("per"@, each(per)),
+                ("missing_key"@, MissingKey::Same.formal()),
+                ("order"@, order.formal()),
+            ],
+        ),
+{
+    assert(seq![("input"@, input), ("n"@, count), ("per"@, each(per))] + seq![
+        ("missing_key"@, MissingKey::Same.chosen()),
+    ] + seq![("order"@, order.chosen())] =~= seq![
+        ("input"@, input),
+        ("n"@, count),
+        ("per"@, each(per)),
+        ("missing_key"@, MissingKey::Same.formal()),
+        ("order"@, order.formal()),
+    ]);
 }
 
 /// What is under each name of a `keep` that has no `per`.
