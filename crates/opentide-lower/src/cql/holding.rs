@@ -70,21 +70,8 @@ spec fn looks(op: Op) -> bool {
     }
 }
 
-/// Two values as texts are their texts, where both have one.
-proof fn lemma_as_texts(v: Value, u: Value)
-    ensures
-        opentide_semantics::test::converted(Some(As::Str), v, u) == match (as_text(v), as_text(u)) {
-            (Some(s), Some(t)) => Some((Value::Str(s), Value::Str(t))),
-            _ => None,
-        },
-{
-    hide(as_text);
-    hide(opentide_semantics::number::number);
-    hide(opentide_semantics::number::cast);
-    hide(opentide_semantics::test::as_number);
-}
-
 /// The definition compares the texts of two values, where both have one.
+#[verifier::rlimit(60)]
 proof fn lemma_texts_of(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, u: Value)
     requires
         op is Prefix || op is Suffix || op is Contains,
@@ -106,11 +93,7 @@ proof fn lemma_texts_of(e: Env, own: Map<Text, Text>, op: means::Op, v: Value, u
     hide(opentide_semantics::value::keys);
     hide(opentide_semantics::value::key);
     hide(opentide_semantics::test::in_network);
-    hide(opentide_semantics::test::converted);
-    hide(opentide_semantics::value::rank);
-    hide(opentide_semantics::test::folded);
     hide(on_texts);
-    lemma_as_texts(v, u);
     lemma_as_it_is(v);
     lemma_as_it_is(u);
     reveal(compare);
