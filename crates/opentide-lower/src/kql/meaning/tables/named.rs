@@ -21,11 +21,11 @@ use super::super::{Asked, Tabled, value};
 #[cfg(verus_keep_ghost)]
 use super::at_row;
 #[cfg(verus_keep_ghost)]
-use super::grouped::stop_of;
-#[cfg(verus_keep_ghost)]
 use super::joined::numbered;
 #[cfg(verus_keep_ghost)]
 use super::rows::{Rows, has_column, number_text, row_by_row, set_value};
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
@@ -399,7 +399,8 @@ pub(in crate::kql) open spec fn put_items(
 }
 
 /// What a row gives where its items come to `vs`: the row with them
-/// (`extend`), or a row of them alone; the first stop stops it.
+/// (`extend`), or a row of them alone. What stops one of them stops it, and a stop of the
+/// run before one of the row, as `outcomes::in_order` has it.
 pub(in crate::kql) open spec fn item_row(
     t: Tabled,
     s: Stage,
@@ -407,9 +408,9 @@ pub(in crate::kql) open spec fn item_row(
     vs: Seq<Fate<Value>>,
 ) -> Fate<Seq<Record>> {
     let names = made_names(t.columns, s);
-    match stop_of(vs) {
-        Some(stop) => Err(stop),
-        None => Ok(
+    match outcomes::in_order(vs) {
+        Err(stop) => Err(stop),
+        Ok(_) => Ok(
             seq![
                 put_items(
                     t.stored,
@@ -437,8 +438,8 @@ pub(in crate::kql) open spec fn made_at(
     decreases s, 0nat, 1nat,
 {
     |i: int, g: Fate<Seq<Record>>|
-        exists|vs: Seq<Fate<Value>>| #[trigger]
-            items_at(q, t, s, rows, i, vs) && g == item_row(t, s, rows[i], vs)
+        exists|vs: Seq<Fate<Value>>|
+            items_at(q, t, s, rows, i, vs) && g == #[trigger] item_row(t, s, rows[i], vs)
 }
 
 /// What `extend`, `project` and the columns of `distinct` make of rows, row
