@@ -233,6 +233,26 @@ fn saved_searches_end_and_stay_small() {
     }
 }
 
+/// A call is lowered as the text it is written out to: a parameter is the argument's text, or
+/// its default, and the context is told which search it was. What `expansion` returns is trusted
+/// to be that (`docs/internal/proofs.md`).
+#[test]
+fn a_saved_search_is_lowered_as_the_text_it_is_written_out_to() {
+    let mut definitions = Definitions::default();
+    definitions.saved_searches.insert(
+        "s".to_owned(),
+        r#"name=?{who="nobody"} | x := 1"#.to_owned(),
+    );
+    for (query, who) in [(r#"$s(who="ann")"#, "ann"), ("$s()", "nobody")] {
+        let lowered = lower(query, &definitions).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(&format!("\"{who}\"")), "{query}: {module}");
+        assert!(!module.contains(r#""box":"saved search""#), "{query}");
+        assert!(module.contains("saved_search::s"), "{query}: {module}");
+    }
+}
+
 /// A link that a saved search holds, or that its argument makes, would be lost
 /// in a query of `correlate()`, so the call is a box.
 #[test]
@@ -303,6 +323,22 @@ fn what_would_be_ignored_is_a_box() {
         (after(r#"replace("2", with="x", field=b[0])"#), "replace"),
         (after(r#"lower(c, as="b[0]")"#), "lower"),
         (after("round(b[0])"), "round"),
+        // Whether the elements past those written stay is not said.
+        (
+            after(r#"splitString(field=m, by=",", as=b)"#),
+            "splitString",
+        ),
+        // An event may go by either of two times.
+        (
+            "drop([@timestamp]) | @timestamp := x | head(1)".to_owned(),
+            "head",
+        ),
+        (
+            "correlate(a: {x=1}, b: {x=2 | u <=> a.u}, within=1h, \
+             aggregation=[v: {x=3 | u <=> a.u | count(foo=1)}])"
+                .to_owned(),
+            "correlate",
+        ),
     ];
     let mut definitions = Definitions::default();
     let search = ("s".to_owned(), "x=?n".to_owned());
@@ -312,6 +348,32 @@ fn what_would_be_ignored_is_a_box() {
         let boxed = format!("\"box\":\"{name}\"");
         assert!(module.unwrap_or_default().contains(&boxed), "{query}");
     }
+}
+
+/// A limit past the most that `sort()` keeps, and an `order` or a `type` that is
+/// neither one word for every field nor one for each, are refused by LogScale: a box.
+#[test]
+fn what_a_sort_cannot_be_asked_for_is_a_box() {
+    boxes(
+        "sort",
+        &[
+            ("sort(n, limit=200001)", true),
+            ("sort(n, limit=200000)", false),
+            ("sort(n, limit=max)", false),
+            ("sort([a, b, c], order=[asc, desc])", true),
+            ("sort([a, b, c], order=[asc, desc, asc])", false),
+            ("sort([a, b], type=[number, string, string])", true),
+            ("sort([a, b], type=string)", false),
+        ],
+    );
+    boxes(
+        "table",
+        &[
+            ("table([n], limit=200001)", true),
+            ("table([n], limit=max)", false),
+        ],
+    );
+    boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
 }
 
 /// A filter or a value that no page gives a meaning is a box of the event and of its
@@ -441,7 +503,7 @@ fn a_name_that_holds_no_number_any_more_is_a_key_as_text() {
         ("n := 1 | select([a]) | groupBy(n)", "n"),
         (
             r#""$run0" := 1 | session(count()) | groupBy("$run0")"#,
-            "$run0",
+            "$$run0",
         ),
         // One branch of two makes a number of it, the other a text.
         (
@@ -481,6 +543,228 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     }
 }
 
+/// Where a stage would not be what the query says, it is a box: a turned `regex()`
+/// that keeps every event, a column or a named group written over an element of an array
+/// that is one column, an array given to `eval()`, and a value of `in()` without the square
+/// brackets that its page asks for. A field of the array's own name is
+/// another field.
+#[test]
+fn a_stage_that_would_be_wrong_is_a_box() {
+    boxes(
+        "!regex",
+        &[
+            (r#"!regex("a", strict=false)"#, true),
+            (r#"!regex("a")"#, false),
+        ],
+    );
+    boxes(
+        "in",
+        &[("in(x, values=abc)", true), ("in(x, values=[abc])", false)],
+    );
+    boxes(
+        "regex",
+        &[
+            (
+                r#"splitString(x, by=",", as=l) | regex("(?<l[0]>.)", field=y)"#,
+                true,
+            ),
+            (
+                r#"splitString(x, by=",", as=l) | regex("(?<l>.)", field=y)"#,
+                false,
+            ),
+            (r#"regex("(?<l>.)", field=y)"#, false),
+        ],
+    );
+    boxes(
+        "concat",
+        &[
+            (
+                r#"splitString(x, by=",", as=c) | concat([a, b], as="c[0]")"#,
+                true,
+            ),
+            (
+                r#"splitString(x, by=",", as=_concat) | concat([a, b])"#,
+                false,
+            ),
+            ("concat([a, b])", false),
+        ],
+    );
+    boxes("eval", &[("eval(x=[1,2])", true), ("eval(x=1)", false)]);
+}
+
+/// `regex()` that repeats makes an event of each match, which this crate does not write, so
+/// it is a box; and the groups of an expression that is a box have a value of the vendor's
+/// each, where an event would else keep the field it had.
+#[test]
+fn a_regular_expression_that_is_a_box_still_sets_its_groups() {
+    boxes(
+        "regex",
+        &[
+            (r#"regex("(?<n>.)", field=y, repeat=true)"#, true),
+            (r#"regex("(?<n>.)", field=y, repeat=false)"#, false),
+        ],
+    );
+    for query in [r"a=/(?<n>x)\k<n>/ | n=x", r"/(?<n>x)\k<n>/ | n=x"] {
+        let group = the_box(query, "regex group");
+        assert_eq!(group["on_failure"], "missing", "{query}: {}", module(query));
+        let args = group["args"].as_array().cloned().unwrap_or_default();
+        assert_eq!(args.last().unwrap()["const"], "n", "{query}: {group}");
+    }
+    // One that is negated says nothing of an event it keeps.
+    boxes("regex group", &[(r"a!=/(?<n>x)\k<n>/ | n=x", false)]);
+}
+
+/// The groups of an expression that looks in every field come "from the original
+/// `@rawstring`": where the query wrote over that field, their value is open.
+#[test]
+fn the_groups_of_free_text_come_from_the_original_event() {
+    for (query, open) in [
+        ("/id=(?<n>.)/ | n=7", false),
+        ("@rawstring := x | /id=(?<n>.)/ | n=7", true),
+    ] {
+        let made = module(query);
+        assert_eq!(made.contains(r#""call":"capture""#), !open, "{made}");
+        assert!(made.contains("cql:free_text_capture"), "{made}");
+    }
+}
+
+/// After the branches of `case`, a column is one thing: where one branch makes an
+/// array of a name and another does not, the stage is a box, and a name is a number
+/// only where every branch makes it one.
+#[test]
+fn what_the_branches_of_case_leave_is_what_each_of_them_leaves() {
+    let split = r#"splitString(field=m, by=",", as=x)"#;
+    boxes(
+        "case",
+        &[
+            (&format!("case {{ k=y | {split} ; * }} | x=a"), true),
+            (&format!("case {{ k=y | {split} ; * | {split} }}"), false),
+        ],
+    );
+    boxes(
+        "case",
+        &[
+            (r#"case { !regex("a", strict=false) | x := 1 ; * }"#, true),
+            (r#"case { !regex("a") | x := 1 ; * }"#, false),
+        ],
+    );
+    let one = module("case { k=y | x := 1 ; * } | x=1");
+    assert!(one.contains("cql:number_equality"), "{one}");
+    let both = module("case { k=y | x := 1 ; * | x := 2 } | x=1");
+    assert!(!both.contains("cql:number_equality"), "{both}");
+}
+
+/// No page says what a stage that reads all the events does inside a branch of `case`
+/// or `match`, which take one event at a time (syntax-conditional): such a statement is
+/// a box. So is a guard that would name a group of a regular expression, which turns the
+/// event, where the page says a guard tests one field and does not transform the event.
+#[test]
+fn a_branch_that_reads_all_events_or_a_guard_that_turns_the_event_is_a_box() {
+    boxes(
+        "case",
+        &[
+            ("case { count() ; * }", true),
+            ("case { x=1 | count() ; * }", true),
+            ("case { x=1 | sort(a) ; * }", true),
+            ("case { x=1 | head(3) ; * }", true),
+            ("case { x=1 | tail(3) ; * }", true),
+            ("case { x=1 | table([a]) ; * }", true),
+            ("case { x=1 | groupBy(a) ; * }", true),
+            ("case { x=1 | y := 2 ; * }", false),
+        ],
+    );
+    boxes(
+        "match",
+        &[
+            ("x match { /(?<n>a)/ => y := 1 ; * => y := 2 }", true),
+            (
+                r#"x match { regex("(?<n>a)") => y := 1 ; * => y := 2 }"#,
+                true,
+            ),
+            (r#"x match { regex("a") => y := 1 ; * => y := 2 }"#, false),
+            ("x match { /a/ => y := 1 ; * => y := 2 }", false),
+            ("x match { a => count() ; * => y := 2 }", true),
+            ("x match { a => sort(y) ; * => y := 2 }", true),
+        ],
+    );
+}
+
+/// `sort(limit=0)`, `table(limit=0)` and `tail(0)` are boxes: the pages of `sort()` and
+/// `table()` give no least limit, and `tail()` has "Minimum 1". `head(0)` gives no event.
+#[test]
+fn a_limit_below_the_least_one_is_a_box() {
+    boxes(
+        "sort",
+        &[("sort(n, limit=0)", true), ("sort(n, limit=1)", false)],
+    );
+    boxes(
+        "table",
+        &[
+            ("table([n], limit=0)", true),
+            ("table([n], limit=1)", false),
+        ],
+    );
+    boxes("tail", &[("tail(0)", true), ("tail(1)", false)]);
+    boxes("head", &[("head(0)", false), ("head(1)", false)]);
+}
+
+/// A box writes the column of its field: `$time` as the query writes it is not the
+/// engine's own `$time`. One that would write a part of an array, which is one
+/// column, may give any rows.
+#[test]
+fn a_box_writes_the_columns_of_its_fields() {
+    let own = module(r#"base64Encode(field=f, as="$time")"#);
+    assert!(own.contains(r#""sets":["$$time"]"#), "{own}");
+    let element =
+        module(r#"splitString(field=m, by=",", as=a) | base64Encode(field=f, as="a[0]")"#);
+    assert!(element.contains(r#""rows":"any""#), "{element}");
+    let beside = module(r#"splitString(field=m, by=",", as=a) | base64Encode(field=f, as=b)"#);
+    assert!(beside.contains(r#""rows":"each""#), "{beside}");
+}
+
+/// One element of an array that is one column cannot be taken out of it.
+#[test]
+fn drop_of_an_element_of_an_array_is_a_box() {
+    let split = "splitString(field=m, by=\",\", as=p)";
+    boxes(
+        "drop",
+        &[
+            (&format!("{split} | drop([\"p[0]\"])"), true),
+            (&format!("{split} | drop([x, \"p[0]\"])"), true),
+            (&format!("{split} | drop([p])"), false),
+            ("drop([\"p[0]\"])", false),
+        ],
+    );
+}
+
+/// An argument that changes nothing the query reads is said to be left out.
+#[test]
+fn a_prefix_that_nothing_reads_is_left_out() {
+    let lowered = lower("kvParse(as=x) | count()", &Definitions::default()).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let lines: Vec<&str> = lowered.left_out.iter().map(|one| one.because).collect();
+    assert_eq!(lines, ["no later stage reads a field that it writes"]);
+}
+
+/// Rows keep a column of what they were ordered by only where a later stage reads
+/// their order.
+#[test]
+fn an_order_is_kept_where_it_is_read() {
+    for (query, kept) in [
+        ("sort(n)", false),
+        ("sort(n) | select([a])", false),
+        ("sort(n) | accumulate(count())", true),
+        ("sort(n) | ACCUMULATE(count())", true),
+        ("sort(@timestamp) | accumulate(count())", false),
+        (
+            "groupBy(a, function={count() | sort(_count) | head(1)})",
+            true,
+        ),
+    ] {
+        assert_eq!(module(query).contains("$order"), kept, "{query}");
+    }
+}
+
 #[test]
 fn append_aggregation_is_a_box_where_the_two_sides_cannot_be_one() {
     let union = "groupBy(u, function=array:union(v))";
@@ -502,8 +786,13 @@ fn append_aggregation_is_a_box_where_the_two_sides_cannot_be_one() {
             ("appendAggregation(array:union(v))", true),
             (&format!("{union} | appendAggregation(count())"), false),
             (
-                &format!("{union} | appendAggregation(count(as=_union))"),
+                &format!("{union} | appendAggregation(count(as=\"_union[0]\"))"),
                 true,
+            ),
+            // The field `_union` is none of the array's.
+            (
+                &format!("{union} | appendAggregation(count(as=_union))"),
+                false,
             ),
         ],
     );
@@ -736,6 +1025,25 @@ fn a_free_search_after_the_event_is_gone_asks_nothing_of_it_where_it_asks_nothin
     assert!(either.contains("\"box\":\"free text\""), "{either}");
 }
 
+/// Writing over the name of an array that is one column is a box for now: the stage that does
+/// it is not proved (#5245). An element of it is never written, and a name beside it is.
+#[test]
+fn writing_over_an_element_of_an_array_that_is_one_column_is_a_box() {
+    boxes(
+        ":=",
+        &[
+            (r#"p := splitString(field=x, by=",") | p[0] := 1"#, true),
+            (
+                r#"p := splitString(field=x, by=",") | case { x=abc | p[0] := 1 ; * | p[0] := 2 } | p[0]=1"#,
+                true,
+            ),
+            (r#"p := splitString(field=x, by=",") | p := 1"#, false),
+            (r#"p := splitString(field=x, by=",") | q := 1"#, false),
+            (r#"p := splitString(field=x, by=",") | p[0].x := 1"#, false),
+        ],
+    );
+}
+
 #[test]
 fn a_function_of_fields_reads_names_and_nothing_else() {
     for (query, reads) in [
@@ -824,6 +1132,28 @@ fn a_field_written_with_backticks_in_a_text_is_the_vendors() {
             "{query}: {lowered}"
         );
         assert!(!lowered.contains("\"call\":\"hash\""), "{query}: {lowered}");
+    }
+    // The box of a filter keeps rows, and writes no column.
+    for query in [
+        r#"in(field="`a b`", values=[x])"#,
+        r#"cidr(field="`a b`", subnet="10.0.0.0/8")"#,
+    ] {
+        let lowered = module(query);
+        assert!(!lowered.contains("\"node\":\"map\""), "{query}: {lowered}");
+    }
+    // So it is of every stage that is given a name, and of `:=`.
+    for (name, query) in [
+        ("sort", r#"sort("`n`", order=asc, limit=1)"#),
+        ("table", r#"table(["`n`"], limit=1)"#),
+        ("drop", r#"drop(["`x`"])"#),
+        ("select", r#"select(["`x`"])"#),
+        ("rename", r#"rename(field="`x`", as=y)"#),
+        ("default", r#"default(field="`x`", value="-")"#),
+        ("splitString", r#"splitString(field="`m`", by=",", as=p)"#),
+        ("groupBy", r#"groupBy("`x`")"#),
+        (":=", r#""`x`" := "v""#),
+    ] {
+        boxes(name, &[(query, true)]);
     }
     // `as` is a field's name too.
     let named = module(r#"lower(x, as="`a b`")"#);
@@ -1140,7 +1470,10 @@ fn a_text_function_gives_a_value_of_no_known_type() {
     ] {
         assert!(module(query).contains("cql:number_equality"), "{query}");
     }
-    assert!(!module("y := length(x) | y = 1").contains("cql:number_equality"));
+    // Where `x` is missing `y` keeps what the event had, which may be a text, so only a column
+    // that held a number before holds one after (`:=` keeps a value where there is no new one).
+    assert!(module("y := length(x) | y = 1").contains("cql:number_equality"));
+    assert!(!module("y := 1 | y := length(x) | y = 1").contains("cql:number_equality"));
 }
 
 #[test]
@@ -1201,6 +1534,20 @@ fn a_parameter_given_twice_is_the_vendors_in_every_function_of_texts() {
                 "{query}: {lowered}"
             );
         }
+    }
+}
+
+#[test]
+fn a_parameter_given_twice_is_the_vendors_in_every_stage() {
+    for (name, query, boxed) in [
+        ("drop", "drop(fields=a, fields=b)", true),
+        ("drop", "drop([a, b])", false),
+        ("select", "select(fields=a, fields=b)", true),
+        ("sort", "sort(field=a, field=b)", true),
+        ("groupBy", "groupBy(field=a, field=b)", true),
+        ("eval", "eval(a=1, a=2)", false),
+    ] {
+        boxes(name, &[(query, boxed)]);
     }
 }
 

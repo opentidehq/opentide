@@ -13,6 +13,7 @@ mod mirrors;
 #[cfg(verus_keep_ghost)]
 mod nodes;
 mod parts;
+mod pipes;
 #[cfg(verus_keep_ghost)]
 mod read;
 mod sample;
@@ -27,7 +28,7 @@ mod written;
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{Asks, Events, Expr, Key, Pipe, Query, Says, Term as Written, read};
+use opentide_eql::reading::{Asks, Events, Expr, Key, Query, Says, Term as Written, read};
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -41,11 +42,12 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Record, Text, Value, column, one};
 use vstd::prelude::*;
 
-use self::condition::{Lower, Settled, settled};
+use self::condition::{Lower, Settled};
 #[cfg(verus_keep_ghost)]
 use self::condition::{asked_of, renamed};
 #[cfg(verus_keep_ghost)]
 use self::meaning::{is_of, matches, selects, value_of};
+use self::pipes::{Rows, asks};
 #[cfg(verus_keep_ghost)]
 use self::read::{
     both, drafts, every, lemma_filter, lemma_placed_test, lemma_same, lemma_source, passes,
@@ -55,10 +57,7 @@ use crate::esql::value::doubled;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Limit, Op, Order, Plan, Predicate,
-    Term, Why,
-};
+use crate::form::{Argument, Boxed, Op, Plan, Predicate, Term, Why};
 use crate::index::test;
 use crate::kuery::sources;
 #[cfg(verus_keep_ghost)]
@@ -73,9 +72,9 @@ use crate::told::{
     gives, lemma_plain_gives, lemma_tests_tell, lemma_text_worth, one_meets, tells, true_when,
     worth,
 };
+use crate::words::BoxRows;
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
-use crate::words::{BoxRows, Dir, Place, Truth};
 
 /// What EQL means.
 static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
@@ -255,26 +254,6 @@ fn stages(s: &mut Session<'_>, query: &Query) {
         }
         Asks::Events(_) | Asks::Join(_) => {}
     }
-}
-
-/// What a pipe reads.
-#[derive(Clone, Copy, PartialEq)]
-enum Rows {
-    Sequences,
-    Events,
-    /// The events of a query that asks for no category and nothing else.
-    Everything,
-    /// The events of one of which it isn't said whether it does.
-    Unsure,
-}
-
-/// Whether an event query asks for anything: `any where true` does not.
-// unproved(pending #5241)
-fn asks(events: &Events) -> Settled {
-    if events.category.is_some() {
-        return Settled::No;
-    }
-    events.condition.as_ref().map_or(Settled::Is(true), settled)
 }
 
 verus! {
@@ -473,87 +452,4 @@ impl Work<'_, '_> {
     fn category(&self) -> &str {
         self.context.category.unwrap_or("event.category")
     }
-}
-
-impl Work<'_, '_> {
-    /// `| head 5` and `| tail 5`.
-    ///
-    /// Sequences are in the order they ended. Of events, a pipe that is not of
-    /// the first one's kind counts from where the first would have stopped, also
-    /// where there are fewer events: `head 10 | tail 2` is the ninth and the
-    /// tenth. Where the query asks for nothing, the first pipe keeps the latest
-    /// events whichever it is.
-    // unproved(pending #5241)
-    fn pipes(&mut self, mut plan: Plan, of: Rows, pipes: &[Pipe]) -> Plan {
-        let events = of != Rows::Sequences;
-        let mut kind = None;
-        let mut first: Option<(bool, u32)> = None;
-        for pipe in pipes {
-            let name = pipe.name.as_str();
-            let keeps = name == "head" || name == "tail";
-            let same = *kind.get_or_insert(name) == name;
-            let next = match (pipe.count, first) {
-                (_, None) if of == Rows::Unsure => boxed(plan, pipe),
-                (Some(count), Some((latest, most))) if keeps && events && !same && count < most => {
-                    first = Some((latest, count));
-                    self.after_place(plan, latest, most - count)
-                }
-                (Some(count), _) if keeps => {
-                    let latest = match of {
-                        Rows::Everything => same,
-                        _ => name == "tail",
-                    };
-                    let (_, most) = *first.get_or_insert((latest, count));
-                    first = first.map(|(latest, _)| (latest, most.min(count)));
-                    let order = if events {
-                        self.towards(latest)
-                    } else {
-                        let by = Term::field("last", None);
-                        Order(vec![(by, towards(latest).into(), Place::Last.into())])
-                    };
-                    plan.keep(Limit::stated(count), Keys::None, order)
-                }
-                _ => boxed(plan, pipe),
-            };
-            plan = self.placed(next, pipe.at);
-            plan = self.lower.s.eased(plan);
-        }
-        plan
-    }
-
-    /// The order of events, or the same from the latest.
-    // unproved(pending #5241)
-    fn towards(&self, latest: bool) -> Order {
-        let mut order = self.ordered(Place::First);
-        for (_, dir, place) in &mut order.0 {
-            *dir = towards(latest).into();
-            *place = if latest { Place::Last } else { Place::First }.into();
-        }
-        order
-    }
-
-    /// The events after the first `skip`.
-    // unproved(pending #5241)
-    fn after_place(&self, plan: Plan, latest: bool, skip: u32) -> Plan {
-        const PLACE: &str = "$place";
-        let place = Aggregate::new(PLACE, Agg::RowNumber);
-        let place = plan.window(Keys::None, self.towards(latest), Frame::All, vec![place]);
-        let of = Term::field(PLACE, None);
-        let skip = Term::constant(Constant::Int(i64::from(skip)));
-        let after = Predicate::test(of, Op::Gt, vec![skip], Truth::False);
-        place.filter(after).without(vec![PLACE.to_owned()])
-    }
-}
-
-/// A pipe that is not lowered.
-// unproved(pending #5241)
-fn boxed(plan: Plan, pipe: &Pipe) -> Plan {
-    let args = pipe.args.iter();
-    let args = args.map(|arg| Argument::Of(Term::text(&arg.text)));
-    let of = Boxed::new(&pipe.name, Why::Unsupported, args.collect());
-    Plan::boxed(of, vec![plan], BoxRows::Any)
-}
-
-const fn towards(latest: bool) -> Dir {
-    if latest { Dir::Desc } else { Dir::Asc }
 }

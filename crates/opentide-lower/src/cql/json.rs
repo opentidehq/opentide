@@ -184,8 +184,12 @@ impl Lowerer<'_> {
             cases.push((self.at(blank, at), none()));
         }
         cases.push((kind(&["string", "int"]), text()));
+        // A number with a fraction is written as a JSON text of the same number
+        // (functions-parsejson shows `7.0`); `true` and `false` are not said.
+        let as_json = self.at(Term::call("to_json", vec![value()]), at);
+        cases.push((kind(&["real"]), as_json));
         let unsaid = Term::any(&self.profile.unknown("json_text"));
-        cases.push((kind(&["real", "bool"]), self.at(unsaid, at)));
+        cases.push((kind(&["bool"]), self.at(unsaid, at)));
         cases.push((kind(&["map", "list"]), none()));
         // A module does not tell a null from a key that is not there.
         let gives = match null {

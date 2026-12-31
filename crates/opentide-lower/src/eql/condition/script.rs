@@ -14,14 +14,14 @@ use crate::cast::as_a;
 use crate::cast::as_kind;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
-    all_reads, all_worked, are_picks, boxed_name, calc_of, called, combined, divides_by_a_literal,
-    is_whole, lemma_literal_node, lemma_run_prefix, lemma_under_number, lemma_unsigned, literal_in,
-    lowered_where, may, may_after, may_be_signed, may_each, may_each_of, may_write, minus,
-    minus_after, minus_each, minus_each_of, named_after, names_a_field, numeric, picked, place_in,
-    places_from, reads, run_made, run_may, run_minus, run_names, run_reads, run_type, run_types,
-    sliced, some_argument_stops, some_names, some_operand_stops, stops, string_of, strings_of,
-    text_in, too_long, type_in, type_of_written, under_zero, worked, worked_each, writes,
-    written_as_ipv6 as ipv6_written,
+    all_reads, all_worked, are_picks, astral, boxed_name, calc_of, called, combined,
+    divides_by_a_literal, is_whole, lemma_literal_node, lemma_run_prefix, lemma_under_number,
+    lemma_unsigned, literal_in, lowered_where, may, may_after, may_be_signed, may_each,
+    may_each_of, may_write, minus, minus_after, minus_each, minus_each_of, named_after,
+    names_a_field, numeric, picked, place_in, places_from, reads, run_made, run_may, run_minus,
+    run_names, run_reads, run_type, run_types, sliced, some_argument_stops, some_names,
+    some_operand_stops, stops, string_of, strings_of, text_in, text_units, too_long, type_in,
+    type_of_written, under_zero, worked, worked_each, writes, written_as_ipv6 as ipv6_written,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{Asked, column_of, kind, read_as, unread, value_of};
@@ -417,8 +417,10 @@ pub(super) open(super) spec fn sides_sought(literals: Seq<Option<Literal>>) -> O
         None
     } else {
         let greedy = if literals.len() == 4 {
+            // Up to the last one fails the query where it stands before the end of the
+            // first (`between(s, "a", "a", true)` of "ab", measured): a box.
             match literals[3] {
-                Some(Literal::Bool(greedy)) => Some(greedy),
+                Some(Literal::Bool(false)) => Some(false),
                 _ => None,
             }
         } else {
@@ -495,8 +497,12 @@ spec fn says_call(
 ) -> bool {
     forall|q: Asked, w: World, at: Scope, folded: bool, args: Seq<Expr>, values: Seq<Value>|
         #![trigger called(q, name, folded, args, values), each_worth(w, terms_of(given), at, values)]
-        admits(w.module, w.env) && q.env == w.env && each_worth(w, terms_of(given), at, values)
-            && args_are(q, args, given, literals) && case == (if folded {
+        admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && each_worth(
+            w,
+            terms_of(given),
+            at,
+            values,
+        ) && args_are(q, args, given, literals) && case == (if folded {
             Case::Simple
         } else {
             Case::Exact
@@ -807,13 +813,17 @@ proof fn lemma_made_substring(
         given.len() > 0,
         literals.len() == given.len(),
         r is Some <==> places(literals) is Some,
-        r matches Some(t) ==> forall|w: World, at: Scope, v: Value|
-            #![trigger worth(w, given[0].term, at, v)]
-            admits(w.module, w.env) && worth(w, given[0].term, at, v) ==> worth(
+        r matches Some(t) ==> forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger each_worth(w, terms_of(given), at, values)]
+            admits(w.module, w.env) && each_worth(w, terms_of(given), at, values) ==> worth(
                 w,
                 t,
                 at,
-                sliced_value(v, (places(literals)->0).0, (places(literals)->0).1),
+                if astral_in(w, values[0]) {
+                    row_value(w.env, boxed_name("substring"@, case == Case::Simple), values)
+                } else {
+                    sliced_value(values[0], (places(literals)->0).0, (places(literals)->0).1)
+                },
             ),
     ensures
         match r {
@@ -825,14 +835,14 @@ proof fn lemma_made_substring(
     lemma_text_names();
     assert forall|q: Asked, w: World, at: Scope, folded: bool, args: Seq<Expr>, values: Seq<Value>|
         #![trigger called(q, name, folded, args, values), each_worth(w, terms_of(given), at, values)]
-        each_worth(w, terms_of(given), at, values) && args_are(q, args, given, literals) implies (
-    match r {
-        Some(t) => admits(w.module, w.env) ==> worth(
-            w,
-            t,
-            at,
-            called(q, name, folded, args, values),
-        ),
+        each_worth(w, terms_of(given), at, values) && args_are(q, args, given, literals) && case
+            == (if folded {
+            Case::Simple
+        } else {
+            Case::Exact
+        }) implies (match r {
+        Some(t) => admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers
+            ==> worth(w, t, at, called(q, name, folded, args, values)),
         None => called(q, name, folded, args, values) == row_value(
             q.env,
             boxed_name(name, folded),
@@ -852,6 +862,10 @@ proof fn lemma_made_substring(
         }
         if r is None {
             lemma_row_boxed(q.env, name, folded, values);
+        } else if admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers {
+            lemma_row_boxed(q.env, name, folded, values);
+            assert(astral(q, values[0]) == astral_in(w, values[0]));
+            assert(folded == (case == Case::Simple));
         }
     }
 }
@@ -1033,7 +1047,11 @@ fn made(name: &str, given: &[Val], literals: &[Option<Literal>], case: Case) -> 
     }
     let of = &given[0].term;
     if name == "substring" {
-        let r = sliced_of(of, literals);
+        #[expect(clippy::manual_map, reason = "a closure has no contract for the proof")]
+        let r = match sliced_of(of, literals) {
+            Some(cut) => Some(guarded_slice(given, literals, case, cut)),
+            None => None,
+        };
         proof! { lemma_made_substring(given@, literals@, case, r); }
         return r;
     }
@@ -1789,6 +1807,247 @@ fn java_writes(of: &Val) -> Term {
     r
 }
 
+/// `length` of a text in characters.
+#[verus_spec(r =>
+    ensures
+        made_call(r, char_length(), seq![of]),
+        plainly(r.formal()),
+)]
+pub(super) fn chars(of: Term) -> Term {
+    proof_decl! { let ghost given = seq![of]; }
+    let args = vec![of];
+    proof! { assert(args@ =~= given); }
+    let call = Term::call("length", args);
+    proof_decl! { let ghost first = call; }
+    let r = call.with("unit", "char");
+    proof! { lemma_char_made(first, r, given); }
+    r
+}
+
+/// Whether a text has a character of two UTF-16 units: its length in those is more than
+/// its length in characters.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, *of, at, v)]
+            worth(w, *of, at, v) ==> true_when(w, r, at, astral_in(w, v)),
+)]
+fn astral_text(of: &Term) -> Predicate {
+    let one = of.again();
+    proof_decl! { let ghost said_one = one; }
+    let first = utf16(one);
+    let two = of.again();
+    proof_decl! { let ghost said_two = two; }
+    let second = chars(two);
+    proof_decl! { let ghost (long, short) = (first, second); let ghost given = seq![second]; }
+    let r = test(first, Op::Gt, vec![second]);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, *of, at, v)]
+            worth(w, *of, at, v) implies true_when(w, r, at, astral_in(w, v)) by {
+            assert(worth(w, said_one, at, v));
+            assert(worth(w, said_two, at, v));
+            lemma_length_out(w.env, v);
+            lemma_char_length_out(w.env, v);
+            lemma_call_worth(w, long, utf16_length(), seq![said_one], at, seq![v], length_value(v));
+            lemma_call_worth(w, short, char_length(), seq![said_two], at, seq![v], text_units(v, TextUnit::Char));
+            assert(!(text_units(v, TextUnit::Char) is List));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                w,
+                p,
+                at,
+                astral_in(w, v),
+            ) by {
+                lemma_tests_tell(
+                    w,
+                    p,
+                    long,
+                    Op::Gt,
+                    given,
+                    at,
+                    length_value(v),
+                    seq![text_units(v, TextUnit::Char)],
+                );
+            }
+        }
+    }
+    r
+}
+
+/// The box of a function of these.
+#[verus_spec(r =>
+    requires
+        name@ == "substring"@,
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger worth(w, r, at, row_value(w.env, boxed_name(name@, folded), values))]
+            admits(w.module, w.env) && each_worth(w, terms_of(given@), at, values) ==> worth(
+                w,
+                r,
+                at,
+                row_value(w.env, boxed_name(name@, folded), values),
+            ),
+)]
+fn boxed_of(name: &str, folded: bool, given: &[Val]) -> Term {
+    let mut terms: Vec<Term> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= given@.len(),
+            terms@.len() == n,
+            forall|i: int| 0 <= i < n ==> (#[trigger] terms@[i]).formal() == given@[i].term.formal(),
+        decreases given@.len() - n,
+    ))]
+    while n < given.len() {
+        terms.push(given[n].term.again());
+        n += 1;
+    }
+    let mut full = name.to_owned();
+    if folded {
+        full.push('~');
+    }
+    proof! {
+        reveal_strlit("~");
+        reveal_strlit("substring");
+        reveal_strlit("add");
+        reveal_strlit("subtract");
+        reveal_strlit("multiply");
+        reveal_strlit("length");
+        assert(full@ =~= boxed_name(name@, folded));
+        if folded {
+            assert(full@.last() == '~');
+        }
+        assert(name@.len() == 9 && "add"@.len() == 3 && "subtract"@.len() == 8
+            && "multiply"@.len() == 8 && "length"@.len() == 6);
+        assert(full@.len() >= 9);
+    }
+    proof_decl! { let ghost made = terms@; }
+    let r = box_row(&full, terms);
+    proof! {
+        assert forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger worth(w, r, at, row_value(w.env, boxed_name(name@, folded), values))]
+            admits(w.module, w.env) && each_worth(w, terms_of(given@), at, values) implies worth(
+            w,
+            r,
+            at,
+            row_value(w.env, boxed_name(name@, folded), values),
+        ) by {
+            assert(each_worth(w, made, at, values)) by {
+                assert(made.len() == terms_of(given@).len());
+                assert forall|i: int| 0 <= i < made.len() implies plainly((#[trigger] made[i]).formal())
+                    && worth(w, made[i], at, values[i]) by {
+                    assert(terms_of(given@)[i] == given@[i].term);
+                    assert(made[i].formal() == given@[i].term.formal());
+                }
+            }
+        }
+    }
+    r
+}
+
+/// What a script cuts of a text, where it has no character of two UTF-16 units, and a box
+/// where it has one.
+#[verus_spec(r =>
+    requires
+        given@.len() > 0,
+        places(literals@) is Some,
+        plainly(cut.formal()),
+        forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, given@[0].term, at, v)]
+            admits(w.module, w.env) && worth(w, given@[0].term, at, v) ==> worth(
+                w,
+                cut,
+                at,
+                sliced_value(v, (places(literals@)->0).0, (places(literals@)->0).1),
+            ),
+        plainly(given@[0].term.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger each_worth(w, terms_of(given@), at, values)]
+            admits(w.module, w.env) && each_worth(w, terms_of(given@), at, values) ==> worth(
+                w,
+                r,
+                at,
+                if astral_in(w, values[0]) {
+                    row_value(
+                        w.env,
+                        boxed_name("substring"@, case == Case::Simple),
+                        values,
+                    )
+                } else {
+                    sliced_value(
+                        values[0],
+                        (places(literals@)->0).0,
+                        (places(literals@)->0).1,
+                    )
+                },
+            ),
+)]
+fn guarded_slice(given: &[Val], literals: &[Option<Literal>], case: Case, cut: Term) -> Term {
+    // The places are named by the proof alone.
+    let _ = literals;
+    let folded = matches!(case, Case::Simple);
+    let guard = astral_text(&given[0].term);
+    let boxed = boxed_of("substring", folded, given);
+    proof_decl! { let ghost (when, then, other) = (guard, boxed, cut); }
+    let r = Term::choose(vec![(guard, boxed)], Some(cut));
+    proof! {
+        reveal_strlit("substring");
+        assert forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger each_worth(w, terms_of(given@), at, values)]
+            admits(w.module, w.env) && each_worth(w, terms_of(given@), at, values) implies worth(
+            w,
+            r,
+            at,
+            if astral_in(w, values[0]) {
+                row_value(w.env, boxed_name("substring"@, folded), values)
+            } else {
+                sliced_value(
+                    values[0],
+                    (places(literals@)->0).0,
+                    (places(literals@)->0).1,
+                )
+            },
+        ) by {
+            assert(terms_of(given@)[0] == given@[0].term);
+            assert(worth(w, given@[0].term, at, values[0]));
+            assert(true_when(w, when, at, astral_in(w, values[0])));
+            assert(worth(w, then, at, row_value(w.env, boxed_name("substring"@, folded), values)));
+            assert(worth(
+                w,
+                other,
+                at,
+                sliced_value(values[0], (places(literals@)->0).0, (places(literals@)->0).1),
+            ));
+            let is = astral_in(w, values[0]);
+            let a = row_value(w.env, boxed_name("substring"@, folded), values);
+            let b = sliced_value(values[0], (places(literals@)->0).0, (places(literals@)->0).1);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+                w,
+                x,
+                at,
+                if is {
+                    a
+                } else {
+                    b
+                },
+            ) by {
+                let (cases, last) = (x->Choose_0, x->Choose_1);
+                let all = seq![(when, then)];
+                assert(cases.len() == 1);
+                assert(says((all[0]).0.formal(), cases[0].0));
+                assert(says_term((all[0]).1.formal(), cases[0].1));
+                lemma_choose_one(w, x, at, is, a, b);
+            }
+        }
+    }
+    r
+}
+
 /// Whether a value is written as IPv6 and may be an IPv4 address, which
 /// Elasticsearch writes as that.
 #[verus_spec(r =>
@@ -2190,7 +2449,7 @@ pub(super) proof fn lemma_operator_out(e: Env, f: means::Function, a: Value, b: 
 }
 
 /// Such a call is worth what its function gives.
-proof fn lemma_operator_worth(
+pub(super) proof fn lemma_operator_worth(
     w: World,
     r: Term,
     f: means::Function,
@@ -2449,6 +2708,77 @@ pub(super) proof fn lemma_length_out(e: Env, v: Value)
             assert(!(one(v) is Missing) && !(one(v) is List));
         }
     }
+}
+
+/// `length` in characters.
+proof fn lemma_char_made(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("length"@, each(args)),
+        put_in(first.formal(), "unit"@, formal::Json::Str("char"@), r.formal()),
+    ensures
+        made_call(r, char_length(), args),
+        plainly(r.formal()),
+{
+    letters!["unit" "char" "field" "const" "call" "args" "lists" "row" "length"];
+    let v = formal::Json::Str("char"@);
+    lemma_calls("length"@, each(args));
+    lemma_option(first.formal(), "length"@, each(args), "unit"@, v, r.formal());
+    lemma_plain_with(first.formal(), "length"@, each(args), "unit"@, v, r.formal());
+    lemma_word(TextUnit::Char, v);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == char_length() && terms_say(
+        each(args),
+        xs,
+    )) by {
+        let deep = lemma_called(r.formal(), "length"@, each(args), x);
+        reveal(function_form);
+        reveal(length_form);
+    }
+}
+
+pub(super) open(super) spec fn char_length() -> means::Function {
+    means::Function::Length { unit: means::Choice::Set(TextUnit::Char) }
+}
+
+proof fn lemma_char_length_out(e: Env, v: Value)
+    ensures
+        comes_out(e, char_length(), seq![v], text_units(v, TextUnit::Char)),
+{
+    lemma_one_is_settled(v);
+    let given = seq![v];
+    let args = given.map_values(|v: Value| one(v));
+    assert(args =~= seq![one(v)]);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        opentide_semantics::function::call(e, char_length(), given, false, inner) == Ok::<
+            Value,
+            Stop,
+        >(text_units(v, TextUnit::Char)) by {
+        reveal(opentide_semantics::function::call);
+        reveal(opentide_semantics::function::function);
+        if some_missing(args) {
+            let i = choose|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is Missing;
+            assert(i == 0);
+        } else if some_list(args, 0) {
+            let i = choose|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is List;
+            assert(i == 0);
+        } else {
+            assert(args[0] == one(v));
+            assert(!(one(v) is Missing) && !(one(v) is List));
+        }
+    }
+}
+
+/// Whether a text has a character of two UTF-16 units, as a test of its two lengths
+/// finds it.
+pub(super) open spec fn astral_in(w: World, v: Value) -> bool {
+    one_meets(
+        w.env,
+        w.module.tokenizers,
+        means::Op::Gt,
+        LetterCase::Exact,
+        length_value(v),
+        seq![text_units(v, TextUnit::Char)],
+    )
 }
 
 /// The type a function gives, as its row says.
@@ -5657,6 +5987,7 @@ proof fn lemma_run_unsigned(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: n
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_run_unsigned_later(
     q: Asked,
     first: Expr,
@@ -8123,6 +8454,7 @@ proof fn lemma_args_asked(
         args_are(q, args, given, literals),
         admits(w.module, w.env),
         q.env == w.env,
+        q.own == w.module.tokenizers,
 {
     assert forall|i: int| 0 <= i < args.len() implies given[i].ty == type_in(q, #[trigger] args[i])
         && written(literals[i]) == literal_in(args[i]) by {

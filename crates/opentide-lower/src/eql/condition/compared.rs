@@ -8,24 +8,30 @@ use super::chain;
 use super::connected::{answers, lemma_is};
 #[cfg(verus_keep_ghost)]
 use super::kinds::is_sound;
-use super::kinds::{Kind, Over, as_indexed, is_above_zero, unsigned};
+use super::kinds::{Kind, Over, as_indexed, is_above_zero, reads_minus_zero, unsigned};
+#[cfg(verus_keep_ghost)]
+use super::listed::lemma_pair;
 #[cfg(verus_keep_ghost)]
 use super::nulls::{field_name, one_names, sign_of};
 #[cfg(verus_keep_ghost)]
-use super::planned::{
-    holds_in, lemma_compare_answer, lemma_literals_values, lemma_numbers, order_of_numbers,
-};
+use super::planned::lemma_scaled_none;
+use super::planned::texts_in_order;
 #[cfg(verus_keep_ghost)]
-use super::script::went_on;
+use super::planned::{
+    holds_in, lemma_compare_answer, lemma_literals_values, lemma_numbers, lemma_units,
+    order_of_numbers, order_of_units,
+};
 use super::script::{Number, signed};
 #[cfg(verus_keep_ghost)]
+use super::script::{all_optional, views, went_on};
+#[cfg(verus_keep_ghost)]
 use super::script::{columns_of, keeps_sound};
-use super::shape::written;
 #[cfg(verus_keep_ghost)]
 use super::shape::{
     any_mapped, is_sure, lemma_anywhere_names, lemma_more, lemma_names, lemma_no_field,
     lemma_null_written, lemma_planned_null, lemma_sure_mapped, lemma_unmapped, null_before,
 };
+use super::shape::{is_negated, written};
 use super::{
     Cond, Lower, Nulls, fields_in, has_null, holds_of, is_condition, is_field, is_minus_zero,
     is_null, is_remainder, literal_of, mirrored, nulls_in, numbers_in_order, reads_a_field,
@@ -37,9 +43,10 @@ use super::{asked_of, renamed, truth_of};
 use crate::eql::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order, is_twice, mapped_in,
-    named_beside_null, number_kind, of_condition, of_index, of_values, order_of, past_whole,
-    planned_null, text_of_sign, twice_box, unordered, unplussed, unsure_constant,
+    another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order,
+    is_text_of_minus_zero, is_twice, mapped_in, named_beside_null, number_kind, of_condition,
+    of_index, of_values, order_of, past_whole, planned_null, scaled_field, text_of_sign, twice_box,
+    unordered, unplussed, unsure_constant,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
@@ -51,7 +58,7 @@ use crate::eql::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::of_a_kind;
-use crate::eql::value::{Literal, Reading};
+use crate::eql::value::{Literal, Reading, java_double};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -69,7 +76,7 @@ use crate::told::{second, there, worth};
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-use opentide_eql::reading::{Expr, Says, Sign};
+use opentide_eql::reading::{Calc, Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
@@ -152,6 +159,196 @@ fn is_unsure(node: &Expr) -> bool {
         n += 1;
     }
     false
+}
+
+/// The text that a side is, where the query writes all that it is made of: a text, or
+/// `concat` and `string` of texts and whole numbers.
+fn folded_text(node: &Expr) -> Option<String> {
+    if let Some(Literal::Text(text)) = literal_of(node) {
+        return Some(text);
+    }
+    let Says::Call { name, args, .. } = &node.says else {
+        return None;
+    };
+    if name != "concat" && !(name == "string" && args.len() == 1) {
+        return None;
+    }
+    let mut all = String::new();
+    for arg in args {
+        match fold_number(arg) {
+            Some(Folded::Whole(n)) => all.push_str(&n.to_string()),
+            Some(Folded::Real(_)) => return None,
+            None => all.push_str(&folded_text(arg)?),
+        }
+    }
+    Some(all)
+}
+
+/// Whether a literal is a text with a character of U+E000 or above, where Java's order of
+/// texts and the order of code points may differ.
+fn is_high_text(literal: &Literal) -> bool {
+    matches!(literal, Literal::Text(text) if text.chars().any(|c| c >= '\u{E000}'))
+}
+
+/// Whether the signs before a side turn it: an odd number of minuses.
+fn turns(node: &Expr) -> bool {
+    match &node.says {
+        Says::Signed { minus, of } => *minus != turns(of),
+        _ => false,
+    }
+}
+
+/// Whether the query writes a text with a character of U+E000 or above anywhere in it.
+// unproved(no-promise): it is a test of the query's own text, and the meaning boxes by the
+// value that the query computes, which this over-approximates
+#[verus_verify(external_body)]
+fn has_high_text(node: &Expr) -> bool {
+    if let Says::Text(text) = &node.says
+        && text.chars().any(|c| c >= '\u{E000}')
+    {
+        return true;
+    }
+    node.parts().into_iter().any(has_high_text)
+}
+
+/// What a number the query computes of numbers it writes is, where that is known: `+`, `-`
+/// and `*` of numbers, `/` of a number that is not whole by one that is not 0, the signs
+/// before them, and `length` of a text that is known, as Java computes them.
+fn folded(node: &Expr) -> Option<Literal> {
+    let number = fold_number(node)?;
+    Some(match number {
+        Folded::Whole(n) => Literal::Int(n),
+        Folded::Real(x) => Literal::Real(x, java_double(x)),
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Folded {
+    Whole(i64),
+    Real(f64),
+}
+
+impl Folded {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Java widens a long in the same way"
+    )]
+    fn real(self) -> f64 {
+        match self {
+            Self::Whole(n) => n as f64,
+            Self::Real(x) => x,
+        }
+    }
+}
+
+fn fold_number(node: &Expr) -> Option<Folded> {
+    const SMALL: u64 = 1 << 24;
+    let made = match &node.says {
+        Says::Signed { minus, of } => {
+            let inner = fold_number(of)?;
+            match (minus, inner) {
+                (false, inner) => inner,
+                (true, Folded::Whole(n)) => Folded::Whole(n.checked_neg()?),
+                (true, Folded::Real(x)) => Folded::Real(-x),
+            }
+        }
+        Says::Math(first, rest) => {
+            let mut all = fold_number(first)?;
+            for (calc, next) in rest {
+                let next = fold_number(next)?;
+                all = match (calc, all, next) {
+                    (Calc::Add, Folded::Whole(a), Folded::Whole(b)) => {
+                        Folded::Whole(a.checked_add(b)?)
+                    }
+                    (Calc::Subtract, Folded::Whole(a), Folded::Whole(b)) => {
+                        Folded::Whole(a.checked_sub(b)?)
+                    }
+                    (Calc::Multiply, Folded::Whole(a), Folded::Whole(b)) => {
+                        Folded::Whole(a.checked_mul(b)?)
+                    }
+                    (Calc::Add, a, b) => Folded::Real(a.real() + b.real()),
+                    (Calc::Subtract, a, b) => Folded::Real(a.real() - b.real()),
+                    (Calc::Multiply, a, b) => Folded::Real(a.real() * b.real()),
+                    (Calc::Divide, a, b)
+                        if !(matches!(a, Folded::Whole(_)) && matches!(b, Folded::Whole(_)))
+                            && b.real() != 0.0 =>
+                    {
+                        Folded::Real(a.real() / b.real())
+                    }
+                    _ => return None,
+                };
+            }
+            all
+        }
+        Says::Call { name, args, .. } if name == "length" && args.len() == 1 => {
+            let text = folded_text(&args[0])?;
+            Folded::Whole(i64::try_from(text.encode_utf16().count()).ok()?)
+        }
+        _ => match literal_of(node)? {
+            Literal::Int(n) => Folded::Whole(n),
+            Literal::Real(x, _) => Folded::Real(x),
+            _ => return None,
+        },
+    };
+    match made {
+        Folded::Whole(n) if n.unsigned_abs() >= SMALL => None,
+        Folded::Real(x) if !x.is_finite() => None,
+        made => Some(made),
+    }
+}
+
+/// Whether it is a field with a name. One reached by a place (`args[0]`) is what a script
+/// computes to the meaning, and Elasticsearch refuses it.
+const fn is_named(node: &Expr) -> bool {
+    matches!(node.says, Says::Field { .. })
+}
+
+/// Whether only the index says what a field is beside such a reading, which where the
+/// type is known may be said of an event that has no value of it too.
+#[verus_spec(r => ensures r == is_asked(*of, ordering))]
+const fn is_only_asked(of: &Reading, ordering: bool) -> bool {
+    match of {
+        Reading::Unread => true,
+        Reading::Moment(_) => !ordering,
+        Reading::Network(_) | Reading::Version => ordering,
+        _ => false,
+    }
+}
+
+/// The optional field whose mapping is asked first, where only the index says what it
+/// is beside one of the readings.
+#[verus_spec(r =>
+    requires
+        left.says is Field,
+    ensures
+        r matches Some(name) ==> (left.says matches Says::Field { name: own, optional } && optional
+            && name@ == own@),
+        r is None ==> (left.says matches Says::Field { optional, .. } && (!optional || forall|i: int|
+            0 <= i < readings@.len() ==> !is_asked(#[trigger] readings@[i], ordering))),
+)]
+fn asked_where_mapped(left: &Expr, readings: &[Reading], ordering: bool) -> Option<String> {
+    let Says::Field {
+        name,
+        optional: true,
+    } = &left.says
+    else {
+        return None;
+    };
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= readings@.len(),
+            left.says matches Says::Field { name: own, optional } && optional && own@ == name@,
+            forall|i: int| 0 <= i < n ==> !is_asked(#[trigger] readings@[i], ordering),
+        decreases readings@.len() - n,
+    ))]
+    while n < readings.len() {
+        if is_only_asked(&readings[n], ordering) {
+            return Some(name.clone());
+        }
+        n += 1;
+    }
+    None
 }
 
 /// The order of `<`, `<=`, `>` or `>=`.
@@ -259,6 +456,7 @@ impl Lower<'_> {
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
     fn two_values(&mut self, left: &Expr, sign: Sign, right: &Expr, null: bool) -> Cond {
         proof! {
             lemma_planned_null(*left);
@@ -284,6 +482,21 @@ impl Lower<'_> {
                     }
                 }
                 proof! { lemma_numbers_answer(*old(self), r, *left, sign, *right, order); }
+                return r;
+            }
+            // Two texts are in Java's order, by UTF-16 units.
+            if let (true, Literal::Text(x), Literal::Text(y)) = (ordering, &a, b) {
+                let order = texts_in_order(x, y);
+                let is = Predicate::literal(truth(holds_of(sign, order)));
+                proof_decl! { let ghost last = is; }
+                let r = Cond::sure(is);
+                proof! {
+                    assert(truth_of(false) == Truth::False && truth_of(true) == Truth::True);
+                    assert forall|w: World, at: Scope| #[trigger] true_when(w, r.holds, at, holds_in(sign, order)) by {
+                        lemma_is(w, last, at, holds_in(sign, order));
+                    }
+                    lemma_texts_answer(*old(self), r, *left, sign, *right, x@, y@, order);
+                }
                 return r;
             }
             // A text and a number are in no order, and are not unequal either.
@@ -327,6 +540,12 @@ impl Lower<'_> {
                 return r;
             }
             proof! { assert(!unordered(*left, sign)); }
+            // A division that may fail, whatever it is compared with: a box.
+            if self.has_risky_division(left) {
+                let r = self.not_followed(left, right, sign);
+                proof! { lemma_risky_box(*old(self), r, *left, sign, *right); }
+                return r;
+            }
             proof! { lemma_followable_null(*old(self), *left, sign, *right); }
             return self.with_null(left, sign, right);
         }
@@ -338,11 +557,30 @@ impl Lower<'_> {
                 proof! { lemma_values_box(*old(self), r, *left, sign, *right); }
                 return r;
             }
+            // An optional field beside another, where no index has it: the planner solves
+            // it for the other field, and what comes of that is not followed.
             Nulls::Field(_) => {
-                proof! { lemma_two_read(*left); }
-                return self.around_null(&nulls, left, right, sign);
+                proof! {
+                    lemma_two_read(*left);
+                    assert(!null);
+                    assert(!planned_null(*right));
+                }
+                let r = self.not_followed(left, right, sign);
+                proof! { lemma_values_box(*old(self), r, *left, sign, *right); }
+                return r;
             }
             Nulls::None => {}
+        }
+        // What reads a `scaled_float` is a box: the index rounds the number beside it to
+        // its scaling factor, and a script reads the value so rounded.
+        if self.reads_scaled(left) {
+            let r = self.not_followed(left, right, sign);
+            proof! {
+                assert(!null);
+                assert(!planned_null(*right));
+                lemma_scaled_box(*old(self), r, *left, sign, *right);
+            }
+            return r;
         }
         // Another `==` may make a list of it.
         if !ordering
@@ -354,7 +592,16 @@ impl Lower<'_> {
             proof! { lemma_twice_answer(*old(self), r, *left, sign, *right); }
             return r;
         }
-        proof! { lemma_followable(*old(self), *left, sign, *right); }
+        proof! {
+            assert(!null);
+            assert(!planned_null(*right));
+            lemma_followable(*old(self), *left, sign, *right);
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies !anywhere(*left, scaled_field(q)) by {
+                assert(self.fits(q, w, at));
+            }
+        }
         self.compared(left, right, sign, literal)
     }
 
@@ -366,6 +613,9 @@ impl Lower<'_> {
             literal matches Some(l) ==> literal_in(*right) == Some(l.means()) && is_sound(l),
             followable(*old(self), *left, sign, *right),
             !unordered(*left, sign),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
         ensures
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
@@ -406,6 +656,10 @@ impl Lower<'_> {
             return false;
         };
         if matches!(literal, Literal::Null) || is_minus_zero(literal) {
+            return false;
+        }
+        // Whether such a text is -0.0, 0 or itself is what the mapping of the field says.
+        if matches!(self.kind(left), Kind::Unknown) && reads_minus_zero(literal) {
             return false;
         }
         proof! {
@@ -566,10 +820,7 @@ impl Lower<'_> {
 
     /// The same of any other side, and of a computed constant: the index is
     /// asked of a field, else a script computes each value.
-    // unproved(pending #5241): the contract is known to be false of an optional field that
-    // no index has beside a literal that only the index reads, of the text "-0.0" beside a
-    // `double`, and of a number just below 0 beside a `float`. What is proved over it is
-    // not proved of those.
+    // unproved(pending #5241): what is proved over it rests on this contract
     #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
@@ -579,6 +830,9 @@ impl Lower<'_> {
             literal matches Some(l) ==> literal_in(*right) == Some(l.means()) && is_sound(l),
             followable(*old(self), *left, sign, *right),
             !unordered(*left, sign),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
         ensures
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
@@ -590,6 +844,16 @@ impl Lower<'_> {
         sign: Sign,
         literal: Option<Literal>,
     ) -> Cond {
+        // A minus goes over to a text, which Elasticsearch fails the search at: a box.
+        if is_negated(left) && matches!(literal, Some(Literal::Text(_) | Literal::Bool(_))) {
+            return self.not_followed(left, right, sign);
+        }
+        // A field whose type nobody gave beside minus zero, which its mapping decides, also
+        // after a sign has gone over to the number, and also of what the query computes: a
+        // box of this comparison, whatever sign the field stands under.
+        if self.is_minus_zero_unknown(left, right, literal.as_ref()) {
+            return self.not_followed(left, right, sign);
+        }
         // A sign before what reads a field goes over to the literal.
         if let Says::Signed { minus, of } = &left.says
             && reads_a_field(of)
@@ -607,26 +871,233 @@ impl Lower<'_> {
             None => {}
         }
         let Some(literal) = literal else {
-            return self.beside_constant(left, right, sign);
+            // Beside a field the index is asked, and the number the query computes is the
+            // one it writes: which zero it is goes over with the sign. A script's side is
+            // not followed in that. A text goes over only beside a field whose type nobody
+            // gave: its mapping says what `n == concat("1")` finds, as of a literal.
+            let folded = if !is_field(unsigned(left)) || self.is_product_beside(left, sign, right) {
+                None
+            } else if self.kind(unsigned(left)) == Kind::Unknown {
+                folded(right).or_else(|| folded_text(right).map(Literal::Text))
+            } else {
+                folded(right)
+            };
+            return self.beside_constant(left, right, sign, folded);
         };
-        let kind = self.kind(left);
-        if is_minus_zero(&literal) && is_field(left) && kind == Kind::Unknown {
+        // A script and the planner order texts by UTF-16 units, and the index by code
+        // points: they differ where a character past U+FFFF stands against one of
+        // U+E000 and above, which the module cannot order, so it is a box.
+        if !matches!(sign, Sign::Eq | Sign::Ne)
+            && !is_named(unsigned(left))
+            && (is_high_text(&literal) || (!reads_a_field(left) && has_high_text(left)))
+        {
             return self.not_followed(left, right, sign);
         }
-        let literal = if is_field(left) {
-            as_indexed(kind, literal)
-        } else {
-            literal
-        };
-        // Beside a whole number of the index -0.0 is 0, and beside a `float` a number just
-        // below 0 is -0.0.
+        if is_named(left) {
+            if is_minus_zero(&literal) && self.kind(left) == Kind::Unknown {
+                return self.not_followed(left, right, sign);
+            }
+            return self.beside_field(left, right, sign, literal);
+        }
+        self.beside_computed(left, right, sign, literal)
+    }
+
+    /// A field beside any literal but `null`, as the index has it: also a text beside a
+    /// `double`, a number that a `float` rounds, minus zero, and an optional field in an
+    /// order. Of one that no index has, `==` is false, `!=` is true and an order has no
+    /// answer.
+    #[verus_spec(r =>
+        requires
+            left.says is Field,
+            !names_a_field(*right),
+            !(literal.means() is Null),
+            is_sound(literal),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !(number_kind(q, *left) is Unknown
+                    && is_minus_zero_written(literal.means())),
+        ensures
+            followed(*old(self), *final(self)),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> answers(
+                    w,
+                    r,
+                    at,
+                    field_answer(q, *left, sign, literal.means()),
+                ),
+    )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    fn beside_field(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        let kind = self.kind(left);
+        proof_decl! { let ghost written = literal.means(); }
+        let literal = as_indexed(kind, literal);
+        proof_decl! { let ghost held = literal.means(); }
+        // Beside a `float` a number just below 0 is -0.0.
         let minus = is_minus_zero(&literal);
         let literal = if minus {
             Literal::Real(0.0, "0.0".to_owned())
         } else {
             literal
         };
-        self.start(!is_field(left));
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies held == indexed_as(
+                    field_kind(q, field_name(*left), type_in(q, *left)),
+                    written,
+                ) && !(held is Null) && (minus ==> type_in(q, *left) is Double) by {
+                lemma_field_kind(q, *left);
+                lemma_held(q, field_name(*left), type_in(q, *left), written);
+            }
+        }
+        self.start(false);
+        proof_decl! { let ghost start = *self; }
+        let of = self.value(left);
+        proof_decl! { let ghost term = of.term; }
+        let readings = self.readings(&of, &literal);
+        proof_decl! { let ghost (read, made) = (*self, readings@); }
+        let ordering = !matches!(sign, Sign::Eq | Sign::Ne);
+        // What only the index says is not asked where no index has the field.
+        let name = asked_where_mapped(left, &readings, ordering);
+        proof_decl! { let ghost named = name; }
+        if !ordering {
+            let is = if minus {
+                self.never(left)
+            } else {
+                equal(&of, &literal, readings)
+            };
+            proof_decl! { let ghost (last, asker) = (is, *self); }
+            let is = self.where_mapped(name, is);
+            proof_decl! { let ghost all = is; }
+            let is = self.answered(is, false);
+            proof_decl! { let ghost was = is; }
+            let r = Self::turned(is, matches!(sign, Sign::Ne));
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                    old(self).fits(q, w, at) implies answers(
+                        w,
+                        r,
+                        at,
+                        field_answer(q, *left, sign, written),
+                    ) by {
+                    assert(start.fits(q, w, at));
+                    assert(read.fits(q, w, at) && asker.fits(q, w, at));
+                    let (field, ty) = (field_name(*left), type_in(q, *left));
+                    let v = value_of(q, field);
+                    let ss = beside(literal.means(), ty);
+                    assert(worth(w, term, at, v));
+                    let is_so = !minus && is_literal(q.env, q.own, v, ty, itself(held), ss);
+                    assert(true_when(w, last, at, is_so));
+                    lemma_mapped_first(q, *left, named);
+                    let both = (named is None || mapped_in(q, *left)) && is_so;
+                    assert(true_when(w, all, at, both));
+                    if named is None && !mapped_in(q, *left) && !minus {
+                        lemma_nothing_said(q.env, q.own, MeansValue::Time(q.now), v, ty, order_of(sign), itself(held), made, ss, false, second(q.env, open_name("version"@)));
+                    }
+                    lemma_field_is(q, *left, sign, written);
+                    assert(both == (mapped_in(q, *left) && is_so));
+                    assert(answers(w, was, at, Some(both)));
+                }
+            }
+            return r;
+        }
+        let order = match (minus, sign) {
+            (false, _) => order(sign),
+            (true, Sign::Lt | Sign::Le) => Order::Lt,
+            (true, _) => Order::Ge,
+        };
+        let version = self.unknown("version", None);
+        let is = ordered(&of, order, &literal, readings, &version);
+        proof_decl! { let ghost (last, asker) = (is, *self); }
+        let is = self.where_mapped(name, is);
+        proof_decl! { let ghost all = is; }
+        let found_one = self.answered(is, true);
+        proof_decl! { let ghost was = found_one; }
+        proof! { assert(one_names(seq![left, right])); }
+        let r = self.of_constants(found_one, &[left, right], false);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies answers(
+                    w,
+                    r,
+                    at,
+                    field_answer(q, *left, sign, written),
+                ) by {
+                assert(start.fits(q, w, at));
+                assert(read.fits(q, w, at) && asker.fits(q, w, at));
+                let (field, ty) = (field_name(*left), type_in(q, *left));
+                let v = value_of(q, field);
+                let ss = beside(literal.means(), ty);
+                let as_version = second(q.env, open_name("version"@));
+                assert(worth(w, term, at, v));
+                let is_so = is_ranged(q.env, q.own, MeansValue::Time(q.now), v, ty, order, itself(literal.means()), ss, as_version);
+                assert(true_when(w, last, at, is_so));
+                lemma_mapped_first(q, *left, named);
+                let both = (named is None || mapped_in(q, *left)) && is_so;
+                assert(true_when(w, all, at, both));
+                if named is None && !mapped_in(q, *left) {
+                    lemma_nothing_said(q.env, q.own, MeansValue::Time(q.now), v, ty, order, itself(literal.means()), made, ss, true, as_version);
+                }
+                if minus {
+                    assert(ss =~= seq![Stands::Value(MeansValue::Real(0u64))]);
+                    assert(is_beside(q.env, q.own, MeansValue::Time(q.now), v, ty, order, itself(literal.means()), ss[0]) == compared(q.env, q.own, op_of(order), v, MeansValue::Real(0u64)));
+                }
+                lemma_field_is(q, *left, sign, written);
+                lemma_field_reads(start, read, *left, q);
+                assert(answers(w, was, at, if mapped_in(q, *left) { Some(is_so) } else { None }));
+            }
+        }
+        r
+    }
+
+    /// What holds of a field, and only where an index has it where it is named here.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope, holds: bool|
+                #![trigger self.fits(q, w, at), true_when(w, is, at, holds)]
+                self.fits(q, w, at) && true_when(w, is, at, holds) ==> true_when(
+                    w,
+                    r,
+                    at,
+                    (name matches Some(field) ==> any_mapped(q, seq![field])) && holds,
+                ),
+    )]
+    fn where_mapped(&self, name: Option<String>, is: Predicate) -> Predicate {
+        let Some(name) = name else {
+            return is;
+        };
+        proof_decl! { let ghost last = is; }
+        let names = [name];
+        let has = self.mapped(&names);
+        proof_decl! { let ghost first = has; }
+        let r = Predicate::all(vec![has, is]);
+        proof! {
+            assert(names@ =~= seq![name]);
+            assert forall|q: Asked, w: World, at: Scope, holds: bool|
+                #![trigger self.fits(q, w, at), true_when(w, last, at, holds)]
+                self.fits(q, w, at) && true_when(w, last, at, holds) implies true_when(
+                    w,
+                    r,
+                    at,
+                    any_mapped(q, seq![name]) && holds,
+                ) by {
+                lemma_pair(w, r, seq![first, last], at, any_mapped(q, seq![name]), holds);
+            }
+        }
+        r
+    }
+
+    /// What a script computes beside a literal, whatever stood before it settled.
+    // unproved(pending #5241): it is the end of `beside_value`, whose contract stands for it
+    #[verus_verify(external_body)]
+    fn beside_computed(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        let minus = is_minus_zero(&literal);
+        let literal = if minus {
+            Literal::Real(0.0, "0.0".to_owned())
+        } else {
+            literal
+        };
+        self.start(true);
         self.reads.signs = literal.is_zero();
         let Number {
             val: of,
@@ -791,16 +1262,24 @@ impl Lower<'_> {
 
     /// A comparison with what the query computes from literals.
     // unproved(pending #5241): it has no contract yet, that of `beside_value` stands for it
-    fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
+    fn beside_constant(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        sign: Sign,
+        fold: Option<Literal>,
+    ) -> Cond {
         // Elasticsearch may plan another constant than the script computes.
         if is_unsure(right) {
             return self.not_followed(left, right, sign);
         }
-        // The index reads it as a `float`, and Elasticsearch takes a sign over.
+        // The index reads it as a `float`, which rounds what a script computes from whole
+        // numbers too (`f == 4096 * 4096 + 1` finds 16777216); and Elasticsearch takes a
+        // sign over.
         let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
         let turned = matches!(left.says, Says::Signed { minus: true, .. });
         let turned = turned && !is_above_zero(right, false);
-        if (rounded || turned) && self.kind(right) != Kind::Whole {
+        if rounded || (turned && fold.is_none() && self.kind(right) != Kind::Whole) {
             return self.not_followed(left, right, sign);
         }
         self.start(!is_field(left));
@@ -810,6 +1289,29 @@ impl Lower<'_> {
         // Elasticsearch reads what it has computed as a literal of the other
         // side's type, which a script does not.
         if of_other_kinds(of.val.ty, to.val.ty) {
+            return self.not_followed(left, right, sign);
+        }
+        // A minus before a side beside a truth value or a computed text fails the search.
+        if is_negated(left) && matches!(to.val.ty, Ty::Text | Ty::Bool) {
+            return self.not_followed(left, right, sign);
+        }
+        // Texts a script computes are ordered by UTF-16 units, which the module cannot
+        // do, beside a text with a character of U+E000 or above.
+        if !matches!(sign, Sign::Eq | Sign::Ne)
+            && matches!(to.val.ty, Ty::Text)
+            && !is_field(unsigned(left))
+            && (has_high_text(right) || (!reads_a_field(left) && has_high_text(left)))
+        {
+            return self.not_followed(left, right, sign);
+        }
+        // What the query computes from what it writes is known: it is that literal.
+        if let Some(literal) = fold {
+            return self.beside_folded(left, right, sign, literal);
+        }
+        // The mapping of a field whose type nobody gave says how the index reads a constant,
+        // which the module is not told of one that is not known here: `s > 5 / 2` finds the
+        // texts after "2".
+        if is_field(unsigned(left)) && matches!(self.kind(unsigned(left)), Kind::Unknown) {
             return self.not_followed(left, right, sign);
         }
         // Which zero it is beside is not followed.
@@ -824,6 +1326,50 @@ impl Lower<'_> {
         let holds = test(of.val.term, order(sign).op(), vec![to.val.term]);
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
+    }
+
+    /// Whether a field whose type nobody gave stands beside minus zero, as it is written or
+    /// computed, and after the signs before it have turned it.
+    // unproved(no-promise): it reads the query's signs and numbers for a box that the meaning
+    // names (`minus_zero_unknown`)
+    #[verus_verify(external_body)]
+    fn is_minus_zero_unknown(&self, left: &Expr, right: &Expr, literal: Option<&Literal>) -> bool {
+        if !is_named(unsigned(left)) || self.kind(unsigned(left)) != Kind::Unknown {
+            return false;
+        }
+        let number = match literal {
+            Some(literal) => Some(literal.clone()),
+            None => folded(right).or_else(|| folded_text(right).map(Literal::Text)),
+        };
+        if number.as_ref().is_some_and(reads_minus_zero) {
+            return true;
+        }
+        let number = if turns(left) {
+            number.and_then(|number| number.negative())
+        } else {
+            number
+        };
+        number.as_ref().is_some_and(is_minus_zero)
+    }
+
+    /// What the query computes from what it writes, beside the field, as that literal.
+    // unproved(no-promise): it calls `beside_value` with a literal in the place of `right`
+    #[verus_verify(external_body)]
+    fn beside_folded(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        self.beside_value(left, right, sign, Some(literal))
+    }
+
+    /// Whether a factor of `left` may be taken over to the other side: Elasticsearch
+    /// then solves for it, which a number it computes is not.
+    // unproved(no-promise): it asks `taken_over` of a literal in the place of `right`
+    #[verus_verify(external_body)]
+    fn is_product_beside(&self, left: &Expr, sign: Sign, right: &Expr) -> bool {
+        match folded(right) {
+            Some(literal) => self
+                .taken_over(unsigned(left), sign, right, Some(&literal))
+                .is_some(),
+            None => false,
+        }
     }
 }
 
@@ -1210,6 +1756,43 @@ proof fn lemma_numbers_answer(
     }
 }
 
+/// Two texts are in the order Java puts them in.
+proof fn lemma_texts_answer(
+    old: Lower,
+    r: Cond,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+    x: Seq<char>,
+    y: Seq<char>,
+    order: Ordering,
+)
+    requires
+        literal_in(left) == Some(Written::Text(x)),
+        literal_in(right) == Some(Written::Text(y)),
+        is_order(sign),
+        order == order_of_units(x, y),
+        r.has is None,
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> true_when(w, r.holds, at, holds_in(sign, order)),
+    ensures
+        compares(old, r, left, sign, right),
+{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, left, sign, right))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, left, sign, right),
+    ) by {
+        lemma_literals_values(q, whole, old.asking, left, sign, right);
+        lemma_units(q, x, sign, y, order);
+        assert(true_when(w, r.holds, at, holds_in(sign, order)));
+    }
+}
+
 proof fn lemma_unlike_answer(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
     requires
         literal_in(left) matches Some(a) && literal_in(right) matches Some(b) && !of_a_kind(a, b)
@@ -1259,12 +1842,14 @@ proof fn lemma_unordered_answer(old: Lower, r: Cond, left: Expr, sign: Sign, rig
 }
 
 /// A box, of what the meaning boxes.
-proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
+pub(super) proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
     requires
         !unordered(left, sign),
         !names_a_field(right),
         meaning::conditions::run_with_null(left) && (planned_null(right) ==> is_order(sign))
-            || meaning::conditions::optional_among(left) && is_order(sign) && planned_null(right),
+            || meaning::conditions::optional_among(left) && (is_order(sign) || !planned_null(
+            right,
+        )),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
             old.fits(q, w, at) ==> answers(
@@ -1292,6 +1877,67 @@ proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Ex
     }
 }
 
+/// A box, of what reads a `scaled_float`.
+proof fn lemma_scaled_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
+    requires
+        !unordered(left, sign),
+        !planned_null(right),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> anywhere(left, scaled_field(q)) && answers(
+                w,
+                r,
+                at,
+                Some(asked(q, text_of_sign(sign), old.asking)),
+            ),
+    ensures
+        compares(old, r, left, sign, right),
+{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, left, sign, right))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, left, sign, right),
+    ) by {
+        reveal(meaning::conditions::scaled_beside);
+        assert(meaning::conditions::scaled_beside(q, left, right));
+        assert(of_values(q, whole, old.asking, left, sign, right) == Some(
+            asked(q, text_of_sign(sign), old.asking),
+        ));
+        assert(old.fits(q, w, at));
+    }
+}
+
+/// A box, of a division that may fail beside `null`.
+proof fn lemma_risky_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Expr)
+    requires
+        !unordered(left, sign),
+        planned_null(right),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> anywhere(left, meaning::conditions::risky_division(q))
+                && answers(w, r, at, Some(asked(q, text_of_sign(sign), old.asking))),
+    ensures
+        compares(old, r, left, sign, right),
+{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, left, sign, right))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, left, sign, right),
+    ) by {
+        assert(boxed_run(q, left, sign, right));
+        assert(of_values(q, whole, old.asking, left, sign, right) == Some(
+            asked(q, text_of_sign(sign), old.asking),
+        ));
+        assert(old.fits(q, w, at));
+    }
+}
+
 /// Whether `with_null` may be asked.
 proof fn lemma_followable_null(old: Lower, left: Expr, sign: Sign, right: Expr)
     requires
@@ -1299,6 +1945,9 @@ proof fn lemma_followable_null(old: Lower, left: Expr, sign: Sign, right: Expr)
         !names_a_field(right),
         is_order(sign) ==> unordered(left, sign) || !meaning::conditions::run_with_null(left)
             && !meaning::conditions::optional_among(left),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> !anywhere(left, meaning::conditions::risky_division(q)),
     ensures
         followable(old, left, sign, right),
 {
@@ -1323,6 +1972,7 @@ proof fn lemma_followable(old: Lower, left: Expr, sign: Sign, right: Expr)
         !names_a_field(right),
         !meaning::conditions::run_with_null(left),
         !meaning::conditions::optional_among(left),
+        !planned_null(right),
         forall|q: Asked, w: World, at: Scope, whole: Expr|
             #![trigger old.fits(q, w, at), old.merged.is_of(whole)]
             old.fits(q, w, at) && old.merged.is_of(whole) ==> !twice_box(
@@ -1446,6 +2096,218 @@ spec fn found(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
     of_index(q, field_name(of), type_in(q, of), sign, literal)
 }
 
+/// Whether only the index says what a field is beside such a reading.
+spec fn is_asked(of: Reading, ordering: bool) -> bool {
+    match of {
+        Reading::Unread => true,
+        Reading::Moment(_) => !ordering,
+        Reading::Network(_) | Reading::Version => ordering,
+        _ => false,
+    }
+}
+
+/// What a field beside a literal answers: what the index finds where one has it, and
+/// else what `null` is beside the literal.
+spec fn field_answer(q: Asked, of: Expr, sign: Sign, literal: Written) -> Option<bool> {
+    if mapped_in(q, of) {
+        Some(found(q, of, sign, literal))
+    } else if is_order(sign) {
+        None
+    } else {
+        Some(sign is Ne)
+    }
+}
+
+/// A literal as the index has it is no `null`, and is minus zero only beside a double.
+proof fn lemma_held(q: Asked, name: Seq<char>, ty: Ty, of: Written)
+    requires
+        !(of is Null),
+        !(field_kind(q, name, ty) is Unknown && is_minus_zero_written(of)),
+    ensures
+        !(indexed_as(field_kind(q, name, ty), of) is Null),
+        is_minus_zero_written(indexed_as(field_kind(q, name, ty), of)) ==> ty is Double,
+{
+}
+
+/// The mapping of a field that is optional is what `mapped_in` says.
+proof fn lemma_mapped_first(q: Asked, of: Expr, named: Option<String>)
+    requires
+        of.says is Field,
+        named matches Some(name) ==> (of.says matches Says::Field { name: own, .. } && name@
+            == own@),
+    ensures
+        of.says matches Says::Field { name, optional } && mapped_in(q, of) == (!optional
+            || is_mapped(q, name@)),
+        named matches Some(name) ==> any_mapped(q, seq![name]) == is_mapped(q, field_name(of)),
+{
+    lemma_field_bare(q, of);
+    if let Some(name) = named {
+        let all = seq![name];
+        assert(all[0]@ == field_name(of));
+        if is_mapped(q, field_name(of)) {
+            assert(is_mapped(q, all[0]@));
+        }
+    }
+}
+
+/// A value that is not there is what no reading finds that the module itself compares.
+proof fn lemma_nothing_said(
+    e: Env,
+    own: Map<Seq<char>, Seq<char>>,
+    now: MeansValue,
+    v: MeansValue,
+    ty: Ty,
+    order: Order,
+    literal: MeansValue,
+    made: Seq<Reading>,
+    of: Seq<Stands>,
+    ordering: bool,
+    as_version: bool,
+)
+    requires
+        !there(v),
+        all_stand(made, of),
+        forall|i: int| 0 <= i < made.len() ==> !is_asked(#[trigger] made[i], ordering),
+    ensures
+        !ordering ==> !is_literal(e, own, v, ty, literal, of),
+        ordering ==> !is_ranged(e, own, now, v, ty, order, literal, of, as_version),
+{
+    reveal(stands);
+    assert forall|op: means::Op, other: MeansValue| !#[trigger] compared(e, own, op, v, other) by {}
+    assert forall|i: int| 0 <= i < of.len() implies (!ordering ==> !is_one(
+        e,
+        own,
+        v,
+        ty,
+        literal,
+        #[trigger] of[i],
+    )) && (ordering ==> !is_beside(e, own, now, v, ty, order, literal, of[i]) && !(
+    of[i] is Version)) by {
+        assert(stands(made[i], of[i]));
+        assert(!is_asked(made[i], ordering));
+    }
+}
+
+/// What the index finds of a field of a type, minus zero beside a double and the rest.
+#[verifier::spinoff_prover]
+proof fn lemma_index_is(q: Asked, name: Seq<char>, ty: Ty, sign: Sign, literal: Written)
+    requires
+        !(literal is Null),
+    ensures
+        ({
+            let v = value_of(q, name);
+            let held = indexed_as(field_kind(q, name, ty), literal);
+            let all = beside(held, ty);
+            of_index(q, name, ty, sign, literal) == if ty is Double && is_minus_zero_written(held) {
+                meaning::conditions::beside_minus_zero(q, v, sign)
+            } else {
+                match sign {
+                    Sign::Eq => is_literal(q.env, q.own, v, ty, itself(held), all),
+                    Sign::Ne => !is_literal(q.env, q.own, v, ty, itself(held), all),
+                    _ => is_ranged(
+                        q.env,
+                        q.own,
+                        MeansValue::Time(q.now),
+                        v,
+                        ty,
+                        order_of(sign),
+                        itself(held),
+                        all,
+                        second(q.env, open_name("version"@)),
+                    ),
+                }
+            }
+        }),
+{
+    hide(is_literal);
+    hide(is_ranged);
+    hide(indexed_as);
+    hide(beside);
+    hide(field_kind);
+    hide(meaning::conditions::beside_minus_zero);
+    hide(compared);
+    hide(second);
+    hide(order_of);
+    hide(value_of);
+    lemma_converted(q, name, ty, value_of(q, name), sign, literal);
+}
+
+/// What the index finds of a field, minus zero beside a double and the rest.
+#[verifier::spinoff_prover]
+proof fn lemma_field_is(q: Asked, of: Expr, sign: Sign, literal: Written)
+    requires
+        of.says is Field,
+        !(literal is Null),
+    ensures
+        ({
+            let (name, ty) = (field_name(of), type_in(q, of));
+            let v = value_of(q, name);
+            let held = indexed_as(field_kind(q, name, ty), literal);
+            let all = beside(held, ty);
+            found(q, of, sign, literal) == if ty is Double && is_minus_zero_written(held) {
+                meaning::conditions::beside_minus_zero(q, v, sign)
+            } else {
+                match sign {
+                    Sign::Eq => is_literal(q.env, q.own, v, ty, itself(held), all),
+                    Sign::Ne => !is_literal(q.env, q.own, v, ty, itself(held), all),
+                    _ => is_ranged(
+                        q.env,
+                        q.own,
+                        MeansValue::Time(q.now),
+                        v,
+                        ty,
+                        order_of(sign),
+                        itself(held),
+                        all,
+                        second(q.env, open_name("version"@)),
+                    ),
+                }
+            }
+        }),
+{
+    hide(of_index);
+    hide(is_literal);
+    hide(is_ranged);
+    hide(indexed_as);
+    hide(beside);
+    hide(type_in);
+    lemma_index_is(q, field_name(of), type_in(q, of), sign, literal);
+}
+
+/// What a field reads is itself, optional or sure.
+proof fn lemma_field_reads(start: Lower, read: Lower, of: Expr, q: Asked)
+    requires
+        of.says is Field,
+        start.reads.optional@.len() == 0,
+        !start.reads.sure,
+        went_on(start, read, reads(of)),
+    ensures
+        of.says matches Says::Field { optional, .. } && read.reads.sure == !optional && (optional
+            ==> read.reads.optional@.len() > 0 && any_mapped(q, read.reads.optional@) == mapped_in(
+            q,
+            of,
+        )),
+{
+    lemma_field_bare(q, of);
+    reveal_with_fuel(all_optional, 2);
+    let all = reads(of);
+    let names = read.reads.optional@;
+    if let Says::Field { name, optional } = of.says {
+        assert(all =~= seq![(name@, optional)]);
+        assert(all[0].1 == optional);
+        if optional {
+            assert(views(names) =~= seq![name@]);
+            assert(names.len() == 1);
+            assert(views(names)[0] == names[0]@);
+        }
+    }
+}
+
+/// Whether it is a text that Java reads as minus zero.
+spec fn is_minus_zero_text(of: Written) -> bool {
+    of matches Written::Text(text) && is_text_of_minus_zero(text)
+}
+
 /// Whether it is the number -0.0.
 spec fn is_minus_zero_written(of: Written) -> bool {
     of matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
@@ -1453,9 +2315,10 @@ spec fn is_minus_zero_written(of: Written) -> bool {
 
 /// What may be asked of the index beside a field: anything of one that every
 /// event's index has, and of an optional one only what finds nothing where no
-/// index has it.
+/// index has it. Not of a text that Java reads as minus zero, where nobody gave the type.
 spec fn askable(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
-    of.says matches Says::Field { optional, .. } && (optional ==> {
+    &&& !(number_kind(q, of) is Unknown && is_minus_zero_text(literal))
+    &&& of.says matches Says::Field { optional, .. } && (optional ==> {
         let ty = type_in(q, of);
         &&& sign is Eq || sign is Ne
         &&& ty is Unknown || ty is Text || (ty is Int || ty is Long || ty is Double) && !(
@@ -1480,11 +2343,11 @@ proof fn lemma_field_kind(q: Asked, of: Expr)
     reveal_with_fuel(type_in, 2);
 }
 
-/// Beside what is no `float`, a literal as the index has it is still a number
-/// that is not -0.0, and is not `null`.
+/// Beside what is no `float`, and not a text beside a `double`, a literal as the
+/// index has it is still a number that is not -0.0, and is not `null`.
 proof fn lemma_indexed(kind: meaning::conditions::Kind, of: Written, ty: Ty)
     requires
-        !(kind is Float),
+        read_plainly(kind, of),
         !(of is Null),
         !is_minus_zero_written(of),
     ensures
@@ -1585,16 +2448,7 @@ proof fn lemma_of_index(q: Asked, name: Seq<char>, ty: Ty, sign: Sign, of: Writt
             }
         }),
 {
-    let all = meaning::conditions::readings(q, name, ty, of);
-    let held = indexed_as(field_kind(q, name, ty), of);
     lemma_indexed(field_kind(q, name, ty), of, ty);
-    if ty is Double && all == seq![Stands::Value(meaning::conditions::minus_zero())] {
-        assert(all[0] == Stands::Value(meaning::conditions::minus_zero()));
-        assert(field_kind(q, name, ty) is Double);
-        assert(!(held is Text));
-        assert(all[0] == Stands::Value(itself(held)));
-        assert(false);
-    }
 }
 
 /// A field that is not optional is read and makes the script sure.
@@ -1629,6 +2483,9 @@ proof fn lemma_field_values_answer(
         followable(old, left, sign, right),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> !anywhere(left, scaled_field(q)),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
             old.fits(q, w, at) ==> answers(w, r, at, Some(found(q, left, sign, of))),
     ensures
         compares(old, r, left, sign, right),
@@ -1644,11 +2501,71 @@ proof fn lemma_field_values_answer(
         assert(old.merged.is_of(whole));
         assert(!boxed_run(q, left, sign, right) && !twice_box(q, whole, left, sign, right));
         assert(old.fits(q, w, at));
+        assert(old.fits(q, w, at));
         lemma_field_values(q, whole, old.asking, left, sign, right, of);
     }
 }
 
+/// What two values answer where no box is made of them, one side being no `null`.
+#[verifier::spinoff_prover]
+proof fn lemma_values_unboxed(
+    q: Asked,
+    whole: Expr,
+    at: ByteSpan,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+)
+    requires
+        !planned_null(right),
+        !unordered(left, sign),
+        !boxed_run(q, left, sign, right),
+        !twice_box(q, whole, left, sign, right),
+        !twice_box(q, whole, right, sign, left),
+        !named_beside_null(left, sign, right),
+        !meaning::conditions::computed_beside(q, left, right),
+        !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
+    ensures
+        of_values(q, whole, at, left, sign, right) == if mapped_in(q, left) {
+            Some(meaning::conditions::beside_constant(q, at, left, sign, right))
+        } else if mapped_in(q, right) {
+            Some(
+                meaning::conditions::beside_constant(
+                    q,
+                    at,
+                    right,
+                    meaning::conditions::mirrored(sign),
+                    left,
+                ),
+            )
+        } else {
+            meaning::conditions::constants(
+                q,
+                meaning::conditions::constant(q, left),
+                sign,
+                meaning::conditions::planned(q, right),
+            )
+        },
+{
+    hide(boxed_run);
+    hide(twice_box);
+    hide(named_beside_null);
+    hide(meaning::conditions::computed_beside);
+    hide(meaning::conditions::minus_zero_unknown);
+    hide(meaning::conditions::beside_constant);
+    hide(meaning::conditions::constants);
+    hide(meaning::conditions::constant);
+    hide(meaning::conditions::planned);
+    hide(meaning::conditions::nulled);
+    hide(meaning::conditions::unsure_sum);
+    hide(unordered);
+    hide(mapped_in);
+}
+
 /// Nothing else boxes a field beside such a literal.
+#[verifier::spinoff_prover]
 proof fn lemma_field_values(
     q: Asked,
     whole: Expr,
@@ -1659,15 +2576,18 @@ proof fn lemma_field_values(
     of: Written,
 )
     requires
+        left.says is Field,
         askable(q, left, sign, of),
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
+        !anywhere(left, scaled_field(q)),
         !boxed_run(q, left, sign, right),
         !twice_box(q, whole, left, sign, right),
     ensures
         of_values(q, whole, at, left, sign, right) == Some(found(q, left, sign, of)),
 {
+    hide(of_values);
     hide(boxed_run);
     hide(twice_box);
     hide(named_beside_null);
@@ -1675,10 +2595,18 @@ proof fn lemma_field_values(
     hide(meaning::conditions::minus_zero_unknown);
     hide(meaning::conditions::beside_constant);
     hide(meaning::conditions::constants);
+    hide(meaning::conditions::nulled);
     hide(unordered);
     hide(mapped_in);
     hide(found);
+    hide(type_in);
+    hide(anywhere);
+    hide(number_kind);
+    hide(meaning::conditions::constant);
+    hide(meaning::conditions::planned);
     lemma_field_unboxed(q, whole, left, sign, right, of);
+    lemma_null_written(right);
+    lemma_values_unboxed(q, whole, at, left, sign, right);
     if mapped_in(q, left) {
         lemma_field_beside(q, at, left, sign, right, of);
     } else {
@@ -1790,13 +2718,19 @@ proof fn lemma_field_unboxed(
         !(of is Null),
         !is_minus_zero_written(of),
         literal_in(right) == Some(of),
+        !(number_kind(q, left) is Unknown && is_minus_zero_text(of)),
+        !anywhere(left, scaled_field(q)),
     ensures
         !unordered(left, sign),
         !twice_box(q, whole, right, sign, left),
         !named_beside_null(left, sign, right),
         !meaning::conditions::computed_beside(q, left, right),
         !meaning::conditions::minus_zero_unknown(q, left, right),
+        !meaning::conditions::unsure_text_order(q, left, sign, right),
+        !meaning::conditions::scaled_beside(q, left, right),
 {
+    reveal(meaning::conditions::unsure_text_order);
+    reveal(meaning::conditions::scaled_beside);
     lemma_field_bare(q, left);
     lemma_null_written(right);
     assert(!planned_null(left)) by {
@@ -1807,6 +2741,7 @@ proof fn lemma_field_unboxed(
         lemma_planned_null(right);
         lemma_literal_no_name(right);
     }
+    lemma_scaled_none(q, right);
 }
 
 /// A literal names no field.

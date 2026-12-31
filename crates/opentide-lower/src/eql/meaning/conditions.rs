@@ -10,15 +10,17 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    all_reads, all_stars, all_worked, are_picks, as_double, calc_of, computed, index_finds,
-    index_holds, is_below, is_field, is_numeric, is_whole, literal_in, matches_all, names_a_field,
-    negated, number_written, one_text_in, patterns_in, reads, real_literal, run_from, run_reads,
-    run_values, same_number, script_finds, script_holds, signed, some_argument_stops, some_names,
-    stops, to_float, too_long, type_in, type_of_written, union_of, unsaid_regex, worked,
-    zero_signed,
+    all_reads, all_stars, all_worked, are_picks, as_double, calc_of, computed,
+    divides_by_a_literal, index_finds, index_holds, is_below, is_field, is_numeric, is_whole,
+    literal_in, matches_all, names_a_field, negated, number_written, one_text_in, patterns_in,
+    reads, real_literal, run_from, run_reads, run_values, same_number, script_finds, script_holds,
+    signed, some_argument_stops, some_names, stops, to_float, too_long, type_in, type_of_written,
+    union_of, unsaid_regex, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
-use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
+use super::{
+    Asked, asked, is_float, is_mapped, is_scaled, kind, open_name, read_as, unread, value_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
@@ -36,6 +38,8 @@ use opentide_core::ByteSpan;
 use opentide_eql::reading::{
     Calc, Expr, How, Says, Sign, lemma_parts_smaller, parts_of, same_says,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{by_units, utf16};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::Op;
 #[cfg(verus_keep_ghost)]
@@ -172,27 +176,118 @@ pub open spec fn is_large(of: Option<Written>) -> bool {
 /// Elasticsearch, which makes a literal of what it has computed before it asks:
 /// `n == concat("1")` finds 1, and `concat("a") != 1` finds nothing. So it is a
 /// box where the two are of other kinds, and beside a `float`, which rounds a
-/// literal, unless a whole number is computed. And where the constant is unsure.
+/// literal, also where a whole number is computed: `f == 4096 * 4096 + 1` finds
+/// 16777216, and the whole numbers a script computes past an `int` fail the query
+/// (`f == 65536 * 65536`, measured). And where the constant is unsure. And where a
+/// minus stands before a side and a text or a truth value beside it, also one the
+/// query computes: Elasticsearch takes the sign over and fails the search (`-n ==
+/// "1"`, `-n == true`, `-x == true` of a field of any type, `-n == concat("1")`,
+/// measured; `+n == "1"` finds 1).
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
         type_in(q, left),
         type_in(q, right),
-    ) || signed_field(left) is Some && number_kind(q, left) is Float && !(number_kind(
-        q,
-        right,
-    ) is Whole))
+    ) || signed_field(left) is Some && number_kind(q, left) is Float)
     ||| literal_in(left) is None && !names_a_field(left) && (literal_in(right) matches Some(w) && !(
     w is Null) && of_other_kinds(type_in(q, left), type_of_written(w)))
+    ||| literal_in(left) is None && negated_side(left) && (planned(q, right) is Str || planned(
+        q,
+        right,
+    ) is Bool)
+}
+
+/// Whether a minus stands before it, with or without a plus between.
+pub open spec fn negated_side(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Signed { minus, of: a } => minus || negated_side(*a),
+        _ => false,
+    }
 }
 
 /// Whether a field whose type nobody gave is beside minus zero, also after a sign
-/// has gone over to the number: its mapping says which number that is there, so
-/// it is a box.
+/// has gone over to the number, and also one the query computes: its mapping says
+/// which number that is there, so it is a box. Of `x` = 1, 0 and -1, `-x == 1.5 -
+/// 1.5` and `x == 0.0 * -1` find 0 where `x` is a `long` and nothing where it is a
+/// `double` (measured).
 pub open spec fn minus_zero_unknown(q: Asked, left: Expr, right: Expr) -> bool {
     signed_field(left) matches Some((field, turned)) && number_kind(q, field) is Unknown && (
-    literal_in(right) matches Some(w) && (gone_over(turned, w) matches Written::Real(bits, _)
-        && bits == 0x8000_0000_0000_0000u64))
+    match gone_over(turned, written_in(q, right)) {
+        Written::Real(bits, _) => bits == 0x8000_0000_0000_0000u64,
+        Written::Text(text) => is_text_of_minus_zero(text),
+        _ => false,
+    })
+}
+
+/// Whether Java reads a text as minus zero (`"-0.0"`, `"-0"`, `"-1e-400"`). Beside a field
+/// that is a `double` it is that, beside a `long` it is 0, and beside a `keyword` it is the
+/// text: `x == "-0"` finds 0 only where `x` is a `long` (measured).
+pub open spec fn is_text_of_minus_zero(text: Text) -> bool {
+    match number_in(text) {
+        Some(Value::Int(n)) => n == 0 && text.len() > 0 && text[0] == '-',
+        Some(Value::Real(bits)) => bits == 0x8000_0000_0000_0000u64,
+        _ => false,
+    }
+}
+
+/// The literal a side is, or that its constant is.
+pub open spec fn written_in(q: Asked, of: Expr) -> Written {
+    match literal_in(of) {
+        Some(w) => w,
+        None => written_of(planned(q, of)),
+    }
+}
+
+/// Whether a text has a character of U+E000 or above.
+pub open spec fn high_text(t: Text) -> bool {
+    exists|i: int| 0 <= i < t.len() && (#[trigger] t[i]) as int >= 0xE000
+}
+
+/// Whether a side that names no field is a text with such a character, as it is
+/// written or as the query computes it.
+pub open spec fn high_constant(q: Asked, of: Expr) -> bool {
+    !names_a_field(of) && (planned(q, of) matches Value::Str(t) && high_text(t))
+}
+
+/// An order of texts that a script or the planner asks in Java's order, where that
+/// may not be the order of code points: a box. The two orders part only where, at
+/// the first place two texts differ, one has a character past U+FFFF and the other
+/// one of U+E000-U+FFFF, so only beside a text with a character of U+E000 or above.
+/// Two literals are known when the query is planned ([`units_ordered`]), and a field
+/// beside a constant is asked of the index, in the order of code points (`s >=
+/// concat("😀")` finds `😀` alone, measured). Opaque, as [`units_ordered`].
+#[verifier::opaque]
+pub open spec fn unsure_text_order(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
+    &&& is_order(sign)
+    &&& !planned_null(left) && !planned_null(right)
+    &&& !(literal_in(left) is Some && literal_in(right) is Some)
+    &&& {
+        ||| high_constant(q, right) && signed_field(bare(q, left)) is None
+        ||| high_constant(q, left) && signed_field(bare(q, right)) is None
+    }
+}
+
+/// A field the index holds as a `scaled_float`.
+pub open spec fn scaled_field(q: Asked) -> spec_fn(Expr) -> bool {
+    |x: Expr|
+        match x.says {
+            Says::Field { name, .. } => is_scaled(read_as(q.renamed, name@), q.ecs),
+            _ => false,
+        }
+}
+
+/// What reads a `scaled_float` beside anything but `null` is a box: the index rounds
+/// the number to the field's scaling factor, which is the index's, and a script
+/// reads the value so rounded. With a factor of 1000 and the values 0 and 0.5,
+/// `host.cpu.usage == 0.0004` finds 0, `host.cpu.usage < 0.0004` finds 0, and
+/// `host.cpu.usage == -0.0` finds 0, where a `double` finds none (measured).
+/// Opaque: a proof that meets a `scaled_float` reveals it.
+#[verifier::opaque]
+pub open spec fn scaled_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    ||| anywhere(left, scaled_field(q)) && !planned_null(right)
+    ||| anywhere(right, scaled_field(q)) && !planned_null(left)
 }
 
 /// Whether it is a run of arithmetic, or a function that is one.
@@ -402,7 +497,26 @@ pub open spec fn same(q: Asked, a: Value, b: Value) -> bool {
         && b is Time)) && a == b
 }
 
-/// The same of an order; `false` comes before `true`.
+/// Whether two texts stand as an order says in Java's order, "by their UTF-16
+/// code units" (`String.compareTo`). A script and the planner compare texts so,
+/// and a character past U+FFFF, whose first unit is in U+D800-U+DBFF, comes
+/// before one in U+E000-U+FFFF: `"😀" < "｡"` holds, and `concat(s) < "\uE000"`
+/// finds `😀` and `𐀀` (measured). The index orders a field's values by code
+/// point instead: `s < "\uE000"` finds neither (measured; `of_index`). Opaque:
+/// a proof that orders texts reveals it, and no other proof pays for `utf16`.
+#[verifier::opaque]
+pub open spec fn units_ordered(order: Order, a: Text, b: Text) -> bool {
+    let stands = by_units(utf16(a), utf16(b));
+    match order {
+        Order::Lt => stands is Before,
+        Order::Le => !(stands is After),
+        Order::Gt => stands is After,
+        Order::Ge => !(stands is Before),
+    }
+}
+
+/// The same of an order, as a script or the planner has it: `false` comes before
+/// `true`, and texts are in UTF-16 order ([`units_ordered`]).
 pub open spec fn ordered(q: Asked, sign: Sign, a: Value, b: Value) -> bool {
     let order = order_of(sign);
     match (a, b) {
@@ -420,9 +534,10 @@ pub open spec fn ordered(q: Asked, sign: Sign, a: Value, b: Value) -> bool {
                 0int
             },
         ),
+        (Value::Str(x), Value::Str(y)) => units_ordered(order, x, y),
         _ => if is_numeric(a) && is_numeric(b) {
             places(order, as_double(a), as_double(b))
-        } else if (a is Str && b is Str) || (a is Time && b is Time) {
+        } else if a is Time && b is Time {
             compared(
                 q.env,
                 q.own,
@@ -496,7 +611,8 @@ pub open spec fn as_double_of(w: Written) -> Written {
 /// A literal as a field of a kind is asked for it. A field of whole numbers has no
 /// minus zero. Beside a `double` or a `float` a text is read as that type:
 /// `d == "9007199254740993"` finds 9007199254740992, and `f == "16777217"` finds
-/// 16777216.
+/// 16777216. A text that Java reads as -0.0 beside a `double` is minus zero
+/// (`d == "-0"` and `d == "-1e-400"` find no 0, measured).
 pub open spec fn indexed_as(kind: Kind, w: Written) -> Written {
     match kind {
         Kind::Whole => if w matches Written::Real(bits, _) && (bits == 0 || bits
@@ -517,6 +633,10 @@ pub open spec fn indexed_as(kind: Kind, w: Written) -> Written {
                 Some(Value::Int(n)) if past_whole(bits_of(Value::Int(n))) => real_literal(
                     bits_of(Value::Int(n)),
                 ),
+                Some(Value::Int(n)) if n == 0 && text.len() > 0 && text[0] == '-' => real_literal(
+                    0x8000_0000_0000_0000u64,
+                ),
+                Some(Value::Real(bits)) if bits == 0x8000_0000_0000_0000u64 => real_literal(bits),
                 _ => w,
             },
             _ => as_double_of(w),
@@ -544,15 +664,23 @@ pub open spec fn minus_zero() -> Value {
     Value::Real(0x8000_0000_0000_0000u64)
 }
 
-/// Whether a value of a field is beside minus zero as a sign says, by Java's
-/// order, in which it is below 0. A field "is taken to hold no minus zero".
-pub open spec fn beside_minus_zero(sign: Sign) -> spec_fn(Value) -> bool {
-    |one: Value|
-        is_numeric(one) && if is_order(sign) {
-            places(order_of(sign), as_double(one), as_double(minus_zero()))
-        } else {
-            as_double(one) == as_double(minus_zero())
-        }
+/// Whether a field is beside minus zero as a sign says, by Java's order, in which it
+/// is below 0. A field "is taken to hold no minus zero": one that an event has is read
+/// as 0, where the index tells the two apart, since a module has one zero. So nothing is equal to minus zero, a number is below it where it is below 0,
+/// and above it where it is not.
+pub open spec fn beside_minus_zero(q: Asked, v: Value, sign: Sign) -> bool {
+    match sign {
+        Sign::Eq => false,
+        Sign::Ne => true,
+        Sign::Lt | Sign::Le => compared(
+            q.env,
+            q.own,
+            opentide_semantics::module::Op::Lt,
+            v,
+            Value::Real(0u64),
+        ),
+        _ => compared(q.env, q.own, opentide_semantics::module::Op::Ge, v, Value::Real(0u64)),
+    }
 }
 
 // A side beside a literal.
@@ -561,8 +689,9 @@ pub open spec fn beside_minus_zero(sign: Sign) -> spec_fn(Value) -> bool {
 pub open spec fn of_index(q: Asked, name: Text, ty: Ty, sign: Sign, literal: Written) -> bool {
     let v = value_of(q, name);
     let of = readings(q, name, ty, literal);
-    if ty is Double && of == seq![Stands::Value(minus_zero())] {
-        some_value(v, beside_minus_zero(sign)) != (sign is Ne)
+    let held = indexed_as(field_kind(q, name, ty), literal);
+    if ty is Double && held is Real && itself(held) == minus_zero() {
+        beside_minus_zero(q, v, sign)
     } else {
         match sign {
             Sign::Eq => is_literal(q.env, q.own, v, ty, itself(literal), of),
@@ -1070,15 +1199,65 @@ pub open spec fn constants(q: Asked, a: Value, sign: Sign, b: Value) -> Option<b
 /// index has beside another field, that are boxes. `== null` and `!= null` are
 /// none; nor is an order where the side is `null` or only a remainder of it. An
 /// order with `null` of arithmetic over an optional field beside another is one
-/// too, wherever the field is.
+/// too, wherever the field is, and so is any comparison of such arithmetic: the
+/// planner solves it for the other field, and what comes of that is not followed.
+/// A division or a function that may fail, beside `null`, is one too, `== null` and `!=
+/// null` included.
 pub open spec fn boxed_run(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
     let plainly_null = !is_order(sign) && planned_null(right) && !names_a_field(right);
-    !plainly_null && !unordered(left, sign) && {
+    ||| !plainly_null && !unordered(left, sign) && {
         ||| optional_beside(q, left)
         ||| optional_beside(q, right)
         ||| run_with_null(left)
-        ||| is_order(sign) && planned_null(right) && optional_among(left)
+        ||| optional_among(left)
     }
+    ||| !unordered(left, sign) && planned_null(right) && anywhere(left, risky_division(q))
+}
+
+/// Whether a kind may be one of whole numbers: Java divides those and fails at 0, but not
+/// a `float` or a `double`.
+pub open spec fn may_be_whole(kind: Kind) -> bool {
+    kind is Whole || kind is Unknown
+}
+
+/// Whether an operator of a run divides, or takes a remainder, by what the query does
+/// not write as a number but 0, and that may be a whole number.
+pub open spec fn is_risky_operator(q: Asked, op: (Calc, Expr)) -> bool {
+    (op.0 is Divide || op.0 is Modulo) && !divides_by_a_literal(op.1) && may_be_whole(
+        number_kind(q, op.1),
+    )
+}
+
+/// Whether it divides, or takes a remainder, by what may be 0 and a whole number:
+/// Elasticsearch fails the search where an event has the dividend and the divisor is 0,
+/// also beside `null` (`n / 0 < null`, `n % 0 == null`, `n / m != null`, measured). It
+/// does not where an operand is a `double`: `2.0 / event.risk_score < null` finds none.
+pub open spec fn is_risky_division(q: Asked, of: Expr) -> bool {
+    match of.says {
+        Says::Math(_, ops) => exists|i: int|
+            0 <= i < ops@.len() && is_risky_operator(q, #[trigger] ops@[i]),
+        Says::Call { name, args, .. } => (name@ == "divide"@ || name@ == "modulo"@) && args@.len()
+            == 2 && !divides_by_a_literal(args@[1]) && may_be_whole(number_kind(q, args@[1])),
+        _ => false,
+    }
+}
+
+/// Whether it is a function that fails the search for some texts: `number` of what is no
+/// number, and `between` where the last right side stands before the end of the first left
+/// one, which only a `greedy` one asks (`between(s, "a", "a", true) < null`, `number(s) <
+/// null`, measured).
+pub open spec fn is_risky_text(of: Expr) -> bool {
+    of.says matches Says::Call { name, args, .. } && {
+        ||| name@ == "number"@
+        ||| name@ == "between"@ && args@.len() == 4 && literal_in(args@[3]) != Some(
+            Written::Bool(false),
+        )
+    }
+}
+
+/// Where such a division or such a function is.
+pub open spec fn risky_division(q: Asked) -> spec_fn(Expr) -> bool {
+    |x: Expr| is_risky_division(q, x) || is_risky_text(x)
 }
 
 /// Whether it has a run of arithmetic that a script names on its way: one of more
@@ -1156,7 +1335,8 @@ pub open spec fn of_values(
         }
     } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right)
         || twice_box(q, whole, right, sign, left) || named_beside_null(left, sign, right)
-        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right) || unsure_order(
+        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right)
+        || unsure_text_order(q, left, sign, right) || scaled_beside(q, left, right) || unsure_order(
         q,
         left,
         sign,
@@ -1956,6 +2136,7 @@ pub open spec fn listed_box(q: Asked, how: How, of: Expr, values: Seq<Expr>) -> 
         0 <= i < among.len() && unsaid_number(number_kind(q, side), field, #[trigger] among[i])
     ||| (how is Regex || how is RegexFold) && !matches_all(union_of(patterns_in(among)))
         && unsaid_regex(how is RegexFold, field, patterns_in(among))
+    ||| how is In && anywhere(of, scaled_field(q))
 }
 
 /// A list beside what is known when the query is planned: `v`.
@@ -2230,7 +2411,10 @@ pub open spec fn settled(q: Asked, whole: Expr, c: Expr) -> bool
         Says::Among { of, how, values, .. } => {
             ||| !mapped_in(q, c)
             ||| how is In && !is_condition(*of) && lists_null(values@) && forall|i: int|
-                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i])
+                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) && !anywhere(
+                    *of,
+                    scaled_field(q),
+                )
         },
         _ => !mapped_in(q, c),
     }

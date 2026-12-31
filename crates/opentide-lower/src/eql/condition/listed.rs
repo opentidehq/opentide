@@ -28,9 +28,9 @@ use super::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    bare, boxed_list, constant, exact, false_of_null, field_kind, finds, finds_in_field,
+    anywhere, bare, boxed_list, constant, exact, false_of_null, field_kind, finds, finds_in_field,
     indexed_as, listed_box, listed_literals, listed_null, lists_null, mapped_in, number_kind,
-    ored_box, takes, text_of_how, unsaid_number, written_minus,
+    ored_box, scaled_field, takes, text_of_how, unsaid_number, written_minus,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -43,9 +43,9 @@ use crate::eql::meaning::values::{
 use crate::eql::meaning::values::{literal_in, type_in};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked, is_mapped, value_of};
-#[cfg(verus_keep_ghost)]
-use crate::eql::value::is_nought;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
+#[cfg(verus_keep_ghost)]
+use crate::eql::value::{doubled, is_nought};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -67,9 +67,9 @@ use crate::told::{
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
-use opentide_eql::reading::parts_of;
 use opentide_eql::reading::{Expr, How, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 use opentide_lucene::regexp::collapse_quantifiers;
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
@@ -81,9 +81,9 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compare;
+use opentide_semantics::test::{compare, on_texts};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{fold, joined};
+use opentide_semantics::text::{fold, glob as globbed, joined};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, listed, one, scaled as units, two_to};
 use vstd::prelude::*;
@@ -201,7 +201,14 @@ proof fn lemma_both_hold(a: bool, b: bool)
 }
 
 /// What two predicates that are both asked hold.
-proof fn lemma_pair(w: World, r: Predicate, of: Seq<Predicate>, at: Scope, a: bool, b: bool)
+pub(super) proof fn lemma_pair(
+    w: World,
+    r: Predicate,
+    of: Seq<Predicate>,
+    at: Scope,
+    a: bool,
+    b: bool,
+)
     requires
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(of, ps)),
@@ -2134,6 +2141,9 @@ spec fn asked_as(
     falsy: bool,
 ) -> bool {
     &&& !(how is In) ==> !lists_null(values)
+    &&& how is In ==> forall|q: Asked, w: World, at: Scope|
+        #![trigger lower.fits(q, w, at)]
+        lower.fits(q, w, at) ==> !anywhere(left, scaled_field(q))
     &&& !every ==> asks_field(how, values, texts)
     &&& every ==> forall|q: Asked, w: World, at: Scope, whole: Expr|
         #![trigger lower.fits(q, w, at), lower.merged.is_of(whole)]
@@ -2223,6 +2233,7 @@ proof fn lemma_in_arm(
 )
     requires
         left.says is Field,
+        !anywhere(left, scaled_field(q)),
         number_kind(q, left) == kind.means(),
         meant(all) == listed_literals(values),
         forall|i: int|
@@ -2497,6 +2508,9 @@ proof fn lemma_in_all(
     requires
         left.says is Field,
         reads_field(lower, term, left),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger lower.fits(q, w, at)]
+            lower.fits(q, w, at) ==> !anywhere(left, scaled_field(q)),
         forall|q: Asked, w: World, at: Scope|
             #![trigger lower.fits(q, w, at)]
             lower.fits(q, w, at) ==> number_kind(q, left) == kind.means() && !signed,
@@ -2784,6 +2798,7 @@ proof fn lemma_boxed_all(
 }
 
 /// What `listed_of` and `texts_but_null` give is what `looked_up` is told.
+#[verifier::spinoff_prover]
 proof fn lemma_read_from(
     values: Seq<Expr>,
     literals: Option<Vec<Literal>>,
@@ -2829,6 +2844,8 @@ proof fn lemma_read_from(
                 0 <= i < all@.len() && !((#[trigger] all@[i]).means() is Text) && !(
                 all@[i].means() is Null);
             assert(listed_literals(values)[i] == all@[i].means());
+            assert(0 <= i < values.len() && !((listed_literals(values)[i]) is Text) && !(
+            listed_literals(values)[i] is Null));
         }
     }
 }
@@ -2848,6 +2865,9 @@ proof fn lemma_asked_as(
         left.says is Field,
         read_from(values, literals, texts),
         !(how is In) ==> !lists_null(values),
+        how is In ==> forall|q: Asked, w: World, at: Scope|
+            #![trigger lower.fits(q, w, at)]
+            lower.fits(q, w, at) ==> !anywhere(left, scaled_field(q)),
         every == match texts {
             Some(texts) => if how is Regex || how is RegexFold {
                 texts@.len() > 0 && matches_all(union_of(text_views(texts@)))
@@ -3088,8 +3108,12 @@ proof fn lemma_falsy(
 /// A list of nothing but `null` under `in` has no answer.
 pub(super) proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
     requires
-        node.says matches Says::Among { how, values, .. } && how is In && lists_null(values@)
-            && forall|i: int| 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]),
+        node.says matches Says::Among { of, how, values, .. } && how is In && lists_null(values@)
+            && forall|i: int|
+            0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) && !anywhere(
+                *of,
+                scaled_field(q),
+            ),
     ensures
         meaning::conditions::answer(q, whole, node) is None,
 {
@@ -3102,6 +3126,93 @@ pub(super) proof fn lemma_of_nothing(q: Asked, whole: Expr, node: Expr)
     assert forall|i: int| 0 <= i < among.len() implies (#[trigger] among[i]) is Null by {
         assert(listed_null(values@[i]));
     }
+    assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(
+        q,
+        whole,
+        node,
+    ));
+}
+
+/// A field under a `+` or a `string()` is read where its side is.
+proof fn lemma_bare_scaled(q: Asked, of: Expr)
+    requires
+        bare(q, of).says is Field,
+    ensures
+        anywhere(of, scaled_field(q)) == anywhere(bare(q, of), scaled_field(q)),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    reveal_with_fuel(anywhere, 2);
+    let test = scaled_field(q);
+    match of.says {
+        Says::Signed { minus, of: a } => {
+            assert(parts_of(of) =~= seq![*a]);
+            assert(!test(of));
+            if !minus {
+                assert(bare(q, of) == bare(q, *a));
+                lemma_bare_scaled(q, *a);
+                if anywhere(*a, test) {
+                    assert(parts_of(of)[0] == *a);
+                    assert(anywhere(parts_of(of)[0], test));
+                }
+                if anywhere(of, test) {
+                    let i = choose|i: int|
+                        0 <= i < parts_of(of).len() && anywhere(#[trigger] parts_of(of)[i], test);
+                    assert(i == 0);
+                }
+                assert(anywhere(of, test) == anywhere(*a, test));
+            } else {
+                assert(bare(q, of) == of);
+                assert(false);
+            }
+        },
+        Says::Call { name, args, .. } => {
+            assert(!test(of));
+            if name@ == "string"@ && args@.len() == 1 && type_in(q, args@[0]) is Text {
+                assert(bare(q, of) == bare(q, args@[0]));
+                assert(parts_of(of) =~= seq![args@[0]]);
+                lemma_bare_scaled(q, args@[0]);
+                if anywhere(args@[0], test) {
+                    assert(parts_of(of)[0] == args@[0]);
+                    assert(anywhere(parts_of(of)[0], test));
+                }
+                if anywhere(of, test) {
+                    let i = choose|i: int|
+                        0 <= i < parts_of(of).len() && anywhere(#[trigger] parts_of(of)[i], test);
+                    assert(i == 0);
+                }
+                assert(anywhere(of, test) == anywhere(args@[0], test));
+            } else {
+                assert(bare(q, of) == of);
+                assert(false);
+            }
+        },
+        _ => {
+            assert(bare(q, of) == of);
+        },
+    }
+}
+
+/// A list of a field the index rounds, under `in`, is a box.
+proof fn lemma_scaled_listed(q: Asked, whole: Expr, node: Expr, left: Expr)
+    requires
+        node.says matches Says::Among { of, how, .. } && how is In && left == bare(q, *of),
+        left.says is Field,
+        anywhere(left, scaled_field(q)),
+    ensures
+        node.says matches Says::Among { negated, how, values, .. } && meaning::conditions::answer(
+            q,
+            whole,
+            node,
+        ) == Some(asked(q, text_of_how(how), node.at) != negated),
+{
+    let (of, negated, how, values) = match node.says {
+        Says::Among { of, negated, how, values } => (of, negated, how, values),
+        _ => arbitrary(),
+    };
+    lemma_bare_scaled(q, *of);
+    assert(listed_box(q, how, *of, values@));
+    assert(!ored_box(q, whole, how, *of, values@));
     assert(meaning::conditions::answer(q, whole, node) == meaning::conditions::listing(
         q,
         whole,
@@ -3129,6 +3240,7 @@ proof fn lemma_field_listing(q: Asked, whole: Expr, node: Expr, left: Expr)
         _ => arbitrary(),
     };
     assert(bare(q, left) == left);
+    lemma_bare_scaled(q, *of);
     assert(boxed_list(q, whole, how, *of, values@) == boxed_list(q, whole, how, left, values@));
     assert(listed_box(q, how, *of, values@) == listed_box(q, how, left, values@));
     assert(!ored_box(q, whole, how, *of, values@));
@@ -3536,6 +3648,9 @@ impl Lower<'_> {
         values: &[Expr],
     ) -> Cond {
         proof_decl! { let ghost (of, start) = (*left, *self); }
+        // What reads a `scaled_float` under `in`: the index rounds each number.
+        let scaled_any = self.reads_scaled(left);
+        let scaled_in = matches!(how, How::In) && scaled_any;
         // The index is asked about a field, also where the query writes `+f` or
         // `string(f)` of text.
         let field = self.listed_field(left);
@@ -3553,6 +3668,23 @@ impl Lower<'_> {
                     asked_of == of && !(bare(q, of).says is Field)
                 } by {}
         }
+        if scaled_in && matches!(left.says, Says::Field { .. }) {
+            let r = self.boxed_list(left, negate, how, values, false);
+            proof! {
+                assert forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                    #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                    (node.says matches Says::Among { of: o, negated, how: h, values: v } && *o == of
+                        && negated == negate && h == how && v@ == values@)
+                        && node.at == old(self).asking && old(self).fits(q, w, at)
+                        && old(self).merged.is_of(whole)
+                        implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                    assert(asked_of == bare(q, of));
+                    lemma_bare_scaled(q, of);
+                    lemma_scaled_listed(q, whole, node, asked_of);
+                }
+            }
+            return r;
+        }
         let script = !is_field(left);
         let literals = listed_of(values);
         let texts = match &literals {
@@ -3563,7 +3695,7 @@ impl Lower<'_> {
             lemma_read_from(values@, literals, texts);
         }
         let null = any_null(values);
-        if null {
+        if null && !scaled_in {
             // Elasticsearch takes `null` among the values of `in`, and among
             // those of `:` and `in~` beside a computed text. Else the query fails.
             let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
@@ -3602,6 +3734,7 @@ impl Lower<'_> {
                                 && node.at == old(self).asking && old(self).fits(q, w, at)
                                 && old(self).merged.is_of(whole)
                                 implies answers(w, r, at, meaning::conditions::answer(q, whole, node)) by {
+                            assert(start.fits(q, w, at));
                             lemma_of_nothing(q, whole, node);
                             assert(answers(w, r, at, None));
                         }
@@ -3630,6 +3763,13 @@ impl Lower<'_> {
         if matches!(left.says, Says::Field { .. }) {
             proof! {
                 assert(!script);
+                assert forall|q: Asked, w: World, at: Scope|
+                    #![trigger old(self).fits(q, w, at)]
+                    how is In && old(self).fits(q, w, at) implies !anywhere(asked_of, scaled_field(q)) by {
+                    assert(start.fits(q, w, at));
+                    assert(!scaled_any);
+                    lemma_bare_scaled(q, of);
+                }
                 lemma_asked_as(*old(self), how, asked_of, values@, literals, texts, every, falsy);
             }
             let r = self.listed_by(left, negate, how, values, literals, texts, every, falsy);
@@ -3835,6 +3975,15 @@ impl Lower<'_> {
             }
             there_is
         } else {
+            proof! {
+                if left.says is Field && how is In {
+                    assert forall|q: Asked, w: World, at: Scope|
+                        #![trigger self.fits(q, w, at)]
+                        self.fits(q, w, at) implies !anywhere(*left, scaled_field(q)) by {
+                        assert(old(self).fits(q, w, at));
+                    }
+                }
+            }
             match self.looked_up(left, how, values, literals, texts) {
                 Looked::Holds(holds) => {
                     proof! {
@@ -4004,6 +4153,9 @@ impl Lower<'_> {
         requires
             read_from(values@, literals, texts),
             left.says is Field ==> asks_field(how, values@, texts),
+            left.says is Field && how is In ==> forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> !anywhere(*left, scaled_field(q)),
         ensures
             final(self).goes_on(*old(self)),
             final(self).asking == old(self).asking,
@@ -4414,9 +4566,9 @@ impl Lower<'_> {
         r
     }
 
-    /// Whether a value matches one of some patterns with a wildcard.
-    // unproved(pending #5241): what a glob and a script's expression match
-    #[verus_verify(external_body)]
+    /// Whether a value matches one of some patterns with a wildcard. Of the index it
+    /// is a glob, which reads a `\` as itself and `*` and `?` as wildcards; what a
+    /// script is given is not claimed here.
     #[verus_spec(r =>
         ensures
             forall|w: World, at: Scope, v: Value|
@@ -4428,6 +4580,7 @@ impl Lower<'_> {
                     matched(w, false, folded && !constant, v, wild@),
                 ),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn wildcards(&self, of: &Term, folded: bool, constant: bool, wild: &[String]) -> Predicate {
         let case = if folded && !constant {
             Case::Ascii
@@ -4437,17 +4590,218 @@ impl Lower<'_> {
         // A script makes a regular expression of the pattern.
         let script = self.reads.script.is_some();
         let op = if script {
-            Op::Regex(case.into(), Dialect::Re2, "", Span::Whole)
+            Op::Regex(Choice::of(case), Dialect::Re2, "", Span::Whole)
         } else {
-            Op::Glob(case.into(), Wildcards::StarMark)
+            Op::Glob(Choice::of(case), Wildcards::StarMark)
         };
-        let made = wild.iter().map(|t| {
-            let made = if script { expression(t) } else { glob(t) };
-            Term::text(&made)
-        });
-        test(of.again(), op, made.collect())
+        let mut made: Vec<Term> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= wild@.len(),
+                made@.len() == i,
+                !script ==> forall|j: int, w: World, at: Scope|
+                    #![trigger worth(w, made@[j], at, Value::Str(doubled(wild@[j]@)))]
+                    0 <= j < i ==> worth(w, made@[j], at, Value::Str(doubled(wild@[j]@))),
+            decreases wild@.len() - i,
+        ))]
+        while i < wild.len() {
+            let text = if script {
+                expression(wild[i].as_str())
+            } else {
+                glob(wild[i].as_str())
+            };
+            let term = Term::text(text.as_str());
+            proof! {
+                if !script {
+                    assert(text@ == doubled(wild@[i as int]@));
+                    assert forall|w: World, at: Scope|
+                        #![trigger worth(w, term, at, Value::Str(doubled(wild@[i as int]@)))]
+                        worth(w, term, at, Value::Str(doubled(wild@[i as int]@))) by {
+                        lemma_text_worth(w, term, at, text@);
+                    }
+                }
+            }
+            made.push(term);
+            i += 1;
+        }
+        proof_decl! { let ghost given = made@; }
+        let own = of.again();
+        let r = test(own, op, made);
+        proof! {
+            if !script {
+                reveal(matched);
+                let patterns = wild@.map_values(|t: String| t@);
+                let values = patterns.map_values(|p: Seq<char>| Value::Str(doubled(p)));
+                assert forall|w: World, at: Scope, v: Value|
+                    #![trigger worth(w, *of, at, v)]
+                    worth(w, *of, at, v) implies true_when(
+                        w,
+                        r,
+                        at,
+                        matched(w, false, folded && !constant, v, wild@),
+                    ) by {
+                    assert(worth(w, own, at, v));
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                        w,
+                        p,
+                        at,
+                        matched(w, false, folded && !constant, v, wild@),
+                    ) by {
+                        case.lemma_reads();
+                        Wildcards::StarMark.lemma_reads();
+                        assert forall|j: int| 0 <= j < given.len() implies worth(
+                            w,
+                            #[trigger] given[j],
+                            at,
+                            values[j],
+                        ) && !(values[j] is List) by {
+                            assert(values[j] == Value::Str(doubled(wild@[j]@)));
+                        }
+                        lemma_tests_tell(w, p, own, op, given, at, v, values);
+                        lemma_globs(w.env, w.module.tokenizers, v, patterns, case);
+                        assert forall|k: int| 0 <= k < patterns.len() implies #[trigger] patterns[k]
+                            == wild@[k]@ by {}
+                        assert((exists|k: int|
+                            0 <= k < patterns.len() && glob::is_like(
+                                v,
+                                like_shape(#[trigger] patterns[k]),
+                                case,
+                            )) == matched(w, false, folded && !constant, v, wild@)) by {
+                            if exists|k: int|
+                                0 <= k < patterns.len() && glob::is_like(
+                                    v,
+                                    like_shape(#[trigger] patterns[k]),
+                                    case,
+                                ) {
+                                let k = choose|k: int|
+                                    0 <= k < patterns.len() && glob::is_like(
+                                        v,
+                                        like_shape(#[trigger] patterns[k]),
+                                        case,
+                                    );
+                                assert(glob::is_like(v, like_shape(wild@[k]@), case));
+                            }
+                            if matched(w, false, folded && !constant, v, wild@) {
+                                let k = choose|k: int|
+                                    0 <= k < wild@.len() && glob::is_like(
+                                        v,
+                                        like_shape(#[trigger] wild@[k]@),
+                                        case,
+                                    );
+                                assert(glob::is_like(v, like_shape(patterns[k]), case));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        r
     }
 }
+
+verus! {
+
+/// A pattern as `like` reads it, written for the index: a `\` before each `\`.
+proof fn lemma_doubled_is_pattern(text: Seq<char>)
+    ensures
+        glob::pattern_of(like_shape(text)) == doubled(text),
+    decreases text.len(),
+{
+    if text.len() > 0 {
+        lemma_doubled_is_pattern(text.skip(1));
+        assert(like_shape(text).skip(1) =~= like_shape(text.skip(1)));
+        let c = text[0];
+        let part = like_shape(text)[0];
+        assert(like_shape(text).len() == text.len());
+        if c == '*' || c == '?' {
+            assert(part == if c == '*' {
+                glob::Part::Run
+            } else {
+                glob::Part::One
+            });
+            assert(doubled(text) =~= seq![c] + doubled(text.skip(1)));
+        } else {
+            assert(part == glob::Part::Is(seq![c]));
+            assert(seq![c].skip(1) =~= Seq::<char>::empty());
+            reveal_with_fuel(glob::escaped, 2);
+            if c == '\\' {
+                assert(glob::escaped(seq![c]) =~= seq!['\\', '\\']);
+            } else {
+                assert(glob::escaped(seq![c]) =~= seq![c]);
+            }
+            assert(doubled(text) =~= glob::escaped(seq![c]) + doubled(text.skip(1)));
+        }
+        assert(glob::pattern_of(like_shape(text)) =~= (match part {
+            glob::Part::Is(t) => glob::escaped(t),
+            glob::Part::Run => seq!['*'],
+            glob::Part::One => seq!['?'],
+        }) + glob::pattern_of(like_shape(text).skip(1)));
+    }
+}
+
+/// The definition's test of the patterns of `like` is that one of a value's texts
+/// is like one of them.
+proof fn lemma_globs(
+    e: Env,
+    own: Map<Seq<char>, Seq<char>>,
+    v: Value,
+    patterns: Seq<Seq<char>>,
+    case: Case,
+)
+    ensures
+        one_meets(
+            e,
+            own,
+            means::Op::Glob(means::Choice::Set(Wildcards::StarMark)),
+            case,
+            v,
+            patterns.map_values(|p: Seq<char>| Value::Str(doubled(p))),
+        ) == exists|k: int|
+            0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case),
+{
+    reveal(on_texts);
+    let op = means::Op::Glob(means::Choice::Set(Wildcards::StarMark));
+    let all = listed(one(v));
+    let values = patterns.map_values(|p: Seq<char>| Value::Str(doubled(p)));
+    assert forall|i: int, k: int| 0 <= i < all.len() && 0 <= k < patterns.len() implies (compare(
+        e,
+        own,
+        plain(op, case),
+        #[trigger] all[i],
+        #[trigger] values[k],
+    ) is True) == (one(all[i]) matches Value::Str(s) && globbed(
+        fold(case, s),
+        glob::shape(like_shape(patterns[k]), case),
+    )) by {
+        lemma_doubled_is_pattern(patterns[k]);
+        glob::lemma_pattern(like_shape(patterns[k]), case);
+    }
+    if one_meets(e, own, op, case, v, values) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < all.len() && 0 <= j < values.len() && #[trigger] compare(
+                e,
+                own,
+                plain(op, case),
+                all[i],
+                values[j],
+            ) is True;
+        assert(glob::is_like(v, like_shape(patterns[j]), case));
+    }
+    if exists|k: int|
+        0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case) {
+        let k = choose|k: int|
+            0 <= k < patterns.len() && glob::is_like(v, like_shape(#[trigger] patterns[k]), case);
+        let i = choose|i: int|
+            0 <= i < all.len() && (one(#[trigger] all[i]) matches Value::Str(s) && globbed(
+                fold(case, s),
+                glob::shape(like_shape(patterns[k]), case),
+            ));
+        assert(compare(e, own, plain(op, case), all[i], values[k]) is True);
+    }
+}
+
+} // verus!
 
 #[cfg(test)]
 mod tests {

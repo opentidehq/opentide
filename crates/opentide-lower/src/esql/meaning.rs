@@ -74,7 +74,34 @@
 //!   under a `NOT`.
 //! - A column that an `EVAL` gave a constant stands for the constant
 //!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
-//!   one: for a null, under a `NOT`.
+//!   one: for a null, under a `NOT`. (`EVAL f = false | WHERE TO_LOWER(s) IN
+//!   ("k", "k") OR f` computes the `IN`: that `IN` is [`open_in`].)
+//! - A fraction that a document holds for a field whose mapping is `integer` or
+//!   `long`: the index keeps its whole part, cut toward zero (`coerce` of
+//!   `NumberFieldMapper.java`), and this file reads the fraction. Measured on
+//!   9.5.6: of `n` = 1.5, 2.7 and -1.5 `n + 1` is 2, 3 and 0, and `n == 1` holds
+//!   of 1.5: for a fraction in a field of whole numbers.
+//! - Two parts of an `AND` or `OR` under a `NOT` that come to one test of a
+//!   casing only once both are rewritten, or that are one expression written in
+//!   two ways (`semanticEquals`), which `BooleanSimplification.java` makes one
+//!   test, while [`one_test`] looks for one part that the others come to as the
+//!   query writes it ([`comes_to`]). Measured on 9.5.6: `NOT ((TO_LOWER(s) ==
+//!   "A" OR false) AND NOT NOT TO_LOWER(s) == "A")` keeps no row without `s`,
+//!   and this file keeps it: for a null, under a `NOT`.
+//! - Two [`lone_in`]s of one value and one text in one query, both `IN` or
+//!   both `NOT IN` once `== true` and the like are taken away, one that the
+//!   engine computes and one it makes `==` of: [`open_in_of`] asks it one
+//!   question for both. For a character that is not ASCII, and, where the
+//!   casing does not leave the text as it is, for a null or a list: there the
+//!   `==` is `false` and the computed one null.
+//! - The sign of a zero: a `double` of the engine has `-0.0` beside `0.0`, and
+//!   this file one zero. `BUCKET(n, -5)` of -3 is `-0.0` and of 0 is `0.0`, two
+//!   groups of a `STATS` (`TO_STRING` gives `"-0.0"`), and `MV_UNION(0.0, -0.0)`
+//!   keeps both: for a zero below zero. So do `MV_SORT([0.0, -0.0])`, which is
+//!   `[-0.0, 0.0]`, and `LEAST(0.0, -0.0)`, which is `-0.0` in either order.
+//! - The type of a list of numbers of several types, which is the widest one's,
+//!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
+//!   5 is divided.
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -87,7 +114,7 @@ use opentide_semantics::digest::hash;
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
-    date_diff, date_part, different, extreme, rewritten, sorted, trimmed_start,
+    date_diff, date_part, different, extreme, rewritten, sorted, trimmed_end, trimmed_start,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
@@ -97,7 +124,8 @@ use opentide_semantics::meaning::visible;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
-    Operation, RealFunction, arithmetic, bin, divide, number, real_call, round,
+    Operation, RealFunction, arithmetic, bin, divide, down, fraction, number, real_call,
+    real_value, round,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, in_network};
@@ -298,6 +326,16 @@ pub open spec fn mapping_id(q: Asked, of: Expr) -> Text {
     }
 }
 
+/// The open value of the mapping that an order goes by: that of the left side, or
+/// of the right one beside a text on the left.
+pub open spec fn order_id(q: Asked, left: Expr, right: Expr) -> Text {
+    if text_literal(left) is Some && text_literal(right) is None {
+        mapping_id(q, right)
+    } else {
+        mapping_id(q, left)
+    }
+}
+
 /// An operand's name in the open value of a division: its column, or `?`.
 pub open spec fn operand_name(cols: Columns, of: Expr) -> Text {
     match of.says {
@@ -346,15 +384,37 @@ pub open spec fn span_parts(many: int, unit: Text) -> Option<Span> {
     }
 }
 
-/// The span that a text writes: a number, then a unit.
+/// The span that a text writes: a number, a sign before it or not, then a unit,
+/// blanks around them. The engine strips the text before it reads it
+/// (`parseTemporalAmount` of `EsqlDataTypeConverter.java` calls `strip()`), and
+/// reads the number with `Integer.parseInt`, which takes a sign: `"3 days "`, `"
+/// 3 days"` and `"-3 days"` are spans (cases). A text the engine refuses, such as
+/// `"3days"`, has no meaning here, and what this gives for it does not matter.
 pub open spec fn span_text(s: Text) -> Option<Span> {
-    let text = trimmed_start(s, |c: char| unicode_space(c));
-    let digits = leading(text);
-    let unit = trimmed_start(text.skip(digits as int), |c: char| unicode_space(c));
+    let text = trimmed_end(
+        trimmed_start(s, |c: char| unicode_space(c)),
+        |c: char| unicode_space(c),
+    );
+    let signed = text.len() > 0 && (text[0] == '-' || text[0] == '+');
+    let number = if signed {
+        text.skip(1)
+    } else {
+        text
+    };
+    let digits = leading(number);
+    let unit = trimmed_start(number.skip(digits as int), |c: char| unicode_space(c));
+    let many = digits_value(number.take(digits as int)) as int;
     if digits == 0 {
         None
     } else {
-        span_parts(digits_value(text.take(digits as int)) as int, unit)
+        span_parts(
+            if signed && text[0] == '-' {
+                -many
+            } else {
+                many
+            },
+            unit,
+        )
     }
 }
 
@@ -570,8 +630,8 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
         == "pow"@ || name == "log"@ || name == "log10"@ || name == "signum"@ || name == "e"@ || name
         == "pi"@ || name == "tau"@ || name == "mv_avg"@ || name == "to_double"@ || name == "acosh"@
         || name == "asinh"@ || name == "atanh"@ || name == "cosh"@ || name == "sinh"@ || name
-        == "tanh"@ || name == "cbrt"@ || name == "copy_sign"@ || name == "hypot"@ || name
-        == "scalb"@ || name == "round_to"@ || name == "to_degrees"@ || name == "to_radians"@ {
+        == "tanh"@ || name == "cbrt"@ || name == "hypot"@ || name == "scalb"@ || name
+        == "to_degrees"@ || name == "to_radians"@ {
         Ty::Double
     } else if name == "concat"@ || name == "left"@ || name == "right"@ || name == "substring"@
         || name == "trim"@ || name == "ltrim"@ || name == "rtrim"@ || name == "replace"@ || name
@@ -985,26 +1045,18 @@ pub open spec fn asks_outright(ta: Ty, a_text: Option<Text>, tb: Ty, b_text: Opt
     ||| tb is Unknown && b_text is None && (a_text matches Some(s) && finer(s))
 }
 
-/// Whether a text is numbers with dots between them.
-pub open spec fn dotted_numbers(s: Text) -> bool {
-    &&& s.len() > 0 && s[0] != '.' && s.last() != '.'
-    &&& forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]) == '.' || ('0' <= s[i] && s[i] <= '9')
-    &&& !exists|i: int| 0 <= i && i + 2 <= s.len() && #[trigger] s.subrange(i, i + 2) == ".."@
-}
-
-/// Whether a text could be a version: numbers with dots between them, one number
-/// too, and after `-` or `+` anything (`"10"`, `"1.2.3"`, `"1.0.0-beta"`). A
-/// `version` orders such texts by their numbers and a `keyword` by their
-/// characters, so `"9" < "10"` holds for the one and not for the other.
-pub open spec fn version_like(s: Text) -> bool {
-    exists|n: int|
-        0 < n <= s.len() && (n == s.len() || s[n] == '-' || s[n] == '+')
-            && #[trigger] dotted_numbers(s.take(n))
+/// Whether a `version` column may order a text otherwise than a `keyword` does. A
+/// `version` orders the versions by their numbers (`"9" < "10"`), and what is no
+/// version (`"1.2.x"`, `""`) by its characters, after every one that is. A version
+/// begins with a digit, so a text whose first character comes after the digits
+/// stands after all of them either way, and any other may not.
+pub open spec fn version_ordered(s: Text) -> bool {
+    s.len() == 0 || s[0] <= '9'
 }
 
 /// Whether only the mapping says in which order two sides are compared: both have
-/// a type only it says, or one has and the other is a text that could be a
-/// version. "A text that is a date or an address is that where the value is one."
+/// a type only it says, or one has and the other is a text that a `version` may order
+/// otherwise ([`version_ordered`]). "A text that is a date or an address is that where the value is one."
 pub open spec fn order_by_mapping(
     a: Value,
     ta: Ty,
@@ -1014,16 +1066,16 @@ pub open spec fn order_by_mapping(
     b_text: Option<Text>,
 ) -> bool {
     ||| ta is Unknown && tb is Unknown
-    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && version_like(s)
+    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && version_ordered(s)
         && beside_unknown(a, s) is Str)
-    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && version_like(s)
+    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && version_ordered(s)
         && beside_unknown(b, s) is Str)
 }
 
 /// `==` or an order between two values as the query writes them, each beside the
 /// other's type, `!=` being asked as `==`. `a_text` and `b_text` are the texts of
-/// the sides that are text literals, and `left` is the open value of the left
-/// side's mapping.
+/// the sides that are text literals, and `left` is the open value of the mapping
+/// that an order goes by ([`order_id`]).
 #[verifier::opaque]
 pub open spec fn compared(
     q: Asked,
@@ -1226,14 +1278,151 @@ pub open spec fn tests_only(part: Expr, of: (Seq<Text>, Text), text: Text) -> bo
         0 <= k < said.len() ==> #[trigger] said[k] == text
 }
 
-/// Whether the part `i` of an `OR` is an `IN` that says one text twice or more
-/// and no part tests the casing for another: the engine makes `==` of it
-/// (`createEquals` of `CombineDisjunctions.java`), and then rewrites that.
-pub open spec fn repeated(parts: Seq<Expr>, i: int) -> bool {
-    &&& cased_test(parts[i]) matches Some((of, texts))
-    &&& texts.len() > 1
-    &&& tests_only(parts[i], of, texts[0])
-    &&& !exists|j: int| 0 <= j < parts.len() && tests_another(#[trigger] parts[j], of, texts[0])
+/// Whether a condition is an `IN` or a `NOT IN` of a casing that says one text
+/// twice or more: `TO_LOWER(s) IN ("k", "k")`.
+pub open spec fn twice_in(of: Expr) -> bool {
+    of.says matches Says::In(x, _, values) && is_casing(*x) && values@.len() > 1 && text_literal(
+        values@[0],
+    ) is Some && forall|k: int|
+        0 <= k < values@.len() ==> text_literal(#[trigger] values@[k]) == text_literal(values@[0])
+}
+
+/// Whether a condition is a [`twice_in`], or one compared with `true` or `false`
+/// by `==` or `!=`, on either side: `BooleanFunctionEqualsElimination.java`
+/// makes the `IN` of `x == true` and `x != false`, and its `NOT` of `x == false`
+/// and `x != true`, after `LiteralsOnTheRight.java`. Alone, as a whole condition
+/// of a `WHERE` or a field of an `EVAL`, the engine computes it. Under `AND`,
+/// `OR` or `NOT`, at any depth, `BooleanSimplification.java` may take what
+/// stands around it away or not, and where an `OR` is left around an `IN`
+/// `CombineDisjunctions.java` makes `==` of it (`createEquals`), which
+/// `ReplaceStringCasingWithInsensitiveEquals.java` then rewrites: which of the
+/// two it is depends on rules this file does not follow one by one
+/// ([`open_in`]). Measured on 9.5.6: `c == 9 OR ((TO_LOWER(s) IN ("k", "k")) ==
+/// true)` leaves the Kelvin sign out and `(TO_LOWER(s) IN ("k", "k")) == true`
+/// keeps it (cases).
+pub open spec fn lone_in(of: Expr) -> bool {
+    twice_in(of) || match of.says {
+        Says::Compare(op, left, right) => (op is Eq || op is Ne) && ((twice_in(*left)
+            && right.says is Bool) || (twice_in(*right) && left.says is Bool)),
+        _ => false,
+    }
+}
+
+/// Whether a text has a character that is not ASCII. The `==` that ignores case
+/// folds ASCII alone, and `TO_LOWER` and `TO_UPPER` fold every cased character,
+/// also those that are no letter: Ⓐ is ⓐ to `TO_LOWER` and not to `==`
+/// (cases).
+pub open spec fn beyond_ascii(s: Text) -> bool {
+    exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]) as u32 > 127
+}
+
+/// A [`twice_in`] of the casing `x` and the `values`, `NOT IN` where `is_not`,
+/// under `AND`, `OR` or `NOT`. Both of its readings are allowed: the `IN`
+/// computed, or the `==` that ignores the case of ASCII (for a `NOT IN`, `NOT`
+/// of it). Where they give the same, this is it. Where they may not, the engine
+/// is asked, by the value the casing is of and the text, a question of its own
+/// for `IN` and for `NOT IN`:
+/// - for a character that is not ASCII in the value or the text
+///   ([`beyond_ascii`]): the Kelvin sign is `k` to `TO_LOWER` and no `k` to
+///   `==`;
+/// - for a value that is no text;
+/// - where the casing does not leave the text as it is, for a null or a list:
+///   the `==` is then `false` (`ReplaceStringCasingWithInsensitiveEquals.java`
+///   makes `false` of it, and `IS NOT NULL` of its `NOT`) and the `IN` null. So
+///   both an `IN` and a `NOT IN` are `false` or null there, as the answer is
+///   null or not.
+///
+/// Measured on 9.5.6: `TO_LOWER(s) IN ("k", "k") AND (TO_LOWER(s) IN ("k", "k")
+/// OR c == 1)` keeps the Kelvin sign and `c == 9 OR (TO_LOWER(s) IN ("k", "k")
+/// AND true)` does not; `TO_LOWER(s) IN ("ⓐ", "ⓐ") AND true` keeps Ⓐ and `…
+/// OR c == 9` does not; without `s`, `TO_UPPER(s) IN ("k", "k") OR c == 9` is
+/// false and `TO_UPPER(s) NOT IN ("k", "k") OR c == 9` null (cases).
+pub open spec fn open_in_of(q: Asked, x: Expr, is_not: bool, values: Seq<Expr>) -> Truth
+    decreases x, 5nat, 0nat,
+{
+    let text = text_literal(values[0])->0;
+    let v = one(uncased(q, x));
+    let asked = as_truth(
+        boxed(
+            q,
+            if is_not {
+                "NOT IN in any case"@
+            } else {
+                "IN in any case"@
+            },
+            seq![v, Value::Str(text)],
+        ),
+    );
+    if !unchanged(q, x, text) {
+        match v {
+            Value::Str(_) => negate_if(is_not, Truth::False),
+            _ => match asked {
+                Truth::Unknown => Truth::Unknown,
+                _ => Truth::False,
+            },
+        }
+    } else {
+        match v {
+            Value::Missing | Value::List(_) => Truth::Unknown,
+            Value::Str(w) => if beyond_ascii(w) || beyond_ascii(text) {
+                asked
+            } else {
+                negate_if(is_not, said(fold(Case::Ascii, w) == fold(Case::Ascii, text)))
+            },
+            _ => asked,
+        }
+    }
+}
+
+/// A [`lone_in`] under `AND`, `OR` or `NOT` ([`open_in_of`]): one compared with
+/// `true` or `false` is the `IN` or its `NOT`, as
+/// `BooleanFunctionEqualsElimination.java` writes it.
+pub open spec fn open_in(q: Asked, of: Expr) -> Truth
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::In(x, is_not, values) => if twice_in(of) {
+            open_in_of(q, *x, is_not, values@)
+        } else {
+            Truth::Unknown
+        },
+        Says::Compare(op, left, right) => if (op is Eq || op is Ne) && twice_in(*left)
+            && right.says is Bool {
+            match (left.says, right.says) {
+                (Says::In(x, is_not, values), Says::Bool(b)) => open_in_of(
+                    q,
+                    *x,
+                    is_not != ((op is Eq) != b),
+                    values@,
+                ),
+                _ => Truth::Unknown,
+            }
+        } else if (op is Eq || op is Ne) && twice_in(*right) && left.says is Bool {
+            match (right.says, left.says) {
+                (Says::In(x, is_not, values), Says::Bool(b)) => open_in_of(
+                    q,
+                    *x,
+                    is_not != ((op is Eq) != b),
+                    values@,
+                ),
+                _ => Truth::Unknown,
+            }
+        } else {
+            Truth::Unknown
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// What a part of `AND`, `OR` or `NOT` is to it: a [`lone_in`] is [`open_in`].
+pub open spec fn part_truth(q: Asked, of: Expr) -> Truth
+    decreases of, 7nat, 0nat,
+{
+    if lone_in(of) {
+        open_in(q, of)
+    } else {
+        as_truth(value(q, of))
+    }
 }
 
 /// Whether an `AND` or `OR` is left as one test of the casing `column` for
@@ -1266,19 +1455,115 @@ pub open spec fn folds(q: Asked, of: Expr, to: bool) -> bool
     row_free(of) && as_truth(value(q, of)) == said(to)
 }
 
+/// Whether `BooleanSimplification.java` makes the constant `to` of a condition.
+/// It works from the inside out (`TransformDirection.UP`), after
+/// `ConstantFolding.java` ([`folds`]): `NOT` of the other constant, an `AND` with
+/// a `false` part or of `true` parts alone, an `OR` with a `true` part or of
+/// `false` parts alone. So `c == 1 AND false`, `false AND c == 1` and `NOT (c ==
+/// 1 OR true)` are `false` before any rule after it looks (cases). What
+/// `PropagateEquals.java` finds, which runs after it, is not counted.
+pub open spec fn simplified(q: Asked, of: Expr, to: bool) -> bool
+    decreases of, 6nat, 0nat,
+{
+    folds(q, of, to) || match of.says {
+        Says::Not(x) => simplified(q, *x, !to),
+        Says::All(parts) => if to {
+            forall|k: int| 0 <= k < parts@.len() ==> simplified(q, #[trigger] parts@[k], true)
+        } else {
+            exists|k: int| 0 <= k < parts@.len() && simplified(q, #[trigger] parts@[k], false)
+        },
+        Says::Any(parts) => if to {
+            exists|k: int| 0 <= k < parts@.len() && simplified(q, #[trigger] parts@[k], true)
+        } else {
+            forall|k: int| 0 <= k < parts@.len() ==> simplified(q, #[trigger] parts@[k], false)
+        },
+        _ => false,
+    }
+}
+
+/// Whether `BooleanSimplification.java` makes of a condition the one the query
+/// writes as `text`: it is written so, or it is `NOT NOT` of it, or an `AND` of
+/// it with itself and `true`s, or an `OR` of it with itself and `false`s
+/// ([`simplified`]), from the inside out.
+pub open spec fn comes_to(q: Asked, of: Expr, text: Text) -> bool
+    decreases of, 1nat, 0nat,
+{
+    source_at(q.text, of.at) == text || match of.says {
+        Says::Not(x) => match x.says {
+            Says::Not(y) => comes_to(q, *y, text),
+            _ => false,
+        },
+        Says::All(parts) => (exists|k: int|
+            0 <= k < parts@.len() && comes_to(q, #[trigger] parts@[k], text)) && forall|k: int|
+            0 <= k < parts@.len() ==> comes_to(q, #[trigger] parts@[k], text) || simplified(
+                q,
+                parts@[k],
+                true,
+            ),
+        Says::Any(parts) => (exists|k: int|
+            0 <= k < parts@.len() && comes_to(q, #[trigger] parts@[k], text)) && forall|k: int|
+            0 <= k < parts@.len() ==> comes_to(q, #[trigger] parts@[k], text) || simplified(
+                q,
+                parts@[k],
+                false,
+            ),
+        _ => false,
+    }
+}
+
+/// Whether one of the parts that a condition joins, an `AND`'s where `and` and an
+/// `OR`'s else, comes to the condition written `text` ([`comes_to`]), through
+/// `AND`s of `AND`s (`splitAnd` of `Predicates.java`) and `OR`s of `OR`s.
+pub open spec fn holds_part(q: Asked, of: Expr, text: Text, and: bool) -> bool
+    decreases of, 2nat, 0nat,
+{
+    comes_to(q, of, text) || match of.says {
+        Says::All(parts) => and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, and),
+        Says::Any(parts) => !and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, and),
+        _ => false,
+    }
+}
+
+/// Whether `BooleanSimplification.java` takes a part of an `AND` (`and`) or of an
+/// `OR` away beside the part written `text`: it is the constant that gives the
+/// other back ([`simplified`]), it comes to that part ([`comes_to`]: `x OR x` is
+/// `x`), or it holds that part the other way round and is absorbed: `x OR (x AND
+/// y)` and `(y AND x) OR x` are `x`, `x AND (x OR y)` is `x` (`inCommon` with
+/// nothing left on one side, `simplifyAndOr`). Measured on 9.5.6: `NOT
+/// (TO_LOWER(s) == "A" OR (TO_LOWER(s) == "A" AND c == 1))` is `NOT TO_LOWER(s)
+/// == "A"`, false without `s`.
+pub open spec fn gone_beside(q: Asked, part: Expr, text: Text, and: bool) -> bool
+    decreases part, 7nat, 0nat,
+{
+    simplified(q, part, and) || comes_to(q, part, text) || match part.says {
+        Says::All(parts) => !and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, true),
+        Says::Any(parts) => and && exists|k: int|
+            0 <= k < parts@.len() && holds_part(q, #[trigger] parts@[k], text, false),
+        _ => false,
+    }
+}
+
 /// [`left_as`], with every part that only gives its `AND` or `OR` back counted
 /// out: a constant that is `true` in an `AND` and `false` in an `OR`
-/// (`BooleanSimplification.java`). A null is not one: `PruneFilters.java`, which
-/// drops it, stands after the rule of the casing in `operators()`.
+/// (`BooleanSimplification.java`, [`simplified`]). A null is not one: `PruneFilters.java`, which
+/// drops it, stands after the rule of the casing in `operators()`. Where a part
+/// is a [`lone_in`], it is not one test: that part is [`open_in`].
 pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), text: Text) -> bool
     decreases of, 0nat, 0nat,
 {
-    left_as(of, column, text) || match of.says {
+    !(match of.says {
+        Says::Any(parts) => exists|k: int| 0 <= k < parts@.len() && lone_in(#[trigger] parts@[k]),
+        Says::All(parts) => exists|k: int| 0 <= k < parts@.len() && lone_in(#[trigger] parts@[k]),
+        _ => false,
+    }) && (left_as(of, column, text) || match of.says {
         Says::Any(parts) => (exists|i: int|
             0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
             i: int,
         |
-            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || folds(
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || simplified(
                 q,
                 parts@[i],
                 false,
@@ -1287,13 +1572,13 @@ pub open spec fn where_left_as(q: Asked, of: Expr, column: (Seq<Text>, Text), te
             0 <= i < parts@.len() && tests_only(#[trigger] parts@[i], column, text)) && forall|
             i: int,
         |
-            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || folds(
+            0 <= i < parts@.len() ==> tests_only(#[trigger] parts@[i], column, text) || simplified(
                 q,
                 parts@[i],
                 true,
             ),
         _ => false,
-    }
+    })
 }
 
 /// The one test of a casing for equality that a condition comes down to.
@@ -1349,8 +1634,13 @@ pub open spec fn under_not(t: OneTest) -> OneTest {
 /// What a condition comes down to where it is one test of a casing once the rules
 /// that run before `ReplaceStringCasingWithInsensitiveEquals.java` have been at
 /// it (`operators()` of `LogicalPlanOptimizer.java`): `NOT NOT y` is `y`, a
-/// constant that gives an `AND` or `OR` back is gone, a test said again is said
-/// once, and a condition beside `== true` or `== false` stands for itself.
+/// part that `BooleanSimplification.java` takes away beside the test is gone
+/// ([`gone_beside`]: a constant that gives the `AND` or `OR` back, also one it
+/// works out from the inside, the same test, a part that holds the test and is
+/// absorbed), a test said again is said once, and a condition beside `== true`
+/// or `== false` stands for itself. So `NOT (TO_LOWER(s) == "A" OR (c == 1 AND
+/// false))` is `s IS NOT NULL`, and `NOT (TO_LOWER(s) == "A" OR (c == 1 AND c ==
+/// 2))`, which `PropagateEquals.java` folds only after, keeps every row (cases).
 #[verifier::opaque]
 pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
     decreases of, 4nat, 0nat,
@@ -1427,22 +1717,42 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
         },
         Says::All(parts) => if exists|i: int|
             0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-                0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true) {
+                0 <= j < parts@.len() && j != i ==> gone_beside(
+                    q,
+                    #[trigger] parts@[j],
+                    source_at(q.text, parts@[i].at),
+                    true,
+                ) {
             let i = choose|i: int|
                 0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
 
-                    0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], true);
+                    0 <= j < parts@.len() && j != i ==> gone_beside(
+                        q,
+                        #[trigger] parts@[j],
+                        source_at(q.text, parts@[i].at),
+                        true,
+                    );
             one_test(q, parts@[i])
         } else {
             said_again(q, of)
         },
         Says::Any(parts) => if exists|i: int|
             0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
-                0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false) {
+                0 <= j < parts@.len() && j != i ==> gone_beside(
+                    q,
+                    #[trigger] parts@[j],
+                    source_at(q.text, parts@[i].at),
+                    false,
+                ) {
             let i = choose|i: int|
                 0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
 
-                    0 <= j < parts@.len() && j != i ==> folds(q, #[trigger] parts@[j], false);
+                    0 <= j < parts@.len() && j != i ==> gone_beside(
+                        q,
+                        #[trigger] parts@[j],
+                        source_at(q.text, parts@[i].at),
+                        false,
+                    );
             one_test(q, parts@[i])
         } else {
             said_again(q, of)
@@ -1499,18 +1809,6 @@ pub open spec fn differs(q: Asked, column: (Seq<Text>, Text), text: Text) -> Tru
         not(alike(q, x, text))
     } else {
         said(there(x))
-    }
-}
-
-/// The `==` that an `IN` of one text said again is.
-pub open spec fn equal_once(q: Asked, part: Expr) -> Truth {
-    match cased_test(part) {
-        Some((column, texts)) => if keeps_case(q, column.0[0], texts[0]) {
-            alike(q, read(q, column.1), texts[0])
-        } else {
-            Truth::False
-        },
-        None => Truth::Unknown,
     }
 }
 
@@ -2576,9 +2874,33 @@ pub open spec fn date_trunc(q: Asked, c: Call, args: Seq<Value>) -> Value {
     trunc_or_box(q, c, span, args[1], args)
 }
 
+/// A number as the double nearest to it, a fraction too.
+pub open spec fn nearest_double(v: Value) -> Value {
+    let (n, d) = fraction(v);
+    real_value(n, d)
+}
+
+/// `BUCKET(n, w)` of two numbers: "`Floor(field / w) * w`, of doubles"
+/// (`Bucket.java` builds `Mul(Floor(Div(field, w)), w)` with `w` a `double`
+/// literal). So it is a `double` of whole numbers too, and the quotient is
+/// rounded before its floor is taken: `BUCKET(n, 5)` of 7 is 5.0, of 12.0 by 0.1
+/// is 12.0 and of 0.3 by 0.1 is 0.2; by `-5` it is the floor of a negative
+/// quotient, and by 0 null (measured on 9.5.6). A zero has no sign here, where
+/// the engine gives -0.0 for a negative product ("What this leaves out").
+pub open spec fn bucket_of(v: Value, w: Value) -> Value {
+    let width = nearest_double(w);
+    match divide(nearest_double(v), width, Quotient::Real) {
+        Value::Real(r) => {
+            let (n, d) = fraction(Value::Real(r));
+            arithmetic(Operation::Multiply, real_value(down(n, d), 1), width)
+        },
+        _ => Value::Missing,
+    }
+}
+
 /// `BUCKET(field, width)`: `bin` of a time by the span the query writes, or of a
-/// number by a number; "a box ... for a BUCKET that is given a number of
-/// buckets".
+/// number by a number ([`bucket_of`]); "a box ... for a BUCKET that is given a
+/// number of buckets".
 pub open spec fn bucket(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
     let span = match written(c, 1) {
         Some(x) => span_of(x),
@@ -2590,7 +2912,7 @@ pub open spec fn bucket(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
         trunc_or_box(q, c, span, args[0], args)
     } else {
         match (number(args[0]), number(args[1])) {
-            (Some(v), Some(w)) if !(t is Time) => bin(v, w, Value::Int(0)),
+            (Some(v), Some(w)) if !(t is Time) => bucket_of(v, w),
             _ => if there(args[0]) && !(one(args[0]) is List) {
                 call_box(q, c, args)
             } else {
@@ -2617,14 +2939,26 @@ pub open spec fn named_of(format: Text, v: Value) -> Value {
     }
 }
 
-/// `MV_UNION`: "the different values of both; the other where one is null."
-pub open spec fn union_of(a: Value, b: Value) -> Value {
-    if !there(a) {
-        b
-    } else if !there(b) {
-        a
+/// The values of a value that is there, none of one that is not.
+pub open spec fn values_there(v: Value) -> Seq<Value> {
+    if there(v) {
+        listed(v)
     } else {
-        Value::List(different(listed(a) + listed(b)))
+        Seq::empty()
+    }
+}
+
+/// `MV_UNION`: "the different values of both, in the order they come first; a
+/// null is no value, and null where neither has one" (the page: "Null values are
+/// treated as empty sets; returns null only if both fields are null"). So the
+/// values of one side are made different also where the other is null:
+/// `MV_UNION(x, y)` over `x = [1, 1]` without `y` is 1, and `MV_UNION(null, [2,
+/// 2, 1])` is `[2, 1]` (cases). One value left is that value.
+pub open spec fn union_of(a: Value, b: Value) -> Value {
+    if !there(a) && !there(b) {
+        Value::Missing
+    } else {
+        held(Value::List(different(values_there(a) + values_there(b))))
     }
 }
 
@@ -3091,12 +3425,20 @@ pub open spec fn value_at(q: Asked, of: Expr, i: int) -> Value
             Value::Missing
         },
         Says::All(parts) => if 0 <= i < parts@.len() {
-            value(q, parts@[i])
+            if lone_in(parts@[i]) {
+                as_value(open_in(q, parts@[i]))
+            } else {
+                value(q, parts@[i])
+            }
         } else {
             Value::Missing
         },
         Says::Any(parts) => if 0 <= i < parts@.len() {
-            value(q, parts@[i])
+            if lone_in(parts@[i]) {
+                as_value(open_in(q, parts@[i]))
+            } else {
+                value(q, parts@[i])
+            }
         } else {
             Value::Missing
         },
@@ -3352,10 +3694,8 @@ pub open spec fn any_part(q: Asked, of: Expr, i: int) -> Truth
         Says::Any(parts) => if 0 <= i < parts@.len() {
             if one_of_several(parts@, i) || one_of_several_others(q, parts@, i) {
                 computed_equals(q, parts@[i])
-            } else if repeated(parts@, i) {
-                equal_once(q, parts@[i])
             } else {
-                as_truth(value(q, parts@[i]))
+                part_truth(q, parts@[i])
             }
         } else {
             Truth::Unknown
@@ -3382,11 +3722,13 @@ pub open spec fn any_parts(q: Asked, of: Expr, n: nat) -> Seq<Truth>
 pub open spec fn negation_truth(q: Asked, x: Expr) -> Truth
     decreases x, 6nat, 0nat,
 {
-    if one_test(q, x) is Some {
+    if lone_in(x) {
+        not(open_in(q, x))
+    } else if one_test(q, x) is Some {
         casing_truth(q, under_not(one_test(q, x)->0))
     } else {
         match x.says {
-            Says::Not(y) => as_truth(value(q, *y)),
+            Says::Not(y) => part_truth(q, *y),
             Says::Compare(Compare::Eq, left, right) => comparison(
                 q,
                 Compare::Ne,
@@ -3590,7 +3932,7 @@ pub open spec fn comparison(
                 b,
                 type_of(q.cols, right),
                 text_literal(right),
-                mapping_id(q, left),
+                order_id(q, left, right),
             ),
         )
     }
@@ -3707,7 +4049,7 @@ pub open spec fn both_stand(
         match (c, d) {
             (Value::Str(a), Value::Str(b)) if t is Unknown => if one_in_a_type(q, op, a, b) {
                 Truth::True
-            } else if ordered && (version_like(a) || version_like(b)) && second(
+            } else if ordered && (version_ordered(a) || version_ordered(b)) && second(
                 q.env,
                 "esql:mapping:"@ + stored(q.cols, name.1),
             ) {
@@ -3843,7 +4185,11 @@ pub open spec fn filtered_all_part(q: Asked, of: Expr, i: int) -> Truth
 {
     match of.says {
         Says::All(parts) => if 0 <= i < parts@.len() {
-            filtered(q, parts@[i])
+            if lone_in(parts@[i]) {
+                open_in(q, parts@[i])
+            } else {
+                filtered(q, parts@[i])
+            }
         } else {
             Truth::Unknown
         },
@@ -3860,8 +4206,8 @@ pub open spec fn filtered_any_part(q: Asked, of: Expr, i: int) -> Truth
         Says::Any(parts) => if 0 <= i < parts@.len() && !null_for_all(q, parts@[i]) {
             if one_of_several(parts@, i) || one_of_several_others(q, parts@, i) {
                 computed_equals(q, parts@[i])
-            } else if repeated(parts@, i) {
-                equal_once(q, parts@[i])
+            } else if lone_in(parts@[i]) {
+                open_in(q, parts@[i])
             } else {
                 filtered(q, parts@[i])
             }
@@ -3983,6 +4329,7 @@ pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
 }
 
 /// What the parts of an `AND` are to it in a `WHERE`, part by part.
+#[verifier::spinoff_prover]
 pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
     ensures
         filtered_all(q, of, n).len() == n,
@@ -3991,11 +4338,16 @@ pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_filtered_all(q, of, (n - 1) as nat);
+        let before = (n - 1) as nat;
+        lemma_filtered_all(q, of, before);
+        let so_far = filtered_all(q, of, before);
+        let last = filtered_all_part(q, of, n - 1);
+        assert(filtered_all(q, of, n) == so_far.push(last));
     }
 }
 
 /// What the parts of an `OR` are to it in a `WHERE`, part by part.
+#[verifier::spinoff_prover]
 pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
     ensures
         filtered_any(q, of, n).len() == n,
@@ -4004,7 +4356,11 @@ pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
     decreases n,
 {
     if n > 0 {
-        lemma_filtered_any(q, of, (n - 1) as nat);
+        let before = (n - 1) as nat;
+        lemma_filtered_any(q, of, before);
+        let so_far = filtered_any(q, of, before);
+        let last = filtered_any_part(q, of, n - 1);
+        assert(filtered_any(q, of, n) == so_far.push(last));
     }
 }
 

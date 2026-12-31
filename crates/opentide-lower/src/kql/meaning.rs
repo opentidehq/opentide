@@ -9,7 +9,21 @@
 //!
 //! This file walks the tree. [`values`] has conversions, comparisons and rows,
 //! [`texts`] the operators on texts, [`calls`] the functions, [`times`] the
-//! calendar. `checks` proves what this says of measured cases.
+//! calendar, [`tables`] what a pipeline gives (`toscalar`, `in (T)`, a `let`
+//! of rows and a table parameter read it, in one recursion with this file),
+//! and `tables::shapes` a pipeline's columns, which an expression's type reads.
+//! `checks` proves what this says of measured cases.
+//!
+//! # Settled
+//!
+//! - `isempty` of a `guid` is the row of any other type (a null test): a
+//!   `guid` is never `""`, so the row of a `string` gives the same.
+//! - The first bin of `bin` is counted from the year 1, as measured: 7 days
+//!   start on a Monday.
+//! - `iff`, `case` and `coalesce` of a `dynamic` and a typed value have the
+//!   typed value's type, as measured (`calls::builtin_type`).
+//! - An argument of no known type in a sum is taken as the other side's type,
+//!   or as what it holds (`values::sum`).
 //!
 //! "Kusto's analyser 12.4.1" is Microsoft's library of KQL's parser and type
 //! checker, the one CI's oracle runs (`scripts/engine/oracles/kusto`): it says
@@ -40,7 +54,10 @@
 //! - a `dynamic` string that the query writes may be parsed by `parse_json`
 //!   (`calls::parsed`);
 //! - past 64 bits KQL's `long` wraps round, where a module gives null, as the
-//!   `arithmetic` rows of the profile say;
+//!   `arithmetic` rows of the profile say: null is allowed where the sum of
+//!   some run of consecutive terms of a sum of whole numbers leaves 64 bits,
+//!   whatever grouping a module adds in, and so is KQL's wrapped sum
+//!   (`long_sum`);
 //! - KQL's `==` and `!=` with an `int` on the left read a `long` or a `dynamic`
 //!   at the right by its low 32 bits (`int(5) == 4294967301` is true), where a
 //!   module may compare the whole number (`values::compared`); `in` beside an
@@ -66,7 +83,7 @@ use crate::told::exact::{May, all_of, any_of, not_of, only};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, told_truth, told_value};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Stop};
+use opentide_semantics::env::{Env, Event, Fate, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -77,6 +94,8 @@ use vstd::prelude::*;
 pub(super) mod calls;
 #[cfg(verus_keep_ghost)]
 mod checks;
+#[cfg(verus_keep_ghost)]
+pub(super) mod tables;
 #[cfg(verus_keep_ghost)]
 pub(super) mod texts;
 #[cfg(verus_keep_ghost)]
@@ -109,8 +128,37 @@ pub(super) ghost struct Asked {
     pub(super) stored: Map<Text, Text>,
     /// What the numbers of `Stands::Given` stand for.
     pub(super) given: Map<nat, Bound>,
-    /// What a tabular expression gives, which the tables' meaning says.
-    pub(super) tables: spec_fn(Tabular) -> Tabled,
+    /// The rows of a `join`'s two sides, where `$left` (`true`) and `$right`
+    /// (`false`) read them: in its `on` alone.
+    pub(super) sides: Map<bool, Side>,
+    /// The rows of the group an aggregate is asked of, in `summarize`.
+    pub(super) group: Option<Seq<Record>>,
+    /// The rows a function that reads others is asked of, where a `serialize`,
+    /// a `sort` or a `top` gives them an order: all of them, and the number of
+    /// this one.
+    pub(super) around: Option<(Seq<Record>, int)>,
+    /// The events the run sees, of every table of the workspace: a table that
+    /// the query names gives those whose source has its name.
+    pub(super) events: Seq<Event>,
+    /// The columns of each table that the catalogue publishes, with their
+    /// types; none of a table it does not know.
+    pub(super) catalog: spec_fn(Text) -> Option<Seq<(Text, Type)>>,
+    /// The columns of an event that are the module's own, by their names in
+    /// KQL ("fields": `TimeGenerated`, or `Timestamp` in advanced hunting, is
+    /// `$time`, `Type` is `$source`).
+    pub(super) fields: Map<Text, Text>,
+}
+
+/// One row of a side of a `join`, with what is known of its columns.
+pub(super) ghost struct Side {
+    /// The row.
+    pub(super) row: Record,
+    /// Its known columns, with their types.
+    pub(super) columns: Seq<(Text, Type)>,
+    /// Whether it may have others.
+    pub(super) open: bool,
+    /// The name a column has in it, where it is not its own.
+    pub(super) stored: Map<Text, Text>,
 }
 
 /// What a parameter or a name of rows stands for.
@@ -131,11 +179,23 @@ pub(super) ghost struct Tabled {
     pub(super) stored: Map<Text, Text>,
     /// Its rows, in each order that KQL may give them.
     pub(super) may: spec_fn(Fate<Seq<Record>>) -> bool,
+    /// What the numbers of `Stands::Given` stand for after it: what was given
+    /// before it, with the rows that each `as` in it names.
+    pub(super) given: Map<nat, Bound>,
 }
 
 /// What an expression is asked of where no row is.
 pub(super) open spec fn outside(q: Asked) -> Asked {
-    Asked { row: Seq::empty(), columns: Seq::empty(), open: false, stored: Map::empty(), ..q }
+    Asked {
+        row: Seq::empty(),
+        columns: Seq::empty(),
+        open: false,
+        stored: Map::empty(),
+        sides: Map::empty(),
+        around: None,
+        group: None,
+        ..q
+    }
 }
 
 /// The type of a column, by the first of the columns that has the name.
@@ -290,7 +350,7 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
         Says::Member(..) | Says::Index(..) => Type::Dyn,
         Says::Call(c) => call_type(q, e),
         Says::Scalar(t) => {
-            let columns = (q.tables)(*t).columns;
+            let columns = tables::shapes::shape(outside(q), *t).columns;
             if columns.len() > 0 {
                 columns[0].1
             } else {
@@ -321,7 +381,15 @@ pub(super) open spec fn type_of(q: Asked, e: Expr) -> Type
             None => Type::Unknown,
         },
         Says::Dynamic(_) => Type::Dyn,
-        Says::Side(..) | Says::Star | Says::Unread(_) => Type::Unknown,
+        Says::Side(left, name) => if q.sides.dom().contains(left) {
+            match found(q.sides[left].columns, name@) {
+                Some(ty) => ty,
+                None => Type::Unknown,
+            }
+        } else {
+            Type::Unknown
+        },
+        Says::Star | Says::Unread(_) => Type::Unknown,
     }
 }
 
@@ -642,33 +710,31 @@ pub(super) open spec fn refused_among(q: Asked, op: Text, left: Type, set: Set) 
     }
 }
 
+/// The tests that `and` or `or` joins, in their order.
+pub(super) open spec fn tests(q: Asked, e: Expr) -> Seq<May>
+    decreases e, 0nat, 0nat,
+{
+    match e.says {
+        Says::All(of) | Says::Any(of) => Seq::new(
+            of@.len(),
+            |i: int|
+                if 0 <= i < of@.len() {
+                    test(q, of@[i])
+                } else {
+                    anything_said()
+                },
+        ),
+        _ => Seq::empty(),
+    }
+}
+
 /// The tests: "the connectives are three-valued".
 pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
     decreases e, 1nat, 0nat,
 {
     match e.says {
-        Says::All(of) => all_of(
-            Seq::new(
-                of@.len(),
-                |i: int|
-                    if 0 <= i < of@.len() {
-                        test(q, of@[i])
-                    } else {
-                        anything_said()
-                    },
-            ),
-        ),
-        Says::Any(of) => any_of(
-            Seq::new(
-                of@.len(),
-                |i: int|
-                    if 0 <= i < of@.len() {
-                        test(q, of@[i])
-                    } else {
-                        anything_said()
-                    },
-            ),
-        ),
+        Says::All(_) => all_of(tests(q, e)),
+        Says::Any(_) => any_of(tests(q, e)),
         // "`not(a)`": of anything but one value Kusto refuses the call.
         Says::Not(call) => if call.args@.len() == 1 {
             match call.args@[0] {
@@ -754,8 +820,9 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
         },
         // `a between (b .. c)` is `a >= b and a <= c`, and `a` is read twice. A
         // `datetime` may end a span after its start: `t between (b .. 1d)`.
+        // Each constant may be read while translating, as beside `>=` and `<=`.
         Says::Between(op, of, low, high) => {
-            let (a, ta) = (value(q, *of), type_of(q, *of));
+            let (a, ta, ca) = (value(q, *of), type_of(q, *of), constant(q, *of));
             let (lo, tlo) = (value(q, *low), type_of(q, *low));
             let span = type_of(q, *high) == Type::Span && (ta == Type::Time || (loose(ta) && tlo
                 == Type::Time));
@@ -769,10 +836,15 @@ pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
             } else {
                 type_of(q, *high)
             };
+            let chi = if span {
+                None
+            } else {
+                constant(q, *high)
+            };
             let within = all_of(
                 seq![
-                    values::compared(q, ">="@, a, ta, lo, tlo),
-                    values::compared(q, "<="@, a, ta, hi, thi),
+                    values::compared_sides(q, ">="@, a, ta, ca, lo, tlo, constant(q, *low)),
+                    values::compared_sides(q, "<="@, a, ta, ca, hi, thi, chi),
                 ],
             );
             // Kusto refuses a `dynamic` bound: the emulator (#5669, comment
@@ -803,7 +875,11 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
         | Says::Compare(..)
         | Says::Among(..)
         | Says::Between(..) => anything(),
-        Says::Chain(first, rest) => chain(q, e, rest@.len()),
+        Says::Chain(first, rest) => if adds_whole(e) {
+            values::either(chain(q, e, rest@.len()), long_sum(q, e))
+        } else {
+            chain(q, e, rest@.len())
+        },
         Says::Minus(a) => values::negated(value(q, *a), type_of(q, *a)),
         Says::Plus(a) => value(q, *a),
         Says::Member(a, name) => values::member(
@@ -812,8 +888,29 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
             written_here(q, *a),
             name@,
         ),
-        // `join`'s meaning reads the sides.
-        Says::Side(..) => anything(),
+        // "`$left.a`, `$right.a`": the column of the row of that side. Kusto
+        // refuses them outside a `join`'s or a `lookup`'s `on` (the join
+        // operator's page: "denoted as `$left`").
+        Says::Side(left, name) => if q.sides.dom().contains(left) {
+            let side = q.sides[left];
+            let at = Asked {
+                row: side.row,
+                columns: side.columns,
+                open: side.open,
+                stored: side.stored,
+                ..q
+            };
+            match found(side.columns, name@) {
+                Some(ty) => read(at, name@, ty),
+                None => if side.open {
+                    read(at, name@, Type::Unknown)
+                } else {
+                    anything()
+                },
+            }
+        } else {
+            anything()
+        },
         Says::Index(a, at) => {
             let element = values::indexed(
                 value(q, *a),
@@ -829,20 +926,28 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
             }
         },
         Says::Call(_) => call(q, e),
-        Says::Scalar(t) => values::scalar_of((q.tables)(*t)),
+        // "`toscalar`" of rows that no row of the stage around it reads.
+        Says::Scalar(t) => values::scalar_of(tables::tabled(outside(q), *t)),
         Says::Name(n) => match found(q.columns, n.text@) {
             Some(ty) => read(q, n.text@, ty),
             None => match n.stands {
                 Stands::Let(l) => match l.of {
                     Of::Value(v) => value(outside(q), v),
+                    // "A query parameter": the value the run is given, which
+                    // the query does not say.
+                    Of::Unset(_) => values::by_box(q, n.text@, Seq::empty()),
+                    // Kusto refuses a table, or a function, where a value
+                    // stands (the `let` statement's page).
                     _ => anything(),
                 },
                 Stands::Given(k) => if q.given.dom().contains(k as nat) {
                     match q.given[k as nat] {
                         Bound::Value(may, _) => may,
+                        // Kusto refuses rows where a value stands, as above.
                         Bound::Table(_) => anything(),
                     }
                 } else {
+                    // Nothing gives it: no query reads it so.
                     anything()
                 },
                 Stands::Nothing => if q.open {
@@ -852,18 +957,24 @@ pub(super) open spec fn plain(q: Asked, e: Expr) -> Comes
                 },
             },
         },
+        // A literal whose value nothing here reads is KQL's to say: the box
+        // of a literal, asked of its text.
         Says::Literal(literal) => match literal.value {
             Some((c, _)) => match values::written(c) {
                 Some(v) => just(v),
-                None => anything(),
+                None => values::by_box(q, "literal"@, seq![just(Value::Str(literal.strings@))]),
             },
-            None => anything(),
+            None => values::by_box(q, "literal"@, seq![just(Value::Str(literal.strings@))]),
         },
         Says::Dynamic(c) => match values::written(c) {
             Some(v) => values::either_revived(just(v)),
-            None => anything(),
+            None => values::by_box(q, "dynamic"@, Seq::empty()),
         },
-        Says::Star | Says::Unread(_) => anything(),
+        // Kusto refuses `*` as a value: only a search, `* has …` and their
+        // like ([`texts::star`]) and a call's `*` (`Argument::Star`) read it.
+        Says::Star => anything(),
+        // One that no page here says: KQL's, the box of its name.
+        Says::Unread(name) => values::by_box(q, name@, Seq::empty()),
     }
 }
 
@@ -889,9 +1000,98 @@ pub(super) open spec fn chain(q: Asked, e: Expr, n: nat) -> Comes
     }
 }
 
+// ------------------------------------------------------------------ long sums
+/// Whether a chain only adds and subtracts.
+pub(super) open spec fn adds_whole(e: Expr) -> bool {
+    match e.says {
+        Says::Chain(_, rest) => forall|k: int|
+            0 <= k < rest@.len() ==> (#[trigger] rest@[k]).0 == Sign::Plus || rest@[k].0
+                == Sign::Minus,
+        _ => false,
+    }
+}
+
+/// The values of a chain's terms with their signs: the first as it is, each
+/// after it with the sign before it.
+pub(super) open spec fn signed(e: Expr, vs: Seq<int>) -> Seq<int> {
+    match e.says {
+        Says::Chain(_, rest) => Seq::new(
+            vs.len(),
+            |k: int|
+                if k > 0 && k - 1 < rest@.len() && rest@[k - 1].0 == Sign::Minus {
+                    -vs[k]
+                } else {
+                    vs[k]
+                },
+        ),
+        _ => vs,
+    }
+}
+
+/// The sum of the terms from the one at `i` to the one before `j`.
+pub(super) open spec fn run_sum(terms: Seq<int>, i: int, j: int) -> int
+    decreases j - i,
+{
+    if i < j && 0 <= j - 1 < terms.len() {
+        run_sum(terms, i, j - 1) + terms[j - 1]
+    } else {
+        0
+    }
+}
+
+/// Whether a whole number has no room in a `long`.
+pub(super) open spec fn past_64_bits(n: int) -> bool {
+    n < -0x8000_0000_0000_0000int || n >= 0x8000_0000_0000_0000int
+}
+
+/// A whole number wrapped round to 64 bits, as KQL's `long` is.
+pub(super) open spec fn wrapped_long(n: int) -> int {
+    let m = 0x1_0000_0000_0000_0000int;
+    let r = (n + 0x8000_0000_0000_0000int) % m;
+    r - 0x8000_0000_0000_0000int
+}
+
+/// Whether `vs` are whole numbers that a chain's values may come to (so this
+/// is only of sums of whole numbers), some run
+/// of consecutive terms of which has a sum past 64 bits.
+pub(super) open spec fn overflows(q: Asked, e: Expr, vs: Seq<int>) -> bool
+    decreases e, 0nat, 4nat,
+{
+    match e.says {
+        Says::Chain(first, rest) => {
+            &&& vs.len() == rest@.len() + 1
+            &&& value(q, *first)(Ok(Value::Int(vs[0])))
+            &&& forall|k: int|
+                0 <= k < rest@.len() ==> value(q, (#[trigger] rest@[k]).1)(
+                    Ok(Value::Int(vs[k + 1])),
+                )
+            &&& exists|i: int, j: int|
+                0 <= i < j <= vs.len() && #[trigger] past_64_bits(run_sum(signed(e, vs), i, j))
+        },
+        _ => false,
+    }
+}
+
+/// Known difference (#5624): of a sum of whole numbers KQL's `long` wraps
+/// round past 64 bits, and a module gives null. Both are allowed wherever the
+/// sum of some run of consecutive terms leaves 64 bits, whatever grouping a
+/// module adds in.
+pub(super) open spec fn long_sum(q: Asked, e: Expr) -> Comes
+    decreases e, 0nat, 5nat,
+{
+    |f: Fate<Value>|
+        exists|vs: Seq<int>| #[trigger]
+            overflows(q, e, vs) && (f == Ok::<Value, Stop>(Value::Missing) || f == Ok::<
+                Value,
+                Stop,
+            >(Value::Int(wrapped_long(run_sum(signed(e, vs), 0, vs.len() as int)))))
+}
+
 // ------------------------------------------------------------------ sets
 /// The table that a member of a set names, if it names one.
-pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled> {
+pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled>
+    decreases x, 0nat, 0nat,
+{
     match x.says {
         Says::Name(n) => if found(q.columns, n.text@) is Some {
             None
@@ -906,7 +1106,7 @@ pub(super) open spec fn table_named(q: Asked, x: Expr) -> Option<Tabled> {
                     None
                 },
                 Stands::Let(l) => match l.of {
-                    Of::Table(t) => Some((q.tables)(t)),
+                    Of::Table(t) => Some(tables::tabled(outside(q), t)),
                     _ => None,
                 },
                 Stands::Nothing => None,
@@ -928,7 +1128,7 @@ pub(super) open spec fn members(q: Asked, e: Expr) -> texts::Members
             } else {
                 texts::listed_members(member_values(q, e), member_kinds(q, e))
             },
-            Set::Table(t) => texts::column_members((q.tables)(*t)),
+            Set::Table(t) => texts::column_members(tables::tabled(outside(q), *t)),
         },
         _ => |m: Fate<Seq<texts::Member>>| true,
     }
@@ -1076,6 +1276,11 @@ pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
                 ),
                 _ => anything(),
             },
+            // "An aggregate … of the rows of its group", in `summarize`.
+            None if q.group is Some && tables::grouped::is_aggregate(
+                c.name@,
+            ) => tables::grouped::aggregate(q, e),
+            None if calls::is_window(c.name@) => window(q, e),
             None => {
                 let args = arguments(q, e);
                 let types = argument_types(q, e);
@@ -1109,6 +1314,112 @@ pub(super) open spec fn call(q: Asked, e: Expr) -> Comes
             },
         },
         _ => anything(),
+    }
+}
+
+/// "Window functions can only be used on serialized sets", which a stage
+/// that goes row by row reads in the order its rows come: those rows, and this
+/// one's number. Of rows that have no order Kusto refuses the query, so the
+/// order they come in may be any.
+/// `prev(x, k, d)` is `x` of the row `k` before (1 where it says none), and
+/// `d` where there is none, else null; `next` the same after; `row_number()`
+/// counts from 1, or from its argument; `row_cumsum(x)` sums `x` of this row
+/// and those before, the nulls skipped.
+pub(super) open spec fn window(q: Asked, e: Expr) -> Comes
+    decreases e, 0nat, 2nat,
+{
+    match (e.says, q.around) {
+        (Says::Call(c), Some((rows, i))) => {
+            let name = c.name@;
+            let n = c.args@.len();
+            let at = |j: int| Asked { row: rows[j], around: Some((rows, j)), ..q };
+            if name == "row_number"@ && n == 0 {
+                just(Value::Int(i + 1))
+            } else if name == "row_number"@ && n == 1 {
+                match constant_argument(q, c, 0) {
+                    Some(Value::Int(start)) => just(Value::Int(start + i)),
+                    _ => values::by_box(q, name, arguments(q, e)),
+                }
+            } else if (name == "prev"@ || name == "next"@) && 1 <= n <= 3 {
+                let k = if n >= 2 {
+                    constant_argument(q, c, 1)
+                } else {
+                    Some(Value::Int(1))
+                };
+                match (k, c.args@[0]) {
+                    (Some(Value::Int(k)), Argument::Of(x)) => {
+                        let j = if name == "prev"@ {
+                            i - k
+                        } else {
+                            i + k
+                        };
+                        if 0 <= j < rows.len() {
+                            value(at(j), x)
+                        } else if n == 3 {
+                            argument(q, e, 2)
+                        } else if type_of(q, x) == Type::Str {
+                            just(Value::Str(Seq::empty()))
+                        } else {
+                            just(Value::Missing)
+                        }
+                    },
+                    // Kusto refuses an offset that is no constant.
+                    _ => anything(),
+                }
+            } else if name == "row_cumsum"@ && n == 1 {
+                match c.args@[0] {
+                    Argument::Of(x) => |f: Fate<Value>|
+                        exists|fates: Seq<Fate<Value>>| #[trigger]
+                            summed_before(q, e, rows, i, fates, f),
+                    _ => anything(),
+                }
+            } else {
+                // `row_cumsum(x, restart)`, `row_rank_*`: KQL's, by the box
+                // of its name.
+                values::by_box(q, name, arguments(q, e))
+            }
+        },
+        // Outside a stage that goes row by row: KQL's, by the box of its
+        // name, where Kusto does not refuse it.
+        (Says::Call(c), None) => values::by_box(q, c.name@, arguments(q, e)),
+        _ => anything(),
+    }
+}
+
+/// Whether `fates` are the outcomes of `row_cumsum`'s argument at the rows up
+/// to this one, and `f` their sum; the first stop stops it.
+pub(super) open spec fn summed_before(
+    q: Asked,
+    e: Expr,
+    rows: Seq<Record>,
+    i: int,
+    fates: Seq<Fate<Value>>,
+    f: Fate<Value>,
+) -> bool
+    decreases e, 0nat, 1nat,
+{
+    match e.says {
+        Says::Call(c) => 0 < c.args@.len() && match c.args@[0] {
+            Argument::Of(x) => {
+                &&& 0 <= i < rows.len()
+                &&& fates.len() == i + 1
+                &&& forall|j: int|
+                    0 <= j <= i ==> value(Asked { row: rows[j], around: Some((rows, j)), ..q }, x)(
+                        #[trigger] fates[j],
+                    )
+                &&& match tables::grouped::stop_of(fates) {
+                    Some(stop) => f == Err::<Value, Stop>(stop),
+                    None => {
+                        let present = fates.map_values(|v: Fate<Value>| v->Ok_0).filter(
+                            |v: Value| !(v is Missing),
+                        );
+                        f == Ok::<Value, Stop>(opentide_semantics::aggregate::total(present))
+                    },
+                }
+            },
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -1184,49 +1495,59 @@ pub(super) open spec fn bound(q: Asked, e: Expr, n: nat) -> Map<nat, Bound>
     decreases e, 0nat, 2nat, n,
 {
     match e.says {
-        Says::Call(c) => match c.stands {
-            Stands::Let(l) => match l.of {
-                Of::Function(f) => if 0 < n <= f.takes@.len() {
-                    let p = f.takes@[n - 1];
-                    let at = if n - 1 < positional(c.args@, 0) {
-                        Some((n - 1) as nat)
-                    } else {
-                        named(c.args@, p.name@, 0)
-                    };
-                    let (may, from) = match at {
-                        Some(i) => if i < c.args@.len() {
-                            (
-                                argument(q, e, i as int),
-                                match c.args@[i as int] {
-                                    Argument::Of(a) => type_of(q, a),
-                                    Argument::Named(_, Some(a), _) => type_of(q, a),
-                                    _ => Type::Unknown,
-                                },
-                            )
-                        } else {
-                            (anything(), Type::Unknown)
-                        },
-                        None => match p.default {
-                            Some(d) => (value(outside(q), d), type_of(outside(q), d)),
-                            None => (anything(), Type::Unknown),
-                        },
-                    };
-                    let to = match p.ty {
-                        Some(ty) => ty,
-                        None => from,
-                    };
-                    bound(q, e, (n - 1) as nat).insert(
-                        p.number as nat,
-                        if p.is_table {
-                            Bound::Value(anything(), Type::Unknown)
-                        } else {
-                            Bound::Value(values::converted(q, may, from, to), to)
-                        },
-                    )
+        Says::Call(c) => bound_call(q, c, n, 0),
+        _ => q.given,
+    }
+}
+
+/// The same of a call whose arguments stand `shift` places later than the
+/// parameters they are for: `T | invoke f(a)` gives `f` the rows before it
+/// first, and `a` second.
+pub(super) open spec fn bound_call(q: Asked, c: Call, n: nat, shift: nat) -> Map<nat, Bound>
+    decreases c, 1nat, n,
+{
+    match c.stands {
+        Stands::Let(l) => match l.of {
+            Of::Function(f) => if shift < n <= f.takes@.len() {
+                let p = f.takes@[n - 1];
+                let k = (n - 1 - shift) as nat;
+                let at = if k < positional(c.args@, 0) {
+                    Some(k)
                 } else {
-                    q.given
-                },
-                _ => q.given,
+                    named(c.args@, p.name@, 0)
+                };
+                let (may, from) = match at {
+                    Some(i) => if i < c.args@.len() {
+                        match c.args@[i as int] {
+                            Argument::Of(a) => (value(q, a), type_of(q, a)),
+                            Argument::Named(_, Some(a), _) => (value(q, a), type_of(q, a)),
+                            _ => (anything(), Type::Unknown),
+                        }
+                    } else {
+                        (anything(), Type::Unknown)
+                    },
+                    None => match p.default {
+                        Some(d) => (value(outside(q), d), type_of(outside(q), d)),
+                        // Kusto refuses a call without an argument that has
+                        // no default.
+                        None => (anything(), Type::Unknown),
+                    },
+                };
+                let to = match p.ty {
+                    Some(ty) => ty,
+                    None => from,
+                };
+                bound_call(q, c, (n - 1) as nat, shift).insert(
+                    p.number as nat,
+                    if p.is_table {
+                        // Rows: those of the table its argument names.
+                        Bound::Table(tables::table_argument(q, c, at, p.name@))
+                    } else {
+                        Bound::Value(values::converted(q, may, from, to), to)
+                    },
+                )
+            } else {
+                q.given
             },
             _ => q.given,
         },

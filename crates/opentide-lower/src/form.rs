@@ -1132,6 +1132,7 @@ impl Term {
             get(r.formal(), "const"@) is None,
             get(r.formal(), "bool"@) is None,
             get(r.formal(), "field"@) == Some(formal::Json::Str(name@)),
+            get(r.formal(), "row"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Field(
                 name@,
                 match side {
@@ -1148,7 +1149,7 @@ impl Term {
         let r = object(of);
         proof! {
             lemma_plainly(json(r));
-            letters!["field" "const" "of" "bool"];
+            letters!["field" "const" "of" "bool" "row"];
             let column = ("field"@, formal::Json::Str(name@));
             match side {
                 Some(side) => {
@@ -1157,12 +1158,14 @@ impl Term {
                     lemma_there(all, 0);
                     lemma_under(all, "const"@, -1);
                     lemma_under(all, "bool"@, -1);
+                    lemma_under(all, "row"@, -1);
                 },
                 None => {
                     assert(json(r)->Object_0 =~= seq![column]);
                     lemma_there(seq![column], 0);
                     lemma_under(seq![column], "const"@, -1);
                     lemma_under(seq![column], "bool"@, -1);
+                    lemma_under(seq![column], "row"@, -1);
                 },
             }
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies x
@@ -1197,6 +1200,11 @@ impl Term {
             get(r.formal(), "const"@) == Some(of.says().0),
             get(r.formal(), "field"@) is None,
             get(r.formal(), "bool"@) is None,
+            get(r.formal(), "row"@) is None,
+            get(r.formal(), "type"@) == match of.says().1 {
+                Some(kind) => Some(formal::Json::Str(kind)),
+                None => None,
+            },
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Const(v) && constant_says(of.says(), v)),
     )]
@@ -1210,7 +1218,7 @@ impl Term {
         let r = object(members);
         proof! {
             lemma_plainly(json(r));
-            letters!["const" "type" "field" "bool"];
+            letters!["const" "type" "field" "bool" "row"];
             match says.1 {
                 Some(kind) => {
                     let all = seq![("const"@, says.0), ("type"@, formal::Json::Str(kind))];
@@ -1218,11 +1226,15 @@ impl Term {
                     lemma_there(all, 0);
                     lemma_under(all, "field"@, -1);
                     lemma_under(all, "bool"@, -1);
+                    lemma_under(all, "row"@, -1);
+                    lemma_there(all, 1);
                 },
                 None => {
                     let all = seq![("const"@, says.0)];
                     assert(json(r)->Object_0 =~= all);
                     lemma_there(all, 0);
+                    lemma_under(all, "row"@, -1);
+                    lemma_under(all, "type"@, -1);
                     lemma_under(all, "field"@, -1);
                     lemma_under(all, "bool"@, -1);
                 },
@@ -1316,6 +1328,7 @@ impl Term {
             plainly(r.formal()),
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
+            get(r.formal(), "bool"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Choose(ps, other) && cases_say(cases@, ps) && match (otherwise, other) {
                     (Some(of), Some(x)) => says_term(of.formal(), *x),
@@ -1344,7 +1357,7 @@ impl Term {
         let r = object(of);
         proof! {
             lemma_plainly(json(r));
-            letters!["choose" "else" "const" "field"];
+            letters!["choose" "else" "const" "field" "bool"];
             if otherwise is Some {
                 let all = seq![
                     ("choose"@, each_case(cases@)),
@@ -1353,11 +1366,13 @@ impl Term {
                 assert(json(r)->Object_0 =~= all);
                 lemma_under(all, "const"@, -1);
                 lemma_under(all, "field"@, -1);
+                lemma_under(all, "bool"@, -1);
             } else {
                 let all = seq![("choose"@, each_case(cases@))];
                 assert(json(r)->Object_0 =~= all);
                 lemma_under(all, "const"@, -1);
                 lemma_under(all, "field"@, -1);
+                lemma_under(all, "bool"@, -1);
             }
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Choose(ps, other) && cases_say(cases@, ps) && match (otherwise, other) {
@@ -1387,6 +1402,7 @@ impl Term {
             plainly(r.formal()),
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
+            get(r.formal(), "row"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Bool(p) && says(of.formal(), *p)),
     )]
@@ -1397,6 +1413,8 @@ impl Term {
             reveal_strlit("bool");
             reveal_strlit("const");
             reveal_strlit("field");
+            reveal_strlit("row");
+            lemma_under(seq![("bool"@, of.formal())], "row"@, -1);
             lemma_under(seq![("bool"@, of.formal())], "const"@, -1);
             lemma_under(seq![("bool"@, of.formal())], "field"@, -1);
             lemma_plainly(json(r));
@@ -1563,6 +1581,7 @@ impl Term {
             plainly(r.formal()),
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
+            get(r.formal(), "bool"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Open(of) && term_opens(of, *why, one.formal(), other.formal())),
     )]
@@ -1576,8 +1595,10 @@ impl Term {
             reveal_strlit("reason");
             reveal_strlit("const");
             reveal_strlit("field");
+            reveal_strlit("bool");
             lemma_under(json(r)->Object_0, "const"@, -1);
             lemma_under(json(r)->Object_0, "field"@, -1);
+            lemma_under(json(r)->Object_0, "bool"@, -1);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Open(of) && term_opens(of, *why, one.formal(), other.formal())) by {

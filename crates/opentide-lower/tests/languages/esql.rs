@@ -75,6 +75,29 @@ fn a_blank_index_name_is_a_box() {
     }
 }
 
+/// A field of `EVAL` whose name is a parameter has no column to set: the engine is asked of the
+/// whole command (`eval_boxed`: a box of `EVAL` with the text of each field), and no column is
+/// written under an empty name. Fields that all have a name are maps, not that box.
+#[test]
+fn a_field_named_by_a_parameter_boxes_the_command() {
+    let lowered = lower("FROM t | EVAL a = 1, ?e = 2", Context::default()).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""box":"EVAL""#), "{module}");
+    assert!(
+        module.contains("a = 1") && module.contains("?e = 2"),
+        "{module}"
+    );
+    assert!(
+        !module.contains(r#"["","#),
+        "a column under no name: {module}"
+    );
+    let named = lower("FROM t | EVAL a = 1, b = 2", Context::default()).unwrap();
+    let module = named.module.write();
+    assert!(!module.contains(r#""box":"EVAL""#), "{module}");
+    assert!(module.contains(r#"["b","#), "{module}");
+}
+
 /// Measured on Elasticsearch 9.5.6: `FIRST(5, n)` is null, and `FIRST(x, -n)`
 /// gives what `FIRST(x, n)` does.
 #[test]
@@ -367,7 +390,9 @@ fn calls_inside_each_other_do_not_double() {
         ("TO_DOUBLE(TO_DATETIME(", "))", 4),
         ("DATE_DIFF(\"s\", ", ", b)", 10),
         ("DATE_PARSE(\"yyyy\", ", ")", 11),
-        ("1 / (", ")", 12),
+        // A quotient of a column of no known type writes its sides once more than a
+        // quotient by a number does: six levels of the limit of 64 for each, so ten.
+        ("1 / (", ")", 10),
     ] {
         let (open, close) = (open.repeat(levels), close.repeat(levels));
         let query = format!("FROM t | EVAL x = {open}a{close}");
@@ -449,10 +474,12 @@ fn a_casing_over_a_condition_compared_with_a_computed_text_translates() {
     }
 }
 
-/// `"10.0.0.0"` is an address and a version, and a version is not ordered as a
-/// text is: only the mapping says which a value that is no address has.
+/// `"10.0.0.0"` is an address and a version, `"2024-01-01"` a date and one, and a
+/// version is not ordered as a text is: only the mapping says which a value that
+/// is no address and no date has. A `version` column orders what is no version after
+/// all that are, so `"1.2.x"` has another place in it too. `"abc"` has the same in both.
 #[test]
-fn the_order_of_an_address_that_is_also_a_version_goes_by_the_mapping() {
+fn the_order_of_a_text_that_a_version_orders_otherwise_goes_by_the_mapping() {
     for (query, open) in [
         (r#"v < "10.0.0.0""#, true),
         (r#""10.0.0.0" >= v"#, true),
@@ -460,13 +487,37 @@ fn the_order_of_an_address_that_is_also_a_version_goes_by_the_mapping() {
         (r#"v < "1.0.0-beta""#, true),
         (r#"v < "2.1+build.5""#, true),
         (r#"v < "fe80::1""#, false),
-        (r#"v < "2024-01-01""#, false),
+        (r#"v < "2024-01-01""#, true),
+        (r#"v < "10-abc""#, true),
+        (r#"v < "10..1""#, true),
+        (r#"v < ".1""#, true),
+        (r#"v < "1.""#, true),
+        (r#"v < "-1""#, true),
+        (r#"v < "1a""#, true),
+        (r#"v < "1.2.x""#, true),
+        (r#"v > """#, true),
+        (r#"v < "v1.2""#, false),
+        (r#"v < "abc""#, false),
     ] {
         let query = format!("FROM t | WHERE {query}");
         let module = lower(&query, Context::default()).unwrap().module.write();
         assert_eq!(
             module.contains(r#""id":"esql:mapping:v""#),
             open,
+            "{query}: {module}"
+        );
+    }
+}
+
+/// Elasticsearch orders no vectors, so what such an order says is the engine's.
+#[test]
+fn the_order_of_a_vector_is_a_box() {
+    for query in ["TO_DENSE_VECTOR(x) < 1", "1 < TO_DENSE_VECTOR(x)"] {
+        let query = format!("FROM t | WHERE {query}");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        let sign = if query.contains(") <") { "<" } else { ">" };
+        assert!(
+            module.contains(&format!(r#""box":"{sign}""#)),
             "{query}: {module}"
         );
     }
@@ -573,4 +624,133 @@ fn an_in_of_tuples_is_a_box_that_depends_on_its_arguments() {
         module.contains(r#""reads":"args","same_answer":"always","on_failure":"missing""#),
         "{module}"
     );
+}
+
+/// Whether a part of a query reads nothing of the row, as `meaning::row_free`
+/// says.
+fn reads_no_row(of: &opentide_esql::reading::Expr) -> bool {
+    use opentide_esql::reading::{Kind, Says};
+    match &of.says {
+        Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(_) | Says::Interval(..) => true,
+        Says::List(items) => items.iter().all(|(_, item)| reads_no_row(item)),
+        Says::Minus(x) | Says::Cast(x, _) | Says::Not(x) | Says::IsNull(x, _) => reads_no_row(x),
+        Says::Chain(first, rest) => {
+            reads_no_row(first) && rest.iter().all(|(_, step)| reads_no_row(step))
+        }
+        Says::Call(call) => {
+            call.kind != Kind::Aggregate
+                && !matches!(
+                    call.name.as_str(),
+                    "match" | "match_phrase" | "kql" | "qstr"
+                )
+                && call.args.iter().all(reads_no_row)
+        }
+        Says::Compare(_, left, right) => reads_no_row(left) && reads_no_row(right),
+        Says::In(x, _, values) => reads_no_row(x) && values.iter().all(reads_no_row),
+        Says::Like(like) => reads_no_row(&like.of) && like.patterns.iter().all(reads_no_row),
+        Says::All(parts) | Says::Any(parts) => parts.iter().all(reads_no_row),
+        _ => false,
+    }
+}
+
+/// The expression and every part of it.
+fn each_part<'a>(
+    of: &'a opentide_esql::reading::Expr,
+    found: &mut Vec<&'a opentide_esql::reading::Expr>,
+) {
+    use opentide_esql::reading::Says;
+    found.push(of);
+    match &of.says {
+        Says::List(items) => {
+            for (_, item) in items {
+                each_part(item, found);
+            }
+        }
+        Says::Minus(x) | Says::Cast(x, _) | Says::Not(x) | Says::IsNull(x, _) => {
+            each_part(x, found);
+        }
+        Says::Chain(first, rest) => {
+            each_part(first, found);
+            for (_, step) in rest {
+                each_part(step, found);
+            }
+        }
+        Says::Call(call) => {
+            for arg in &call.args {
+                each_part(arg, found);
+            }
+        }
+        Says::Compare(_, left, right) | Says::Match(left, right) => {
+            each_part(left, found);
+            each_part(right, found);
+        }
+        Says::In(x, _, values) => {
+            each_part(x, found);
+            for value in values {
+                each_part(value, found);
+            }
+        }
+        Says::InQuery(x, _, _) => each_part(x, found),
+        Says::InTuples(operands, _) | Says::All(operands) | Says::Any(operands) => {
+            for operand in operands {
+                each_part(operand, found);
+            }
+        }
+        Says::Like(like) => {
+            each_part(&like.of, found);
+            for part in &like.patterns {
+                each_part(part, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The proofs of a comparison take it (`fits::named_free`) that the reader says
+/// an expression names a column wherever it reads the row: a part that reads no
+/// row has no name in it.
+#[test]
+fn a_part_that_reads_no_row_names_no_column() {
+    use opentide_esql::reading::{Does, read};
+    let mut queries: Vec<String> = crate::corpus_of("esql", opentide_esql::parses)
+        .into_iter()
+        .map(|(_, query)| query)
+        .collect();
+    queries.extend(
+        [
+            "FROM t | WHERE TO_LOWER(a) == \"k\" AND 1 < 2",
+            "FROM t | WHERE a == CONCAT(\"a\", b) OR NOT (c != 1)",
+            "FROM t | EVAL x = a == 1, y = 1 == 2, z = TO_LOWER(\"A\") == TO_LOWER(b)",
+            "FROM t | WHERE (a == 1) == true AND NOT NOT (b == 2)",
+            "FROM t | WHERE \"::ffff:10.0.0.1\" == v OR v < \"10.0.0.0\"",
+            "ROW a = 1 | WHERE a == 1 AND null == 1",
+        ]
+        .map(String::from),
+    );
+    let mut checked = 0;
+    for query in &queries {
+        let Ok(Some(read)) = read(query) else {
+            continue;
+        };
+        let mut parts = Vec::new();
+        for step in &read.main.steps {
+            match &step.does {
+                Does::Where(of) => each_part(of, &mut parts),
+                Does::Eval(fields) | Does::Row(fields) => {
+                    for field in fields {
+                        each_part(&field.value, &mut parts);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for part in parts {
+            checked += 1;
+            assert!(
+                !(reads_no_row(part) && part.has_name),
+                "{query}: {part:?} reads no row and has a name"
+            );
+        }
+    }
+    assert!(checked > 100, "{checked} parts checked");
 }

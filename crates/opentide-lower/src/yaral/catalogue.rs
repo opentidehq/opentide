@@ -6,9 +6,11 @@ use vstd::prelude::*;
 
 use super::fields::{Root, Zero};
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::{self, root_message};
+use super::meaning::asked::{self, Typing, root_message};
 #[cfg(verus_keep_ghost)]
-use super::spelled::{has_member, member};
+use super::meaning::fields::field_typing;
+#[cfg(verus_keep_ghost)]
+use super::spelled::{has_member, member, message_in};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
@@ -23,6 +25,27 @@ verus! {
 
 /// The message that is looked in, where the type is one.
 pub(super) uninterp spec fn message_of(at: At) -> Option<Text>;
+
+/// Whether the type is an enum.
+pub(super) uninterp spec fn enum_at(at: At) -> bool;
+
+/// Whether the type has no letters: a number, a boolean or a message.
+pub(super) uninterp spec fn plain_at(at: At) -> bool;
+
+/// Whether a type of the schema has no letters.
+pub(super) open spec fn is_plain(typing: Typing) -> bool {
+    typing is Int || typing is Real || typing is Bool || typing is Message
+}
+
+/// Whether a zero value is that of such a type.
+pub(super) open spec fn zero_is_plain(zero: Zero) -> bool {
+    zero is Int || zero is Real || zero is Bool || zero is Message
+}
+
+/// Whether a zero value is that of an enum.
+pub(super) open spec fn zero_of_enum(zero: Zero) -> bool {
+    zero is Enum || zero is EnumOpen
+}
 
 /// The source of the meaning that a source of the lowering is.
 pub(super) open spec fn meant(root: Root) -> asked::Root {
@@ -41,6 +64,7 @@ pub(super) open spec fn meant(root: Root) -> asked::Root {
 #[verus_spec(r =>
     ensures
         message_of(r) == Some(root_message(meant(root))),
+        !enum_at(r),
 )]
 pub(super) fn start_at(root: Root) -> At {
     let (message, _) = Udm::cached().root_for(match root {
@@ -57,6 +81,8 @@ pub(super) fn start_at(root: Root) -> At {
 #[verus_spec(r =>
     ensures
         message_of(r) is None,
+        !enum_at(r),
+        !plain_at(r),
 )]
 pub(super) fn nowhere() -> At {
     At(None)
@@ -68,6 +94,16 @@ pub(super) fn nowhere() -> At {
 #[verus_spec(r =>
     ensures
         (message_of(r.1), r.0) == member(message_of(at), name@),
+        message_of(at) matches Some(message) ==> message_of(r.1) == message_in(
+            field_typing(message, name@).0,
+        ),
+        enum_at(r.1) == (message_of(at) matches Some(message) && field_typing(
+            message,
+            name@,
+        ).0 is Enum),
+        plain_at(r.1) ==> (message_of(at) matches Some(message) && is_plain(
+            field_typing(message, name@).0,
+        )),
 )]
 pub(super) fn field_of(at: At, name: &str) -> (bool, At) {
     let field = match at.0 {
@@ -93,6 +129,11 @@ pub(super) fn has_field(at: At, name: &str) -> bool {
 /// whose values are free text.
 // unproved(vendor): the catalogue's scalar types and enum values are Google's
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        zero_of_enum(r) == (enum_at(at) && !mapped),
+        zero_is_plain(r) ==> plain_at(at) && !mapped,
+)]
 pub(super) fn zero_at(at: At, mapped: bool) -> Zero {
     match at.0 {
         _ if mapped => Zero::Text,
@@ -148,6 +189,16 @@ mod tests {
             Zero::Text
         );
         assert_eq!(zero_at(field_of(principal, "port").1, false), Zero::Int);
+        let (_, metadata) = field_of(event, "metadata");
+        let (_, kind) = field_of(metadata, "event_type");
+        assert!(matches!(zero_at(kind, false), Zero::Enum(_)));
+        assert_eq!(zero_at(kind, true), Zero::Text);
+        // The parts of a time are whole numbers or nothing: no enum, no message.
+        let (_, time) = field_of(metadata, "event_timestamp");
+        for part in ["seconds", "nanos"] {
+            let (_, of) = field_of(time, part);
+            assert!(matches!(zero_at(of, false), Zero::Int | Zero::Open));
+        }
         assert_eq!(zero_at(nowhere(), false), Zero::Open);
         assert_eq!(zero_at(nowhere(), true), Zero::Text);
     }

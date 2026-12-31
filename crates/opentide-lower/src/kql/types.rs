@@ -188,6 +188,7 @@ impl Type {
 pub(super) type Columns = Vec<(String, Type)>;
 
 /// A table: its plan, and its columns.
+#[verus_verify]
 pub(super) struct Table {
     pub(super) plan: Plan,
     pub(super) columns: Columns,

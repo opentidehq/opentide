@@ -385,18 +385,33 @@ pub(super) proof fn lemma_union_value(a: Value, b: Value)
     lemma_absent(b);
     lemma_present(a);
     lemma_present(b);
+    // What `meaning` unites is what the module does, a value that is not there
+    // given no value.
+    let kept = meaning::values_there(a) + meaning::values_there(b);
     if there(a) && there(b) {
         assert(all == joined);
-        assert(listed(a).len() > 0);
-        assert(all.len() > 0);
     } else if !there(a) && !there(b) {
         assert(all =~= Seq::empty());
+        assert(kept =~= Seq::<Value>::empty());
     } else if there(a) {
         assert(all =~= listed(a));
-        assert(listed(a).len() > 0);
+        assert(kept =~= listed(a));
     } else {
         assert(all =~= listed(b));
-        assert(listed(b).len() > 0);
+        assert(kept =~= listed(b));
+    }
+    assert(all =~= kept);
+    let d = different(kept);
+    if there(a) || there(b) {
+        // The one that is there leaves a value at least, and not one only.
+        assert(kept.len() > 0);
+        lemma_different_len(kept);
+        assert(d.len() != 1);
+        assert(meaning::held(Value::List(d)) == Value::List(d)) by {
+            assert(opentide_semantics::value::one(Value::List(d)) == Value::List(d));
+        }
+    } else {
+        assert(d.len() == 0);
     }
 }
 
@@ -534,6 +549,124 @@ proof fn lemma_union_single(cols: meaning::Columns, of: Expr, c: Call)
 {
 }
 
+/// The term of `MV_UNION` has the value of the union where its arguments have theirs.
+#[verifier::spinoff_prover]
+proof fn lemma_united_worth(w: World, t: United, here: Scope, a: Value, b: Value)
+    requires
+        united(t),
+        t.given.len() == 2,
+        agrees_union(a, b),
+        forall|i: int|
+            0 <= i < t.given.len() ==> worth(w, (#[trigger] t.now[i]).term, here, seq![a, b][i]),
+    ensures
+        worth(w, t.body, here, meaning::union_of(a, b)),
+{
+    hide(agrees_union);
+    hide(meaning::union_of);
+    let values = seq![a, b];
+    let flat = present(values.map_values(|v: Value| listed(v)).flatten());
+    lemma_union_value(a, b);
+    assert forall|i: int| 0 <= i < t.parts.len() implies worth(
+        w,
+        #[trigger] t.parts[i],
+        here,
+        values[i],
+    ) by {
+        assert(worth(w, t.now[i].term, here, values[i]));
+    }
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, means::Function::ListConcat, values, false, inner) == Ok::<Value, Stop>(
+            Value::List(flat),
+        ) by {
+        lemma_concat_call(w.env, values, inner);
+    }
+    lemma_call_worth(
+        w,
+        t.all,
+        means::Function::ListConcat,
+        t.parts,
+        here,
+        values,
+        Value::List(flat),
+    );
+    let kept = different(flat);
+    assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+        call(w.env, means::Function::ListDistinct, seq![Value::List(flat)], false, inner) == Ok::<
+            Value,
+            Stop,
+        >(Value::List(kept)) by {
+        lemma_distinct_call(w.env, Value::List(flat), inner);
+    }
+    lemma_call_worth(
+        w,
+        t.distinct,
+        means::Function::ListDistinct,
+        seq![t.all],
+        here,
+        seq![Value::List(flat)],
+        Value::List(kept),
+    );
+}
+
+/// What the two arguments of a covered `MV_UNION` are, and what its call means.
+#[verifier::spinoff_prover]
+proof fn lemma_mv_union_asked(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    given: Seq<Val>,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        gives_each(l, given, args, stands),
+        given.len() == args.len(),
+        e.says == Says::Call(c),
+        calls(e, "mv_union"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        args.len() == 2,
+        agrees_union(meaning::value(q, args[0]), meaning::value(q, args[1])),
+        meaning::value(q, e) == meaning::union_of(
+            meaning::value(q, args[0]),
+            meaning::value(q, args[1]),
+        ),
+        forall|i: int|
+            0 <= i < 2 ==> plainly((#[trigger] given[i]).term.formal()) && stays_worth(
+                w,
+                given[i].term,
+                at,
+                seq![meaning::value(q, args[0]), meaning::value(q, args[1])][i],
+            ),
+{
+    hide(agrees_union);
+    hide(meaning::union_of);
+    hide(agrees_slice);
+    hide(agrees_sort);
+    hide(agrees_furthest);
+    hide(meaning::value);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_listed_call(q, stands.choosing, e, c);
+    assert(args.len() == 2);
+    assert forall|i: int| 0 <= i < 2 implies plainly((#[trigger] given[i]).term.formal())
+        && stays_worth(
+        w,
+        given[i].term,
+        at,
+        seq![meaning::value(q, args[0]), meaning::value(q, args[1])][i],
+    ) by {
+        assert(gives_expr(l, given[i], args[i], stands));
+        lemma_argument(l, l, given[i], e, c, i, stands, q, w, at);
+    }
+    lemma_union_meant(q, e, c);
+}
+
 /// [`lemma_mv_union`] where the call is asked.
 #[verifier::spinoff_prover]
 proof fn lemma_mv_union_at(
@@ -561,28 +694,17 @@ proof fn lemma_mv_union_at(
     ensures
         stays_worth(w, r.term, at, meaning::value(q, e)),
 {
-    hide(agrees_slice);
-    hide(agrees_sort);
-    hide(agrees_furthest);
+    hide(agrees_union);
+    hide(meaning::union_of);
     hide(meaning::value);
-    function_names!();
-    assert(has_code(c.name@));
-    lemma_listed_call(q, stands.choosing, e, c);
-    assert(args.len() == 2);
-    let a = meaning::value(q, c.args@[0]);
-    let b = meaning::value(q, c.args@[1]);
-    assert(agrees_union(a, b));
+    hide(fits);
+    hide(covered);
+    hide(steady);
+    lemma_mv_union_asked(l, args, stands, t.given, e, c, q, w, at);
+    let a = meaning::value(q, args[0]);
+    let b = meaning::value(q, args[1]);
     let values = seq![a, b];
-    assert forall|i: int| 0 <= i < t.given.len() implies plainly(
-        (#[trigger] t.given[i]).term.formal(),
-    ) && stays_worth(w, t.given[i].term, at, values[i]) by {
-        assert(gives_expr(l, t.given[i], args[i], stands));
-        lemma_argument(l, l, t.given[i], e, c, i, stands, q, w, at);
-    }
-    lemma_union_meant(q, e, c);
     let v = meaning::union_of(a, b);
-    let flat = present(values.map_values(|v: Value| listed(v)).flatten());
-    lemma_union_value(a, b);
     assert forall|here: Scope|
         #![trigger elsewhere(here, at)]
         elsewhere(here, at) && (forall|i: int|
@@ -592,44 +714,7 @@ proof fn lemma_mv_union_at(
                 here,
                 values[i],
             )) implies worth(w, t.body, here, v) by {
-        assert forall|i: int| 0 <= i < t.parts.len() implies worth(
-            w,
-            #[trigger] t.parts[i],
-            here,
-            values[i],
-        ) by {
-            assert(worth(w, t.now[i].term, here, values[i]));
-        }
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, means::Function::ListConcat, values, false, inner) == Ok::<Value, Stop>(
-                Value::List(flat),
-            ) by {
-            lemma_concat_call(w.env, values, inner);
-        }
-        lemma_call_worth(
-            w,
-            t.all,
-            means::Function::ListConcat,
-            t.parts,
-            here,
-            values,
-            Value::List(flat),
-        );
-        let kept = different(flat);
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, means::Function::ListDistinct, seq![Value::List(flat)], false, inner)
-                == Ok::<Value, Stop>(Value::List(kept)) by {
-            lemma_distinct_call(w.env, Value::List(flat), inner);
-        }
-        lemma_call_worth(
-            w,
-            t.distinct,
-            means::Function::ListDistinct,
-            seq![t.all],
-            here,
-            seq![Value::List(flat)],
-            Value::List(kept),
-        );
+        lemma_united_worth(w, t, here, a, b);
     }
     lemma_bound_worth(w, at, t.given, t.now, t.held, values, t.body, r.term, v);
 }
@@ -1929,6 +2014,7 @@ proof fn lemma_some_unknown(types: Seq<Ty>, i: int) -> (k: int)
 
 /// [`lemma_extreme`] where the call is asked.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_extreme_at(
     l: Lower<'_>,
     name: Text,

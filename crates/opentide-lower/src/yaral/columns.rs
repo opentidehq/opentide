@@ -22,13 +22,17 @@ use vstd::slice::slice_subrange;
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::btree::btree_set_inv;
 
+#[cfg(verus_keep_ghost)]
+use super::catalogue::{is_plain, zero_is_plain, zero_of_enum};
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
+#[cfg(verus_keep_ghost)]
+use super::fields::{enum_as, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
     is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, located, names_itself,
-    path_fits, plain, read_term, stage_fits, steps_at,
+    path_fits, plain, read_term, read_typing, stage_fits, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -54,9 +58,8 @@ impl Lowering<'_, '_> {
     /// A field read, or a data table's column.
     #[verus_spec(r =>
         ensures
-            ctx != Ctx::Grouped ==> forall|path: reading::Path|
-                #[trigger] located(*old(self), path) is Some && expr.is == Kind::Field(path)
-                    ==> grows(*old(self), *final(self)),
+            plainly(r.formal()),
+            expr.is is Field || expr.is is Column ==> grows(*old(self), *final(self)),
             ctx != Ctx::Grouped ==> forall|q: Asked, w: World, s: Scope, path: reading::Path|
                 #![trigger fits(*final(self), ctx, q, w, s), field_value(q, path)]
                 expr.is == Kind::Field(path) && fits(*final(self), ctx, q, w, s) && reads_column(
@@ -84,6 +87,7 @@ impl Lowering<'_, '_> {
                     s,
                     column_value(q, table@, name@),
                 ),
+        decreases *expr, 2nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -167,14 +171,18 @@ impl Lowering<'_, '_> {
             expr.is matches Kind::Field(path) ==> match r {
                 Some((input, typed)) => located(*old(self), path) == Some(
                     (input as int, all_said(typed.steps@)),
-                ) && input < old(self).inputs@.len(),
+                ) && input < old(self).inputs@.len() && enum_as(
+                    zero_of_enum(typed.zero),
+                    read_typing(*old(self), path),
+                    keyed(path.steps@),
+                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path))),
                 None => located(*old(self), path) is None,
             },
             expr.is matches Kind::Column(table, name) ==> match r {
                 Some((input, typed)) => input_of(*old(self), "%"@ + table@) == Some(input as int)
                     && input < old(self).inputs@.len() && all_said(typed.steps@) == seq![
                     Said::Field(name@, false),
-                ],
+                ] && !zero_of_enum(typed.zero) && !zero_is_plain(typed.zero),
                 None => input_of(*old(self), "%"@ + table@) is None,
             },
     )]
@@ -190,12 +198,20 @@ impl Lowering<'_, '_> {
                     proof! { reveal_strlit(""); assert(path.of@ =~= ""@); }
                     let input = self.input_named("")?;
                     let (root, raw) = fields::root_in(&self.inputs[input].source, steps);
+                    proof! { lemma_keyed(path.steps@, raw@); }
                     let path = fields::walk(root, raw);
                     Some((input, path))
                 } else {
                     let input = self.input_named(path.of.as_str())?;
                     let (root, raw) = fields::root_in(&self.inputs[input].source, steps);
+                    proof! { lemma_keyed(path.steps@, raw@); }
+                    proof_decl! { let ghost below = raw@; }
                     let raw = self.strip_graph(input, raw);
+                    proof! {
+                        if raw@ != below {
+                            lemma_keyed(below, raw@);
+                        }
+                    }
                     let path = fields::walk(root, raw);
                     Some((input, path))
                 }
@@ -255,6 +271,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             grows(*old(self), *final(self)),
+            plainly(r.formal()),
             input < old(self).inputs@.len() ==> {
                 let source = old(self).inputs@[input as int].source;
                 let steps = all_said(path.steps@);
@@ -498,7 +515,10 @@ fn str_is(a: &str, b: &str) -> bool {
 }
 
 /// A time as whole seconds since the epoch.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+)]
 fn epoch_seconds(time: Term) -> Term {
     Term::call("cast", vec![time])
         .with("to", "int")
@@ -527,11 +547,25 @@ proof fn lemma_placed(placed: Term, of: Term, x: means::Term)
 }
 
 /// A column more in one input is a lowering that has grown.
+/// Steps behind the first have no key that all of them do not have.
+proof fn lemma_keyed(all: Seq<Raw>, some: Seq<Raw>)
+    requires
+        some == all || (all.len() > 0 && some == all.skip(1)),
+    ensures
+        keyed(some) ==> keyed(all),
+{
+    if some != all && keyed(some) {
+        let k = choose|k: int| 0 <= k < some.len() && (#[trigger] some[k]) is Key;
+        assert(all[k + 1] is Key);
+    }
+}
+
 proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
     requires
         0 <= input < was.inputs@.len(),
         is.inputs@ == was.inputs@.update(input, is.inputs@[input]),
         input_grows(was.inputs@[input], is.inputs@[input]),
+        is.session.source() == was.session.source(),
         is.search == was.search,
         is.profile == was.profile,
         is.placeholders == was.placeholders,

@@ -9,6 +9,8 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic, divide};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::in_network;
@@ -17,11 +19,11 @@ use opentide_semantics::text::{Asks, Match};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, column, key, one, value_at};
+use opentide_semantics::value::{Value, column, in_order, key, lemma_one_is_settled, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Quotient};
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Call, Kind, Least, Operator, Part, Path, Sign, Within};
+use opentide_yaral::reading::{Argument, Call, Kind, Least, Operator, Part, Path, Sign, Within};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::*;
@@ -418,6 +420,7 @@ proof fn any_looks_at_the_second(q: Asked, part: Part, each: Part, field: Part, 
         of_e(field, path),
         literal(b, seq!['b']),
         path_type(q, path) == Typing::Text,
+        !nested(q, path),
         each_list(q, path) == seq![Value::Str(seq!['a']), Value::Str(seq!['b'])],
     ensures
         holds(q, part, 0),
@@ -447,6 +450,7 @@ proof fn not_all_is_not_all_differ(
         of_e(field, path),
         literal(a, seq!['a']),
         path_type(q, path) == Typing::Text,
+        !nested(q, path),
         each_list(q, path) == seq![Value::Str(seq!['a']), Value::Str(seq!['b'])],
     ensures
         !holds(q, part, 0),
@@ -481,6 +485,7 @@ proof fn lemma_each(
         of_e(field, path),
         literal(other, text),
         path_type(q, path) == Typing::Text,
+        !nested(q, path),
         compares(part, each, sign, other, false),
         sign == Sign::Eq || sign == Sign::Ne,
     ensures
@@ -551,6 +556,7 @@ proof fn an_empty_list_has_no_any_and_every_all(
         of_e(field, path),
         literal(other, Seq::empty()),
         path_type(q, path) == Typing::Text,
+        !nested(q, path),
         whole(q, path).len() == 0,
         !crate::told::second(q.env, "yaral:empty_list"@),
     ensures
@@ -578,6 +584,7 @@ proof fn an_empty_list_may_be_one_empty_text(
         of_e(field, path),
         literal(other, Seq::empty()),
         path_type(q, path) == Typing::Text,
+        !nested(q, path),
         whole(q, path).len() == 0,
         crate::told::second(q.env, "yaral:empty_list"@),
     ensures
@@ -681,7 +688,8 @@ proof fn an_unknown_escape_has_two_readings(q: Asked, part: Part)
 
 // ----- Regular expressions, `in`, connectives and calls -----
 /// "a regex matches a part and keeps the case", and "a negated regex holds of an
-/// absent field": `=` is whether the pattern is found, and `!=` is `not =`.
+/// absent field": `=` is whether the pattern is found, and `!=` is `not =`. A pattern
+/// that starts with `(?i)` does not keep the case.
 proof fn a_regex_and_its_negation(
     q: Asked,
     part: Part,
@@ -695,7 +703,7 @@ proof fn a_regex_and_its_negation(
         compares(part, field, Sign::Eq, other, false),
         compares(differ, field, Sign::Ne, other, false),
         of_e(field, path),
-        other.is is Regex,
+        other.is matches Kind::Regex(pattern) && !"(?i)"@.is_prefix_of(pattern@),
         path_type(q, path) == Typing::Text,
     ensures
         other.is matches Kind::Regex(pattern) && holds(q, part, 0) == found_in(
@@ -770,15 +778,24 @@ proof fn in_a_list_by_its_kind(
         list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1,
     ensures
         list.is matches Kind::List(name) && {
-            let row = value_at((q.env.references)(name@)[0], "value"@);
+            let row = cell((q.env.references)(name@)[0], "value"@);
             &&& row == Value::Str(text) ==> holds(q, plain, 0)
-            &&& holds(q, pattern, 0) == found_in(text_of(row), Value::Str(text), Case::Exact)
+            &&& holds(q, pattern, 0) == (row matches Value::Str(of) && found_in(
+                of,
+                Value::Str(text),
+                Case::Exact,
+            ))
             &&& holds(q, network, 0) == (in_network(Value::Str(text), row) == Truth::True)
         },
 {
     lemma_in(q, plain, field, path, Within::Plain, list);
     lemma_in(q, pattern, field, path, Within::Regex, list);
     lemma_in(q, network, field, path, Within::Cidr, list);
+    if let Kind::List(name) = list.is {
+        let first = (q.env.references)(name@)[0];
+        lemma_one_is_settled(column(Value::Map(stored(first)), "value"@));
+        assert(cell(first, "value"@) == one(cell(first, "value"@)));
+    }
 }
 
 /// "not in a list holds of an absent field": its empty text is no other text.
@@ -790,7 +807,7 @@ proof fn an_absent_field_is_not_in_a_list(q: Asked, part: Part, field: Part, pat
         of_e(field, path),
         path_type(q, path) == Typing::Text,
         field_value(q, path) == zero(q, Typing::Text),
-        list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1 && value_at(
+        list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1 && cell(
             (q.env.references)(name@)[0],
             "value"@,
         ) == Value::Str(seq!['a']),
@@ -861,6 +878,7 @@ proof fn a_row_is_the_function(
     requires
         call.name@ == "math.abs"@,
         !call.nocase,
+        !has_metric_argument(call),
         defined(call.name@) == Some(Defined::Value(row)),
     ensures
         call_value(q, call, args, unknown) == row_value(q.env, q.own, q.now, row, args),
@@ -875,6 +893,7 @@ proof fn arrays_length_counts(q: Asked, call: Call, x: Value, y: Value, unknown:
     requires
         call.name@ == "arrays.length"@,
         !call.nocase,
+        !has_metric_argument(call),
         defined(call.name@) == Some(Defined::Here),
     ensures
         call_value(q, call, seq![Value::List(seq![x, y])], unknown) == Value::Int(2),
@@ -885,6 +904,32 @@ proof fn arrays_length_counts(q: Asked, call: Call, x: Value, y: Value, unknown:
     reveal_strlit("re.capture_all");
     reveal_strlit("re.replace");
     reveal_strlit("group");
+    lemma_arrays_length_has_no_setting(call);
+}
+
+/// `arrays.length` takes no setting.
+proof fn lemma_arrays_length_has_no_setting(call: Call)
+    requires
+        call.name@ == "arrays.length"@,
+    ensures
+        settings_written(call),
+{
+    reveal_strlit("arrays.length");
+    reveal_strlit("re.replace");
+    reveal_strlit("timestamp.get_timestamp");
+    reveal_strlit("re.capture");
+    reveal_strlit("re.capture_all");
+    reveal_strlit("strings.trim");
+    reveal_strlit("strings.ltrim");
+    reveal_strlit("strings.rtrim");
+    reveal_strlit("strings.split");
+    reveal_strlit("arrays.min");
+    reveal_strlit("math.round");
+    reveal_strlit("timestamp.as_unix_seconds");
+    reveal_strlit("timestamp.get_");
+    assert(!"timestamp.get_"@.is_prefix_of(call.name@)) by {
+        assert(call.name@[0] != "timestamp.get_"@[0]);
+    }
 }
 
 /// `#e` alone holds where the count is over 0 ("such as #e", getting started).
@@ -903,6 +948,7 @@ proof fn capture_all_gives_the_group(value: Value, pattern: Seq<char>, found: Ma
     requires
         matches_of(pattern, value, Asks::Groups) == Some(seq![found]),
         found.groups == seq![Some(seq!['a', '=', '1']), Some(seq!['1'])],
+        !many_groups(pattern, Asks::Groups),
     ensures
         capture(value, pattern, true, unknown) == Value::List(seq![Value::Str(seq!['1'])]),
 {
@@ -977,6 +1023,503 @@ proof fn a_backslash_digit_is_a_group()
 proof fn too_deep_is_a_box(q: Asked, part: Part)
     ensures
         holds(q, part, depth_limit()) == box_holds(q, part),
+{
+}
+
+// ----- What a box is told -----
+/// The flattening of one list of values is that list.
+proof fn lemma_flatten_one(of: Seq<Seq<Value>>)
+    requires
+        of.len() == 1,
+    ensures
+        of.flatten() == of[0],
+{
+    reveal_with_fuel(Seq::flatten, 2);
+    assert(of.drop_first() =~= Seq::<Seq<Value>>::empty());
+    assert(of[0] + Seq::<Value>::empty() =~= of[0]);
+}
+
+/// A path of `$e` of two names, `a.b`, where `a` is a message that is not
+/// repeated and names no source: the event of `$e` is one of UDM events, there.
+pub open spec fn two_names(q: Asked, path: Path, a: Seq<char>, b: Seq<char>) -> bool {
+    &&& path.of@ == seq!['e']
+    &&& q.of.dom().contains(seq!['e'])
+    &&& q.of[seq!['e']].from is Events
+    &&& q.of[seq!['e']].there
+    &&& steps_of(path) == seq![Step::Name(a), Step::Name(b)]
+    &&& root_named(a) is None
+    &&& a.len() > 0
+}
+
+/// "`event_original` satisfies `any $e.principal.ip = \"192.0.2.1\"`", where
+/// "ip is a repeated field" of `principal` (repeated fields): the path's
+/// outermost list is the field's own, as the event has it.
+proof fn lemma_one_level(q: Asked, path: Path, a: Seq<char>, b: Seq<char>, message: Seq<char>)
+    requires
+        two_names(q, path, a, b),
+        field_typing(root_message(Root::Udm), a) == (Typing::Message(message), false),
+        field_typing(message, b) == (Typing::Text, true),
+    ensures
+        outer_list(q, path) == column(Value::Map(q.of[seq!['e']].event), a + seq!['.'] + b),
+        is_list(q, path),
+        !nested(q, path),
+{
+    let of = seen(q, path.of@);
+    let steps = steps_of(path);
+    assert(prefix(steps) is None);
+    assert(rootless(steps) == steps);
+    assert(root_of(of.from, steps) == Root::Udm);
+    assert(steps.skip(1) =~= seq![Step::Name(b)]);
+    assert(steps.skip(1).skip(1) =~= Seq::<Step>::empty());
+    assert(dotted(Seq::empty(), a) == a);
+    assert(dotted(a, b) == a + seq!['.'] + b);
+    reveal_with_fuel(outer_at, 3);
+    reveal_with_fuel(repeats, 3);
+    reveal_with_fuel(levels, 3);
+}
+
+/// "`any` and `all` ... operate on the list in `event_original`" and "the
+/// element list is the same for each event copy" (repeated fields): a box of
+/// `any $e.principal.ip = "192.0.2.1"` is told the list, and two copies of one
+/// event are told alike, whichever element each has.
+proof fn any_in_a_box_is_told_the_list_of_the_event(
+    q: Asked,
+    other: Asked,
+    part: Part,
+    each: Part,
+    field: Part,
+    path: Path,
+    lit: Part,
+    a: Seq<char>,
+    b: Seq<char>,
+    message: Seq<char>,
+)
+    requires
+        rule_event(q),
+        rule_event(other),
+        compares(part, each, Sign::Eq, lit, false),
+        each.is matches Kind::Each(every, of) && !every && *of == field,
+        of_e(field, path),
+        literal(lit, seq!['x']),
+        two_names(q, path, a, b),
+        two_names(other, path, a, b),
+        field_typing(root_message(Root::Udm), a) == (Typing::Message(message), false),
+        field_typing(message, b) == (Typing::Text, true),
+        other.of[seq!['e']].event == q.of[seq!['e']].event,
+    ensures
+        told(q, part) == seq![column(Value::Map(q.of[seq!['e']].event), a + seq!['.'] + b)],
+        told(other, part) == told(q, part),
+{
+    lemma_one_level(q, path, a, b, message);
+    lemma_one_level(other, path, a, b, message);
+    reveal_with_fuel(told, 2);
+    assert(told(q, lit) =~= Seq::<Value>::empty());
+    assert(told(other, lit) =~= Seq::<Value>::empty());
+    assert(told(q, each) == seq![outer_list(q, path)]);
+    assert(told(other, each) == seq![outer_list(other, path)]);
+    assert(seq![outer_list(q, path)] + Seq::<Value>::empty() =~= seq![outer_list(q, path)]);
+    assert(seq![outer_list(other, path)] + Seq::<Value>::empty() =~= seq![outer_list(other, path)]);
+}
+
+/// "Returns the number of repeated field elements" (functions, arrays.length):
+/// a box of `arrays.length($e.principal.ip)` is told the list of the event, not
+/// the element of the copy.
+proof fn a_list_argument_is_told_its_list(
+    q: Asked,
+    part: Part,
+    call: Call,
+    field: Part,
+    path: Path,
+    a: Seq<char>,
+    b: Seq<char>,
+    message: Seq<char>,
+)
+    requires
+        rule_event(q),
+        part.is == Kind::Call(call),
+        call.name@ == "arrays.length"@,
+        call.args@.len() == 1,
+        call.args@[0].value == Some(field),
+        of_e(field, path),
+        two_names(q, path, a, b),
+        field_typing(root_message(Root::Udm), a) == (Typing::Message(message), false),
+        field_typing(message, b) == (Typing::Text, true),
+    ensures
+        told(q, part) == seq![column(Value::Map(q.of[seq!['e']].event), a + seq!['.'] + b)],
+{
+    reveal_strlit("arrays.length");
+    reveal_strlit("arrays.");
+    reveal_strlit("group");
+    assert("arrays.length"@[0] != "group"@[0]);
+    assert("arrays."@.is_prefix_of(call.name@)) by {
+        assert(call.name@.subrange(0, 7) =~= "arrays."@);
+    }
+    lemma_one_level(q, path, a, b, message);
+    assert(call.name@ != "group"@);
+    let all = told_arguments(q, call);
+    assert(all[0] == told_argument(q, call, field));
+    assert(told_argument(q, call, field) == seq![outer_list(q, path)]);
+    lemma_flatten_one(all);
+    assert(told(q, part) == all.flatten());
+}
+
+/// "Column-based: Value must exist ANYWHERE in the column" (data tables):
+/// `$e.principal.hostname in %t.c` is told the field alone, whichever row of
+/// the table is looked at; `%t.c in %list` is told the column's value in the
+/// row that is looked at ("Row-based ... All conditions must match within the
+/// SAME row").
+proof fn in_a_column_is_told_the_value_and_not_the_column(
+    q: Asked,
+    within: Part,
+    field: Part,
+    path: Path,
+    column_part: Part,
+    of_column: Part,
+    list: Part,
+)
+    requires
+        rule_event(q),
+        within.is matches Kind::In(x, w, y, n) && *x == field && w == Within::Plain && *y
+            == column_part && !n,
+        of_e(field, path),
+        column_part.is is Column,
+        of_column.is matches Kind::In(x, w, y, n) && *x == column_part && w == Within::Plain && *y
+            == list && !n,
+        list.is is List,
+    ensures
+        told(q, within) == told_field(q, path),
+        told(q, within) == seq![field_value(q, path)],
+        column_part.is matches Kind::Column(t, c) && told(q, of_column) == seq![
+            column_value(q, t@, c@),
+        ],
+{
+    reveal_with_fuel(told, 2);
+}
+
+/// "`any` and `all` ... operate on the list in `event_original`" (repeated
+/// fields), and no page says which list that is for `$e.about.ip`, where
+/// `about` is "a repeated message field" and "ip is a repeated string field":
+/// each `ip` of each `about`, or the zero value for the `about` that has none,
+/// as the page's copies of `event_repeated_message` show. So `any $e.about.ip =
+/// "192.0.2.1"` is the module's box, told the list of `about` with all it holds.
+proof fn any_through_two_repeated_fields_is_a_box(
+    q: Asked,
+    part: Part,
+    each: Part,
+    field: Part,
+    path: Path,
+    lit: Part,
+    a: Seq<char>,
+    b: Seq<char>,
+    message: Seq<char>,
+)
+    requires
+        rule_event(q),
+        compares(part, each, Sign::Eq, lit, false),
+        each.is matches Kind::Each(every, of) && !every && *of == field,
+        of_e(field, path),
+        literal(lit, seq!['x']),
+        two_names(q, path, a, b),
+        field_typing(root_message(Root::Udm), a) == (Typing::Message(message), true),
+        field_typing(message, b) == (Typing::Text, true),
+    ensures
+        nested(q, path),
+        holds(q, part, 0) == box_holds(q, part),
+        told(q, part) == seq![column(Value::Map(q.of[seq!['e']].event), a)],
+{
+    let of = seen(q, path.of@);
+    let steps = steps_of(path);
+    assert(prefix(steps) is None);
+    assert(rootless(steps) == steps);
+    assert(root_of(of.from, steps) == Root::Udm);
+    assert(steps.skip(1) =~= seq![Step::Name(b)]);
+    assert(steps.skip(1).skip(1) =~= Seq::<Step>::empty());
+    assert(dotted(Seq::empty(), a) == a);
+    reveal_with_fuel(levels, 3);
+    reveal_with_fuel(outer_at, 2);
+    assert(outer_list(q, path) == column(Value::Map(q.of[seq!['e']].event), a));
+    reveal_with_fuel(holds, 2);
+    reveal_with_fuel(eaches, 2);
+    assert(eaches(each) =~= seq![each]);
+    assert(eaches(lit) =~= Seq::<Part>::empty());
+    assert(eaches_of(part) =~= seq![each]);
+    assert(holds(q, part, 0) == tested(q, part, 0));
+    reveal_with_fuel(told, 2);
+    assert(told(q, lit) =~= Seq::<Value>::empty());
+    assert(seq![outer_list(q, path)] + Seq::<Value>::empty() =~= seq![outer_list(q, path)]);
+}
+
+/// A box is told the group's value of an aggregate and of `window_start`, which
+/// its parts do not say: "`window_start` and `window_end` read" the start of
+/// the block (profile, "by"), and an aggregate is of the group (outcome
+/// syntax). `group(..)` is told the value this copy has.
+proof fn a_box_is_told_the_group(
+    q: Asked,
+    total: Part,
+    bound: Part,
+    grouping: Part,
+    first: Value,
+    last: Value,
+)
+    requires
+        q.totals.dom().contains(total.at),
+        bound.is == Kind::Bound(true),
+        !q.totals.dom().contains(bound.at),
+        q.bounds == Some((first, last)),
+        grouping.is matches Kind::Call(call) && call.name@ == "group"@,
+        !q.totals.dom().contains(grouping.at),
+    ensures
+        told(q, total) == seq![q.totals[total.at]],
+        told(q, bound) == seq![first],
+        grouping.is matches Kind::Call(call) && told(q, grouping) == seq![group(q, call)],
+{
+}
+
+// ----- What a box is told: the review's findings -----
+/// "`any` - If *any* element of the repeated field satisfies the condition, the
+/// event as a whole satisfies the condition" (repeated fields): the vendor asks
+/// a part inside such a test once for each element. A chain of 40 operands or
+/// more is a box of ours, and at two elements it is told each one: so `X = 1
+/// and X = 2` of two such tests can both hold, at the two ports of
+/// `$e.about.port` (review (a) of #5729, F1).
+proof fn a_box_under_any_is_told_its_element(q: Asked, part: Part, x: Value, y: Value)
+    requires
+        part.is matches Kind::Math(_, rest) && rest@.len() >= 40,
+        !q.totals.dom().contains(part.at),
+        x != y,
+    ensures
+        value_in(q, part, 1, Some(x)) == (q.said)(
+            "yaral"@,
+            told(q, part).push(x).push(Value::Str(source_at(q.query, part.at))),
+        ),
+        told(q, part).push(x).push(Value::Str(source_at(q.query, part.at))) != told(q, part).push(
+            y,
+        ).push(Value::Str(source_at(q.query, part.at))),
+{
+    reveal_with_fuel(value_in, 2);
+    reveal_with_fuel(leaf, 2);
+    reveal_with_fuel(chain, 2);
+    let text = Value::Str(source_at(q.query, part.at));
+    let n = told(q, part).len();
+    assert(told(q, part).push(x).push(text)[n as int] == x);
+    assert(told(q, part).push(y).push(text)[n as int] == y);
+}
+
+/// The same past the depth limit of ours: `any` at depth 9 is its element, and
+/// the box at depth 10 is told it (review (a) of #5729, F1).
+proof fn a_box_past_the_depth_is_told_its_element(q: Asked, part: Part, x: Value)
+    requires
+        !q.totals.dom().contains(part.at),
+        !is_boolean(part.is),
+    ensures
+        value_in(q, part, depth_limit(), Some(x)) == (q.said)(
+            "yaral"@,
+            told(q, part).push(x).push(Value::Str(source_at(q.query, part.at))),
+        ),
+{
+}
+
+/// "`$var` // equivalent to `#var > 0`" (condition syntax): a box over `$e`, as
+/// ten `not` make one, is told the count of `$e` and whether its event is
+/// there, so it can tell `#e` = 1 from `#e` = 0 (review (a) of #5729, F2).
+proof fn a_box_of_a_variable_is_told_its_count(q: Asked, other: Asked, part: Part)
+    requires
+        part.is matches Kind::Variable(name) && name@ == seq!['e'],
+        !q.totals.dom().contains(part.at),
+        !other.totals.dom().contains(part.at),
+        q.counts.dom().contains(seq!['e']),
+        other.counts.dom().contains(seq!['e']),
+        q.counts[seq!['e']] == Value::Int(1),
+        other.counts[seq!['e']] == Value::Int(0),
+    ensures
+        told(q, part) != told(other, part),
+        exists_named(q, seq!['e']) && !exists_named(other, seq!['e']),
+{
+    assert(told(q, part)[1] == Value::Int(1));
+    assert(told(other, part)[1] == Value::Int(0));
+}
+
+/// The profile's box "bare field beside an event variable" ("do not say of
+/// which event such a field is"): in the search `$e.metadata.event_type =
+/// "USER_LOGIN" principal.hostname = "h"`, the box of `principal.hostname` is
+/// told the event and the copy of `$e` (review (a) of #5729, F3).
+proof fn a_bare_field_is_told_the_events(q: Asked, part: Part, path: Path)
+    requires
+        part.is == Kind::Field(path),
+        path.of@.len() == 0,
+        !q.grouped,
+        !q.totals.dom().contains(part.at),
+        q.of.dom().contains(seq!['e']),
+        q.of[seq!['e']].from is Events,
+        forall|name: Seq<char>| #[trigger] is_event_variable(q, name) ==> name == seq!['e'],
+    ensures
+        bare_beside_events(q, path),
+        told(q, part) == seq![field_value(q, path), Value::Map(told_events(q))],
+        exists|i: int|
+            0 <= i < told_events(q).len() && told_events(q)[i] == (
+                seq!['e'],
+                told_event(q, seq!['e']),
+            ),
+{
+    let e = seq!['e'];
+    assert(is_event_variable(q, e));
+    assert(bare_beside_events(q, path)) by {
+        assert(q.of.dom().contains(e) && e.len() > 0 && q.of[e].from is Events);
+    }
+    let r = seq![(e, told_event(q, e))];
+    assert(in_order(r));
+    assert forall|name: Seq<char>| #[trigger] is_event_variable(q, name) implies exists|i: int|
+        0 <= i < r.len() && r[i] == (name, told_event(q, name)) by {
+        assert(r[0] == (name, told_event(q, name)));
+    }
+    assert(lists_events(q, r));
+    assert(lists_events(q, told_events(q)));
+}
+
+/// "When comparing columns in data tables that are CIDR or regular expression
+/// data types, the cidr and regex keywords are optional" (data tables): each
+/// column has its own type, so `in %t.ranges` and `in %t.names` do not share one
+/// answer (review (a) of #5729, F6).
+proof fn each_column_has_its_own_type(table: Seq<char>, a: Seq<char>, b: Seq<char>)
+    requires
+        a != b,
+    ensures
+        column_type(table, a) != column_type(table, b),
+{
+    let head = "yaral:column_type:"@ + table + seq!['.'];
+    assert(column_type(table, a) =~= head + a);
+    assert(column_type(table, b) =~= head + b);
+    assert((head + a).skip(head.len() as int) =~= a);
+    assert((head + b).skip(head.len() as int) =~= b);
+}
+
+// ----- Calls: the questions of Y6 (#5246, C1-C9) -----
+/// "Defining two or more capture groups returns a compiler error" (functions,
+/// re.capture): such a pattern has no meaning, whether or not it matches (C8).
+proof fn two_groups_have_no_meaning(value: Value, pattern: Seq<char>, unknown: Value)
+    requires
+        many_groups(pattern, Asks::First),
+        many_groups(pattern, Asks::Groups),
+    ensures
+        capture(value, pattern, false, unknown) == unknown,
+        capture(value, pattern, true, unknown) == unknown,
+{
+}
+
+/// `("PST" is not supported)` and `("EST" is not supported)`, while `"UTC"`
+/// and `"GMT"` are valid (functions, timestamp.*) (C6).
+proof fn pst_and_est_are_no_zones()
+    ensures
+        !supported_zone("PST"@),
+        !supported_zone("EST"@),
+        supported_zone("UTC"@),
+        supported_zone("GMT"@),
+{
+    reveal_strlit("PST");
+    reveal_strlit("EST");
+    reveal_strlit("UTC");
+    reveal_strlit("GMT");
+    assert(!"PST"@.contains('/'));
+    assert(!"EST"@.contains('/'));
+    assert("PST"@ != "UTC"@ && "PST"@ != "GMT"@) by {
+        assert("PST"@[0] != "UTC"@[0] && "PST"@[0] != "GMT"@[0]);
+    }
+    assert("EST"@ != "UTC"@ && "EST"@ != "GMT"@) by {
+        assert("EST"@[0] != "UTC"@[0] && "EST"@[0] != "GMT"@[0]);
+    }
+}
+
+/// The page's zone is a literal: `timestamp.get_hour(x, $zone)` has no meaning
+/// here (C5), and what is no whole number has none either (C7).
+proof fn a_time_needs_a_whole_number_and_a_written_zone(
+    call: Call,
+    args: Seq<Value>,
+    unknown: Value,
+    text: Seq<char>,
+)
+    requires
+        call.name@ == "timestamp.get_hour"@,
+        call.args@.len() == 2,
+        call.args@[1].value matches Some(of) && of.is is Variable,
+    ensures
+        !settings_written(call),
+        time_part("timestamp.get_hour"@, seq![Value::Str(text)], unknown) == unknown,
+{
+    reveal_strlit("timestamp.get_hour");
+    reveal_strlit("timestamp.get_");
+    reveal_strlit("re.replace");
+    reveal_strlit("timestamp.get_timestamp");
+    assert("timestamp.get_"@.is_prefix_of(call.name@)) by {
+        assert(call.name@.subrange(0, 14) =~= "timestamp.get_"@);
+    }
+    assert(call.name@ != "re.replace"@) by {
+        assert(call.name@[0] != "re.replace"@[0]);
+    }
+    assert(call.name@ != "timestamp.get_timestamp"@) by {
+        assert(call.name@.len() != "timestamp.get_timestamp"@.len());
+    }
+}
+
+/// "named parameters, which can be specified in any order" are the metrics
+/// functions' (metrics functions): beside a function whose row is a term, a
+/// named argument has no meaning here (C3).
+proof fn a_named_argument_is_a_metrics_one(
+    q: Asked,
+    call: Call,
+    args: Seq<Value>,
+    unknown: Value,
+    row: formal::Json,
+)
+    requires
+        call.args@.len() == 1,
+        call.args@[0].name is Some,
+        defined(call.name@) == Some(Defined::Value(row)),
+    ensures
+        call_value(q, call, args, unknown) == unknown,
+{
+    assert(metric_argument(call, 0));
+}
+
+/// A metrics function's own answer is told the name of each argument, so
+/// `target.user.userid: $u` and `principal.user.userid: $u` are told apart (C2).
+proof fn a_metric_s_argument_is_told_its_name(q: Asked, a: Call, b: Call, args: Seq<Value>)
+    requires
+        args.len() == 1,
+        a.args@.len() == 1,
+        b.args@.len() == 1,
+        a.args@[0].name is Some,
+        b.args@[0].name is Some,
+        a.args@[0].name->Some_0@ != b.args@[0].name->Some_0@,
+    ensures
+        vendor_told(q, a, args) != vendor_told(q, b, args),
+{
+    let x = vendor_told(q, a, args)[0];
+    let y = vendor_told(q, b, args)[0];
+    assert(x->List_0[0] != y->List_0[0]);
+}
+
+/// "filter:value_sum > 10" and "filter:value_sum > 20" (metrics functions) are
+/// told apart, whether or not each holds of the event, as each is told its text;
+/// and `*` is told apart from the text `"*"`.
+proof fn a_metric_s_filter_is_told_its_text(q: Asked, a: Argument, b: Argument, v: Value, u: Value)
+    requires
+        is_filter(a),
+        is_filter(b),
+        source_at(q.query, a.value->Some_0.at) != source_at(q.query, b.value->Some_0.at),
+    ensures
+        vendor_told_of(q, a, v) != vendor_told_of(q, b, u),
+{
+    let x = vendor_told_of(q, a, v)->List_0;
+    let y = vendor_told_of(q, b, u)->List_0;
+    assert(x.last() != y.last());
+}
+
+/// See [`a_metric_s_filter_is_told_its_text`].
+proof fn a_wildcard_is_no_text(q: Asked, of: Argument, v: Value)
+    requires
+        of.value is None,
+    ensures
+        !(vendor_told_of(q, of, v) is Str),
 {
 }
 
