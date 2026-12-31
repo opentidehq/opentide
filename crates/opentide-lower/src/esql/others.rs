@@ -1,16 +1,60 @@
 //! `GROK`, and the commands that are boxes.
 //!
 //! Verus: pending #5242
+//!
+//! `DISSECT`, `ENRICH`, `SAMPLE` and a `GROK` that the engine reads are proved in the frame
+//! of `staged` against [`stages`](super::stages): see `asked_proof`.
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{self, Command, Grok, Other};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
 
-use super::expr::{Column, Env, Lower, Stands, in_32_bits, pure, some_of_it};
+#[cfg(verus_keep_ghost)]
+use super::asked_proof::{
+    answers_some, covers_parts, filled_columns, gives_part, gives_parts, grok_parts, grok_step,
+    grok_told, is_told, lemma_gives_sample, lemma_gives_told, lemma_stage_read, nothing_known,
+    other_step, readable, sample_step, sets_columns, stage_read, told_of,
+};
+#[cfg(verus_keep_ghost)]
+use super::call_proof::gives_term;
+#[cfg(verus_keep_ghost)]
+use super::columns_proof::{named_turns, standing, texts_in, tidy};
+use super::expr::{Column, Columns, Env, Lower, Stands, in_32_bits, pure, some_of_it, uppercase};
+#[cfg(verus_keep_ghost)]
+use super::expr_proof::lemma_same_state;
+#[cfg(verus_keep_ghost)]
+use super::fits::{cols_of, extends, keeps, lemma_extends_refl, lemma_extends_trans};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{source_at, upper};
 use super::sorted::Pipe;
+#[cfg(verus_keep_ghost)]
+use super::sorted_proof::{Turns, turned};
+#[cfg(verus_keep_ghost)]
+use super::staged::{How, gives, then};
+#[cfg(verus_keep_ghost)]
+use super::stages::{Flow, set_names};
+#[cfg(verus_keep_ghost)]
+use super::value::doubled;
 use super::value::{Ty, grok, stored};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Plan, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_plan;
 use crate::profile::Lowers;
 use crate::words::{BoxRows, Case, Dialect};
+
+/// Where a part of a command stands: it chooses no row.
+#[verus_verify]
+const NOWHERE: Stands = Stands {
+    choosing: false,
+    several: false,
+    under_not: false,
+};
 
 /// The columns that `IP_LOCATION`, without options, sets under its target.
 const PLACE: &[&str] = &[
@@ -55,21 +99,108 @@ const AGENT: &[&str] = &[
     "device.name",
 ];
 
+#[verus_verify]
 impl Lower<'_> {
+    /// `GROK` with one pattern that no module can write: the engine is asked, row by row.
+    ///
+    /// It gives what [`stages`](super::stages) says of the command where the engine answers
+    /// the box as it answers the command (`asked_proof::answers_rows`).
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs is None <==> old(self).aggs is None,
+            command.sets is Some && readable(grok_parts(*command)) ==> {
+                let names = texts_in(command.sets->0@);
+                &&& cols_of(final(self).env) == filled_columns(cols_of(old(self).env), names)
+                &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
+                    old(self).aggs is None && named_turns(by)
+                        && gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
+                        && is_told(
+                            *old(self), plan.formal(), h, upper("grok"@), grok_parts(*command), names,
+                            grok_told(h.t, cols_of(old(self).env), at, *command),
+                        ) ==> {
+                        let more = How { t: h.t, named: final(self).s.named() };
+                        &&& gives(
+                            r.formal(), more, cols_of(final(self).env), series,
+                            turned(by, then(may, standing(grok_step(h.t, at, *command)))),
+                        )
+                        &&& tidy(r.formal(), more, cols_of(final(self).env))
+                    }
+            },
+    )]
+    fn grok_boxed(&mut self, plan: Plan, at: ByteSpan, command: &Grok) -> Plan {
+        proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
+        proof_decl! {
+            let ghost before = *self;
+            let ghost input = plan.formal();
+            let ghost cols = cols_of(self.env);
+            let ghost parts = grok_parts(*command);
+        }
+        let first = if command.is_value {
+            let value = self.value(&command.of, NOWHERE);
+            proof! {
+                if readable(parts) {
+                    assert(parts[0] is Value);
+                    assert(gives_term(before, value.term, command.of, NOWHERE));
+                }
+            }
+            value.term
+        } else {
+            Term::text(&self.of(command.of.outer))
+        };
+        proof_decl! { let ghost mid = *self; }
+        let pattern = self.value(&command.pattern, NOWHERE);
+        proof! {
+            if readable(parts) {
+                assert(parts[1] is Value);
+                lemma_same_state(before, mid, pattern, command.pattern, NOWHERE);
+                assert(gives_term(before, pattern.term, command.pattern, NOWHERE));
+            }
+        }
+        let args = vec![Argument::Of(first), Argument::Of(pattern.term)];
+        proof_decl! { let ghost asks = args@; }
+        let sets = command.sets.clone();
+        proof_decl! { let ghost set = sets; }
+        let inputs = vec![plan];
+        proof! { assert(inputs@.map_values(|x: Plan| x.formal()) =~= seq![input]); }
+        let r = self.boxed_stage(at, "grok", args, BoxRows::Each, inputs, sets);
+        proof! {
+            let more = |h: How| How { t: h.t, named: self.s.named() };
+            if command.sets is Some && readable(parts) {
+                let names = texts_in(command.sets->0@);
+                assert(texts_in(set->0@) =~= names);
+                assert(set_names(command.sets)->0 =~= names);
+                assert(gives_parts(before, asks, parts));
+                assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(input, h, cols, series, turned(by, may))]
+                    before.aggs is None && named_turns(by)
+                        && gives(input, h, cols, series, turned(by, may))
+                        && is_told(
+                            before, input, h, upper("grok"@), parts, names,
+                            grok_told(h.t, cols, at, *command),
+                        ) implies gives(
+                        r.formal(), more(h), cols_of(self.env), series,
+                        turned(by, then(may, standing(grok_step(h.t, at, *command)))),
+                    ) && tidy(r.formal(), more(h), cols_of(self.env)) by {
+                    lemma_gives_told(
+                        before, input, r.formal(), upper("grok"@), asks, parts, names,
+                        grok_told(h.t, cols, at, *command), grok_step(h.t, at, *command), h, more(h),
+                        series, by, may,
+                    );
+                }
+            }
+        }
+        r
+    }
+
     /// `GROK` with one pattern.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
     pub(super) fn grok(&mut self, plan: Plan, at: ByteSpan, command: &Grok) -> Plan {
         let pattern = self.string(&command.pattern).unwrap_or_default();
         let Some(read) = grok(&pattern) else {
-            let first = if command.is_value {
-                self.value(&command.of, Stands::default()).term
-            } else {
-                Term::text(&self.of(command.of.outer))
-            };
-            let pattern = self.value(&command.pattern, Stands::default()).term;
-            let args = vec![Argument::Of(first), Argument::Of(pattern)];
-            let sets = command.sets.clone();
-            return self.boxed_stage(at, "grok", args, BoxRows::Each, vec![plan], sets);
+            return self.grok_boxed(plan, at, command);
         };
         let of = self.value(&command.of, Stands::default());
         let mut set = Vec::new();
@@ -114,9 +245,12 @@ impl Lower<'_> {
         plan.map(set)
     }
 
-    /// The commands that are boxes, with the columns each sets.
-    // unproved(pending #5242)
-    pub(super) fn other(&mut self, plan: Plan, at: ByteSpan, of: &Other, pipe: &mut Pipe) -> Plan {
+    /// The columns that a command sets which `stages` says otherwise.
+    // unproved(pending #5242): `IP_LOCATION`, `URI_PARTS`, `REGISTERED_DOMAIN` and
+    // `USER_AGENT` set columns under their target that `stages` leaves to the engine, and
+    // `COMPLETION` and `CHANGE_POINT` one of a type that it says.
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
+    fn other_sets(of: &Other) -> Option<Vec<String>> {
         let under_target = |columns: &[&str]| {
             let target = of.target.as_ref()?;
             Some(
@@ -126,7 +260,7 @@ impl Lower<'_> {
                     .collect::<Vec<_>>(),
             )
         };
-        let sets = match of.kind {
+        match of.kind {
             Command::IpLocation if !of.has_options => under_target(PLACE),
             Command::UriParts => under_target(URI),
             Command::RegisteredDomain => under_target(DOMAIN),
@@ -135,13 +269,98 @@ impl Lower<'_> {
                 (true, target) => target.clone().map(|t| vec![t]),
                 (false, _) => Some(vec!["completion".to_owned()]),
             },
-            Command::Enrich | Command::Dissect => of.sets.clone(),
             Command::ChangePoint if !of.has_as => {
                 Some(vec!["type".to_owned(), "pvalue".to_owned()])
             }
-            Command::Sample => Some(Vec::new()),
             _ => None,
+        }
+    }
+
+    /// Nothing is known of the columns or the order after a command that is not read.
+    #[verus_spec(
+        ensures
+            final(self).text == old(self).text,
+            final(self).aggs == old(self).aggs,
+            final(self).s == old(self).s,
+            final(self).carried@.len() == 0,
+            cols_of(final(self).env) == nothing_known(),
+            final(pipe).most is None,
+            final(pipe).turns() =~= Seq::empty(),
+    )]
+    pub(super) fn forget(&mut self, pipe: &mut Pipe) {
+        pipe.most = None;
+        pipe.order.clear();
+        self.carried.clear();
+        self.env = Env {
+            columns: Columns(Vec::new()),
+            open: true,
+            ecs: false,
+            clock: false,
+            series: false,
         };
+    }
+
+    /// The commands that are boxes, with the columns each sets.
+    ///
+    /// Of `DISSECT` and `ENRICH` whose columns the query names, and of `SAMPLE`, it gives
+    /// what [`stages`](super::stages) says where the engine answers the box as it answers
+    /// the command (`asked_proof::answers_rows`).
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs is None <==> old(self).aggs is None,
+            sets_columns(*of) ==> {
+                let names = texts_in(of.sets->0@);
+                &&& *final(pipe) == *old(pipe)
+                &&& cols_of(final(self).env) == filled_columns(cols_of(old(self).env), names)
+                &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
+                    old(self).aggs is None && named_turns(by)
+                        && gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
+                        && is_told(
+                            *old(self), plan.formal(), h, upper(of.name@), of.parts@, names,
+                            told_of(h.t, cols_of(old(self).env), at, *of),
+                        ) ==> {
+                        let more = How { t: h.t, named: final(self).s.named() };
+                        &&& gives(
+                            r.formal(), more, cols_of(final(self).env), series,
+                            turned(by, then(may, standing(other_step(h.t, at, *of)))),
+                        )
+                        &&& tidy(r.formal(), more, cols_of(final(self).env))
+                    }
+            },
+            of.kind is Sample && readable(of.parts@) ==> {
+                &&& *final(pipe) == *old(pipe)
+                &&& final(self).env == old(self).env
+                &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
+                    old(self).aggs is None && h.t.text == old(self).text@
+                        && h.named == old(self).s.named()
+                        && gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
+                        && covers_parts(plan.formal(), h, cols_of(old(self).env), of.parts@)
+                        && answers_some(h.t, upper(of.name@)) ==> {
+                        let more = How { t: h.t, named: final(self).s.named() };
+                        &&& gives(
+                            r.formal(), more, cols_of(old(self).env), series,
+                            turned(by, then(may, sample_step())),
+                        )
+                        &&& tidy(plan.formal(), h, cols_of(old(self).env))
+                            ==> tidy(r.formal(), more, cols_of(old(self).env))
+                    }
+            },
+    )]
+    pub(super) fn other(&mut self, plan: Plan, at: ByteSpan, of: &Other, pipe: &mut Pipe) -> Plan {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost input = plan.formal();
+            let ghost cols = cols_of(self.env);
+        }
+        let sets = match of.kind {
+            Command::Enrich | Command::Dissect => of.sets.clone(),
+            Command::Sample => Some(Vec::new()),
+            _ => Self::other_sets(of),
+        };
+        proof_decl! { let ghost set = sets; }
         let rows = match of.kind {
             Command::Sample => BoxRows::Some,
             Command::Else => BoxRows::Any,
@@ -149,41 +368,128 @@ impl Lower<'_> {
         };
         // These leave the other columns and the order as they are.
         if matches!(of.kind, Command::Else) {
-            pipe.most = None;
-            pipe.order.clear();
-            self.carried.clear();
-            self.env = Env {
-                open: true,
-                ..Env::default()
-            };
+            self.forget(pipe);
         }
         let args = self.given(&of.parts);
-        self.boxed_stage(at, &of.name, args, rows, vec![plan], sets)
+        proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
+        proof_decl! { let ghost asks = args@; }
+        let inputs = vec![plan];
+        proof! { assert(inputs@.map_values(|x: Plan| x.formal()) =~= seq![input]); }
+        let r = self.boxed_stage(at, &of.name, args, rows, inputs, sets);
+        proof! {
+            let more = |h: How| How { t: h.t, named: self.s.named() };
+            assert(extends(before, *self));
+            if sets_columns(*of) {
+                let names = texts_in(of.sets->0@);
+                assert(texts_in(set->0@) =~= names);
+                assert(set_names(of.sets)->0 =~= names);
+                assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(input, h, cols, series, turned(by, may))]
+                    before.aggs is None && named_turns(by)
+                        && gives(input, h, cols, series, turned(by, may))
+                        && is_told(
+                            before, input, h, upper(of.name@), of.parts@, names,
+                            told_of(h.t, cols, at, *of),
+                        ) implies gives(
+                        r.formal(), more(h), cols_of(self.env), series,
+                        turned(by, then(may, standing(other_step(h.t, at, *of)))),
+                    ) && tidy(r.formal(), more(h), cols_of(self.env)) by {
+                    lemma_gives_told(
+                        before, input, r.formal(), upper(of.name@), asks, of.parts@, names,
+                        told_of(h.t, cols, at, *of), other_step(h.t, at, *of), h, more(h),
+                        series, by, may,
+                    );
+                }
+            }
+            if of.kind is Sample && readable(of.parts@) {
+                assert(texts_in(set->0@) =~= Seq::<Text>::empty());
+                assert(texts_in(set->0@).map_values(|n: Text| doubled(n)) =~= Seq::<Text>::empty());
+                assert forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
+                    #![trigger gives(input, h, cols, series, turned(by, may))]
+                    before.aggs is None && h.t.text == before.text@ && h.named == before.s.named()
+                        && gives(input, h, cols, series, turned(by, may))
+                        && covers_parts(input, h, cols, of.parts@)
+                        && answers_some(h.t, upper(of.name@)) implies gives(
+                        r.formal(), more(h), cols, series, turned(by, then(may, sample_step())),
+                    ) && (tidy(input, h, cols) ==> tidy(r.formal(), more(h), cols)) by {
+                    lemma_gives_sample(
+                        before, input, r.formal(), upper(of.name@), asks, of.parts@, h, more(h),
+                        series, by, may,
+                    );
+                }
+            }
+        }
+        r
     }
 
     /// Commands that are not read, as a box of their text.
-    // unproved(pending #5242)
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> stage_read(
+                p,
+                inputs@.map_values(|x: Plan| x.formal()),
+                upper(source_at(old(self).text@, at)),
+                Seq::empty(),
+                BoxRows::Any,
+                None,
+            ),
+    )]
     pub(super) fn unread(&mut self, at: ByteSpan, inputs: Vec<Plan>) -> Plan {
         let text = self.of(at);
-        self.boxed_stage(at, &text, Vec::new(), BoxRows::Any, inputs, None)
+        let args = Vec::new();
+        proof! { assert(args@ =~= Seq::<Argument>::empty()); }
+        self.boxed_stage(at, &text, args, BoxRows::Any, inputs, None)
     }
 
     /// Parts of a command as the arguments of a box.
-    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            readable(parts@) ==> gives_parts(*old(self), r@, parts@),
+    )]
     pub(super) fn given(&mut self, parts: &[reading::Given]) -> Vec<Argument> {
-        parts
-            .iter()
-            .map(|part| {
-                Argument::Of(match part {
-                    reading::Given::Value(of) => self.value(of, Stands::default()).term,
-                    reading::Given::Text(at) => Term::text(&self.of(*at)),
-                })
-            })
-            .collect()
+        proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
+        let mut args = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                args@.len() == i,
+                keeps(*old(self), *self),
+                readable(parts@) ==> forall|k: int| 0 <= k < i ==> gives_part(
+                    *old(self),
+                    #[trigger] args@[k],
+                    parts@[k],
+                ),
+        ))]
+        while i < parts.len() {
+            proof! { broadcast use {lemma_extends_refl, lemma_extends_trans}; }
+            proof_decl! { let ghost before = *self; }
+            let term = match &parts[i] {
+                reading::Given::Value(of) => {
+                    let value = self.value(of, NOWHERE);
+                    proof! {
+                        if readable(parts@) {
+                            assert(parts@[i as int] is Value);
+                            lemma_same_state(*old(self), before, value, *of, NOWHERE);
+                            assert(gives_term(*old(self), value.term, *of, NOWHERE));
+                        }
+                    }
+                    value.term
+                }
+                reading::Given::Text(at) => Term::text(&self.of(*at)),
+            };
+            args.push(Argument::Of(term));
+            i += 1;
+        }
+        args
     }
 
     /// The texts of parts of a command as the arguments of a box.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
     pub(super) fn texts(&self, parts: impl Iterator<Item = ByteSpan>) -> Vec<Argument> {
         parts
             .map(|at| Argument::Of(Term::text(&self.of(at))))
@@ -191,7 +497,28 @@ impl Lower<'_> {
     }
 
     /// A stage as a box, with what its row says of it and the columns it sets.
-    // unproved(pending #5242)
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            final(self).aggs == old(self).aggs,
+            final(self).s == old(self).s,
+            final(self).carried == old(self).carried,
+            sets is None ==> *final(self) == *old(self),
+            sets matches Some(names) ==> cols_of(final(self).env)
+                == filled_columns(cols_of(old(self).env), texts_in(names@)),
+            sets matches Some(names) && names@.len() == 0 ==> final(self).env == old(self).env,
+            forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> stage_read(
+                p,
+                inputs@.map_values(|x: Plan| x.formal()),
+                upper(called@),
+                args@,
+                rows,
+                match sets {
+                    Some(names) => Some(texts_in(names@).map_values(|n: Text| doubled(n))),
+                    None => None,
+                },
+            ),
+    )]
     pub(super) fn boxed_stage(
         &mut self,
         at: ByteSpan,
@@ -201,20 +528,79 @@ impl Lower<'_> {
         inputs: Vec<Plan>,
         sets: Option<Vec<String>>,
     ) -> Plan {
-        let row = self.s.profile.row("command", called);
-        let name = called.to_ascii_uppercase();
-        let of = match row.map(|row| &row.lowers) {
-            Some(Lowers::Box(says)) => says.of(&name, args),
-            _ => Boxed::new(&name, Why::Unsupported, args),
+        proof_decl! {
+            let ghost cols = cols_of(self.env);
+            let ghost over = inputs@;
+            let ghost before = *self;
+        }
+        let name = uppercase(called);
+        let of = match self.s.profile().row("command", called) {
+            Some(row) => match &row.lowers {
+                Lowers::Box(says) => says.of(&name, args),
+                _ => Boxed::new(&name, Why::Unsupported, args),
+            },
+            None => Boxed::new(&name, Why::Unsupported, args),
         };
         let place = self.s.place(at);
-        let made = Plan::boxed(of, inputs, rows).at(place, self.s.via());
-        let Some(sets) = sets else { return made };
-        for name in &sets {
+        proof_decl! { let ghost asks = of; }
+        let node = Plan::boxed(of, inputs, rows);
+        proof_decl! { let ghost bare = node.formal(); }
+        let made = node.at(place, self.s.via());
+        proof_decl! { let ghost placed = made.formal(); }
+        let Some(sets) = sets else {
+            proof! {
+                assert forall|p: means::Plan| #[trigger] says_plan(placed, p) implies stage_read(
+                    p, over.map_values(|x: Plan| x.formal()), upper(called@), args@, rows, None,
+                ) by {
+                    lemma_stage_read(asks, over, rows, None, bare, placed, placed, p);
+                }
+            }
+            return made;
+        };
+        let mut names: Vec<String> = Vec::new();
+        let mut i = 0;
+        proof! { assert(texts_in(sets@.take(0)) =~= Seq::<Text>::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= sets@.len(),
+                names@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ == doubled(sets@[k]@),
+                self.text == before.text,
+                self.aggs == before.aggs,
+                self.s == before.s,
+                self.carried == before.carried,
+                i == 0 ==> self.env == before.env,
+                cols_of(self.env) == filled_columns(cols, texts_in(sets@.take(i as int))),
+            decreases sets@.len() - i,
+        ))]
+        while i < sets.len() {
+            let name = &sets[i];
             let column = Column::made(name, Ty::Unknown, false);
             self.env.columns.insert(name.clone(), column);
+            names.push(stored(name));
+            proof! {
+                let now = texts_in(sets@.take(i as int + 1));
+                assert(now.drop_last() =~= texts_in(sets@.take(i as int)));
+                assert(now.last() == name@);
+                assert(cols_of(self.env) == filled_columns(cols, now));
+            }
+            i += 1;
         }
-        made.sets(sets.iter().map(|name| stored(name)).collect())
+        proof! { assert(sets@.take(sets@.len() as int) =~= sets@); }
+        proof_decl! { let ghost stored_names = names@; }
+        let r = made.sets(names);
+        proof! {
+            let doubles = texts_in(sets@).map_values(|n: Text| doubled(n));
+            assert(texts_in(stored_names) =~= doubles);
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies stage_read(
+                p, over.map_values(|x: Plan| x.formal()), upper(called@), args@, rows, Some(doubles),
+            ) by {
+                lemma_stage_read(
+                    asks, over, rows, Some(stored_names), bare, placed, r.formal(), p,
+                );
+            }
+        }
+        r
     }
 }
 

@@ -14,6 +14,8 @@ mod arithmetic;
 mod arithmetic_proof;
 #[cfg(verus_keep_ghost)]
 mod array_proof;
+#[cfg(verus_keep_ghost)]
+mod asked_proof;
 mod call;
 #[cfg(verus_keep_ghost)]
 mod call_proof;

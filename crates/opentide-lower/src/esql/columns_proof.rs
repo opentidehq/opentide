@@ -443,7 +443,7 @@ pub(super) open spec fn names_member(j: Json, key: Text, of: Seq<String>) -> boo
 }
 
 /// The names in a list of texts, where all are names: an empty text is none.
-proof fn lemma_texts_in(of: Seq<String>)
+pub(super) proof fn lemma_texts_in(of: Seq<String>)
     ensures
         form::names(each(of)) is Some ==> form::names(each(of)) == Some(texts_in(of)),
 {
