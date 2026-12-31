@@ -9503,5 +9503,41 @@
       {"id": "2", "v": "c"},
       {"id": "3", "v": ""}
     ]
+  },
+  {
+    "name": "makemv: a field that leaves no value is there",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | eval k=if(isnull(a),\"null\",\"not\"), c=mvcount(a) | table k c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "eval::if", "eval::isnull", "eval::mvcount", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "not", "c": 0}
+    ]
+  },
+  {
+    "name": "makemv: where != keeps a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | where a!=\"q\" | eval k=\"kept\" | table k",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::where", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "kept"}
+    ]
+  },
+  {
+    "name": "makemv: search != keeps a field without a value",
+    "query": "| makeresults | eval a=\"\" | makemv delim=\",\" a | search a!=q | eval k=\"kept\" | table k",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::makemv", "option::makemv:delim", "command::search", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "known_difference": "https://github.com/opentidehq/opentide/issues/5632",
+    "events": [],
+    "rows": [
+      {"k": "kept"}
+    ]
   }
 ]

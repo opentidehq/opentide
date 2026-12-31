@@ -7,7 +7,9 @@
 //! - a name that is empty or has a `*`, and `_time` and `_indextime`, wherever they come from
 //!   ([`is_filled`]);
 //! - a row in which `makemv` leaves no value. Splunk has the field there with none; for the rest
-//!   of a search a field without values is one that is not there (`expression::as_splunk_holds`);
+//!   of a search a field without values is one that is not there (`expression::as_splunk_holds`),
+//!   in the written meaning too, so `isnull(a)` and `a!="q"` differ from Splunk's (#5632, and the
+//!   cases of `spl.json` with a `known_difference`);
 //! - a row whose field gets more values than can be counted, and one that holds a list of one null;
 //! - `nomv` of a list that `eval` did not make, which is a box in the meaning too, and a row where
 //!   such a column holds one value that is no text: Splunk keeps it as it is, the module has its
