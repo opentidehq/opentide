@@ -1007,6 +1007,39 @@ fn group_by_with_count_written_out_is_the_node_of_its_default() {
     }
 }
 
+/// `groupBy()` with functions is one `group` node with an aggregate for each. It has no
+/// `on_empty`, and past its limit of groups a group may count fewer events than it has.
+#[test]
+fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
+    for (query, columns) in [
+        ("groupBy(u, function=max(n))", &["_max"][..]),
+        ("groupBy(u, function=count(f))", &["_count"]),
+        (
+            "groupBy(u, function=[count(), max(n)])",
+            &["_count", "_max"],
+        ),
+        (
+            "groupBy([u, v], function=[count(f, as=c), min(n, as=low)])",
+            &["c", "low"],
+        ),
+    ] {
+        let written = module(query);
+        assert_eq!(
+            written.matches(r#""node":"group""#).count(),
+            1,
+            "{query}: {written}"
+        );
+        assert!(
+            written.contains(r#""past":"partial""#),
+            "{query}: {written}"
+        );
+        assert!(!written.contains("on_empty"), "{query}: {written}");
+        for column in columns {
+            assert!(written.contains(column), "{query}: {column} in {written}");
+        }
+    }
+}
+
 /// A count, a number or an array under the name of a key would take the key's place, so the
 /// call is asked of the vendor. A text collected from the key's own field is the key.
 #[test]

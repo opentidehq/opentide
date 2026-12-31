@@ -6428,6 +6428,48 @@
   ]
  },
  {
+  "name": "count() and max() in groupBy read a number as they do alone",
+  "query": "groupBy(u, function=[count(), max(n)])",
+  "covers": [
+   "function::groupBy",
+   "function::count",
+   "function::max"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-groupby.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "u": "b",
+     "n": true
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a",
+    "_count": 2,
+    "_max": 9007199254740993
+   },
+   {
+    "u": "b",
+    "_count": 1
+   }
+  ]
+ },
+ {
   "name": "a search with no aggregate keeps every event for the rule",
   "query": "n=*",
   "covers": [

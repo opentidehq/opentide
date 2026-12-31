@@ -2,4 +2,8 @@
 //! proves its stages; it declares its own modules, so that no two families edit one list.
 //!
 //! Only ghost code: a normal build has none of it.
+pub mod general;
+pub mod general_meant;
+pub mod general_rows;
 pub mod groups;
+pub mod members;

@@ -1,4 +1,8 @@
 //! An aggregate function that stands as a stage of its own: a `group` of all rows.
+#[cfg(verus_keep_ghost)]
+use super::super::flow::aggregates::members::{
+    lemma_in_all, lemma_in_extreme, lemma_in_values, says_in,
+};
 use opentide_core::ByteSpan;
 use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
@@ -458,6 +462,10 @@ impl Lowerer<'_> {
                 Some(of) => Some(of@),
                 None => None,
             })),
+            says_in(self.plans(), s, r.formal(), column_of(name@), count_said(match of {
+                Some(of) => Some(of@),
+                None => None,
+            })),
     )]
     pub(in crate::cql) fn count_aggregate(
         &self,
@@ -504,9 +512,11 @@ impl Lowerer<'_> {
                         |q: super::super::meaning::Asked| field(q, of@),
                     );
                     lemma_says_values(names, s, aggregate.formal(), column@, of@, term);
+                    lemma_in_values(names, s, aggregate.formal(), column@, of@, term);
                 }
                 None => {
                     lemma_says_all(names, s, aggregate.formal(), column@);
+                    lemma_in_all(names, s, aggregate.formal(), column@);
                 }
             }
         }
@@ -525,6 +535,7 @@ impl Lowerer<'_> {
             of@.len() > 0,
         ensures
             says_of(self.plans(), s, r.formal(), column_of(name@), says_extreme(of@, greatest)),
+            says_in(self.plans(), s, r.formal(), column_of(name@), says_extreme(of@, greatest)),
     )]
     pub(in crate::cql) fn extreme_aggregate(
         &self,
@@ -566,6 +577,7 @@ impl Lowerer<'_> {
                 },
             ));
             lemma_says_extreme(names, s, aggregate.formal(), column@, of@, number_g, greatest);
+            lemma_in_extreme(names, s, aggregate.formal(), column@, of@, number_g, greatest);
         }
         aggregate
     }
@@ -810,7 +822,9 @@ impl Lowerer<'_> {
             return;
         }
         if call.name.as_str() == "groupBy"
-            && (self.group_count_step(call, flow, at) || self.group_all_step(call, flow, at))
+            && (self.group_count_step(call, flow, at)
+                || self.group_all_step(call, flow, at)
+                || self.group_function_step(call, flow, at))
         {
             proof! {
                 let s = choose|s: Stage|
