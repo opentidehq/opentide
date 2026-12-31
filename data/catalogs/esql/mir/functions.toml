@@ -59,7 +59,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["cos"]
 gives = "double"
-term = '{"call": "cos", "args": [{"arg": 0}]}'
+term = '{"call": "cos", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/cos and Elasticsearch 9.5.6: null outside its domain"
 
@@ -67,7 +67,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["sin"]
 gives = "double"
-term = '{"call": "sin", "args": [{"arg": 0}]}'
+term = '{"call": "sin", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/sin and Elasticsearch 9.5.6: null outside its domain"
 
@@ -75,7 +75,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["tan"]
 gives = "double"
-term = '{"call": "tan", "args": [{"arg": 0}]}'
+term = '{"call": "tan", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/tan and Elasticsearch 9.5.6: null outside its domain"
 
@@ -91,7 +91,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["atan2"]
 gives = "double"
-term = '{"call": "atan2", "args": [{"arg": 0}, {"arg": 1}]}'
+term = '{"call": "atan2", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"call": "cast", "args": [{"arg": 1}], "to": "real"}]}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/atan2"
 
@@ -99,7 +99,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["sqrt"]
 gives = "double"
-term = '{"call": "sqrt", "args": [{"arg": 0}]}'
+term = '{"call": "sqrt", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}]}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/sqrt and Elasticsearch 9.5.6: null below 0"
 
@@ -107,7 +107,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["pow"]
 gives = "double"
-term = '{"call": "pow", "args": [{"arg": 0}, {"arg": 1}]}'
+term = '{"call": "pow", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"call": "cast", "args": [{"arg": 1}], "to": "real"}]}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/pow and Elasticsearch 9.5.6: null where the result is no number"
 
@@ -123,7 +123,7 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["log10"]
 gives = "double"
-term = '{"call": "log", "args": [{"arg": 0}], "base": 10}'
+term = '{"call": "log", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}], "base": 10}'
 status = "measured"
 source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/math-functions/log10 and Elasticsearch 9.5.6: null for 0 and less"
 
