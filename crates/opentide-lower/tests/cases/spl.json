@@ -9227,5 +9227,21 @@
       {"h": "ab", "k": 2},
       {"h": "b", "k": 5}
     ]
+  },
+  {
+    "name": "fillnull: the field that the rows are sorted by, twice, and a list",
+    "query": "index=main | eval k=if(n=\"\",null(),n) | sort 0 h | makemv delim=\",\" l | fillnull value=none k h k l | head 2 | table h k l",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::if", "eval::null", "command::sort", "command::makemv", "option::makemv:delim", "command::fillnull", "option::fillnull:value", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the page of fillnull: a field that a row lacks is given the value, and no row moves",
+    "events": [
+      {"fields": {"index": "main", "n": "1"}},
+      {"fields": {"index": "main", "h": "b", "n": "", "l": "x,y"}},
+      {"fields": {"index": "main", "h": "a", "n": "3"}}
+    ],
+    "rows": [
+      {"h": "a", "k": "3", "l": "none"},
+      {"h": "b", "k": "none", "l": ["x", "y"]}
+    ]
   }
 ]

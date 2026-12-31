@@ -72,6 +72,7 @@ impl Lowering<'_> {
                 Ok(made) => return made,
                 Err(table) => Err(table),
             },
+            Does::Fill(Some(names)) => super::filled::filled(of, names.as_slice(), table),
             Does::Rename(Some(pairs)) => super::renamed::renamed(self, pairs.as_slice(), table),
             _ => Err(table),
         };
@@ -690,39 +691,27 @@ impl Lowering<'_> {
         Ok(table)
     }
 
-    // unproved(pending #5244)
+    /// `fillnull` without names: every column, where the search says which there are.
+    // unproved(pending #5244): which columns it fills, and so what is known of them after it, is
+    // the environment's to say.
     fn fillnull(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let with = option(of, "value").unwrap_or("0").to_owned();
-        let Does::Fill(Some(names)) = &of.does else {
-            return Err(table);
-        };
-        let mut names = names.clone();
-        let table = if names.is_empty() {
-            table.all_known()
-        } else {
-            table
-        };
-        let every = names.is_empty() && table.closed;
-        if every {
-            names = table.columns.names().to_vec();
-        }
-        if names.is_empty() || names.iter().any(|n| n.is_empty() || n.contains('*')) {
+        if !matches!(&of.does, Does::Fill(Some(names)) if names.is_empty()) {
             return Err(table);
         }
-        // A field named twice is filled once.
-        let mut seen = std::collections::BTreeSet::new();
-        names.retain(|name| seen.insert(name.clone()));
-        let mut table = table;
+        let mut table = table.all_known();
+        let names = table.columns.names().to_vec();
+        if !table.closed || names.is_empty() || names.iter().any(|n| n.is_empty()) {
+            return Err(table);
+        }
         let mut set = Vec::new();
         for name in &names {
+            // A column that no row has a value in is none to Splunk, and is not filled.
+            let mut why = self.session.profile.unknown("fillnull");
+            why.id = format!("{}:{name}", why.id);
+            let text = Term::text(&with);
+            let filled = Term::open(&why, Term::constant(Constant::Missing), text);
             let of = self.field(name, &table).plain();
-            let mut filled = Term::text(&with);
-            if every {
-                // A column that no row has a value in is none to Splunk, and is not filled.
-                let mut why = self.session.profile.unknown("fillnull");
-                why.id = format!("{}:{name}", why.id);
-                filled = Term::open(&why, Term::constant(Constant::Missing), filled);
-            }
             set.push((own(name), Term::call("coalesce", vec![of, filled])));
         }
         for name in &names {

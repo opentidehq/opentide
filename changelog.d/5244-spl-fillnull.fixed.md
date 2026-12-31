@@ -1,0 +1,1 @@
+- **`opentide explain query` leaves SPL's `fillnull _time` to Splunk** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). A `fillnull` that names a time is a box: Splunk gives no time to an event that lacks one, and the translation did.

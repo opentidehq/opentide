@@ -15,7 +15,7 @@ mod called;
 mod called_said;
 mod calls;
 mod chain;
-mod choose;
+pub(in crate::spl) mod choose;
 #[cfg(verus_keep_ghost)]
 mod chosen_said;
 mod conditions;

@@ -38,6 +38,7 @@ use super::assigned::{eval_in_reach, told_eval};
 use super::columns::texts_of;
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
+use super::filled::told_fill;
 use super::flows::{
     asks_of, cols_of, flows, goes_on, is_among, is_row, lemma_aside_goes_on, lemma_asked,
     lemma_filtered_flow, lemma_flows_on, lemma_placed_flow, names,
@@ -67,6 +68,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Eval(Some(parts)) => told_eval(cols, parts@),
         Does::Columns(Columns { minus, names: Some(names) }) => (of.name@ == "table"@ || of.name@
             == "fields"@) && told_columns(cols, of.name@ == "table"@, minus, texts_of(names@)),
+        Does::Fill(Some(names)) => told_fill(cols, of, texts_of(names@)),
         Does::Rename(Some(pairs)) => told_rename(rename_items(pairs@)),
         _ => false,
     }

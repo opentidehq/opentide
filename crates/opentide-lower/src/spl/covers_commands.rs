@@ -9,6 +9,8 @@ use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::expression::{told_condition, told_covered};
 #[cfg(verus_keep_ghost)]
+use super::filled::told_fill;
+#[cfg(verus_keep_ghost)]
 use super::kept::told_columns;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
@@ -127,6 +129,24 @@ proof fn check_search(cols: Layout, of: Stage)
         stands(of, false),
         !stands(of, true),
 {
+}
+
+/// `fillnull a`, where `a` holds no times.
+proof fn check_fill(cols: Layout, of: Stage)
+    requires
+        of.does matches Does::Fill(Some(names)) && texts_of(names@) == seq!["a"@],
+        of.options@.len() == 0,
+        !cols.known.contains_key("a"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    reveal(told_fill);
+    reveal_strlit("a");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    assert("a"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
+    assert("a"@[0] == 'a');
 }
 
 } // verus!
