@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use super::numbers_said::{numbers_reached, of_one_number};
+use super::numbers_said::{bit_held, numbers_reached, of_bits, of_one_number};
 #[cfg(verus_keep_ghost)]
 use super::texts_said::place_written;
 #[cfg(verus_keep_ghost)]
@@ -11,7 +11,7 @@ use super::{Meant, checked, is_covered, told_condition, told_covered};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::calls::numbers::{candidates, rounded_count};
+use crate::spl::meaning::calls::numbers::{bit_operand, candidates, has_blank, rounded_count};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::Ty;
 #[cfg(verus_keep_ghost)]
@@ -47,7 +47,7 @@ macro_rules! names {
 verus! {
 
 /// The functions of numbers, of a field: `tonumber(a)` and the others of one argument,
-/// `round(a,2)`, `log(a,2)`, `atan2(a,b)`, `min(a,b)`, `max(a,b)` and `pi()`; and `isint(a)`,
+/// `round(a,2)`, `log(a,2)`, `atan2(a,b)`, `min(a,b)`, `max(a,b)`, `bit_and(a,b)` and its like and `pi()`; and `isint(a)`,
 /// a condition.
 #[verifier::spinoff_prover]
 proof fn check_numbers(cols: Layout, of: Expr)
@@ -56,8 +56,8 @@ proof fn check_numbers(cols: Layout, of: Expr)
             ||| args@.len() == 1 && of_one_number(name@) && args@[0].says is Field
             ||| args@.len() == 2 && (name@ == "round"@ || name@ == "log"@) && args@[0].says is Field
                 && args@[1].says is Number && place_written(args@[1]) == Some(2int)
-            ||| args@.len() == 2 && (name@ == "atan2"@ || name@ == "min"@ || name@ == "max"@)
-                && args@[0].says is Field && args@[1].says is Field
+            ||| args@.len() == 2 && (name@ == "atan2"@ || name@ == "min"@ || name@ == "max"@
+                || of_bits(name@)) && args@[0].says is Field && args@[1].says is Field
             ||| args@.len() == 0 && name@ == "pi"@
             ||| args@.len() == 1 && name@ == "isint"@ && args@[0].says is Field
         },
@@ -74,6 +74,41 @@ proof fn check_numbers(cols: Layout, of: Expr)
             assert(i == 0 || i == 1);
         }
     }
+}
+
+/// A field of 7 is an operand of the bits.
+#[verifier::spinoff_prover]
+proof fn check_operand()
+    ensures
+        ({
+            let a = Meant { v: Value::Str(seq!['7']), ty: Ty::Field };
+            bit_operand(a) is Some && bit_held(a)
+        }),
+{
+    let s = seq!['7'];
+    let v = Value::Str(s);
+    assert(one(v) == v);
+    reveal_with_fuel(leading, 2);
+    reveal_with_fuel(digits_value, 3);
+    assert(s.skip(1) =~= Seq::empty());
+    assert(s.drop_last() =~= Seq::empty());
+    assert(read_number(s) == Some(Value::Int(7)));
+    assert(!has_blank(s));
+}
+
+/// Something is said of `bit_and` of two of them.
+#[verifier::spinoff_prover]
+proof fn check_bits(written: Seq<Expr>)
+    ensures
+        ({
+            let a = Meant { v: Value::Str(seq!['7']), ty: Ty::Field };
+            numbers_reached("bit_and"@, seq![a, a], written)
+        }),
+{
+    hide(bit_operand);
+    hide(bit_held);
+    names!();
+    check_operand();
 }
 
 /// Something is said of `tonumber`, `abs`, `max` and `isint` of a field of 7, and of `round` of it.

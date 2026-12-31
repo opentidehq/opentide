@@ -6,7 +6,7 @@ use super::called_said::{calls_it, lemma_argument_taken, lemma_call_is, lemma_he
 #[cfg(verus_keep_ghost)]
 use super::doubles::{SIGN, lemma_same_double};
 #[cfg(verus_keep_ghost)]
-use super::extremes_said::are_held;
+use super::extremes_said::{are_held, is_held};
 #[cfg(verus_keep_ghost)]
 use super::number_calls::How;
 #[cfg(verus_keep_ghost)]
@@ -46,7 +46,7 @@ use crate::spl::meaning::values::typing::{Checked, call_type, column, function_c
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::{Ty, as_number, call_made, chosen, written_whole};
 #[cfg(verus_keep_ghost)]
-use crate::spl::meaning::{Layout, On};
+use crate::spl::meaning::{Layout, On, plain};
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Says};
 #[cfg(verus_keep_ghost)]
@@ -107,6 +107,18 @@ pub(in crate::spl) open spec fn is_computed(name: Text) -> bool {
     ||| name == "pi"@
     ||| name == "min"@
     ||| name == "max"@
+    ||| of_bits(name)
+}
+
+/// The functions of the bits of two numbers.
+pub(in crate::spl) open spec fn of_bits(name: Text) -> bool {
+    name == "bit_and"@ || name == "bit_or"@ || name == "bit_xor"@
+}
+
+/// Whether a number that a bit function reads is held, and no address, which no field of
+/// Splunk is.
+pub(in crate::spl) open spec fn bit_held(a: Meant) -> bool {
+    is_held(a.v) && !(plain(a.v) is Ip)
 }
 
 /// The digits of `round` that are proved: 10 to the power of more is no whole number of a
@@ -127,6 +139,7 @@ pub(in crate::spl) open spec fn is_number_call(name: Text, args: Seq<Expr>) -> b
     ||| name == "log"@ && args.len() == 2 && base_held(args[1])
     ||| name == "atan2"@ && args.len() == 2
     ||| name == "pi"@ && args.len() == 0
+    ||| of_bits(name) && args.len() == 2
 }
 
 /// The digits that `round` is asked for.
@@ -161,6 +174,7 @@ pub(in crate::spl) open spec fn numbers_reached(
             bits,
         ) && bits != SIGN)
         &&& name == "min"@ || name == "max"@ ==> are_held(args)
+        &&& of_bits(name) && args.len() == 2 ==> bit_held(args[0]) && bit_held(args[1])
     }
 }
 
@@ -240,7 +254,7 @@ proof fn lemma_no_other(name: Text)
         is_one(name),
 {
     letters!["tonumber" "round" "abs" "floor" "ceil" "ceiling" "ln" "log" "sqrt" "sin" "cos" "tan"
-        "asin" "acos" "atan" "atan2" "pi" "min" "max" "mvfilter" "mvmap" "split" "if" "case" "validate"
+        "asin" "acos" "atan" "atan2" "pi" "min" "max" "bit_and" "bit_or" "bit_xor" "mvfilter" "mvmap" "split" "if" "case" "validate"
         "coalesce" "ifnull" "nullif" "len" "length" "lower" "ltrim" "md5" "replace" "rtrim" "sha1"
         "sha256" "sha512" "substr" "tostring" "trim" "upper" "urldecode" "mvappend" "mvcount"
         "mvdedup" "mvfind" "mvindex" "mvjoin" "mvsort" "mvzip" "isint" "isnum" "isstr" "like"
@@ -256,7 +270,7 @@ proof fn lemma_chooses_none(name: Text, args: Seq<Meant>)
         chosen(name, args) is None,
 {
     letters!["tonumber" "round" "abs" "floor" "ceil" "ceiling" "ln" "log" "sqrt" "sin" "cos" "tan"
-        "asin" "acos" "atan" "atan2" "pi" "min" "max" "isnull" "isnotnull" "if" "case" "validate" "coalesce"
+        "asin" "acos" "atan" "atan2" "pi" "min" "max" "bit_and" "bit_or" "bit_xor" "isnull" "isnotnull" "if" "case" "validate" "coalesce"
         "ifnull" "nullif" "null" "true" "false"];
 }
 
@@ -304,7 +318,7 @@ proof fn lemma_how_gives(how: How, name: Text, args: Seq<Meant>, written: Seq<Ex
     hide(rounded_count);
     reveal(How::gives);
     letters!["tonumber" "round" "abs" "floor" "ceil" "ceiling" "ln" "log" "sqrt" "sin" "cos" "tan"
-        "asin" "acos" "atan" "atan2" "pi" "min" "max"];
+        "asin" "acos" "atan" "atan2" "pi" "min" "max" "bit_and" "bit_or" "bit_xor"];
 }
 
 /// What is known of it before there is a row.
@@ -321,7 +335,7 @@ proof fn lemma_column(name: Text, args: Seq<Expr>)
     letters!["isnull" "isnotnull" "isnum" "isint" "isstr" "isbool" "isarray" "isdouble" "isjson"
         "ismv" "isobject" "json_has_key_exact" "like" "match" "cidrmatch" "searchmatch" "true"
         "false" "in" "abs" "ceil" "ceiling" "floor" "ln" "sqrt" "sin" "cos" "tan" "asin" "acos"
-        "atan" "tonumber" "atan2" "pi" "round" "log"];
+        "atan" "tonumber" "atan2" "pi" "round" "log" "bit_and" "bit_or" "bit_xor"];
 }
 
 /// The type that Splunk's check finds of it.
@@ -338,7 +352,7 @@ proof fn lemma_type(name: Text, args: Seq<Expr>)
         "lower" "upper" "trim" "ltrim" "rtrim" "substr" "replace" "urldecode" "mvjoin" "mvindex"
         "mvdedup" "mvsort" "mvappend" "mvmap" "mvfilter" "tostring" "printf" "md5" "sha1" "sha256"
         "sha512" "strftime" "validate" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "sin" "cos"
-        "tan" "asin" "acos" "atan" "tonumber" "atan2" "pi" "round"];
+        "tan" "asin" "acos" "atan" "tonumber" "atan2" "pi" "round" "bit_and" "bit_or" "bit_xor"];
 }
 
 /// What is known of such a call.

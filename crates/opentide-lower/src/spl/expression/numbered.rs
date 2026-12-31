@@ -167,7 +167,7 @@ proof fn lemma_read(of: Of, args: formal::Json, f: means::Function)
 }
 
 /// A number is read from the one value that a value is.
-proof fn lemma_number_of_one(v: Value)
+pub(super) proof fn lemma_number_of_one(v: Value)
     ensures
         number(one(v)) == number(v),
         number(v) matches Some(x) ==> number(x) == Some(x) && one(x) == x && (x is Int

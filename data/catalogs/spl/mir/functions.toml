@@ -575,27 +575,24 @@ source = "Splunk 10.6.1: `max(z, h, s)` of 010, 2.50, aBc â†’ aBc, `min(z, 9)` â
 [[row]]
 of = "eval"
 names = ["bit_and"]
-takes = ["any", "any"]
 gives = "count"
-term = '{"call": "bit_and", "args": [{"arg": 0}, {"arg": 1}]}'
+code = "the bits set in both, of two whole numbers from 0 below 2^53, of a field without the spaces at its ends; nothing where one is no such number"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
 
 [[row]]
 of = "eval"
 names = ["bit_or"]
-takes = ["any", "any"]
 gives = "count"
-term = '{"call": "bit_or", "args": [{"arg": 0}, {"arg": 1}]}'
+code = "the bits set in either, of two whole numbers from 0 below 2^53, of a field without the spaces at its ends; nothing where one is no such number"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
 
 [[row]]
 of = "eval"
 names = ["bit_xor"]
-takes = ["any", "any"]
 gives = "count"
-term = '{"call": "bit_xor", "args": [{"arg": 0}, {"arg": 1}]}'
+code = "the bits set in one of the two, of two whole numbers from 0 below 2^53, of a field without the spaces at its ends; nothing where one is no such number"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/BitFunctions; more than two arguments are a box"
 

@@ -8993,5 +8993,18 @@
       {"x": "-Infinity", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0},
       {"x": "123456789012345678901234567890", "a": 1, "b": 0, "c": 0, "d": 0, "e": 1, "f": 1, "g": 0}
     ]
+  },
+  {
+    "name": "function: the bits of two numbers",
+    "query": "index=main | makemv delim=\",\" l | eval a=bit_and(n,3), b=bit_or(n,0), c=bit_xor(5,1), d=bit_and(t,1), e=bit_and(u,1), f=bit_or(g,0), h=bit_and(k,1), i=bit_and(gone,1), j=bit_or(o,0), m=bit_or(l,0), p=if(isint(bit_or(n,0)),1,0) | table a b c d e f h i j m p",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::bit_and", "eval::bit_or", "eval::bit_xor", "eval::isint", "eval::if"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a bit function reads a field without the spaces at its ends, and gives nothing for 2.5, for -1 and for 2^53",
+    "events": [
+      {"fields": {"index": "main", "n": " 7 ", "t": "2.5", "u": "-1", "g": "9007199254740992", "k": "9007199254740991", "o": "1e1", "l": "1,2"}}
+    ],
+    "rows": [
+      {"a": 3, "b": 7, "c": 4, "h": 1, "j": 10, "p": 1}
+    ]
   }
 ]

@@ -110,7 +110,7 @@ fn one_of_these(name: &str) -> Option<Of> {
 #[verus_spec(r =>
     ensures
         r matches Some(how) ==> how.names(name@, args@) && args@.len() > 0,
-        r is None && is_number_call(name@, args@) ==> name@ == "atan2"@ && args@.len() == 2 || name@ == "pi"@ && args@.len() == 0,
+        r is None && is_number_call(name@, args@) ==> name@ == "atan2"@ && args@.len() == 2 || name@ == "pi"@ && args@.len() == 0 || super::numbers_said::of_bits(name@) && args@.len() == 2,
 )]
 pub(super) fn how_of(name: &str, args: &[Expr]) -> Option<How> {
     if name == "round" && args.len() == 2 {
@@ -337,7 +337,7 @@ fn term_of(how: How, x: &Val) -> Term {
         r.whole_of is None,
         r.check.says() == Checked::Num,
 )]
-fn as_number(term: Term, whole: bool) -> Val {
+pub(super) fn as_number(term: Term, whole: bool) -> Val {
     let made = Val::made(term, Kind::Num);
     Val {
         term: made.term,

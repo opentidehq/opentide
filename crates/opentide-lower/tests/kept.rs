@@ -1572,6 +1572,7 @@ fn spl_cuts_calls_within_calls() {
         ("round(", ",2)"),
         ("abs(", ")"),
         ("max(", ",1)"),
+        ("bit_or(", ",1)"),
         ("if(isint(", "),u,\"x\")"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {

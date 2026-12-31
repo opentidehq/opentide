@@ -5,6 +5,7 @@ use super::addresses::{has_slash, within};
 use super::addresses::{is_cidr, lemma_cidr_said, lemma_no_network_said};
 #[cfg(verus_keep_ghost)]
 use super::among::{is_among, told_among};
+use super::bits::bits_of;
 #[cfg(verus_keep_ghost)]
 use super::called_said::{
     asks_one, calls_it, condition_of, is_question, lemma_argument_smaller,
@@ -928,6 +929,9 @@ impl Lowering<'_> {
             proof! { assert(args@ =~= seq![args@[0], args@[1]]); }
             if name.as_str() == "nullif" {
                 return Made::Value(self.nullif_call(of, &args[0], &args[1], table));
+            }
+            if let Some(how) = bits_of(name.as_str()) {
+                return Made::Value(self.bits_call(of, how, args.as_slice(), table));
             }
             if name.as_str() == "atan2" {
                 return Made::Value(self.angle_call(of, &args[0], &args[1], table));

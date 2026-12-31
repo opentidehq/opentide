@@ -9,6 +9,7 @@ mod among;
 #[cfg(verus_keep_ghost)]
 mod among_said;
 mod arms;
+mod bits;
 mod called;
 #[cfg(verus_keep_ghost)]
 mod called_said;
