@@ -634,7 +634,12 @@ pub open spec fn open_object(of: formal::Json, why: Unknown) -> formal::Json {
 /// An open term is read as one: it has no key of another kind of term. Both
 /// lemmas below share this, so that the chain of kinds is walked once, with no
 /// reader but that of terms revealed.
-pub(crate) proof fn lemma_open_read(r: form::Readers, of: formal::Json, why: Unknown, x: means::Term)
+pub(crate) proof fn lemma_open_read(
+    r: form::Readers,
+    of: formal::Json,
+    why: Unknown,
+    x: means::Term,
+)
     requires
         form::term_form(r, open_object(of, why)) == Some(x),
     ensures
