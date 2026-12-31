@@ -365,7 +365,7 @@ spec fn is_one_or_more(v: Value) -> bool {
     }
 }
 
-proof fn lemma_two_to_add(a: nat, b: nat)
+pub(super) proof fn lemma_two_to_add(a: nat, b: nat)
     ensures
         two_to(a + b) == two_to(a) * two_to(b),
     decreases a,
@@ -739,6 +739,17 @@ fn is_past_whole(x: f64) -> bool {
     bits & !MINUS >= 0x4340_0000_0000_0000
 }
 
+/// Whether a number is so large that it stands otherwise beside a whole number when both
+/// are read as doubles.
+#[verus_spec(r => ensures r == meaning::conditions::past_doubles(itself(literal.means())))]
+pub(super) fn is_large(literal: &Literal) -> bool {
+    match literal {
+        Literal::Int(n) => is_past_whole(real(*n)),
+        Literal::Real(x, _) => is_past_whole(*x),
+        _ => false,
+    }
+}
+
 /// Whether a text begins with a `-`.
 #[verus_spec(r => ensures r == (text@.len() > 0 && text@[0] == '-'))]
 fn is_negative_text(text: &str) -> bool {
@@ -825,7 +836,7 @@ pub(super) fn rounded(x: f64) -> Option<i64> {
 
 verus! {
 
-proof fn lemma_two_to_above(n: nat)
+pub(super) proof fn lemma_two_to_above(n: nat)
     ensures
         two_to(n) > 0,
     decreases n,
@@ -1031,6 +1042,17 @@ pub(super) fn as_indexed(kind: Kind, literal: Literal) -> Literal {
 }
 
 verus! {
+
+/// A literal with the other sign is the number so.
+proof fn lemma_negated(of: Written, to: Written)
+    requires
+        crate::eql::meaning::values::signed(true, Some(of)) == Some(to),
+        of is Int || of is Real,
+        of matches Written::Int(n) ==> -0x8000_0000_0000_0000 < n < 0x8000_0000_0000_0000,
+    ensures
+        itself(to) == crate::eql::meaning::values::negated(itself(of)),
+{
+}
 
 /// What `nearest` gives is finite.
 pub(super) proof fn lemma_nearest_finite(n: int, d: int)
@@ -1653,6 +1675,7 @@ impl Lower<'_> {
     /// `d == 1.0 / 49`, which holds where the product is not 1.
     #[verus_spec(r =>
         ensures
+            r matches Some(Over::Compared(of, _, to)) ==> is_smaller_than(*of, *left) && is_sound(to),
             forall|q: Asked, w: World, at: Scope|
                 #![trigger self.fits(q, w, at)]
                 self.fits(q, w, at) ==> says_step(
@@ -1669,6 +1692,21 @@ impl Lower<'_> {
         right: &Expr,
         literal: Option<&Literal>,
     ) -> Option<Over<'e>> {
+        proof! {
+            lemma_parts_smaller(*left);
+            if let Says::Math(first, rest) = &left.says {
+                assert(parts_of(*left)[0] == **first);
+                if rest@.len() > 0 {
+                    assert(parts_of(*left)[1] == rest@[0].1);
+                }
+            }
+            if let Says::Call { args, .. } = &left.says {
+                if args@.len() == 2 {
+                    assert(parts_of(*left)[0] == args@[0]);
+                    assert(parts_of(*left)[1] == args@[1]);
+                }
+            }
+        }
         match &left.says {
             Says::Math(first, rest) => {
                 if rest.len() == 1 {
@@ -1686,6 +1724,49 @@ impl Lower<'_> {
                 _ => None,
             },
             _ => None,
+        }
+    }
+
+    /// Whether what Elasticsearch asks of a side beside a number is not said here: what a
+    /// factor that goes over leaves, or a computed value beside a number of 2^53 or more.
+    #[verus_spec(r =>
+        requires
+            literal is Int || literal is Real,
+            literal != Literal::Int(i64::MIN),
+            is_sound(*literal),
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> r == meaning::conditions::unsaid(
+                    q,
+                    *left,
+                    double_typed(q, *right),
+                    itself(literal.means()),
+                ),
+        decreases left,
+    )]
+    pub(super) fn is_unsaid(&self, left: &Expr, right: &Expr, literal: &Literal) -> bool {
+        proof! { lemma_parts_smaller(*left); }
+        proof_decl! { let ghost number = literal.means(); }
+        if let Says::Signed { minus, of } = &left.says {
+            if !minus {
+                return self.is_unsaid(of, right, literal);
+            }
+            return match literal.negative() {
+                Some(literal) => {
+                    proof! { lemma_negated(number, literal.means()); }
+                    self.is_unsaid(of, right, &literal)
+                }
+                None => true,
+            };
+        }
+        let over = self.taken_over(left, Sign::Eq, right, Some(literal));
+        match over {
+            Some(Over::Compared(of, _, to)) => {
+                !matches!(to, Literal::Real(..)) || self.is_unsaid(of, right, &to)
+            }
+            Some(Over::Unsaid) => true,
+            None => !matches!(left.says, Says::Field { .. }) && is_large(literal),
         }
     }
 
@@ -1777,6 +1858,7 @@ impl Lower<'_> {
     /// The same of one `*` or `/`.
     #[verus_spec(r =>
         ensures
+            r matches Some(Over::Compared(of, _, to)) ==> (*of == *first || *of == *next) && is_sound(to),
             !(calc is Multiply || calc is Divide) ==> r is None,
             calc is Multiply || calc is Divide ==> forall|q: Asked, w: World, at: Scope|
                 #![trigger self.fits(q, w, at)]

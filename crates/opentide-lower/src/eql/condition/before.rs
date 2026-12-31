@@ -1561,6 +1561,7 @@ proof fn lemma_read_one(field: Expr, start: Lower, read: Lower)
 
 /// An order with `null` of a side that is no condition and whose arithmetic is
 /// followed: what it asks of the field, where an index has one it reads.
+#[verifier::spinoff_prover]
 proof fn lemma_order_answer(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: Sign, null: Expr)
     requires
         null_before(null),
@@ -1581,6 +1582,17 @@ proof fn lemma_order_answer(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign:
             }
         },
 {
+    hide(boxed_run);
+    hide(meaning::conditions::computed_beside);
+    hide(meaning::conditions::computed_constant);
+    hide(meaning::conditions::twice_box);
+    hide(meaning::conditions::moved);
+    hide(meaning::conditions::plain);
+    hide(nulled);
+    hide(unsure_sum);
+    hide(mapped_in);
+    lemma_planned_as_null(null);
+    lemma_planned_literal(null);
     lemma_order_unboxed(q, whole, of, sign, null);
     assert(planned(q, null) == Value::Missing) by {
         lemma_planned_as_null(null);

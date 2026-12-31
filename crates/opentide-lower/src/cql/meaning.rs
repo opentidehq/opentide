@@ -1447,12 +1447,14 @@ pub open spec fn element_name(var: Text) -> Text {
 }
 
 /// What is asked inside a list function that looks at one element, by the name
-/// the query gives it.
+/// the query gives it. Free text there would search the element, or the event: no page
+/// says which, so the event is out of reach.
 pub open spec fn bound(q: Asked, var: Text, v: Value) -> Asked {
     Asked {
         cols: Layout {
             elements: q.cols.elements.insert(var, element_name(var)),
             around: q.cols.around.push(var),
+            event: Event::Lost,
             ..q.cols
         },
         held: q.held.insert(element_name(var), v),
@@ -1711,16 +1713,25 @@ pub open spec fn exists_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat) -> Op
     } else {
         match (array_name(q, args), literal_of(q, args, "var"@), argument(args, "condition"@)) {
             (Some(array), Some(var), Some(condition)) => Some(
-                exists|i: int|
-                    (#[trigger] element(q, array, i)) matches Some(v) && passes_condition(
-                        bound(q, var, v),
-                        condition,
-                        depth + 1,
-                    ),
+                some_meets(q, array, passed_by(q, var, condition, depth + 1)),
             ),
             _ => None,
         }
     }
+}
+
+/// What a condition says of an element, which it calls `var`.
+pub open spec fn passed_by(q: Asked, var: Text, condition: Arg, depth: nat) -> spec_fn(
+    Value,
+) -> bool
+    decreases room(depth), 10nat, 0nat,
+{
+    |v: Value| passes_condition(bound(q, var, v), condition, depth)
+}
+
+/// Whether some element of an array is one that `meets` holds of.
+pub open spec fn some_meets(q: Asked, array: Text, meets: spec_fn(Value) -> bool) -> bool {
+    exists|i: int| (#[trigger] element(q, array, i)) matches Some(v) && meets(v)
 }
 
 /// Whether the condition of a list function holds: a pipeline of filters, or an

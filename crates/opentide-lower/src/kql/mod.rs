@@ -33,6 +33,8 @@ mod literal;
 #[cfg(verus_keep_ghost)]
 pub(super) mod meaning;
 #[cfg(verus_keep_ghost)]
+mod member;
+#[cfg(verus_keep_ghost)]
 mod minus;
 mod outline;
 mod own;

@@ -658,7 +658,13 @@ pub(super) proof fn lemma_every_of(
 }
 
 /// The same of `any_of`, where one does.
-proof fn lemma_some_of(w: World, r: Predicate, of: Seq<Predicate>, at: Scope, hold: Seq<bool>)
+pub(super) proof fn lemma_some_of(
+    w: World,
+    r: Predicate,
+    of: Seq<Predicate>,
+    at: Scope,
+    hold: Seq<bool>,
+)
     requires
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> one_of(p, of),
         of.len() == hold.len(),
