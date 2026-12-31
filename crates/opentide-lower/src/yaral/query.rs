@@ -3,8 +3,9 @@
 //! after them.
 //!
 //! What is proved: `assemble` gives a box, or the plan of `whole::is_plan_of`, with what `outcome`
-//! and `condition` make of the lines of the query, in their order; and what `match_names`,
-//! `assignment` and `bare_variable` read. The rest of the file is pending #5246.
+//! and `condition` make of the lines of the query, in their order, by the keys, the window and
+//! the lowering that `read_first` gives (`is_made_of`); and what `match_names`, `assignment` and
+//! `bare_variable` read. The rest of the file is pending #5246.
 
 #[cfg(verus_keep_ghost)]
 use super::spelled::written_of_path;
@@ -349,11 +350,35 @@ struct Read<'p> {
     grouped: bool,
 }
 
+verus! {
+
+/// What `Lowering::read_first` gives of a query, and the lowering that it leaves: its name alone.
+/// Nothing is known of it, so a theorem that needs more of it asks that.
+uninterp spec fn is_read(before: Lowering, query: Query, after: Lowering, read: Read) -> bool;
+
+/// Whether the lowering before `outcome`, the keys, the window and whether the query groups are
+/// those that `Lowering::read_first` gave of the query.
+pub(super) closed spec fn is_made_of(before: Lowering, made: Made, query: Query) -> bool {
+    exists|read: Read|
+        {
+            &&& #[trigger] is_read(before, query, made.first, read)
+            &&& made.grouped == read.grouped
+            &&& made.keys == read.rest.keys@
+            &&& made.window == read.rest.window
+        }
+}
+
+} // verus!
+
 #[verus_verify]
 impl<'a> Lowering<'a, '_> {
     /// Reads all of a query before its `outcome`.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing, and `is_read` is just a name for what it gives
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            is_read(*old(self), *parts, *final(self), r),
+    )]
     fn read_first(&mut self, parts: &'a Query) -> Read<'a> {
         self.scan(parts);
         self.read_setup(parts);
@@ -420,16 +445,17 @@ impl<'a> Lowering<'a, '_> {
 #[verus_spec(r =>
     ensures
         is_a_box(r.0.formal()) || exists|of: Whole, made: Made| #[trigger]
-            is_plan_of(of, made, r.0.formal(), *parts),
+            is_plan_of(of, made, r.0.formal(), *parts) && is_made_of(*old(l), made, *parts),
 )]
 pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
+    let read = l.read_first(parts);
+    proof_decl! { let ghost (first, given) = (*l, read); }
     let Read {
         names,
         events,
         rest,
         grouped,
-    } = l.read_first(parts);
-    proof_decl! { let ghost first = *l; }
+    } = read;
     let outcomes = l.outcome(parts, !rest.keys.is_empty(), grouped);
     proof_decl! { let ghost then = *l; }
     let condition = l.condition(parts, grouped);
@@ -447,6 +473,8 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
     }
     proof! {
         lemma_made(made, then, *parts);
+        assert(is_read(*old(l), *parts, made.first, given));
+        assert(is_made_of(*old(l), made, *parts));
     }
     let stage = l.stage_of(parts, names.as_slice(), rest.window.as_ref());
     let plan = l.materialize(parts, events, rest, outcomes, condition, grouped);
