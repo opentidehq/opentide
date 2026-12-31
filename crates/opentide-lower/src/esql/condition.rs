@@ -1795,7 +1795,8 @@ fn ruled_out(
 /// The predicate a term is, where it is one.
 #[verus_spec(r =>
     ensures
-        get(term.formal(), "bool"@) is None ==> r is None,
+        r is None <==> get(term.formal(), "bool"@) is None,
+        r matches Some(p) ==> get(term.formal(), "bool"@) == Some(p.formal()),
 )]
 fn unwrapped(term: &Term) -> Option<Predicate> {
     let of = under(term.draft(), "bool")?;
@@ -1832,9 +1833,12 @@ fn constant_condition(term: &Term) -> Option<Predicate> {
 
 /// A value as a condition: `true` and `false`, and unknown for any other, a
 /// text such as `"yes"` and a list of several among them. A term that is a
-/// predicate as a value is taken out of it, of which nothing is said.
+/// predicate as a value is taken out of it.
 #[verus_spec(r =>
     ensures
+        get(of.term.formal(), "bool"@) is Some ==> get(of.term.formal(), "bool"@) == Some(
+            r.formal(),
+        ),
         get(of.term.formal(), "bool"@) is None ==> forall|w: World, at: Scope, v: Value|
             #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
             const_agrees(of.term.formal(), v) && stays_worth(w, of.term, at, v) ==> stays_truth(
