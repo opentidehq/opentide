@@ -650,12 +650,24 @@ impl Lowering<'_, '_> {
             let one = self.profile.unknown("median_pick");
             made = Term::open(&one, made, upper).at(place, self.session.via());
         }
+        // Both functions give floats, of whole numbers too.
+        let float = name == "window.range" || name == "window.median";
         let zeroed = |this: &Self, made: Term| {
+            let made = if float {
+                crate::cast::number(made).at(place, this.session.via())
+            } else {
+                made
+            };
             if !ignores {
                 return made;
             }
             // What is left of a group of zeros alone is zero.
-            let zero = Term::constant(Constant::Int(0)).at(place, this.session.via());
+            let zero = Term::constant(if float {
+                Constant::Real(0.0)
+            } else {
+                Constant::Int(0)
+            });
+            let zero = zero.at(place, this.session.via());
             Term::call("coalesce", vec![made, zero]).at(place, this.session.via())
         };
         made = zeroed(self, made);

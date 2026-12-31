@@ -4,9 +4,9 @@
 //! What is proved: the value at half the rank of an odd count of numbers, which `percentile`
 //! gives by its nearest method in whatever order it reads them, is as a float the middle one
 //! that the pages have ([`lemma_middle`]); and the least and the greatest as floats are the two
-//! elements of the pages' range ([`lemma_range`]). The lowering gives the values as they are, so
-//! a whole number stays one where the pages have a float. Of an even count the pages leave the
-//! median open. How `outcome` puts the two aggregates of each together is not proved.
+//! elements of the pages' range ([`lemma_range`]). Of an even count the pages leave the median
+//! open. That `outcome` casts the values to floats, and how it puts the two aggregates of each
+//! together, is not proved.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::aggregate::{percentile, summed};

@@ -5,3 +5,4 @@
   - A match without a value for a `match` variable is no detection, where it gave one with an empty variable.
   - A rule with two event variables says that no page tells whether one event can be both (`yaral:same_event`), where it always let it.
   - A detection of a composite rule is in each hop window that its own time window overlaps, not only in those of its time. Whether that holds of the other windows is open.
+  - `window.median` and `window.range` give floats, of whole numbers too.
