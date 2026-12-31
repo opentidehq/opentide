@@ -3330,6 +3330,7 @@ proof fn lemma_and_said(q: Asked, of: Expr, parts: Seq<Expr>, choosing: bool)
 }
 
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_and_where(q: Asked, of: Expr, parts: Seq<Expr>)
     requires
         of.says matches Says::All(list) && list@ == parts,

@@ -677,6 +677,7 @@ proof fn lemma_field_rows(t: Told, cols: Columns, stats: Stats, i: int, rows: Ta
 /// `STATS` reads of each row: it is one of those that a node of the `STATS`
 /// ([`super::stats_proof::is_stats_node`]) has.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 pub(super) proof fn lemma_call_reads(
     l: Lower<'_>,
     of: Written,

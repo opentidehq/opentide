@@ -125,6 +125,7 @@ pub(super) proof fn lemma_precision_typed(cols: Columns, of: Expr)
     reveal_with_fuel(super::fits::everywhere, 2);
     reveal(super::fits::agrees_period);
     reveal(super::fits_call::agrees_call_types);
+    reveal(super::networks::agrees_network_types);
 }
 
 /// How many different values a `COUNT_DISTINCT` counts one by one: its precision, 40,000 at
