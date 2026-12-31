@@ -114,6 +114,16 @@ fn stages(text: &str) -> Option<Vec<&str>> {
     Some(out)
 }
 
+/// Whether `text` ends in a `|` or a `[`, which a stage cannot follow as an empty one. One
+/// a backslash escapes is part of its word (Splunk's "Backslashes": `\` escapes quotation
+/// marks, pipes and itself), so `\||` is the word `\|`, a pipe and an empty stage (#5591).
+fn ends_with_an_opener(text: &str) -> bool {
+    text.strip_suffix(['|', '[']).is_some_and(|head| {
+        let backslashes = head.len() - head.trim_end_matches('\\').len();
+        backslashes.is_multiple_of(2)
+    })
+}
+
 /// `findings`: the module header's first check.
 fn findings_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Option<String> {
     let lines = LineIndex::new(text);
@@ -124,7 +134,7 @@ fn findings_fault(text: &str, diagnostics: &[Diagnostic], parses: bool) -> Optio
                 .get(..lines.offset(d.range.start))
                 .unwrap_or_default()
                 .trim_end();
-            if what != "|" || before.is_empty() || before.ends_with(['|', '[']) {
+            if what != "|" || before.is_empty() || ends_with_an_opener(before) {
                 return Some(format!(
                     "an empty stage covers `{what}`, after `{}`",
                     before.chars().rev().take(12).collect::<String>()
@@ -1105,6 +1115,26 @@ mod tests {
         ] {
             assert_eq!(sourcetypes(text), None, "{why}: {text}");
         }
+    }
+
+    /// A `\|` or `\[` is part of its word, so the `|` after it follows a stage (#5591).
+    #[test]
+    fn an_empty_stage_may_follow_an_escaped_pipe() {
+        for text in ["\\||", "a \\[|", "\\\\\\||"] {
+            let analyzed = opentide_spl::analyze(text);
+            assert_eq!(
+                findings_fault(text, &analyzed.diagnostics, false),
+                None,
+                "{text}"
+            );
+        }
+        assert!(ends_with_an_opener("a |"));
+        assert!(
+            ends_with_an_opener("a \\\\|"),
+            "the backslash is the escaped one"
+        );
+        assert!(ends_with_an_opener("a ["));
+        assert!(!ends_with_an_opener("a \\|"));
     }
 
     #[test]

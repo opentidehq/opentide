@@ -5,7 +5,9 @@
 //! - `findings`: the outer analysis has each finding of the inner query's own
 //!   engine, with its code and message, on the bytes of the string that write what
 //!   it covers, and no other finding of that language there; and its suggestion,
-//!   read back from the string, is the inner one.
+//!   read back from the string, is the inner one. But a hint where the outer
+//!   analysis has an ECS error is not said: it gives way to it, as in every
+//!   language checked against ECS (`opentide_ecs::merge`).
 //! - `cursor`: at the byte that writes byte `k` of the query, `query_at` answers
 //!   the language, the whole query and `k`; hover and completion there are the
 //!   inner query's own.
@@ -13,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use opentide_analysis::{LanguageId, MemoryWorkspace};
-use opentide_core::{Diagnostic, LineIndex, codes};
+use opentide_core::{Diagnostic, LineIndex, Severity, codes};
 use opentide_esql::{SyntaxKind as K, SyntaxNode};
 use opentide_lucene::Dialect;
 
@@ -182,6 +184,25 @@ fn outer(call: &Call, diagnostics: &[Diagnostic], lines: &LineIndex<'_>) -> BTre
     }))
 }
 
+/// The bytes each ECS error of the outer analysis covers.
+fn ecs_errors(diagnostics: &[Diagnostic], lines: &LineIndex<'_>) -> Vec<(usize, usize)> {
+    diagnostics
+        .iter()
+        .filter(|d| d.code.starts_with("ecs_") && d.severity == Severity::Error)
+        .map(|d| (lines.offset(d.range.start), lines.offset(d.range.end)))
+        .collect()
+}
+
+/// Whether `found` is a hint an ECS error of `errors` takes the place of: the two
+/// ranges share a byte, or are the same.
+fn gives_way(found: &Found, errors: &[(usize, usize)]) -> bool {
+    let (severity, start, end) = (found.1, found.3, found.4);
+    severity == Severity::Hint.as_str()
+        && errors
+            .iter()
+            .any(|&(from, to)| (start < to && from < end) || (start, end) == (from, to))
+}
+
 /// What `options`, a call's text after its string, says of the query: whether it runs
 /// leniently, and whether it names a default field. One option as the generator writes it is
 /// read; of any other text that names one, each answer it can mean is right.
@@ -215,9 +236,11 @@ fn findings_fault(
     lines: &LineIndex<'_>,
 ) -> Option<String> {
     let found = outer(call, diagnostics, lines);
+    let errors = ecs_errors(diagnostics, lines);
     let mut expected = Vec::new();
     for (lenient, default_field) in modes(&call.options) {
         let mut all = inner(call, lenient);
+        all.retain(|found, _| !gives_way(found, &errors));
         if default_field {
             all.retain(|found, _| {
                 found.0 != codes::KUERY_FREE_TEXT && found.0 != codes::LUCENE_BARE_TERM
@@ -305,13 +328,12 @@ pub(super) fn fault(text: &str, diagnostics: &[Diagnostic]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentide_core::Severity;
 
     fn found(text: &str) -> Vec<Diagnostic> {
         opentide_esql::analyze(text).diagnostics
     }
 
-    const QUERIES: [&str; 6] = [
+    const QUERIES: [&str; 7] = [
         // An escape and characters of two and four bytes before the finding.
         r#"FROM i | WHERE KQL("a:\"é😀\\\\x\" and b:1 or c:2")"#,
         r#"FROM i | WHERE kql("""a:"é" and b:1 or c:2""", {"boost": 1})"#,
@@ -320,6 +342,8 @@ mod tests {
         // The suggestion is written with its backslash escaped.
         r#"FROM i | WHERE KQL("a:\"C:\\\\\" or b:\"x\"")"#,
         r#"FROM i | WHERE KQL("") AND QSTR(/* c */ "x")"#,
+        // #5589: the hint on the `?` gives way to the ECS error at the value.
+        r#"FROM logs-* | WHERE KQL("client.nat.ip:p?apa and host.name:a?b")"#,
     ];
 
     #[test]
@@ -377,6 +401,21 @@ mod tests {
                 assert!(fault(text, &wrong).is_some(), "{text}: {wrong:?}");
             }
         }
+    }
+
+    /// #5589: only an ECS error takes a hint's place; without it the hint is missing.
+    #[test]
+    fn a_hint_is_left_out_only_where_an_ecs_error_takes_its_place() {
+        let text = r#"FROM logs-* | WHERE KQL("client.nat.ip:p?apa")"#;
+        let real = found(text);
+        assert!(real.iter().all(|d| d.code != codes::KUERY_QUESTION_MARK));
+        assert!(real.iter().any(|d| d.code == codes::ECS_TYPE_MISMATCH));
+        assert_eq!(fault(text, &real), None);
+        let without: Vec<Diagnostic> = real
+            .into_iter()
+            .filter(|d| d.code != codes::ECS_TYPE_MISMATCH)
+            .collect();
+        assert!(fault(text, &without).is_some());
     }
 
     /// A finding at another severity fails, and so does one an option written plainly

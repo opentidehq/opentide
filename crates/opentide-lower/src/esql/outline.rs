@@ -128,3 +128,53 @@ fn wraps(node: &SyntaxNode) -> bool {
             .count()
             == 1
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the session is told of a query: its stages and its connectives, each as the text
+    /// it is at.
+    fn told_of(query: &str) -> (Vec<String>, Vec<String>) {
+        let mut s = Session::new(super::super::profile(), query);
+        told(&mut s, query);
+        let text = |at: (usize, usize)| query.get(at.0..at.1).unwrap_or_default().to_owned();
+        let outline = s.outline();
+        let stages = outline.stages.iter().map(|&at| text(at)).collect();
+        let shapes = outline.shapes.iter().map(|one| {
+            let of: Vec<String> = one.of.iter().map(|&at| text(at)).collect();
+            format!("{:?} {} of {}", one.what, text(one.at), of.join(" | "))
+        });
+        (stages, shapes.collect())
+    }
+
+    /// Each `AND`, `OR` and `NOT` is told once, a chain as one, and each command is a stage.
+    #[test]
+    fn every_connective_and_stage_is_told_from_the_tree() {
+        let (stages, shapes) = told_of("FROM a | WHERE (x OR y) OR NOT (z AND w) | LIMIT 1");
+        assert_eq!(
+            stages,
+            ["FROM a", "WHERE (x OR y) OR NOT (z AND w)", "LIMIT 1"]
+        );
+        assert_eq!(
+            shapes,
+            [
+                "Any (x OR y) OR NOT (z AND w) of x | y | NOT (z AND w)",
+                "Not NOT (z AND w) of z AND w",
+                "All z AND w of z | w",
+            ]
+        );
+    }
+
+    /// A `FROM` of one subquery and no index is that subquery, which has its own stages; of two,
+    /// or beside an index, it is a stage too.
+    #[test]
+    fn a_from_that_only_wraps_a_subquery_is_no_stage() {
+        let (stages, _) = told_of("FROM (FROM a)");
+        assert_eq!(stages, ["FROM a"]);
+        let (stages, _) = told_of("FROM (FROM a), (FROM b)");
+        assert_eq!(stages, ["FROM (FROM a), (FROM b)", "FROM a", "FROM b"]);
+        let (stages, _) = told_of("FROM i, (FROM a)");
+        assert_eq!(stages, ["FROM i, (FROM a)", "FROM a"]);
+    }
+}

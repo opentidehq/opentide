@@ -275,6 +275,18 @@ fn between(comments: &Comments, text: &str, lexemes: &[ByteSpan]) -> &'static st
     }
 }
 
+/// Whether a backtick of the SPL `text` opens no comment and no macro: a lone one, or
+/// one in the raw text of a `TERM(`. A macro call runs from a backtick to the next one,
+/// so the first backtick of a comment put after it closes it: in `` TERM(`c ``` x ``` ``
+/// the call is `` `c ` `` and no comment is left (#5773).
+fn stray_backtick(text: &str, lexemes: &[ByteSpan]) -> bool {
+    lexemes.iter().any(|l| {
+        let token = cut(text, l.start, l.end);
+        let paired = token.len() > 1 && token.starts_with('`') && token.ends_with('`');
+        token.contains('`') && !paired && !token.starts_with(['"', '\''])
+    })
+}
+
 /// Whether `open`, which starts a comment that `close` ends, stands in `text`
 /// outside a comment, a regular expression and a quoted token: one that closes nowhere. It can start inside a token, as in
 /// ES|QL's `*/*`.
@@ -285,8 +297,17 @@ fn opens_nothing(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) 
             .checked_sub(1)
             .and_then(|i| lexemes.get(i))
             .map_or("", |l| cut(text, l.start, l.end));
-        let comment = token.starts_with("//") || token.starts_with(open) && token.ends_with(close);
-        let regex = token.len() > 1 && token.starts_with('/') && token.ends_with('/');
+        // The two marks of a comment are apart: `/*/` closes nothing.
+        let comment = token.starts_with("//")
+            || token.len() >= open.len() + close.len()
+                && token.starts_with(open)
+                && token.ends_with(close);
+        // What starts with the mark is no regular expression: `/*/` is raw text of an
+        // unknown ES|QL command, and a close put in would make it a comment (#5590).
+        let regex = token.len() > 1
+            && token.starts_with('/')
+            && token.ends_with('/')
+            && !token.starts_with(open);
         // A regular expression can be more than one token (CQL's): its slash is
         // escaped.
         let escaped = cut(text, 0, at).ends_with('\\');
@@ -294,19 +315,27 @@ fn opens_nothing(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) 
     })
 }
 
-/// Whether a comment of the EQL `text` runs on to a later close, where there is one:
-/// Elasticsearch nests comments, and reads `/* a /* b */` as one that holds a `/*`, or, with
-/// another close after it, as one that holds the comment `/* b */` (#5052).
-fn runs_on(text: &str, lexemes: &[ByteSpan], (open, close): (&str, &str)) -> bool {
-    lexemes.iter().any(|l| {
-        let token = cut(text, l.start, l.end);
-        let inner = token.matches(open).count().saturating_sub(1);
-        if !token.starts_with(open) || inner == 0 {
-            return false;
-        }
-        let more = format!("{token}{}", format!(" {close}").repeat(inner));
-        super::lexeme_spans(LanguageId::Eql, &more)
-            .is_none_or(|read| read.first().is_none_or(|first| first.end != token.len()))
+/// Whether a later close would move the end of a comment of the EQL or ES|QL
+/// `text`: Elasticsearch nests comments, and takes a `/*` inside one as a
+/// nested opener only while enough `*/` follow to close both. So `/* a /* b */`
+/// is a comment that holds a `/*`, and with a `*/` put after it, one that goes
+/// on to there (#5052). The closes put in here are one for each `/*` of the
+/// text, on a line of their own: no comment can take more (#5655).
+fn runs_on(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -> bool {
+    let openers = text.as_bytes().windows(2).filter(|w| w == b"/*").count();
+    if openers == 0 {
+        return false;
+    }
+    let more = format!("{text}\n{}", " */".repeat(openers));
+    let comments = |text: &str, lexemes: &[ByteSpan], until: usize| -> Vec<ByteSpan> {
+        lexemes
+            .iter()
+            .filter(|l| l.start < until && cut(text, l.start, l.end).starts_with("/*"))
+            .copied()
+            .collect()
+    };
+    super::lexeme_spans(language, &more).is_none_or(|read| {
+        comments(text, lexemes, text.len()) != comments(&more, &read, text.len())
     })
 }
 
@@ -319,7 +348,7 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
         }
     };
     let comments = comments(language);
-    let gaps = gaps(text, lexemes);
+    let gaps = gaps(language, text, lexemes);
     let body = between(&comments, text, lexemes);
     // A byte order mark is one at the start of the text only.
     let start = text.len() - text.trim_start_matches('\u{feff}').len();
@@ -350,9 +379,11 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
     }
     // The close of a comment put in would close an opening mark before it, which
     // the lexer reads as text while nothing closes it (`*/*`, #4868).
+    let nests = matches!(language, LanguageId::Eql | LanguageId::Esql);
     if let Some((open, close)) = comments.block.filter(|marks| {
         !(opens_nothing(text, lexemes, *marks)
-            || language == LanguageId::Eql && runs_on(text, lexemes, *marks))
+            || nests && runs_on(language, text, lexemes)
+            || language == LanguageId::Spl && stray_backtick(text, lexemes))
     }) {
         let edits = gaps
             .iter()
@@ -411,10 +442,23 @@ pub(super) fn rewrites(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -
     out
 }
 
-/// The lexemes that are blanks and line ends and nothing else.
-fn gaps(text: &str, lexemes: &[ByteSpan]) -> Vec<ByteSpan> {
+/// The lexemes that are blanks and line ends and nothing else, and between
+/// tokens: the body of a CQL regular expression is text, also when it is blank
+/// (`/ /` matches a space), and nothing can be put in it (#5654).
+fn gaps(language: LanguageId, text: &str, lexemes: &[ByteSpan]) -> Vec<ByteSpan> {
+    let regexes: BTreeSet<usize> = if language == LanguageId::Cql {
+        let body = opentide_cql::SyntaxKind::REGEX_PATTERN_TOKEN.raw();
+        opentide_cql::lexer::lex(text)
+            .iter()
+            .filter(|l| l.kind == body)
+            .map(|l| usize::from(l.range.start()))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let blank = |l: &&ByteSpan| {
         l.start < l.end
+            && !regexes.contains(&l.start)
             && cut(text, l.start, l.end)
                 .bytes()
                 .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
@@ -870,6 +914,20 @@ mod tests {
         }
     }
 
+    /// A lone backtick pairs with the first of a comment put after it, so an SPL text with
+    /// one gets no block comment (#5773).
+    #[test]
+    fn a_text_with_a_stray_backtick_gets_no_block_comment() {
+        for text in ["TERM(`c ", "index=a TERM(`venc b) c", "x TERM(a`) y"] {
+            let names = names(LanguageId::Spl, text);
+            assert!(!names.contains(&"block_comments"), "{text}: {names:?}");
+        }
+        for text in ["a `m` b", "a \"`\" b", "a ```c``` b"] {
+            let names = names(LanguageId::Spl, text);
+            assert!(names.contains(&"block_comments"), "{text}: {names:?}");
+        }
+    }
+
     #[test]
     fn a_token_is_left_as_it_is() {
         // The string holds a line end and blanks, and the text has a `\r`.
@@ -1062,7 +1120,8 @@ mod tests {
     /// #4868: the first comment put in closed the `/*` that nothing closed.
     #[test]
     fn a_text_with_an_open_comment_mark_gets_no_block_comment() {
-        for text in ["*/*| M", "FROM a | /* M"] {
+        // #5590: an unknown command's text holds `/*/`, which is no regular expression.
+        for text in ["*/*| M", "FROM a | /* M", "*/*/| 1"] {
             let names = names(LanguageId::Esql, text);
             assert!(!names.contains(&"block_comments"), "{text}: {names:?}");
             assert!(names.contains(&"line_comments"), "{text}: {names:?}");
@@ -1077,6 +1136,28 @@ mod tests {
         }
         let regex = "a = /x\\/*y/ | count()";
         assert!(names(LanguageId::Cql, regex).contains(&"block_comments"));
+    }
+
+    /// #5590: ES|QL nests comments as EQL does, so the close of a comment put in ended the
+    /// nested comment before it.
+    #[test]
+    fn a_nested_esql_comment_that_a_later_close_ends_gets_no_block_comment() {
+        for text in [
+            "* /* /* /* /* x */ | +IMIT 1",
+            "FROM a /* b /* c */ | LIMIT 1",
+            "FROM a | /* /* x */ */ LIMIT 1 /* /* y */",
+        ] {
+            let names = names(LanguageId::Esql, text);
+            assert!(!names.contains(&"block_comments"), "{text}: {names:?}");
+            assert!(names.contains(&"line_comments"), "{text}: {names:?}");
+        }
+        for text in [
+            "FROM a /* b */ | LIMIT 1",
+            "FROM a /* b /* c */ d */ | LIMIT 1",
+        ] {
+            let names = names(LanguageId::Esql, text);
+            assert!(names.contains(&"block_comments"), "{text}: {names:?}");
+        }
     }
 
     /// #5052: the close of a comment put in ended the nested comment before it, as it does in
@@ -1095,6 +1176,36 @@ mod tests {
         for text in ["any where /* a */ true", "any where /* a /* b */ c */ true"] {
             let names = names(LanguageId::Eql, text);
             assert!(names.contains(&"block_comments"), "{text}: {names:?}");
+        }
+    }
+
+    /// #5654: the blank between the slashes of `/ /` is the regex's body, not
+    /// a place for a comment or a second blank.
+    #[test]
+    fn nothing_is_put_into_a_blank_cql_regex() {
+        for (_, written) in written(LanguageId::Cql, "/ /") {
+            assert!(written.contains("/ /"), "{written:?}");
+        }
+        // The blanks beside the regex are still gaps.
+        let names = names(LanguageId::Cql, "a = / / | count()");
+        assert!(names.contains(&"block_comments"), "{names:?}");
+        for (name, written) in written(LanguageId::Cql, "a = / / | count()") {
+            assert!(written.contains("/ /"), "{name}: {written:?}");
+        }
+    }
+
+    /// #5655: `/*/*//**/` takes its first `*/` as the end of its `/*/*/`, the
+    /// rest a comment of its own, so the closes that show it goes on have to
+    /// come after the whole text, not after the first comment alone.
+    #[test]
+    fn a_comment_that_only_the_whole_text_shows_to_run_on_gets_no_block_comment() {
+        for language in [LanguageId::Eql, LanguageId::Esql] {
+            let names = names(language, "/*/*//**/ ");
+            assert!(
+                !names.contains(&"block_comments"),
+                "{language:?}: {names:?}"
+            );
+            assert!(names.contains(&"line_comments"), "{language:?}: {names:?}");
         }
     }
 

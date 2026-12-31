@@ -1,0 +1,63 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "| tstats count where index=main (a==1 OR (b<>2)) by host",
+    "diagnostics": [
+      {
+        "code": "spl_search_operator",
+        "severity": "error",
+        "range": "0:34-0:36",
+        "message": "'==' is not a search operator: Splunk fails the search at run time (WHERE clause is not an exact query); use '='",
+        "suggestion": "="
+      },
+      {
+        "code": "spl_search_operator",
+        "severity": "error",
+        "range": "0:43-0:45",
+        "message": "'<>' is not a search operator: Splunk fails the search at run time (WHERE clause is not an exact query); use '!='",
+        "suggestion": "!="
+      },
+      {
+        "code": "spl_parse_error",
+        "severity": "error",
+        "range": "0:34-0:36",
+        "message": "SPL syntax error: `tstats ... where` does not take '=='; Splunk rejects it (WHERE clause is not an exact query)"
+      },
+      {
+        "code": "spl_parse_error",
+        "severity": "error",
+        "range": "0:43-0:45",
+        "message": "SPL syntax error: `tstats ... where` does not take '<>'; Splunk rejects it (WHERE clause is not an exact query)"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 operator.pipe",
+      "0:2-0:8 keyword",
+      "0:9-0:14 function.builtin",
+      "0:15-0:20 keyword",
+      "0:21-0:26 property",
+      "0:26-0:27 operator",
+      "0:27-0:31 variable",
+      "0:32-0:33 punctuation.bracket",
+      "0:33-0:34 property",
+      "0:34-0:36 operator",
+      "0:36-0:37 number",
+      "0:38-0:40 operator",
+      "0:41-0:42 punctuation.bracket",
+      "0:42-0:43 property",
+      "0:43-0:45 operator",
+      "0:45-0:46 number",
+      "0:46-0:47 punctuation.bracket",
+      "0:47-0:48 punctuation.bracket",
+      "0:49-0:51 keyword",
+      "0:52-0:56 property"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

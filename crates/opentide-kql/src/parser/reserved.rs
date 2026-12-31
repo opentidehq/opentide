@@ -278,6 +278,17 @@ mod tests {
         assert!(!in_expressions("") && !in_expressions("l") && !in_expressions("Long"));
     }
 
+    /// The bitmap only spares the search: a slot that stops mixing every byte
+    /// it reads keeps the answers and loses the point, so the slots themselves
+    /// are held.
+    #[test]
+    fn a_words_slot_mixes_its_first_and_last_bytes_and_its_length() {
+        assert_eq!(slot(b"where"), 1505);
+        assert_eq!(slot(b"title"), 1313);
+        assert_eq!(slot(b"datatable"), 321);
+        assert_eq!(slot(b"Wa"), 1488);
+    }
+
     #[test]
     fn a_keyword_is_no_function_but_a_conversion_is() {
         assert!(CALLED.iter().all(|w| in_expressions(w) && !in_calls(w)));

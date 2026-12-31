@@ -1072,7 +1072,9 @@ fn an_eql_list_that_may_be_no_list_is_a_box() {
         ("(-length(s)) in (0.0) or n == 2", true),
         ("(-length(s)) in (0) or n == 2", false),
         ("(-length(s)) in (2.0) or n == 2", false),
-        ("(-length(s)) == 0.0 or n == 2", false),
+        // The minus goes over to the zero, which Elasticsearch then tells from the other.
+        ("(-length(s)) == 0.0 or n == 2", true),
+        ("(-length(s)) == 2.0 or n == 2", false),
         ("(-length(s)) == 0.0 or (-length(s)) == 9", true),
         ("(-length(s)) == 1.5 or -length(s) == 9", true),
         ("(+length(s)) == 1.5 or length(s) == 9", true),
@@ -1444,13 +1446,126 @@ fn spl_says_which_part_was_too_large_for_a_module() {
     let small = lower("spl", "index=main | eval x=a+b | where x=\"1\"");
     assert!(small.large.is_empty(), "{:?}", small.large);
 
-    // Fields of no known type are added or put together, so each side is written twice.
-    let sum = "a+b+c+d+e+f+g+h+i+j+k+l";
+    // Fields of no known type are added or put together: the sum and the text are both kept,
+    // and each `+` nests both one level deeper.
+    let sum = "a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t";
     let query = format!("index=main | eval x={sum} | where x=\"1\"");
     let large = lower("spl", &query);
     assert!(!large.large.is_empty(), "the chain is a box");
     for at in &large.large {
         assert_eq!(query.get(at.start..at.end), Some(sum));
+    }
+}
+
+/// So is a chain of `*`, `/` or `%` alone, however long: the rest of the search is kept.
+#[test]
+fn spl_cuts_a_chain_that_binds_tight() {
+    for (sign, many) in [("*", 40), ("/", 40), ("%", 40), ("*", 3000), ("%", 3000)] {
+        let product = vec!["c"; many].join(sign);
+        for chain in [product.clone(), format!("a+{product}")] {
+            let query = format!("index=main | eval x={chain} | where y=\"1\"");
+            let lowered = lower("spl", &query);
+            assert!(
+                !lowered.large.is_empty(),
+                "{many} of {sign}: the chain is a box"
+            );
+            assert!(lowered.as_drafted, "{many} of {sign}: the rest is kept");
+        }
+    }
+    for sign in ["*", "/", "%"] {
+        let query = format!("index=main | eval x={}", ["c"; 5].join(sign));
+        let lowered = lower("spl", &query);
+        assert!(lowered.large.is_empty() && lowered.as_drafted, "{sign}");
+    }
+    // One under the limit is no box, and the module still has room for it.
+    for many in 2..40 {
+        for sign in ["*", "/", "%", "+", "-", "."] {
+            let query = format!("index=main | eval x={}", vec!["c"; many].join(sign));
+            assert!(lower("spl", &query).as_drafted, "{many} of {sign}");
+        }
+    }
+}
+
+/// A search with a long list of `IN` is kept, whether the list is one test, a comparison for
+/// each value or a part that is cut.
+#[test]
+fn spl_keeps_a_search_with_a_long_list() {
+    for (left, value) in [
+        ("a", "\"x\""),
+        ("a", "5"),
+        ("a", "b"),
+        ("a+b", "c"),
+        ("a", "b+c"),
+    ] {
+        for many in [2, 100, 3000] {
+            let list = vec![value; many].join(",");
+            for test in [
+                format!("{left} IN ({list})"),
+                format!("NOT {left} IN ({list}, 5, \"y\")"),
+            ] {
+                let lowered = lower("spl", &format!("index=main | where {test} | where y=\"1\""));
+                assert!(lowered.as_drafted, "{left} IN {many} of {value}");
+            }
+        }
+    }
+}
+
+/// So is a call within itself many times over, some of which write an argument twice.
+#[test]
+fn spl_cuts_calls_within_calls() {
+    for (open, close) in [
+        ("coalesce(", ",b)"),
+        ("nullif(", ",b)"),
+        ("if(b=1,", ",c)"),
+        ("case(b=1,", ",b=2,c)"),
+        ("if(isnull(", "=1),1,0)"),
+    ] {
+        for many in [1, 5, 12, 20, 40, 100] {
+            let call = format!("{}a{}", open.repeat(many), close.repeat(many));
+            let query = format!("index=main | eval x={call} | where y=\"1\"");
+            assert!(lower("spl", &query).as_drafted, "{many} of {open}");
+        }
+    }
+    // Both sides of the comparison are written twice.
+    for many in [1, 2, 5, 12, 20, 40, 100] {
+        let test = format!("{}a{}", "isnull(".repeat(many), "=1)".repeat(many));
+        let lowered = lower("spl", &format!("index=main | where {test}"));
+        assert!(lowered.as_drafted, "{many}");
+        assert_eq!(lowered.large.is_empty(), many < 5, "{many}");
+        assert!(format!("{:?}", lowered.module).len() < 200_000, "{many}");
+    }
+}
+
+/// A call that chooses among thousands of values is kept whole: it is long, and writes none twice.
+#[test]
+fn spl_keeps_a_long_choice() {
+    let join = |one: &dyn Fn(usize) -> String| (0..3_000).map(one).collect::<Vec<_>>().join(",");
+    for value in [
+        format!("case({})", join(&|i| format!("u=\"a{i}\",\"b{i}\""))),
+        format!("validate({})", join(&|i| format!("u!=\"a{i}\",\"b{i}\""))),
+        format!("coalesce({})", join(&|i| format!("f{i}"))),
+    ] {
+        let lowered = lower("spl", &format!("index=main | eval x={value}"));
+        assert!(
+            lowered.as_drafted && lowered.large.is_empty(),
+            "{value:.20}"
+        );
+    }
+}
+
+/// A list of values of one type is one test, also where only a row says what is tested.
+#[test]
+fn spl_tests_a_list_of_one_type_at_once() {
+    for test in [
+        "(a+b) IN (\"x\",\"y\",\"z\")",
+        "coalesce(a,0) IN (\"x\",\"y\",\"z\")",
+        "coalesce(a,\"w\") IN (7,8,9)",
+    ] {
+        let lowered = lower("spl", &format!("index=main | where {test}"));
+        assert_eq!(lowered.guessed.len(), 1, "{test}: {:?}", lowered.guessed);
+        let module = format!("{:?}", lowered.module);
+        // The other is of `index=main`.
+        assert_eq!(module.matches("Eq").count(), 2, "{test}: {module}");
     }
 }
 

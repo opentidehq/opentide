@@ -59,7 +59,7 @@ use opentide_semantics::number::fraction;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, key, with};
+use opentide_semantics::value::{Record, Text, Value, column, key, one, over, with};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -73,13 +73,13 @@ pub(super) mod grouped;
 #[cfg(verus_keep_ghost)]
 pub(super) mod joined;
 #[cfg(verus_keep_ghost)]
-pub(super) mod named;
+pub(in crate::kql) mod named;
 #[cfg(verus_keep_ghost)]
 pub(super) mod parsed;
 #[cfg(verus_keep_ghost)]
-pub(super) mod rows;
+pub(in crate::kql) mod rows;
 #[cfg(verus_keep_ghost)]
-pub(super) mod shapes;
+pub(in crate::kql) mod shapes;
 
 #[cfg(verus_keep_ghost)]
 use finds::{own_table, searched_name, tag_first};
@@ -201,20 +201,113 @@ pub(in crate::kql) open spec fn query(q: Asked, of: Query) -> Rows {
 }
 
 // ------------------------------------------------------------------ the tables a pipeline begins with
+/// A column of a table as an event's row gives it: its name, the row's column that
+/// has its value, and whether it is a text.
+pub(in crate::kql) ghost struct Kept {
+    /// Its name.
+    pub(in crate::kql) name: Text,
+    /// The column of the event's row.
+    pub(in crate::kql) of: Text,
+    /// Whether it is a `string`.
+    pub(in crate::kql) is_text: bool,
+}
+
+/// The value that such a column has: "a `string` is never null", so an absent text
+/// is "".
+pub(in crate::kql) open spec fn kept_value(k: Kept, row: Record) -> Value {
+    let held = one(column(Value::Map(row), k.of));
+    if k.is_text && held is Missing {
+        Value::Str(Seq::empty())
+    } else {
+        held
+    }
+}
+
+/// The name that a table has the time of its events under: "`Timestamp`" in
+/// advanced hunting, where the table has it, else "`TimeGenerated`".
+pub(in crate::kql) open spec fn clock_name(q: Asked, columns: Seq<(Text, Type)>) -> Text {
+    if q.fields.dom().contains("Timestamp"@) && has_column(columns, "Timestamp"@) {
+        "Timestamp"@
+    } else {
+        "TimeGenerated"@
+    }
+}
+
+/// The module's own column that a table has under this name, where it has it and
+/// the query names it.
+pub(in crate::kql) open spec fn own_kept(q: Asked, columns: Seq<(Text, Type)>, name: Text) -> Seq<
+    Kept,
+> {
+    if q.names.contains(name) && has_column(columns, name) && q.fields.dom().contains(name) {
+        seq![Kept { name, of: q.fields[name], is_text: false }]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The texts among the first `n` columns that the query names. `Type` is the name
+/// of the table, which each event has.
+pub(in crate::kql) open spec fn texts_kept(q: Asked, columns: Seq<(Text, Type)>, n: nat) -> Seq<
+    Kept,
+>
+    decreases n,
+{
+    if 0 < n <= columns.len() {
+        let before = texts_kept(q, columns, (n - 1) as nat);
+        let (name, ty) = columns[n - 1];
+        if ty == Type::Str && q.names.contains(name) && name != "Type"@ {
+            before.push(Kept { name, of: name, is_text: true })
+        } else {
+            before
+        }
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The columns that KQL has otherwise than the event: the time and the table's name
+/// under KQL's names, and the texts.
+pub(in crate::kql) open spec fn all_kept(q: Asked, columns: Seq<(Text, Type)>) -> Seq<Kept> {
+    own_kept(q, columns, clock_name(q, columns)) + own_kept(q, columns, "Type"@) + texts_kept(
+        q,
+        columns,
+        columns.len(),
+    )
+}
+
+/// The row of an event as KQL has it. Of a column that the query does not name,
+/// nobody can tell what it holds, so it is as the event has it.
+pub(in crate::kql) open spec fn as_kql_has(kept: Seq<Kept>, row: Record) -> Record {
+    over(row, Seq::new(kept.len(), |k: int| (kept[k].name, kept_value(kept[k], row))))
+}
+
 /// A table of the workspace: the events whose source has its name, in every
 /// order. The catalogue says its columns, and of a table it does not know none
 /// is known.
 pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
-    let known = (q.catalog)(name);
-    Tabled {
-        columns: match known {
-            Some(c) => c,
-            None => Seq::empty(),
+    match (q.catalog)(name) {
+        Some(columns) => Tabled {
+            columns,
+            open: false,
+            stored: Map::empty(),
+            may: in_any_order(
+                exactly(
+                    Ok(
+                        events_of(q.events, name).map_values(
+                            |row: Record| as_kql_has(all_kept(q, columns), row),
+                        ),
+                    ),
+                ),
+            ),
+            given: q.given,
         },
-        open: known is None,
-        stored: q.fields,
-        may: in_any_order(exactly(Ok(events_of(q.events, name)))),
-        given: q.given,
+        None => Tabled {
+            columns: Seq::empty(),
+            open: true,
+            stored: q.fields,
+            may: in_any_order(exactly(Ok(events_of(q.events, name)))),
+            given: q.given,
+        },
     }
 }
 
@@ -935,45 +1028,70 @@ pub(in crate::kql) open spec fn fewer(
             ),
         )
     } else {
-        let left = before.columns.filter(|c: (Text, Type)| names_among(of, c.0) == keep);
-        let named = Seq::new(
-            of.len(),
-            |i: int|
-                match of[i] {
-                    super::super::tree::Column::Named(n) => n@,
-                    _ => Seq::empty(),
-                },
-        );
+        let left = before.columns.filter(is_left(of, keep));
+        let named = listed_names(of);
         Tabled {
             columns: left,
             open: before.open && !keep,
             may: then(
                 before.may,
-                |rows: Seq<Record>|
-                    exactly(
-                        Ok(
-                            rows.map_values(
-                                |r: Record|
-                                    if keep {
-                                        only_columns(
-                                            before.stored,
-                                            r,
-                                            if before.open {
-                                                named
-                                            } else {
-                                                names_of(left)
-                                            },
-                                        )
-                                    } else {
-                                        dropped(before.stored, r, left, before.columns, named)
-                                    },
+                if keep {
+                    kept_alone(
+                        before.stored,
+                        if before.open {
+                            named
+                        } else {
+                            names_of(left)
+                        },
+                    )
+                } else {
+                    |rows: Seq<Record>|
+                        exactly(
+                            Ok(
+                                rows.map_values(
+                                    |r: Record|
+                                        dropped(before.stored, r, left, before.columns, named),
+                                ),
                             ),
-                        ),
-                    ),
+                        )
+                },
             ),
             ..before
         }
     }
+}
+
+/// Whether `project-away` (`keep` false) or `project-keep` leaves a column.
+pub(in crate::kql) open spec fn is_left(of: Seq<super::super::tree::Column>, keep: bool) -> spec_fn(
+    (Text, Type),
+) -> bool {
+    |c: (Text, Type)| names_among(of, c.0) == keep
+}
+
+/// The names that they list, with an empty one for a pattern.
+pub(in crate::kql) open spec fn listed_names(of: Seq<super::super::tree::Column>) -> Seq<Text> {
+    Seq::new(
+        of.len(),
+        |i: int|
+            match of[i] {
+                super::super::tree::Column::Named(n) => n@,
+                _ => Seq::empty(),
+            },
+    )
+}
+
+/// Each row with the columns of these names alone. As after a `project`, a row may lack one
+/// that is null ([`named::same_but_nulls`]).
+pub(in crate::kql) open spec fn kept_alone(stored: Map<Text, Text>, names: Seq<Text>) -> spec_fn(
+    Seq<Record>,
+) -> Rows {
+    |rows: Seq<Record>|
+        |f: Fate<Seq<Record>>|
+            f matches Ok(out) && out.len() == rows.len() && forall|i: int|
+                0 <= i < rows.len() ==> named::same_but_nulls(
+                    #[trigger] out[i],
+                    only_columns(stored, rows[i], names),
+                )
 }
 
 /// A row without the known columns that are not `left`, nor the names `named`.
@@ -998,17 +1116,6 @@ pub(in crate::kql) open spec fn dropped(
 /// "`project-rename`": each new name has the value of its old one, all at
 /// once, as measured (`project-rename a=b, b=a` swaps them).
 pub(in crate::kql) open spec fn renamed(before: Tabled, pairs: Seq<(String, String)>) -> Tabled {
-    let new_of = |name: Text|
-        if exists|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name {
-            pairs[choose|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name].0@
-        } else {
-            name
-        };
-    let gone = |name: Text|
-        (exists|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name) && !(exists|
-            j: int,
-        |
-            0 <= j < pairs.len() && (#[trigger] pairs[j]).0@ == name);
     let stored = before.stored.restrict(
         before.stored.dom().filter(
             |k: Text|
@@ -1017,17 +1124,43 @@ pub(in crate::kql) open spec fn renamed(before: Tabled, pairs: Seq<(String, Stri
         ),
     );
     Tabled {
-        columns: before.columns.map_values(|c: (Text, Type)| (new_of(c.0), c.1)),
+        columns: before.columns.map_values(with_new_name(pairs)),
         stored,
-        may: then(
-            before.may,
-            |rows: Seq<Record>|
-                exactly(
-                    Ok(rows.map_values(|r: Record| renamed_row(before.stored, stored, r, pairs))),
-                ),
-        ),
+        may: then(before.may, renamed_rows(before.stored, stored, pairs)),
         ..before
     }
+}
+
+/// The name of a column after a rename.
+pub(in crate::kql) open spec fn new_name(pairs: Seq<(String, String)>, name: Text) -> Text {
+    if exists|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name {
+        pairs[choose|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).1@ == name].0@
+    } else {
+        name
+    }
+}
+
+/// A column with its name after a rename.
+pub(in crate::kql) open spec fn with_new_name(pairs: Seq<(String, String)>) -> spec_fn(
+    (Text, Type),
+) -> (Text, Type) {
+    |c: (Text, Type)| (new_name(pairs, c.0), c.1)
+}
+
+/// Each row with its columns renamed. A list of one may be read as its element, as where
+/// `extend` gives a column the value of another ([`named::same_but_nulls`]).
+pub(in crate::kql) open spec fn renamed_rows(
+    old: Map<Text, Text>,
+    new: Map<Text, Text>,
+    pairs: Seq<(String, String)>,
+) -> spec_fn(Seq<Record>) -> Rows {
+    |rows: Seq<Record>|
+        |f: Fate<Seq<Record>>|
+            f matches Ok(out) && out.len() == rows.len() && forall|i: int|
+                0 <= i < rows.len() ==> named::same_but_nulls(
+                    #[trigger] out[i],
+                    renamed_row(old, new, rows[i], pairs),
+                )
 }
 
 /// A row with its columns renamed: each old one gone, each new one with the

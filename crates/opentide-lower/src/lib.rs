@@ -50,5 +50,6 @@ pub mod texts;
 pub mod told;
 mod unread;
 pub mod words;
+pub mod worked;
 pub mod yaral;
 mod zone;

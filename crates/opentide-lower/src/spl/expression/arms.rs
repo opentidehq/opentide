@@ -5,17 +5,22 @@
 //! leaves its kind out.
 
 #[cfg(verus_keep_ghost)]
-use super::said::{
-    lemma_compare_said, lemma_field_said, lemma_macro_said, lemma_number_said, lemma_plus_said,
-    lemma_text_said, lemma_unread_said, lemma_value_at, lemma_value_said_stays,
+use super::among_said::{
+    lemma_among_macro_said, lemma_among_said, lemma_item_smaller, lemma_like_said,
 };
-use super::{Made, Val, any_value, constant, macro_box, written};
 #[cfg(verus_keep_ghost)]
-use super::{cut_free, lemma_cut_free_chain, lemma_uncovered, made_said};
+use super::said::{
+    lemma_compare_said, lemma_field_said, lemma_macro_said, lemma_minus_said, lemma_number_said,
+    lemma_plus_said, lemma_points_said, lemma_text_said, lemma_unread_said, lemma_value_at,
+    lemma_value_said_stays,
+};
+use super::{Made, Val, any_value, macro_box, written};
+#[cfg(verus_keep_ghost)]
+use super::{cut_free, lemma_cut_free_chain, lemma_uncovered, made_said, value_said};
 use crate::form::{Argument, Term};
 use crate::kuery::has_char;
 use crate::spl::plain::{Expr, Says};
-use crate::spl::table::{Kind, Table, whole};
+use crate::spl::table::{Kind, Table};
 use crate::spl::{Lowering, settled};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, worth};
@@ -42,42 +47,13 @@ impl Lowering<'_> {
             return Val::whole(0);
         };
         if has_char(name.as_str(), '.') {
-            proof! { lemma_uncovered(*self, *table, *of); }
-            return self.pointed(name.as_str(), table);
+            let r = self.pointed(name.as_str(), table);
+            proof! { lemma_points_said(*self, *table, *of, name@, r); }
+            return r;
         }
         let r = self.field(name.as_str(), table);
         proof! { lemma_field_said(*self, *table, *of, name@, r); }
         r
-    }
-
-    /// The fields that the points of a name put together.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    fn pointed(&self, name: &str, table: &Table) -> Val {
-        // What follows a point is a number where the whole rest reads as one: Splunk
-        // puts `n` and `2.5` together for `n.2.5`, never `n`, `2` and `5`.
-        let Some((first, mut rest)) = name.split_once('.') else {
-            return self.field(name, table);
-        };
-        let mut terms = vec![self.field(first, table).plain()];
-        loop {
-            let number = constant(rest);
-            if number.kind == Kind::Num {
-                terms.push(number.plain());
-                break;
-            }
-            match rest.split_once('.') {
-                Some((part, after)) => {
-                    terms.push(self.field(part, table).plain());
-                    rest = after;
-                }
-                None => {
-                    terms.push(self.field(rest, table).plain());
-                    break;
-                }
-            }
-        }
-        Val::made(Term::call("concat", terms), Kind::Str)
     }
 
     /// A number the search writes. One beyond what a module holds is recorded as a part that
@@ -200,26 +176,33 @@ impl Lowering<'_> {
     }
 
     /// `-a`.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         requires
             of.says matches Says::Minus(_),
         ensures
             final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Value(r)),
+        decreases *of, 1int,
     )]
     pub(super) fn minus_arm(&mut self, of: &Expr, table: &Table) -> Val {
         let Says::Minus(inner) = &of.says else {
-            return self.unknown(of, table);
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Val::whole(0);
         };
         let value = self.value(inner, table);
-        if let Some(n) = value.integer() {
-            return Val {
-                whole: true,
-                ..Val::made(whole(n.saturating_neg()), Kind::Num)
-            };
+        proof_decl! { let ghost before = *self; }
+        let r = self.less_than_zero(of.at.span, &value);
+        proof! {
+            self.lemma_aside_trans(before, *old(self));
+            if cut_free(*self, *old(self)) {
+                lemma_cut_free_chain(*old(self), before, *self);
+                lemma_minus_said(*old(self), *table, *of, **inner, value, r);
+            }
         }
-        self.negate(value)
+        r
     }
 
     /// `+a` is `a`, whatever it is.
@@ -247,7 +230,9 @@ impl Lowering<'_> {
                     kind: value.kind,
                     list: value.list,
                     types: value.types,
+                    check: value.check,
                     whole: value.whole,
+                    whole_of: value.whole_of,
                 };
                 proof! {
                     if cut_free(*self, *old(self)) {
@@ -270,85 +255,162 @@ impl Lowering<'_> {
     }
 
     /// Operands with `.`, `+` and the other joins between them.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         requires
             of.says matches Says::Chain(..),
         ensures
             final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn chain_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Chain(first, rest) = &of.says else {
-            return self.unknown(of, table).into();
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(Val::whole(0));
         };
-        let mut value = self.value(first, table);
-        for (join, side) in rest {
-            let right = self.value(side, table);
-            value = self.operate(of.at.span, *join, value, right);
-            let made = value.term.draft();
-            if super::parts(made) > 20_000 || super::levels(made) > super::DEEP {
-                // A chain too large for a module.
-                self.session.too_large(of.at.span);
-                return self.unknown(of, table).into();
+        proof! {
+            if rest@.len() == 0 {
+                lemma_uncovered(*old(self), *table, *of);
             }
         }
-        value.into()
+        match self.chain(of, first, rest.as_slice(), table) {
+            Some(value) => Made::Value(value),
+            None => Made::Value(self.unknown(of, table)),
+        }
     }
 
     /// `a IN (b, c)`.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         requires
             of.says matches Says::Among(..),
         ensures
             final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn among_arm(&mut self, of: &Expr, table: &Table) -> Made {
-        let Says::Among(tested, values) = &of.says else {
-            return self.unknown(of, table).into();
+        let Says::Among(x, items) = &of.says else {
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(Val::whole(0));
         };
-        let tested = self.value(tested, table);
-        let values = values.iter().map(|v| self.value(v, table)).collect();
-        Made::Test(self.one_of(of.at.span, &tested, values))
+        let tested = self.value(x, table);
+        let mut values: Vec<Val> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                of.says matches Says::Among(a, b) && *a == **x && b@ == items@,
+                i <= items@.len(),
+                values@.len() == i,
+                self.stays_but_aside(*old(self)),
+                cut_free(*self, *old(self)) ==> value_said(*old(self), *table, **x, tested),
+                cut_free(*self, *old(self)) ==> forall|k: int|
+                    0 <= k < i ==> value_said(*old(self), *table, items@[k], #[trigger] values@[k]),
+            decreases items@.len() - i,
+        ))]
+        while i < items.len() {
+            proof_decl! { let ghost (before, was) = (*self, values@); }
+            proof! { lemma_item_smaller(*of, i as int); }
+            let one = self.value(&items[i], table);
+            values.push(one);
+            proof! {
+                self.lemma_aside_trans(before, *old(self));
+                if cut_free(*self, *old(self)) {
+                    lemma_cut_free_chain(*old(self), before, *self);
+                    lemma_value_said_stays(before, *old(self), *table, items@[i as int], one);
+                    assert forall|k: int| 0 <= k < i + 1 implies value_said(*old(self), *table,
+                        items@[k], #[trigger] values@[k]) by {
+                        if k < i {
+                            assert(values@[k] == was[k]);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost before = *self; }
+        let r = self.one_of(of.at.span, &tested, &values);
+        proof! {
+            self.lemma_aside_trans(before, *old(self));
+            if cut_free(*self, *old(self)) {
+                lemma_cut_free_chain(*old(self), before, *self);
+                lemma_among_said(*old(self), *table, *of, (**x, tested), items@, values@, r);
+            }
+        }
+        Made::Test(r)
     }
 
     /// `a IN `m``, a macro nobody gave.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         requires
             of.says matches Says::AmongMacro(..),
         ensures
             final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn among_macro_arm(&mut self, of: &Expr, table: &Table) -> Made {
-        let Says::AmongMacro(tested, called) = &of.says else {
-            return self.unknown(of, table).into();
+        let Says::AmongMacro(x, called) = &of.says else {
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(Val::whole(0));
         };
-        let tested = self.value(tested, table);
-        let args = vec![Argument::Of(tested.term), Argument::Row];
-        Made::Test(self.unsure(macro_box(called, args)))
+        let tested = self.value(x, table);
+        let first = tested.plain();
+        proof_decl! { let ghost given = first; }
+        let args = vec![Argument::Of(first), Argument::Row];
+        proof! { assert(args@ =~= seq![Argument::Of(given), Argument::Row]); }
+        let boxed = settled(macro_box(called, args));
+        proof_decl! { let ghost asks = boxed; }
+        let r = self.unsure(boxed);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                lemma_among_macro_said(*old(self), *table, *of, (**x, tested), *called, given, asks, r);
+            }
+        }
+        Made::Test(r)
     }
 
     /// `a LIKE b`.
-    // unproved(pending #5244)
-    #[verus_verify(external_body)]
-    #[verus_spec(
+    #[verus_spec(r =>
         requires
             of.says matches Says::Like(..),
         ensures
             final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+        decreases *of, 1int,
     )]
     pub(super) fn like_arm(&mut self, of: &Expr, table: &Table) -> Made {
         let Says::Like(left, right) = &of.says else {
-            return self.unknown(of, table).into();
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(Val::whole(0));
+        };
+        let Says::Text(pattern) = &right.says else {
+            // Only Splunk says what a pattern that a row gives is like.
+            proof! {
+                lemma_uncovered(*old(self), *table, *of);
+                old(self).lemma_aside_self();
+            }
+            return Made::Value(self.unknown(of, table));
         };
         let tested = self.value(left, table);
-        let pattern = self.value(right, table);
-        self.like(&tested, &pattern)
-            .map_or_else(|| self.unknown(of, table).into(), Made::Test)
+        let r = tested.like(pattern);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                lemma_like_said(*old(self), *table, *of, (**left, tested), pattern@, r);
+            }
+        }
+        Made::Test(r)
     }
 
     /// `a = b` and the other comparisons.

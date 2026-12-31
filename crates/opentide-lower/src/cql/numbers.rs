@@ -825,11 +825,7 @@ impl Lowerer<'_> {
             }
         }
         let filled: Json = row.fill(&given)?;
-        let ty = match call.name.as_str() {
-            "urlDecode" => Ty::Str,
-            _ => Ty::Num,
-        };
-        Some((self.at(Term::from_json(filled), call.at), ty))
+        Some((self.at(Term::from_json(filled), call.at), Ty::Num))
     }
 
     /// The network of an IPv4 address, written as `192.168.10.0/23`.

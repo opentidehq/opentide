@@ -5,6 +5,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::dated::{day_name, month_name};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{extreme, group_text, rewritten, trimmed_end, trimmed_start};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{self as formal, as_text};
@@ -405,16 +407,16 @@ pub open spec fn math_log(q: Asked, args: Seq<Value>) -> Value {
 /// specified number of decimal places"; "math.round(integer) returns the
 /// integer". With places, "`math.round(1.2567, 2)` is 1.25 in the page's
 /// example, which cuts, and the text beside it says that it rounds" (profile,
-/// open `round_digits`).
+/// open `round_digits`). A whole number that is asked for one place or more is then a
+/// double, as GoogleSQL's `ROUND` gives it: the page says that it returns the integer only
+/// where no places are asked for.
 pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value {
     let value = argument(args, 0);
     if args.len() < 2 {
         round(value, half(q), 0)
     } else {
         match argument(args, 1) {
-            Value::Int(places) => if value is Int && places >= 0 {
-                value
-            } else if !crate::told::second(q.env, "yaral:round_digits"@) {
+            Value::Int(places) => if !crate::told::second(q.env, "yaral:round_digits"@) {
                 round(value, half(q), places)
             } else {
                 match number(value) {
@@ -422,7 +424,10 @@ pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value
                         let (n, d) = fraction(read);
                         if places > 0 {
                             let scale = ten_to(places as nat) as int;
-                            real_value(towards_zero(n * scale, d), scale)
+                            match whole_places(read, scale) {
+                                Some(whole) => real_value(whole, scale),
+                                None => Value::Missing,
+                            }
                         } else {
                             let scale = ten_to((-places) as nat) as int;
                             Value::Int(towards_zero(n, d * scale) * scale)
@@ -432,6 +437,25 @@ pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value
                 }
             },
             _ => unknown,
+        }
+    }
+}
+
+/// How many whole units of a decimal place a number has: of 1.2567 to two places, 125. No page
+/// says how the cut is computed. Here it is of the product of doubles, as the module has it: 8.7
+/// has 87 tenths, but 869 hundredths. GoogleSQL's `TRUNC` cuts the stored value instead, which
+/// is a little less than 8.7 and has 86 tenths.
+pub open spec fn whole_places(read: Value, scale: int) -> Option<int> {
+    let (n, d) = fraction(read);
+    if read is Int {
+        Some(n * scale)
+    } else {
+        match real_value(n * scale, d) {
+            Value::Real(product) => {
+                let (m, e) = fraction(Value::Real(product));
+                Some(towards_zero(m, e))
+            },
+            _ => None,
         }
     }
 }
@@ -549,8 +573,10 @@ pub open spec fn clock_text(of: Civil) -> Text {
     hour_text(of) + seq![':'] + minute_text(of) + seq![':'] + second_text(of)
 }
 
-/// One element of a date time format: the ones the page's examples use, and
-/// those of them that they are made of. `None` for another.
+/// One element of a date time format, as the page that Google's links to for
+/// them describes it (GoogleSQL, "Format elements for date and time parts").
+/// `None` for one that is not known here, as `%G`, which the page advises
+/// against.
 pub open spec fn element_text(of: Civil, element: char) -> Option<Text> {
     if element == 'Y' {
         Some(last_digits(of.year, 4))
@@ -570,19 +596,73 @@ pub open spec fn element_text(of: Civil, element: char) -> Option<Text> {
         Some(clock_text(of))
     } else if element == '%' {
         Some(seq!['%'])
+    } else if element == 'y' {
+        Some(last_digits(of.year, 2))
+    } else if element == 'R' {
+        Some(hour_text(of) + seq![':'] + minute_text(of))
+    } else if element == 'I' {
+        // "The hour (12-hour clock) as a decimal number (01-12)"
+        Some(last_digits((of.second / 3600 + 11) % 12 + 1, 2))
+    } else if element == 'p' {
+        Some(
+            if of.second / 3600 < 12 {
+                seq!['A', 'M']
+            } else {
+                seq!['P', 'M']
+            },
+        )
+    } else if element == 'e' {
+        // "single digits are preceded by a space"
+        Some(
+            if of.day < 10 {
+                seq![' '] + last_digits(of.day, 1)
+            } else {
+                last_digits(of.day, 2)
+            },
+        )
+    } else if element == 'B' || element == 'b' {
+        Some(month_name(of.month, element == 'b'))
+    } else if element == 'A' || element == 'a' {
+        Some(day_name(from_monday(of), element == 'a'))
+    } else if element == 'j' {
+        // "The day of the year as a decimal number (001-366)"
+        Some(last_digits(day_of(of) - day_number(of.year, 1, 1) + 1, 3))
+    } else if element == 'u' {
+        // "The weekday (Monday as the first day of the week) as a decimal number (1-7)"
+        Some(last_digits(from_monday(of), 1))
+    } else if element == 'w' {
+        // "The weekday (Sunday as the first day of the week) as a decimal number (0-6)"
+        Some(last_digits(weekday(of), 1))
+    } else if element == 'U' {
+        // "The week number of the year (Sunday as the first day of the week) (00-53)"
+        Some(last_digits(week(of), 2))
+    } else if element == 'W' {
+        // "The week number of the year (Monday as the first day of the week) (00-53)"
+        Some(last_digits((day_of(of) - day_number(of.year, 1, 1) + 8 - from_monday(of)) / 7, 2))
     } else {
         None
     }
 }
 
+/// The day of the week, from 1 for Monday to 7 for Sunday.
+pub open spec fn from_monday(of: Civil) -> int {
+    if weekday(of) == 0 {
+        7
+    } else {
+        weekday(of)
+    }
+}
+
 /// A date time format filled in; `None` where it has an element that is not
-/// known here.
+/// known here, or ends in a `%` that begins none.
 pub open spec fn formatted(of: Civil, format: Text) -> Option<Text>
     decreases format.len(),
 {
     if format.len() == 0 {
         Some(Seq::empty())
-    } else if format[0] == '%' && format.len() >= 2 {
+    } else if format.len() == 1 && format[0] == '%' {
+        None
+    } else if format[0] == '%' {
         match (element_text(of, format[1]), formatted(of, format.skip(2))) {
             (Some(element), Some(rest)) => Some(element + rest),
             _ => None,

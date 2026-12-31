@@ -789,13 +789,14 @@ pub(super) open spec fn carries(zeros: Option<bool>, minus: bool, v: Value) -> b
     }
 }
 
-/// Whether a literal is one that a script's value is compared with exactly.
-pub(super) open spec fn is_followed(v: Value) -> bool {
+/// Whether a literal is one that a script's value is compared with exactly. In an order, a
+/// text is where no character of it stands otherwise in Java's.
+pub(super) open spec fn is_followed(sign: Sign, v: Value) -> bool {
     &&& is_plain(v)
     &&& !past_doubles(v)
     &&& v matches Value::Int(n) ==> -0x8000_0000_0000_0000 <= n < 0x8000_0000_0000_0000
-    &&& v matches Value::Str(t) ==> forall|i: int|
-        0 <= i < t.len() ==> (#[trigger] t[i]) as int <= 0xDFFF
+    &&& is_order(sign) && v is Str ==> forall|i: int|
+        0 <= i < v->Str_0.len() ==> (#[trigger] v->Str_0[i]) as int <= 0xDFFF
 }
 
 /// What the module asks of a value for `==`.
@@ -850,7 +851,7 @@ proof fn lemma_number_beside(a: Value, v: Value)
     requires
         is_numeric(a),
         is_numeric(v),
-        is_followed(v),
+        is_followed(Sign::Eq, v),
     ensures
         key(a) == Key::Number(key_of(a)),
         key(one_zero(v)) == Key::Number(key_of(one_zero(v))),
@@ -932,7 +933,7 @@ proof fn lemma_one_stands(
     v: Value,
 )
     requires
-        is_followed(v),
+        is_followed(sign, v),
         carries(zeros, minus, v),
         one(a) == a,
     ensures
@@ -961,7 +962,7 @@ proof fn lemma_number_stands(
     v: Value,
 )
     requires
-        is_followed(v),
+        is_followed(sign, v),
         carries(zeros, minus, v),
         is_numeric(a),
         is_numeric(v),
@@ -1008,7 +1009,7 @@ proof fn lemma_other_stands(
     v: Value,
 )
     requires
-        is_followed(v),
+        is_followed(sign, v),
         carries(zeros, minus, v),
         one(a) == a,
         !(is_numeric(a) && is_numeric(v)),
@@ -1026,7 +1027,9 @@ proof fn lemma_other_stands(
     lemma_no_single(a);
     match (a, v) {
         (Value::Str(x), Value::Str(y)) => {
-            lemma_unit_order(x, y);
+            if is_order(sign) {
+                lemma_unit_order(x, y);
+            }
             reveal(units_ordered);
             assert(keys(key(a), key(b)) == texts(x, y));
         },
@@ -1121,7 +1124,7 @@ pub(super) proof fn lemma_meets_asked(
     v: Value,
 )
     requires
-        is_followed(v),
+        is_followed(sign, v),
         carries(zeros, minus, v),
     ensures
         ({

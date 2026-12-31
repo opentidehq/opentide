@@ -3,6 +3,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::reach::{lemma_reach_part, lemma_reach_parts, told_reach};
+#[cfg(verus_keep_ghost)]
 use super::{
     Made, asked, is_covered, made_said, test_said, told_condition, told_covered, told_made,
     told_truth, truth,
@@ -131,6 +133,7 @@ pub(in crate::spl) proof fn lemma_told_at(
     requires
         test_said(me, table, part, one),
         asked(me, table, on, w, at),
+        told_reach(on, part),
         told_covered(table.layout(me.elements()), part),
     ensures
         true_when(w, one, at, told_truth(on, part)),
@@ -202,12 +205,10 @@ pub(in crate::spl) proof fn lemma_all_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
-        w,
-        r,
-        at,
-        told_truth(on, of),
-    ) by {
+        asked(me, table, on, w, at) && told_reach(on, of) && told_covered(
+            cols,
+            of,
+        ) implies true_when(w, r, at, told_truth(on, of)) by {
         let hold = Seq::new(parts.len(), |i: int| told_truth(on, parts[i]));
         assert forall|i: int| 0 <= i < hold.len() implies #[trigger] hold[i] == told_truth(
             on,
@@ -229,6 +230,7 @@ pub(in crate::spl) proof fn lemma_all_test(
                 hold[i],
             ) by {
                 lemma_parts_taken(cols, of, i);
+                lemma_reach_part(on, of, i);
                 lemma_told_at(me, table, parts[i], made[i], on, w, at);
                 assert(says(made[i].formal(), ps[i]));
             }
@@ -258,12 +260,10 @@ pub(in crate::spl) proof fn lemma_any_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
-        w,
-        r,
-        at,
-        told_truth(on, of),
-    ) by {
+        asked(me, table, on, w, at) && told_reach(on, of) && told_covered(
+            cols,
+            of,
+        ) implies true_when(w, r, at, told_truth(on, of)) by {
         let hold = Seq::new(parts.len(), |i: int| told_truth(on, parts[i]));
         assert forall|i: int| 0 <= i < hold.len() implies #[trigger] hold[i] == told_truth(
             on,
@@ -285,6 +285,7 @@ pub(in crate::spl) proof fn lemma_any_test(
                 hold[i],
             ) by {
                 lemma_parts_taken(cols, of, i);
+                lemma_reach_part(on, of, i);
                 lemma_told_at(me, table, parts[i], made[i], on, w, at);
                 assert(says(made[i].formal(), ps[i]));
             }
@@ -322,13 +323,12 @@ pub(in crate::spl) proof fn lemma_not_test(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
-        w,
-        r,
-        at,
-        told_truth(on, of),
-    ) by {
+        asked(me, table, on, w, at) && told_reach(on, of) && told_covered(
+            cols,
+            of,
+        ) implies true_when(w, r, at, told_truth(on, of)) by {
         lemma_parts_taken(cols, of, 0);
+        lemma_reach_parts(on, of);
         lemma_truth_not(on, of, part);
         assert(true_when(w, one, at, told_truth(on, part)));
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
@@ -366,12 +366,10 @@ pub(in crate::spl) proof fn lemma_test_said_asked(
 {
     let cols = table.layout(was.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(was, table, on, w, at) && told_covered(cols, of) implies true_when(
-        w,
-        r,
-        at,
-        told_truth(on, of),
-    ) by {
+        asked(was, table, on, w, at) && told_reach(on, of) && told_covered(
+            cols,
+            of,
+        ) implies true_when(w, r, at, told_truth(on, of)) by {
         assert(me.fits(table, on, w, at) == was.fits(table, on, w, at));
         assert(asked(me, table, on, w, at));
     }
@@ -395,12 +393,10 @@ pub(in crate::spl) proof fn lemma_test_said_stays(
 {
     let cols = table.layout(was.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(was, table, on, w, at) && told_covered(cols, of) implies true_when(
-        w,
-        r,
-        at,
-        told_truth(on, of),
-    ) by {
+        asked(was, table, on, w, at) && told_reach(on, of) && told_covered(
+            cols,
+            of,
+        ) implies true_when(w, r, at, told_truth(on, of)) by {
         me.lemma_aside_fits(was, table, on, w, at);
         assert(asked(me, table, on, w, at));
         assert(table.layout(me.elements()) == cols);
@@ -424,12 +420,10 @@ pub(in crate::spl) proof fn lemma_test_said_at(
 {
     let cols = table.layout(me.elements());
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) && told_covered(cols, of) implies true_when(
-        w,
-        r,
-        at,
-        told_truth(on, of),
-    ) by {
+        asked(me, table, on, w, at) && told_reach(on, of) && told_covered(
+            cols,
+            of,
+        ) implies true_when(w, r, at, told_truth(on, of)) by {
         assert(true_when(w, bare, at, told_truth(on, of)));
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
             w,
@@ -461,7 +455,7 @@ pub(in crate::spl) proof fn lemma_made_test(me: Lowering, table: Table, of: Expr
 {
     reveal(told_condition);
     assert forall|on: On, w: World, at: Scope| #[trigger]
-        asked(me, table, on, w, at) implies told_made(on, of).ty is Bool by {
+        asked(me, table, on, w, at) && told_reach(on, of) implies told_made(on, of).ty is Bool by {
         reveal(told_made);
     }
 }
