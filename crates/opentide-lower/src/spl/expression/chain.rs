@@ -739,20 +739,42 @@ fn tight_until(rest: &[(Join, Expr)], from: usize) -> usize {
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// An operand of a chain, and all that binds to it.
+    /// A chain that is too large for a module is told of.
+    #[verus_spec(
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            forall|was: Lowering| #[trigger] old(self).stays_but_aside(was) ==> final(self).stays_but_aside(was)
+                && !cut_free(*final(self), was),
+    )]
+    fn cut_chain(&mut self, of: &Expr) {
+        self.session.too_large(of.at.span);
+        proof! {
+            self.lemma_aside_large(*old(self));
+            assert forall|was: Lowering| #[trigger] old(self).stays_but_aside(was) implies self.stays_but_aside(was)
+                && !cut_free(*self, was) by {
+                self.lemma_aside_trans(*old(self), was);
+                old(self).lemma_aside_cuts(was);
+            }
+        }
+    }
+
+    /// An operand of a chain, and all that binds to it. None where that is too large for a
+    /// module, and told of.
     #[verus_spec(r =>
         requires
             of.says matches Says::Chain(f, s) && *f == *first && s@ == rest@,
             from <= rest@.len(),
         ensures
             final(self).stays_but_aside(*old(self)),
-            from <= r.1 <= rest@.len(),
-            all_bind(rest@.subrange(from as int, r.1 as int)),
-            r.1 < rest@.len() ==> !binds(rest@[r.1 as int].0),
-            !r.0.timed,
-            well_split(r.0),
-            r.1 > from ==> !(r.0.val.check.says() is Bool),
-            cut_free(*final(self), *old(self)) ==> sum_said(*old(self), *table, r.0, operand_at(*of, from as int), rest@.subrange(from as int, r.1 as int)),
+            cut_free(*final(self), *old(self)) ==> r is Some,
+            r matches Some((sum, end)) ==> {
+                &&& from <= end <= rest@.len()
+                &&& all_bind(rest@.subrange(from as int, end as int))
+                &&& end < rest@.len() ==> !binds(rest@[end as int].0)
+                &&& !sum.timed && well_split(sum)
+                &&& end > from ==> !(sum.val.check.says() is Bool)
+                &&& cut_free(*final(self), *old(self)) ==> sum_said(*old(self), *table, sum, operand_at(*of, from as int), rest@.subrange(from as int, end as int))
+            },
         decreases *of, 0int, 0int,
     )]
     fn term_of(
@@ -762,7 +784,7 @@ impl Lowering<'_> {
         rest: &[(Join, Expr)],
         from: usize,
         table: &Table,
-    ) -> (Sum, usize) {
+    ) -> Option<(Sum, usize)> {
         proof! { lemma_operand_smaller(*of, from as int); }
         proof_decl! { let ghost x = operand_at(*of, from as int); }
         let end = tight_until(rest, from);
@@ -812,9 +834,13 @@ impl Lowering<'_> {
                 }
             }
             i += 1;
+            if super::is_too_large(sum.val.term.draft()) {
+                self.cut_chain(of);
+                return None;
+            }
         }
         proof! { assert(all_bind(rest@.subrange(from as int, end as int))); }
-        (sum, end)
+        Some((sum, end))
     }
 
     /// Operands with `.`, `+` and the other joins between them. One that is too large for a
@@ -835,7 +861,7 @@ impl Lowering<'_> {
         rest: &[(Join, Expr)],
         table: &Table,
     ) -> Option<Val> {
-        let (mut sum, mut i) = self.term_of(of, first, rest, 0, table);
+        let (mut sum, mut i) = self.term_of(of, first, rest, 0, table)?;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 of.says matches Says::Chain(f, s) && *f == *first && s@ == rest@,
@@ -850,8 +876,17 @@ impl Lowering<'_> {
         while i < rest.len() {
             proof_decl! { let ghost (before, was) = (*self, sum); }
             let join = rest[i].0;
-            let (side, end) = self.term_of(of, first, rest, i + 1, table);
+            let made = self.term_of(of, first, rest, i + 1, table);
             proof_decl! { let ghost between = *self; }
+            proof! {
+                if made is None {
+                    between.lemma_aside_trans(before, *old(self));
+                    if cut_free(*self, *old(self)) {
+                        lemma_cut_free_chain(*old(self), before, between);
+                    }
+                }
+            }
+            let (side, end) = made?;
             sum = self.one_more(of.at.span, join, &sum, &side.val);
             proof! {
                 between.lemma_aside_trans(before, *old(self));
@@ -869,15 +904,7 @@ impl Lowering<'_> {
             }
             i = end;
             if super::is_too_large(sum.val.term.draft()) {
-                proof_decl! { let ghost cut = *self; }
-                self.session.too_large(of.at.span);
-                proof! {
-                    self.lemma_aside_large(cut);
-                    self.lemma_aside_trans(cut, *old(self));
-                    if cut_free(*self, *old(self)) {
-                        lemma_cut_free_chain(*old(self), cut, *self);
-                    }
-                }
+                self.cut_chain(of);
                 return None;
             }
         }

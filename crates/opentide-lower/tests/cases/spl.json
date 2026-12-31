@@ -8736,14 +8736,14 @@
   },
   {
     "name": "operator: a stored number or a time and a text are put together",
-    "query": "index=main | eval k=5 | eval r=k+\"a\", t=_time+\"a\", u=5+\"a\" | table r t u",
+    "query": "index=main | eval k=5 | eval r=k+\"a\", t=_time+\"a\", u=(n+n)+\"a\", v=(n+s)+1, w=n+s | table r t u v w",
     "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment"],
     "says": "hand",
-    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: k+\"a\" is 5a for a stored 5, _time as a text is its seconds, and a number that is written gives nothing beside a text",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: k+\"a\" is 5a for a stored 5, _time as a text is its seconds, and a computed number and a text give nothing: n+n is 8 and n+s is 4x",
     "events": [
-      {"fields": {"index": "main"}, "time": "2026-01-01T00:00:00Z"}
+      {"fields": {"index": "main", "n": "4", "s": "x"}, "time": "2026-01-01T00:00:00Z"}
     ],
-    "rows": [{"r": "5a", "t": "1767225600a"}]
+    "rows": [{"r": "5a", "t": "1767225600a", "w": "4x"}]
   },
   {
     "name": "operator: what is left of a division by a number that is not above zero",

@@ -6,6 +6,7 @@
 //! number and its text), so that the next join of the chain can go by them too.
 use super::sums::{Check, put_together, sum};
 use super::{Types, Val, is_too_large_twice};
+use crate::cast::as_a;
 use crate::form::{Argument, Boxed, Constant, Predicate, Term, Why};
 use crate::spl::Lowering;
 use crate::spl::plain::{Join, Sign};
@@ -1008,6 +1009,37 @@ proof fn lemma_halves(
 
 #[verus_verify]
 impl Lowering<'_> {
+    /// A text and what is a number or a text by the row: the two put together, and nothing
+    /// where it is a number, as `(n+z)+"a"` is.
+    #[verus_spec(r =>
+        requires
+            kind is Text,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            r.val.kind == kind && r.val.check == check && !r.val.list,
+            plainly(r.val.term.formal()),
+            well_split(r),
+    )]
+    fn beside_text(
+        &mut self,
+        place: ByteSpan,
+        mixed: &Val,
+        left: &Val,
+        right: &Val,
+        kind: Kind,
+        check: Check,
+    ) -> Sum {
+        proof! { old(self).lemma_aside_self(); }
+        if is_too_large_twice(left.term.draft(), right.term.draft()) {
+            self.session.too_large(place);
+            proof! { self.lemma_aside_large(*old(self)); }
+            return joined_texts(left, right, kind, check);
+        }
+        let read = as_a(mixed.plain(), crate::words::Kind::Real, None);
+        let both = put_together(left, right);
+        whole_sum(text(without(&read, &both), kind, check))
+    }
+
     /// `+` of two sides, neither of which is itself a number or a text by the row.
     #[verus_spec(r =>
         requires
@@ -1056,9 +1088,14 @@ impl Lowering<'_> {
         }
         self.guess(place);
         proof_decl! { let ghost guessed = *self; }
-        let r = if texts {
+        let r = if texts && matches!((one, other), (What::Text, _)) {
+            self.beside_text(place, right, left, right, kind, check)
+        } else if texts && matches!((one, other), (_, What::Text)) {
+            self.beside_text(place, left, left, right, kind, check)
+        } else if texts && !matches!((one, other), (What::Number, _) | (_, What::Number)) {
             self.added_either(place, left, right, kind, check)
         } else {
+            // So does a text beside a number: `(n+z)+1` is a number or nothing.
             self.summed(false, left, right, kind, check)
         };
         proof! {
