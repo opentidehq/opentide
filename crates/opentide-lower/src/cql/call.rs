@@ -216,9 +216,9 @@ impl Lowerer<'_> {
                 Cond::of(self.text_holds(call, cols)?)
             }
             "regex" => self.regex(call, cols)?,
-            "array:contains" | "array:regex" | "array:exists" => {
-                Cond::of(self.array_test(call, cols)?)
-            }
+            "array:contains" => Cond::of(self.array_contains(call, cols)?),
+            "array:regex" => Cond::of(self.array_regex(call, cols)?),
+            "array:exists" => Cond::of(self.array_exists(call, cols)?),
             _ => return None,
         };
         let extracts = test.extracts;
