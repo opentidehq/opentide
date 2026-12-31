@@ -1,6 +1,4 @@
 //! What a script computes: the values of expressions.
-//!
-//! Verus: pending #5241
 
 use crate::called::concat;
 #[cfg(verus_keep_ghost)]

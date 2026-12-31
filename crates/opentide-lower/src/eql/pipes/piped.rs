@@ -69,7 +69,7 @@ pub(in crate::eql) proof fn lemma_last(of: Rows, context: Context<'_>, latest: b
 }
 
 /// What the pipes do to the rows before them. Of events it is said of rows that have no column
-/// `$place`, as no event has.
+/// `$place`, as no event has, unless every pipe is asked.
 pub(in crate::eql) open(in crate::eql) spec fn piping(
     context: Context<'_>,
     of: Rows,
@@ -78,7 +78,7 @@ pub(in crate::eql) open(in crate::eql) spec fn piping(
     |w: World, before: Fate<Table>, after: Fate<Table>|
         match before {
             Err(stop) => after == Err::<Table, Stop>(stop),
-            Ok(rows) => of is Sequences || unplaced(rows) ==> piped(
+            Ok(rows) => of is Sequences || of is Unsure || unplaced(rows) ==> piped(
                 w.env,
                 clock_of(context),
                 of.found(),
@@ -322,7 +322,7 @@ pub(in crate::eql) proof fn lemma_piping(context: Context<'_>, of: Rows, pipes: 
                 lemma_stops(by, pipes, steps, n, w, all, stop, n);
             },
             Ok(before) => {
-                if of is Sequences || unplaced(before) {
+                if of is Sequences || of is Unsure || unplaced(before) {
                     lemma_piped(context, of, pipes, steps, w, all, before);
                 }
             },
@@ -344,7 +344,7 @@ proof fn lemma_piped(
         steps == states(of, pipes, pipes.len()).0,
         between(sorting(of, context), pipes, steps, pipes.len(), w, all),
         all[0] == Ok::<Table, Stop>(before),
-        of is Sequences || unplaced(before),
+        of is Sequences || of is Unsure || unplaced(before),
         forall|i: int|
             0 <= i < pipes.len() ==> ((#[trigger] steps[i]) is Box <==> i >= run(
                 of.found(),
@@ -362,7 +362,9 @@ proof fn lemma_piped(
     if of is Sequences {
         lemma_sequences_keep(pipes, n);
     }
-    lemma_computed(by, of, pipes, steps, n, w, all, r);
+    if r > 0 {
+        lemma_computed(by, of, pipes, steps, n, w, all, r);
+    }
     lemma_asked_rest(by, pipes, steps, w, all, r);
     let end = all[n as int];
     if r == 0 {
