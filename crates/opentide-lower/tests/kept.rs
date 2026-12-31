@@ -1229,8 +1229,8 @@ fn an_eql_step_that_keeps_its_or_is_no_box() {
     }
 }
 
-/// Of a `double` that divides, Elasticsearch asks for the wrong side, and a zero
-/// that is worked out is not told from minus zero: those are boxes.
+/// Of a `double` that divides, Elasticsearch asks for the wrong side, and what it solves for
+/// beside a number that the query computes is not said: those are boxes.
 #[test]
 fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
     let context = opentide_lower::eql::Context {
@@ -1241,12 +1241,13 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ("event.risk_score * -1 == 0", false),
         ("event.risk_score / -3 != 0", false),
         ("-event.risk_score * 49 < 0", false),
-        ("event.risk_score * 0 == 1 - 1", true),
+        ("event.risk_score * 0 == 1 - 1", false),
         ("event.risk_score * 0 == 60 * 60", false),
         ("event.risk_score == 0.1 + 0.2", true),
         // A float rounds what a script computes of whole numbers too: `f == 4096 * 4096 + 1`.
         ("event.risk_score == 1 + 2", true),
-        ("event.risk_score * 1 == 0.0 * -1", true),
+        ("event.risk_score * 1 == 0.0 * -1", false),
+        ("event.risk_score * 1 == 1 - 1", true),
         ("event.risk_score == -0.0", false),
         // The mapping of these says which number a literal is beside them.
         ("custom.field == -0.0", true),
@@ -1373,7 +1374,7 @@ fn a_deep_cql_query_is_lowered_as_drafted() {
     let mut stages = "{count() | y := 1}".to_owned();
     for _ in 0..6 {
         let function = nested(&stages);
-        stages = format!("{{count() | groupBy(_count, function={function})}}");
+        stages = format!("{{count() | groupBy(n, function={function})}}");
     }
     let query = format!("groupBy(x, function={})", nested(&stages));
     let lowered = lower("cql", &query);

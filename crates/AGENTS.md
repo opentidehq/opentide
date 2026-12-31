@@ -72,6 +72,26 @@ enforces it, and a new crate fails until it is placed there.
 | bindings | [`opentide-native`](../bindings/python/AGENTS.md) (Python), [`opentide-node`](../bindings/node/AGENTS.md), [`opentide-wasm`](opentide-wasm/AGENTS.md) |
 | tooling 0, 1, 2 | [`opentide-fuzz`](opentide-fuzz/AGENTS.md) and [`opentide-ci-anchor`](opentide-ci-anchor/AGENTS.md); then [`opentide-fuzz-engine`](opentide-fuzz-engine/AGENTS.md), Linux only; then [`xtask`](../xtask/AGENTS.md) |
 
+## Field schemas
+
+The published schemas that log sources are normalised to, and that opentide checks or completes field names
+from. `opentide.org/proofs` reads this table and the list of proofs, and marks a schema without a proof.
+A new schema gets a row; `tests/test_docs/test_field_schemas.py` holds the code it names. Code is a crate of
+its own, or the module (and the type, where the module holds more than the schema) in a language's crate.
+
+| Schema | Id | Code | Languages |
+| --- | --- | --- | --- |
+| Elastic Common Schema | `ecs` | `opentide-ecs` | ES\|QL, EQL, Kibana KQL, Lucene |
+| Microsoft ASIM | `asim` | `opentide-kql::catalog::Asim` | Microsoft KQL |
+| Splunk Common Information Model | `cim` | `opentide-spl::cim` | Splunk SPL |
+| Google Unified Data Model | `udm` | `opentide-yaral::catalog::Udm` | YARA-L 2.0 |
+| CrowdStrike Parsing Standard | `cps` | `opentide-cql::cps` | CrowdStrike CQL |
+| Open Cybersecurity Schema Framework | `ocsf` | `opentide-ocsf` | Datadog log search, S1QL 2.0 |
+| Graylog Schema | `graylog` | `opentide-lucene::graylog_schema` | Lucene |
+| Exabeam Common Information Model | `exabeam` | `opentide-exabeam::catalog` | Exabeam |
+| Datadog standard attributes | `datadog` | `opentide-datadog::catalog` | Datadog log search |
+| Sigma taxonomy | `sigma` | `opentide-sigma::catalog::FieldSet` | Sigma |
+
 ## Hard rules
 
 **Engine crates**

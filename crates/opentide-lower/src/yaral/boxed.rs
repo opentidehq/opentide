@@ -10,7 +10,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::{
-    asked, first_read, is_read_of, own_told, plain, plain_one, said_of, simple, simple_one,
+    apart_one, asked, first_read, is_read_of, own_told, plain, plain_one, said_of, simple,
+    simple_one,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
@@ -477,6 +478,58 @@ proof fn lemma_within_under(part: Part, n: nat)
                 } else {
                     assert(all[k] == before[k]);
                 }
+            }
+        }
+    }
+}
+
+/// No function that reads a field as a whole list is in a plain part.
+pub(super) proof fn lemma_apart(q: Asked, part: Part)
+    requires
+        plain(q, part),
+    ensures
+        forall|k: int| 0 <= k < preorder(part).len() ==> apart_one(#[trigger] preorder(part)[k]),
+    decreases part, 1nat, 0nat,
+{
+    let n = children(part).len();
+    lemma_apart_under(q, part, n);
+    let under = preorders_under(part, n);
+    lemma_preorder(part);
+    assert(preorder(part) =~= seq![part] + under);
+    assert(plain_one(q, part));
+    assert forall|k: int| 0 <= k < preorder(part).len() implies apart_one(
+        #[trigger] preorder(part)[k],
+    ) by {
+        if k > 0 {
+            assert(preorder(part)[k] == under[k - 1]);
+        }
+    }
+}
+
+proof fn lemma_apart_under(q: Asked, part: Part, n: nat)
+    requires
+        plain(q, part),
+        n <= children(part).len(),
+    ensures
+        forall|k: int|
+            0 <= k < preorders_under(part, n).len() ==> apart_one(
+                #[trigger] preorders_under(part, n)[k],
+            ),
+    decreases part, 0nat, n,
+{
+    if n > 0 {
+        let one = children(part)[n - 1];
+        lemma_child_below(part, n - 1);
+        lemma_apart_under(q, part, (n - 1) as nat);
+        lemma_apart(q, one);
+        let before = preorders_under(part, (n - 1) as nat);
+        let all = preorders_under(part, n);
+        assert(all =~= before + preorder(one));
+        assert forall|k: int| 0 <= k < all.len() implies apart_one(#[trigger] all[k]) by {
+            if k >= before.len() {
+                assert(all[k] == preorder(one)[k - before.len()]);
+            } else {
+                assert(all[k] == before[k]);
             }
         }
     }

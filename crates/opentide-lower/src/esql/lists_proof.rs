@@ -608,8 +608,32 @@ proof fn lemma_united_worth(w: World, t: United, here: Scope, a: Value, b: Value
     );
 }
 
+/// A covered `MV_UNION` has two arguments, which its page tells how to unite.
+#[verifier::spinoff_prover]
+proof fn lemma_two_united(q: Asked, choosing: bool, e: Expr, c: Call)
+    requires
+        e.says == Says::Call(c),
+        c.name@ == "mv_union"@,
+        covered(q, choosing, e),
+    ensures
+        has_code(c.name@),
+        !(c.kind is Aggregate),
+        c.args@.len() == 2,
+        agrees_union(meaning::value(q, c.args@[0]), meaning::value(q, c.args@[1])),
+{
+    hide(agrees_union);
+    hide(agrees_slice);
+    hide(agrees_sort);
+    hide(agrees_furthest);
+    hide(meaning::value);
+    function_names!();
+    assert(has_code(c.name@));
+    lemma_listed_call(q, choosing, e, c);
+}
+
 /// What the two arguments of a covered `MV_UNION` are, and what its call means.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_mv_union_asked(
     l: Lower<'_>,
     args: Seq<Expr>,
@@ -644,15 +668,18 @@ proof fn lemma_mv_union_asked(
                 seq![meaning::value(q, args[0]), meaning::value(q, args[1])][i],
             ),
 {
+    hide(typed);
+    hide(shaped);
+    hide(gives_expr);
     hide(agrees_union);
     hide(meaning::union_of);
-    hide(agrees_slice);
-    hide(agrees_sort);
-    hide(agrees_furthest);
     hide(meaning::value);
-    function_names!();
-    assert(has_code(c.name@));
-    lemma_listed_call(q, stands.choosing, e, c);
+    hide(has_code);
+    hide(covered);
+    hide(steady);
+    hide(fits);
+    hide(stays_worth);
+    lemma_two_united(q, stands.choosing, e, c);
     assert(args.len() == 2);
     assert forall|i: int| 0 <= i < 2 implies plainly((#[trigger] given[i]).term.formal())
         && stays_worth(
@@ -694,6 +721,10 @@ proof fn lemma_mv_union_at(
     ensures
         stays_worth(w, r.term, at, meaning::value(q, e)),
 {
+    hide(typed);
+    hide(gives_expr);
+    hide(covered);
+    hide(steady);
     hide(agrees_union);
     hide(meaning::union_of);
     hide(meaning::value);
@@ -1021,6 +1052,7 @@ proof fn lemma_slice_body(w: World, t: Sliced<'_>, here: Scope, v: Value, got: V
 
 /// [`lemma_mv_slice`] where the call is asked.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_mv_slice_at(
     l: Lower<'_>,
     args: Seq<Expr>,
@@ -1045,11 +1077,14 @@ proof fn lemma_mv_slice_at(
     ensures
         stays_worth(w, r.term, at, meaning::value(q, e)),
 {
+    hide(typed);
+    hide(gives_expr);
+    hide(covered);
+    hide(steady);
     hide(agrees_union);
     hide(agrees_sort);
     hide(agrees_furthest);
     hide(meaning::value);
-    function_names!();
     assert(has_code(c.name@));
     lemma_listed_call(q, stands.choosing, e, c);
     let v = meaning::value(q, c.args@[0]);
@@ -1374,6 +1409,7 @@ pub(super) proof fn lemma_mv_sort(
 
 /// [`lemma_mv_sort`] where the call is asked.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_mv_sort_at(
     l: Lower<'_>,
     args: Seq<Expr>,
@@ -1402,12 +1438,15 @@ proof fn lemma_mv_sort_at(
         stays_worth(w, r.term, at, meaning::value(q, e)),
         r.one ==> !(meaning::value(q, e) is List),
 {
+    hide(typed);
+    hide(gives_expr);
+    hide(covered);
+    hide(steady);
     hide(agrees_union);
     hide(agrees_slice);
     hide(agrees_furthest);
     hide(meaning::value);
     hide(meaning::type_of);
-    function_names!();
     reveal_strlit("MV_SORT");
     assert(has_code(c.name@));
     lemma_listed_call(q, stands.choosing, e, c);
@@ -2015,6 +2054,7 @@ proof fn lemma_some_unknown(types: Seq<Ty>, i: int) -> (k: int)
 /// [`lemma_extreme`] where the call is asked.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(40)]
+#[verifier::rlimit(60)]
 proof fn lemma_extreme_at(
     l: Lower<'_>,
     name: Text,
@@ -2043,12 +2083,15 @@ proof fn lemma_extreme_at(
         stays_worth(w, r.term, at, meaning::value(q, e)),
         !(meaning::value(q, e) is List),
 {
+    hide(typed);
+    hide(gives_expr);
+    hide(covered);
+    hide(steady);
     hide(agrees_union);
     hide(agrees_slice);
     hide(agrees_sort);
     hide(meaning::value);
     hide(meaning::type_of);
-    function_names!();
     assert(has_code(c.name@));
     lemma_listed_call(q, stands.choosing, e, c);
     let values = values_of(q, c);

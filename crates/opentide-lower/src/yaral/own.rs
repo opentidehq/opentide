@@ -432,7 +432,7 @@ pub(super) proof fn lemma_steps_between(root: Root, raw: Seq<Raw>, a: int, b: in
 }
 
 /// One step less in front is one place less.
-proof fn lemma_repeated_behind(of: Typing, steps: Seq<Step>, k: int)
+pub(super) proof fn lemma_repeated_behind(of: Typing, steps: Seq<Step>, k: int)
     requires
         0 <= k < steps.len() - 1,
     ensures
@@ -444,7 +444,7 @@ proof fn lemma_repeated_behind(of: Typing, steps: Seq<Step>, k: int)
 }
 
 /// The text of names behind a text.
-spec fn dotted_all(before: Text, steps: Seq<Step>) -> Text
+pub(super) open spec fn dotted_all(before: Text, steps: Seq<Step>) -> Text
     decreases steps.len(),
 {
     if steps.len() == 0 {
@@ -455,7 +455,7 @@ spec fn dotted_all(before: Text, steps: Seq<Step>) -> Text
 }
 
 /// It is that text with each name behind it.
-proof fn lemma_dotted_all(first: Seq<Step>, steps: Seq<Step>)
+pub(super) proof fn lemma_dotted_all(first: Seq<Step>, steps: Seq<Step>)
     ensures
         dotted_all(spelled(first), steps) == spelled(first + steps),
     decreases steps.len(),
@@ -580,7 +580,7 @@ pub(super) proof fn lemma_no_key(steps: Seq<Step>)
 }
 
 /// The text of a path is not empty.
-proof fn lemma_not_empty(steps: Seq<Step>)
+pub(super) proof fn lemma_not_empty(steps: Seq<Step>)
     requires
         steps.len() > 0,
         reader_steps(steps),
@@ -627,6 +627,108 @@ pub(super) proof fn lemma_list_told(q: Asked, of: Seen, root: Root, under: Seq<S
         assert(one(v) == one(items[0]));
         assert(one(items[0]) == items[0]);
     }
+}
+
+/// The list of a path that is proved, a repeated field read whole: the elements of its column.
+pub(super) proof fn lemma_list_reached(q: Asked, of: Seen, root: Root, under: Seq<Step>)
+    requires
+        told_of(of, root, under, true),
+        last_repeated(start(root), under),
+    ensures
+        ({
+            let v = column(Value::Map(of.event), spelled(under));
+            &&& list_at(q, of, root, under) == elements(v)
+            &&& opentide_semantics::value::listed(or_none(one(v))) == elements(v)
+            &&& forall|i: int|
+                0 <= i < elements(v).len() ==> !((#[trigger] elements(v)[i]) is Missing)
+        }),
+{
+    assert(repeated_at(start(root), under, under.len() - 1));
+    lemma_reached(start(root), record(of), Seq::empty(), under);
+    lemma_dotted_all(Seq::empty(), under);
+    assert(spelled(Seq::<Step>::empty()) == Seq::<char>::empty());
+    assert(Seq::<Step>::empty() + under =~= under);
+    lemma_not_empty(under);
+    let v = column(Value::Map(of.event), spelled(under));
+    let items = elements(v);
+    lemma_each_listed(q, typed_after(start(root), under), items);
+    if v is List && items.len() == 1 {
+        assert(one(v) == one(items[0]));
+        assert(one(items[0]) == items[0]);
+        assert(opentide_semantics::value::listed(one(v)) =~= items);
+    }
+}
+
+/// A path of names of which nothing is repeated reaches one column.
+pub(super) proof fn lemma_reached_one(of: Typing, value: Value, before: Text, steps: Seq<Step>)
+    requires
+        names_only(steps),
+        nothing_unnested(of, steps, false),
+    ensures
+        reached(of, value, before, steps) == seq![looked(value, dotted_all(before, steps))],
+    decreases steps.len(),
+{
+    if steps.len() > 0 {
+        let next = stepped(of, steps[0]).0;
+        let rest = steps.skip(1);
+        assert(steps[0] is Name);
+        assert(steps.take(0) =~= Seq::<Step>::empty());
+        assert(!repeated_at(of, steps, 0));
+        assert forall|k: int| 0 <= k < rest.len() implies (#[trigger] rest[k]) is Name by {
+            assert(steps[k + 1] is Name);
+        }
+        assert forall|k: int| 0 <= k < rest.len() implies !(#[trigger] repeated_at(
+            next,
+            rest,
+            k,
+        )) by {
+            lemma_repeated_behind(of, steps, k);
+        }
+        let name = steps[0]->Name_0;
+        assert(dotted(before, name) =~= then(before, steps[0]));
+        lemma_reached_one(next, value, dotted(before, name), rest);
+    }
+}
+
+/// The list of a path that is proved and has no repeated field: its one value, or the zero
+/// value of its type.
+pub(super) proof fn lemma_value_reached(q: Asked, of: Seen, root: Root, under: Seq<Step>)
+    requires
+        told_of(of, root, under, true),
+        !last_repeated(start(root), under),
+    ensures
+        ({
+            let v = column(Value::Map(of.event), spelled(under));
+            &&& one(v) == v
+            &&& list_at(q, of, root, under) == opentide_semantics::value::listed(
+                or_zero(q, typed_after(start(root), under), v),
+            )
+        }),
+{
+    assert(nothing_unnested(start(root), under, false)) by {
+        assert forall|k: int| 0 <= k < under.len() implies !(#[trigger] repeated_at(
+            start(root),
+            under,
+            k,
+        )) by {}
+    }
+    lemma_reached_one(start(root), record(of), Seq::empty(), under);
+    lemma_dotted_all(Seq::empty(), under);
+    assert(spelled(Seq::<Step>::empty()) == Seq::<char>::empty());
+    assert(Seq::<Step>::empty() + under =~= under);
+    lemma_not_empty(under);
+    let v = column(Value::Map(of.event), spelled(under));
+    let typed = typed_after(start(root), under);
+    let one_list = opentide_semantics::value::listed(or_zero(q, typed, v));
+    let found = seq![v];
+    let lists = Seq::new(
+        found.len(),
+        |i: int| opentide_semantics::value::listed(or_zero(q, typed, found[i])),
+    );
+    assert(lists =~= seq![one_list]);
+    reveal_with_fuel(Seq::flatten, 2);
+    assert(lists.drop_first() =~= Seq::<Seq<Value>>::empty());
+    assert(lists.flatten() =~= one_list);
 }
 
 /// The lists of values that are no lists are, one behind the other, those values.

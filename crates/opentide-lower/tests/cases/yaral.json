@@ -6870,6 +6870,82 @@
   }
  },
  {
+  "name": "a replacement with an escape no page has",
+  "query": "rule r {\n  events:\n    re.replace($e.principal.hostname, \"a\\.b\", \"x\") = \"x\"\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a.b"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "axb"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:string_escape": 1
+   }
+  }
+ },
+ {
+  "name": "every capture with an escape no page has",
+  "query": "rule r {\n  events:\n    arrays.length(re.capture_all($e.principal.hostname, \"a\\.(b)\")) = 2\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "a.b a.b"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "a.b axb"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:string_escape": 1
+   }
+  }
+ },
+ {
+  "name": "a text split by an empty text",
+  "query": "rule r {\n  events:\n    arrays.length(strings.split($e.principal.hostname, \"\")) = 3\n  condition:\n    $e\n}",
+  "covers": [],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "abc"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "ab"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "a capture with an escape no page has",
   "query": "rule r {\n  events:\n    re.capture($e.principal.hostname, \"a\\.(b)\") = \"b\"\n  condition:\n    $e\n}",
   "covers": [],

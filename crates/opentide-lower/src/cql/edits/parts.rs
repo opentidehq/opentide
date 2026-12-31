@@ -61,7 +61,7 @@ spec fn parts_of(v: Value, by: Text) -> Value {
 }
 
 /// The part of a value's text at an index, nothing for a missing one.
-spec fn part_of(v: Value, by: Text, index: int) -> Value {
+pub(in crate::cql) open spec fn part_of(v: Value, by: Text, index: int) -> Value {
     match as_text(v) {
         None => Value::Missing,
         Some(s) => part_at(split(s, by), index),
@@ -244,7 +244,7 @@ impl Lowerer<'_> {
             forall|w: World, s: Scope, v: Value| #![trigger worth(w, *read, s, v)]
                 worth(w, *read, s, v) && one_string(v) ==> worth(w, r, s, part_of(v, by@, index as int)),
     )]
-    fn one_part(&self, read: &Term, by: &str, index: i64, at: ByteSpan) -> Term {
+    pub(in crate::cql) fn one_part(&self, read: &Term, by: &str, index: i64, at: ByteSpan) -> Term {
         let copy = read.again();
         let by_text = Term::text(by);
         proof_decl! { let ghost written = by_text; }

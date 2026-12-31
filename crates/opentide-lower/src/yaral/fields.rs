@@ -32,12 +32,19 @@ use super::event_rows::whole_of;
 use super::expr::lemma_placed_worth;
 #[cfg(verus_keep_ghost)]
 use super::fits::{has, input_grows, own_root, source_root};
+use super::gathering::{all_once, list_of};
+#[cfg(verus_keep_ghost)]
+use super::gathering::{
+    between, gathered_items, gathered_right, given_by, group_text_of, lists_all, names_of,
+    one_or_zero, reads_fields, repeats_in,
+};
 #[cfg(verus_keep_ghost)]
 use super::laid::{
-    goes_through, laid_out, lemma_deeper, lemma_list_on_way, lemma_nothing_laid, lemma_one_path,
-    lemma_open_more, lemma_open_there, lemma_set_more, lemma_source_read, message_at, open_ready,
+    goes_through, has_set, has_unnested, laid_out, lemma_deeper, lemma_deeper_same,
+    lemma_list_on_way, lemma_nothing_laid, lemma_one_path, lemma_open_more, lemma_open_there,
+    lemma_set_more, lemma_set_one, lemma_source_read, lemma_unnest_one, message_at, open_ready,
     opens_at, opens_for, opens_more, opens_more_none, opens_those, plain_raw, set_ready, sets_at,
-    under_of, whole_at_top,
+    sets_same, sets_term, under_of, unnests_as, whole_at_top,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Step as Meant, Typing};
@@ -77,20 +84,27 @@ pub(super) use opentide_yaral::reading::Step as Raw;
 
 use super::columns::epoch_seconds;
 #[cfg(verus_keep_ghost)]
-use crate::called::made_call;
+use super::nested::names_typed;
 use crate::called::plain_call;
+#[cfg(verus_keep_ghost)]
+use crate::called::{all_worth, made_call};
 use crate::cast::{as_a, count};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Duration, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
+use crate::kuery::meaning::under_keys;
+#[cfg(verus_keep_ghost)]
 use crate::made::nodes::each_two;
 #[cfg(verus_keep_ghost)]
-use crate::made::{each_pair, pair, plainly};
+use crate::made::{each, each_pair, pair, plainly, says_term};
 use crate::profile::Profile;
 use crate::texts::number::double;
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, lemma_plain_gives, lemma_text_worth, worth};
+use crate::told::{
+    child, gives, lemma_constant_worth, lemma_get_gives, lemma_get_named, lemma_plain_gives,
+    lemma_text_worth, worth,
+};
 use crate::words::{DropKeep, Fraction, Kind, Maps, Truth};
 
 /// Names, letter by letter.
@@ -226,11 +240,64 @@ impl Path {
     }
 }
 
+#[verus_verify]
 impl Path {
     /// Whether a field of it is a repeated one, of which no element is picked.
+    #[verus_spec(r =>
+        ensures
+            r == repeats_in(self.steps@),
+    )]
     pub(super) fn repeats(&self) -> bool {
-        let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
-        self.steps.iter().any(repeated)
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.steps@.len(),
+                forall|k: int| 0 <= k < i ==> !((#[trigger] self.steps@[k]) matches Step::Field { repeated, .. } && repeated),
+            decreases self.steps@.len() - i,
+        ))]
+        while i < self.steps.len() {
+            if matches!(self.steps[i], Step::Field { repeated: true, .. }) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
+#[verus_verify]
+impl Path {
+    /// The list of [`Input::values_below`] and its column's name: `first` is the first
+    /// repeated field, which is not the last step.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn values(&self, profile: &Profile, first: usize, at: ByteSpan) -> Option<(String, Term)> {
+        let innermost = self.open.iter().rposition(|open| *open)?;
+        let (above, below) = self.steps.split_at_checked(first + 1)?;
+        let (levels, rest) = below.split_at_checked(innermost - first)?;
+        if !levels.iter().all(|s| matches!(s, Step::Field { .. })) {
+            return None;
+        }
+        let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
+        // `get` of a list reads each element, and gives one list.
+        for step in levels {
+            list = step_into(list, step, at);
+        }
+        if !levels.is_empty() {
+            list = call("coalesce", vec![list, empty_list()]).at(at, &[]);
+        }
+        if !rest.is_empty() {
+            let element = Term::element("$value").at(at, &[]);
+            let mut value = steps_into(element, rest, self.timed, at);
+            if let Some(zero) = self.zero.term(profile) {
+                value = call("coalesce", vec![value, zero]).at(at, &[]);
+            }
+            list = call("list_map", vec![list])
+                .with("as", "$value")
+                .with("do", value)
+                .at(at, &[]);
+        }
+        Some((format!("$values.{}", written(&self.steps)), list))
     }
 }
 
@@ -320,6 +387,81 @@ pub(super) fn root_in<'r>(source: &Source, raw: &'r [Raw]) -> (Root, &'r [Raw]) 
 
 verus! {
 
+/// The list that one field of a `group` gives.
+#[verus_spec(r =>
+    ensures
+        reads_fields(*path, named) && profile.says().language == "yaral"@ ==> forall|w: World, s: Scope|
+            #![trigger worth(w, r, s, given_by(w, s, *path))]
+            worth(w, r, s, given_by(w, s, *path)),
+)]
+fn gathered_of(profile: &Profile, path: &Path, named: bool, at: ByteSpan) -> Term {
+    let shown = written(path.steps.as_slice());
+    // The id and the time of an event have the source's own names.
+    let value = if named && shown.as_str() == "metadata.id" {
+        Term::field("$id", None).at(at, &[])
+    } else if named && shown.as_str() == "metadata.event_timestamp" {
+        Term::field("$time", None).at(at, &[])
+    } else if named && shown.as_str() == "metadata.event_timestamp.seconds" {
+        epoch_seconds(Term::field("$time", None).at(at, &[])).at(at, &[])
+    } else {
+        of_event(path, at)
+    };
+    proof_decl! {
+        let ghost read = value;
+        let ghost told = reads_fields(*path, named) && profile.says().language == "yaral"@;
+        let ghost name = written_as(all_said(path.steps@));
+    }
+    proof! {
+        assert(told ==> forall|w: World, s: Scope| #[trigger] worth(w, read, s, cell_of(s, name)));
+    }
+    if path.repeats() {
+        let r = or_empty(value, at);
+        proof! {
+            if told {
+                assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, given_by(w, s, *path)) by {
+                    assert(worth(w, read, s, cell_of(s, name)));
+                }
+            }
+        }
+        return r;
+    }
+    let value = match path.zero.term(profile) {
+        Some(zero) => {
+            proof_decl! { let ghost none = zero; }
+            let made = or_else(value, zero);
+            proof_decl! { let ghost bare = made; }
+            let value = made.at(at, &[]);
+            proof! {
+                if told {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, value, s, filled(w, false, path.zero, cell_of(s, name))) by {
+                        let cell = cell_of(s, name);
+                        let v = if cell is Missing { zero_value(w, path.zero) } else { cell };
+                        assert(worth(w, read, s, cell));
+                        assert(worth(w, none, s, zero_value(w, path.zero)));
+                        assert(worth(w, bare, s, v));
+                        lemma_placed_worth(w, value, bare, s, v);
+                    }
+                }
+            }
+            value
+        },
+        None => value,
+    };
+    proof_decl! { let ghost filled = value; }
+    let r = list_of(value, at);
+    proof! {
+        if told {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, given_by(w, s, *path)) by {
+                let cell = cell_of(s, name);
+                let v = if cell is Missing { zero_value(w, path.zero) } else { cell };
+                assert(worth(w, read, s, cell));
+                assert(worth(w, filled, s, v));
+            }
+        }
+    }
+    r
+}
+
 /// The text of one that is there.
 spec fn text_there(of: Option<&str>) -> Option<Text> {
     match of {
@@ -371,6 +513,18 @@ proof fn lemma_list_column(of: Typing, list: Seq<Meant>, depth: nat, shown: Text
 /// Whether some step is a key.
 pub(super) open spec fn keyed(raw: Seq<Raw>) -> bool {
     exists|k: int| 0 <= k < raw.len() && (#[trigger] raw[k]) is Key
+}
+
+/// Whether each step that is told as one that reads a whole list is a repeated field, of
+/// which no element is picked. A key tells the steps before it otherwise.
+pub(super) open spec fn open_repeats(open: Seq<bool>, steps: Seq<Said>) -> bool {
+    forall|k: int|
+        0 <= k < open.len() && #[trigger] open[k] ==> (steps[k] matches Said::Field(_, true))
+}
+
+/// Whether no step before the last is a repeated field.
+pub(super) open spec fn lists_last(steps: Seq<Said>) -> bool {
+    forall|i: int| 0 <= i < steps.len() - 1 ==> !(#[trigger] steps[i] matches Said::Field(_, true))
 }
 
 /// Whether a path is an enum to the lowering where the schema says so. What a
@@ -430,6 +584,7 @@ proof fn lemma_one_more_step(root: super::meaning::asked::Root, raw: Seq<Raw>, i
         all_said(r.steps@) == walked(meant(root), raw@).steps,
         r.list == ends_repeated(all_said(r.steps@)),
         r.open@.len() == r.steps@.len(),
+        !keyed(raw@) ==> open_repeats(r.open@, all_said(r.steps@)),
         enum_as(zero_of_enum(r.zero), typed_by_steps(meant(root), raw@), keyed(raw@)),
         zero_is_plain(r.zero) ==> is_plain(typed_by_steps(meant(root), raw@)),
         typed_as(r.steps@, r.zero, r.list, r.timed, meant(root), raw@),
@@ -469,6 +624,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 meant(root),
                 raw@.take(i as int),
             ),
+            !keyed(raw@.take(i as int)) ==> open_repeats(open@, all_said(steps@)),
             timed && !keyed(raw@.take(i as int)) ==> of_a_time(
                 meant(root),
                 raw@.take(i as int).map_values(|step: Raw| step_of(step)),
@@ -476,7 +632,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
         decreases raw@.len() - i,
     ))]
     while i < raw.len() {
-        proof_decl! { let ghost before = all_said(steps@); }
+        proof_decl! { let ghost (before, opened) = (all_said(steps@), open@); }
         proof! { lemma_one_more_step(meant(root), raw@, i as int); }
         proof! {
             assert(raw@.take(i + 1).drop_last() =~= raw@.take(i as int));
@@ -534,6 +690,17 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 let under = raw@.take(i + 1).map_values(|step: Raw| step_of(step));
                 assert(under.drop_last() =~= raw@.take(i as int).map_values(|step: Raw| step_of(step)));
                 assert(under.last() == step_of(raw@[i as int]));
+            }
+        }
+        proof! {
+            if !keyed(raw@.take(i + 1)) {
+                let said = all_said(steps@);
+                assert forall|k: int| 0 <= k < open@.len() && #[trigger] open@[k] implies (said[k] matches Said::Field(_, true)) by {
+                    if k < before.len() {
+                        assert(opened[k]);
+                        assert(before[k] matches Said::Field(_, true));
+                    }
+                }
             }
         }
         i += 1;
@@ -799,12 +966,66 @@ fn glued(a: &str, b: &str, c: &str) -> String {
     out
 }
 
+verus! {
+
+/// Whether a step is a repeated field of which no element is picked.
+pub(super) open spec fn is_a_list(step: Step) -> bool {
+    step matches Step::Field { repeated, .. } && repeated
+}
+
+/// Whether a place has the first repeated field of some steps, or is behind them all.
+pub(super) open spec fn is_first_list(steps: Seq<Step>, k: int) -> bool {
+    &&& 0 <= k <= steps.len()
+    &&& forall|j: int| 0 <= j < k ==> !is_a_list(#[trigger] steps[j])
+    &&& k < steps.len() ==> is_a_list(steps[k])
+}
+
+} // verus!
+/// Where the first repeated field is, or how many steps there are.
+#[verus_spec(r =>
+    ensures
+        r <= steps@.len(),
+        is_first_list(steps@, r as int),
+)]
+pub(super) fn first_list(steps: &[Step]) -> usize {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+            forall|j: int| 0 <= j < i ==> !is_a_list(#[trigger] steps@[j]),
+        ensures
+            i <= steps@.len(),
+            is_first_list(steps@, i as int),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() && !matches!(steps[i], Step::Field { repeated: true, .. }) {
+        i += 1;
+    }
+    i
+}
+
 /// `get`, one step at a time.
-// unproved(pending #5246)
-#[verus_verify]
+///
+/// Only a field is proved: what a place and a key read is pending (#5246).
+#[verus_spec(r =>
+    ensures
+        step matches Step::Field { name, .. } ==> plainly(r.formal()) && forall|w: World, s: Scope, v: Value|
+            #[trigger] worth(w, base, s, v) ==> worth(w, r, s, child(v, name@)),
+)]
 pub(super) fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
     match step {
-        Step::Field { name, .. } => got(base, Term::text(name), at),
+        Step::Field { name, .. } => {
+            let key = Term::text(name);
+            proof_decl! { let ghost (of, word) = (base, key); }
+            let r = got(base, key, at);
+            proof! {
+                assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, of, s, v)
+                    implies worth(w, r, s, child(v, name@)) by {
+                    lemma_text_worth(w, word, s, name@);
+                }
+            }
+            r
+        }
         // As a list: a column with one message is that message, of which `get`
         // of a number would read a key.
         Step::Index(n) => {
@@ -840,9 +1061,36 @@ pub(super) fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
 }
 
 /// What a key of a value has.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, s: Scope, v: Value, name: Seq<char>|
+            #![trigger worth(w, base, s, v), worth(w, key, s, Value::Str(name))]
+            worth(w, base, s, v) && worth(w, key, s, Value::Str(name)) ==> worth(w, r, s, child(v, name)),
+)]
 fn got(base: Term, key: Term, at: ByteSpan) -> Term {
-    call("get", vec![base, key]).at(at, &[])
+    proof_decl! { let ghost (a, b) = (base, key); }
+    let args = vec![base, key];
+    proof! { assert(args@ =~= seq![a, b]); }
+    let made = Term::call("get", args);
+    proof_decl! { let ghost bare = made; }
+    let r = made.at(at, &[]);
+    proof! {
+        assert forall|w: World, s: Scope, v: Value, name: Seq<char>|
+            #![trigger worth(w, a, s, v), worth(w, b, s, Value::Str(name))]
+            worth(w, a, s, v) && worth(w, b, s, Value::Str(name)) implies worth(w, r, s, child(v, name)) by {
+            assert forall|x: means::Term| #[trigger] says_term(bare.formal(), x) implies gives(w, x, s, child(v, name)) by {
+                let (f, xs) = (x->Call_0, x->Call_1);
+                lemma_get_named(each(seq![a, b]), f);
+                let all = each(seq![a, b])->List_0;
+                assert(all[0] == a.formal() && all[1] == b.formal());
+                assert(says_term(all[0], xs[0]) && says_term(all[1], xs[1]));
+                lemma_get_gives(w, xs, false, s, v, name);
+            }
+            lemma_placed_worth(w, r, bare, s, child(v, name));
+        }
+    }
+    r
 }
 
 /// A value, or an empty list where there is none.
@@ -851,7 +1099,7 @@ fn got(base: Term, key: Term, at: ByteSpan) -> Term {
         plainly(r.formal()),
         forall|w: World, s: Scope, v: Value| #[trigger] worth(w, value, s, v) ==> worth(w, r, s, or_none(v)),
 )]
-fn or_empty(value: Term, at: ByteSpan) -> Term {
+pub(super) fn or_empty(value: Term, at: ByteSpan) -> Term {
     proof_decl! { let ghost given = value; }
     let none = empty_list();
     proof_decl! { let ghost nothing = none; }
@@ -955,17 +1203,31 @@ fn value_behind(element: Option<&str>, steps: &[Step], timed: bool, at: ByteSpan
 }
 
 /// The same behind a value: each step into it, one behind the other.
-// unproved(pending #5246)
-#[verus_verify]
+///
+/// Only a path of fields is proved, and of a time's seconds nothing: pending (#5246).
+#[verus_spec(r =>
+    ensures
+        all_fields(steps@) && !timed ==> (plainly(base.formal()) || steps@.len() > 0 ==> plainly(r.formal()))
+            && forall|w: World, s: Scope, v: Value| #[trigger] worth(w, base, s, v)
+                ==> worth(w, r, s, under_keys(v, names_typed(steps@))),
+)]
 pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) -> Term {
+    proof_decl! { let ghost given = base; }
     let mut value = base;
     let mut i = 0;
+    proof! {
+        assert(names_typed(steps@).take(0) =~= Seq::<Seq<char>>::empty());
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= steps@.len(),
+            all_fields(steps@) && !timed ==> (plainly(given.formal()) || i > 0 ==> plainly(value.formal())),
+            all_fields(steps@) && !timed ==> forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v)
+                ==> worth(w, value, s, under_keys(v, names_typed(steps@).take(i as int))),
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
+        proof_decl! { let ghost before = value; }
         let time = if timed && i + 1 == steps.len() {
             Some(value.again())
         } else {
@@ -975,24 +1237,59 @@ pub(super) fn steps_into(base: Term, steps: &[Step], timed: bool, at: ByteSpan) 
         if let Some(time) = time {
             value = or_seconds(value, time, at);
         }
+        proof! {
+            if all_fields(steps@) && !timed {
+                let names = names_typed(steps@);
+                assert(steps@[i as int] is Field);
+                assert(names.take(i + 1).drop_last() =~= names.take(i as int));
+                assert(names.take(i + 1).last() == names[i as int]);
+                assert forall|w: World, s: Scope, v: Value| #[trigger] worth(w, given, s, v)
+                    implies worth(w, value, s, under_keys(v, names.take(i + 1))) by {
+                    assert(worth(w, before, s, under_keys(v, names.take(i as int))));
+                }
+            }
+        }
         i += 1;
     }
+    proof! { assert(names_typed(steps@).take(steps@.len() as int) =~= names_typed(steps@)); }
     value
 }
 
 /// What the event itself has of a path, before anything is unnested: of a field below a
 /// repeated one, the value of each element that has it.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        all_fields(path.steps@) && !path.timed ==> plainly(r.formal()) && forall|w: World, s: Scope|
+            #![trigger worth(w, r, s, cell_of(s, written_as(all_said(path.steps@))))]
+            worth(w, r, s, cell_of(s, written_as(all_said(path.steps@)))),
+)]
 fn of_event(path: &Path, at: ByteSpan) -> Term {
+    if path.timed {
+        return seconds_of_event(path, at);
+    }
+    let r = value_behind(None, path.steps.as_slice(), false, at);
+    proof! {
+        if all_fields(path.steps@) {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, cell_of(s, written_as(all_said(path.steps@)))) by {
+                assert(worth(w, r, s, cell_of(s, column_read(None, all_said(path.steps@)))));
+            }
+        }
+    }
+    r
+}
+
+/// The same of the seconds of a time.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
+fn seconds_of_event(path: &Path, at: ByteSpan) -> Term {
     let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
     let split = path
         .steps
         .iter()
         .rposition(repeated)
-        .filter(|_| path.timed)
         .and_then(|last| path.steps.split_at_checked(last + 1));
     let Some((lists, rest)) = split else {
-        return value_behind(None, &path.steps, path.timed, at);
+        return value_behind(None, &path.steps, true, at);
     };
     let all = call("coalesce", vec![value_of(None, lists, at), empty_list()]).at(at, &[]);
     let element = Term::element("$value").at(at, &[]);
@@ -1178,6 +1475,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             final(self).keeps(*old(self)),
             final(self).stays_right(*old(self)),
             final(self).stays_laid(*old(self)),
+            sets_same(final(self).depths@, old(self).depths@),
     )]
     fn deepen(&mut self, depth: usize) {
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1185,6 +1483,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                 self.keeps(*old(self)),
                 self.stays_right(*old(self)),
                 self.stays_laid(*old(self)),
+                sets_same(self.depths@, old(self).depths@),
             decreases depth + 1 - self.depths@.len(),
         ))]
         while self.depths.len() <= depth {
@@ -1192,6 +1491,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             self.depths.push((Vec::new(), Vec::new()));
             proof! {
                 lemma_deeper(before.depths@, self.depths@, message_at(self.source));
+                lemma_deeper_same(self.depths@, before.depths@);
                 assert(before.depths@.len() > 0 ==> self.depths@[0] == before.depths@[0]);
                 assert(self.stays_right(before));
                 assert forall|name: Seq<char>| #[trigger] before.sets(name) implies self.sets(name) by {
@@ -1212,6 +1512,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             opens_more(final(self).depths@, old(self).depths@),
             opens_more_none(final(self).depths@, old(self).depths@),
             sets_at(final(self).depths@, depth as int, name@),
+            has_set(final(self).depths@, old(self).depths@, depth as int, name@, term),
             forall|r: Reading| laid_out(old(self).depths@, message_at(old(self).source)) && #[trigger]
                 set_ready(old(self).depths@, message_at(old(self).source), depth as int, r, name@, term)
                     ==> laid_out(final(self).depths@, message_at(old(self).source)),
@@ -1230,6 +1531,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                 old(self).right() ==> self.right(),
                 *self == deep,
                 deep.stays_laid(*old(self)),
+                sets_same(deep.depths@, old(self).depths@),
             decreases self.depths@[depth as int].0@.len() - k,
         ))]
         while k < self.depths[depth].0.len() {
@@ -1237,6 +1539,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                 proof! {
                     assert(self.depths@[depth as int].0@[k as int].0@ == name@);
                     assert(sets_at(self.depths@, depth as int, name@));
+                    reveal(has_set);
                 }
                 return;
             }
@@ -1246,6 +1549,8 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
         proof_decl! { let ghost made = term; }
         self.depths[depth].0.push((name.to_owned(), term));
         proof! {
+            reveal(has_set);
+            lemma_set_one(self.depths@, before.depths@, depth as int, name@, made);
             if old(self).right() && (depth == 0 ==> set_right(old(self).source, name@, made)) {
                 assert forall|j: int| 0 <= j < self.depths@[0].0@.len() implies set_right(
                     self.source, (#[trigger] self.depths@[0].0@[j]).0@, self.depths@[0].0@[j].1) by {
@@ -1284,6 +1589,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             final(self).keeps(*old(self)),
             final(self).stays_right(*old(self)),
             opens_more(final(self).depths@, old(self).depths@),
+            has_unnested(final(self).depths@, old(self).depths@, depth as int, list@, element@),
             forall|d: int, of: Seq<Meant>| #[trigger] opens_at(final(self).depths@, d, of)
                 ==> opens_at(old(self).depths@, d, of) || element@ == element_of(of),
             forall|of: Seq<Meant>| laid_out(old(self).depths@, message_at(old(self).source)) && #[trigger]
@@ -1317,11 +1623,14 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
                     open_ready(old(self).depths@, typed, depth as int, of, list@, element@)
                     ==> open_ready(self.depths@, typed, depth as int, of, list@, element@),
                 forall|j: int| 0 <= j < k ==> (#[trigger] self.depths@[depth as int].1@[j]).0@ != list@,
+                sets_same(deep.depths@, old(self).depths@),
             decreases self.depths@[depth as int].1@.len() - k,
         ))]
         while k < self.depths[depth].1.len() {
             if self.depths[depth].1[k].0.as_str() == list {
                 proof! {
+                    reveal(has_unnested);
+                    assert(unnests_as(self.depths@, depth as int, list@, self.depths@[depth as int].1@[k as int].1@));
                     assert forall|of: Seq<Meant>| laid_out(old(self).depths@, typed) && #[trigger]
                         open_ready(old(self).depths@, typed, depth as int, of, list@, element@)
                         implies opens_at(self.depths@, depth as int, of) by {
@@ -1337,6 +1646,8 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
             .1
             .push((list.to_owned(), element.to_owned()));
         proof! {
+            reveal(has_unnested);
+            lemma_unnest_one(self.depths@, before.depths@, depth as int, list@, element@);
             assert(self.depths@[0].0@ == before.depths@[0].0@);
             assert(self.stays_right(before));
             let d = depth as int;
@@ -1372,6 +1683,7 @@ pub(super) open spec fn keeps(self, was: Self) -> bool {
 
     /// A column of this input, once the zero values and the unnesting of
     /// `path` are in place. `whole` keeps the last field's list as one value.
+    #[verus_verify(spinoff_prover, rlimit(40))]
     #[verus_spec(r =>
         ensures
             r@ == read_name(all_said(path.steps@), whole),
@@ -1781,16 +2093,22 @@ impl Input {
     #[verus_spec(r =>
         ensures
             input_grows(*old(self), *final(self)),
+            ends_repeated(all_said(path.steps@)) && lists_last(all_said(path.steps@)) ==> (r matches Some(name)
+                && name@ == written_as(all_said(path.steps@)) && final(self).sets(name@)),
+            forall|k: int| #[trigger] is_first_list(path.steps@, k) && k < path.steps@.len()
+                ==> (r matches Some(name) && name@ == written_as(all_said(path.steps@).take(k + 1)) && final(self).sets(name@)),
     )]
     pub(super) fn outer(&mut self, path: &Path, at: ByteSpan) -> Option<String> {
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= path.steps@.len(),
-            decreases path.steps@.len() - i,
-        ))]
-        while i < path.steps.len() && !matches!(path.steps[i], Step::Field { repeated: true, .. }) {
-            i += 1;
+        let i = first_list(path.steps.as_slice());
+        proof! {
+            let steps = all_said(path.steps@);
+            if ends_repeated(steps) && lists_last(steps) {
+                assert(steps.last() == said(path.steps@[path.steps@.len() - 1]));
+                if i < path.steps@.len() {
+                    assert(steps[i as int] == said(path.steps@[i as int]));
+                }
+                assert(steps.take(steps.len() as int) =~= steps);
+            }
         }
         if i >= path.steps.len() {
             return None;
@@ -1813,6 +2131,7 @@ impl Input {
                     assert(zeroed.sets(name));
                 }
             }
+            assert(all_said(part@) =~= all_said(path.steps@).take(i + 1));
         }
         Some(shown)
     }
@@ -1823,84 +2142,215 @@ impl Input {
     /// the last repeated field picks within each element. Nothing where no
     /// repeated field stands above the last one, or where a place or a key sits
     /// between two repeated fields.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            input_grows(*old(self), *final(self)),
+            (forall|i: int| 0 <= i < path.open@.len() && i + 1 < path.steps@.len() ==> !#[trigger] path.open@[i])
+                ==> r is None,
+    )]
     pub(super) fn values_below(
         &mut self,
         profile: &Profile,
         path: &Path,
         at: ByteSpan,
     ) -> Option<String> {
-        let first = path.open.iter().position(|open| *open)?;
-        let innermost = path.open.iter().rposition(|open| *open)?;
-        let (above, below) = path.steps.split_at_checked(first + 1)?;
-        let (levels, rest) = below.split_at_checked(innermost - first)?;
-        if below.is_empty() || !levels.iter().all(|s| matches!(s, Step::Field { .. })) {
+        let mut first = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                first <= path.open@.len(),
+            decreases path.open@.len() - first,
+        ))]
+        while first < path.open.len() && !path.open[first] {
+            first += 1;
+        }
+        if first >= path.open.len() || first >= path.steps.len() || path.steps.len() - first == 1 {
             return None;
         }
-        self.ask_graph(above);
-        let mut list = call("coalesce", vec![value_of(None, above, at), empty_list()]).at(at, &[]);
-        // `get` of a list reads each element, and gives one list.
-        for step in levels {
-            list = step_into(list, step, at);
-        }
-        if !levels.is_empty() {
-            list = call("coalesce", vec![list, empty_list()]).at(at, &[]);
-        }
-        if !rest.is_empty() {
-            let element = Term::element("$value").at(at, &[]);
-            let mut value = steps_into(element, rest, path.timed, at);
-            if let Some(zero) = path.zero.term(profile) {
-                value = call("coalesce", vec![value, zero]).at(at, &[]);
-            }
-            list = call("list_map", vec![list])
-                .with("as", "$value")
-                .with("do", value)
-                .at(at, &[]);
-        }
-        let name = format!("$values.{}", written(&path.steps));
+        let (name, list) = path.values(profile, first, at)?;
+        self.ask_graph(slice_subrange(path.steps.as_slice(), 0, first + 1));
         self.zeros.push((name.clone(), empty_list()));
-        self.set(0, &name, list);
+        proof_decl! { let ghost zeroed = *self; }
+        self.set(0, name.as_str(), list);
+        proof! {
+            assert(zeroed.depths == old(self).depths);
+            assert forall|name: Seq<char>| #[trigger] has(*old(self), name) implies has(*self, name) by {
+                if !(self.source is Stage) {
+                    let (d, k) = choose|d: int, k: int|
+                        0 <= d < old(self).depths@.len() && 0 <= k < old(self).depths@[d].0@.len()
+                            && (#[trigger] old(self).depths@[d].0@[k]).0@ == name;
+                    assert(zeroed.depths@[d].0@[k].0@ == name);
+                    assert(zeroed.sets(name));
+                }
+            }
+        }
         Some(name)
     }
 
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r@ == "$element."@ + group_text_of(names_of(of@)),
+            input_grows(*old(self), *final(self)),
+            of@.len() > 0 && !(of@[0].zero is Message) && !(of@[0].zero is EnumOpen) ==> final(self).sets(r@),
+            gathered_right(*old(self), *final(self), profile.says().language, of@),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "one loop, with its invariants")
+    )]
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
         let named = matches!(self.source, Source::Events);
-        let lists = of
-            .iter()
-            .map(|path| {
-                // The id and the time of an event have the source's own names.
-                let own = Term::field("$time", None).at(at, &[]);
-                let value = match written(&path.steps).as_str() {
-                    "metadata.id" if named => Term::field("$id", None).at(at, &[]),
-                    "metadata.event_timestamp" if named => own,
-                    "metadata.event_timestamp.seconds" if named => epoch_seconds(own).at(at, &[]),
-                    _ => of_event(path, at),
-                };
-                if path.repeats() {
-                    return call("coalesce", vec![value, empty_list()]).at(at, &[]);
+        proof_decl! {
+            let ghost was = *self;
+            let ghost all_proved = profile.says().language == "yaral"@ && forall|i: int| 0 <= i < of@.len() ==> reads_fields(#[trigger] of@[i], named);
+        }
+        let mut lists: Vec<Term> = Vec::new();
+        let mut shown = "group(".to_owned();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                lists@.len() == i,
+                shown@ == "group("@ + between(names_of(of@).take(i as int)),
+                all_proved ==> profile.says().language == "yaral"@ && forall|i: int| 0 <= i < of@.len() ==> reads_fields(#[trigger] of@[i], named),
+                all_proved ==> forall|w: World, s: Scope, k: int|
+                    #![trigger worth(w, lists@[k], s, given_by(w, s, of@[k]))]
+                    0 <= k < i ==> worth(w, lists@[k], s, given_by(w, s, of@[k])),
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            proof_decl! { let ghost (before, so_far) = (lists@, shown@); }
+            let one = gathered_of(profile, &of[i], named, at);
+            lists.push(one);
+            if i > 0 {
+                shown.push_str(", ");
+            }
+            shown.push_str(written(of[i].steps.as_slice()).as_str());
+            proof! {
+                let names = names_of(of@);
+                assert(names.take(i + 1).drop_last() =~= names.take(i as int));
+                assert(names.take(i + 1).last() == names[i as int]);
+                if i == 0 {
+                    assert(names.take(0) =~= Seq::<Seq<char>>::empty());
                 }
-                let value = match path.zero.term(profile) {
-                    Some(zero) => call("coalesce", vec![value, zero]).at(at, &[]),
-                    None => value,
-                };
-                call("list", vec![value]).at(at, &[])
-            })
-            .collect();
-        let shown: Vec<String> = of.iter().map(|path| written(&path.steps)).collect();
-        let shown = format!("group({})", shown.join(", "));
-        let (list, element) = (format!("$list.{shown}"), format!("$element.{shown}"));
-        let all = call("list_concat", lists).at(at, &[]);
-        let once = call("list_distinct", vec![all.again()]).at(at, &[]);
-        let all = Term::open(&profile.unknown("group_twice"), all, once).at(at, &[]);
-        self.set(0, &list, all);
-        self.unnest(0, &list, &element);
-        let value = Term::field(&element, None).at(at, &[]);
-        let zero = of.first().and_then(|path| path.zero.term(profile));
+                assert(shown@ =~= "group("@ + between(names.take(i + 1)));
+                if all_proved {
+                    assert(reads_fields(of@[i as int], named));
+                    assert forall|w: World, s: Scope, k: int|
+                        #![trigger worth(w, lists@[k], s, given_by(w, s, of@[k]))]
+                        0 <= k < i + 1 implies worth(w, lists@[k], s, given_by(w, s, of@[k])) by {
+                        if k < i {
+                            assert(lists@[k] == before[k]);
+                            assert(worth(w, before[k], s, given_by(w, s, of@[k])));
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        shown.push(')');
+        let list = glued("$list.", shown.as_str(), "");
+        let element = glued("$element.", shown.as_str(), "");
+        proof_decl! { let ghost given = lists@; }
+        let all = all_once(profile, lists, at);
+        proof! {
+            reveal(has_set);
+            reveal(has_unnested);
+            reveal_strlit("");
+            assert(names_of(of@).take(of@.len() as int) =~= names_of(of@));
+            reveal_strlit(")");
+            assert(shown@ =~= group_text_of(names_of(of@)));
+            assert(element@ =~= "$element."@ + shown@);
+            assert(list@ =~= "$list."@ + shown@);
+            if all_proved {
+                assert forall|w: World, s: Scope| #[trigger] worth(w, all, s, Value::List(gathered_items(w, s, of@))) by {
+                    let values = Seq::new(of@.len(), |i: int| given_by(w, s, of@[i]));
+                    assert forall|k: int| 0 <= k < given.len() implies worth(w, #[trigger] given[k], s, values[k]) by {
+                        assert(worth(w, given[k], s, given_by(w, s, of@[k])));
+                    }
+                    assert(all_worth(w, given, s, values));
+                }
+                assert(lists_all(all, of@));
+            }
+        }
+        proof_decl! { let ghost listing = all; }
+        self.set(0, list.as_str(), all);
+        proof_decl! { let ghost first = *self; }
+        proof! { reveal(has_set); assert(!sets_at(was.depths@, 0, list@) ==> sets_term(first.depths@, 0, list@, listing)); }
+        self.unnest(0, list.as_str(), element.as_str());
+        proof_decl! { let ghost second = *self; }
+        proof! {
+            reveal(has_set);
+            reveal(has_unnested);
+            assert(!sets_at(was.depths@, 0, list@) ==> sets_term(second.depths@, 0, list@, listing));
+            assert(!sets_at(was.depths@, 1, element@) ==> !sets_at(second.depths@, 1, element@));
+        }
+        let made = Term::field(element.as_str(), None);
+        proof_decl! { let ghost bare = made; }
+        let value = made.at(at, &[]);
+        proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, value, s, cell_of(s, element@)) by {
+                lemma_plain_gives(w, means::Term::Field(element@, None), s, cell_of(s, element@));
+                assert(worth(w, bare, s, cell_of(s, element@)));
+                lemma_placed_worth(w, value, bare, s, cell_of(s, element@));
+            }
+        }
+        proof_decl! { let ghost read = value; }
+        let zero = if of.is_empty() {
+            None
+        } else {
+            of[0].zero.term(profile)
+        };
         if let Some(zero) = zero {
-            self.zeros.push((element.clone(), zero.again()));
-            self.set(1, &element, call("coalesce", vec![value, zero]).at(at, &[]));
+            proof_decl! { let ghost none = zero; }
+            self.zeros.push((element.as_str().to_owned(), zero.again()));
+            proof_decl! { let ghost zeroed = *self; }
+            let made = or_else(value, zero);
+            proof_decl! { let ghost bare = made; }
+            let value = made.at(at, &[]);
+            proof! {
+                if profile.says().language == "yaral"@ {
+                    assert forall|w: World, s: Scope| #[trigger] worth(w, value, s, filled(w, false, of@[0].zero, cell_of(s, element@))) by {
+                        let cell = cell_of(s, element@);
+                        let v = if cell is Missing { zero_value(w, of@[0].zero) } else { cell };
+                        assert(worth(w, read, s, cell));
+                        assert(worth(w, none, s, zero_value(w, of@[0].zero)));
+                        assert(worth(w, bare, s, v));
+                        lemma_placed_worth(w, value, bare, s, v);
+                    }
+                    assert(one_or_zero(value, element@, of@[0].zero));
+                }
+                assert(zeroed.depths == second.depths);
+                assert forall|name: Seq<char>| #[trigger] second.sets(name) implies zeroed.sets(name) by {
+                    let (d, k) = choose|d: int, k: int|
+                        0 <= d < second.depths@.len() && 0 <= k < second.depths@[d].0@.len()
+                            && (#[trigger] second.depths@[d].0@[k]).0@ == name;
+                    assert(zeroed.depths@[d].0@[k].0@ == name);
+                }
+            }
+            proof_decl! { let ghost last = value; }
+            self.set(1, element.as_str(), value);
+            proof! {
+                reveal(has_set);
+                assert(!sets_at(was.depths@, 1, element@) ==> sets_term(self.depths@, 1, element@, last));
+                assert(!sets_at(was.depths@, 0, list@) ==> sets_term(self.depths@, 0, list@, listing));
+            }
+        }
+        proof! {
+            reveal(has_unnested);
+            let (l, e) = ("$list."@ + group_text_of(names_of(of@)), "$element."@ + group_text_of(names_of(of@)));
+            assert(l == list@ && e == element@);
+            if all_proved {
+                assert(lists_all(listing, of@));
+                assert(!sets_at(was.depths@, 0, l) ==> sets_term(self.depths@, 0, l, listing));
+                assert((forall|e: Seq<char>| !#[trigger] unnests_as(was.depths@, 0, l, e)) ==> unnests_as(self.depths@, 0, l, e)) by {
+                    assert(forall|e: Seq<char>| #[trigger] unnests_as(first.depths@, 0, l, e) ==> unnests_as(was.depths@, 0, l, e));
+                }
+            }
+            assert(named == (was.source is Events));
         }
         element
     }

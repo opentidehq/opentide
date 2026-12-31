@@ -1,10 +1,16 @@
-//! `format()` (functions-format): a `printf` of fields, in the syntax of Java's
-//! `Formatter`.
+//! `format()` (functions-format): "creates formatted strings using printf style",
+//! a specifier being `%[argument_index][flags][width][.precision][length]type`.
 //!
-//! Given a meaning here: `%%`, `%s` (with a precision), `%d` and `%i` (with the
-//! flags `,` and `0`), `%x` and `%X` (with `0`), each after `n$`, `<` or
-//! nothing. "Blank padding, decimals and dates are a box" (`functions.toml`,
-//! `format`), and so is every other specifier.
+//! Given a meaning here: `%%`; `%n`, "Newline character"; `%s`, with a precision;
+//! `%d` and `%i`, with the flags `,` or `0`; `%x` and `%X`, with `0`. Each after
+//! `n$`, `<` or nothing. "If the period is specified without an explicit value for
+//! precision, 0 is assumed." The one length that the page lists is `h`, "Signed
+//! 32-bit integer", beside none, "Signed 64-bit integer".
+//!
+//! "Blank padding, decimals and dates are a box" (`functions.toml`, `format`), and
+//! so is every other specifier. A call with one such specifier is the vendor's as a
+//! whole: nothing is said of a text of which a part is unknown, also where a value
+//! before that part is missing.
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 #[cfg(verus_keep_ghost)]
@@ -40,6 +46,8 @@ pub ghost struct Conversion {
     pub width: Option<nat>,
     /// The precision.
     pub precision: Option<nat>,
+    /// Whether the length `h` is written.
+    pub short: bool,
     /// The letter.
     pub letter: char,
     /// Where the text goes on.
@@ -59,6 +67,7 @@ pub open spec fn flag_run(s: Text) -> nat
 }
 
 /// The specification that stands after a `%` at `at - 1`.
+#[verifier::opaque]
 pub open spec fn conversion(f: Text, at: nat) -> Option<Conversion> {
     let rest = f.skip(at as int);
     let digits = leading(rest);
@@ -87,8 +96,16 @@ pub open spec fn conversion(f: Text, at: nat) -> Option<Conversion> {
     } else {
         0
     };
-    let tail = pointed.skip(taken as int);
-    if tail.len() == 0 || (dotted && precise == 0) {
+    let measured = pointed.skip(taken as int);
+    let short = measured.len() > 0 && measured[0] == 'h';
+    let tail = measured.skip(
+        if short {
+            1int
+        } else {
+            0int
+        },
+    );
+    if tail.len() == 0 {
         None
     } else {
         Some(
@@ -110,11 +127,22 @@ pub open spec fn conversion(f: Text, at: nat) -> Option<Conversion> {
                 } else {
                     None
                 },
+                short,
                 letter: tail[0],
-                end: (at + start + flagged + width + taken + 1) as nat,
+                end: (at + start + flagged + width + taken + if short {
+                    2nat
+                } else {
+                    1nat
+                }) as nat,
             },
         )
     }
+}
+
+/// The greatest width or precision. "The total length of text + precision + width
+/// cannot exceed the MAX_EVENT_SIZE", so no call writes anything near it.
+pub open spec fn greatest_size() -> nat {
+    0x7fff_ffff
 }
 
 /// Whether a specification is one that has a meaning here.
@@ -126,13 +154,20 @@ pub open spec fn is_said(c: Conversion) -> bool {
             == ',')
         // A width pads with zeros or not at all here: blanks are a box.
     &&& zero == c.width is Some
+    &&& c.width matches Some(w) ==> w <= greatest_size()
+    &&& c.precision matches Some(p) ==> p <= greatest_size()
     &&& if c.letter == 's' {
-        c.flags.len() == 0
+        c.flags.len() == 0 && !c.short
     } else if c.letter == 'd' || c.letter == 'i' {
         c.precision is None
     } else {
         (c.letter == 'x' || c.letter == 'X') && c.precision is None && !comma
     }
+}
+
+/// Whether a whole number is one that the length of a specification holds.
+pub open spec fn holds(c: Conversion, n: int) -> bool {
+    c.short ==> -0x8000_0000 <= n <= 0x7fff_ffff
 }
 
 /// The digits of a whole number in groups of three, the flag `,`.
@@ -185,11 +220,17 @@ pub open spec fn hexadecimal(n: nat, upper: bool) -> Text
 }
 
 /// A whole number under `%d`, `%i`, `%x` or `%X`. The last two write a negative
-/// one by the 64 bits of its two's complement.
+/// one by the bits of its two's complement, 64 of them, or 32 under `h`: "-1 is by
+/// default represented using all 64-bits [...] This can for example be brought down
+/// to 0xFFFFFFFF by specifying the h length argument."
 pub open spec fn number_written(n: int, c: Conversion) -> Text {
     if c.letter == 'x' || c.letter == 'X' {
         let bits = if n < 0 {
-            (n + 0x1_0000_0000_0000_0000) as nat
+            (n + if c.short {
+                0x1_0000_0000int
+            } else {
+                0x1_0000_0000_0000_0000int
+            }) as nat
         } else {
             n as nat
         };
@@ -228,11 +269,15 @@ pub ghost enum Written {
     Vendor,
 }
 
-/// A piece before the rest of a text.
-pub open spec fn before(piece: Text, rest: Written) -> Written {
-    match rest {
-        Written::Said(t) => Written::Said(piece + t),
-        _ => rest,
+/// One part of a text before the rest of it: unknown where either is, else nothing
+/// where either is nothing.
+pub open spec fn followed(piece: Written, rest: Written) -> Written {
+    if piece is Vendor || rest is Vendor {
+        Written::Vendor
+    } else if piece is Nothing || rest is Nothing {
+        Written::Nothing
+    } else {
+        Written::Said(piece->0 + rest->0)
     }
 }
 
@@ -262,7 +307,11 @@ pub open spec fn one_written(q: Asked, c: Conversion, v: Value) -> Written {
             )
         } else {
             match read_number(t) {
-                Some(Value::Int(n)) => Written::Said(number_written(n, c)),
+                Some(Value::Int(n)) => if holds(c, n) {
+                    Written::Said(number_written(n, c))
+                } else {
+                    Written::Vendor
+                },
                 _ => if writes_number(t) {
                     // A number with a fraction, or past 64 bits.
                     Written::Vendor
@@ -289,9 +338,20 @@ pub open spec fn formatted(
     if at >= f.len() {
         Written::Said(Seq::empty())
     } else if f[at as int] != '%' {
-        before(seq![f[at as int]], formatted(q, f, values, at + 1, next, last))
-    } else if at + 1 < f.len() && f[at + 1int] == '%' {
-        before(seq!['%'], formatted(q, f, values, at + 2, next, last))
+        followed(Written::Said(seq![f[at as int]]), formatted(q, f, values, at + 1, next, last))
+    } else if at + 1 < f.len() && (f[at + 1int] == '%' || f[at + 1int] == 'n') {
+        followed(
+            Written::Said(
+                seq![
+                    if f[at + 1int] == '%' {
+                        '%'
+                    } else {
+                        '\n'
+                    },
+                ],
+            ),
+            formatted(q, f, values, at + 2, next, last),
+        )
     } else {
         match conversion(f, at + 1) {
             None => Written::Vendor,
@@ -311,24 +371,21 @@ pub open spec fn formatted(
                     < values.len()) {
                     Written::Vendor
                 } else {
-                    match one_written(q, c, values[taken->0 as int]) {
-                        Written::Said(piece) => before(
-                            piece,
-                            formatted(
-                                q,
-                                f,
-                                values,
-                                c.end,
-                                if c.position is None && !c.previous {
-                                    next + 1
-                                } else {
-                                    next
-                                },
-                                taken,
-                            ),
+                    followed(
+                        one_written(q, c, values[taken->0 as int]),
+                        formatted(
+                            q,
+                            f,
+                            values,
+                            c.end,
+                            if c.position is None && !c.previous {
+                                next + 1
+                            } else {
+                                next
+                            },
+                            taken,
                         ),
-                        other => other,
-                    }
+                    )
                 }
             },
         }
@@ -397,6 +454,7 @@ proof fn fact_arguments_by_their_place(q: Asked)
             seq![Value::Str(seq!['1']), Value::Str(seq!['2'])],
         ) == Some(Value::Str(seq!['2', '/', '1'])),
 {
+    reveal(conversion);
     let f = seq!['%', '2', '$', 's', '/', '%', '1', '$', 's'];
     let values = seq![Value::Str(seq!['1']), Value::Str(seq!['2'])];
     reveal_with_fuel(leading, 3);
@@ -415,8 +473,8 @@ proof fn fact_arguments_by_their_place(q: Asked)
     assert(first.skip(2).take(0) =~= Seq::<char>::empty());
     let one_ = conversion(f, 1);
     assert(one_ matches Some(c) && c.position == Some(2nat) && c.letter == 's' && c.end == 4
-        && c.flags =~= Seq::<char>::empty() && c.width is None && c.precision is None
-        && !c.previous);
+        && c.flags =~= Seq::<char>::empty() && c.width is None && c.precision is None && !c.previous
+        && !c.short);
     let second = f.skip(6);
     assert(second =~= seq!['1', '$', 's']);
     assert(second.skip(1) =~= seq!['$', 's']);
@@ -430,16 +488,16 @@ proof fn fact_arguments_by_their_place(q: Asked)
     assert(second.skip(2).take(0) =~= Seq::<char>::empty());
     let two = conversion(f, 6);
     assert(two matches Some(c) && c.position == Some(1nat) && c.letter == 's' && c.end == 9
-        && c.flags =~= Seq::<char>::empty() && c.width is None && c.precision is None
-        && !c.previous);
+        && c.flags =~= Seq::<char>::empty() && c.width is None && c.precision is None && !c.previous
+        && !c.short);
     assert(formatted(q, f, values, 9, 0, Some(0)) == Written::Said(Seq::empty()));
     assert(formatted(q, f, values, 5, 0, Some(1)) == Written::Said(seq!['1'] + Seq::empty()));
-    assert(formatted(q, f, values, 4, 0, Some(1)) == before(
-        seq!['/'],
+    assert(formatted(q, f, values, 4, 0, Some(1)) == followed(
+        Written::Said(seq!['/']),
         formatted(q, f, values, 5, 0, Some(1)),
     ));
-    assert(formatted(q, f, values, 0, 0, None) == before(
-        seq!['2'],
+    assert(formatted(q, f, values, 0, 0, None) == followed(
+        Written::Said(seq!['2']),
         formatted(q, f, values, 4, 0, Some(1)),
     ));
     assert(seq!['2'] + (seq!['/'] + (seq!['1'] + Seq::<char>::empty())) =~= seq!['2', '/', '1']);

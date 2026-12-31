@@ -374,7 +374,7 @@ pub fn is_tidy_test(template: &Template) -> bool {
     ensures
         r == term_shape(json(*t)),
 )]
-fn term_shape_of(t: &Json) -> Option<Shape> {
+pub(super) fn term_shape_of(t: &Json) -> Option<Shape> {
     if under(t, "field").is_some() {
         None
     } else if under(t, "const").is_some() {
@@ -407,7 +407,7 @@ fn term_shape_of(t: &Json) -> Option<Shape> {
     ensures
         r == pred_shape(json(*t)),
 )]
-fn pred_shape_of(t: &Json) -> Option<Shape> {
+pub(super) fn pred_shape_of(t: &Json) -> Option<Shape> {
     if under(t, "all").is_some() {
         Some(Shape::All)
     } else if under(t, "any").is_some() {

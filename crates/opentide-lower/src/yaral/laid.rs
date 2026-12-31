@@ -68,6 +68,188 @@ pub(super) open spec fn sets_at(depths: Depths, d: int, name: Text) -> bool {
         0 <= k < depths[d].0@.len() && (#[trigger] depths[d].0@[k]).0@ == name
 }
 
+/// Whether a column is set at a level by this term.
+pub(super) open spec fn sets_term(depths: Depths, d: int, name: Text, term: Term) -> bool {
+    0 <= d < depths.len() && exists|k: int|
+        0 <= k < depths[d].0@.len() && (#[trigger] depths[d].0@[k]).0@ == name && depths[d].0@[k].1
+            == term
+}
+
+/// Whether a list is unnested at a level into this column.
+pub(super) open spec fn unnests_as(depths: Depths, d: int, list: Text, element: Text) -> bool {
+    0 <= d < depths.len() && exists|k: int|
+        0 <= k < depths[d].1@.len() && (#[trigger] depths[d].1@[k]).0@ == list && depths[d].1@[k].1@
+            == element
+}
+
+/// Whether the same is set and unnested at each level.
+pub(super) open spec fn sets_same(depths: Depths, was: Depths) -> bool {
+    &&& forall|d: int, name: Text|
+        #![trigger sets_at(depths, d, name)]
+        #![trigger sets_at(was, d, name)]
+        sets_at(depths, d, name) == sets_at(was, d, name)
+    &&& forall|d: int, name: Text, term: Term|
+        #![trigger sets_term(depths, d, name, term)]
+        #![trigger sets_term(was, d, name, term)]
+        sets_term(depths, d, name, term) == sets_term(was, d, name, term)
+    &&& forall|d: int, list: Text, element: Text|
+        #![trigger unnests_as(depths, d, list, element)]
+        #![trigger unnests_as(was, d, list, element)]
+        unnests_as(depths, d, list, element) == unnests_as(was, d, list, element)
+}
+
+/// What setting a column at a level does: the first term of a name stays, and nothing else
+/// changes.
+#[verifier::opaque]
+pub(super) open spec fn has_set(
+    depths: Depths,
+    was: Depths,
+    at: int,
+    name: Text,
+    term: Term,
+) -> bool {
+    &&& !sets_at(was, at, name) ==> sets_term(depths, at, name, term)
+    &&& forall|d: int, other: Text, t: Term| #[trigger]
+        sets_term(was, d, other, t) ==> sets_term(depths, d, other, t)
+    &&& forall|d: int, list: Text, element: Text|
+        #![trigger unnests_as(depths, d, list, element)]
+        #![trigger unnests_as(was, d, list, element)]
+        unnests_as(depths, d, list, element) == unnests_as(was, d, list, element)
+    &&& forall|d: int, other: Text| #[trigger]
+        sets_at(depths, d, other) ==> sets_at(was, d, other) || d == at && other == name
+}
+
+/// What unnesting a list at a level does: it is unnested once, and nothing is set.
+#[verifier::opaque]
+pub(super) open spec fn has_unnested(
+    depths: Depths,
+    was: Depths,
+    at: int,
+    list: Text,
+    element: Text,
+) -> bool {
+    &&& exists|e: Text| #[trigger] unnests_as(depths, at, list, e)
+    &&& (forall|e: Text| !#[trigger] unnests_as(was, at, list, e)) ==> unnests_as(
+        depths,
+        at,
+        list,
+        element,
+    )
+    &&& forall|d: int, other: Text, t: Term| #[trigger]
+        sets_term(was, d, other, t) ==> sets_term(depths, d, other, t)
+    &&& forall|d: int, other: Text| #[trigger] sets_at(depths, d, other) ==> sets_at(was, d, other)
+}
+
+/// A level with nothing in it sets nothing.
+pub(super) proof fn lemma_deeper_same(depths: Depths, was: Depths)
+    requires
+        depths.len() == was.len() + 1,
+        forall|d: int| 0 <= d < was.len() ==> #[trigger] depths[d] == was[d],
+        depths[was.len() as int].0@.len() == 0,
+        depths[was.len() as int].1@.len() == 0,
+    ensures
+        sets_same(depths, was),
+{
+    assert forall|d: int, name: Text| #[trigger]
+        sets_at(depths, d, name) == sets_at(was, d, name) by {
+        if 0 <= d < was.len() {
+            assert(depths[d] == was[d]);
+        }
+    }
+    assert forall|d: int, name: Text, term: Term| #[trigger]
+        sets_term(depths, d, name, term) == sets_term(was, d, name, term) by {
+        if 0 <= d < was.len() {
+            assert(depths[d] == was[d]);
+        }
+    }
+    assert forall|d: int, list: Text, element: Text| #[trigger]
+        unnests_as(depths, d, list, element) == unnests_as(was, d, list, element) by {
+        if 0 <= d < was.len() {
+            assert(depths[d] == was[d]);
+        }
+    }
+}
+
+/// One column more at a level.
+pub(super) proof fn lemma_set_one(depths: Depths, was: Depths, d: int, name: Text, term: Term)
+    requires
+        0 <= d < was.len(),
+        depths.len() == was.len(),
+        forall|e: int| 0 <= e < was.len() && e != d ==> #[trigger] depths[e] == was[e],
+        depths[d].1 == was[d].1,
+        depths[d].0@.len() == was[d].0@.len() + 1,
+        depths[d].0@.last().0@ == name,
+        depths[d].0@.last().1 == term,
+        forall|k: int| 0 <= k < was[d].0@.len() ==> #[trigger] depths[d].0@[k] == was[d].0@[k],
+    ensures
+        sets_term(depths, d, name, term),
+        forall|e: int, other: Text, t: Term| #[trigger]
+            sets_term(was, e, other, t) ==> sets_term(depths, e, other, t),
+        forall|e: int, list: Text, element: Text| #[trigger]
+            unnests_as(depths, e, list, element) == unnests_as(was, e, list, element),
+        forall|e: int, other: Text| #[trigger]
+            sets_at(depths, e, other) ==> sets_at(was, e, other) || e == d && other == name,
+{
+    let n = was[d].0@.len() as int;
+    assert(depths[d].0@[n].0@ == name);
+    assert forall|e: int, other: Text, t: Term| #[trigger]
+        sets_term(was, e, other, t) implies sets_term(depths, e, other, t) by {
+        let k = choose|k: int|
+            0 <= k < was[e].0@.len() && (#[trigger] was[e].0@[k]).0@ == other && was[e].0@[k].1
+                == t;
+        assert(depths[e].0@[k] == was[e].0@[k]);
+    }
+    assert forall|e: int, other: Text| #[trigger] sets_at(depths, e, other) implies sets_at(
+        was,
+        e,
+        other,
+    ) || e == d && other == name by {
+        let k = choose|k: int|
+            0 <= k < depths[e].0@.len() && (#[trigger] depths[e].0@[k]).0@ == other;
+        if !(e == d && k == n) {
+            assert(depths[e].0@[k] == was[e].0@[k]);
+        }
+    }
+    assert forall|e: int, list: Text, element: Text| #[trigger]
+        unnests_as(depths, e, list, element) == unnests_as(was, e, list, element) by {
+        if 0 <= e < was.len() {
+            assert(depths[e].1 == was[e].1);
+        }
+    }
+}
+
+/// One list more unnested at a level.
+pub(super) proof fn lemma_unnest_one(depths: Depths, was: Depths, d: int, list: Text, element: Text)
+    requires
+        0 <= d < was.len(),
+        depths.len() == was.len(),
+        forall|e: int| 0 <= e < was.len() && e != d ==> #[trigger] depths[e] == was[e],
+        depths[d].0 == was[d].0,
+        depths[d].1@.len() == was[d].1@.len() + 1,
+        depths[d].1@.last().0@ == list,
+        depths[d].1@.last().1@ == element,
+    ensures
+        unnests_as(depths, d, list, element),
+        forall|e: int, other: Text, t: Term| #[trigger]
+            sets_term(depths, e, other, t) == sets_term(was, e, other, t),
+        forall|e: int, other: Text| #[trigger] sets_at(depths, e, other) == sets_at(was, e, other),
+{
+    let n = was[d].1@.len() as int;
+    assert(depths[d].1@[n].0@ == list);
+    assert forall|e: int, other: Text, t: Term| #[trigger]
+        sets_term(depths, e, other, t) == sets_term(was, e, other, t) by {
+        if 0 <= e < was.len() {
+            assert(depths[e].0 == was[e].0);
+        }
+    }
+    assert forall|e: int, other: Text| #[trigger]
+        sets_at(depths, e, other) == sets_at(was, e, other) by {
+        if 0 <= e < was.len() {
+            assert(depths[e].0 == was[e].0);
+        }
+    }
+}
+
 /// Whether what was unnested still is.
 pub(super) open spec fn opens_more(depths: Depths, was: Depths) -> bool {
     &&& was.len() <= depths.len()

@@ -130,7 +130,7 @@ spec fn takes(pattern: Text, group: nat, every: bool) -> means::Function {
 
 /// The matches that are found have the whole match and each group of the pattern.
 #[verifier::spinoff_prover]
-proof fn lemma_found(pattern: Text, every: bool, s: Text)
+pub(super) proof fn lemma_found(pattern: Text, every: bool, s: Text)
     ensures
         read_pattern(
             Dialect::Re2,
@@ -153,7 +153,7 @@ proof fn lemma_found(pattern: Text, every: bool, s: Text)
 }
 
 /// The groups of each match are the texts that the meaning takes of it.
-proof fn lemma_captured(found: Seq<Match>, group: nat)
+pub(super) proof fn lemma_captured(found: Seq<Match>, group: nat)
     requires
         group <= 1,
         forall|i: int|

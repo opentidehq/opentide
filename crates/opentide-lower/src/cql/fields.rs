@@ -775,7 +775,7 @@ impl Lowerer<'_> {
     #[verus_verify(external)]
     fn kept_array(&mut self, name: &str, named: bool, cols: &Columns, at: ByteSpan) -> Term {
         if named || cols.lists.contains(name) {
-            self.elements(name, cols, (0, None), at)
+            self.all_elements(name, cols, at)
         } else {
             self.at(Term::call("list", Vec::new()), at)
         }
