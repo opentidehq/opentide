@@ -121,6 +121,22 @@ proof fn lemma_next_year(year: int)
     ensures
         start_of(year + 1) - start_of(year) == year_days(year),
 {
+    // One of each division at a time, which the solver finds its way through.
+    assert(year / 4 - (year - 1) / 4 == if year % 4 == 0 {
+        1int
+    } else {
+        0int
+    });
+    assert(year / 100 - (year - 1) / 100 == if year % 100 == 0 {
+        1int
+    } else {
+        0int
+    });
+    assert(year / 400 - (year - 1) / 400 == if year % 400 == 0 {
+        1int
+    } else {
+        0int
+    });
 }
 
 /// A later year starts no earlier.
