@@ -2165,6 +2165,19 @@ fn a_list_beside_several_rows_keeps_its_row_of_no_event() {
     }
 }
 
+#[test]
+fn a_list_with_a_count_drops_the_count_of_rows_that_it_adds() {
+    // functions-stats: a count() of no event may give a row or none, so the list counts its rows
+    // under a name that no query writes, asks that count, and leaves it out of the row.
+    let lowered = module("[count(), max(n)]");
+    assert!(lowered.contains(r#""drop":["rows::"#), "{lowered}");
+    assert!(lowered.contains("cql:empty_aggregate"), "{lowered}");
+    assert!(
+        lowered.contains(r#""fraction":"missing""#),
+        "a list with count() reads max() exactly: {lowered}"
+    );
+}
+
 /// A name of `include` that is quoted with its backticks is the field that they quote, the column
 /// that `match()` then asks the table for.
 #[test]

@@ -3945,7 +3945,7 @@
   ],
   "rows": [
    {
-    "_max": 5.0,
+    "_max": 5,
     "c": 5
    }
   ]
@@ -23617,5 +23617,52 @@
   "rows": [
    {}
   ]
+ },
+ {
+  "name": "a list of counts and max() counts each in one row",
+  "query": "[count(), count(h, as=seen), max(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "documented",
+  "source": "\"the result will be one combined row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html)",
+  "events": [
+   {
+    "fields": {
+     "h": "a",
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_count": 2,
+    "seen": 1,
+    "_max": 7
+   }
+  ]
+ },
+ {
+  "name": "a list of two counts of no event has no column of either where a count gives no row",
+  "query": "stats([count(), count(h, as=seen)])",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html)",
+  "events": [],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
  }
 ]

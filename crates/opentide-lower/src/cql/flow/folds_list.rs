@@ -314,9 +314,19 @@ pub proof fn lemma_list_layout(names: Seq<Text>)
     }
 }
 
+/// Whether a row has these values under the columns of these names, and nothing else.
+pub open spec fn stands(names: Seq<Text>, values: Seq<Value>, row: Record) -> bool {
+    &&& forall|i: int|
+        0 <= i < names.len() ==> value_at(row, column_of(#[trigger] names[i])) == values[i]
+    &&& forall|c: Text| #[trigger]
+        value_at(row, c) is Missing || exists|i: int|
+            0 <= i < names.len() && c == column_of(#[trigger] names[i])
+}
+
 /// The row of a list is a sound one.
-proof fn lemma_list_sound(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Value>)
+proof fn lemma_list_sound(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Value>, row: Record)
     requires
+        stands(names, values, row),
         own_names(names),
         values.len() == names.len(),
         t.cols == sets_in(gathered(), numbered(names)),
@@ -324,11 +334,8 @@ proof fn lemma_list_sound(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Val
             0 <= i < values.len() ==> settled(#[trigger] values[i]) && one_string(values[i])
                 && a_number(values[i]),
     ensures
-        sound(g, t.query, t.cols, row_of(columns_named(names), values)),
+        sound(g, t.query, t.cols, row),
 {
-    let columns = columns_named(names);
-    let row = row_of(columns, values);
-    lemma_in_list_row(names, values);
     lemma_own_columns();
     lemma_list_layout(names);
     let q = asked(g, t.query, t.cols, row);
@@ -372,20 +379,24 @@ proof fn lemma_list_sound(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Val
 }
 
 /// What a field of the row of a list holds: what stands in the column of its name.
-proof fn lemma_list_field(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Value>, n: Text)
+proof fn lemma_list_field(
+    g: Ground,
+    t: Shape,
+    names: Seq<Text>,
+    values: Seq<Value>,
+    row: Record,
+    n: Text,
+)
     requires
+        stands(names, values, row),
         own_names(names),
         values.len() == names.len(),
         t.cols == sets_in(gathered(), numbered(names)),
         forall|i: int| 0 <= i < values.len() ==> settled(#[trigger] values[i]),
         n.len() > 0,
     ensures
-        row_event(g, t, row_of(columns_named(names), values))(n) == one(
-            value_at(row_of(columns_named(names), values), column_of(n)),
-        ),
+        row_event(g, t, row)(n) == one(value_at(row, column_of(n))),
 {
-    let row = row_of(columns_named(names), values);
-    lemma_in_list_row(names, values);
     lemma_own_columns();
     lemma_list_layout(names);
     lemma_columns_apart(n, n);
@@ -414,8 +425,9 @@ proof fn lemma_list_field(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Val
 
 /// The row of a list is a sound one, and its event has the values under the names and
 /// nothing else.
-pub proof fn lemma_list_row(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Value>)
+pub proof fn lemma_list_row(g: Ground, t: Shape, names: Seq<Text>, values: Seq<Value>, row: Record)
     requires
+        stands(names, values, row),
         own_names(names),
         values.len() == names.len(),
         t.cols == sets_in(gathered(), numbered(names)),
@@ -424,26 +436,23 @@ pub proof fn lemma_list_row(g: Ground, t: Shape, names: Seq<Text>, values: Seq<V
                 && a_number(values[i]),
     ensures
         ({
-            let row = row_of(columns_named(names), values);
             let event = row_event(g, t, row);
             &&& sound(g, t.query, t.cols, row)
             &&& forall|i: int| 0 <= i < names.len() ==> event(#[trigger] names[i]) == values[i]
             &&& forall|n: Text| !names.contains(n) ==> (#[trigger] event(n)) is Missing
         }),
 {
-    let row = row_of(columns_named(names), values);
     let event = row_event(g, t, row);
-    lemma_list_sound(g, t, names, values);
-    lemma_in_list_row(names, values);
+    lemma_list_sound(g, t, names, values, row);
     assert forall|i: int| 0 <= i < names.len() implies event(#[trigger] names[i]) == values[i] by {
         assert(names[i].len() > 0);
-        lemma_list_field(g, t, names, values, names[i]);
+        lemma_list_field(g, t, names, values, row, names[i]);
         assert(value_at(row, column_of(names[i])) == values[i]);
         assert(settled(values[i]));
     }
     assert forall|n: Text| !names.contains(n) implies (#[trigger] event(n)) is Missing by {
         if n.len() > 0 {
-            lemma_list_field(g, t, names, values, n);
+            lemma_list_field(g, t, names, values, row, n);
             if !(value_at(row, column_of(n)) is Missing) {
                 let i = choose|i: int|
                     0 <= i < names.len() && column_of(n) == column_of(#[trigger] names[i]);
@@ -609,10 +618,8 @@ pub(in crate::cql) proof fn lemma_list_flows(
             #![trigger holds(g, read, row)]
             holds(g, read, row) ==> exists|values: Seq<Value>|
                 #![trigger shown_all(g.env, read, values)]
-                values.len() == names.len() && row == row_of(
-                    columns_named(names),
-                    shown_all(g.env, read, values),
-                ) && forall|i: int|
+                values.len() == names.len() && stands(names, shown_all(g.env, read, values), row)
+                    && forall|i: int|
                     0 <= i < names.len() ==> said_by(#[trigger] worths[i])(g.env, read, values[i]),
     ensures
         flows(j, plans, t, behind(may, alone(stats_of(of)))),
@@ -631,10 +638,8 @@ pub(in crate::cql) proof fn lemma_list_flows(
     ) by {
         let values = choose|values: Seq<Value>|
             #![trigger shown_all(g.env, read, values)]
-            values.len() == names.len() && row == row_of(
-                columns_named(names),
-                shown_all(g.env, read, values),
-            ) && forall|i: int|
+            values.len() == names.len() && stands(names, shown_all(g.env, read, values), row)
+                && forall|i: int|
                 0 <= i < names.len() ==> said_by(#[trigger] worths[i])(g.env, read, values[i]);
         let q = rows_asked(g);
         let made = shown_all(g.env, read, values);
@@ -645,7 +650,7 @@ pub(in crate::cql) proof fn lemma_list_flows(
             lemma_column_gives(worths[i], names[i], q, read, values[i]);
             reveal_with_fuel(one, 2);
         }
-        lemma_list_row(g, t, names, made);
+        lemma_list_row(g, t, names, made, row);
         let event = row_event(g, t, row);
         assert forall|i: int| 0 <= i < names.len() implies event(#[trigger] names[i]) == shown(
             q.env,

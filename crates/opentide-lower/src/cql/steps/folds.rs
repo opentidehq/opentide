@@ -340,7 +340,6 @@ impl Lowerer<'_> {
             final(flow).may() == flow::behind(old(flow).may(), alone(reading)),
             final(flow).cols.layout() == set_in(gathered(), name@, true),
     )]
-    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn count_rows(
         &self,
         name: String,
@@ -349,56 +348,18 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let column = stored(name.as_str());
         proof_decl! {
             let ghost was = *flow;
             let ghost (query, names) = (self.query@, self.plans());
             let ghost s = was.shape(query);
             let ghost asked: Option<Text> = written_of(of);
+            let ghost column = column_of(name@);
         }
-        let aggregate = match &of {
-            Some(of) => {
-                let (read, _) = self.field(of.as_str(), &flow.cols, written);
-                proof_decl! { let ghost term = read; }
-                proof! {
-                    assert(flow::worth_there(
-                        names,
-                        query,
-                        s.cols,
-                        term,
-                        |q: super::super::meaning::Asked| field(q, of@),
-                    ));
-                }
-                Aggregate::new(&column, Agg::Count(read))
-            }
-            None => Aggregate::new(&column, Agg::Rows),
-        };
-        proof_decl! { let ghost made = aggregate.formal(); }
-        let aggregate = aggregate.at(self.s.place(written), self.s.via());
+        proof_with! { Ghost(s) }
+        let aggregate = self.count_aggregate(name.as_str(), of.as_ref(), &flow.cols, written);
         proof_decl! {
             let ghost counted = aggregate.formal();
             let ghost said: Said = count_said(asked);
-        }
-        proof! {
-            assert(column@ == column_of(name@));
-            match &of {
-                Some(of) => {
-                    let term = choose|term: Term| made == crate::made::nodes::aggregate_json(
-                        column@,
-                        Agg::Count(term),
-                    ) && flow::worth_there(
-                        names,
-                        query,
-                        s.cols,
-                        term,
-                        |q: super::super::meaning::Asked| field(q, of@),
-                    );
-                    lemma_says_values(names, s, counted, column@, of@, term);
-                }
-                None => {
-                    lemma_says_all(names, s, counted, column@);
-                }
-            }
         }
         let why = self.open_value("empty_aggregate");
         let empty = Choice::open(&why, OnEmpty::Row, OnEmpty::None);
@@ -426,7 +387,7 @@ impl Lowerer<'_> {
         flow.cols = cols;
         flow.aggregated = true;
         proof! {
-            let columns = seq![column@];
+            let columns = seq![column];
             let each_said = seq![said];
             let of_all = seq![counted];
             reveal_strlit("cql:");
@@ -480,6 +441,76 @@ impl Lowerer<'_> {
             assert(flow.told(query, names));
             assert(staged(*flow));
         }
+    }
+
+    /// The aggregate that is `count()` of all rows, or of those that have a field, under the
+    /// name of its column, at its place.
+    #[verus_spec(r =>
+        with
+            Ghost(s): Ghost<flow::Shape>,
+        requires
+            s.query == self.query@,
+            s.cols == cols.layout(),
+            name@.len() > 0,
+            of matches Some(of) ==> of@.len() > 0,
+        ensures
+            says_of(self.plans(), s, r.formal(), column_of(name@), count_said(match of {
+                Some(of) => Some(of@),
+                None => None,
+            })),
+    )]
+    pub(in crate::cql) fn count_aggregate(
+        &self,
+        name: &str,
+        of: Option<&String>,
+        cols: &Columns,
+        written: ByteSpan,
+    ) -> Aggregate {
+        let column = stored(name);
+        proof_decl! {
+            let ghost (query, names) = (self.query@, self.plans());
+        }
+        let aggregate = match of {
+            Some(of) => {
+                let (read, _) = self.field(of, cols, written);
+                proof_decl! { let ghost term = read; }
+                proof! {
+                    assert(flow::worth_there(
+                        names,
+                        query,
+                        s.cols,
+                        term,
+                        |q: super::super::meaning::Asked| field(q, of@),
+                    ));
+                }
+                Aggregate::new(&column, Agg::Count(read))
+            }
+            None => Aggregate::new(&column, Agg::Rows),
+        };
+        proof_decl! { let ghost made = aggregate.formal(); }
+        let aggregate = aggregate.at(self.s.place(written), self.s.via());
+        proof! {
+            assert(column@ == column_of(name@));
+            match of {
+                Some(of) => {
+                    let term = choose|term: Term| made == crate::made::nodes::aggregate_json(
+                        column@,
+                        Agg::Count(term),
+                    ) && flow::worth_there(
+                        names,
+                        query,
+                        s.cols,
+                        term,
+                        |q: super::super::meaning::Asked| field(q, of@),
+                    );
+                    lemma_says_values(names, s, aggregate.formal(), column@, of@, term);
+                }
+                None => {
+                    lemma_says_all(names, s, aggregate.formal(), column@);
+                }
+            }
+        }
+        aggregate
     }
 
     /// The aggregate that is `min()` or `max()` of a field, of rows with these columns, under
