@@ -998,6 +998,31 @@ fn innermost_call_stops_at_a_stage_and_reads_strings_and_subsearches() {
     );
 }
 
+/// A `|` or a bracket in a string that is still being typed, a regular expression's
+/// among them, ends no stage: help is that of the call, or the command, around it.
+#[test]
+fn an_unclosed_string_keeps_its_call_and_command() {
+    let help_at_end = |src: &str| signature_help(src, src.len()).expect(src);
+    for (src, label) in [
+        (r#"| where match(user, "["#, "match("),
+        (r#"| where match(user, "adm|root"#, "match("),
+        (r#"| eval x=replace(user, "[a-z](b|c), "#, "replace("),
+        (r#"| rex field=_raw "(?<a>x|"#, "rex "),
+        (r#"ookup dnslook c("| fillnull"#, "fillnull "),
+    ] {
+        let label_found = help_at_end(src).signatures[0].label.clone();
+        assert!(label_found.starts_with(label), "{src}: {label_found}");
+    }
+    // A backslash escapes a parenthesis in the word the cursor is in.
+    assert_eq!(
+        innermost_call(r"search len(a\(b"),
+        Some(("len".to_owned(), 0))
+    );
+    let src = r"| eval x=if(a\(bcd, 1, 2)";
+    let at = src.find("cd").unwrap();
+    assert!(signature_help(src, at).is_some(), "{src}");
+}
+
 /// A subsearch with no `]` runs to the end it is read to.
 #[test]
 fn an_unclosed_subsearch_ends_where_the_reading_does() {

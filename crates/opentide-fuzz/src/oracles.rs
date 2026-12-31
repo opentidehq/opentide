@@ -141,7 +141,6 @@ pub fn tokens_tile(text: &str, tokens: &[ByteSpan], cover: Cover) {
     }
 }
 
-/// The length of `line` in UTF-16 units, the unit of an LSP column.
 /// A line's columns in UTF-16 units, read once however many ranges are on it: a
 /// walk of the line for each was quadratic in a long line's ranges, seconds on
 /// a line of a few thousand tokens under the fuzzer's instrumentation (#5465).

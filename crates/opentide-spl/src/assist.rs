@@ -727,20 +727,32 @@ impl Open {
     }
 
     /// The parentheses and commas of `text`, which starts at `at`: the part before the
-    /// end of a token that holds some (a macro's arguments, `now()`), its strings apart.
+    /// end of a token that holds some (a macro's arguments, `now()`), its strings and
+    /// what a backslash escapes apart.
     fn inside(&mut self, text: &str, at: usize) {
         let (mut quoted, mut escaped) = (false, false);
         for (i, b) in text.bytes().enumerate() {
-            if quoted {
-                quoted = escaped || b != b'"';
-                escaped = !escaped && b == b'\\';
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
             } else if b == b'"' {
-                quoted = true;
-            } else {
+                quoted = !quoted;
+            } else if !quoted {
                 self.paren(b, at + i);
             }
         }
     }
+}
+
+/// Whether the word at byte `at` of `source`, after blanks, is a command's name.
+fn names_command(source: &str, at: usize) -> bool {
+    let word = source.get(at..).unwrap_or_default().trim_start();
+    let word = word
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+        .unwrap_or_default();
+    Catalog::cached().command(word).is_some()
 }
 
 /// The stage and the calls the end of `source[..end]` is inside, over the tokens of the
@@ -752,9 +764,9 @@ impl Open {
 /// subsearch, whose own stages the calls of the text before it are not part of; after its
 /// `]` the text is in the outer stage again.
 ///
-/// A `"` that never closes is a stray character to the lexer, so a pipe or a bracket after
-/// it is one. Until then, the rest reads as the string the author is still typing: its
-/// parentheses and commas are no call's.
+/// A `"` that never closes is most often the string the author is still typing, often a
+/// regular expression: its brackets, parentheses, commas and pipes are text. The lexer
+/// reads a pipe there all the same, so one with a command's name after it starts a stage.
 fn open_at_end(source: &str, end: usize) -> OpenAtEnd<'_> {
     let before = source.get(..end).unwrap_or(source);
     let mut open = Open::default();
@@ -767,7 +779,8 @@ fn open_at_end(source: &str, end: usize) -> OpenAtEnd<'_> {
             break;
         }
         let kind = lexeme.kind;
-        if kind == K::PIPE.raw() {
+        if open.unclosed && (kind == K::L_BRACKET.raw() || kind == K::R_BRACKET.raw()) {
+        } else if kind == K::PIPE.raw() && (!open.unclosed || names_command(source, to)) {
             open.parens.clear();
             open.stage = to;
             open.unclosed = false;
@@ -775,14 +788,12 @@ fn open_at_end(source: &str, end: usize) -> OpenAtEnd<'_> {
             let parens = std::mem::take(&mut open.parens);
             open.outer.push((open.stage, parens));
             open.stage = to;
-            open.unclosed = false;
         } else if kind == K::R_BRACKET.raw() {
             if let Some((stage, parens)) = open.outer.pop() {
                 (open.stage, open.parens) = (stage, parens);
             } else {
                 open.parens = Vec::new();
             }
-            open.unclosed = false;
         } else if kind == K::L_PAREN.raw() {
             open.paren(b'(', from);
         } else if kind == K::R_PAREN.raw() {
