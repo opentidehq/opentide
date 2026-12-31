@@ -43,7 +43,9 @@ use super::super::given::{Named, named};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::numbers::double;
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::times::{is_special, parse_timestamp_given, special_time, special_unit};
+use super::super::meaning::times::{
+    is_special, parse_timestamp_given, reads_stamps, special_time, special_unit,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::{
     call_value, given as said_of, has_parameter, named_as, takes, vendors_value,
@@ -57,6 +59,7 @@ use super::super::passing::turned_on;
 use super::super::seen::{Place, one_string};
 use super::super::texts::chosen_if;
 use super::super::{Columns, Lowerer};
+use super::stamps::holds_stamps;
 
 /// Says the letters of some words.
 #[cfg(verus_keep_ghost)]
@@ -90,8 +93,8 @@ proof fn lemma_absent(args: Seq<(Text, Arg)>, name: Text)
 }
 
 /// A call of these parameters, each once, is one the meaning speaks of, and it says
-/// nothing of `addErrors`.
-proof fn lemma_given(call: Call, names: Seq<&str>)
+/// nothing of `addErrors`, `timezoneAs` or `timezoneField`.
+pub(super) proof fn lemma_given(call: Call, names: Seq<&str>)
     requires
         call.name@ == "parseTimestamp"@,
         names.len() == 5,
@@ -104,6 +107,8 @@ proof fn lemma_given(call: Call, names: Seq<&str>)
     ensures
         takes(call.name@, args_of(call)),
         argument(args_of(call), "addErrors"@) is None,
+        argument(args_of(call), "timezoneAs"@) is None,
+        argument(args_of(call), "timezoneField"@) is None,
 {
     letters!["parseTimestamp" "field" "format" "timezone" "caseSensitive" "as" "addErrors"
         "timezoneField" "timezoneAs" "if" "coalesce" "concat" "concatArray" "getField"
@@ -132,6 +137,17 @@ proof fn lemma_given(call: Call, names: Seq<&str>)
         assert(of.len() != 9 || of[0] != 'a');
     }
     lemma_absent(args, "addErrors"@);
+    assert forall|i: int| 0 <= i < args.len() implies (#[trigger] args[i]).0 != "timezoneAs"@ by {
+        let of = args[i].0;
+        assert(of.len() != 10 || of[0] != 't');
+    }
+    lemma_absent(args, "timezoneAs"@);
+    assert forall|i: int| 0 <= i < args.len() implies (#[trigger] args[i]).0
+        != "timezoneField"@ by {
+        let of = args[i].0;
+        assert(of.len() != 13 || of[0] != 't');
+    }
+    lemma_absent(args, "timezoneField"@);
 }
 
 /// The parameters that are read here are the function's.
@@ -148,7 +164,7 @@ proof fn lemma_parameter(of: Text)
 }
 
 /// What the meaning says of the function is what it says of `parseTimestamp()`.
-proof fn lemma_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat)
+pub(super) proof fn lemma_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat)
     ensures
         said_of(q, "parseTimestamp"@, args, depth) == parse_timestamp_given(q, args),
 {
@@ -160,7 +176,7 @@ proof fn lemma_said(q: Asked, args: Seq<(Text, Arg)>, depth: nat)
 
 /// The value of a call that the meaning speaks of is what the function says, else the
 /// vendor's.
-proof fn lemma_value(q: Asked, call: Call, depth: nat)
+pub(super) proof fn lemma_value(q: Asked, call: Call, depth: nat)
     requires
         depth < DEPTH,
         !call.stray,
@@ -299,6 +315,9 @@ proof fn lemma_parsed(q: Asked, call: Call, format: Arg, word: Text, at: Text)
         literal(q, format) == Some(word),
         field_of(q, args_of(call), "field"@) == Some(at),
         argument(args_of(call), "addErrors"@) is None,
+        argument(args_of(call), "timezoneAs"@) is None,
+        argument(args_of(call), "timezoneField"@) is None,
+        !reads_stamps(q.query),
         flag(q, args_of(call), "caseSensitive"@, true) == Some(true),
         is_special(lowered(word)),
     ensures
@@ -317,6 +336,8 @@ spec fn reads_epoch(call: Call, name: Text, unit: int) -> bool {
     &&& forall|q: Asked| #[trigger] named_as(q, args_of(call))
     &&& call.name@ == "parseTimestamp"@
     &&& argument(args_of(call), "addErrors"@) is None
+    &&& argument(args_of(call), "timezoneAs"@) is None
+    &&& argument(args_of(call), "timezoneField"@) is None
     &&& forall|q: Asked| #[trigger] field_of(q, args_of(call), "field"@) == Some(name)
     &&& forall|q: Asked| #[trigger] flag(q, args_of(call), "caseSensitive"@, true) == Some(true)
     &&& exists|format: Arg, word: Text|
@@ -355,6 +376,7 @@ proof fn lemma_stamped(
     requires
         depth < DEPTH,
         reads_epoch(call, name, unit),
+        !reads_stamps(of.query),
         has_value(of, boxed, Ty::Any, vendors_worth(call, depth)),
         forall|q: Asked, w: World, s: Scope, v0: Value|
             #![trigger of.sees(q, w, s), worth(w, boxed, s, v0)]
@@ -549,7 +571,8 @@ impl Lowerer<'_> {
         call: &Call,
         cols: &Columns,
     ) -> Option<(Term, Ty)> {
-        if self.stamp_read {
+        // `stamp_read` also covers the saved searches; the second test is the meaning's.
+        if self.stamp_read || holds_stamps(self.query) {
             return None;
         }
         let (name, unit) = epoch_call(call)?;
@@ -579,7 +602,13 @@ impl Lowerer<'_> {
                 worth(w, number, s, d) && worth(w, millis, s, c) && worth(w, boxed, s, v0) ==> worth(w, r, s,
                     if there(d) { if there(c) { c } else { v0 } } else { d }),
     )]
-    fn boxed_unless(&self, number: Term, millis: Term, boxed: Term, at: ByteSpan) -> Term {
+    pub(super) fn boxed_unless(
+        &self,
+        number: Term,
+        millis: Term,
+        boxed: Term,
+        at: ByteSpan,
+    ) -> Term {
         proof_decl! { let ghost (doubled, whole, other) = (number, millis, boxed); }
         let absent = number.again();
         let there_is = present(&self.s, number, at);

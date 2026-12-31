@@ -8,7 +8,8 @@
 //! `formatTime()` and the functions of one part of a time (`time:year()` and its
 //! like), each worth what `meaning` says of its arguments, and what the box of the
 //! call is worth where it says nothing. So is `parseTimestamp()` of the numbers since
-//! the epoch (`epochs`). The others are `// unproved(pending #5245)`.
+//! the epoch (`epochs`) and in its default format without a `timezone` (`dates`). The
+//! others are `// unproved(pending #5245)`.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, taken};
@@ -49,9 +50,11 @@ use super::values::Claim;
 use super::{Columns, Lowerer, saved};
 use opentide_cql::reading::Call;
 
+mod dates;
 mod epochs;
 mod made;
 pub(super) mod shown;
+mod stamps;
 mod weeks;
 pub(super) mod written;
 #[cfg(verus_keep_ghost)]
@@ -66,9 +69,6 @@ use weeks::{seen, target_of, written_view};
 
 /// The default format of `parseTimestamp()`.
 const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
-
-/// The texts it reads: up to nine digits of a second, and a zone.
-const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$";
 
 /// The abbreviations LogScale has, and what it takes each for.
 const ABBREVIATIONS: [(&str, &str); 28] = [
@@ -617,16 +617,8 @@ impl Lowerer<'_> {
                     .with("to", "time")
                     .with("unit", unit)
             }
-            // The text has its own zone, which a `timezone` would replace.
-            _ if format == ISO => {
-                if call.get("timezone").is_some() {
-                    return None;
-                }
-                let tested = value.again();
-                let test = self.matches(tested, ISO_TEXT, call.at);
-                let time = self.at(Term::call("cast", vec![value]).with("to", "time"), call.at);
-                Term::choose(vec![(test, time)], None)
-            }
+            // Without a zone it is `date_stamp`'s; a `timezone` would replace the text's own.
+            _ if format == ISO => return None,
             _ => {
                 // Without a zone in the text or the call there is no time.
                 let zone = zone_of(&call.literal("timezone")?)?;
