@@ -82,7 +82,7 @@ use crate::told::plans::has_all;
         r.kept().0 == Set::<Text>::empty(),
         r.kept().1.len() == 0,
 )]
-fn grouped_columns() -> Columns {
+pub(in crate::cql) fn grouped_columns() -> Columns {
     let cols = Columns {
         made: Names::new(),
         numbers: Names::new(),
@@ -630,6 +630,15 @@ impl Lowerer<'_> {
                 }
                 return;
             }
+        }
+        if call.name.as_str() == "groupBy" && self.group_count_step(call, flow, at) {
+            proof! {
+                let s = choose|s: Stage|
+                    aggregate_means(query, layout, *call, depth, s, flow.cols.layout())
+                        && flow.may() == #[trigger] flow::behind(was, s);
+                assert(has_all(self.plans(), self.plans()));
+            }
+            return;
         }
         self.aggregate_rest(call, flow, at);
     }

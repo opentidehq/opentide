@@ -288,7 +288,7 @@ pub(in crate::cql) fn limit_written(call: &Call) -> Option<u32> {
 verus! {
 
 /// A text that begins with what is no number is none.
-proof fn lemma_no_count(t: Seq<char>, at: int)
+pub(in crate::cql) proof fn lemma_no_count(t: Seq<char>, at: int)
     requires
         0 < at <= t.len(),
         counted(t.take(at)) is None,
