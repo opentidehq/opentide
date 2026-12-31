@@ -79,6 +79,7 @@ macro_rules! letters {
 }
 
 pub(super) mod leaves;
+mod param;
 
 /// What is known of a call's value before there is a row: a number where the function's
 /// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
@@ -732,12 +733,7 @@ impl Lowerer<'_> {
         if self.by_row(call) {
             return self.row_value(call, cols);
         }
-        let (term, ty) = match call.name.as_str() {
-            "array:length" => self.array_length(call, cols)?,
-            "concatArray" => self.concat_array(call, cols)?,
-            _ => return None,
-        };
-        Some((self.at(term, call.at), ty))
+        None
     }
 
     /// Whether the profile writes the function as one expression.

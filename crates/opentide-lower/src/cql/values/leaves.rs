@@ -1,8 +1,9 @@
 //! The functions of a call that take only fields and written texts and give one value by one
 //! expression: `length()`, `urlDecode()`, `base64Decode()`, `parseHexString()`, `now()`,
-//! `start()`, `end()`, the parts of a time, `round()` and the `math:` functions.
+//! `start()`, `end()`, the parts of a time, `round()`, the `math:` functions, `array:length()`,
+//! `concatArray()` and `beta:param()`.
 //!
-//! What each gives is proved where it is made (`edits`, `times`, `numbers`). Here a call is
+//! What each gives is proved where it is made (`edits`, `times`, `numbers`, `arrays`, `param`). Here a call is
 //! told apart by its name, its arguments are asked for, and it is the vendor's where the
 //! meaning says nothing.
 use opentide_cql::reading::Call;
@@ -51,8 +52,9 @@ use super::super::meaning::texts::{
 use super::super::meaning::times::{TimePart, part_of, time_given, time_part_of};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::values::{
-    call_value, field_value, given as said_of, has_parameter, named_as, named_value,
-    split_string_given, takes, window_value, written_int,
+    array_length_given, call_value, concat_array_given, field_value, given as said_of,
+    has_parameter, named_as, named_value, param_given, split_string_given, takes, window_value,
+    written_int,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, args_of, argument, expr_arg, millis, room};
@@ -109,6 +111,12 @@ pub(super) enum Leaf {
     Pair(Pair),
     /// `duration()`.
     Lasting,
+    /// `array:length()`.
+    Count,
+    /// `concatArray()`.
+    Joined,
+    /// `beta:param()`.
+    Parameter,
 }
 
 /// What a parameter writes where a whole number is asked for.
@@ -183,6 +191,12 @@ pub(super) closed spec fn leaf_of(name: Text) -> Option<Leaf> {
         Some(Leaf::Replace)
     } else if name == "duration"@ {
         Some(Leaf::Lasting)
+    } else if name == "array:length"@ {
+        Some(Leaf::Count)
+    } else if name == "concatArray"@ {
+        Some(Leaf::Joined)
+    } else if name == "beta:param"@ {
+        Some(Leaf::Parameter)
     } else if pair_of(name) is Some {
         Some(Leaf::Pair(pair_of(name)->0))
     } else {
@@ -211,7 +225,16 @@ spec fn leaf_given(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, dep
         Leaf::Part => split_string_given(q, args),
         Leaf::Replace => replace_given(q, args),
         Leaf::Lasting => duration_given(q, args),
+        Leaf::Count => array_length_given(q, args),
+        Leaf::Joined => concat_array_given(q, args),
+        Leaf::Parameter => param_given(q, args),
     }
+}
+
+/// Whether a function reads more than the fields it is given: the elements of an array,
+/// or what the run has for a parameter.
+spec fn reads_more(leaf: Leaf) -> bool {
+    leaf is Count || leaf is Joined || leaf is Parameter
 }
 
 /// Whether a function reads the characters of a text, which is an expression.
@@ -301,6 +324,10 @@ spec fn leaf_parameter(leaf: Leaf, of: Text) -> bool {
         Leaf::Replace => of == "field"@ || of == "regex"@ || of == "replacement"@ || of == "with"@
             || of == "flags"@,
         Leaf::Lasting => of == "duration"@,
+        Leaf::Count => of == "array"@,
+        Leaf::Joined => of == "field"@ || of == "from"@ || of == "to"@ || of == "prefix"@ || of
+            == "separator"@ || of == "suffix"@,
+        Leaf::Parameter => of == "parameter"@,
         Leaf::Pair(pair) => of == first_of(pair) || of == second_of(pair),
     }
 }
@@ -341,7 +368,7 @@ proof fn lemma_plain(name: Text)
         "time:second" "time:millisecond" "time:dayOfWeek" "time:dayOfYear" "time:weekOfYear"
         "time:dayOfWeekName" "time:monthName"];
     assert(time_part_of(name) is None) by {
-        assert(name.len() < 5 || name[4] != ':');
+        assert(name.len() < 5 || name[4] != ':' || name[0] != 't');
     }
 }
 
@@ -527,6 +554,7 @@ proof fn lemma_one_of_part(part: TimePart, millis: int, zone: Text)
 }
 
 /// The same of a number of a field.
+#[verifier::spinoff_prover]
 proof fn lemma_one_number(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, depth: nat)
     requires
         leaf is Math || leaf is Round,
@@ -551,6 +579,7 @@ proof fn lemma_one_number(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg
 }
 
 /// The same of a time and of its parts.
+#[verifier::spinoff_prover]
 proof fn lemma_one_time(q: Asked, leaf: Leaf, name: Text, args: Seq<(Text, Arg)>, depth: nat)
     requires
         leaf is Time || leaf is Now || leaf is Start || leaf is End,
@@ -602,6 +631,7 @@ proof fn lemma_one_replaced(q: Asked, args: Seq<(Text, Arg)>)
 }
 
 /// What is said of a call is no list and no map.
+#[verifier::spinoff_prover]
 proof fn lemma_one_string_given(
     q: Asked,
     leaf: Leaf,
@@ -611,6 +641,7 @@ proof fn lemma_one_string_given(
 )
     requires
         !of_a_text(leaf),
+        !reads_more(leaf),
         leaf matches Leaf::Pair(pair) ==> pair_of(name) == Some(pair),
     ensures
         leaf_given(q, leaf, name, args, depth) matches Some(v) ==> one_string(v),
@@ -685,6 +716,12 @@ pub(super) fn leaf(name: &str) -> Option<Leaf> {
         Some(Leaf::Replace)
     } else if name == "duration" {
         Some(Leaf::Lasting)
+    } else if name == "array:length" {
+        Some(Leaf::Count)
+    } else if name == "concatArray" {
+        Some(Leaf::Joined)
+    } else if name == "beta:param" {
+        Some(Leaf::Parameter)
     } else {
         let of = pair(name)?;
         Some(Leaf::Pair(of))
@@ -947,6 +984,63 @@ fn fits_pair(call: &Call, pair: Pair) -> bool {
     call.only(&of)
 }
 
+/// The same of `array:length()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Count),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_array(call: &Call) -> bool {
+    let of = ["array", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "array"@ && n[1]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `concatArray()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Joined),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_joined(call: &Call) -> bool {
+    let of = ["field", "from", "to", "prefix", "separator", "suffix", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "field"@ && n[1]@ == "from"@ && n[2]@ == "to"@ && n[3]@ == "prefix"@ && n[4]@ == "separator"@ && n[5]@ == "suffix"@ && n[6]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
+/// The same of `beta:param()`.
+#[verus_spec(r =>
+    requires
+        leaf_of(call.name@) matches Some(leaf) && (leaf is Parameter),
+        !call.stray,
+    ensures
+        r == takes(call.name@, args_of(*call)),
+)]
+fn fits_parameter(call: &Call) -> bool {
+    let of = ["parameter", "as"];
+    proof! {
+        lemma_parameters(call.name@);
+        let n = of@;
+        assert(n[0]@ == "parameter"@ && n[1]@ == "as"@);
+        lemma_only(*call, n);
+    }
+    call.only(&of)
+}
+
 /// Whether a call gives only parameters that its function has, each once.
 #[verus_spec(r =>
     requires
@@ -968,6 +1062,9 @@ fn fits(call: &Call, leaf: Leaf) -> bool {
         Leaf::Part => fits_parts(call),
         Leaf::Replace => fits_replace(call),
         Leaf::Lasting => fits_lasting(call),
+        Leaf::Count => fits_array(call),
+        Leaf::Joined => fits_joined(call),
+        Leaf::Parameter => fits_parameter(call),
         Leaf::Pair(pair) => fits_pair(call, pair),
     }
 }
@@ -1075,6 +1172,10 @@ impl Lowerer<'_> {
                 let boxed = self.boxed_worth(call, cols);
                 (self.of_an_expression(leaf, call, cols, boxed), Ty::Any)
             }
+            Leaf::Count | Leaf::Joined | Leaf::Parameter => {
+                let boxed = self.boxed_worth(call, cols);
+                self.of_more(leaf, call, cols, boxed)
+            }
             _ => {
                 let boxed = self.boxed_worth(call, cols);
                 self.leaf_or_box(leaf, call, cols, boxed)
@@ -1090,6 +1191,46 @@ impl Lowerer<'_> {
             }
         }
         Some((r, ty))
+    }
+
+    /// Those that read more than the fields they are given.
+    #[verus_spec(r =>
+        requires
+            leaf_of(call.name@) == Some(leaf),
+            reads_more(leaf),
+            has_value(old(self).place(*cols), boxed, Ty::Any, vendors_worth(*call, old(self).depth as nat)),
+        ensures
+            final(self).as_before(*old(self)),
+            has_value(old(self).place(*cols), r.0, r.1, leaf_or_vendors(leaf, *call, old(self).depth as nat)),
+    )]
+    fn of_more(&mut self, leaf: Leaf, call: &Call, cols: &Columns, boxed: Term) -> (Term, Ty) {
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+            let ghost args = args_of(*call);
+            let ghost asked = boxed;
+        }
+        let (r, ty) = match leaf {
+            Leaf::Count => self.array_count(call, cols, boxed),
+            Leaf::Joined => (self.joined_array(call, cols, boxed), Ty::Any),
+            _ => (self.param_value(call, cols, boxed, call.at), Ty::Any),
+        };
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies {
+                let v = leaf_or_vendors(leaf, *call, depth)(q);
+                worth(w, r, s, v) && one_string(v) && (ty is Num ==> super::super::expr::counting(v))
+            } by {
+                let v0 = vendors_worth(*call, depth)(q);
+                assert(worth(w, asked, s, v0) && one_string(v0));
+                if leaf is Count {
+                    assert(array_length_given(q, args) matches Some(v) ==> one_string(v));
+                }
+                if leaf is Joined {
+                    assert(concat_array_given(q, args) matches Some(v) ==> one_string(v));
+                }
+            }
+        }
+        (r, ty)
     }
 
     /// The functions of the characters of a text, which is an expression and stands one
@@ -1183,6 +1324,7 @@ impl Lowerer<'_> {
             leaf_of(call.name@) == Some(leaf),
             !(leaf is Now || leaf is Start || leaf is End),
             !of_a_text(leaf),
+            !reads_more(leaf),
             has_value(self.place(*cols), boxed, Ty::Any, vendors_worth(*call, self.depth as nat)),
         ensures
             has_value(self.place(*cols), r.0, r.1, leaf_or_vendors(leaf, *call, self.depth as nat)),
@@ -1223,7 +1365,10 @@ impl Lowerer<'_> {
             | Leaf::End
             | Leaf::Characters
             | Leaf::Substring
-            | Leaf::Trim => boxed,
+            | Leaf::Trim
+            | Leaf::Count
+            | Leaf::Joined
+            | Leaf::Parameter => boxed,
         };
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies {
