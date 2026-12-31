@@ -43,8 +43,8 @@ use super::expr_proof::{
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_interval, all_proved, bare, calendar, cast_named, chain_step, cols_of, column_in,
-    column_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant, gives_each,
-    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
+    column_of, const_of, everywhere, fits, fits_64, gives_chain, gives_column, gives_constant,
+    gives_each, gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
     lemma_leading, mapping_of, named_type, negates, proved, refused, representable, said_single,
     spans, typed,
 };
@@ -691,6 +691,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
+            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None,
     )]
     pub(super) fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
@@ -753,6 +754,7 @@ impl Lower<'_> {
         ensures
             keeps(*old(self), *final(self)),
             proved(*expr) ==> gives_expr(*old(self), r, *expr, stands) && bare(*old(self), r, *expr, stands),
+            old(self).aggs is None && (expr.says matches Says::Name(Some(_))) ==> const_of(r.term) is None,
     )]
     fn value_of(&mut self, expr: &Expr, stands: Stands) -> Val {
         match &expr.says {
@@ -1326,6 +1328,7 @@ fn column_value(of: &Column) -> Val {
         forall|l: Lower<'_>, of: Expr, stands: Stands|
             l.env == *env && (of.says matches Says::Name(Some(n)) && n@ == name@)
                 ==> #[trigger] bare(l, r, of, stands),
+        const_of(r.term) is None,
 )]
 fn named(env: &Env, name: &str) -> Val {
     let found = env.column(name);

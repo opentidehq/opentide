@@ -1,11 +1,14 @@
 //! `STATS` and `INLINE STATS`.
 //!
 //! Verus: pending #5242
+//!
+//! `asked`, `aggregated` and the small helpers are in `stats_made`, proved.
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats, Title};
+use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats};
 
 use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by, some_of_it};
+use super::stats_made::{is_computed, is_name_or_constant};
 use super::value::{Ty, Val, stored};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term, Why,
@@ -17,13 +20,6 @@ use crate::words::{
 
 /// How close `COUNT_DISTINCT` is where the query does not say.
 const PRECISION: i64 = 3000;
-
-/// A named expression, before it is read.
-struct Asked<'e> {
-    name: String,
-    value: &'e Expr,
-    only: Option<&'e Expr>,
-}
 
 /// What a `STATS` gives: its keys, its aggregates, and what is computed of both.
 struct Grouped {
@@ -39,22 +35,6 @@ struct Grouped {
 const REPLACED: &str = "another field of the same name is the column";
 
 impl Lower<'_> {
-    /// A field of `EVAL`, `STATS` or `BY`: its name, value and condition; `None`
-    /// where its name has a parameter.
-    // unproved(pending #5242)
-    fn asked<'e>(&self, field: &'e Field) -> Option<Asked<'e>> {
-        let name = match &field.name {
-            Title::Name(name) => name.clone(),
-            Title::Text => self.of(field.at),
-            Title::Parameter => return None,
-        };
-        Some(Asked {
-            name,
-            value: &field.value,
-            only: field.only.as_ref(),
-        })
-    }
-
     /// A field of `STATS` with a condition that no aggregate of it reads.
     // unproved(pending #5242)
     fn unfiltered(
@@ -132,7 +112,7 @@ impl Lower<'_> {
             let filter = asked.only;
             let only = asked
                 .only
-                .map(|only| self.with_rows(|l| l.condition(only, Stands::default())));
+                .map(|only| self.condition_of_rows(only, Stands::default()));
             let kept = only.as_ref().map(Predicate::again);
             if let Some(aggs) = &mut self.aggs {
                 aggs.only = only;
@@ -215,13 +195,15 @@ impl Lower<'_> {
         Term::field(&name, None)
     }
 
-    /// A call of an aggregate function.
+    /// A call of an aggregate function that [`Lower::aggregated`] does not lower itself, whose
+    /// first argument is `of`; none where it has none, or more than it takes.
     // unproved(pending #5242)
     #[expect(clippy::too_many_lines, reason = "one arm for each row")]
-    pub fn aggregated(
+    pub(super) fn aggregated_so(
         &mut self,
         function: &str,
         args: &[Expr],
+        of: Option<Val>,
         at: ByteSpan,
         stands: Stands,
     ) -> Val {
@@ -229,23 +211,7 @@ impl Lower<'_> {
         let via = self.s.via().to_vec();
         let here = |of: Aggregate| of.at(place, &via);
         let each = |of: Aggregate| of.with("elements", "each").at(place, &via);
-        // An argument that nothing below reads is not dropped: the call is a box.
-        let takes = match function {
-            "count_distinct" | "percentile" | "weighted_avg" | "first" | "last" => 2,
-            "top" => 3,
-            "count" | "sum" | "avg" | "min" | "max" | "values" | "median" | "std_dev"
-            | "variance" | "present" | "absent" => 1,
-            _ => usize::MAX,
-        };
-        if args.len() > takes {
-            return self.collected(function, args, stands);
-        }
-        let first = args.first().filter(|n| n.says != Says::Star);
-        let of = first.map(|n| self.with_rows(|l| l.value(n, stands)));
         let Some(of) = of else {
-            if function == "count" {
-                return Val::one(self.made(Agg::Rows, here), Ty::Long);
-            }
             return self.collected(function, args, stands);
         };
         let ty = of.ty;
@@ -275,7 +241,6 @@ impl Lower<'_> {
         }
         let rank = self.rank(&of);
         match function {
-            "count" => Val::one(self.made(Agg::Count(term), each), Ty::Long),
             "count_distinct" => {
                 let precision = match args.get(1) {
                     Some(n) => self.value(n, stands).int(),
@@ -707,11 +672,6 @@ impl Lower<'_> {
     }
 }
 
-/// Whether a key is anything but a column under its own name.
-fn is_computed(name: &str, key: &Val) -> bool {
-    key.column() != Some(stored(name).as_str())
-}
-
 /// The least of the values of a sort key, or the greatest.
 pub fn end(of: Val, greatest: bool) -> Term {
     if of.one {
@@ -729,14 +689,6 @@ fn keyed(keys: Vec<(String, Term)>, lists: bool) -> Keys<(String, Term)> {
         let lists = lists.then(|| ListKey::Each.into());
         Keys::By(keys, MissingKey::Same.into(), lists)
     }
-}
-
-// unproved(pending #5242)
-fn is_name_or_constant(of: &Expr) -> bool {
-    matches!(
-        of.says,
-        Says::Name(_) | Says::Number(_) | Says::Text(_) | Says::Bool(_) | Says::Null
-    )
 }
 
 /// The aggregates under the names the query gives them, where each output is one

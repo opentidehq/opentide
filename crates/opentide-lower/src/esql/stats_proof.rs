@@ -1381,6 +1381,11 @@ proof fn lemma_place(r: Record, name: Text)
 }
 
 // The table ----------------------------------------------------------------------------
+/// The rows that a `STATS` reads.
+pub(super) open spec fn among(rows: Table) -> spec_fn(Record) -> bool {
+    |row: Record| exists|k: int| 0 <= k < rows.len() && (#[trigger] rows[k]).row == row
+}
+
 /// Whether a `group`, as it is read, is the one that a `STATS` stands for: its keys and its
 /// aggregates have the names of the query, and each reads what the query's does of each of
 /// these rows.
@@ -1393,7 +1398,7 @@ pub(super) open spec fn is_stats_node(
     p: means::Plan,
     at: Scope,
 ) -> bool {
-    let good = |row: Record| exists|i: int| 0 <= i < rows.len() && (#[trigger] rows[i]).row == row;
+    let good = among(rows);
     p matches means::Plan::Group { names, keys, aggs, max_groups, on_empty, .. } && {
         &&& max_groups is None
         &&& names.len() == of.by@.len()
@@ -1552,6 +1557,7 @@ proof fn lemma_group_is(
 
 /// A `group` that [`is_stats_node`] gives what the `STATS` says of the rows that its input
 /// gives.
+#[verifier::rlimit(40)]
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_stats_table(
     t: Told,
@@ -1582,7 +1588,7 @@ pub(super) proof fn lemma_stats_table(
         ),
 {
     let (names, keys, aggs) = (p->Group_names, p->Group_keys, p->Group_aggs);
-    let good = |row: Record| exists|i: int| 0 <= i < rows.len() && (#[trigger] rows[i]).row == row;
+    let good = among(rows);
     let values = key_values(t, cols, of.by@);
     let reads = Seq::new(of.gives@.len(), |i: int| value_of(t, cols, call_in(of.gives@[i].value)));
     let onlys = Seq::new(of.gives@.len(), |i: int| only_of(t, cols, of.gives@[i]));
