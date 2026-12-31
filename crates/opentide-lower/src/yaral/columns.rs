@@ -566,6 +566,7 @@ proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
         is.inputs@ == was.inputs@.update(input, is.inputs@[input]),
         input_grows(was.inputs@[input], is.inputs@[input]),
         is.session.source() == was.session.source(),
+        is.session.large() == was.session.large(),
         is.search == was.search,
         is.profile == was.profile,
         is.placeholders == was.placeholders,

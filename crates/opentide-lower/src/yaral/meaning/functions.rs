@@ -7,7 +7,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{extreme, group_text, rewritten, trimmed_end, trimmed_start};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::as_text;
+use opentide_semantics::json::{self as formal, as_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
     as_real, fraction, number, real_value, round, ten_to, towards_zero,
@@ -34,6 +34,8 @@ use opentide_semantics::zone::{ahead, shown_at, zone_file};
 use opentide_yaral::reading::{Argument, Call, Kind, Part};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::fill::{Hole, has, number as reach_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{row_truth, row_value};
 #[cfg(verus_keep_ghost)]
@@ -925,6 +927,16 @@ pub open spec fn vendor_told(q: Asked, call: Call, args: Seq<Value>) -> Seq<Valu
     )
 }
 
+/// Whether a row's expression is of this many arguments: it reads none past the last,
+/// and the last. A page gives each function its arguments ("Function arguments",
+/// functions), so a call with more or fewer is not that function, and has no meaning
+/// here.
+pub open spec fn takes(row: formal::Json, args: nat) -> bool {
+    &&& forall|hole: Hole| #[trigger] has(row, hole) ==> reach_of(hole) <= args
+    &&& args == 0 || exists|hole: Hole| #[trigger]
+        has(row, hole) && (hole is Rest || reach_of(hole) >= args)
+}
+
 /// What a call gives, of the values of its arguments in the order written: a
 /// function of arrays has the list of a repeated field, `*` is the text `*`,
 /// and a word of a metric is its text. `unknown` is the answer where the call
@@ -963,8 +975,14 @@ pub open spec fn call_value_of(q: Asked, call: Call, args: Seq<Value>, unknown: 
         unknown
     } else {
         match defined(name) {
-            Some(Defined::Value(row)) => row_value(q.env, q.own, q.now, row, args),
-            Some(Defined::Test(row)) => {
+            Some(Defined::Value(row)) => if takes(row, args.len()) {
+                row_value(q.env, q.own, q.now, row, args)
+            } else {
+                unknown
+            },
+            Some(Defined::Test(row)) => if !takes(row, args.len()) {
+                unknown
+            } else {
                 let given = if search_ignores(q) && tests_text(name) {
                     args.map_values(|v: Value| folded(v))
                 } else {

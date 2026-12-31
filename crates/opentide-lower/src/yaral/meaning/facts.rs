@@ -29,6 +29,8 @@ use vstd::prelude::*;
 use vstd::string::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::fill::{Hole, has};
+#[cfg(verus_keep_ghost)]
 use crate::told::filled::row_value;
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::asked::{
@@ -880,8 +882,32 @@ proof fn a_row_is_the_function(
         !call.nocase,
         !has_metric_argument(call),
         defined(call.name@) == Some(Defined::Value(row)),
+        takes(row, args.len()),
     ensures
         call_value(q, call, args, unknown) == row_value(q.env, q.own, q.now, row, args),
+{
+    reveal_strlit("math.abs");
+    reveal_strlit("re.regex");
+    assert("math.abs"@[0] != "re.regex"@[0]);
+}
+
+/// A call with an argument more than its function has is not that function.
+proof fn an_argument_more_is_no_call_of_it(
+    q: Asked,
+    call: Call,
+    args: Seq<Value>,
+    unknown: Value,
+    row: formal::Json,
+)
+    requires
+        call.name@ == "math.abs"@,
+        !call.nocase,
+        !has_metric_argument(call),
+        defined(call.name@) == Some(Defined::Value(row)),
+        args.len() == 2,
+        forall|hole: Hole| #[trigger] has(row, hole) ==> hole == Hole::Term(0),
+    ensures
+        call_value(q, call, args, unknown) == unknown,
 {
     reveal_strlit("math.abs");
     reveal_strlit("re.regex");

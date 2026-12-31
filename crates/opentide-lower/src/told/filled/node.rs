@@ -214,6 +214,24 @@ pub proof fn lemma_tidy_unnamed(t: formal::Json, bound: Seq<Seq<char>>, of: Seq<
     }
 }
 
+/// A tidy row that is a term and has no key `row`, filled with what has the shape
+/// of a term, has it too.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tidy_plainly(t: formal::Json, of: Seq<formal::Json>)
+    requires
+        tidy_at(t, Spot::Term, Seq::empty()),
+        get(t, "row"@) is None,
+        hole_of(t) matches Some(Hole::Term(n)) ==> n < of.len(),
+        forall|i: int| 0 <= i < of.len() ==> plainly(#[trigger] of[i]),
+    ensures
+        plainly(filled_with(t, of)),
+{
+    if hole_of(t) is None {
+        lemma_filled_object(t, of);
+        assert(get(filled_with(t, of), "row"@) is None);
+    }
+}
+
 /// Where each item of a list of terms comes from, for any arguments: a tidy
 /// term of the list, or one of the arguments.
 pub proof fn lemma_items(l: formal::Json, bound: Seq<Seq<char>>, of: Seq<formal::Json>)

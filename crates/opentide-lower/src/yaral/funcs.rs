@@ -4,37 +4,89 @@
 //! Verus: pending #5246
 
 #[cfg(verus_keep_ghost)]
-use super::expr::gives_truth;
+use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
-use super::expr::gives_value;
+use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
-use super::meaning::functions::{has_metric_argument, metric_argument};
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::Truth as Tells;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value as Has, one};
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Argument as Written;
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::{final_, nat, old};
-use vstd::prelude::{verus, verus_spec, verus_verify};
-
 use opentide_yaral::reading::{Call, Kind, Part};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::NEST;
 use super::aggs::AGGREGATES;
+#[cfg(verus_keep_ghost)]
+use super::boxes::{
+    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, lemma_simple_has_no_each,
+    readable, readable_one, simple,
+};
 use super::expr::is_literal;
+#[cfg(verus_keep_ghost)]
+use super::expr::{
+    covered as value_covered, gives_truth, gives_value, lemma_placed_worth, lemma_same_ready,
+    lemma_still, ready,
+};
 use super::fields::Source;
+#[cfg(verus_keep_ghost)]
+use super::fits::{
+    fits, grows, lemma_fits_elsewhere, lemma_fits_fewer, proved_in, row_says, rows_hold,
+};
 use super::kinds::put_case;
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::{Asked, Defined, defined};
+#[cfg(verus_keep_ghost)]
+use super::meaning::fields::column_value;
+#[cfg(verus_keep_ghost)]
+use super::meaning::functions::{
+    argument, call_value, coded, folded, found_in, has_metric_argument, letter_case,
+    metric_argument, takes, tests_text, text_or, vendor_told,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{
+    boxed_as, boxed_as_at, calculated, called, counted, depth_limit, each_list, eaches_of,
+    field_here, given, held, holds, leaf, nested, tested, towers, value_in as meant,
+};
 use super::numbers::Half;
 use super::parts::takes_list;
 #[cfg(verus_keep_ghost)]
-use super::parts::values_of;
+use super::parts::{children, lemma_child_below, preorder, takes_list_of, values_of};
 use super::patterns::{groups, patterns_of, replacement};
 use super::times::zone_of;
 use super::{Ctx, Lowering};
-use crate::form::{Argument, Choice, Constant, Duration, Predicate, Term, Value, Why, copy, under};
-use crate::profile::{Given, Lowers, asks};
-use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use crate::fill::{Hole, expression_gives, has, number};
+use crate::form::{
+    Argument, Choice, Constant, Duration, Json, Predicate, Term, Value, Why, copy, under,
+};
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed, plainly, says, says_term};
+use crate::profile::{Given, Lowers, Row, Template, asks};
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::{lemma_only_tells, may_be, only};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{
+    elsewhere, lemma_row_plainly, lemma_row_truth, lemma_row_worth, row_truth, row_value,
+    stays_worth, tidy, tidy_test,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_settled_gives, lemma_truth_tells, tells, true_when, worth};
+use crate::words::{Case, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::arithmetic;
 
 /// The most arguments of a call that is lowered. One with more is a box as a
 /// whole, with its text: never a call of the first of them.
+#[verus_verify]
 pub(super) const ARGUMENTS: usize = 32;
 
 /// The arguments of a call that have a value, with the names of the named ones.
@@ -191,13 +243,605 @@ pub(super) open spec fn names_of(args: Seq<Written>) -> Seq<Option<Seq<char>>>
 
 } // verus!
 
+verus! {
+
+/// Whether a call has an argument or a `nocase` that its function does not take: a
+/// named argument, a word or `*` is a metrics function's, and no page has another
+/// function take one; no page says that `nocase` may follow a function but `re.regex`.
+pub(super) open spec fn refused(call: Call) -> bool {
+    has_metric_argument(call) || (call.nocase && call.name@ != "re.regex"@)
+}
+
+/// The calls that are a box as a whole: one with too many arguments, one of a function
+/// that the profile does not have or does not translate, and one that is not written as
+/// its function takes it.
+pub(super) open spec fn is_boxed(call: Call) -> bool {
+    call.args@.len() > 32 || match defined(call.name@) {
+        None | Some(Defined::Nothing) => true,
+        Some(Defined::Value(row)) | Some(Defined::Test(row)) => refused(call) || (call.name@
+            != "re.regex"@ && !takes(row, call.args@.len())),
+        _ => false,
+    }
+}
+
+/// Whether [`Lowering::call_value`] and [`Lowering::call_truth_of`] are proved of a
+/// call: one that is a box, and one whose row in the profile is an expression or a test
+/// of values, where each argument is proved. For later: `re.regex`, `math.log`, the functions of
+/// arrays, and those that the profile leaves to code and to the vendor.
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool
+    decreases part, 1nat,
+{
+    part.is matches Kind::Call(call) && (is_boxed(call) || (match defined(call.name@) {
+        Some(Defined::Value(_)) | Some(Defined::Test(_)) => true,
+        _ => false,
+    } && call.name@ != "re.regex"@ && call.name@ != "math.log"@ && !takes_list_of(call.name@)
+        && forall|i: int|
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> value_covered(
+            #[trigger] children(part)[i],
+            depth + 1,
+        )))
+}
+
+/// What a call needs beside what its arguments need: a box is asked of all that the
+/// meaning tells it, and a test stands in a rule, as a search's own setting may have it
+/// ignore case.
+pub(super) open spec fn call_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
+    part.is matches Kind::Call(call) ==> {
+        &&& is_boxed(call) ==> readable(l, ctx, q, part, false)
+        &&& defined(call.name@) matches Some(Defined::Test(_)) ==> !q.search
+    }
+}
+
+/// The values of the arguments of a call that has no word, name or `*`.
+spec fn values_at(q: Asked, part: Part, below: nat) -> Seq<Has> {
+    Seq::new(children(part).len(), |i: int| meant(q, children(part)[i], below, None))
+}
+
+/// Each argument of a call without a word, a name or `*` has a value: they are the parts
+/// right under it.
+proof fn lemma_all_values(args: Seq<Written>)
+    requires
+        forall|i: int| 0 <= i < args.len() ==> (#[trigger] args[i]).value is Some,
+    ensures
+        values_of(args).len() == args.len(),
+        forall|i: int| 0 <= i < args.len() ==> #[trigger] values_of(args)[i] == args[i].value->0,
+    decreases args.len(),
+{
+    if args.len() > 0 {
+        let before = args.drop_last();
+        assert forall|i: int| 0 <= i < before.len() implies (
+        #[trigger] before[i]).value is Some by {
+            assert(before[i] == args[i]);
+        }
+        lemma_all_values(before);
+        assert(args.last() == args[args.len() - 1]);
+        assert(args.last().value is Some);
+    }
+}
+
+/// The same of a call that is not refused.
+proof fn lemma_arguments(call: Call)
+    requires
+        !has_metric_argument(call),
+    ensures
+        values_of(call.args@).len() == call.args@.len(),
+        forall|i: int|
+            0 <= i < call.args@.len() ==> #[trigger] values_of(call.args@)[i]
+                == call.args@[i].value->0,
+{
+    assert forall|i: int| 0 <= i < call.args@.len() implies (
+    #[trigger] call.args@[i]).value is Some by {
+        assert(!metric_argument(call, i));
+    }
+    lemma_all_values(call.args@);
+}
+
+/// The meaning of a call is what its function gives of its arguments.
+#[verifier::spinoff_prover]
+proof fn lemma_called(q: Asked, part: Part, call: Call, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+    ensures
+        meant(q, part, depth, None) == called(q, part, depth, None),
+{
+    hide(call_value);
+    hide(field_here);
+    hide(each_list);
+    hide(nested);
+    hide(column_value);
+    hide(counted);
+    hide(held);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    hide(calculated);
+    assert(meant(q, part, depth, None) == leaf(q, part, depth, None));
+}
+
+/// A call gives the same of the same arguments.
+broadcast proof fn lemma_given_alike(q: Asked, call: Call, a: Seq<Has>, b: Seq<Has>, unknown: Has)
+    requires
+        a.len() == b.len(),
+        forall|i: int| 0 <= i < a.len() ==> a[i] == b[i],
+    ensures
+        #[trigger] call_value(q, call, a, unknown) == #[trigger] call_value(q, call, b, unknown),
+{
+    assert(a =~= b);
+}
+
+/// What a call that is refused gives, whatever its arguments are.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_value(q: Asked, call: Call, args: Seq<Has>, unknown: Has)
+    requires
+        is_boxed(call),
+        call.args@.len() <= 32,
+        args.len() == call.args@.len(),
+    ensures
+        call_value(q, call, args, unknown) == unknown,
+{
+    hide(coded);
+    hide(found_in);
+    hide(letter_case);
+    hide(text_or);
+    hide(argument);
+    hide(vendor_told);
+    hide(folded);
+    hide(tests_text);
+    hide(has_metric_argument);
+    hide(takes);
+    hide(row_value);
+    hide(row_truth);
+}
+
+/// What a call gives whose row is an expression or a test of its values.
+#[verifier::spinoff_prover]
+proof fn lemma_row_given(q: Asked, call: Call, args: Seq<Has>, unknown: Has)
+    requires
+        !is_boxed(call),
+        args.len() == call.args@.len(),
+        call.name@ != "re.regex"@,
+        defined(call.name@) matches Some(Defined::Test(_)) ==> !q.search,
+    ensures
+        defined(call.name@) matches Some(Defined::Value(row)) ==> call_value(q, call, args, unknown)
+            == row_value(q.env, q.own, q.now, row, args),
+        defined(call.name@) matches Some(Defined::Test(row)) ==> call_value(q, call, args, unknown)
+            == Has::Bool(row_truth(q.env, q.own, q.now, row, args) == Tells::True),
+{
+    hide(coded);
+    hide(found_in);
+    hide(letter_case);
+    hide(text_or);
+    hide(argument);
+    hide(vendor_told);
+    hide(folded);
+    hide(tests_text);
+    hide(has_metric_argument);
+    hide(takes);
+    hide(row_value);
+    hide(row_truth);
+}
+
+/// What each argument of a call gives.
+spec fn all_given(q: Asked, part: Part, call: Call, depth: nat) -> Seq<Has> {
+    Seq::new(call.args@.len(), |i: int| given(q, part, call, i, depth, None))
+}
+
+/// The meaning of a call that is not too long is its function's.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_of(q: Asked, part: Part, call: Call, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+        call.args@.len() <= 32,
+    ensures
+        meant(q, part, depth, None) == call_value(
+            q,
+            call,
+            all_given(q, part, call, depth),
+            boxed_as(q, "yaral"@, part),
+        ),
+{
+    hide(call_value);
+    hide(field_here);
+    hide(arithmetic);
+    hide(towers);
+    broadcast use lemma_given_alike;
+
+    lemma_called(q, part, call, depth);
+    let args = all_given(q, part, call, depth);
+    assert(called(q, part, depth, None) == call_value(q, call, args, boxed_as(q, "yaral"@, part)));
+}
+
+/// The meaning of a call that is a box.
+#[verifier::spinoff_prover]
+proof fn lemma_box_meant(q: Asked, part: Part, call: Call, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+        is_boxed(call),
+    ensures
+        meant(q, part, depth, None) == boxed_as(q, "yaral"@, part),
+{
+    hide(call_value);
+    hide(is_boxed);
+    hide(field_here);
+    hide(arithmetic);
+    hide(towers);
+    if call.args@.len() <= 32 {
+        lemma_asked_of(q, part, call, depth);
+        let args = all_given(q, part, call, depth);
+        lemma_refused_value(q, call, args, boxed_as(q, "yaral"@, part));
+    } else {
+        lemma_called(q, part, call, depth);
+    }
+}
+
+/// The value of an argument that is no list, no word and no `*`.
+#[verifier::spinoff_prover]
+proof fn lemma_given(q: Asked, part: Part, call: Call, i: int, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        !has_metric_argument(call),
+        !takes_list_of(call.name@),
+        0 <= i < call.args@.len(),
+    ensures
+        given(q, part, call, i, depth, None) == meant(q, children(part)[i], depth + 1, None),
+{
+    hide(call_value);
+    hide(field_here);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    assert(!metric_argument(call, i));
+    lemma_arguments(call);
+}
+
+/// The meaning of a call whose row is an expression or a test of its values.
+#[verifier::spinoff_prover]
+proof fn lemma_row_meant(q: Asked, part: Part, call: Call, depth: nat)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+        !is_boxed(call),
+        call.name@ != "re.regex"@,
+        !takes_list_of(call.name@),
+        defined(call.name@) matches Some(Defined::Test(_)) ==> !q.search,
+    ensures
+        defined(call.name@) matches Some(Defined::Value(row)) ==> meant(q, part, depth, None)
+            == row_value(q.env, q.own, q.now, row, values_at(q, part, depth + 1)),
+        defined(call.name@) matches Some(Defined::Test(row)) ==> meant(q, part, depth, None)
+            == Has::Bool(
+            row_truth(q.env, q.own, q.now, row, values_at(q, part, depth + 1)) == Tells::True,
+        ),
+{
+    hide(call_value);
+    hide(field_here);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    hide(row_value);
+    hide(row_truth);
+    hide(takes);
+    if defined(call.name@) is Some && (defined(call.name@)->0 is Value || defined(
+        call.name@,
+    )->0 is Test) {
+        lemma_asked_of(q, part, call, depth);
+        lemma_arguments(call);
+        let args = all_given(q, part, call, depth);
+        assert forall|i: int| 0 <= i < args.len() implies args[i] == values_at(
+            q,
+            part,
+            depth + 1,
+        )[i] by {
+            lemma_given(q, part, call, i, depth);
+        }
+        assert(args =~= values_at(q, part, depth + 1));
+        lemma_row_given(q, call, args, boxed_as(q, "yaral"@, part));
+    }
+}
+
+/// A call as a test holds where its value is true.
+#[verifier::spinoff_prover]
+proof fn lemma_call_holds(q: Asked, part: Part, depth: nat)
+    requires
+        part.is is Call,
+        simple(part),
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+    ensures
+        holds(q, part, depth) == (one(meant(q, part, depth, None)) == Has::Bool(true)),
+{
+    hide(call_value);
+    hide(field_here);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    reveal_with_fuel(holds, 3);
+    reveal_with_fuel(tested, 3);
+    lemma_simple_has_no_each(part);
+    assert(eaches_of(part) =~= Seq::<Part>::empty());
+    assert(meant(q, part, depth, None) == leaf(q, part, depth, None));
+}
+
+/// What a box of a whole call is worth where the meaning has a box of it.
+proof fn lemma_boxed_call(
+    was: Lowering,
+    is: Lowering,
+    r: Term,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        plainly(r.formal()),
+        grows(was, is),
+        simple(part),
+        rows_hold(*was.profile),
+        rows_hold(*was.profile) && is.session.large().len() == 0 ==> is_boxed(call),
+        forall|q: Asked, w: World, s: Scope|
+            #![trigger fits(is, ctx, q, w, s), box_value(q, "yaral"@, part, false)]
+            fits(is, ctx, q, w, s) && simple(part) && readable(was, ctx, q, part, false) ==> worth(
+                w,
+                r,
+                s,
+                box_value(q, "yaral"@, part, false),
+            ),
+    ensures
+        gives_value(was, is, r, part, ctx, depth),
+{
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies worth(
+        w,
+        r,
+        s,
+        meant(q, part, depth, None),
+    ) by {
+        lemma_box_value(q, "yaral"@, part, false);
+        lemma_box_meant(q, part, call, depth);
+        assert(worth(w, r, s, box_value(q, "yaral"@, part, false)));
+    }
+}
+
+/// Whether terms are worth the arguments of a call, wherever a lowering fits.
+spec fn carries(
+    was: Lowering,
+    is: Lowering,
+    given: Seq<Given>,
+    part: Part,
+    ctx: Ctx,
+    below: nat,
+) -> bool {
+    &&& given.len() == children(part).len()
+    &&& forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal())
+    &&& forall|q: Asked, w: World, s: Scope, i: int|
+        #![trigger fits(is, ctx, q, w, s), worth(w, given[i].term, s, meant(q, children(part)[i], below, None))]
+        fits(is, ctx, q, w, s) && 0 <= i < given.len() && ready(
+            was,
+            ctx,
+            q,
+            children(part)[i],
+            below,
+        ) ==> worth(w, given[i].term, s, meant(q, children(part)[i], below, None))
+}
+
+/// They are worth them inside the elements that a row adds, too.
+proof fn lemma_carried(
+    was: Lowering,
+    is: Lowering,
+    given: Seq<Given>,
+    part: Part,
+    ctx: Ctx,
+    depth: nat,
+    q: Asked,
+    w: World,
+    s: Scope,
+)
+    requires
+        part.is is Call,
+        depth < depth_limit(),
+        carries(was, is, given, part, ctx, depth + 1),
+        fits(is, ctx, q, w, s),
+        ready(was, ctx, q, part, depth),
+    ensures
+        values_at(q, part, depth + 1).len() == given.len(),
+        forall|i: int|
+            0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal()) && stays_worth(
+                w,
+                given[i].term,
+                s,
+                values_at(q, part, depth + 1)[i],
+            ),
+{
+    hide(meant);
+    assert forall|i: int| 0 <= i < given.len() implies plainly((#[trigger] given[i]).term.formal())
+        && stays_worth(w, given[i].term, s, values_at(q, part, depth + 1)[i]) by {
+        let of = children(part)[i];
+        lemma_child_below(part, i);
+        assert(ready(was, ctx, q, of, depth + 1));
+        assert forall|here: Scope| #[trigger] elsewhere(here, s) implies worth(
+            w,
+            given[i].term,
+            here,
+            values_at(q, part, depth + 1)[i],
+        ) by {
+            lemma_fits_elsewhere(is, ctx, q, w, s, here);
+            assert(worth(w, given[i].term, here, meant(q, of, depth + 1, None)));
+        }
+    }
+}
+
+/// A row that is an expression, filled with the arguments of a call, is worth what the
+/// meaning says of the call.
+#[verifier::spinoff_prover]
+proof fn lemma_filled_call(
+    was: Lowering,
+    is: Lowering,
+    given: Seq<Given>,
+    row: formal::Json,
+    bare: Term,
+    r: Term,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        grows(was, is),
+        carries(was, is, given, part, ctx, depth + 1),
+        rows_hold(*was.profile),
+        defined(call.name@) == Some(Defined::Value(row)),
+        call.name@ != "math.log"@,
+        !is_boxed(call),
+        call.name@ != "re.regex"@,
+        !takes_list_of(call.name@),
+        expression_gives(row, None, given, bare.formal()),
+        plainly(bare.formal()) ==> plainly(r.formal()),
+        dressed(r.formal(), bare.formal()),
+    ensures
+        gives_value(was, is, r, part, ctx, depth),
+{
+    hide(meant);
+    hide(takes);
+    assert(tidy(row) && get(row, "row"@) is None) by {
+        reveal(rows_hold);
+    }
+    lemma_row_plainly(row, given, bare);
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies worth(
+        w,
+        r,
+        s,
+        meant(q, part, depth, None),
+    ) by {
+        let args = values_at(q, part, depth + 1);
+        lemma_row_meant(q, part, call, depth);
+        lemma_carried(was, is, given, part, ctx, depth, q, w, s);
+        lemma_row_worth(w, row, given, s, args, bare);
+        assert(elsewhere(s, s));
+        lemma_placed_worth(w, r, bare, s, meant(q, part, depth, None));
+    }
+}
+
+/// The same of a row that is a test.
+spec fn tests(was: Lowering, is: Lowering, r: Predicate, part: Part, ctx: Ctx, depth: nat) -> bool {
+    &&& grows(was, is)
+    &&& forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) ==> meant(
+            q,
+            part,
+            depth,
+            None,
+        ) is Bool && true_when(w, r, s, meant(q, part, depth, None) == Has::Bool(true))
+}
+
+/// A row that is a test, filled with the arguments of a call.
+#[verifier::spinoff_prover]
+proof fn lemma_filled_test(
+    was: Lowering,
+    is: Lowering,
+    given: Seq<Given>,
+    row: formal::Json,
+    bare: Predicate,
+    r: Predicate,
+    part: Part,
+    call: Call,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        depth < depth_limit(),
+        grows(was, is),
+        carries(was, is, given, part, ctx, depth + 1),
+        rows_hold(*was.profile),
+        defined(call.name@) == Some(Defined::Test(row)),
+        !is_boxed(call),
+        call.name@ != "re.regex"@,
+        !takes_list_of(call.name@),
+        !was.search ==> expression_gives(row, None, given, bare.formal()),
+        dressed(r.formal(), bare.formal()),
+    ensures
+        tests(was, is, r, part, ctx, depth),
+{
+    hide(meant);
+    hide(takes);
+    assert(tidy_test(row)) by {
+        reveal(rows_hold);
+    }
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies meant(
+        q,
+        part,
+        depth,
+        None,
+    ) is Bool && true_when(w, r, s, meant(q, part, depth, None) == Has::Bool(true)) by {
+        let args = values_at(q, part, depth + 1);
+        lemma_row_meant(q, part, call, depth);
+        lemma_carried(was, is, given, part, ctx, depth, q, w, s);
+        lemma_row_truth(w, row, given, s, args, bare);
+        let truth = row_truth(q.env, q.own, q.now, row, args);
+        assert(elsewhere(s, s));
+        assert(may_be(w, bare, s, only(truth)));
+        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+            w,
+            p,
+            s,
+            truth is True,
+        ) by {
+            lemma_dressed(r.formal(), bare.formal(), p);
+            lemma_only_tells(w, p, s, truth);
+        }
+    }
+}
+
+} // verus!
+
+/// Whether a row's expression is of this many arguments (`takes`): a call of another
+/// number is a box.
+#[verus_spec(r =>
+    ensures
+        r == takes(row.formal(), args as nat),
+)]
+fn takes_all(row: &Template, args: usize) -> bool {
+    let asks = asks(row);
+    let r = asks.least <= args && (args == 0 || asks.rest || asks.least == args);
+    proof! {
+        let t = row.formal();
+        if asks.least > 0 {
+            let far = choose|hole: Hole| #[trigger] has(t, hole) && number(hole) == asks.least;
+            assert(has(t, far) && number(far) == asks.least);
+        }
+        if asks.rest {
+            let all = choose|hole: Hole| #[trigger] has(t, hole) && hole is Rest;
+            assert(has(t, all) && all is Rest);
+        }
+    }
+    r
+}
+
+#[verus_verify]
 impl Lowering<'_, '_> {
-    /// A call as a value.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    /// A call as a value. Proved where [`covered`] holds.
     #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
         ensures
-            covered(*expr, depth as nat) ==> gives_value(
+            covered(*expr, depth as nat) && simple(*expr) ==> gives_value(
                 *old(self),
                 *final(self),
                 r,
@@ -205,56 +849,118 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
+        decreases *expr, 5nat,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
     )]
     pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost all = covered(*expr, depth as nat) && simple(*expr) && proved_in(was);
+        }
+        proof! { lemma_still(was); }
+        let profile = self.profile;
         let name = call.name.as_str();
         let at = expr.at;
-        if call.args.len() > ARGUMENTS {
-            return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+        let row = profile.row("function", name);
+        proof! {
+            reveal(rows_hold);
+            assert(all ==> defined(name@) == row_says(*was.profile, name@));
         }
-        if AGGREGATES.contains(&name) && !names_arguments(call) {
-            return self.aggregate(expr, name, call, depth);
-        }
-        let Some(row) = self.profile.row("function", name) else {
-            return self.boxed_call(expr, Why::Unresolved, ctx);
+        let why = if row.is_none() && call.args.len() <= ARGUMENTS {
+            Why::Unresolved
+        } else {
+            Why::Unsupported
         };
-        // A named argument, a word or `*` is a metrics function's, and no page
-        // has another function take one; no page says that `nocase` may follow
-        // a function but `re.regex`.
-        if (metric_arguments(call) && !matches!(row.lowers, Lowers::Box(_)))
-            || (call.nocase && name != "re.regex")
-        {
-            return self.boxed_call(expr, Why::Unsupported, ctx);
-        }
-        match &row.lowers {
-            Lowers::Box(signature) => {
-                let args = self.box_arguments(call, ctx, depth);
-                let of = signature.of(name, args);
-                Term::boxed(of).at(self.session.place(at), self.session.via())
-            }
-            Lowers::Test(_) => match self.test_row(expr, name, call, ctx, depth) {
-                Some(test) => Term::bool(test).at(self.session.place(at), self.session.via()),
-                None => self.boxed_call(expr, Why::Unsupported, ctx),
-            },
-            Lowers::Term(template) => {
-                let given = self.givens(call, name, &asks(template).tests, ctx, depth);
-                match row.fill(&given) {
-                    Some(filled) => {
-                        Term::from_json(filled).at(self.session.place(at), self.session.via())
+        if call.args.len() <= ARGUMENTS {
+            if let Some(row) = row {
+                match &row.lowers {
+                    Lowers::Box(_) | Lowers::Code(_) => {
+                        return self.call_elsewhere(expr, call, row, ctx, depth);
                     }
-                    None => self.boxed_call(expr, Why::Unsupported, ctx),
+                    Lowers::Test(_) => {
+                        if let Some(test) = self.test_row(expr, call, ctx, depth) {
+                            proof_decl! { let ghost asked = test; }
+                            // A test that is unknown is `false` as a value, and not missing.
+                            let settled = Predicate::settle(test);
+                            let made = Term::bool(settled);
+                            proof_decl! { let ghost first = made; }
+                            let r = made.at(self.session.place(at), self.session.via());
+                            proof! {
+                                if all {
+                                    lemma_tested_value(was, *self, asked, first, r, *expr, ctx, depth as nat);
+                                }
+                            }
+                            return r;
+                        }
+                    }
+                    Lowers::Term(template) => {
+                        if !metric_arguments(call)
+                            && !call.nocase
+                            && takes_all(template, call.args.len())
+                        {
+                            let given = self.givens(expr, call, ctx, depth);
+                            if let Some(filled) = row.fill(&given) {
+                                let made = Term::from_json(filled);
+                                proof_decl! { let ghost first = made; }
+                                let r = made.at(self.session.place(at), self.session.via());
+                                proof! {
+                                    if all {
+                                        lemma_filled_call(
+                                            was,
+                                            *self,
+                                            given@,
+                                            template.formal(),
+                                            first,
+                                            r,
+                                            *expr,
+                                            *call,
+                                            ctx,
+                                            depth as nat,
+                                        );
+                                    }
+                                }
+                                return r;
+                            }
+                            // The one reason left: it has more parts than a module has
+                            // room for.
+                            self.session.too_large(at);
+                        }
+                    }
+                    Lowers::Nothing(_) => {}
                 }
             }
-            Lowers::Code(_) => match self.coded(expr, name, call, ctx, depth) {
-                Some(term) => term.at(self.session.place(at), self.session.via()),
-                None => self.boxed_call(expr, Why::Unsupported, ctx),
-            },
-            Lowers::Nothing(_) => self.boxed_call(expr, Why::Unsupported, ctx),
         }
+        proof_decl! { let ghost before = *self; }
+        let r = self.boxed_term(expr, "yaral", why, ctx);
+        proof! {
+            if all {
+                lemma_grows_on(was, before, *self);
+                lemma_same_readable_part(was, before, ctx, *expr);
+                lemma_boxed_call(was, *self, r, *expr, *call, ctx, depth as nat);
+            }
+        }
+        r
     }
 
-    /// A call as a test.
-    // unproved(pending #5246)
+    /// A call as a test. Proved where [`covered`] holds.
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+        ensures
+            covered(*expr, depth as nat) && simple(*expr) ==> gives_truth(
+                *old(self),
+                *final(self),
+                r,
+                *expr,
+                ctx,
+                depth as nat,
+            ),
+        decreases *expr, 6nat,
+    )]
     pub(super) fn call_truth_of(
         &mut self,
         expr: &Part,
@@ -263,83 +969,435 @@ impl Lowering<'_, '_> {
         depth: u32,
     ) -> Predicate {
         let at = expr.at;
-        if let Some(test) = self.test_row(expr, &call.name, call, ctx, depth) {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost all = covered(*expr, depth as nat) && simple(*expr) && proved_in(was);
+        }
+        if let Some(test) = self.test_row(expr, call, ctx, depth) {
+            proof! {
+                if all {
+                    assert forall|q: Asked, w: World, s: Scope|
+                        #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                        fits(*self, ctx, q, w, s) && ready(was, ctx, q, *expr, depth as nat)
+                            implies true_when(w, test, s, holds(q, *expr, depth as nat)) by {
+                        lemma_call_holds(q, *expr, depth as nat);
+                        let v = meant(q, *expr, depth as nat, None);
+                        assert(v is Bool);
+                    }
+                }
+            }
             return test;
         }
+        proof_decl! { let ghost before = *self; }
         let value = self.call_value(expr, call, ctx, depth);
-        Predicate::truth(value).at(self.session.place(at), self.session.via())
+        proof_decl! { let ghost asked = value; }
+        let made = Predicate::truth(value);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if all {
+                lemma_grows_on(was, before, *self);
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
+                    fits(*self, ctx, q, w, s) && ready(was, ctx, q, *expr, depth as nat)
+                        implies true_when(w, r, s, holds(q, *expr, depth as nat)) by {
+                    lemma_call_holds(q, *expr, depth as nat);
+                    lemma_same_ready(was, before, ctx, q, *expr, depth as nat);
+                    let v = meant(q, *expr, depth as nat, None);
+                    assert(worth(w, asked, s, v));
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                        w,
+                        p,
+                        s,
+                        one(v) == Has::Bool(true),
+                    ) by {
+                        lemma_dressed(r.formal(), first.formal(), p);
+                        lemma_truth_tells(w, p->Truth_0, s, v);
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// The test a row writes for a call, where it writes one.
-    // unproved(pending #5246)
-    fn test_row(
-        &mut self,
-        expr: &Part,
-        name: &str,
-        call: &Call,
-        ctx: Ctx,
-        depth: u32,
-    ) -> Option<Predicate> {
-        let row = self.profile.row("function", name)?;
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+        ensures
+            covered(*expr, depth as nat) && simple(*expr) && proved_in(*old(self)) ==> match r {
+                Some(test) => tests(*old(self), *final(self), test, *expr, ctx, depth as nat),
+                None => grows(*old(self), *final(self)) && (defined(call.name@) matches Some(
+                    Defined::Test(_),
+                ) ==> final(self).session.large().len() == 0 ==> is_boxed(*call)),
+            },
+        decreases *expr, 4nat,
+    )]
+    fn test_row(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Option<Predicate> {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost all = covered(*expr, depth as nat) && simple(*expr) && proved_in(was);
+        }
+        proof! { lemma_still(was); }
+        let profile = self.profile;
+        let name = call.name.as_str();
+        let regex = name == "re.regex";
+        let row = profile.row("function", name);
+        proof! {
+            reveal(rows_hold);
+            assert(all ==> defined(name@) == row_says(*was.profile, name@));
+        }
+        let row = row?;
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
         if metric_arguments(call)
             || call.args.len() > ARGUMENTS
-            || (call.nocase && name != "re.regex")
+            || (call.nocase && !regex)
+            || !takes_all(template, call.args.len())
         {
+            proof! {
+                if all {
+                    assert(regex == (name@ == "re.regex"@));
+                    assert(defined(name@) == Some(Defined::Test(template.formal())));
+                    assert(is_boxed(*call));
+                }
+            }
             return None;
         }
+        if regex {
+            return self.regex_call(expr, call, ctx, depth);
+        }
         let at = expr.at;
-        let nocase = call.nocase;
+        let given = self.givens(expr, call, ctx, depth);
+        let Some(filled) = row.fill(&given) else {
+            self.session.too_large(at);
+            return None;
+        };
+        let filled = self.cased_test(filled, call);
+        let made = Predicate::from_json(filled);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if all {
+                lemma_filled_test(
+                    was,
+                    *self,
+                    given@,
+                    template.formal(),
+                    first,
+                    r,
+                    *expr,
+                    *call,
+                    ctx,
+                    depth as nat,
+                );
+            }
+        }
+        Some(r)
+    }
+
+    /// The test of a filled row with the letter case that it goes by: of a rule's,
+    /// which has no `nocase`, the row's own.
+    #[verus_spec(r =>
+        ensures
+            !call.nocase && !self.search ==> r == filled,
+    )]
+    fn cased_test(&self, filled: Json, call: &Call) -> Json {
+        let with = second_text(call);
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            expect(clippy::manual_map, reason = "Verus takes no closure here")
+        )]
+        let with = match &with {
+            Some(text) => Some(text.as_str()),
+            None => None,
+        };
+        match self.case_of(call.nocase, with) {
+            Some(case) => put_case_of(filled, case),
+            None => filled,
+        }
+    }
+
+    /// The arguments as terms, each with the value that the meaning gives it. A function
+    /// of arrays has whole lists, of which nothing is claimed yet.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the proof speaks of the whole part")
+    )]
+    #[verus_spec(r =>
+        requires
+            depth < NEST,
+            expr.is matches Kind::Call(of) && of == *call,
+        ensures
+            covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(*old(self)) ==> grows(
+                *old(self),
+                *final(self),
+            ) && carries(*old(self), *final(self), r@, *expr, ctx, depth as nat + 1),
+        decreases *expr, 3nat,
+    )]
+    fn givens(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Vec<Given> {
+        let name = call.name.as_str();
+        if takes_list(name) {
+            return self.lists_given(call, ctx, depth);
+        }
         let args = arguments(call);
-        if name == "re.regex"
-            && let [(_, of), (_, pattern)] = args.as_slice()
+        let mut out: Vec<Given> = Vec::new();
+        proof_decl! {
+            let ghost was = *self;
+            let ghost below = depth as nat + 1;
+            let ghost of = children(*expr);
+            let ghost all = covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was);
+        }
+        proof! { lemma_still(was); }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                depth < NEST,
+                below == depth as nat + 1,
+                expr.is matches Kind::Call(of) && of == *call,
+                of == children(*expr),
+                args@.len() == of.len(),
+                forall|k: int| 0 <= k < args@.len() ==> *(#[trigger] args@[k]).1 == of[k],
+                i <= args@.len(),
+                out@.len() == i,
+                all ==> covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was) && grows(
+                    was,
+                    *self,
+                ),
+                all ==> forall|k: int|
+                    0 <= k < out@.len() ==> plainly((#[trigger] out@[k]).term.formal()),
+                all ==> forall|q: Asked, w: World, s: Scope, k: int|
+                    #![trigger fits(*self, ctx, q, w, s), worth(w, out@[k].term, s, meant(q, of[k], below, None))]
+                    fits(*self, ctx, q, w, s) && 0 <= k < out@.len() && ready(
+                        was,
+                        ctx,
+                        q,
+                        of[k],
+                        below,
+                    ) ==> worth(w, out@[k].term, s, meant(q, of[k], below, None)),
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            proof! {
+                lemma_child_below(*expr, i as int);
+                if all {
+                    assert(value_covered(of[i as int], below));
+                }
+            }
+            proof_decl! { let ghost (before, had) = (*self, out@); }
+            let term = self.value(args[i].1, ctx, depth + 1);
+            proof_decl! { let ghost one = term; }
+            out.push(Given { term, test: None });
+            proof! {
+                if all {
+                    lemma_grows_on(was, before, *self);
+                    assert forall|q: Asked, w: World, s: Scope, k: int|
+                        #![trigger fits(*self, ctx, q, w, s), worth(w, out@[k].term, s, meant(q, of[k], below, None))]
+                        fits(*self, ctx, q, w, s) && 0 <= k < out@.len() && ready(
+                            was,
+                            ctx,
+                            q,
+                            of[k],
+                            below,
+                        ) implies worth(w, out@[k].term, s, meant(q, of[k], below, None)) by {
+                        if k == i {
+                            lemma_same_ready(was, before, ctx, q, of[k], below);
+                            assert(worth(w, one, s, meant(q, of[k], below, None)));
+                        } else {
+                            assert(out@[k] == had[k]);
+                            lemma_fits_fewer(before, *self, ctx, q, w, s);
+                            assert(worth(w, had[k].term, s, meant(q, of[k], below, None)));
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+}
+
+/// The text of a call's second argument, where the query writes one.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(text) => values_of(call.args@).len() > 1 && (values_of(call.args@)[1].is matches Kind::Text(readings)
+                && readings@.len() == 1 && text@ == readings@[0]@),
+            None => values_of(call.args@).len() > 1 ==> !(values_of(call.args@)[1].is matches Kind::Text(readings)
+                && readings@.len() == 1),
+        },
+)]
+fn second_text(call: &Call) -> Option<String> {
+    let args = arguments(call);
+    if args.len() > 1 {
+        string_of(args[1].1)
+    } else {
+        None
+    }
+}
+
+/// [`put_case`] of a case.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
+fn put_case_of(filled: Json, case: Choice<Case>) -> Json {
+    put_case(filled, &case.json())
+}
+
+verus! {
+
+/// A box is asked of what it was in a lowering that has grown.
+proof fn lemma_same_readable_part(was: Lowering, is: Lowering, ctx: Ctx, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        forall|q: Asked| #[trigger]
+            readable(is, ctx, q, part, false) == readable(was, ctx, q, part, false),
+{
+    assert forall|q: Asked| #[trigger]
+        readable(is, ctx, q, part, false) == readable(was, ctx, q, part, false) by {
+        assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(
+            is,
+            ctx,
+            q,
+            #[trigger] preorder(part)[k],
+        ) == readable_one(was, ctx, q, preorder(part)[k]) by {
+            lemma_same_readable(was, is, ctx, q, preorder(part)[k]);
+        }
+    }
+}
+
+/// A test that a row writes, as a value.
+#[verifier::spinoff_prover]
+proof fn lemma_tested_value(
+    was: Lowering,
+    is: Lowering,
+    test: Predicate,
+    bare: Term,
+    r: Term,
+    part: Part,
+    ctx: Ctx,
+    depth: nat,
+)
+    requires
+        tests(was, is, test, part, ctx, depth),
+        plainly(r.formal()),
+        dressed(r.formal(), bare.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(bare.formal(), x) ==> (x matches means::Term::Bool(p) && (
+            *p matches means::Predicate::Settle(inner) && says(test.formal(), *inner))),
+    ensures
+        gives_value(was, is, r, part, ctx, depth),
+{
+    hide(meant);
+    assert forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), meant(q, part, depth, None)]
+        fits(is, ctx, q, w, s) && ready(was, ctx, q, part, depth) implies worth(
+        w,
+        r,
+        s,
+        meant(q, part, depth, None),
+    ) by {
+        let v = meant(q, part, depth, None);
+        let so = v == Has::Bool(true);
+        assert(v == Has::Bool(so));
+        assert(true_when(w, test, s, so));
+        assert forall|x: means::Term| #[trigger] says_term(bare.formal(), x) implies gives(
+            w,
+            x,
+            s,
+            v,
+        ) by {
+            let inner = *(*x->Bool_0)->Settle_0;
+            assert(says(test.formal(), inner));
+            lemma_settled_gives(w, inner, s, so);
+        }
+        lemma_placed_worth(w, r, bare, s, v);
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// A call of a function that only the vendor answers, or that is not one expression
+    /// with holes.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn call_elsewhere(
+        &mut self,
+        expr: &Part,
+        call: &Call,
+        row: &Row,
+        ctx: Ctx,
+        depth: u32,
+    ) -> Term {
+        let name = call.name.as_str();
+        let at = expr.at;
+        if AGGREGATES.contains(&name) && !names_arguments(call) {
+            return self.aggregate(expr, name, call, depth);
+        }
+        let made = match &row.lowers {
+            _ if call.nocase => None,
+            Lowers::Box(signature) => {
+                let args = self.box_arguments(call, ctx, depth);
+                Some(Term::boxed(signature.of(name, args)))
+            }
+            _ if metric_arguments(call) => None,
+            _ => self.coded(expr, name, call, ctx, depth),
+        };
+        match made {
+            Some(term) => term.at(self.session.place(at), self.session.via()),
+            None => self.boxed_call(expr, Why::Unsupported, ctx),
+        }
+    }
+
+    /// `re.regex` with a pattern that the query writes, or with any other.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn regex_call(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Option<Predicate> {
+        let at = expr.at;
+        let args = arguments(call);
+        if let [(_, of), (_, pattern)] = args.as_slice()
             && let Some(patterns) = patterns_of(pattern)
         {
             let of = self.value(of, ctx, depth + 1);
-            let case = self.case_of_letters(patterns.first().map_or("", String::as_str), nocase);
+            let case =
+                self.case_of_letters(patterns.first().map_or("", String::as_str), call.nocase);
             let made = self.pattern(of, &patterns, case, at, false);
             return Some(made.at(self.session.place(at), self.session.via()));
         }
-        let given = self.givens(call, name, &asks(template).tests, ctx, depth);
-        let mut filled = row.fill(&given)?;
-        let with = args.get(1).and_then(|(_, a)| string_of(a));
-        if let Some(case) = self.case_of(nocase, with.as_deref()) {
-            filled = put_case(filled, &case.json());
-        }
-        let made = Predicate::from_json(filled);
+        let given = self.givens(expr, call, ctx, depth);
+        let Some(filled) = self.profile.row("function", &call.name)?.fill(&given) else {
+            self.session.too_large(at);
+            return None;
+        };
+        let made = Predicate::from_json(self.cased_test(filled, call));
         Some(made.at(self.session.place(at), self.session.via()))
     }
 
-    /// The arguments as terms, with the tests a row asks for.
+    /// The arguments of a function of arrays as terms. Both sides of `arrays.concat` are
+    /// lists; of the others only the first.
     // unproved(pending #5246)
-    fn givens(
-        &mut self,
-        call: &Call,
-        name: &str,
-        tests: &[usize],
-        ctx: Ctx,
-        depth: u32,
-    ) -> Vec<Given> {
+    #[verus_verify(external_body)]
+    fn lists_given(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Given> {
         arguments(call)
             .iter()
             .enumerate()
             .map(|(n, (_, arg))| {
-                // Both sides of `arrays.concat` are lists; of the others
-                // only the first.
-                let lists = takes_list(name) && (n == 0 || name == "arrays.concat");
-                let term = if lists {
+                let term = if n == 0 || call.name == "arrays.concat" {
                     self.listed(arg, ctx, depth)
                 } else {
                     self.value(arg, ctx, depth + 1)
                 };
-                let test = tests.contains(&n).then(|| self.truth(arg, ctx, depth + 1));
-                Given { term, test }
+                Given { term, test: None }
             })
             .collect()
     }
+}
 
+impl Lowering<'_, '_> {
     /// A list argument: a repeated field as one value.
     // unproved(pending #5246)
     fn listed(&mut self, arg: &Part, ctx: Ctx, depth: u32) -> Term {
@@ -759,20 +1817,73 @@ pub(super) fn duration(seconds: i64) -> Duration {
     Duration::seconds(seconds)
 }
 
-verus! {
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fill::fill;
+    use crate::told::filled::{is_tidy, is_tidy_test};
+    use crate::yaral::profile;
 
-/// Whether [`Lowering::call_value`] is proved of a part. It is not yet: no part is covered.
-pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
-    false
+    /// What the proof takes of the profile's data (`fits::rows_hold`), and that each
+    /// aggregate is left to code.
+    #[test]
+    fn each_function_that_is_a_term_or_a_test_is_tidy() {
+        let profile = profile().expect("the profile is read");
+        let mut seen = 0;
+        for (of, name, row) in profile.rows() {
+            if of != "function" {
+                continue;
+            }
+            match &row.lowers {
+                Lowers::Term(template) => {
+                    assert!(is_tidy(template) || name == "math.log", "{name}");
+                    assert!(under(template.as_json(), "row").is_none(), "{name}");
+                    assert!(row.absent.is_none(), "{name}");
+                }
+                Lowers::Test(template) => assert!(is_tidy_test(template), "{name}"),
+                _ => continue,
+            }
+            seen += 1;
+        }
+        assert!(seen > 25, "{seen}");
+        for name in AGGREGATES {
+            let row = profile.row("function", name);
+            assert!(
+                row.is_some_and(|row| matches!(row.lowers, Lowers::Code(_))),
+                "{name}"
+            );
+        }
+    }
+
+    /// A row is of as many arguments as it reads: one more or one fewer is another call.
+    #[test]
+    fn a_row_takes_the_arguments_it_reads() {
+        let argument = || Given {
+            term: Term::text("a"),
+            test: None,
+        };
+        for (text, takes) in [
+            (r#"{"call": "lower", "args": [{"arg": 0}]}"#, 1..=1),
+            (
+                r#"{"call": "concat", "args": [{"arg": 0}, {"arg": 2}]}"#,
+                3..=3,
+            ),
+            (r#"{"run": "now"}"#, 0..=0),
+            (
+                r#"{"call": "concat", "args": [{"arg": 0}, {"args": 1}]}"#,
+                1..=4,
+            ),
+        ] {
+            let template = Template::read(text).expect("a template");
+            for n in 0..=4 {
+                assert_eq!(takes_all(&template, n), takes.contains(&n), "{text} of {n}");
+                let given: Vec<Given> = (0..n).map(|_| argument()).collect();
+                assert_eq!(
+                    fill(&template, &given).is_some(),
+                    takes.contains(&n),
+                    "{text} of {n}"
+                );
+            }
+        }
+    }
 }
-
-} // verus!
-
-verus! {
-
-/// Whether [`Lowering::call_truth`] is proved of a part. It is not yet: no part is covered.
-pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool {
-    false
-}
-
-} // verus!
