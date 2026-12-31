@@ -247,6 +247,35 @@ proof fn lemma_filter_insert(of: Seq<int>, at: int, x: int, f: spec_fn(int) -> b
     }
 }
 
+/// A list with one more has what it had, and that one.
+proof fn lemma_insert_has(of: Seq<int>, at: int, x: int)
+    requires
+        0 <= at <= of.len(),
+    ensures
+        forall|i: int| #[trigger] of.insert(at, x).contains(i) <==> of.contains(i) || i == x,
+{
+    let all = of.insert(at, x);
+    assert forall|i: int| #[trigger] all.contains(i) <==> of.contains(i) || i == x by {
+        if of.contains(i) {
+            let k = of.index_of(i);
+            assert(all[if k < at {
+                k
+            } else {
+                k + 1
+            }] == i);
+        }
+        assert(all[at] == x);
+        if all.contains(i) && i != x {
+            let k = all.index_of(i);
+            assert(of[if k < at {
+                k
+            } else {
+                k - 1
+            }] == i);
+        }
+    }
+}
+
 /// An order of some of the rows, put in an order of the first `n` of them and these.
 proof fn lemma_goes_on(
     by: Turns,
@@ -287,25 +316,7 @@ proof fn lemma_goes_on(
             let at = lemma_goes_one(by, rows, before, x);
             lemma_filter_insert(before, at, x, f);
             let all = before.insert(at, x);
-            assert forall|i: int| #[trigger] all.contains(i) <==> before.contains(i) || i == x by {
-                if before.contains(i) {
-                    let k = before.index_of(i);
-                    assert(all[if k < at {
-                        k
-                    } else {
-                        k + 1
-                    }] == i);
-                }
-                assert(all[at] == x);
-                if all.contains(i) && i != x {
-                    let k = all.index_of(i);
-                    assert(before[if k < at {
-                        k
-                    } else {
-                        k - 1
-                    }] == i);
-                }
-            }
+            lemma_insert_has(before, at, x);
             all
         }
     }
