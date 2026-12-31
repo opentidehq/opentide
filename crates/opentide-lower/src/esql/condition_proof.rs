@@ -14,6 +14,7 @@ use opentide_semantics::truth::{Truth, all, any, not};
 use opentide_semantics::value::{Text, Value, one};
 use vstd::prelude::*;
 
+use super::call_proof::lemma_call_not_null;
 use super::expr::{Lower, Stands};
 use super::fits::{
     asked_parts, bare, can_read, cols_of, const_agrees, covered, fits, gives_expr, keeps, proved,
@@ -882,14 +883,16 @@ proof fn lemma_truth_twice_at(
 }
 
 // A condition with no part that waits -----------------------------------------------
-/// The kinds such a condition is of: none is an order, a call or one of the others
+/// The kinds such a condition is of: none is an order, a call whose row is no box, or one of the others
 /// that [`super::fits::waits`] lists. A `:` is not one.
 proof fn lemma_proved_kind(of: Expr)
     requires
         proved(of),
     ensures
         !(of.says is In || of.says is InQuery),
-        !(of.says is Call),
+        of.says matches Says::Call(c) ==> !super::fits_call::call_pending(c) && !meaning::is_casing(
+            of,
+        ),
         !(of.says is Cast),
         of.says matches Says::Like(l) ==> {
             &&& !meaning::is_casing(*l.of)
@@ -905,6 +908,16 @@ proof fn lemma_proved_kind(of: Expr)
             && proved(*right),
 {
     reveal_with_fuel(super::fits::everywhere, 2);
+}
+
+/// An expression with no part that waits is no casing.
+pub(super) proof fn lemma_proved_no_casing(of: Expr)
+    requires
+        proved(of),
+    ensures
+        !meaning::is_casing(of),
+{
+    lemma_proved_kind(of);
 }
 
 /// A part of an `AND` or `OR` with no part that waits has none either.
@@ -1419,6 +1432,9 @@ proof fn lemma_constant(q: Asked, of: Expr)
         Says::Null => {},
         Says::IsNull(x, not) => {
             assert(meaning::value(q, of) is Bool);
+        },
+        Says::Call(c) => {
+            lemma_call_not_null(q.cols, of, c);
         },
         Says::List(items) => {
             reveal_with_fuel(super::fits::everywhere, 1);

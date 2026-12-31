@@ -16,6 +16,8 @@ mod arithmetic_proof;
 mod array_proof;
 mod call;
 #[cfg(verus_keep_ghost)]
+mod call_proof;
+#[cfg(verus_keep_ghost)]
 mod case_proof;
 mod cased;
 #[cfg(verus_keep_ghost)]
@@ -42,6 +44,8 @@ mod expr_proof;
 mod filtered;
 #[cfg(verus_keep_ghost)]
 mod fits;
+#[cfg(verus_keep_ghost)]
+mod fits_call;
 #[cfg(verus_keep_ghost)]
 mod known_proof;
 #[cfg(verus_keep_ghost)]
