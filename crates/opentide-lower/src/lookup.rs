@@ -3,7 +3,8 @@
 //!
 //! What is proved: [`counted`] is the number of the rows that the test passes, with
 //! the value told under the name `v`, and [`above_zero`] is true exactly when a
-//! number of rows is not 0, and [`at_least`] when a number is so many or more.
+//! number of rows is not 0. [`at_least`] is true exactly when a number is so many or
+//! more.
 //! Exabeam's context tables and YARA-L's lists are looked in with these.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]

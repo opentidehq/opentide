@@ -878,6 +878,21 @@ fn not_a_pattern_holds_of_a_missing_value() {
     }
 }
 
+/// An outcome that has the name of a data table is tested for its own value: the
+/// table's rows, which the rule needs, do not make it true.
+#[test]
+fn an_outcome_is_no_data_table() {
+    let of = |name: &str| {
+        module_of(&format!(
+            "rule r {{ events: $e.principal.ip = %t.c $e.principal.hostname = $h \
+             match: $h over 5m outcome: ${name} = max($e.principal.port) \
+             condition: $e and ${name} }}"
+        ))
+        .to_string()
+    };
+    assert_eq!(of("t"), of("s").replace("\"s\"", "\"t\""));
+}
+
 /// `n of [..]`: at least n of the parts hold. `0 of` is always true, and more
 /// than there are parts never. None of them is a box.
 #[test]

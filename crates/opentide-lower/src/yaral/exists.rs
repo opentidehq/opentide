@@ -6,6 +6,9 @@
 //! condition cannot hold without is joined with an inner join, and any other
 //! with an outer one, above which the condition counts its events.
 //!
+//! What is proved: what `$e` and `#e` as tests hold of ([`tells_named`]). Which
+//! inputs the condition needs is not.
+//!
 //! Verus: pending #5246
 
 #[cfg(verus_keep_ghost)]
@@ -103,11 +106,12 @@ pub(super) open spec fn is_counted(q: Asked, name: Text) -> bool {
     q.counts.dom().contains(name) && (q.counts[name] matches Value::Int(n) && n >= 0)
 }
 
-/// Whether `$name` is an event that the condition cannot hold without, where the
-/// lowering asks how many there are.
+/// Whether `$name` is an event, or a data table, that the condition cannot hold
+/// without, where the lowering asks how many there are.
 pub(super) open spec fn always_there(l: Lowering, ctx: Ctx, part: Part) -> bool {
     &&& part.is is Variable
     &&& !(ctx is Below || ctx is Where)
+    &&& !l.outcomes.has(named(part))
     &&& counted_input(l, named(part)) matches Some(i) && none_optional(l, i)
 }
 
@@ -115,9 +119,8 @@ pub(super) open spec fn always_there(l: Lowering, ctx: Ctx, part: Part) -> bool 
 pub(super) open spec fn asks_count(l: Lowering, ctx: Ctx, part: Part) -> bool {
     &&& ctx is Grouped
     &&& !always_there(l, ctx, part)
-    &&& part.is is Count || counted_input(l, named(part)) is Some || l.placeholders.at(
-        named(part),
-    ) is Some
+    &&& part.is is Count || (!l.outcomes.has(named(part)) && (counted_input(l, named(part)) is Some
+        || l.placeholders.at(named(part)) is Some))
 }
 
 /// Whether `$name` as a test asks for the value of a variable that is no event and
@@ -392,6 +395,10 @@ impl Lowering<'_, '_> {
         let Kind::Variable(name) = &part.is else {
             return None;
         };
+        // An outcome is no event, also where a data table has its name.
+        if self.outcomes.contains(name.as_str()) {
+            return None;
+        }
         let input = self.input_counted(name.as_str());
         if input.is_none() && self.placeholders.get(name.as_str()).is_none() {
             return None;

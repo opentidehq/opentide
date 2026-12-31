@@ -219,9 +219,8 @@ impl Lowering<'_, '_> {
     ///
     /// Proved where [`covered_truth`] holds: a literal, a field or a column, a
     /// part that is a box, and anything past [`NEST`] levels. The other parts
-    /// go to the functions of their kind, which claim nothing until each is
-    /// proved ([`super::compare`], [`super::lists`], [`super::funcs`],
-    /// [`super::exists`]). The measure is the part, then 8 for a test and 7 for
+    /// go to the functions of their kind ([`super::compare`], [`super::lists`],
+    /// [`super::funcs`], [`super::exists`], [`super::several`]). The measure is the part, then 8 for a test and 7 for
     /// a value ([`Self::value`]), so that a function that a test calls on its
     /// own part comes below it.
     #[verus_spec(r =>
