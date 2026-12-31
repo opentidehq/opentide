@@ -42,6 +42,8 @@ use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
+use super::meaning::values::negated;
+#[cfg(verus_keep_ghost)]
 use super::meaning::values::{
     as_written, asks, bool_text as written_bool, by_box, by_row, converted as value_converted,
     counted, either, given_as, has_room, mapped, read_constant, real_of, row_for, text_read,
@@ -49,11 +51,13 @@ use super::meaning::values::{
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{loose, number_type, whole_type};
+#[cfg(verus_keep_ghost)]
+use super::minus::{has_minus, is_negated, lemma_minus_one, lemma_product_made};
 use super::own::is_kept;
 #[cfg(verus_keep_ghost)]
 use super::own::{constant_in, constant_int, constant_text, is_own, lemma_comes_to_its_own};
 #[cfg(verus_keep_ghost)]
-use super::rows::{all_given, as_rowed, makes_row, row_makes};
+use super::rows::{all_given, as_rowed, makes_row, no_constant, row_makes};
 use super::rows::{given, made, of_row, row_of};
 use super::types::Type;
 use crate::exabeam::glyphs;
@@ -173,6 +177,9 @@ pub(super) fn lowercased(text: &str) -> String {
 }
 
 /// The bits of a real number with the other sign.
+// unproved(pending #5243): nothing is said of a `real` that the query writes.
+// Trusted: claims nothing.
+#[verus_verify(external_body)]
 fn negated_bits(bits: u64) -> f64 {
     -f64::from_bits(bits)
 }
@@ -1373,10 +1380,17 @@ fn holds_null(of: &Term) -> bool {
     }
 }
 
-// unproved(pending #5243): the meaning gives `-i` of an `int` column its
-// own type, and Kusto a `long`
-/// `-x`.
+/// `-x`. What it gives is said of a number and of a span, where the query does not write it.
+// unproved(pending #5243): of a number that the query writes, nothing is said yet.
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        plainly(r.0.formal()),
+        is_negated(term, ty, r),
+)]
 pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) {
+    proof_decl! { let ghost (given, of) = (term, ty); }
     if let Some(minus) = minus_of(&term) {
         return (Term::constant(minus), ty);
     }
@@ -1389,11 +1403,26 @@ pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) 
         (term, ty)
     };
     let minus_one = Term::constant(Constant::Int(-1));
-    (Term::call("multiply", vec![term, minus_one]), ty)
+    proof_decl! { let ghost (x, one) = (term, minus_one); }
+    let r = Term::call("multiply", vec![term, minus_one]);
+    proof! {
+        if has_minus(of) {
+            assert(x == given);
+            assert forall|w: World, at: Scope, a: Comes| #[trigger] worth_any(w, given, at, a) implies worth_any(w, r, at, negated(a, of)) && no_constant(r.formal()) by {
+                lemma_constant_worth_any(w, Constant::Int((-1) as i64), one, at);
+                lemma_minus_one(w, r, x, one, at, a, of);
+            }
+            lemma_product_made(r, seq![x, one]);
+        }
+    }
+    (r, ty)
 }
 
-// unproved(pending #5243)
 /// A constant number with the other sign, where there is one.
+#[verus_spec(r =>
+    ensures
+        r is Some ==> get(term.formal(), "const"@) is Some,
+)]
 fn minus_of(term: &Term) -> Option<Constant> {
     match term.as_constant() {
         Some((value, kind)) => match &value.kind {
@@ -1906,10 +1935,17 @@ pub(super) fn without_flag(pattern: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Constant, Is, Term, is_guid, is_no_guid, long_part, one_as, read_guid, read_span,
-        read_time, real_from, real_text, text_as, whole_part, written_whole,
+        Constant, Is, Term, is_guid, is_no_guid, long_part, negated_bits, one_as, read_guid,
+        read_span, read_time, real_from, real_text, text_as, whole_part, written_whole,
     };
     use crate::kql::types::Type;
+
+    #[test]
+    fn a_real_is_negated_by_its_sign() {
+        for of in [0.0_f64, 1.5, -2.25, f64::MAX, f64::INFINITY] {
+            assert_eq!(negated_bits(of.to_bits()).to_bits(), (-of).to_bits());
+        }
+    }
 
     #[test]
     fn a_real_is_written_without_an_exponent_where_kql_writes_none() {
