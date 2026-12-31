@@ -164,16 +164,16 @@ fn above_arguments(call: &Call) -> usize {
     {
         1
     } else if name == "arrays.max"
-        || name == "arrays.contains"
         || name == "arrays.index_to_str"
         || name == "arrays.index_to_int"
         || name == "arrays.index_to_float"
-        || name == "cast.as_bool"
         || name == "math.ceil"
         || name == "math.floor"
         || name == "math.sqrt"
         || name == "math.pow"
-        || name == "math.is_increasing"
+        || name == "re.regex"
+        || name == "net.ip_in_range_cidr"
+        || name == "strings.contains"
         || name == "timestamp.get_date"
         || name == "timestamp.get_hour"
         || name == "timestamp.get_minute"
@@ -181,16 +181,19 @@ fn above_arguments(call: &Call) -> usize {
         || (name == "arrays.min" && one)
     {
         3
-    } else if name == "cast.as_float"
+    } else if name == "arrays.contains"
+        || name == "cast.as_bool"
+        || name == "cast.as_float"
+        || name == "math.is_increasing"
         || name == "strings.count_substrings"
-        || name == "strings.starts_with"
-        || name == "strings.ends_with"
         || name == "timestamp.get_week"
     {
         4
     } else if name == "arrays.min"
         || (name == "math.round" && !one)
         || name == "arrays.length"
+        || name == "strings.starts_with"
+        || name == "strings.ends_with"
         || name == "timestamp.get_day_of_week"
     {
         5
@@ -346,8 +349,8 @@ pub(super) fn reached_under(part: &Part, depth: u32) -> usize {
             assert(*below@[i as int] == pointed(below@)[i as int]);
         }
         let whole = reached(below[i], depth + 1);
-        let one = if whole > 1 && is_asked_there(part, below[i], i) {
-            whole - 1
+        let one = if whole > 2 && is_asked_there(part, below[i], i) {
+            whole - 2
         } else {
             whole
         };

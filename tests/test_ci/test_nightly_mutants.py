@@ -1606,7 +1606,9 @@ def test_a_spec_gap_mutant_costs_its_crates_proof_and_its_tests(tmp_path: Path) 
     assert set(nm.spec_seeds(ROOT)) == set(nm.verified_crates(ROOT))
     # `opentide-lower` is proved in parts: its seed counts all of them, never the default.
     table = tomllib.loads((ROOT / "tests" / "bench" / "verus.toml").read_text(encoding="utf-8"))
-    parts = table["seconds"]["opentide-lower:1"] + table["seconds"]["opentide-lower:2"]
+    parts = sum(
+        seconds for name, seconds in table["seconds"].items() if name.startswith("opentide-lower:")
+    )
     assert nm.spec_seeds(ROOT)["opentide-lower"] >= parts
 
 
