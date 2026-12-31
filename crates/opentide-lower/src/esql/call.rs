@@ -549,8 +549,9 @@ impl Lower<'_> {
 }
 
 /// The profile that ES|QL's lowering reads its rows from: the data of the catalogue,
-/// read once by `crate::esql::profile`. What it claims of the rows of `-x` and `%`, a
-/// test reads of them (`each_row_that_is_a_term_or_a_test_is_tidy_and_takes_nothing`).
+/// read once by `crate::esql::profile`. A test reads that the rows of `-x` and `%` are the
+/// calls it claims (`each_row_that_is_a_term_or_a_test_is_tidy_and_takes_nothing`). That
+/// they are the rows the meaning names (`row_of`) is what the meaning's name stands for.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
