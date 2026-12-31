@@ -1548,6 +1548,13 @@ fn spl_cuts_calls_within_calls() {
         ("if(b=1,", ",c)"),
         ("case(b=1,", ",b=2,c)"),
         ("if(isnull(", "=1),1,0)"),
+        ("lower(", ")"),
+        ("len(", ")"),
+        ("trim(", ")"),
+        ("trim(", ",\"xy\")"),
+        ("substr(", ",2)"),
+        ("substr(", ",-3,2)"),
+        ("tostring(", ")"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));

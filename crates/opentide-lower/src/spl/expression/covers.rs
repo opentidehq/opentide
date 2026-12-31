@@ -10,6 +10,8 @@ use super::points::has_no_infinite;
 #[cfg(verus_keep_ghost)]
 use super::reach::{negates, reaches, told_reach};
 #[cfg(verus_keep_ghost)]
+use super::texts_said::place_written;
+#[cfg(verus_keep_ghost)]
 use super::{
     Meant, answers_as_splunk, answers_no_span, asked, checked, cut_free, fields_as_splunk,
     is_covered, meaning, told_condition, told_covered,
@@ -282,6 +284,47 @@ proof fn check_choices(cols: Layout, of: Expr)
             }
         }
     }
+}
+
+/// So are the functions of texts, of a field: `len(a)` and the others of one argument,
+/// `trim(a,"x")`, `substr(a,2)` and `substr(a,2,3)`.
+#[verifier::spinoff_prover]
+proof fn check_texts(cols: Layout, of: Expr)
+    requires
+        of.says matches Says::Call(name, args) && args@.len() > 0 && args@[0].says is Field && {
+            ||| args@.len() == 1 && (name@ == "len"@ || name@ == "length"@ || name@ == "lower"@
+                || name@ == "upper"@ || name@ == "sha256"@ || name@ == "trim"@ || name@
+                == "tostring"@)
+            ||| args@.len() == 2 && name@ == "rtrim"@ && args@[1].says is Text
+            ||| args@.len() == 2 && name@ == "substr"@ && is_two_written(args@[1])
+            ||| args@.len() == 3 && name@ == "substr"@ && is_two_written(args@[1])
+                && is_two_written(args@[2])
+        },
+    ensures
+        told_covered(cols, of),
+        !told_condition(of),
+{
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "len" "length" "lower" "upper" "md5" "sha1" "sha256" "sha512" "urldecode" "mvcount"
+        "mvdedup" "mvsort" "mvjoin" "substr" "replace" "split" "mvindex" "mvfind" "printf" "match"
+        "cidrmatch" "mvappend" "mvzip" "abs" "ceil" "ceiling" "floor" "ln" "log" "sqrt" "exp" "pow"
+        "round" "sin" "cos" "tan" "asin" "acos" "atan" "atan2" "bit_and" "bit_or" "bit_xor" "trim"
+        "ltrim" "rtrim" "tonumber" "tostring" "strftime" "min" "max" "coalesce" "ifnull" "exact"
+        "sigfig" "isint" "isbool" "isdouble" "ismv" "strptime" "relative_time" "now" "time" "pi"
+        "random" "null" "true" "false"];
+    reveal(told_covered);
+    reveal(told_condition);
+    if let Says::Call(name, args) = of.says {
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 && !told_condition(args@[i]) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+}
+
+/// Whether an expression is a whole number that is written, 2.
+spec fn is_two_written(of: Expr) -> bool {
+    of.says is Number && place_written(of) == Some(2int)
 }
 
 /// Whether an expression compares two fields.

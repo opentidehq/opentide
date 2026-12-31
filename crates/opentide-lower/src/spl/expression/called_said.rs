@@ -9,6 +9,8 @@ use super::reach::{in_64, lemma_reach_part, told_reach};
 #[cfg(verus_keep_ghost)]
 use super::said::lemma_truth_is;
 #[cfg(verus_keep_ghost)]
+use super::texts_said::{is_shown, is_text_call};
+#[cfg(verus_keep_ghost)]
 use super::{
     Made, Meant, Val, asked, compare_holds, held_by, is_covered, made_said, told_condition,
     told_covered, told_known, told_made, told_truth, told_type, told_val, value_said,
@@ -78,6 +80,8 @@ pub(in crate::spl) open spec fn is_proved_call(name: Seq<char>, args: Seq<Expr>)
     ||| name == "nullif"@ && args.len() == 2
     ||| chooses(name, args.len())
     ||| asks_none(name) && args.len() == 0
+    ||| is_text_call(name, args)
+    ||| is_shown(name, args)
 }
 
 /// An argument is a smaller expression.

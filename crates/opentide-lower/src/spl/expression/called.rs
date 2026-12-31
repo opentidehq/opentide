@@ -18,6 +18,7 @@ use super::said::{lemma_value_at, lemma_value_said_stays};
 use super::sides::{
     lemma_no_list, lemma_side, lemma_types, may_be_number, may_be_text, side, told_both,
 };
+use super::text_calls::how_of;
 use super::{Made, Val, told_text};
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -905,11 +906,32 @@ impl Lowering<'_> {
                 return Made::Test(self.like_call(of, &args[0], &args[1], table));
             }
         }
-        proof! {
-            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false"];
-            lemma_uncovered(*self, *table, *of);
+        if let Some(how) = how_of(name.as_str(), args.as_slice()) {
+            return Made::Value(self.text_call(of, how, &args[0], table));
         }
-        self.call(name, args, of, table)
+        proof_decl! { let ghost start = *self; }
+        proof! { old(self).lemma_aside_self(); }
+        if args.len() == 1 && name.as_str() == "tostring" {
+            proof! { assert(args@ =~= seq![args@[0]]); }
+            if let Some(r) = self.shown_call(of, &args[0], table) {
+                return Made::Value(r);
+            }
+        }
+        proof! {
+            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring"];
+            if !(name@ == "tostring"@ && args@.len() == 1) {
+                lemma_uncovered(start, *table, *of);
+            }
+        }
+        proof_decl! { let ghost before = *self; }
+        let r = self.call(name, args, of, table);
+        proof! {
+            self.lemma_aside_trans(before, start);
+            if cut_free(*self, start) {
+                lemma_cut_free_chain(start, before, *self);
+            }
+        }
+        r
     }
 
     /// `isnull(x)` and the others that ask one thing of a value.

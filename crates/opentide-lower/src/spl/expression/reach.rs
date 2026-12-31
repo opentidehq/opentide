@@ -8,11 +8,15 @@ use super::{Meant, told_made};
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::On;
 #[cfg(verus_keep_ghost)]
+use crate::spl::meaning::plain as as_splunk_has;
+#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::as_number;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::{chained, is_single, joined_by, span};
 #[cfg(verus_keep_ghost)]
 use crate::spl::plain::{Expr, Join, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic};
 #[cfg(verus_keep_ghost)]
@@ -98,9 +102,11 @@ pub(in crate::spl) open spec fn chain_reached(
     ).1
 }
 
-/// Whether a value is no whole number beyond 64 bits, which no module has and no event.
+/// Whether a value is no whole number beyond 64 bits, and no text of more characters than
+/// that, which no module has and no event.
 pub(in crate::spl) open spec fn in_64(a: Meant) -> bool {
-    one(a.v) matches Value::Int(n) ==> fits(n)
+    &&& one(a.v) matches Value::Int(n) ==> fits(n)
+    &&& as_text(as_splunk_has(a.v)) matches Some(s) ==> fits(s.len() as int)
 }
 
 /// Whether every number that an expression computes at a row is one that the module holds.

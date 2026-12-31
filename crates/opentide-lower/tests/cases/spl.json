@@ -8862,5 +8862,18 @@
       {"a": "big", "b": "five", "c": "not x", "d": ["a", "b"], "e": 6, "f": 2, "g": 0.0, "h": "-"},
       {"a": "small", "b": "one", "c": "not five", "d": ["a", "b"], "e": 2, "f": 2, "g": -60.0, "h": "-"}
     ]
+  },
+  {
+    "name": "function: texts cut, counted and shown",
+    "query": "index=main | makemv delim=\",\" l | eval a=len(n), b=upper(l), c=trim(l), d=trim(p,\"\"), e=substr(n,2), f=substr(n,-9), g=substr(n,1,-1), h=tostring(gone).\"!\", i=tostring(l), j=len(l), k=md5(n+0), m=substr(s,4), o=substr(s,-3,2), q=len(gone) | table a b c d e f g h i j k m o q",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::len", "eval::upper", "eval::trim", "eval::substr", "eval::tostring", "eval::md5"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: a number is cut and counted as its text, letters and ends are of each value of a list, and a length, a part or a digest of a list is no field",
+    "events": [
+      {"fields": {"index": "main", "n": "15", "s": "abc", "p": " x ", "l": "a, b"}}
+    ],
+    "rows": [
+      {"a": 2, "b": ["A", " B"], "c": ["a", "b"], "d": " x ", "e": "5", "h": "Null!", "i": "a  b", "k": "9bf31c7ff062936a96d3c8bd1f8f2ff3", "m": "", "o": "ab"}
+    ]
   }
 ]

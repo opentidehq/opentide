@@ -33,7 +33,11 @@ mod reach;
 mod said;
 mod sides;
 mod sums;
+mod text_calls;
+mod texted;
 mod texts;
+#[cfg(verus_keep_ghost)]
+mod texts_said;
 mod times;
 
 pub(super) use conditions::{matches, pattern};
