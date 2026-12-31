@@ -3,6 +3,7 @@
 //!
 //! Verus: pending #5246
 
+use crate::texts::behind_flag;
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
 use opentide_mir::spelled::{characters, folds_as_ascii, has_case};
@@ -510,34 +511,6 @@ pub(super) fn put_case(of: Json, case: &Json) -> Json {
     Json { at, kind }
 }
 
-/// The text behind the `(?i)` a pattern starts with, where it does.
-#[verus_spec(r =>
-    ensures
-        r is Some == "(?i)"@.is_prefix_of(pattern@),
-        r matches Some(rest) ==> rest@ == pattern@.skip(4),
-)]
-pub(super) fn behind_flag(pattern: &str) -> Option<&str> {
-    proof! { reveal_strlit("(?i)"); }
-    let len = pattern.unicode_len();
-    let flagged = len >= 4
-        && pattern.get_char(0) == '('
-        && pattern.get_char(1) == '?'
-        && pattern.get_char(2) == 'i'
-        && pattern.get_char(3) == ')';
-    if flagged {
-        proof! { assert("(?i)"@ =~= pattern@.subrange(0, 4)); }
-        Some(pattern.substring_char(4, len))
-    } else {
-        proof! {
-            if "(?i)"@.is_prefix_of(pattern@) {
-                let start = pattern@.subrange(0, 4);
-                assert(start[0] == '(' && start[1] == '?' && start[2] == 'i' && start[3] == ')');
-            }
-        }
-        None
-    }
-}
-
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// A pattern without the `(?i)` it may start with, and the case it ignores.
@@ -945,7 +918,7 @@ fn typed_call(name: &str) -> Typed {
     ensures
         r == is_aggregate(name@),
 )]
-fn aggregates(name: &str) -> bool {
+pub(super) fn aggregates(name: &str) -> bool {
     name == "array"
         || name == "array_distinct"
         || name == "avg"

@@ -1,10 +1,10 @@
-//! The functions of several values: `split`, `mvindex`, `mvjoin`, `mvfilter`, `mvmap`, `mvfind`
-//! and `mvzip`.
+//! The functions of several values that are not proved yet: `mvindex`, `mvjoin`, `mvfilter`,
+//! `mvmap`, `mvfind` and `mvzip`.
 
-use super::{Made, Val, is, matches};
+use super::{Made, Val, matches};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said};
-use crate::form::{Constant, Op, Term};
+use crate::form::{Constant, Term};
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::plain::Says;
@@ -34,18 +34,6 @@ impl Lowering<'_> {
     ) -> Option<Made> {
         let list = |of: Term| Val::made(full(of), Kind::Text).listed(true);
         let made: Made = match (name, args) {
-            ("split", [of, by]) => {
-                let of = self.value(of, table);
-                let by = self.value(by, table);
-                if by.literal()?.is_empty() {
-                    return None;
-                }
-                let cut = Term::call("split", vec![of.plain(), by.term]);
-                let any = is(of.plain(), Op::Eq(None), Term::text("")).negated();
-                Val::made(Term::choose(vec![(any, cut)], None), Kind::Text)
-                    .listed(true)
-                    .into()
-            }
             ("mvindex", [of, at]) => {
                 let of = self.value(of, table);
                 let at = self.value(at, table).integer()?;

@@ -104,7 +104,7 @@ macro_rules! names {
 verus! {
 
 /// The functions that gather lists.
-spec fn gathering(name: Text) -> Option<means::Function> {
+pub(super) open spec fn gathering(name: Text) -> Option<means::Function> {
     if name == "list"@ {
         Some(means::Function::List)
     } else if name == "list_concat"@ {
@@ -138,7 +138,7 @@ pub(super) open spec fn all_in(values: Seq<Value>) -> Seq<Value> {
 
 /// `list`, `list_concat` and `list_distinct`.
 #[verifier::spinoff_prover]
-proof fn lemma_gathering(e: Env, values: Seq<Value>)
+pub(super) proof fn lemma_gathering(e: Env, values: Seq<Value>)
     ensures
         comes_out(e, means::Function::List, values, Value::List(present(values))),
         comes_out(e, means::Function::ListConcat, values, Value::List(all_in(values))),
@@ -177,7 +177,7 @@ pub(super) open spec fn once_if(e: Env, all: Seq<Value>) -> Seq<Value> {
         plainly(r.formal()),
         made_call(r, gathering(name@)->0, args@),
 )]
-fn list_call(name: &str, args: Vec<Term>) -> Term {
+pub(super) fn list_call(name: &str, args: Vec<Term>) -> Term {
     proof_decl! { let ghost given = args@; }
     let r = Term::call(name, args);
     proof! {

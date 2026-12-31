@@ -413,6 +413,56 @@ pub(super) proof fn lemma_first_steps(root: Root, raw: Seq<Raw>, n: int)
     assert(steps.take(n).map_values(bare) =~= steps.map_values(bare).take(n));
 }
 
+/// The types that a path without a key is walked through, and which repeated fields are
+/// unnested for it: each but those of which a place picks an element.
+pub(super) proof fn lemma_walked_places(root: Root, raw: Seq<Raw>)
+    requires
+        forall|k: int| 0 <= k < raw.len() ==> !((#[trigger] raw[k]) is Key),
+    ensures
+        ({
+            let under = raw.map_values(|step: Raw| step_of(step));
+            &&& walked(root, raw).steps.len() == raw.len()
+            &&& walked(root, raw).at == message_in(typed_after(start(root), under))
+            &&& forall|k: int|
+                0 <= k < raw.len() && #[trigger] repeated_at(start(root), under, k) ==> (walked(
+                    root,
+                    raw,
+                ).steps[k] matches Said::Field(_, true)) || k + 1 < raw.len() && raw[k
+                    + 1] is Number
+        }),
+    decreases raw.len(),
+{
+    let under = raw.map_values(|step: Raw| step_of(step));
+    let of = start(root);
+    if raw.len() > 0 {
+        let before = raw.drop_last();
+        let less = before.map_values(|step: Raw| step_of(step));
+        assert forall|k: int| 0 <= k < before.len() implies !((#[trigger] before[k]) is Key) by {
+            assert(raw[k] == before[k]);
+        }
+        lemma_walked_places(root, before);
+        let n = before.len() as int;
+        let last = step_of(raw.last());
+        assert(under =~= less.push(last));
+        super::fields::lemma_typed_push(of, less, last);
+        assert(walked(root, raw) == walk_step(walked(root, before), raw.last()));
+        assert forall|k: int| 0 <= k < raw.len() && #[trigger] repeated_at(of, under, k) implies (
+        walked(root, raw).steps[k] matches Said::Field(_, true)) || k + 1 < raw.len() && raw[k
+            + 1] is Number by {
+            assert(under.take(k) =~= less.take(k));
+            if k < n {
+                assert(under[k] == less[k]);
+                assert(repeated_at(of, less, k));
+                if k + 1 < n {
+                    assert(raw[k + 1] == before[k + 1]);
+                }
+            } else {
+                assert(less.take(k) =~= less);
+            }
+        }
+    }
+}
+
 /// The text of some steps in a row is that of the steps the path was walked by.
 pub(super) proof fn lemma_steps_between(root: Root, raw: Seq<Raw>, a: int, b: int)
     requires

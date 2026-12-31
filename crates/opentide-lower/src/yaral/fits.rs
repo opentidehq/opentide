@@ -56,6 +56,8 @@ use super::spelled::{
 #[cfg(verus_keep_ghost)]
 use super::{Ctx, Lowering, Placeholder};
 #[cfg(verus_keep_ghost)]
+use crate::form::Aggregate;
+#[cfg(verus_keep_ghost)]
 use crate::profile::{LowersSays, Profile};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::single::{DEEP, reads_lists_at, some_reads_lists};
@@ -209,10 +211,12 @@ pub(super) open spec fn is_bound_of(l: Lowering, source: Source, written: Text) 
 
 /// Whether an input is one that a row of `ctx` reads: under `Below(one)` the row
 /// is that of the one input, whose columns have no prefix, so no other input has
-/// a column in it.
+/// a column in it. The row of a group has the keys, the outcomes and the counts, and no
+/// input's column.
 pub(super) open spec fn here(ctx: Ctx, input: int) -> bool {
     match ctx {
         Ctx::Below(one) => input == one as int,
+        Ctx::Grouped => false,
         _ => true,
     }
 }
@@ -430,11 +434,26 @@ pub(super) open spec fn count_column(name: Text) -> Text {
     "$count."@ + name
 }
 
-/// In the groups, the row has the number of each `#` variable.
-pub(super) open spec fn fits_counts(ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
+/// Whether the groups have the number of a `#` variable by now.
+pub(super) open spec fn has_counted(l: Lowering, name: Text) -> bool {
+    counts_one(l.counts@, name)
+}
+
+/// Whether one of some counts is of a variable.
+pub(super) open spec fn counts_one(counts: Seq<(String, Aggregate)>, name: Text) -> bool {
+    exists|k: int| 0 <= k < counts.len() && (#[trigger] counts[k]).0@ == name
+}
+
+/// In the groups, the row has the number of each `#` variable that the lowering counts.
+pub(super) open spec fn fits_counts(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
     ctx is Grouped ==> forall|name: Text|
         #![trigger counted(q, name)]
-        gives(w, means::Term::Field(count_column(name), None), at, counted(q, name))
+        has_counted(l, name) ==> gives(
+            w,
+            means::Term::Field(count_column(name), None),
+            at,
+            counted(q, name),
+        )
 }
 
 /// The host answers a box as the meaning says the vendor does, by its name and
@@ -513,7 +532,7 @@ pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scop
     &&& l.session.large().len() == 0
     &&& admits(w.module, w.env)
     &&& answers_boxes(q, w)
-    &&& fits_counts(ctx, q, w, at)
+    &&& fits_counts(l, ctx, q, w, at)
     &&& l.profile.says().language == "yaral"@
     &&& forall|i: int|
         0 <= i < l.inputs@.len() ==> comes_from(
@@ -614,6 +633,7 @@ pub(super) open spec fn widens(was: Lowering, is: Lowering) -> bool {
     &&& is.keys == was.keys
     &&& is.optional == was.optional
     &&& is.matched == was.matched
+    &&& forall|name: Text| #[trigger] has_counted(was, name) ==> has_counted(is, name)
     &&& is.inputs@.len() == was.inputs@.len()
     &&& forall|i: int|
         0 <= i < was.inputs@.len() ==> input_grows(was.inputs@[i], #[trigger] is.inputs@[i])

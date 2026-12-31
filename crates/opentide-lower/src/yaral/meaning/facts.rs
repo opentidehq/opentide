@@ -841,6 +841,7 @@ proof fn and_takes_all_and_or_takes_one(q: Asked, both: Part, either: Part, a: P
 }
 
 /// `2 of` three tests holds where two of them do ("N of", condition syntax).
+#[verifier::spinoff_prover]
 proof fn two_of_three(q: Asked, part: Part, a: Part, b: Part, c: Part)
     requires
         part.is matches Kind::Of(least, parts) && least == Least::Number(2) && parts@ == seq![
