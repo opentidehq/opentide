@@ -951,7 +951,7 @@ pub enum Folded {
 )]
 pub fn folded(patterns: &[String]) -> Option<Folded> {
     let each: Vec<Spelled> = patterns.iter().map(|p| spelled(p)).collect();
-    if each.iter().any(|one| one.dotted) {
+    if each.iter().any(|one| one.unsaid) {
         return None;
     }
     if !each.iter().any(|one| one.ranged) {
@@ -972,8 +972,9 @@ struct Spelled {
     /// It has a letter outside a range whose cases are not written out: one
     /// that is not ASCII, or an escape.
     unwritten: bool,
-    /// It has a dotted or dotless `i`, which Lucene folds in one direction only.
-    dotted: bool,
+    /// It has a dotted or dotless `i`, which Lucene folds in one direction only, or a
+    /// range of one letter beside another member of its class.
+    unsaid: bool,
 }
 
 impl Spelled {
@@ -1016,23 +1017,25 @@ impl Spelled {
     }
 
     /// A class, behind its `[`: one member at least, so that a `]` may be the first.
-    /// An escaped character starts no range, and one may end it.
+    /// An escaped character starts no range, and one may end it. A range of one letter
+    /// folds where it is the whole class and not beside another member, which the
+    /// module's reader does not tell apart.
     fn class(&mut self, chars: &mut Peekable<Chars<'_>>) {
         self.text.push('[');
         self.text.extend(chars.next_if_eq(&'^'));
+        let (mut members, mut one_letter) = (0_usize, false);
         while let Some(low) = chars.next() {
+            members += 1;
             if low == '\\' {
                 self.escape(chars.next());
             } else if chars.next_if_eq(&'-').is_some() {
                 let escaped = chars.next_if_eq(&'\\').is_some();
                 let Some(high) = chars.next() else { return };
-                if low == high && low.is_ascii_alphabetic() {
+                if low == high && cased(low) {
+                    one_letter = true;
                     self.letter(low, true);
-                    // Behind the capital a `-` would start a range.
-                    self.unwritten |= chars.peek() == Some(&'-');
                 } else {
                     self.ranged |= low != high && holds_letters(low, high);
-                    self.unwritten |= low == high && cased(low);
                     self.text.extend([low, '-']);
                     self.text.extend(escaped.then_some('\\'));
                     self.text.push(high);
@@ -1042,9 +1045,10 @@ impl Spelled {
             }
             if chars.next_if_eq(&']').is_some() {
                 self.text.push(']');
-                return;
+                break;
             }
         }
+        self.unsaid |= one_letter && members > 1;
     }
 }
 
@@ -1054,7 +1058,7 @@ fn spelled(pattern: &str) -> Spelled {
         text: String::new(),
         ranged: false,
         unwritten: false,
-        dotted: pattern.contains(['\u{130}', '\u{131}']),
+        unsaid: pattern.contains(['\u{130}', '\u{131}']),
     };
     let mut chars = pattern.chars().peekable();
     while let Some(c) = chars.next() {
@@ -1303,7 +1307,14 @@ mod tests {
             assert_eq!(letters_folded(pattern).as_deref(), Some(says), "{pattern}");
         }
         // Every letter of these folds as the node says.
-        for same in ["abc", "[abc]", "[0-9]x", r"[\w-]a", "[a-a]x"] {
+        for same in [
+            "abc",
+            "[abc]",
+            "[0-9]x",
+            r"[\w-]a",
+            "[a-a]x",
+            "[a-ab]x|[y-z]",
+        ] {
             assert_eq!(letters_folded(same), None, "{same}");
         }
     }
