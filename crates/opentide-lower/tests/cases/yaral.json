@@ -17019,5 +17019,48 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "two pivots at one time are one group",
+  "query": "rule r {\n  events:\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n  match:\n    $h over 10m before $b\n  outcome:\n    $n = count_distinct($b.principal.port)\n  condition:\n    $a and $b\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    },
+    "time": "2026-01-01T00:05:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "x",
+     "principal.port": 1
+    },
+    "time": "2026-01-01T00:10:00Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "x",
+     "principal.port": 2
+    },
+    "time": "2026-01-01T00:10:00Z"
+   }
+  ],
+  "rows": [
+   {
+    "h": "x",
+    "n": 2,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:10:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

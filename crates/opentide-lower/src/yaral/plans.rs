@@ -921,7 +921,8 @@ impl Lowering<'_, '_> {
     }
 
     /// The start and end of a window, as keys, where the rows have it from this input or from the
-    /// pivot. The pivot is a key before them.
+    /// pivot. The pivot is no key itself: "one row is returned for each unique set of match
+    /// variables (and for each time window)", also where two pivots are at one time.
     #[verus_spec(
         ensures
             adds_bounds(*self, first as int, window.kind, window.seconds as int, old(keys)@, final(keys)@),
@@ -943,15 +944,11 @@ impl Lowering<'_, '_> {
             }
             WindowKind::After(pivot) => {
                 let time = self.key_of(pivot, "$time", at);
-                let id = self.key_of(pivot, "$id", at);
-                keys.push(("$pivot".to_owned(), id));
                 let end = far_end(&time, true, width, at);
                 (time, end)
             }
             WindowKind::Before(pivot) => {
                 let time = self.key_of(pivot, "$time", at);
-                let id = self.key_of(pivot, "$id", at);
-                keys.push(("$pivot".to_owned(), id));
                 let start = far_end(&time, false, width, at);
                 (start, time)
             }

@@ -41,8 +41,7 @@ pub(super) open spec fn is_wide(seconds: int) -> bool {
 }
 
 /// Whether some keys are others and the start and the end of a window behind them: the start of
-/// the block or hop that the row has from an input, or the time of the pivot, whose id is a key
-/// before them.
+/// the block or hop that the row has from an input, or the time of the pivot.
 pub(super) open spec fn adds_bounds(
     l: Lowering,
     first: int,
@@ -52,14 +51,9 @@ pub(super) open spec fn adds_bounds(
     now: Seq<(String, Term)>,
 ) -> bool {
     let n = had.len() as int;
-    let more: int = if kind is Tumbling || kind is Hop {
-        2
-    } else {
-        3
-    };
-    let (start, end) = (now[n + more - 2], now[n + more - 1]);
+    let (start, end) = (now[n], now[n + 1]);
     let (a, b) = (start.1, end.1);
-    &&& now.len() == n + more
+    &&& now.len() == n + 2
     &&& now.take(n) == had
     &&& start.0@ == "window_start"@ && end.0@ == "window_end"@
     &&& match kind {
@@ -70,16 +64,10 @@ pub(super) open spec fn adds_bounds(
             b,
             read_term(l, first, "$we"@, Ctx::Above),
         ),
-        WindowKind::After(pivot) => now[n].0@ == "$pivot"@ && reads(
-            now[n].1,
-            read_term(l, pivot as int, "$id"@, Ctx::Above),
-        ) && reads(a, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (is_wide(seconds)
-            ==> moved(b, a, true, nanos(seconds))),
-        WindowKind::Before(pivot) => now[n].0@ == "$pivot"@ && reads(
-            now[n].1,
-            read_term(l, pivot as int, "$id"@, Ctx::Above),
-        ) && reads(b, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (is_wide(seconds)
-            ==> moved(a, b, false, nanos(seconds))),
+        WindowKind::After(pivot) => reads(a, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (
+        is_wide(seconds) ==> moved(b, a, true, nanos(seconds))),
+        WindowKind::Before(pivot) => reads(b, read_term(l, pivot as int, "$time"@, Ctx::Above)) && (
+        is_wide(seconds) ==> moved(a, b, false, nanos(seconds))),
     }
 }
 
