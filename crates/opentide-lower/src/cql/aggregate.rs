@@ -9,7 +9,7 @@ use crate::esql::value::stored;
 use crate::form::{Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term};
 use crate::words::{DropKeep, Maps, MissingKey, OnEmpty, Truth};
 
-use super::array::flat;
+use super::elements::flat;
 use super::names::listed;
 use super::stats::{Folds, Source};
 use super::{DEPTH, Event, Flow, Lowerer};
