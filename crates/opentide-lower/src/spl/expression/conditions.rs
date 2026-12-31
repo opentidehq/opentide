@@ -2,14 +2,15 @@
 //! `match`, `cidrmatch`, `in`, and `like` with a pattern that a call gives. The others are
 //! [`called`](super::called)'s.
 
+use super::finds::matches;
 use super::{Made, Val, is};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said};
-use crate::form::{Choice, Op, Predicate, Term, under};
+use crate::form::{Op, Predicate, Term, under};
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::table::{Kind, Table};
-use crate::words::{Case, Dialect, Elements, Span, Truth};
+use crate::words::{Elements, Truth};
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -67,25 +68,6 @@ impl Lowering<'_> {
         };
         Some(made)
     }
-}
-
-/// A pattern without a leading `(?i)`, and the letter case that says.
-// unproved(pending #5244)
-pub(in crate::spl) fn pattern(of: &str) -> (&str, Case) {
-    of.strip_prefix("(?i)")
-        .map_or((of, Case::Exact), |rest| (rest, Case::Simple))
-}
-
-/// Whether a text matches a regular expression somewhere, as `match` and
-/// `regex` ask.
-// unproved(pending #5244)
-pub(in crate::spl) fn matches(of: Term, regex: &str) -> Predicate {
-    let (regex, case) = pattern(regex);
-    is(
-        of,
-        Op::Regex(Choice::of(case), Dialect::Pcre, "", Span::Part),
-        Term::text(regex),
-    )
 }
 
 /// `isint`: a field's text is a whole number when it has digits alone, and what a function

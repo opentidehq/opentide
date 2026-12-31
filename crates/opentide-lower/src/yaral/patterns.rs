@@ -36,7 +36,7 @@ use super::expr::{covered_plain, gives_truth, ready};
 use super::fits::{fits, lemma_fits_fewer, proved_in};
 #[cfg(verus_keep_ghost)]
 use super::funcs::one_text;
-use super::kinds::{behind_flag, pattern_cased};
+use super::kinds::pattern_cased;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_taken, is_read, without_letters};
 #[cfg(verus_keep_ghost)]
@@ -59,6 +59,7 @@ use crate::made::{Reads as _, case_says, op_says, says};
 use crate::tested::{How, tested};
 #[cfg(verus_keep_ghost)]
 use crate::tested::{against, asking, lemma_made_so_tells, passes};
+use crate::texts::behind_flag;
 #[cfg(verus_keep_ghost)]
 use crate::told::{tells, true_when, worth};
 use crate::words::{Case, Dialect, Span, Truth};

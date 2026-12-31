@@ -4,6 +4,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::addresses::{unpadded, writes_plainly};
+#[cfg(verus_keep_ghost)]
 use super::called_said::{asks_one, calls_it};
 #[cfg(verus_keep_ghost)]
 use super::points::has_no_infinite;
@@ -23,6 +25,12 @@ use crate::spl::Lowering;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::Layout;
 #[cfg(verus_keep_ghost)]
+use crate::spl::meaning::calls::conditions::{address, octet};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::calls::lists::reads;
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::calls::text_given;
+#[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::spl::meaning::values::operators::{bound, folded, terms_joined};
@@ -32,6 +40,8 @@ use crate::spl::meaning::values::typing::join_type;
 use crate::spl::plain::{Expr, Join, Says};
 #[cfg(verus_keep_ghost)]
 use crate::spl::table::Table;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::address::read_network;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Ask, Env, Reply, Scope};
 #[cfg(verus_keep_ghost)]
@@ -44,7 +54,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::Module;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{find, read_number, split};
+use opentide_semantics::text::{digits_value, find, leading, read_number, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, listed, one};
 use vstd::prelude::*;
@@ -320,6 +330,85 @@ proof fn check_texts(cols: Layout, of: Expr)
             assert(i == 0 || i == 1 || i == 2);
         }
     }
+}
+
+/// So are `match(a,p)` with a pattern that a module reads, and `cidrmatch(n,a)` with a
+/// network that one reads or a text without a slash.
+#[verifier::spinoff_prover]
+proof fn check_match_and_cidrmatch(cols: Layout, of: Expr)
+    requires
+        of.says matches Says::Call(name, args) && args@.len() == 2 && {
+            ||| name@ == "match"@ && args@[0].says is Field && (args@[1].says matches Says::Text(p)
+                && reads(p@))
+            ||| name@ == "cidrmatch"@ && args@[1].says is Field && (
+            args@[0].says matches Says::Text(n) && (n@.contains('/') ==> read_network(n@) is Some))
+        },
+    ensures
+        told_covered(cols, of),
+        told_condition(of),
+{
+    hide(reads);
+    hide(read_network);
+    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "if" "case" "validate" "mvfilter"
+        "mvmap" "match" "cidrmatch" "coalesce" "ifnull" "null" "true" "false" "len" "length"
+        "lower" "upper" "md5" "sha1" "sha256" "sha512" "trim" "ltrim" "rtrim" "substr" "tostring"];
+    reveal(told_covered);
+    reveal(told_condition);
+    if let Says::Call(name, args) = of.says {
+        assert forall|i: int| 0 <= i < args@.len() implies is_covered(#[trigger] args@[i])
+            && !checked(args@[i]).1 && !told_condition(args@[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+}
+
+/// A text whose second character is its first point has one character before it.
+proof fn lemma_one_before(s: Seq<char>)
+    requires
+        s.len() > 2,
+        s[0] != '.',
+        s[1] == '.',
+    ensures
+        split(s, "."@) == seq![seq![s[0]]] + split(s.skip(2), "."@),
+{
+    reveal_strlit(".");
+    assert("."@ =~= seq!['.']);
+    lemma_find(s, '.', 0);
+    assert(s.take(1) =~= seq![s[0]]);
+    assert(s.skip(1 + "."@.len() as int) =~= s.skip(2));
+}
+
+/// An ordinary address is one that a module reads as Splunk does: 1.2.3.4 as a text.
+proof fn check_an_address(a: Meant)
+    requires
+        a.v == Value::Str("1.2.3.4"@),
+        a.ty is Field,
+    ensures
+        writes_plainly(a),
+        text_given(a) == Some("1.2.3.4"@),
+        address("1.2.3.4"@) == Some(Some((false, 0x102_0304nat))),
+{
+    reveal_strlit("1.2.3.4");
+    reveal_strlit(".");
+    let s = "1.2.3.4"@;
+    let (s2, s3, s4) = (s.skip(2), s.skip(2).skip(2), s.skip(2).skip(2).skip(2));
+    lemma_one_before(s);
+    lemma_one_before(s2);
+    lemma_one_before(s3);
+    assert("."@ =~= seq!['.']);
+    assert(s4 =~= seq!['4']);
+    lemma_find(s4, '.', 0);
+    assert(split(s4, "."@) == seq![s4]);
+    let p = split(s, "."@);
+    assert(p =~= seq![seq!['1'], seq!['2'], seq!['3'], seq!['4']]);
+    assert forall|i: int| 0 <= i < 4 implies octet(#[trigger] p[i]) && digits_value(p[i]) == i + 1
+        && unpadded(p[i]) by {
+        reveal_with_fuel(leading, 3);
+        reveal_with_fuel(digits_value, 3);
+        assert(p[i].skip(1) =~= Seq::empty());
+        assert(p[i].drop_last() =~= Seq::empty());
+    }
+    assert(octet(p[0]) && octet(p[1]) && octet(p[2]) && octet(p[3]));
 }
 
 /// Whether an expression is a whole number that is written, 2.

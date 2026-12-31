@@ -8849,6 +8849,32 @@
     "rows": [{"a": 0, "b": 1, "c": 1}, {"a": 0, "b": 1, "c": 1}]
   },
   {
+    "name": "function: match in any letter case, and of a list",
+    "query": "index=main | makemv delim=\",\" l | eval a=if(match(u,\"(?i)ADMIN\\d\"),1,0), b=if(match(u,\"ADMIN\\d\"),1,0), c=if(match(l,\"^b$\"),1,0), d=if(match(n,\"^5\"),1,0) | table a b c d",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::if", "eval::match"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1: match is found somewhere in the text of a value, for a list in one of its values, and (?i) asks for any letter case",
+    "events": [
+      {"fields": {"index": "main", "u": "xAdmin1", "l": "a,b", "n": "50"}},
+      {"fields": {"index": "main", "u": "ADMIN2", "l": "ab"}},
+      {"fields": {"index": "main", "n": "15"}}
+    ],
+    "rows": [{"a": 1, "b": 0, "c": 1, "d": 1}, {"a": 1, "b": 1, "c": 0, "d": 0}, {"a": 0, "b": 0, "c": 0, "d": 0}]
+  },
+  {
+    "name": "function: cidrmatch of addresses, a list and no network",
+    "query": "index=main | makemv delim=\",\" l | eval a=if(cidrmatch(\"10.0.0.0/8\",ip),1,0), b=if(cidrmatch(\"10.1.1.1\",ip),1,0), c=if(cidrmatch(\"10.0.0.0/8\",l),1,0), d=if(cidrmatch(\"fe80::/10\",ip),1,0) | table a b c d",
+    "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::if", "eval::cidrmatch"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1: a network without a slash holds no address, and a field of several values is in none",
+    "events": [
+      {"fields": {"index": "main", "ip": "10.1.1.1", "l": "10.1.1.1,10.1.1.2"}},
+      {"fields": {"index": "main", "ip": "fe80::1", "l": "x"}},
+      {"fields": {"index": "main", "ip": "web"}}
+    ],
+    "rows": [{"a": 1, "b": 0, "c": 0, "d": 0}, {"a": 0, "b": 0, "c": 0, "d": 1}, {"a": 0, "b": 0, "c": 0, "d": 0}]
+  },
+  {
     "name": "function: the value that a choice picks",
     "query": "index=main | makemv delim=\",\" l | eval a=if(n>4,\"big\",\"small\"), b=case(n=1,\"one\",n=5,\"five\"), c=validate(n=5,\"not five\",s=\"x\",\"not x\"), d=coalesce(gone,l), e=coalesce(null(),n)+1, f=if(gone=\"q\",1,2), g=if(n=5,_time,_time-60)-_time, h=ifnull(gone,\"\").\"-\" | table a b c d e f g h",
     "covers": ["command::search", "command::eval", "command::makemv", "option::makemv:delim", "command::table", "option::eval:assignment", "eval::if", "eval::case", "eval::validate", "eval::coalesce", "eval::ifnull", "eval::null"],

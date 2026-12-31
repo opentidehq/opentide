@@ -56,9 +56,9 @@ use super::fields::Source;
 use super::fits::{
     fits, grows, lemma_fits_elsewhere, lemma_fits_fewer, proved_in, row_says, rows_hold,
 };
-use super::kinds::{behind_flag, pattern_cased, put_case};
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_taken, is_read, without_letters};
+use super::kinds::{pattern_cased, put_case};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, Defined, defined};
 #[cfg(verus_keep_ghost)]
@@ -100,6 +100,7 @@ use crate::form::{
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed, plainly, says, says_term};
 use crate::profile::{Given, Lowers, Row, Template, asks};
+use crate::texts::behind_flag;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{lemma_only_tells, may_be, only};
 #[cfg(verus_keep_ghost)]
