@@ -1072,7 +1072,9 @@ fn an_eql_list_that_may_be_no_list_is_a_box() {
         ("(-length(s)) in (0.0) or n == 2", true),
         ("(-length(s)) in (0) or n == 2", false),
         ("(-length(s)) in (2.0) or n == 2", false),
-        ("(-length(s)) == 0.0 or n == 2", false),
+        // The minus goes over to the zero, which Elasticsearch then tells from the other.
+        ("(-length(s)) == 0.0 or n == 2", true),
+        ("(-length(s)) == 2.0 or n == 2", false),
         ("(-length(s)) == 0.0 or (-length(s)) == 9", true),
         ("(-length(s)) == 1.5 or -length(s) == 9", true),
         ("(+length(s)) == 1.5 or length(s) == 9", true),
