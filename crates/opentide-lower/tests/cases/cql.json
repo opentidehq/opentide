@@ -14064,6 +14064,22 @@
     "fields": {}
    }
   ],
+  "environment": {
+   "boxes": {
+    "time:dayOfWeekName": {
+     "else": "?"
+    },
+    "time:monthName": {
+     "else": "?"
+    },
+    "time:millisecond": {
+     "else": "?"
+    },
+    "time:weekOfYear": {
+     "else": "?"
+    }
+   }
+  },
   "rows": [
    {
     "weekday": "Wednesday",
@@ -14071,7 +14087,12 @@
     "ms": 312,
     "week": 35
    },
-   {}
+   {
+    "weekday": "?",
+    "month": "?",
+    "ms": "?",
+    "week": "?"
+   }
   ]
  },
  {
