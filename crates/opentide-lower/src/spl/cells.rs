@@ -489,6 +489,22 @@ pub proof fn lemma_same_self(cols: Layout, rows: Seq<Record>)
 {
 }
 
+/// The names of the event's own two times are names of columns, and no names of the module's own.
+pub proof fn lemma_time_names()
+    ensures
+        column_of("_time"@) == "_time"@ && !own("_time"@),
+        column_of("_indextime"@) == "_indextime"@ && !own("_indextime"@),
+        "_time"@ != "_indextime"@,
+        own("$time"@) && own("$arrived"@) && "$time"@ != "$arrived"@,
+{
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    reveal_strlit("$time");
+    reveal_strlit("$arrived");
+    assert("_time"@.len() == 5 && "_indextime"@.len() == 10);
+    assert("$time"@.len() == 5 && "$arrived"@.len() == 8);
+}
+
 /// The column of a field is none of the module's own, and each field has one of its own.
 pub proof fn lemma_column_of(a: Text, b: Text)
     ensures

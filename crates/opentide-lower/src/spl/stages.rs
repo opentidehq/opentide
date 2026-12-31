@@ -69,6 +69,7 @@ impl Lowering<'_> {
                 Ok(made) => return made,
                 Err(table) => Err(table),
             },
+            Does::Rename(Some(pairs)) => super::renamed::renamed(self, pairs.as_slice(), table),
             _ => Err(table),
         };
         match done {

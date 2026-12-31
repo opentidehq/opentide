@@ -36,12 +36,12 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::Lowering;
-use super::cells::{is_plain_row, lemma_reads_itself};
+use super::cells::{cell, is_plain_row, lemma_reads_itself};
 use super::expression::{answers_no_span, asked, cut_free, fields_as_splunk};
 use super::held::{Whole, asked_of, is_flat, laid_out};
 use super::meaning::stages::{Flow, Searched, of_events, on_row};
 use super::meaning::values::typing::answers_as_splunk;
-use super::meaning::{Layout, On};
+use super::meaning::{Layout, On, is_arrival};
 use super::table::{Running, Table};
 use crate::form::{Predicate, Term, Value as Formal};
 use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
@@ -190,10 +190,17 @@ pub(in crate::spl) proof fn lemma_flows_on(
 
 // ---- A row
 /// Whether a row is one that an expression may be asked of, in a table whose columns are `cols`:
-/// it has what they say, texts, numbers and lists of them.
+/// it has what they say, texts, numbers and lists of them, and one time of each kind.
 pub(in crate::spl) open spec fn is_row(g: Ground, of: Whole, cols: Layout, row: Record) -> bool {
     let on = on_row(asks_of(g, of), cols, row);
-    is_plain_row(row) && laid_out(on) && fields_as_splunk(on)
+    is_plain_row(row) && laid_out(on) && fields_as_splunk(on) && has_one_time(cols, row)
+}
+
+/// While `_time` and `_indextime` are the event's own, which the module has as `$time` and
+/// `$arrived`, no column has their names.
+pub(in crate::spl) open spec fn has_one_time(cols: Layout, row: Record) -> bool {
+    &&& cols.clock is Own ==> cell(row, "_time"@) is Missing
+    &&& is_arrival(cols, "_indextime"@) ==> cell(row, "_indextime"@) is Missing
 }
 
 /// Whether each row of a table is one.

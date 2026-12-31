@@ -9183,5 +9183,32 @@
     "rows": [
       {"h": "a", "t": "there"}
     ]
+  },
+  {
+    "name": "rename: of two new names for a field, its own comes last",
+    "query": "index=main | eval k=n+1 | rename k as j, k as k, n as n | table j k n",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of one name twice: the later pair counts",
+    "events": [
+      {"fields": {"index": "main", "n": "1"}}
+    ],
+    "rows": [
+      {"k": 2, "n": "1"}
+    ]
+  },
+  {
+    "name": "rename: the time an event has, and rows that stay in the order of a field that moves",
+    "query": "index=main | eval k=n+0 | sort 0 k | rename _time as t, k as j, h as m | head 1 | eval s=if(isnull(_time),\"gone\",\"there\"), d=if(isnull(t),\"gone\",\"there\") | table m j s d",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "command::sort", "command::rename", "command::head", "eval::if", "eval::isnull", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from the measured case of _indextime: only the new name is left, and renaming moves no row",
+    "events": [
+      {"fields": {"index": "main", "h": "a", "n": "3"}},
+      {"fields": {"index": "main", "h": "b", "n": "1"}}
+    ],
+    "rows": [
+      {"m": "b", "j": 1, "s": "gone", "d": "there"}
+    ]
   }
 ]

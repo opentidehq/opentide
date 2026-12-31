@@ -26,7 +26,8 @@ use vstd::prelude::*;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::cells::{
-    cell, is_plain_row, lemma_column_of, lemma_put, lemma_reads_itself, lemma_written,
+    cell, is_plain_row, lemma_column_of, lemma_put, lemma_reads_itself, lemma_time_names,
+    lemma_written,
 };
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
@@ -177,6 +178,8 @@ pub(in crate::spl) proof fn lemma_alike_row(
         lemma_reads_itself(a, name);
     }
     lemma_places_read(cols);
+    lemma_time_names();
+    assert(is_read("_time"@) && is_read("_indextime"@));
     assert forall|name: Text| #[trigger] meaning::field(y, name) == meaning::field(x, name) by {
         assert(is_read(meaning::place_of(cols, name)));
     }
@@ -861,6 +864,9 @@ pub(in crate::spl) proof fn lemma_set_row(
         lemma_column_of(n, name);
     }
     lemma_column_of(name, name);
+    lemma_time_names();
+    lemma_column_of(name, "_time"@);
+    lemma_column_of(name, "_indextime"@);
     assert forall|n: Text| as_splunk_holds(#[trigger] meaning::field(y, n)) by {
         assert(as_splunk_holds(meaning::field(x, n)));
         if n == name {

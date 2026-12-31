@@ -29,7 +29,7 @@ use super::Made;
 #[cfg(verus_keep_ghost)]
 use super::cells::{
     cell, is_plain_row, lemma_column_of, lemma_left_row, lemma_one_twice, lemma_put,
-    lemma_reads_itself, lemma_same_row,
+    lemma_reads_itself, lemma_same_row, lemma_time_names,
 };
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
@@ -436,7 +436,8 @@ impl Asked<'_> {
         let plan = if self.minus {
             let plan = table.plan.dropping(whole, like);
             proof! {
-                lemma_maps_dropping(plan.formal(), pin.plan.formal(), exact, asked);
+                lemma_maps_dropping(plan.formal(), pin.plan.formal(), Seq::empty(), exact, asked);
+                assert(sets(Seq::<(String, Term)>::empty()) =~= Seq::empty());
                 go = means::Naming { names: texts_of(exact), like: texts_of(asked) };
             }
             plan
@@ -915,7 +916,12 @@ proof fn lemma_keys_stay(
 
 // ---- The rows
 /// What a stage may do with what is known of the columns, where the names that stay are `stay`.
-spec fn goes_with(cols: Layout, after: Layout, stay: spec_fn(Text) -> bool, moved: bool) -> bool {
+pub(in crate::spl) open spec fn goes_with(
+    cols: Layout,
+    after: Layout,
+    stay: spec_fn(Text) -> bool,
+    moved: bool,
+) -> bool {
     &&& cols.elements == Map::<Text, Text>::empty()
     &&& after.elements == cols.elements
     &&& after.clock is Own <==> cols.clock is Own && stay("_time"@)
@@ -938,7 +944,7 @@ spec fn goes_with(cols: Layout, after: Layout, stay: spec_fn(Text) -> bool, move
 }
 
 /// What stands in the row after it.
-spec fn holds_after(
+pub(in crate::spl) open spec fn holds_after(
     row: Record,
     r: Record,
     after: Layout,
@@ -960,7 +966,7 @@ spec fn holds_after(
 
 /// The row after it is one that an expression may be asked of.
 #[verifier::spinoff_prover]
-proof fn lemma_row_after(
+pub(in crate::spl) proof fn lemma_row_after(
     g: Ground,
     of: Whole,
     cols: Layout,
@@ -978,10 +984,13 @@ proof fn lemma_row_after(
         is_row(g, of, after, r),
 {
     let (x, y) = (on_row(asks_of(g, of), cols, row), on_row(asks_of(g, of), after, r));
-    assert("_indextime"@ != "_time"@ && column_of("_indextime"@) == "_indextime"@) by {
-        reveal_strlit("_indextime");
-        reveal_strlit("_time");
-    }
+    lemma_time_names();
+    assert(cell(r, "_time"@) == cell(r, "_time"@) && cell(r, "_indextime"@) == cell(
+        r,
+        "_indextime"@,
+    ));
+    lemma_named_back("_time"@);
+    lemma_named_back("_indextime"@);
     assert forall|n: Text| #[trigger]
         meaning::read(y, n) == one(cell(r, n)) && is_flat(meaning::read(y, n)) by {
         lemma_reads_itself(r, n);

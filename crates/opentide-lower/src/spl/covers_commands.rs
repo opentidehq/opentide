@@ -13,9 +13,11 @@ use super::kept::told_columns;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{eval_layout, eval_refused, eval_said};
+use super::meaning::stages::rows::{eval_layout, eval_refused, eval_said, rename_items};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Assigned, Does, Expr, Says, Stage};
+#[cfg(verus_keep_ghost)]
+use super::renamed::told_rename;
 #[cfg(verus_keep_ghost)]
 use super::staged::told_stage;
 #[cfg(verus_keep_ghost)]
@@ -95,6 +97,24 @@ proof fn check_columns(cols: Layout, of: Stage, names: Seq<Text>)
     reveal_strlit("table");
     reveal_strlit("fields");
     assert("table"@.len() == 5 && "fields"@.len() == 6);
+}
+
+/// `rename a as b, c as d`, whatever is known of the columns.
+proof fn check_rename(cols: Layout, of: Stage)
+    requires
+        of.does matches Does::Rename(Some(all)) && rename_items(all@) == seq![
+            ("a"@, "b"@),
+            ("c"@, "d"@),
+        ],
+    ensures
+        told_stage(cols, of),
+{
+    reveal(told_rename);
+    reveal_strlit("a");
+    reveal_strlit("b");
+    reveal_strlit("c");
+    reveal_strlit("d");
+    assert("a"@[0] == 'a' && "d"@[0] == 'd');
 }
 
 } // verus!

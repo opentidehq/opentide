@@ -220,11 +220,12 @@ pub proof fn lemma_maps_keeping(
     }
 }
 
-/// What a `map` that takes some columns away is read as.
+/// What a `map` that sets columns and takes some away is read as.
 #[verifier::spinoff_prover]
 pub proof fn lemma_maps_dropping(
     j: formal::Json,
     of: formal::Json,
+    set: Seq<(String, Term)>,
     drop: Seq<String>,
     like: Seq<String>,
 )
@@ -233,37 +234,32 @@ pub proof fn lemma_maps_dropping(
             j,
             "map"@,
             if like.len() == 0 {
-                seq![
-                    ("input"@, of),
-                    ("set"@, each_pair(Seq::<(String, Term)>::empty())),
-                    ("drop"@, each(drop)),
-                ]
+                seq![("input"@, of), ("set"@, each_pair(set)), ("drop"@, each(drop))]
             } else {
                 seq![
                     ("input"@, of),
-                    ("set"@, each_pair(Seq::<(String, Term)>::empty())),
+                    ("set"@, each_pair(set)),
                     ("drop"@, each(drop)),
                     ("drop_like"@, each(like)),
                 ]
             },
         ),
     ensures
-        maps(
-            j,
-            of,
-            Seq::empty(),
-            None,
-            means::Naming { names: texts_of(drop), like: texts_of(like) },
-        ),
+        maps(j, of, sets(set), None, means::Naming { names: texts_of(drop), like: texts_of(like) }),
 {
     let naming = means::Naming { names: texts_of(drop), like: texts_of(like) };
-    let set = Seq::<(String, Term)>::empty();
     assert forall|p: means::Plan| #[trigger] says_plan(j, p) implies (p matches means::Plan::Map {
         input,
         set: made,
         keep: k,
         drop: d,
-    } && says_plan(of, *input) && k is None && d == naming && made.len() == 0) by {
+    } && says_plan(of, *input) && k is None && d == naming && made.len() == set.len() && forall|
+        i: int,
+    |
+        0 <= i < made.len() ==> (#[trigger] made[i]).0 == sets(set)[i].0 && says_term(
+            sets(set)[i].1,
+            made[i].1,
+        )) by {
         lemma_words();
         let less = seq![("input"@, of), ("set"@, each_pair(set)), ("drop"@, each(drop))];
         let members = if like.len() == 0 {
