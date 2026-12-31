@@ -3,8 +3,8 @@
 //!
 //! What is proved: [`counted`] is the number of the rows that the test passes, with
 //! the value told under the name `v`, and [`above_zero`] is true exactly when a
-//! number of rows is not 0. Exabeam's context tables and YARA-L's lists are looked in
-//! with these.
+//! number of rows is not 0, and [`at_least`] when a number is so many or more.
+//! Exabeam's context tables and YARA-L's lists are looked in with these.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
@@ -115,6 +115,47 @@ proof fn lemma_above_zero(w: World, how: How, n: nat)
     assert(a =~= seq![count]);
     assert(a[0] == count);
     assert(given[0] == zero);
+}
+
+/// What a number is compared with by `>=`.
+proof fn lemma_at_least(w: World, how: How, n: nat, least: int)
+    requires
+        !how.all,
+        how.every is None,
+        how.converted is None,
+        !how.negated,
+        how.missing is False,
+    ensures
+        passes(
+            w.env,
+            w.module.tokenizers,
+            means::Op::Ge,
+            Case::Exact,
+            how,
+            Value::Int(n as int),
+            seq![Value::Int(least)],
+        ) == (n >= least),
+{
+    let bound = Value::Int(least);
+    let count = Value::Int(n as int);
+    let given = opentide_semantics::test::compared_with(
+        seq![bound],
+        opentide_semantics::words::Elements::Any,
+    );
+    test::lemma_compared_alone(bound);
+    assert(given =~= seq![bound]);
+    let test = asking(means::Op::Ge, Case::Exact, None);
+    let unit = two_to(1074);
+    lemma_two_to(1074);
+    assert(n * unit >= least * unit <==> n >= least) by (nonlinear_arith)
+        requires
+            unit > 0,
+    ;
+    assert(compare(w.env, w.module.tokenizers, test, count, bound) is True <==> n >= least);
+    let a = listed(one(count));
+    assert(a =~= seq![count]);
+    assert(a[0] == count);
+    assert(given[0] == bound);
 }
 
 /// A power of 2 is above 0.
@@ -292,6 +333,40 @@ pub fn above_zero(s: &Session<'_>, count: Term, zero: Term, at: ByteSpan) -> Pre
                 assert(worth(w, nothing, here, Value::Int(0)));
                 lemma_made_so_tells(w, p, counted, Op::Gt, seq![nothing], how, here, Value::Int(n as int), seq![Value::Int(0)]);
                 lemma_above_zero(w, how, n);
+            }
+        }
+    }
+    r
+}
+
+/// Whether a count is `least` or more.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, here: Scope, n: nat| #[trigger] worth(w, count, here, Value::Int(n as int)) ==> true_when(w, r, here, n >= least),
+)]
+pub fn at_least(count: Term, least: i64) -> Predicate {
+    proof_decl! { let ghost counted = count; }
+    let how = How {
+        all: false,
+        every: None,
+        converted: None,
+        negated: false,
+        missing: Truth::False,
+    };
+    let number = Constant::Int(least);
+    let asked = Term::constant(number);
+    proof_decl! { let ghost bound = asked; }
+    let values = vec![asked];
+    proof! { assert(values@ =~= seq![bound]); }
+    let r = tested(count, Op::Ge, values, how);
+    proof! {
+        let k = Value::Int(least as int);
+        assert forall|w: World, here: Scope, n: nat| #[trigger] worth(w, counted, here, Value::Int(n as int)) implies true_when(w, r, here, n >= least) by {
+            lemma_constant_worth(w, number, bound, here);
+            assert(worth(w, bound, here, k));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, here, n >= least) by {
+                lemma_made_so_tells(w, p, counted, Op::Ge, seq![bound], how, here, Value::Int(n as int), seq![k]);
+                lemma_at_least(w, how, n, least as int);
             }
         }
     }

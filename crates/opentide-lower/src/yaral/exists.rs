@@ -9,21 +9,46 @@
 //! Verus: pending #5246
 
 #[cfg(verus_keep_ghost)]
-use super::boxes::simple;
+use super::boxes::{lemma_same_readable, readable, readable_one, simple};
 #[cfg(verus_keep_ghost)]
-use super::expr::{gives_truth, lemma_still};
+use super::columns::none_optional;
+#[cfg(verus_keep_ghost)]
+use super::expr::lemma_still;
 
 use std::collections::BTreeSet;
 
-use opentide_yaral::reading::{Kind, Least, Part, Query, Says};
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
+use opentide_yaral::reading::{Kind, Part, Query, Says};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
 
 use super::fields::Source;
 #[cfg(verus_keep_ghost)]
-use super::fits::{grows, has_own, input_of};
+use super::fits::{fits, grows, has_own, input_grows, input_of, lemma_same_input};
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::Asked;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{counted as counted_of, exists_named};
 use super::query::{assignment, bare_variable, compared_to_none, counted, part_of, said};
+use super::several::some_of;
 use super::{Ctx, Lowering, NEST, walk};
-use crate::form::{Boxed, Constant, Op, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Boxed, Predicate, Term, Why};
+use crate::lookup::{above_zero, zero};
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed, says};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_literal_tells, tells, true_when, worth};
 use crate::words::Truth;
 
 /// The marker of a row of an input whose rows have no id.
@@ -37,25 +62,6 @@ pub(super) fn denied(part: &Part) -> Option<&Part> {
         _ => None,
     }
 }
-
-/// The parts of `any of [..]`, and how many have to hold. A number past every
-/// list is more than it has.
-// unproved(pending #5246)
-pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
-    let Kind::Of(least, parts) = &of.is else {
-        return None;
-    };
-    let least = match *least {
-        Least::Any => 1,
-        Least::All => parts.len(),
-        Least::Number(n) => n,
-        Least::Past => usize::MAX,
-    };
-    Some((least, parts))
-}
-
-/// The most parts of `any of [..]` that are lowered.
-const PARTS: usize = 100;
 
 /// Those that at least `least` of the sets have.
 fn shared(sets: &[BTreeSet<usize>], least: usize) -> BTreeSet<usize> {
@@ -82,6 +88,97 @@ pub(super) open spec fn counts_rows(l: Lowering, part: Part) -> bool {
             && !has_own(l.inputs@[i].source),
         _ => false,
     }
+}
+
+/// The name of `$e` or `#e`.
+pub(super) open spec fn named(part: Part) -> Text {
+    match part.is {
+        Kind::Variable(name) | Kind::Count(name) => name@,
+        _ => Seq::empty(),
+    }
+}
+
+/// Whether the group has a number for `#name`.
+pub(super) open spec fn is_counted(q: Asked, name: Text) -> bool {
+    q.counts.dom().contains(name) && (q.counts[name] matches Value::Int(n) && n >= 0)
+}
+
+/// Whether `$name` is an event that the condition cannot hold without, where the
+/// lowering asks how many there are.
+pub(super) open spec fn always_there(l: Lowering, ctx: Ctx, part: Part) -> bool {
+    &&& part.is is Variable
+    &&& !(ctx is Below || ctx is Where)
+    &&& counted_input(l, named(part)) matches Some(i) && none_optional(l, i)
+}
+
+/// Whether `$name` or `#name` as a test asks how many there are in the group.
+pub(super) open spec fn asks_count(l: Lowering, ctx: Ctx, part: Part) -> bool {
+    &&& ctx is Grouped
+    &&& !always_there(l, ctx, part)
+    &&& part.is is Count || counted_input(l, named(part)) is Some || l.placeholders.at(
+        named(part),
+    ) is Some
+}
+
+/// Whether `$name` as a test asks for the value of a variable that is no event and
+/// that is not counted: an outcome, or a placeholder outside the groups.
+pub(super) open spec fn asks_value(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
+    &&& part.is is Variable
+    &&& readable_one(l, ctx, q, part)
+    &&& !q.counts.dom().contains(named(part)) && !q.of.dom().contains(named(part))
+}
+
+/// What `$e` and `#e` need as tests: an event that the condition cannot hold without
+/// is there (it is joined so that no row lacks it), the group has a number for
+/// what is counted, and a variable that is no event is one that the lowering reads.
+pub(super) open spec fn named_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
+    &&& btree_set_inv(&l.optional)
+    &&& if always_there(l, ctx, part) {
+        exists_named(q, named(part))
+    } else if asks_count(l, ctx, part) {
+        is_counted(q, named(part))
+    } else {
+        asks_value(l, ctx, q, part)
+    }
+}
+
+/// What a lowering that has grown needs of them is what it needed.
+pub(super) proof fn lemma_same_named(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        named_ready(is, ctx, q, part) == named_ready(was, ctx, q, part),
+{
+    assert forall|i: int| 0 <= i < was.inputs@.len() implies (#[trigger] is.inputs@[i]).var
+        == was.inputs@[i].var by {
+        assert(input_grows(was.inputs@[i], is.inputs@[i]));
+    }
+    lemma_same_input(was.inputs@, is.inputs@, named(part), 0);
+    lemma_same_input(was.inputs@, is.inputs@, "%"@ + named(part), 0);
+    lemma_same_readable(was, is, ctx, q, part);
+}
+
+/// What a test of `$e` or `#e` tells where there is one, and what is so where there is
+/// none and the part is asked for its value.
+pub(super) open spec fn tells_named(
+    was: Lowering,
+    is: Lowering,
+    r: Option<Predicate>,
+    ctx: Ctx,
+    part: Part,
+) -> bool {
+    &&& grows(was, is)
+    &&& r is None ==> is == was && (ctx is Below || ctx is Where || forall|q: Asked| #[trigger]
+        named_ready(was, ctx, q, part) ==> asks_value(was, ctx, q, part))
+    &&& r matches Some(p) ==> forall|q: Asked, w: World, s: Scope|
+        #![trigger fits(is, ctx, q, w, s), exists_named(q, named(part))]
+        !(ctx is Below || ctx is Where) && fits(is, ctx, q, w, s) && named_ready(was, ctx, q, part)
+            ==> true_when(w, p, s, exists_named(q, named(part)))
+}
+
+/// What a list needs whose parts are too many: it is a box.
+pub(super) open spec fn list_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
+    part.is matches Kind::Of(_, parts) && parts@.len() > 100 ==> readable(l, ctx, q, part, false)
 }
 
 } // verus!
@@ -262,6 +359,7 @@ impl Lowering<'_, '_> {
                 &&& r is Some ==> counts_rows(*old(self), *left) || counts_rows(*old(self), *right)
                 &&& simple(*part) ==> grows(*old(self), *final(self))
             },
+            part.is is Variable || part.is is Count ==> tells_named(*old(self), *final(self), r, ctx, *part),
     )]
     pub(super) fn existence(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
         if let Kind::Compare(left, _, right, _) = &part.is {
@@ -276,41 +374,85 @@ impl Lowering<'_, '_> {
     }
 
     /// The same of `$e` and `#e` alone.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            part.is is Variable || part.is is Count ==> tells_named(*old(self), *final(self), r, ctx, *part),
+    )]
     fn existence_of(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
         let at = part.at;
-        let place = self.session.place(at);
-        let zero = Term::constant(Constant::Int(0)).at(place, &[]);
+        proof! { lemma_still(*self); }
+        proof_decl! { let ghost was = *self; }
         // A count alone states that there is one: `#e > 0`.
         if let Kind::Count(name) = &part.is {
             if !matches!(ctx, Ctx::Grouped) {
                 return None;
             }
-            let count = self.count_of(name, at, ctx);
-            return Some(
-                Predicate::test(count, Op::Gt, vec![zero], Truth::False)
-                    .at(place, self.session.via()),
-            );
+            return Some(self.some_there(name.as_str(), at));
         }
-        let Kind::Variable(_) = part.is else {
+        let Kind::Variable(name) = &part.is else {
             return None;
         };
-        let (name, _) = counted(part)?;
-        let input = self.input_counted(&name);
-        if input.is_none() && !self.placeholders.contains_key(&name) {
+        let input = self.input_counted(name.as_str());
+        if input.is_none() && self.placeholders.get(name.as_str()).is_none() {
             return None;
         }
-        if let Some(input) = input
-            && !self.optional.contains(&input)
-        {
-            return Some(Predicate::literal(Truth::True).at(place, self.session.via()));
+        if self.is_needed(input) {
+            let made = Predicate::literal(Truth::True);
+            proof_decl! { let ghost first = made; }
+            let r = made.at(self.session.place(at), self.session.via());
+            proof! {
+                assert forall|w: World, s: Scope| #[trigger] true_when(w, r, s, true) by {
+                    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, true) by {
+                        lemma_dressed(r.formal(), first.formal(), p);
+                        lemma_literal_tells(w, Truth::True, s);
+                    }
+                }
+            }
+            return Some(r);
         }
         if !matches!(ctx, Ctx::Grouped) {
             return None;
         }
-        let count = self.count_of(&name, at, ctx);
-        Some(Predicate::test(count, Op::Gt, vec![zero], Truth::False).at(place, self.session.via()))
+        Some(self.some_there(name.as_str(), at))
+    }
+
+    /// Whether an input is one that every row has.
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&self.optional) ==> r == (input matches Some(i) && none_optional(*self, i as int)),
+    )]
+    fn is_needed(&self, input: Option<usize>) -> bool {
+        let Some(input) = input else {
+            return false;
+        };
+        proof! {
+            broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
+        }
+        !self.optional.contains(&input)
+    }
+
+    /// Whether what a variable counts is above 0, in a group.
+    #[verus_spec(r =>
+        ensures
+            grows(*old(self), *final(self)),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), Ctx::Grouped, q, w, s), exists_named(q, name@)]
+                fits(*final(self), Ctx::Grouped, q, w, s) && is_counted(q, name@) ==> true_when(w, r, s, exists_named(q, name@)),
+    )]
+    fn some_there(&mut self, name: &str, at: ByteSpan) -> Predicate {
+        let count = self.count_of(name, at, Ctx::Grouped);
+        proof_decl! { let ghost told = count; }
+        let r = above_zero(self.session, count, zero(), at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*self, Ctx::Grouped, q, w, s), exists_named(q, name@)]
+                fits(*self, Ctx::Grouped, q, w, s) && is_counted(q, name@) implies true_when(w, r, s, exists_named(q, name@)) by {
+                let n = counted_of(q, name@)->Int_0;
+                assert(worth(w, told, s, Value::Int(n as nat as int)));
+                assert(exists_named(q, name@) == (n as nat > 0));
+            }
+        }
+        r
     }
 
     /// Whether an input's rows have no id, so that two alike cannot be told
@@ -319,57 +461,6 @@ impl Lowering<'_, '_> {
         self.inputs
             .get(input)
             .is_some_and(|i| !matches!(i.source, Source::Events | Source::Detections))
-    }
-
-    /// `any of [..]`, `all of [..]` and `2 of [..]`.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            covered(*expr, depth as nat) ==> gives_truth(
-                *old(self),
-                *final(self),
-                r,
-                *expr,
-                ctx,
-                depth as nat,
-            ),
-    )]
-    pub(super) fn of_truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
-        let Some((least, parts)) = some_of(expr) else {
-            return self.boxed_truth(expr, ctx);
-        };
-        // One of more parts is a box as a whole, with its text: never a test
-        // of the first of them.
-        if parts.len() > PARTS {
-            return self.boxed_truth(expr, ctx);
-        }
-        let place = self.session.place(expr.at);
-        let all = parts.len();
-        let parts: Vec<Predicate> = parts
-            .iter()
-            .map(|p| self.truth(p, ctx, depth + 1))
-            .collect();
-        // `all` and `any` where they say the same. Else the parts that hold are
-        // counted, which for none asked is always enough, and for more than
-        // there are never.
-        if all > 0 && least == all {
-            return Predicate::all(parts);
-        }
-        if all > 0 && least == 1 {
-            return Predicate::some_of(parts);
-        }
-        let held = parts.into_iter().map(|p| Term::bool(p).at(place, &[]));
-        let held = Term::call("list", held.collect()).at(place, &[]);
-        let element = Predicate::truth(Term::element("$held").at(place, &[])).at(place, &[]);
-        let held = Term::call("list_filter", vec![held])
-            .with("as", "$held")
-            .with("where", element)
-            .at(place, &[]);
-        let count = Term::call("size", vec![held]).at(place, &[]);
-        let least = i64::try_from(least).unwrap_or(i64::MAX);
-        let least = Term::constant(Constant::Int(least)).at(place, &[]);
-        Predicate::test(count, Op::Ge, vec![least], Truth::False)
     }
 
     /// Whether the condition may hold of a window without events, whose counts
@@ -455,12 +546,3 @@ fn holds_of_none(expr: &Part, zero: &BTreeSet<String>, depth: u32) -> Option<boo
         _ => part_of(expr).map(|(_, of_none)| of_none),
     }
 }
-
-verus! {
-
-/// Whether [`Lowering::of_truth`] is proved of a part. It is not yet: no part is covered.
-pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
-    false
-}
-
-} // verus!

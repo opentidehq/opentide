@@ -888,8 +888,8 @@ fn n_of_counts_the_parts_that_hold() {
         assert_eq!(boxes(&module), [""; 0], "{n}");
     }
     // A number past what the reader holds is more than the most parts that are
-    // lowered, too: they are counted against the largest number, not taken for
-    // `all`.
+    // lowered, too: they are counted against one more than those, not taken
+    // for `all`.
     let part = |_: usize| "$e.a = 1".to_owned();
     let query = listing("99999999999999999999 of [", &part, 100, "]");
     let module = module_of(&query);
@@ -898,7 +898,7 @@ fn n_of_counts_the_parts_that_hold() {
         .filter(|test| test["op"] == "ge")
         .map(|test| test["values"][0]["const"].as_i64())
         .collect();
-    assert_eq!(counted, [Some(i64::MAX)], "{query}\n{module}");
+    assert_eq!(counted, [Some(101)], "{query}\n{module}");
 }
 
 /// `left = ` and then `inner` as the argument of nine calls, which puts it past
