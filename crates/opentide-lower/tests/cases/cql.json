@@ -23361,5 +23361,36 @@
   "rows": [
    {}
   ]
+ },
+ {
+  "name": "a list of top() and a count of no event is one empty row where the count gives none",
+  "query": "[top(h), count()]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): so is top() of no event",
+  "events": [],
+  "rows": [
+   {}
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_aggregate": 1
+   }
+  }
+ },
+ {
+  "name": "a list of groupBy() and max() of no event is one empty row",
+  "query": "[groupBy(h), max(n)]",
+  "covers": [
+   "function::stats"
+  ],
+  "says": "hand",
+  "source": "\"If any of the subaggregators outputs zero rows, it is taken as it is outputting a single empty row\" (https://library.humio.com/crowdstrike-query-language/functions-stats.html): neither gives a row or a value of no event",
+  "events": [],
+  "rows": [
+   {}
+  ]
  }
 ]
