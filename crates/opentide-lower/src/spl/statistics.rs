@@ -3,7 +3,7 @@
 
 use super::aggregates::Aggregates;
 use super::columns::Columns;
-use super::plain::{Does, Source, Stage, WordKind};
+use super::plain::{Does, Search, Source, Stage, WordKind};
 use super::read::flag;
 use super::stages::{put, says};
 use super::table::{Column, Kind, Running, Table, number, own, whole};
@@ -404,8 +404,11 @@ impl Lowering<'_> {
         let terms = tstats.terms.as_ref();
         let test = terms.and_then(|t| t.terms.as_ref());
         let test = test.map(|t| self.search_test(t, &events));
-        let times = terms.map(|t| t.times.as_slice()).unwrap_or_default();
-        events = self.window(events, times, true);
+        let none = Search {
+            terms: None,
+            times: Vec::new(),
+        };
+        events = self.window(events, terms.unwrap_or(&none), true);
         if summaries {
             // What is summarised lags behind what is indexed, by nobody's rule.
             let args = vec![crate::form::Argument::Row];

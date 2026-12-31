@@ -37,7 +37,8 @@ impl Lowering<'_> {
         if let Some(made) = made {
             return match &made {
                 Made::Value(value) if levels(value.term.draft()) > DEEP => {
-                    self.session.cut(of.at.span, "a call too deep for a module");
+                    // A call too deep for a module.
+                    self.session.too_large(of.at.span);
                     self.unknown(of, table).into()
                 }
                 _ => made,

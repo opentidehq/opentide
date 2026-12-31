@@ -103,7 +103,7 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
         (
             "yaral",
             r#"rule r { meta: a = "b" events: $e.metadata.event_type = "X" $e.principal.hostname = $h match: $h over 5m outcome: $a = max($e.principal.port, $e.target.port) condition: $e }"#,
-            vec![r#""box":"max""#, r#""field":"target.port""#],
+            vec![r#""box":"yaral""#, r#""field":"target.port""#],
         ),
         // A parameter, whose box is called what the query writes.
         ("esql", "FROM l | WHERE x == ?who", vec![r#""box":"?who""#]),
@@ -117,6 +117,177 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
             assert!(module.contains(part), "{query}: no {part} in {module}");
         }
     }
+}
+
+/// A call with more arguments than its page has is a box with all of them: the
+/// extra one is a field of the event that the module would else not read, and
+/// the call would be a call of the others (#5453).
+#[test]
+fn a_yaral_call_with_an_argument_more_than_its_page_has_is_a_box_with_all_of_them() {
+    let ts = "$e.metadata.event_timestamp.seconds";
+    // The page's arguments of each, then one more that reads a field.
+    let calls = [
+        format!(r#"timestamp.get_hour({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_minute({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_date({ts}, "UTC", $e.target.hostname) = "x""#),
+        format!(r#"timestamp.get_day_of_week({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_week({ts}, "UTC", $e.target.hostname) = 1"#),
+        format!(r#"timestamp.get_timestamp({ts}, "DATE", "UTC", $e.target.hostname) = "x""#),
+        format!(r#"timestamp.as_unix_seconds({ts}, "UTC", $e.target.hostname) = 1"#),
+        r#"math.round($e.network.sent_bytes, 2, $e.target.port) = 1"#.to_owned(),
+        r#"cast.as_string($e.network.sent_bytes, "d", $e.target.hostname) = "x""#.to_owned(),
+        r#"math.abs($e.network.sent_bytes, $e.target.port) = 1"#.to_owned(),
+        r#"math.pow($e.network.sent_bytes, 2, $e.target.port) = 1"#.to_owned(),
+        r#"strings.to_lower($e.principal.hostname, $e.target.hostname) = "x""#.to_owned(),
+        r#"strings.trim($e.principal.hostname, " ", $e.target.hostname) = "x""#.to_owned(),
+    ];
+    for call in &calls {
+        let query =
+            format!(r#"rule r {{ events: $e.metadata.event_type = "X" {call} condition: $e }}"#);
+        let lowered = lower("yaral", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        let name = call.split('(').next().unwrap_or_default();
+        assert!(
+            module.contains(r#""box":"yaral""#) && module.contains(&format!("{name}(")),
+            "{query}: no box yaral of {name} in {module}"
+        );
+        assert!(
+            module.contains(r#""field":"target.hostname""#)
+                || module.contains(r#""field":"target.port""#),
+            "{query}: the extra argument is not read in {module}"
+        );
+    }
+}
+
+/// What the meaning has no value for is the box `yaral` of the call, told what
+/// the call reads and then its text, never a box named after the function
+/// (#5246, C1, C3, C4, C6, C7).
+#[test]
+fn a_yaral_call_without_a_value_is_the_box_yaral_of_the_part() {
+    let ts = "$e.metadata.event_timestamp.seconds";
+    let queries = [
+        // No row: the function is not one.
+        (
+            r#"zzz.fn($e.principal.hostname) = "x""#.to_owned(),
+            "zzz.fn(",
+        ),
+        // A word, or a name, beside a function that takes none.
+        (
+            r#"strings.to_lower(avg) = "x""#.to_owned(),
+            "strings.to_lower(avg)",
+        ),
+        (
+            r#"strings.to_lower(a: $e.principal.hostname) = "x""#.to_owned(),
+            "strings.to_lower(a:",
+        ),
+        // `nocase` after a function other than `re.regex`.
+        (
+            r#"strings.contains($e.principal.hostname, "a") nocase"#.to_owned(),
+            "nocase",
+        ),
+        (
+            r#"strings.to_lower($e.principal.hostname) nocase = "x""#.to_owned(),
+            "strings.to_lower(",
+        ),
+        // A zone that the page does not take, or a name without an area.
+        (format!(r#"timestamp.get_hour({ts}, "PST") = 1"#), "PST"),
+        (format!(r#"timestamp.get_hour({ts}, "CET") = 1"#), "CET"),
+    ];
+    for (call, text) in queries {
+        let query =
+            format!(r#"rule r {{ events: $e.metadata.event_type = "X" {call} condition: $e }}"#);
+        let lowered = lower("yaral", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        assert!(
+            module.contains(r#""box":"yaral""#),
+            "{query}: no box yaral in {module}"
+        );
+        assert!(
+            module.contains(text),
+            "{query}: the text {text} is not in {module}"
+        );
+        let name = call.split('(').next().unwrap_or_default();
+        if name.contains('.') {
+            assert!(
+                !module.contains(&format!(r#""box":"{name}""#)),
+                "{query}: a box named {name} in {module}"
+            );
+        }
+    }
+}
+
+/// A time that is no whole number is the box, and a zone is `GMT` where the
+/// call names none (#5246, C6, C7).
+#[test]
+fn a_yaral_time_is_a_whole_number_of_seconds_in_gmt_by_default() {
+    let ts = "$e.metadata.event_timestamp.seconds";
+    let rule = |call: &str| {
+        format!(r#"rule r {{ events: $e.metadata.event_type = "X" {call} condition: $e }}"#)
+    };
+    let lowered = lower("yaral", &rule(&format!("timestamp.get_hour({ts}) = 1")));
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""zone":"GMT""#), "{module}");
+    assert!(!module.contains(r#""zone":"UTC""#), "{module}");
+    // What is no whole number has no value: the choice is of the type, and
+    // its other case is the box.
+    assert!(module.contains(r#""call":"type_of""#), "{module}");
+    assert!(module.contains(r#""box":"yaral""#), "{module}");
+    // A written zone, a zone with an area and an offset are taken.
+    for zone in ["UTC", "GMT", "Europe/London", "-8", "+5:30"] {
+        let lowered = lower(
+            "yaral",
+            &rule(&format!(r#"timestamp.get_hour({ts}, "{zone}") = 1"#)),
+        );
+        assert_eq!(lowered.gave_up, None, "{zone}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""call":"date_part""#), "{zone}: {module}");
+    }
+}
+
+/// A function that only the vendor answers is told each argument as a list of
+/// its name, where it has one, and its value (#5246, C2).
+#[test]
+fn a_yaral_function_of_the_vendor_is_told_each_argument_as_a_list() {
+    let query = r#"rule r { events: $e.metadata.event_type = "X" hash.fingerprint2011($e.principal.hostname) = 1 condition: $e }"#;
+    let lowered = lower("yaral", query);
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(
+        module.contains(r#""box":"hash.fingerprint2011""#),
+        "{module}"
+    );
+    assert!(module.contains(r#""call":"list""#), "{module}");
+}
+
+/// A metrics function is told its filter as it is written, not whether it holds
+/// of the event, and the wildcard `*` is no text `"*"` (#5246).
+#[test]
+fn a_yaral_metric_is_told_its_filter_as_it_is_written() {
+    let module = |filter: &str, user: &str| {
+        let query = format!(
+            "rule r {{ events: $e.metadata.event_type = \"NETWORK_CONNECTION\" \
+             $e.principal.asset.ip = $ip match: $ip over 1d \
+             outcome: $m = max(metrics.network_bytes_outbound(period:1d, window:30d, \
+             metric:value_sum, agg:max, principal.asset.ip:{user}, filter:{filter})) \
+             condition: $e and $m > 1 }}"
+        );
+        let lowered = lower("yaral", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        lowered.module.write()
+    };
+    let ten = module("value_sum > 10", "$ip");
+    assert!(ten.contains(r#""const":"value_sum > 10""#), "{ten}");
+    assert!(module("value_sum > 20", "$ip").contains(r#""const":"value_sum > 20""#));
+    let any = module("value_sum > 10", "*");
+    assert!(!any.contains(r#""const":"*""#), "{any}");
+    let text = module("value_sum > 10", "\"*\"");
+    assert!(text.contains(r#""const":"*""#), "{text}");
 }
 
 /// A YARA-L part that a module would say wrongly is a box with its text.
@@ -572,6 +743,78 @@ fn a_cql_value_with_a_name_for_a_column_is_a_box() {
     }
 }
 
+/// The part of a time that `time:hour()` and its like give is computed where the zone is the
+/// query's or the `timezone` the call writes as a zone. Where the call names a
+/// `timezoneField`, writes no literal or no zone, or the event has the field `@timezone` (the
+/// default of `timezoneField`, which `time:dayOfMonth()` has not), the vendor reads the zone:
+/// the call is a box (functions-time-hour, #5245).
+#[test]
+fn a_zone_that_only_the_vendor_reads_makes_a_time_function_a_box() {
+    for (query, name) in [
+        ("x := time:hour(timezoneField=z)", "time:hour"),
+        ("x := time:hour(timezoneField=z, timezone=CDT)", "time:hour"),
+        ("x := time:hour(timezone=CDT)", "time:hour"),
+        ("x := time:minute(timezone=?z)", "time:minute"),
+        ("x := time:dayOfMonth(timezoneField=z)", "time:dayOfMonth"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        assert!(
+            !module.contains(r#""call":"date_part""#),
+            "{query}: {module}"
+        );
+    }
+    // Where `timezone` is a zone it gives the part, whatever `timezoneField` says: the page
+    // ignores that then.
+    let module = lower("cql", "x := time:hour(timezone=UTC, timezoneField=z)")
+        .module
+        .write();
+    assert!(module.contains(r#""call":"date_part""#), "{module}");
+    // The query's zone is read unless the event has a field `@timezone`, which names another;
+    // `time:dayOfMonth()` has no such default.
+    let hour = lower("cql", "x := time:hour()").module.write();
+    assert!(hour.contains(r#""call":"date_part""#), "{hour}");
+    assert!(hour.contains("@timezone"), "{hour}");
+    let day = lower("cql", "x := time:dayOfMonth()").module.write();
+    assert!(day.contains(r#""call":"date_part""#), "{day}");
+    assert!(!day.contains("@timezone"), "{day}");
+}
+
+/// `parseTimestamp()` also writes `@timezone` ("The result is stored in a new field named
+/// @timezone", functions-parsetimestamp), which a module does not. The `time:` functions take
+/// their zone from that field where the call names none, so beside one the call is a box (#5245).
+#[test]
+fn a_parsed_time_whose_zone_a_time_function_reads_is_a_box() {
+    let parsed = r#"parseTimestamp("yyyy-MM-dd HH:mm:ss", field=t, timezone="Europe/Paris")"#;
+    let boxed = r#""box":"parseTimestamp""#;
+    for after in ["x := time:hour()", "x := TIME:Hour(field=t)", "time:year()"] {
+        let module = lower("cql", &format!("{parsed} | {after}")).module.write();
+        assert!(module.contains(boxed), "{after}: {module}");
+    }
+    for after in ["x := time:dayOfMonth()", "t=*"] {
+        let module = lower("cql", &format!("{parsed} | {after}")).module.write();
+        assert!(!module.contains(boxed), "{after}: {module}");
+    }
+}
+
+/// `now()`, `start()` and `end()` are the whole milliseconds below the time, as
+/// the meaning says: a time before 1970 counts down (#5245).
+#[test]
+fn the_window_of_a_run_is_counted_in_milliseconds_rounded_down() {
+    for query in ["x := now()", "x := start()", "x := end()"] {
+        let module = lower("cql", query).module.write();
+        assert!(
+            module.contains(r#""to":"int","unit":"1ms","fraction":"floor""#),
+            "{query}: {module}"
+        );
+    }
+}
+
 /// Elasticsearch refuses `null` beside a condition. The query is no box as a
 /// whole: the part is in a box, or said to be left out.
 #[test]
@@ -699,6 +942,19 @@ fn an_eql_key_in_anothers_place_asks_for_its_own_mapping() {
     assert!(module.contains("eql:unmapped:y"), "{module}");
 }
 
+/// Elasticsearch asks what a step asks of its keys also where every key may be missing, as a
+/// sample of such keys reads it (measured): these are no box.
+#[test]
+fn an_eql_sample_of_keys_that_may_all_be_missing_is_read() {
+    for sample in [
+        "sample by ?event.category [a where true] [any where true]",
+        "sample by ?k [any where k == 1] [any where true]",
+    ] {
+        let module = lower("eql", sample).module.write();
+        assert!(!module.contains(r#""box":"sample""#), "{sample}: {module}");
+    }
+}
+
 /// Elasticsearch drops what else such a step asks, asks for minus zero, or goes by how a
 /// step is written: no module says so, so each is a box and never another answer.
 #[test]
@@ -763,8 +1019,6 @@ fn an_eql_part_no_module_says_is_a_box() {
         "sample",
     ));
     for sample in [
-        "sample by ?event.category [a where true] [any where true]",
-        "sample by ?k [any where k == 1] [any where true]",
         "sample by ?n [any where true] by ?j [any where true] by ?k",
         "sample [a where true] by k [b where true] by ?j",
     ] {
@@ -856,7 +1110,8 @@ fn an_eql_float_beside_what_is_computed_is_a_box() {
     for (condition, boxed) in [
         ("event.risk_score == 0.1 + 0.2", true),
         ("-event.risk_score == 0.1 + 0.2", true),
-        ("event.risk_score == 1 + 2", false),
+        // A float rounds what a script computes of whole numbers too: `f == 4096 * 4096 + 1`.
+        ("event.risk_score == 1 + 2", true),
         ("event.risk_score * 1 == 0.1 + 0.2", false),
         (
             "gen_ai.request.temperature * 49 == 1 or gen_ai.request.temperature * 49 == 3",
@@ -958,7 +1213,8 @@ fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
         ("event.risk_score * 0 == 1 - 1", true),
         ("event.risk_score * 0 == 60 * 60", false),
         ("event.risk_score == 0.1 + 0.2", true),
-        ("event.risk_score == 1 + 2", false),
+        // A float rounds what a script computes of whole numbers too: `f == 4096 * 4096 + 1`.
+        ("event.risk_score == 1 + 2", true),
         ("event.risk_score * 1 == 0.0 * -1", true),
         ("event.risk_score == -0.0", false),
         // The mapping of these says which number a literal is beside them.
@@ -993,6 +1249,89 @@ fn an_eql_sample_in_a_box_shows_its_text() {
     assert!(module.contains(query), "{module}");
 }
 
+/// What a page does not say enough of, or says is not so, has no reading, and a call that has
+/// none is a box: the call as written, not the part of it that is read.
+#[test]
+fn a_cql_aggregate_that_has_no_reading_is_a_box() {
+    for (query, name) in [
+        // An empty field is none, and the whole row is not a field.
+        (r#"count("")"#, "cql"),
+        (r#"count(field="", as=n)"#, "cql"),
+        // groupBy(): `field` is required, and `limit` is from 1 to 1,000,000.
+        ("groupBy(function=count())", "groupBy"),
+        ("groupBy(u, limit=0)", "groupBy"),
+        ("groupBy(u, limit=1000001)", "groupBy"),
+        ("groupBy(u, limit=+5)", "groupBy"),
+        // top(): `limit` from 1, `error` from 0 to 100, one of `sum` and `max`, and
+        // `as` with `max`, which no page names a column of.
+        ("top(u, percent=true)", "top"),
+        ("top(u, limit=0)", "top"),
+        ("top(u, error=101)", "top"),
+        ("top(u, error=x)", "top"),
+        ("top(u, sum=n, max=m, as=x)", "top"),
+        ("top(u, max=n)", "top"),
+        // percentile(): a whole percent, and no accuracy.
+        ("percentile(n, accuracy=0.1)", "percentile"),
+        ("percentile(n, percentiles=99.9)", "percentile"),
+        ("percentile(n, percentiles=101)", "percentile"),
+        ("percentile(n, percentiles=+5)", "percentile"),
+        // collect(): `limit` from 1.
+        ("collect(u, limit=0)", "collect"),
+        ("collect(u, limit=-1)", "collect"),
+        // bucket() and timeChart(): `minSpan` and `unit` are not read, `buckets` is from 1
+        // to 1500 and not beside `span`, `limit` is at most 500, and `bucket()` groups by
+        // `field`, `timeChart()` by one `series`.
+        ("bucket(minSpan=1h, function=count())", "bucket"),
+        ("timeChart(minSpan=1h, function=count())", "timeChart"),
+        ("bucket(unit=ms, function=count())", "bucket"),
+        ("bucket(buckets=0)", "bucket"),
+        ("bucket(buckets=1501)", "bucket"),
+        ("bucket(span=auto, buckets=10)", "bucket"),
+        ("bucket(span=1h, buckets=10)", "bucket"),
+        ("bucket(limit=501)", "bucket"),
+        ("bucket(series=u)", "bucket"),
+        ("timeChart(field=u)", "timeChart"),
+        ("timeChart(series=[a, b])", "timeChart"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+    }
+    // What has a reading is not one.
+    for query in [
+        "count(field=u)",
+        "groupBy(u, function=count())",
+        "groupBy([], function=count())",
+        "groupBy(u, limit=1)",
+        "groupBy(u, limit=max)",
+        "top(u, limit=3)",
+        "top(u, error=100)",
+        "top(u, max=n, as=x)",
+        "top(u, sum=n)",
+        "percentile(n, percentiles=[50, 99])",
+        "percentile(n, percentiles=0)",
+        "collect(u, limit=1)",
+        "bucket(span=1h, field=u)",
+        "bucket(buckets=1500)",
+        "bucket(buckets=1)",
+        "bucket(limit=500)",
+        "bucket(limit=0)",
+        "timeChart(span=1h, series=u)",
+        // The pages' examples show them, and `unread_means` names what the proof lacks.
+        "sankey(source=a, target=b)",
+        "percentage({a=1})",
+        "groupBy(u, function={count(as=n) | y := 1})",
+        "appendAggregation({count()})",
+    ] {
+        let module = lower("cql", query).module.write();
+        assert!(!module.contains(r#""box""#), "{query}: {module}");
+    }
+}
+
 /// CQL is read to a depth. What is deeper is in a box, and the parts around it
 /// are lowered: a column that is set never loses its name to it.
 #[test]
@@ -1025,21 +1364,90 @@ fn a_deep_cql_query_is_lowered_as_drafted() {
     }
 }
 
+/// A `correlate()` that has an argument more than it takes, in the call or in one of its
+/// aggregations, is the box of that call: the stages around it are lowered, and the query
+/// is not given up as a whole (the lead's plan for S-D, #5245, said it was).
+#[test]
+fn a_correlate_with_an_argument_too_many_is_a_box_of_the_call() {
+    let queries = [
+        // An attribute of an aggregation beside `after` and `before`.
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} after: "L" before: "C" zz: "L"], sequence=true) | select([L.u])"#,
+        // A parameter that `correlate()` lacks.
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} after: "L" before: "C"], sequence=true, zz=1) | select([L.u])"#,
+        // A parameter that the aggregation's function lacks.
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count(zz=1)}], sequence=true) | select([L.u])"#,
+        r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | sum(n, as=s, zz=1)}], sequence=true) | select([L.u])"#,
+        // The stages around it.
+        r#"x=1 | correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} zz: "L"], sequence=true) | y=2"#,
+    ];
+    for query in queries {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""box":"correlate""#), "{query}: {module}");
+    }
+    // The same without the argument too many is not a box.
+    let query = r#"correlate(L: {act=login}, C: {act=checkout | u <=> L.u}, aggregation=[v: {act=view | u <=> L.u | count()} after: "L" before: "C"], sequence=true) | select([L.u])"#;
+    let module = lower("cql", query).module.write();
+    assert!(!module.contains(r#""box":"correlate""#), "{module}");
+}
+
+/// What a CQL function of numbers gives where the numbers are there and the answer is none (a
+/// whole number past 64 bits, the square root of a negative number) no page says: it is in a box
+/// beside the answer, and a `how` that is no word of the page is the vendor's whole call.
+#[test]
+fn a_cql_function_of_numbers_has_a_box_for_an_answer_past_what_a_number_holds() {
+    for (query, name) in [
+        ("round(a, how=floor, as=y)", "round"),
+        ("round(a, how=ceil, as=y)", "round"),
+        ("round(a, as=y)", "round"),
+        ("math:abs(a, as=y)", "math:abs"),
+        ("math:floor(a, as=y)", "math:floor"),
+        ("math:ceil(a, as=y)", "math:ceil"),
+        ("math:sqrt(a, as=y)", "math:sqrt"),
+        ("math:log(a, as=y)", "math:log"),
+        ("math:log10(a, as=y)", "math:log10"),
+        ("math:log2(a, as=y)", "math:log2"),
+        ("math:arcsin(a, as=y)", "math:arcsin"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        // The box is beside the answer, which is a call of the function.
+        assert!(module.contains(r#""not":{"#), "{query}: {module}");
+    }
+    // A word that is not the page's: the whole call is the vendor's.
+    for query in [
+        "round(a, how=FLOOR, as=y)",
+        "round(a, how=trunc, as=y)",
+        "round(a, how=\"floor\", extra=1, as=y)",
+    ] {
+        let module = lower("cql", query).module.write();
+        assert!(module.contains(r#""box":"round""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"floor""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"ceil""#), "{query}: {module}");
+        assert!(!module.contains(r#""call":"round""#), "{query}: {module}");
+    }
+}
+
 /// A part that is too large for a module is a box, and the lowering says so: what is proved
-/// of it holds where it cut nothing (`Lowered::cut`).
+/// of it holds where there is none (`Lowered::large`).
 #[test]
 fn spl_says_which_part_was_too_large_for_a_module() {
     let small = lower("spl", "index=main | eval x=a+b | where x=\"1\"");
-    assert!(small.cut.is_empty(), "{:?}", small.cut);
+    assert!(small.large.is_empty(), "{:?}", small.large);
 
     // Fields of no known type are added or put together, so each side is written twice.
     let sum = "a+b+c+d+e+f+g+h+i+j+k+l";
-    let large = lower("spl", &format!("index=main | eval x={sum} | where x=\"1\""));
-    let said = format!("a sum too large for a module: {sum}");
-    assert!(!large.cut.is_empty(), "the chain is cut");
-    assert!(
-        large.cut.iter().all(|one| *one == said),
-        "each cut names what the query says there: {:?}",
-        large.cut
-    );
+    let query = format!("index=main | eval x={sum} | where x=\"1\"");
+    let large = lower("spl", &query);
+    assert!(!large.large.is_empty(), "the chain is a box");
+    for at in &large.large {
+        assert_eq!(query.get(at.start..at.end), Some(sum));
+    }
 }

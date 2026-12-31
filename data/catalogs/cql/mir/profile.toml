@@ -75,7 +75,7 @@ reason = "Values are strings, and the documentation does not say whether `==` be
 
 [[open]]
 name = "unicode_case"
-reason = "No page says which Unicode case mapping lower() and upper() use."
+reason = "No page says which Unicode case mapping lower() and upper() use. The candidates, in order: `simple`, Unicode's simple mapping of each character, then `ascii`, A to Z alone. A text that Java, on which LogScale runs, cases otherwise than the simple mapping (`ß`, `İ`, `Σ`, a character given a case after Unicode 13.0) is the vendor's."
 
 [[open]]
 name = "ignore_case"
@@ -167,7 +167,7 @@ reason = "handleNull gives a text for a null, but a module does not tell a null 
 
 [[open]]
 name = "json_text"
-reason = "No page says how parseJson() writes a number with a fraction or an exponent, or true and false."
+reason = "No page says how parseJson() writes true and false. A number with a fraction is the JSON text of the same number: the page shows 7.0 and 4.2."
 
 [[open]]
 name = "parse_int_range"

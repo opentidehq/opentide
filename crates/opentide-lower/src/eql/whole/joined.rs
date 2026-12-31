@@ -223,7 +223,7 @@ pub(in crate::eql) open(in crate::eql) spec fn deeper(holds: Asks) -> Asks {
 }
 
 /// A written reference to a plan is read as one.
-proof fn lemma_reads_ref(r: formal::Json, name: Text, p: means::Plan)
+pub(in crate::eql) proof fn lemma_reads_ref(r: formal::Json, name: Text, p: means::Plan)
     requires
         refers(r, name),
         says_plan(r, p),
@@ -1971,12 +1971,20 @@ proof fn lemma_joined_run(
 }
 
 /// What each key of an event holds, as a function of the row.
-spec fn key_says(log: Log, keys: Seq<opentide_eql::reading::Key>) -> Seq<spec_fn(Record) -> Value> {
+pub(in crate::eql) open(in crate::eql) spec fn key_says(
+    log: Log,
+    keys: Seq<opentide_eql::reading::Key>,
+) -> Seq<spec_fn(Record) -> Value> {
     Seq::new(keys.len(), |k: int| |row: Record| key_value(log, keys[k], row))
 }
 
 /// The terms of a key that reads fields have the values of those fields.
-proof fn lemma_worth(work: Work, w: World, terms: Seq<Term>, keys: Seq<opentide_eql::reading::Key>)
+pub(in crate::eql) proof fn lemma_worth(
+    work: Work,
+    w: World,
+    terms: Seq<Term>,
+    keys: Seq<opentide_eql::reading::Key>,
+)
     requires
         admits(w.module, w.env),
         are_read(work, terms, keys),

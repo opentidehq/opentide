@@ -808,8 +808,8 @@ impl Lowering<'_> {
         let b = Term::bool(Predicate::settle(self.test(b, table)));
         let made = is(a, Op::Eq(None), b).negated();
         if levels(made.draft()) > DEEP {
-            self.session
-                .cut(of.at.span, "an exclusive or too deep for a module");
+            // An exclusive or too deep for a module.
+            self.session.too_large(of.at.span);
             let unknown = Boxed::new("xor", Why::Unsupported, vec![Argument::Row]);
             Predicate::truth(Term::boxed(unknown).at(of.at.span, &of.at.via))
         } else {

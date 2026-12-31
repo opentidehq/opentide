@@ -605,8 +605,7 @@ pub open spec fn counted(s: Text) -> int {
 
 /// `substring` of a text: from a place to one that is not in it, in UTF-16
 /// units; "a negative place counts from the end". What is past the end is nothing.
-/// Elasticsearch keeps half of a character that a place is in the middle of, which
-/// no text here can hold: this leaves it out, a known difference (#5612).
+/// A text with a character of two UTF-16 units is a box (see astral).
 ///
 /// A text of Elasticsearch is a Java string, whose length an `i32` holds. Here a
 /// text is any sequence: one too long for an `i64` has no length, as `length`
@@ -635,6 +634,31 @@ pub open spec fn slice_value(s: Text, start: int, stop: Option<int>) -> Value {
     }
 }
 
+/// How many units a text takes as a value, and nothing of what is no text.
+pub open spec fn text_units(v: Value, unit: TextUnit) -> Value {
+    match as_text(v) {
+        Some(s) => int_value(length(s, unit) as int),
+        None => Value::Missing,
+    }
+}
+
+/// Whether a text has a character that takes two UTF-16 units, as a test of its
+/// length in those units against its length in characters finds it. Elasticsearch
+/// keeps the half of such a character that a place cuts through (Java), which no
+/// text here can hold: what is cut from such a text is for Elasticsearch to say.
+/// (`length(substring(s, 1, 2)) == 1` finds `a😀b`, `substring(s, 0, 2) == "a"`
+/// finds none, measured.)
+pub open spec fn astral(q: Asked, v: Value) -> bool {
+    one_meets(
+        q.env,
+        q.own,
+        Op::Gt,
+        Case::Exact,
+        text_units(v, TextUnit::Utf16),
+        seq![text_units(v, TextUnit::Char)],
+    )
+}
+
 /// `substring`. A box where a place is not written as a whole number: "a
 /// missing place reads as a default", which is Elasticsearch's to apply.
 pub open spec fn substring_of(q: Asked, folded: bool, args: Seq<Expr>, given: Seq<Value>) -> Value {
@@ -650,7 +674,11 @@ pub open spec fn substring_of(q: Asked, folded: bool, args: Seq<Expr>, given: Se
         other
     } else {
         match as_text(given[0]) {
-            Some(s) => slice_value(s, start->0, stop),
+            Some(s) => if astral(q, given[0]) {
+                other
+            } else {
+                slice_value(s, start->0, stop)
+            },
             None => Value::Missing,
         }
     }
@@ -763,12 +791,14 @@ pub open spec fn found_between(
 }
 
 /// `between`. A box "where a side is empty or not written in the query", as is
-/// a `greedy` that is not: a missing one fails the query.
+/// a `greedy` that is not `false`: a missing one fails the query, and `true` fails
+/// it where the last right side stands before the end of the first left one
+/// (`between(s, "a", "a", true)` of "ab", measured).
 pub open spec fn between_of(q: Asked, folded: bool, args: Seq<Expr>, given: Seq<Value>) -> Value {
     let other = told::answer(q.env, boxed_name("between"@, folded), given);
     let greedy = if args.len() == 4 {
         match literal_in(args[3]) {
-            Some(Written::Bool(is)) => Some(is),
+            Some(Written::Bool(false)) => Some(false),
             _ => None,
         }
     } else {

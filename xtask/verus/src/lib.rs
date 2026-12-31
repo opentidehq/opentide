@@ -28,6 +28,7 @@ pub mod doc;
 pub mod fmt;
 pub mod functions;
 pub mod invariants;
+pub mod parts;
 pub mod pin;
 pub mod reasons;
 pub mod scope;
@@ -55,6 +56,11 @@ pub struct VerifyArgs {
     /// proved again
     #[arg(short = 'p', long = "package", value_name = "CRATE")]
     pub packages: Vec<String>,
+    /// Prove only this part (from 1) of the one crate given with -p, which
+    /// xtask/verus.toml's `[parts]` splits: its modules, held to the budget
+    /// of `<crate>:<part>`. A crate split in parts takes one job of CI for each
+    #[arg(long, value_name = "N", requires = "packages", conflicts_with_all = ["check", "compare"])]
+    pub part: Option<usize>,
     /// Only check that the pin, the root Cargo.toml and the crates agree;
     /// runs no Verus
     #[arg(long)]
@@ -88,7 +94,8 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     let pin = Pin::read(&root)?;
     let manifest = read(&root.join("Cargo.toml"))?;
     let lock = read(&root.join("Cargo.lock"))?;
-    let problems = check(&pin, &manifest, &lock, &opted_in(&metadata)?)?;
+    let mut problems = check(&pin, &manifest, &lock, &opted_in(&metadata)?)?;
+    problems.extend(parts::check(&pin, &root)?);
     for problem in &problems {
         println!("verify: {problem}");
     }
@@ -96,6 +103,19 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
         return Ok(false);
     }
     let crates = select(&pin, &args.packages)?;
+    let chosen = args
+        .part
+        .map(|number| parts::choose(&pin, &root, &crates, number))
+        .transpose()?;
+    if args.record.is_some()
+        && chosen.is_none()
+        && crates.iter().any(|name| parts::count(&pin, name) > 1)
+    {
+        bail!(
+            "--record on a crate that xtask/verus.toml splits in parts records each part: \
+             give one -p and --part N"
+        );
+    }
     let budgets = args
         .budget
         .as_deref()
@@ -129,11 +149,14 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     }
     let started = std::time::Instant::now();
     let since = std::time::SystemTime::now();
-    let (status, output) = cargo_verus(&root, &target, &pin, &crates)?;
+    let extra = chosen.as_ref().map_or(&[][..], |part| part.args.as_slice());
+    let (status, output) = cargo_verus(&root, &target, &pin, &crates, extra)?;
     let printed = work::split(&output.stdout);
     eprint!("{}", printed.rest);
     let seconds = started.elapsed().as_secs_f64();
-    let names = crates.join(", ");
+    let names = chosen
+        .as_ref()
+        .map_or_else(|| crates.join(", "), |part| part.unit.clone());
     if !status.success() {
         // A run that ended for another reason proved nothing and refuted nothing.
         if !refuses(&output.all, &crates) {
@@ -143,23 +166,41 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
         return Ok(false);
     }
     println!("verify: {names} proved in {seconds:.1} s");
-    let measured = budgets::Measured {
+    let mut measured = budgets::Measured {
         times: timings::read_report(&target, since)?,
         work: work::read(&printed.reports)?,
         mixed: printed.mixed,
     };
-    let (table, within) = budgets::report(&measured, &crates, budgets.as_ref())?;
+    // A part is reported and held to its budget under its own name.
+    let unit_names: Vec<&str> = chosen
+        .as_ref()
+        .map_or_else(|| crates.clone(), |part| vec![part.unit.as_str()]);
+    if let Some(part) = &chosen {
+        measured.rename(crates[0], &part.unit);
+    }
+    show(args, &measured, &unit_names, budgets.as_ref())
+}
+
+/// Prints the proved crates' (or parts') time and work against their budgets, records the work
+/// when `--record` asks, and says whether every one is within its limit.
+fn show(
+    args: &VerifyArgs,
+    measured: &budgets::Measured,
+    unit_names: &[&str],
+    budgets: Option<&budgets::Budgets>,
+) -> Result<bool> {
+    let (table, within) = budgets::report(measured, unit_names, budgets)?;
     println!(
         "verify: each crate's proving time and the solver's work for it (millions of units), \
          slowest first:\n{table}"
     );
     if let Some(path) = &args.record {
         let text = read(path)?;
-        let recorded = budgets::record(&text, &measured.work, &crates)?;
+        let recorded = budgets::record(&text, &measured.work, unit_names)?;
         std::fs::write(path, recorded).with_context(|| format!("write {}", path.display()))?;
         println!(
             "verify: recorded the solver's work for {} crates in {}",
-            crates
+            unit_names
                 .iter()
                 .filter(|&&name| measured.work.contains_key(name))
                 .count(),
@@ -199,6 +240,7 @@ fn cargo_verus(
     target: &Path,
     pin: &Pin,
     crates: &[&str],
+    verus_args: &[String],
 ) -> Result<(std::process::ExitStatus, compare::Printed)> {
     let mut command = Command::new("cargo");
     // rustup's `cargo`, not $CARGO (the workspace toolchain's own cargo, which
@@ -221,7 +263,8 @@ fn cargo_verus(
         // Forwarded to cargo: each unit's time, for the per-crate report.
         .arg("--timings")
         .arg("--")
-        .args(work::REPORT_ARGS);
+        .args(work::REPORT_ARGS)
+        .args(verus_args);
     // Its output is read through a pipe: keep a terminal's colours.
     if std::io::stderr().is_terminal() {
         command.env("CARGO_TERM_COLOR", "always");

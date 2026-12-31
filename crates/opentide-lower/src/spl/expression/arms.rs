@@ -80,8 +80,8 @@ impl Lowering<'_> {
         };
         let made = constant(number);
         if made.kind == Kind::Str {
-            self.session
-                .cut(of.at.span, "a number that a module cannot hold");
+            // A number that a module cannot hold.
+            self.session.too_large(of.at.span);
         }
         made
     }
@@ -247,8 +247,8 @@ impl Lowering<'_> {
             value = self.operate(of.at.span, *join, value, right);
             let made = value.term.draft();
             if super::parts(made) > 20_000 || super::levels(made) > super::DEEP {
-                self.session
-                    .cut(of.at.span, "a chain too large for a module");
+                // A chain too large for a module.
+                self.session.too_large(of.at.span);
                 return self.unknown(of, table).into();
             }
         }

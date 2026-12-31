@@ -1053,6 +1053,7 @@ proof fn lemma_one_of(of: Val, again: Val, r: Seq<Val>, held: Seq<(String, Term)
         // no column where the result is none.
         get(body.formal(), "const"@) is None && get(body.formal(), "field"@) is None
             ==> get(r.formal(), "const"@) is None && get(r.formal(), "field"@) is None,
+        get(body.formal(), "bool"@) is None ==> get(r.formal(), "bool"@) is None,
         forall|w: World, at: Scope, kept: Seq<Value>, v: Value|
             #[trigger] premises(w, body, held@, at, kept, v) ==> stays_worth(w, r, at, v),
 )]
@@ -1079,6 +1080,7 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                     is None ==> get(body.formal(), "const"@) is None && get(body.formal(), "field"@)
                     is None,
                 wraps(first_body, body, all, held@.len() as int),
+                get(first_body.formal(), "bool"@) is None ==> get(body.formal(), "bool"@) is None,
                 held@.len() == all.len() ==> body == first_body,
                 held@.len() < all.len() ==> unvalued(body),
             decreases held@.len(),
@@ -1152,6 +1154,7 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                 reveal_strlit("field");
                 reveal_strlit("call");
                 reveal_strlit("args");
+                reveal_strlit("bool");
                 lemma_calls("get"@, two_of);
             }
         }

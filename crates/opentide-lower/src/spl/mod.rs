@@ -24,13 +24,21 @@ pub mod meaning;
 mod place;
 mod plain;
 mod read;
+#[cfg(verus_keep_ghost)]
+mod refusals;
+mod refused;
 mod search;
+#[cfg(verus_keep_ghost)]
+mod sets;
 mod stages;
 mod statistics;
 mod table;
 mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
+mod window;
+#[cfg(verus_keep_ghost)]
+mod windowed;
 mod words;
 
 use std::sync::LazyLock;
@@ -220,8 +228,8 @@ impl Lowering<'_> {
     }
 
     /// The parts that the lowering has cut, because a module is too small for them.
-    pub closed spec fn cut_parts(self) -> Seq<Seq<char>> {
-        self.session.cut_parts()
+    pub closed spec fn cut_parts(self) -> Seq<opentide_core::ByteSpan> {
+        self.session.large()
     }
 
     /// Whether what a function of a value is asked of is what the lowering has at hand,
@@ -255,6 +263,7 @@ impl Lowering<'_> {
             self.elements() == of.elements(),
             self.negated == of.negated,
             self.loose == of.loose,
+            self.timed == of.timed,
             forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
                 self.fits(table, on, w, at) == of.fits(table, on, w, at),
     {
@@ -362,6 +371,36 @@ impl Lowering<'_> {
             self.elements() == of.elements(),
             self.fits(table, on, w, at) == of.fits(table, on, w, at),
             self.timely(on, w) == of.timely(on, w),
+    {
+    }
+
+    /// What stays asks the same of a place.
+    pub proof fn lemma_stays_fits(self, of: Self)
+        requires
+            self.stays(of),
+        ensures
+            self.elements() == of.elements(),
+            forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(table, on, w, at) == of.fits(table, on, w, at),
+    {
+    }
+
+    /// What differs in what has been noted of the window alone stays.
+    pub(in crate::spl) proof fn lemma_stays_noted(self, of: Self)
+        requires
+            self == (Self { timed: self.timed, ..of }),
+        ensures
+            self.stays(of),
+    {
+    }
+
+    /// What stays after what stays stays.
+    pub proof fn lemma_stays_after(self, mid: Self, of: Self)
+        requires
+            self.stays(mid),
+            mid.stays(of),
+        ensures
+            self.stays(of),
     {
     }
 
@@ -506,6 +545,7 @@ impl Lowering<'_> {
             final(self).stays(*old(self)),
             final(self).negated == old(self).negated,
             final(self).loose == old(self).loose,
+            final(self).timed@ == old(self).timed@.push((written, surely)),
             forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
                 final(self).fits(table, on, w, at) == old(self).fits(table, on, w, at),
     )]

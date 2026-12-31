@@ -179,7 +179,7 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
             mended: lowered.mended,
             as_drafted: false,
             unread: lowered.unread,
-            cut: lowered.cut,
+            large: lowered.large,
         },
         left_out: of_entries,
         same_rows,
@@ -206,6 +206,29 @@ mod tests {
     use opentide_core::stitched::Whose;
 
     use super::*;
+
+    /// A module that does not check is refused with its first problem, and the name it is
+    /// about.
+    #[test]
+    fn a_module_that_does_not_check_says_its_first_problem() {
+        let problem = |says, name: Option<&str>| Problem {
+            at: 3,
+            says,
+            name: name.map(str::to_owned),
+        };
+        assert_eq!(unchecked(&[]), "it is not well formed");
+        assert_eq!(
+            unchecked(&[problem("a test is missing", None)]),
+            "a test is missing"
+        );
+        assert_eq!(
+            unchecked(&[
+                problem("a plan is not named", Some("main")),
+                problem("a test is missing", None),
+            ]),
+            "a plan is not named main"
+        );
+    }
 
     /// The module of `a AND NOT b`, `b` an entry's that reads its field as a number.
     fn module(on_fail: &str) -> String {
@@ -257,7 +280,7 @@ mod tests {
             mended: Vec::new(),
             as_drafted: true,
             unread: Vec::new(),
-            cut: Vec::new(),
+            large: Vec::new(),
         };
         named(lowered, &added).unwrap()
     }

@@ -160,7 +160,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["arrays.length"]
-code = "The `size` of the list, or the sum of the sizes over the levels of a path with several."
+code = "The `size` of the list. Of a path through several repeated fields, the number of elements of the last one in all the elements of those before it: \"If multiple repeated fields are along the path, returns the total number of repeated field elements.\" That these are the elements of the last field only, not of every field on the path, is our reading of it."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 
@@ -307,7 +307,8 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 [[row]]
 of = "function"
 names = ["math.pow"]
-term = '{"call": "coalesce", "args": [{"call": "pow", "args": [{"arg": 0}, {"arg": 1}]}, {"const": 0}]}'
+# The page: it returns a float. Of two whole numbers `pow` would overflow.
+term = '{"call": "coalesce", "args": [{"call": "pow", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "real"}, {"call": "cast", "args": [{"arg": 1}], "to": "real"}]}, {"const": 0}]}'
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/functions"
 

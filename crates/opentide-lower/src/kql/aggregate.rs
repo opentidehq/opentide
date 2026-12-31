@@ -3,6 +3,7 @@
 //! Verus: pending #5243
 
 use opentide_mir::Kind;
+use vstd::prelude::*;
 
 use super::Kql;
 use super::convert::whole_of;
@@ -16,6 +17,7 @@ use crate::form::{
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
 
 /// The aggregates found in the expressions of a `summarize`.
+#[verus_verify]
 pub(super) struct Found {
     /// Each is a column `agg::N` of the group.
     pub(super) aggregates: Vec<Aggregate>,

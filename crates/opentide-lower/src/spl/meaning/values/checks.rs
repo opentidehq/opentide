@@ -851,15 +851,16 @@ spec fn calls3(e: Expr, name: Text, a: Expr, b: Expr, c: Expr) -> bool {
     e.says matches Says::Call(n, ps) && n@ == name && ps@ == seq![a, b, c]
 }
 
+/// What a call gives, by the values of its arguments as they stand.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn lemma_call1(on: On, e: Expr, name: Text, a: Expr)
+proof fn lemma_called(on: On, e: Expr, name: Text, written: Seq<Expr>)
     requires
-        calls1(e, name, a),
+        e.says matches Says::Call(n, ps) && n@ == name && ps@ == written,
         name != "mvfilter"@,
         name != "mvmap"@,
     ensures
-        made(on, e) == settled(on.cols, e, call_made(on, name, seq![made(on, a)], seq![a])),
+        made(on, e) == settled(on.cols, e, call_made(on, name, super::parts_made(on, e), written)),
 {
     hide(super::macro_name);
     hide(super::macro_args);
@@ -885,12 +886,67 @@ proof fn lemma_call1(on: On, e: Expr, name: Text, a: Expr)
     hide(super::first_type);
     hide(super::mapped);
     assert(made(on, e) == settled(on.cols, e, super::call_of(on, e)));
-    assert(super::parts_made(on, e) =~= seq![made(on, a)]);
-    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), seq![a]));
+    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), written));
+}
+
+/// The value of an argument at its place.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
+proof fn lemma_part(on: On, e: Expr, written: Seq<Expr>, i: int)
+    requires
+        e.says matches Says::Call(_, ps) && ps@ == written,
+        0 <= i < written.len(),
+    ensures
+        super::parts_made(on, e).len() == written.len(),
+        super::parts_made(on, e)[i] == made(on, written[i]),
+{
+    hide(super::macro_name);
+    hide(super::macro_args);
+    hide(super::unread_box);
+    hide(super::read_values);
+    hide(super::boxed);
+    hide(super::name_made);
+    hide(super::operators::compared);
+    hide(super::operators::among);
+    hide(super::operators::chained);
+    hide(super::operators::negated);
+    hide(super::element_name);
+    hide(super::typing::known);
+    hide(super::typing::checked);
+    hide(settled);
+    hide(call_made);
+    hide(super::one_field);
+    hide(super::named);
+    hide(super::values_of);
+    hide(super::inside);
+    hide(super::gathered);
+    hide(super::flattened);
+    hide(super::first_type);
+    hide(super::mapped);
 }
 
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(30)]
+proof fn lemma_call1(on: On, e: Expr, name: Text, a: Expr)
+    requires
+        calls1(e, name, a),
+        name != "mvfilter"@,
+        name != "mvmap"@,
+    ensures
+        made(on, e) == settled(on.cols, e, call_made(on, name, seq![made(on, a)], seq![a])),
+{
+    hide(made);
+    hide(settled);
+    hide(call_made);
+    hide(super::parts_made);
+    let written = seq![a];
+    lemma_called(on, e, name, written);
+    lemma_part(on, e, written, 0);
+    assert(super::parts_made(on, e) =~= seq![made(on, a)]);
+}
+
+#[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_call2(on: On, e: Expr, name: Text, a: Expr, b: Expr)
     requires
         calls2(e, name, a, b),
@@ -903,36 +959,19 @@ proof fn lemma_call2(on: On, e: Expr, name: Text, a: Expr, b: Expr)
             call_made(on, name, seq![made(on, a), made(on, b)], seq![a, b]),
         ),
 {
-    hide(super::macro_name);
-    hide(super::macro_args);
-    hide(super::unread_box);
-    hide(super::read_values);
-    hide(super::boxed);
-    hide(super::name_made);
-    hide(super::operators::compared);
-    hide(super::operators::among);
-    hide(super::operators::chained);
-    hide(super::operators::negated);
-    hide(super::element_name);
-    hide(super::typing::known);
-    hide(super::typing::checked);
+    hide(made);
     hide(settled);
     hide(call_made);
-    hide(super::one_field);
-    hide(super::named);
-    hide(super::values_of);
-    hide(super::inside);
-    hide(super::gathered);
-    hide(super::flattened);
-    hide(super::first_type);
-    hide(super::mapped);
-    assert(made(on, e) == settled(on.cols, e, super::call_of(on, e)));
+    hide(super::parts_made);
+    let written = seq![a, b];
+    lemma_called(on, e, name, written);
+    lemma_part(on, e, written, 0);
+    lemma_part(on, e, written, 1);
     assert(super::parts_made(on, e) =~= seq![made(on, a), made(on, b)]);
-    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), seq![a, b]));
 }
 
 #[verifier::spinoff_prover]
-#[verifier::rlimit(40)]
+#[verifier::rlimit(30)]
 proof fn lemma_call3(on: On, e: Expr, name: Text, a: Expr, b: Expr, c: Expr)
     requires
         calls3(e, name, a, b, c),
@@ -945,32 +984,16 @@ proof fn lemma_call3(on: On, e: Expr, name: Text, a: Expr, b: Expr, c: Expr)
             call_made(on, name, seq![made(on, a), made(on, b), made(on, c)], seq![a, b, c]),
         ),
 {
-    hide(super::macro_name);
-    hide(super::macro_args);
-    hide(super::unread_box);
-    hide(super::read_values);
-    hide(super::boxed);
-    hide(super::name_made);
-    hide(super::operators::compared);
-    hide(super::operators::among);
-    hide(super::operators::chained);
-    hide(super::operators::negated);
-    hide(super::element_name);
-    hide(super::typing::known);
-    hide(super::typing::checked);
+    hide(made);
     hide(settled);
     hide(call_made);
-    hide(super::one_field);
-    hide(super::named);
-    hide(super::values_of);
-    hide(super::inside);
-    hide(super::gathered);
-    hide(super::flattened);
-    hide(super::first_type);
-    hide(super::mapped);
-    assert(made(on, e) == settled(on.cols, e, super::call_of(on, e)));
+    hide(super::parts_made);
+    let written = seq![a, b, c];
+    lemma_called(on, e, name, written);
+    lemma_part(on, e, written, 0);
+    lemma_part(on, e, written, 1);
+    lemma_part(on, e, written, 2);
     assert(super::parts_made(on, e) =~= seq![made(on, a), made(on, b), made(on, c)]);
-    assert(super::call_of(on, e) == call_made(on, name, super::parts_made(on, e), seq![a, b, c]));
 }
 
 /// A list without times is as it was once settled.
@@ -2385,6 +2408,19 @@ proof fn lemma_l_inside_two_mvmaps(on: On, l: Expr, x: Value, y: Value)
     lemma_name(inner, l, "l"@, Value::List(b_a_b()));
 }
 
+/// `mvcount` is the list calls' `count`.
+#[verifier::spinoff_prover]
+proof fn lemma_given_mvcount(m: Made, l: Expr)
+    ensures
+        super::super::calls::lists::given("mvcount"@, seq![m], seq![l]) == Some(
+            super::super::calls::lists::count(m),
+        ),
+{
+    hide(super::super::calls::lists::count);
+    reveal_strlit("mvindex");
+    reveal_strlit("mvcount");
+}
+
 /// `mvcount` of a list of three is 3.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
@@ -2399,10 +2435,10 @@ proof fn lemma_mvcount_of_the_list(on: On, l: Expr)
 {
     hide(made);
     hide(settled);
+    hide(super::super::calls::lists::given);
     lemma_mvcount();
     lemma_dispatch(on, "mvcount"@, seq![made(on, l)], seq![l]);
-    reveal_strlit("mvindex");
-    reveal_strlit("mvcount");
+    lemma_given_mvcount(made(on, l), l);
 }
 
 /// Fault 10 of #5244: in `mvmap(l, mvmap(m, mvcount(l)))` the inner `mvmap` has an

@@ -150,7 +150,8 @@ impl Kql<'_> {
             Known::Iff => self.iff(args, row),
             Known::Coalesce => self.coalesce(args, row),
             Known::ColumnIfExists => self.column_if_exists(args, row),
-            Known::Round => self.round(name, args, row),
+            // The rows of the profile say it, as for any function they have.
+            Known::Round => None,
             Known::Bin => self.bin(name, args, row),
             Known::RowNumber | Known::Prev | Known::Next | Known::RowCumsum => {
                 self.windowed(known, args, row)
@@ -318,7 +319,7 @@ impl Kql<'_> {
             return None;
         }
         let (terms, types) = self.terms(args, row);
-        let (made, ty) = calls::coalesced(terms, &types)?;
+        let (made, ty) = calls::coalesced(self.s.profile, terms, &types)?;
         Some(Expressed::Value(made, ty))
     }
 
@@ -337,18 +338,6 @@ impl Kql<'_> {
             return Some(Expressed::Value(other, ty));
         }
         let made = calls::either_column(self.s.profile, &name, row.side, other);
-        Some(Expressed::Value(made, ty))
-    }
-
-    /// `round(x, n)`. The value is read once: a call in a call would double with
-    /// each level.
-    fn round(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.len() != 2 {
-            return None;
-        }
-        let value = self.term(args[0], row);
-        let digits = self.term(args[1], row).0;
-        let (made, ty) = calls::rounded(self.s.profile, name, value, digits);
         Some(Expressed::Value(made, ty))
     }
 
@@ -769,6 +758,7 @@ impl Kql<'_> {
             return self.undefined(name, at);
         };
         if !self.may_expand() {
+            self.s.too_large(at);
             return self.undefined(unlabelled(name), at);
         }
         self.enter(name, at);

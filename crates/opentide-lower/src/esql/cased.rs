@@ -9,12 +9,16 @@ use opentide_esql::reading::{Compare, Expr, Like, Says};
 use super::cased_proof::{
     agrees_cased, argument, ascii_text, cased_said, casing_of, casing_side, in_case_of,
     lemma_ascii_push, lemma_cased_test, lemma_reads_under, lemma_reads_under_step,
-    lemma_recased_asked, lemma_recased_dressed, lemma_recased_text, lemma_two_box, reads_proved,
-    reads_under,
+    lemma_recased_asked, lemma_recased_asked_not, lemma_recased_dressed, lemma_recased_text,
+    lemma_two_box, reads_proved, reads_under,
 };
 use super::compared::test;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{lemma_box_asks, single_test, terms_of, tests_these};
+#[cfg(verus_keep_ghost)]
+use super::compared_said::{
+    lemma_none_beside, lemma_none_guard, lemma_none_taken, reads_no_casing,
+};
 use super::condition::negated_if;
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
@@ -23,9 +27,18 @@ use super::condition_proof::{
 };
 use super::expr::{Lower, Stands, constant, pure};
 #[cfg(verus_keep_ghost)]
-use super::fits::{compare_of, covered, fits, keeps, proved, steady, truth_of, written_only};
+use super::fits::{
+    compare_of, covered, fits, gives_constant, keeps, proved, steady, truth_of, written_only,
+};
 #[cfg(verus_keep_ghost)]
 use super::fits::{said_of, steady_under};
+#[cfg(verus_keep_ghost)]
+use super::like_proof::{
+    asks_a_value, each_ascii, every_of, in_the_case_of, lemma_every_none, lemma_filter_push,
+    lemma_like_cased_one, lemma_like_present_all, lemma_like_proved, lemma_like_tested_all,
+    lemma_plain_push, lemma_read_as, lemma_stars_push, like_ready, plain_like, plain_text, read_as,
+    regex_all, special, stars_only, views,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
@@ -49,12 +62,18 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Value;
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 /// Why what `TO_LOWER` or `TO_UPPER` reads is left out.
 #[verus_verify]
 const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in the other";
+
+verus! {
+
+broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+
+} // verus!
 
 #[verus_verify]
 impl Lower<'_> {
@@ -157,13 +176,17 @@ impl Lower<'_> {
     /// `x` and ignores the letter case of ASCII, and where the text is in the
     /// other case it answers without a comparison: `==` is false, and `!=`, which
     /// it makes of a `NOT` before that, asks whether `x` has a value.
-    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[verus_verify(spinoff_prover, rlimit(100))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
             r matches Some(p) ==> (compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
                 ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+            // Where nothing is made of it, the engine reads no casing in the comparison,
+            // bar the one that an `OR` of equalities computes.
+            r is None ==> reads_no_casing(operator, *left, *right, stands.several, under_not),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn recased(
         &mut self,
         expr: &Expr,
@@ -173,58 +196,203 @@ impl Lower<'_> {
         under_not: bool,
         stands: Stands,
     ) -> Option<Predicate> {
-        if stands.several || !matches!(operator, Compare::Eq | Compare::Ne) {
+        // An `OR` of equalities is one `IN`, whose casing the engine computes
+        // (`stands.several`); under a `NOT` it is read as where it stands alone.
+        if (stands.several && !under_not && matches!(operator, Compare::Eq))
+            || !matches!(operator, Compare::Eq | Compare::Ne)
+        {
+            proof! { lemma_none_guard(operator, *left, *right, stands.several, under_not); }
             return None;
         }
         // A side that names no column is what the other is compared with, also
         // where it is a casing itself: `TO_LOWER(s) == TO_LOWER("K")`.
-        let (read, lower, says) = match (self.cased(left), self.cased(right)) {
-            (Some((read, lower)), other) if other.is_none() || !right.has_name => {
-                (read, lower, right)
+        let cased_left = self.cased(left);
+        let cased_right = self.cased(right);
+        let take_right = cased_left.is_some() && (cased_right.is_none() || !right.has_name);
+        let take_left =
+            !take_right && cased_right.is_some() && (cased_left.is_none() || !left.has_name);
+        let (read, lower, says) = match (cased_left, cased_right) {
+            (Some((read, lower)), _) if take_right => (read, lower, right),
+            (_, Some((read, lower))) if take_left => (read, lower, left),
+            _ => {
+                proof! { lemma_none_taken(operator, *left, *right, stands.several, under_not); }
+                return None;
             }
-            (other, Some((read, lower))) if other.is_none() || !left.has_name => {
-                (read, lower, left)
-            }
-            _ => return None,
         };
         proof_decl! {
             let ghost before = *self;
             let ghost whole = Stands { under_not, ..stands };
             let ghost casing = casing_side(*left, *right);
         }
+        if let Some(text) = self.string(says) {
+            return Some(self.equal_text(
+                expr, operator, left, right, read, lower, says, &text, under_not, stands,
+            ));
+        }
+        // The engine compares with that too, and not with the computed
+        // casing, so it is asked the comparison as the query writes it.
+        // The box is at the comparison, so it holds every part of it.
+        if !matches!(says.says, Says::Null) && !says.has_name {
+            return Some(
+                self.asked_comparison(expr, operator, left, right, says, under_not, stands),
+            );
+        }
+        proof! {
+            if take_right {
+                lemma_none_beside(operator, *left, *right, *left, *right, stands.several, under_not);
+            } else {
+                lemma_none_beside(operator, *right, *left, *left, *right, stands.several, under_not);
+            }
+        }
+        None
+    }
+
+    /// A casing compared with a text, which the engine compares with `read`
+    /// and not with the computed casing (`equal_in_case`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the contract names the parts of the comparison"
+    )]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            operator is Eq || operator is Ne,
+            (casing_side(*left, *right) == *left && *says == *right)
+                || (casing_side(*left, *right) == *right && *says == *left),
+            !stands.several || under_not || !(operator is Eq),
+            !meaning::is_casing(*says) || !says.has_name,
+            meaning::is_casing(casing_side(*left, *right)),
+            casing_of(casing_side(*left, *right), lower),
+            reads_under(casing_side(*left, *right), *read),
+            !meaning::is_casing(*read),
+            meaning::text_literal(*says) == Some(text@),
+        ensures
+            keeps(*old(self), *final(self)),
+            compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names them")
+    )]
+    fn equal_text(
+        &mut self,
+        expr: &Expr,
+        operator: Compare,
+        left: &Expr,
+        right: &Expr,
+        read: &Expr,
+        lower: bool,
+        says: &Expr,
+        text: &str,
+        under_not: bool,
+        stands: Stands,
+    ) -> Predicate {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost casing = casing_side(*left, *right);
+        }
         let differ = matches!(operator, Compare::Ne);
-        let of = match self.string(says) {
-            Some(text) => {
-                let of = self.equal_in_case(read, lower, &text, differ, under_not, stands);
-                proof! {
-                    if reads_proved(casing) {
-                        assert(proved(*read));
-                        lemma_recased_text(before, of, *expr, operator, *left, *right, casing, *says, *read, lower, differ, text@, under_not, stands);
+        let of = self.equal_in_case(read, lower, text, differ, under_not, stands);
+        proof! {
+            if reads_proved(casing) {
+                assert(proved(*read));
+                lemma_recased_text(before, of, *expr, operator, *left, *right, casing, *says, *read, lower, differ, text@, under_not, stands);
+            }
+        }
+        proof_decl! { let ghost made = of; }
+        let r = of.at(self.s.place(expr.at), self.s.via());
+        proof! {
+            assert forall|w: World, at: Scope, t: Truth|
+                #![trigger stays_truth(w, made, at, t)]
+                stays_truth(w, made, at, t) implies stays_truth(w, r, at, t) by {
+                lemma_stays_dressed(w, r, made, at, t);
+            }
+            if reads_proved(casing) {
+                lemma_recased_dressed(before, r, made, *expr, operator, *left, *right, under_not, stands);
+            }
+        }
+        r
+    }
+
+    /// The comparison of a casing with what is no text and names no column, as
+    /// the query writes it, which the engine compares with and not with the
+    /// computed casing: a box at the comparison, which holds every part of it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the contract names the parts of the comparison"
+    )]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        requires
+            operator is Eq || operator is Ne,
+            (casing_side(*left, *right) == *left && *says == *right)
+                || (casing_side(*left, *right) == *right && *says == *left),
+            meaning::is_casing(casing_side(*left, *right)),
+            meaning::text_literal(*says) is None,
+            !(says.says is Null),
+            !says.has_name,
+        ensures
+            keeps(*old(self), *final(self)),
+            compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names them")
+    )]
+    fn asked_comparison(
+        &mut self,
+        expr: &Expr,
+        operator: Compare,
+        left: &Expr,
+        right: &Expr,
+        says: &Expr,
+        under_not: bool,
+        stands: Stands,
+    ) -> Predicate {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost casing = casing_side(*left, *right);
+        }
+        let of = if under_not {
+            // The engine reads the `NOT` before the comparison: it asks the box of
+            // `NOT` and the comparison, which the `not` of this gives back.
+            let asked = self.opaque_not(expr);
+            proof_decl! { let ghost boxed = asked.term; }
+            let term = asked.term.at(self.s.place(expr.at), self.s.via());
+            proof_decl! { let ghost placed = term; }
+            let there = Predicate::truth(term);
+            proof_decl! { let ghost truth = there; }
+            let of = Predicate::not(there);
+            proof! {
+                assert forall|p: means::Predicate| #[trigger] crate::made::says(truth.formal(), p) implies (p matches means::Predicate::Truth(x)
+                    && says_term(boxed.formal(), x)) by {
+                    if let means::Predicate::Truth(x) = p {
+                        lemma_dressed_term(placed.formal(), boxed.formal(), x);
                     }
                 }
-                of
+                lemma_recased_asked_not(before, of, truth, boxed, *expr, operator, *left, *right, casing, *says, stands);
             }
-            // The engine compares with that too, and not with the computed
-            // casing, so it is asked the comparison as the query writes it.
-            // The box is at the comparison, so it holds every part of it.
-            None if !matches!(says.says, Says::Null) && !says.has_name => {
-                let asked = self.opaque(expr);
-                proof_decl! { let ghost boxed = asked.term; }
-                let term = asked.term.at(self.s.place(expr.at), self.s.via());
-                proof_decl! { let ghost placed = term; }
-                let of = Predicate::truth(term);
-                proof! {
-                    assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
-                        && says_term(boxed.formal(), x)) by {
-                        if let means::Predicate::Truth(x) = p {
-                            lemma_dressed_term(placed.formal(), boxed.formal(), x);
-                        }
+            of
+        } else {
+            let asked = self.opaque(expr);
+            proof_decl! { let ghost boxed = asked.term; }
+            let term = asked.term.at(self.s.place(expr.at), self.s.via());
+            proof_decl! { let ghost placed = term; }
+            let of = Predicate::truth(term);
+            proof! {
+                assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
+                    && says_term(boxed.formal(), x)) by {
+                    if let means::Predicate::Truth(x) = p {
+                        lemma_dressed_term(placed.formal(), boxed.formal(), x);
                     }
-                    lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
                 }
-                of
+                lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
             }
-            None => return None,
+            of
         };
         proof_decl! { let ghost made = of; }
         let r = of.at(self.s.place(expr.at), self.s.via());
@@ -238,12 +406,13 @@ impl Lower<'_> {
                 lemma_recased_dressed(before, r, made, *expr, operator, *left, *right, under_not, stands);
             }
         }
-        Some(r)
+        r
     }
 
     /// Whether what `read` gives, in the case the call puts it in, is a text.
     /// What `under_not` gives stands under a `not`.
     #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_verify(spinoff_prover)]
     #[verus_spec(r =>
         ensures
@@ -255,6 +424,7 @@ impl Lower<'_> {
                     && agrees_cased(q, casing, meaning::value(q, *read), says@, lower)
                     ==> stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, *read), says@, differ, under_not)),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     pub(super) fn equal_in_case(
         &mut self,
         read: &Expr,
@@ -404,12 +574,15 @@ impl Lower<'_> {
     }
 
     /// `LIKE` and `RLIKE`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(100))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
+            (expr.says == Says::Like(*like)) && like_ready(*expr)
+                ==> truth_of(*old(self), r, *expr, Stands { under_not, ..stands }),
     )]
+    #[expect(clippy::manual_let_else, reason = "Verus reads no `let … else`")]
     pub(super) fn like(
         &mut self,
         expr: &Expr,
@@ -417,27 +590,79 @@ impl Lower<'_> {
         under_not: bool,
         stands: Stands,
     ) -> Predicate {
-        let patterns = self.strings(&like.patterns);
-        if let Some(of) = self.like_cased(like, patterns.as_ref(), under_not, stands) {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = Stands { under_not, ..stands };
+            let ghost mine = expr.says == Says::Like(*like) && like_ready(*expr);
+        }
+        let patterns = self.strings(like.patterns.as_slice());
+        proof! {
+            if patterns is Some {
+                let ps = patterns->Some_0;
+                assert(views(ps@).len() == ps@.len());
+                assert(read_as(*like, views(ps@)));
+            }
+        }
+        let cased = self.like_cased(expr, like, patterns.as_ref(), under_not, stands);
+        if let Some(of) = cased {
             return of;
         }
-        let of = self.value(&like.of, stands);
-        let Some(patterns) = patterns else {
-            return self.like_computed(expr, like, of, stands);
-        };
-        let every = every_text(&patterns, like.is_regex);
-        if every.is_none() {
-            let mut args = vec![of.term];
-            let mut i = 0;
-            while i < patterns.len() {
-                args.push(Term::text(&patterns[i]));
-                i += 1;
-            }
-            let of = Predicate::truth(Term::boxed(pure("RLIKE", args)));
-            return negated_if(like.is_not, of);
+        proof_decl! {
+            let ghost held = *self;
         }
-        if matches!(every, Some(true)) {
-            return negated_if(like.is_not, Predicate::present(of.term));
+        proof! {
+            if mine {
+                lemma_like_proved(*expr, *like);
+                assert(!meaning::is_casing(*like.of) || (whole.several && !whole.under_not));
+            }
+        }
+        let of = self.value(&like.of, stands);
+        proof_decl! { let ghost given = of; }
+        let patterns = match patterns {
+            Some(patterns) => patterns,
+            None => {
+                proof! {
+                    if mine {
+                        lemma_like_proved(*expr, *like);
+                        assert(forall|i: int| 0 <= i < like.patterns@.len() ==> meaning::text_literal(#[trigger] like.patterns@[i]) is Some);
+                        assert(false);
+                    }
+                }
+                return self.like_computed(expr, like, of, stands);
+            }
+        };
+        proof_decl! {
+            let ghost pats = views(patterns@);
+            let ghost regex = like.is_regex;
+        }
+        let every = every_text(patterns.as_slice(), like.is_regex);
+        if every.is_none() {
+            proof! {
+                if mine {
+                    lemma_like_proved(*expr, *like);
+                    assert(every == every_of(pats, regex, pats.len() as nat));
+                    lemma_every_none(pats, regex, pats.len() as nat);
+                    let i = choose|i: int| 0 <= i < pats.len() && regex_all(pats[i]) is None;
+                    assert(meaning::text_literal(like.patterns@[i]) == Some(pats[i]));
+                    assert(regex_all(meaning::text_literal(like.patterns@[i])->0) is Some);
+                    assert(false);
+                }
+            }
+            return like_unread(of, like, patterns.as_slice());
+        }
+        if every == Some(true) {
+            let there_is = Predicate::present(of.term);
+            proof_decl! { let ghost present = there_is; }
+            let r = negated_if(like.is_not, there_is);
+            proof! {
+                if mine {
+                    lemma_like_proved(*expr, *like);
+                    lemma_like_present_all(
+                        before, held, *expr, *like, whole, stands, given, present, r, pats, every,
+                    );
+                }
+            }
+            return r;
         }
         let op = if like.is_regex {
             let case = Choice::of(Case::Exact);
@@ -445,18 +670,50 @@ impl Lower<'_> {
         } else {
             Op::Glob(Choice::of(Case::Exact), Wildcards::StarMark)
         };
-        let of = test(of, op, texts(&patterns));
-        if like.is_not { of.negated() } else { of }
+        proof_decl! { let ghost asked_for = op; }
+        let values = texts(patterns.as_slice());
+        proof_decl! { let ghost vals = values@; }
+        let tested = test(of, op, values);
+        proof_decl! { let ghost made = tested; }
+        let r = negated_if(like.is_not, tested);
+        proof! {
+            if mine {
+                lemma_like_proved(*expr, *like);
+                lemma_like_tested_all(
+                    before, held, *expr, *like, whole, stands, given, made, r, asked_for, vals,
+                    patterns@, every,
+                );
+            }
+        }
+        r
     }
 
     /// The texts that some expressions are, where each is one.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn strings(&self, parts: &[Expr]) -> Option<Vec<String>> {
-        let mut texts = Vec::new();
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            (r is Some) == (forall|i: int|
+                0 <= i < parts@.len() ==> meaning::text_literal(#[trigger] parts@[i]) is Some),
+            r matches Some(texts) ==> texts@.len() == parts@.len() && forall|i: int|
+                0 <= i < parts@.len() ==> meaning::text_literal(#[trigger] parts@[i])
+                    == Some(texts@[i]@),
+    )]
+    #[expect(clippy::question_mark, reason = "Verus reads no `?`")]
+    pub(super) fn strings(&self, parts: &[Expr]) -> Option<Vec<String>> {
+        let mut texts: Vec<String> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts@.len(),
+                texts@.len() == i,
+                forall|j: int| 0 <= j < i ==> meaning::text_literal(#[trigger] parts@[j]) == Some(texts@[j]@),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
-            texts.push(self.string(&parts[i])?);
+            match self.string(&parts[i]) {
+                Some(text) => texts.push(text),
+                None => return None,
+            }
             i += 1;
         }
         Some(texts)
@@ -464,7 +721,11 @@ impl Lower<'_> {
 
     /// A `LIKE` of patterns that the engine cannot read: a box.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     fn like_computed(&mut self, expr: &Expr, like: &Like, of: Val, stands: Stands) -> Predicate {
         let mut args = vec![of.term];
         let mut i = 0;
@@ -478,45 +739,107 @@ impl Lower<'_> {
         negated_if(like.is_not, of)
     }
 
-    /// `LIKE` of a `TO_LOWER` or a `TO_UPPER` with patterns the query writes.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// `LIKE` of a `TO_LOWER` or a `TO_UPPER` with patterns the query writes. A
+    /// pattern of plain characters, or several that are one text, is `==`
+    /// (`ReplaceRegexMatch.java`), which ignores the case of ASCII, where a pattern
+    /// with a meaning is an automaton, which folds as Unicode does.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_verify(spinoff_prover, rlimit(100))]
+    #[verus_spec(r =>
+        requires
+            patterns matches Some(ps) ==> read_as(*like, views(ps@)),
+            patterns is None ==> !meaning::patterns_read(*like),
+        ensures
+            keeps(*old(self), *final(self)),
+            r is Some ==> meaning::is_casing(*like.of),
+            (expr.says == Says::Like(*like) && like_ready(*expr)) ==> (r matches Some(p)
+                ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+            r is None && meaning::is_casing(*like.of) && plain_like(*like)
+                ==> stands.several && !under_not,
+    )]
+    #[expect(
+        clippy::question_mark,
+        clippy::manual_let_else,
+        reason = "Verus reads neither `?` nor `let … else`"
+    )]
     fn like_cased(
         &mut self,
+        expr: &Expr,
         like: &Like,
         patterns: Option<&Vec<String>>,
         under_not: bool,
         stands: Stands,
     ) -> Option<Predicate> {
-        let patterns = patterns?;
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = Stands { under_not, ..stands };
+            let ghost mine = expr.says == Says::Like(*like) && like_ready(*expr);
+        }
+        let _ = expr;
+        let patterns = match patterns {
+            Some(patterns) => patterns,
+            None => return None,
+        };
+        let plain = one_plain(patterns.as_slice(), like.is_regex);
         // An `IN` of several texts computes the call.
-        if stands.several && one_plain(patterns, like.is_regex).is_some() {
+        if stands.several && !under_not && plain.is_some() {
             return None;
         }
-        let (read, lower) = self.cased(&like.of)?;
-        self.like_in_case(read, lower, patterns, like, under_not, stands)
+        let (read, lower) = match self.cased(&like.of) {
+            Some(cased) => cased,
+            None => return None,
+        };
+        match plain {
+            Some(only) => {
+                let r =
+                    self.equal_in_case(read, lower, only.as_str(), like.is_not, under_not, stands);
+                proof! {
+                    if mine {
+                        lemma_like_proved(*expr, *like);
+                        lemma_read_as(*like, views(patterns@));
+                        assert(only@ == meaning::pattern_texts(*like)[0]);
+                        assert(proved(*read));
+                        lemma_like_cased_one(before, *expr, *like, whole, stands, *read, lower, r);
+                    }
+                }
+                Some(r)
+            }
+            None => {
+                proof! {
+                    if plain_like(*like) {
+                        lemma_read_as(*like, views(patterns@));
+                        assert(patterns@.len() > 0);
+                        assert(plain_text(patterns@[0]@, like.is_regex));
+                        assert forall|i: int| 0 <= i < patterns@.len() implies (#[trigger] patterns@[i])@ == patterns@[0]@ by {
+                            assert(meaning::pattern_texts(*like)[i] == views(patterns@)[i]);
+                        }
+                        assert(false);
+                    }
+                }
+                self.like_in_case(read, lower, patterns.as_slice(), like, under_not, stands)
+            }
+        }
     }
 
     /// `LIKE` and `RLIKE` of a `TO_LOWER` or a `TO_UPPER`. `None` where the
     /// engine computes the call.
     // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     fn like_in_case(
         &mut self,
         read: &Expr,
         lower: bool,
         patterns: &[String],
         like: &Like,
-        under_not: bool,
+        _under_not: bool,
         stands: Stands,
     ) -> Option<Predicate> {
         let (negated, regex) = (like.is_not, like.is_regex);
         if all_in_other_case(patterns, lower) {
-            // A pattern of plain characters is `==`.
-            if patterns.len() == 1 && is_plain(&patterns[0], regex) {
-                let only = &patterns[0];
-                return Some(self.equal_in_case(read, lower, only, negated, under_not, stands));
-            }
             // Nothing reads what the letters are changed of.
             self.s.leave_out(read.outer, IN_THE_OTHER_CASE);
             return Some(negated_if(negated, Predicate::literal(Truth::False)));
@@ -550,16 +873,47 @@ impl Lower<'_> {
     }
 }
 
+/// `LIKE` of patterns that the automaton of the engine does not tell: a box of the
+/// value and the patterns.
+// unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        true,
+)]
+fn like_unread(of: Val, like: &Like, patterns: &[String]) -> Predicate {
+    let mut args = vec![of.term];
+    let mut i = 0;
+    while i < patterns.len() {
+        args.push(Term::text(&patterns[i]));
+        i += 1;
+    }
+    let of = Predicate::truth(Term::boxed(pure("RLIKE", args)));
+    negated_if(like.is_not, of)
+}
+
 /// The one text that each of some patterns is, where each is that same text of
 /// itself.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        (r is Some) == (patterns@.len() > 0 && plain_text(patterns@[0]@, regex)
+            && forall|i: int| 0 <= i < patterns@.len() ==> (#[trigger] patterns@[i])@ == patterns@[0]@),
+        r matches Some(t) ==> t@ == patterns@[0]@,
+)]
 fn one_plain(patterns: &[String], regex: bool) -> Option<String> {
-    if patterns.is_empty() || !is_plain(&patterns[0], regex) {
+    if patterns.is_empty() || !is_plain(patterns[0].as_str(), regex) {
         return None;
     }
     let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= patterns@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] patterns@[j])@ == patterns@[0]@,
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if patterns[i] != patterns[0] {
+        if patterns[i].as_str() != patterns[0].as_str() {
             return None;
         }
         i += 1;
@@ -568,25 +922,59 @@ fn one_plain(patterns: &[String], regex: bool) -> Option<String> {
 }
 
 /// The patterns that are in the case that the call puts a text in.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        views(r@) == in_the_case_of(views(patterns@), lower),
+)]
 fn in_the_case(patterns: &[String], lower: bool) -> Vec<String> {
     let mut kept = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            views(kept@) == in_the_case_of(views(patterns@.take(i as int)), lower),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if in_case(&patterns[i], lower) {
+        proof_decl! { let ghost old_kept = kept@; }
+        if in_case(patterns[i].as_str(), lower) {
             kept.push(patterns[i].clone());
+        }
+        proof! {
+            let n = i as int;
+            let before = views(patterns@.take(n));
+            assert(patterns@.take(n + 1) =~= patterns@.take(n).push(patterns@[n]));
+            assert(views(patterns@.take(n + 1)) =~= before.push(patterns@[n]@));
+            lemma_filter_push(before, patterns@[n]@, |p: Text| in_case_of(p, lower));
+            if in_case_of(patterns@[n]@, lower) {
+                assert(views(kept@) =~= views(old_kept).push(patterns@[n]@));
+            } else {
+                assert(kept@ == old_kept);
+            }
         }
         i += 1;
     }
+    proof! { assert(patterns@.take(patterns@.len() as int) =~= patterns@); }
     kept
 }
 
 /// Whether every pattern is of ASCII alone.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == each_ascii(patterns@, patterns@.len() as int),
+)]
 fn all_ascii(patterns: &[String]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            each_ascii(patterns@, i as int),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if !patterns[i].is_ascii() {
+        if !ascii_only(patterns[i].as_str()) {
             return false;
         }
         i += 1;
@@ -595,10 +983,30 @@ fn all_ascii(patterns: &[String]) -> bool {
 }
 
 /// Each pattern as a constant.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r@.len() == patterns@.len(),
+        forall|i: int| 0 <= i < patterns@.len() ==> gives_constant(
+            #[trigger] r@[i],
+            Constant::Text(patterns@[i]),
+            Ty::Text,
+        ),
+)]
 fn texts(patterns: &[String]) -> Vec<Val> {
     let mut values = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            values@.len() == i,
+            forall|j: int| 0 <= j < i ==> gives_constant(
+                #[trigger] values@[j],
+                Constant::Text(patterns@[j]),
+                Ty::Text,
+            ),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
         values.push(constant(Constant::Text(patterns[i].clone()), Ty::Text));
         i += 1;
@@ -632,20 +1040,32 @@ fn glob_ignoring_case(patterns: Vec<String>, alone: bool) -> Option<(Op, Vec<Str
 
 /// Whether one of some patterns asks only for a value; `None` where nobody
 /// reads that of a regular expression.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == every_of(views(patterns@), regex, patterns@.len()),
+)]
 fn every_text(patterns: &[String], regex: bool) -> Option<bool> {
     let mut every = Some(false);
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            every == every_of(views(patterns@), regex, i as nat),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
         let one = if regex {
-            every_of_regex(&patterns[i])
+            every_of_regex(patterns[i].as_str())
         } else {
-            Some(any_text(&patterns[i]))
+            Some(any_text(patterns[i].as_str()))
         };
-        every = match (every, one) {
-            (Some(true), _) | (_, Some(true)) => Some(true),
-            (Some(false), Some(false)) => Some(false),
-            _ => None,
+        every = if every == Some(true) || one == Some(true) {
+            Some(true)
+        } else if every == Some(false) && one == Some(false) {
+            Some(false)
+        } else {
+            None
         };
         i += 1;
     }
@@ -653,30 +1073,59 @@ fn every_text(patterns: &[String], regex: bool) -> Option<bool> {
 }
 
 /// Whether a regular expression matches every text, where that is read.
+// unproved(library): `opentide_lucene` builds the automaton and walks it
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == regex_all(pattern@),
+)]
 fn every_of_regex(pattern: &str) -> Option<bool> {
     opentide_lucene::regexp::matches_everything(pattern)
 }
 
 /// Whether `LIKE` of this pattern asks only for a value.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == stars_only(pattern@),
+)]
 fn any_text(pattern: &str) -> bool {
-    let bytes = pattern.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'*' {
-            return false;
+    let mut stars = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == pattern@,
+            stars == (forall|i: int| 0 <= i < iter.index() ==> (#[trigger] pattern@[i]) == '*'),
+    ))]
+    for c in pattern.chars() {
+        if c != '*' {
+            stars = false;
         }
-        i += 1;
+        proof! {
+            let n = iter.index() as int;
+            assert(pattern@.take(n + 1) =~= pattern@.take(n).push(c));
+            lemma_stars_push(pattern@.take(n), c);
+            assert forall|i: int| 0 <= i < n implies pattern@.take(n)[i] == pattern@[i] by {}
+        }
     }
-    !bytes.is_empty()
+    stars && !pattern.is_empty()
 }
 
 /// Whether no pattern is in the case that the call puts a text in.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == forall|i: int| 0 <= i < patterns@.len() ==> !in_case_of((#[trigger] patterns@[i])@, lower),
+)]
 fn all_in_other_case(patterns: &[String], lower: bool) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= patterns@.len(),
+            forall|j: int| 0 <= j < i ==> !in_case_of((#[trigger] patterns@[j])@, lower),
+        decreases patterns@.len() - i,
+    ))]
     while i < patterns.len() {
-        if in_case(&patterns[i], lower) {
+        if in_case(patterns[i].as_str(), lower) {
             return false;
         }
         i += 1;
@@ -685,15 +1134,61 @@ fn all_in_other_case(patterns: &[String], lower: bool) -> bool {
 }
 
 /// Whether a pattern is a text of itself: no character of it has a meaning.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == plain_text(pattern@, regex),
+)]
 pub(super) fn is_plain(pattern: &str, regex: bool) -> bool {
+    let mut plain = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == pattern@,
+            plain == plain_text(pattern@.take(iter.index() as int), regex),
+    ))]
+    for c in pattern.chars() {
+        if is_special(c, regex) {
+            plain = false;
+        }
+        proof! {
+            let n = iter.index() as int;
+            assert(pattern@.take(n + 1) =~= pattern@.take(n).push(c));
+            lemma_plain_push(pattern@.take(n), c, regex);
+        }
+    }
+    proof! { assert(pattern@.take(pattern@.len() as int) =~= pattern@); }
+    plain
+}
+
+/// Whether a character of a pattern has a meaning.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == special(c, regex),
+)]
+fn is_special(c: char, regex: bool) -> bool {
     if regex {
-        !pattern.contains([
-            '.', '?', '+', '*', '|', '{', '}', '[', ']', '(', ')', '"', '\\', '#', '@', '&', '<',
-            '>', '~',
-        ])
+        c == '.'
+            || c == '?'
+            || c == '+'
+            || c == '*'
+            || c == '|'
+            || c == '{'
+            || c == '}'
+            || c == '['
+            || c == ']'
+            || c == '('
+            || c == ')'
+            || c == '"'
+            || c == '\\'
+            || c == '#'
+            || c == '@'
+            || c == '&'
+            || c == '<'
+            || c == '>'
+            || c == '~'
     } else {
-        !pattern.contains(['*', '?', '\\'])
+        c == '*' || c == '?' || c == '\\'
     }
 }
 
@@ -741,7 +1236,7 @@ fn in_case(says: &str, lower: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::in_case;
+    use super::{any_text, every_of_regex, in_case, is_plain, one_plain};
 
     /// What `in_case` is taken to tell (`in_case_of`).
     #[test]
@@ -750,5 +1245,44 @@ mod tests {
         assert!(in_case("K-1", false) && !in_case("k", false));
         // The Kelvin sign is a capital, and no other text becomes it.
         assert!(!in_case("\u{212a}", true) && in_case("\u{212a}", false));
+    }
+
+    /// What `every_of_regex` is taken to tell (`regex_all`): the automaton of a
+    /// pattern takes every text, or it does not.
+    #[test]
+    fn the_automaton_of_a_regular_expression_is_told_by_its_words() {
+        for every in [".*", "(.*)", "a*|.*", ".*.*"] {
+            assert_eq!(every_of_regex(every), Some(true), "{every}");
+        }
+        for some in ["a", "a.*", ".+", "[a-z]*", "ab|cd", "", "a?"] {
+            assert_eq!(every_of_regex(some), Some(false), "{some}");
+        }
+    }
+
+    /// What `LIKE` of a pattern asks only for a value (`stars_only`).
+    #[test]
+    fn a_pattern_of_stars_alone_asks_for_a_value() {
+        assert!(any_text("*") && any_text("***"));
+        assert!(!any_text("") && !any_text("*a") && !any_text("?") && !any_text("a*"));
+    }
+
+    /// Which patterns are the text they are written as (`plain_text`), and a list
+    /// that is one such text (`one_plain`).
+    #[test]
+    fn a_plain_pattern_has_no_character_with_a_meaning() {
+        assert!(is_plain("k-1 \u{212a}", false) && is_plain("k-1 \u{212a}", true));
+        assert!(!is_plain("k*", false) && !is_plain("k?", false) && !is_plain("k\\*", false));
+        assert!(is_plain("k.", false) && !is_plain("k.", true));
+        for meaning in [".?+*|{}[]()\"#@&<>~"] {
+            for c in meaning.chars() {
+                assert!(!is_plain(&format!("a{c}b"), true), "{c}");
+            }
+        }
+        let list = |texts: &[&str]| texts.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        assert_eq!(one_plain(&list(&["k", "k"]), false).as_deref(), Some("k"));
+        assert_eq!(one_plain(&list(&["k"]), true).as_deref(), Some("k"));
+        assert_eq!(one_plain(&list(&["k", "K"]), false), None);
+        assert_eq!(one_plain(&list(&["k*", "k*"]), false), None);
+        assert_eq!(one_plain(&list(&[]), false), None);
     }
 }

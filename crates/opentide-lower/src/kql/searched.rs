@@ -1,17 +1,73 @@
 //! Tests of texts, over terms already made: the string operators, a search of the
 //! whole row, and regular expressions.
 //!
-//! Verus: pending #5243
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Fate, Scope, Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{
+    compare, compared_with, lemma_compared_alone, on_texts, said, test,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{contains, ends as ends_in, fold, has_word, starts};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::{Truth as Said, not};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_lower;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Case as MeansCase, Word as _};
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::is_ascii_chars;
 
-use super::compared::{folds, settled};
+#[cfg(verus_keep_ghost)]
+use super::compared::one_text;
+use super::compared::{folds, has_run_time_list, settled};
 use super::convert::{begins, converted, ends, on_row, text_of, texts_of, without_flag};
 use super::literal;
+#[cfg(verus_keep_ghost)]
+use super::meaning::texts::{
+    Looked, ascii_text, cased, of_texts, on_text as on_text_may, text_of as text_in, text_operator,
+};
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{as_written, asks, converted as value_converted, read_constant};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Asked, loose};
+#[cfg(verus_keep_ghost)]
+use super::own::{constant_in, constant_text};
 use super::rows::{given, made};
 use super::types::Type;
+use crate::called::in_simple_lower_case;
+#[cfg(verus_keep_ghost)]
+use crate::called::{lemma_has_text, lemma_simple, lowered_comes, simple_lower};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    Reads as _, compares, each, lemma_plain_options, lemma_test, plainly, put_in, says, says_term,
+};
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::{May, may_be, not_of};
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::drafts::{lemma_test_may_be, lemma_wider_may_be};
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, just, nothing_own, tried, worth_any};
 use crate::words::{As, Case, Dialect, Elements, Quantor, Span as Whole, Truth, WordPart};
 
 /// A string operator, without the `!` or `not` that negates it.
@@ -37,8 +93,19 @@ pub(super) enum TextOp {
     Regex,
 }
 
-/// The operator that a text is, `None` for one that is none.
+/// The operator that a text is, `None` for one that is none. What it looks for and
+/// whether it counts letter case is what the meaning says of the same name.
+#[verus_spec(r =>
+    ensures
+        r == op_named(plain@),
+        match r {
+            Some(op) => is_looking(op) && plain@ != "~"@ ==> (text_operator(plain@) matches Some((looked, cs, negated))
+                && !negated && looks(op, looked, cs)),
+            None => true,
+        },
+)]
 pub(super) fn text_op(plain: &str) -> Option<TextOp> {
+    proof! { lemma_op_looks(plain@); }
     if plain == "==" {
         Some(TextOp::Equal)
     } else if plain == "=~" || plain == "~" {
@@ -58,6 +125,10 @@ pub(super) fn text_op(plain: &str) -> Option<TextOp> {
 
 /// `contains` and its other names. `like` is an old name of `contains`: `*` and
 /// `%` stand for themselves.
+#[verus_spec(r =>
+    ensures
+        r == contains_named(plain@),
+)]
 fn contains_op(plain: &str) -> Option<TextOp> {
     if plain == "contains" || plain == "like" {
         Some(TextOp::Contains(false))
@@ -69,6 +140,10 @@ fn contains_op(plain: &str) -> Option<TextOp> {
 }
 
 /// `startswith` and `endswith`.
+#[verus_spec(r =>
+    ensures
+        r == end_named(plain@),
+)]
 fn end_op(plain: &str) -> Option<TextOp> {
     if plain == "startswith" {
         Some(TextOp::Prefix(false))
@@ -84,6 +159,10 @@ fn end_op(plain: &str) -> Option<TextOp> {
 }
 
 /// `has`, `hasprefix` and `hassuffix`.
+#[verus_spec(r =>
+    ensures
+        r == word_named(plain@),
+)]
 fn word_op(plain: &str) -> Option<TextOp> {
     if plain == "has" || plain == ":" {
         Some(TextOp::Word(WordPart::Whole, false))
@@ -103,11 +182,36 @@ fn word_op(plain: &str) -> Option<TextOp> {
 }
 
 /// Whether a string operator is written negated.
+#[verus_spec(r =>
+    ensures
+        r == negated_as(written@),
+)]
 fn negates(written: &str) -> bool {
     begins(written, "!") || begins(written, "not")
 }
 
 /// A test of a text with a string operator, which `written` may negate.
+///
+/// What it gives is said of one needle that the query writes, beside a text:
+/// [`said_of_text`] has where.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each way out of the function has its proof beside it"
+)]
+#[verus_spec(r =>
+    requires
+        plainly(tested.0.formal()),
+        forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).0.formal()),
+    ensures
+        values@.len() == 1 && matching is Any ==> text_says(
+            profile.says().rows,
+            op,
+            written@,
+            tested,
+            values@[0],
+            r,
+        ),
+)]
 pub(super) fn on_text(
     profile: &Profile,
     op: TextOp,
@@ -116,14 +220,23 @@ pub(super) fn on_text(
     values: Vec<(Term, Type)>,
     matching: Quantor,
 ) -> Predicate {
+    proof_decl! {
+        let ghost x = tested.0;
+        let ghost tl = tested.1;
+        let ghost input = values@;
+    }
     let negated = negates(written);
     let missing = if negated { Truth::True } else { Truth::False };
     let whole_row = on_row(&tested.0);
     // A dynamic value is a list of them, or else its text.
     let listed = matches!(op, TextOp::Listed) || ends(written, "in~");
+    let run_time = has_run_time_list(&values);
     let values = as_texts(profile, values, listed);
+    proof_decl! { let ghost texts = values@; }
     let Some((operator, searched)) = operator(profile, op, &values) else {
-        return pattern(profile, tested, values, written);
+        let r = pattern(profile, tested, values, written);
+        proof! { lemma_text_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r); }
+        return r;
     };
     // A dynamic null has no text to search, and is not a text without letters.
     let present = if matches!(tested.1, Type::Dyn) && searched && may_have_empty(&values) {
@@ -134,10 +247,79 @@ pub(super) fn on_text(
     if whole_row {
         // Every row has the empty text in it.
         if searched && has_empty_one(&values) {
-            return settled(profile, tested, values, !negated).written(written);
+            let r = settled(profile, tested, values, !negated).written(written);
+            proof! { lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r); }
+            return r;
         }
-        return in_row(tested.0, operator, values, negated).written(written);
+        let r = in_row(tested.0, operator, values, negated).written(written);
+        proof! { lemma_row_unsaid(profile.says().rows, op, written@, (x, tl), input, matching, r); }
+        return r;
     }
+    // A needle that the query writes and that is not of ASCII: Kusto makes both texts
+    // small, each letter by its simple lower case, and compares them as they are.
+    if let Some(exact) = lowered_operator(op, &values) {
+        proof_decl! { let ghost exact_op = exact; }
+        proof_decl! { let ghost here = present; }
+        let term = tested_text(profile, tested, searched, &values);
+        proof_decl! { let ghost read = term; }
+        let small = in_simple_lower_case(term);
+        proof_decl! { let ghost small_read = small; }
+        let wanted = in_simple_lower_case(only_term(values));
+        proof_decl! { let ghost small_wanted = wanted; }
+        let first = Predicate::test(small, exact, one_term(wanted), missing);
+        proof_decl! { let ghost a1 = first.formal(); }
+        let second = first.matching(matching);
+        proof_decl! { let ghost a2 = second.formal(); }
+        let test = second.written(written);
+        proof_decl! { let ghost a3 = test.formal(); }
+        let r = with_present(present, negated, joined(negated, test, None));
+        proof! {
+            reveal(text_says);
+            if values_len_one(input, matching) {
+                assert forall|q: Asked, w: World, at: Scope, a: Comes, s: Text|
+                    #![trigger asks(q, w, at), worth_any(w, x, at, a), needle(w, input[0].0, at, s)]
+                    q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a) && needle(w, input[0].0, at, s)
+                        && said_of_text(q, op, written@, a, (x, tl), input[0], s)
+                    implies may_be(w, r, at, on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s)))) by {
+                    let (looked, cs, neg) = text_operator(written@)->0;
+                    assert(texts[0] == input[0].0);
+                    assert(texts =~= seq![input[0].0]);
+                    assert(one_text(texts, s));
+                    assert(here is None);
+                    assert(!is_ascii_chars(s));
+                    let c = constant_in(x);
+                    let b1 = value_converted(q, a, tl, Type::Str);
+                    assert(as_written(b1, tl, Type::Str, c) == b1);
+                    assert(worth_any(w, read, at, b1));
+                    assert(worth_any(w, small_read, at, lowered_comes(w.env, b1)));
+                    assert(worth_any(w, small_wanted, at, lowered_comes(w.env, just(Value::Str(s)))));
+                    let miss = if neg { Truth::True } else { Truth::False };
+                    assert(!cs);
+                    let means_how = means_of(exact);
+                    lemma_exact_looks(op, exact, looked);
+                    assert(!ascii_text(s)) by {
+                        assert(!is_ascii_chars(s));
+                    }
+                    let tested_may = lowered_comes(w.env, b1);
+                    let wanted_may = lowered_comes(w.env, just(Value::Str(s)));
+                    lemma_text_sides(w, r, small_read, small_wanted, a1, a2, a3, exact, means_how, MeansCase::Exact, miss, neg, at, tested_may, wanted_may);
+                    lemma_lowered_close(q, written@, a, tl, s, looked, neg, means_how, miss);
+                    lemma_wider_may_be(
+                        w,
+                        r,
+                        at,
+                        tried(w.env, w.module.tokenizers, text_shape(means_how, MeansCase::Exact, miss, neg), tested_may, seq![wanted_may]),
+                        on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s))),
+                    );
+                }
+            }
+        }
+        return r;
+    }
+    proof! {
+        assert(values@ == texts);
+    }
+    proof_decl! { let ghost how = operator; }
     let emptied = if matches!(operator, Op::Word(..)) {
         emptied(values, matching, missing)
     } else {
@@ -146,23 +328,136 @@ pub(super) fn on_text(
     let (values, or_empty) = match emptied {
         Emptied::Settled(values) => {
             let test = settled(profile, tested, values, !negated);
-            return with_present(present, negated, test.written(written));
+            let r = with_present(present, negated, test.written(written));
+            proof! { lemma_settled_unsaid(profile.says().rows, op, written@, (x, tl), input, texts, matching, r); }
+            return r;
         }
         Emptied::Left(values, or_empty) => (values, or_empty),
     };
     let term = tested_text(profile, tested, searched, &values);
-    let test = Predicate::test(term, operator, values, missing)
-        .matching(matching)
-        .written(written);
-    with_present(present, negated, joined(negated, test, or_empty))
+    proof_decl! {
+        let ghost read = term;
+        let ghost needles = values@;
+        let ghost open = or_empty;
+        let ghost here = present;
+    }
+    let first = Predicate::test(term, operator, values, missing);
+    proof_decl! { let ghost a1 = first.formal(); }
+    let second = first.matching(matching);
+    // A list made at run time has the elements of any type: each is read as a
+    // text, as the tested value is.
+    let second = if run_time {
+        second.converted(As::Str)
+    } else {
+        second
+    };
+    proof_decl! { let ghost a2 = second.formal(); }
+    let test = second.written(written);
+    proof_decl! { let ghost a3 = test.formal(); }
+    let r = with_present(present, negated, joined(negated, test, or_empty));
+    proof! {
+        reveal(text_says);
+        if values_len_one(input, matching) {
+            assert forall|q: Asked, w: World, at: Scope, a: Comes, s: Text|
+                #![trigger asks(q, w, at), worth_any(w, x, at, a), needle(w, input[0].0, at, s)]
+                q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, x, at, a) && needle(w, input[0].0, at, s)
+                    && said_of_text(q, op, written@, a, (x, tl), input[0], s)
+                implies may_be(w, r, at, on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s)))) by {
+                let (looked, cs, neg) = text_operator(written@)->0;
+                assert(!loose(input[0].1));
+                assert(!run_time);
+                assert(texts[0] == input[0].0);
+                assert(texts =~= seq![input[0].0]);
+                assert(one_text(texts, s));
+                if !cs {
+                    assert(is_inexact(op));
+                    assert(is_ascii_chars(s));
+                }
+                assert(needles =~= seq![input[0].0]);
+                assert(here is None && open is None);
+                let c = constant_in(x);
+                let b1 = value_converted(q, a, tl, Type::Str);
+                assert(as_written(b1, tl, Type::Str, c) == b1);
+                assert(worth_any(w, read, at, b1));
+                let case = if cs { MeansCase::Exact } else { MeansCase::Ascii };
+                let miss = if neg { Truth::True } else { Truth::False };
+                let means_how = means_of(how);
+                lemma_text_sides(w, r, read, input[0].0, a1, a2, a3, how, means_how, case, miss, neg, at, b1, just(Value::Str(s)));
+                lemma_text_close(q, written@, a, tl, s, looked, cs, neg, means_how, case, miss);
+                lemma_wider_may_be(
+                    w,
+                    r,
+                    at,
+                    tried(w.env, w.module.tokenizers, text_shape(means_how, case, miss, neg), b1, seq![just(Value::Str(s))]),
+                    on_text_may(q, written@, a, tl, just(Value::Str(s)), input[0].1, Some(Value::Str(s))),
+                );
+            }
+        }
+    }
+    r
+}
+
+/// `has_all` of values of which some are lists made at run time: each value is
+/// found on its own, and a list that has nothing in it is found by every text.
+// unproved(pending #5243): a list of nothing is true of any text.
+pub(super) fn all_found(
+    profile: &Profile,
+    op: TextOp,
+    written: &str,
+    tested: &(Term, Type),
+    values: Vec<(Term, Type)>,
+) -> Predicate {
+    let mut parts = Vec::with_capacity(values.len());
+    for (value, ty) in values {
+        let run_time = ty.is_loose() && value.as_constant().is_none();
+        let nothing = Predicate::test(
+            Term::call("to_json", vec![value.again()]),
+            Op::Eq(None),
+            vec![Term::text("[]")],
+            Truth::False,
+        );
+        let found = on_text(
+            profile,
+            op,
+            written,
+            (tested.0.again(), tested.1),
+            vec![(value, ty)],
+            Quantor::All,
+        );
+        parts.push(if run_time {
+            Predicate::some_of(vec![found, nothing])
+        } else {
+            found
+        });
+    }
+    Predicate::all(parts)
 }
 
 /// The values as texts; a list stays a list, and one of no known type stays.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).0.formal()),
+    ensures
+        r@.len() == values@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal()),
+        forall|i: int| 0 <= i < r@.len() && values@[i].1 == Type::Str ==> #[trigger] r@[i] == values@[i].0,
+)]
 fn as_texts(profile: &Profile, values: Vec<(Term, Type)>, listed: bool) -> Vec<Term> {
-    let mut texts = Vec::with_capacity(values.len());
+    let mut texts: Vec<Term> = Vec::with_capacity(values.len());
+    proof_decl! { let ghost all = values@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).0.formal()),
+            texts@.len() == iter.index(),
+            forall|i: int| 0 <= i < texts@.len() ==> plainly((#[trigger] texts@[i]).formal()),
+            forall|i: int| 0 <= i < texts@.len() && all[i].1 == Type::Str ==> #[trigger] texts@[i] == all[i].0,
+    ))]
     for (value, ty) in values {
+        proof! { assert((value, ty) == all[iter.index() as int]); }
+        // `converted` gives a text as it is.
         texts.push(
-            if matches!(ty, Type::Unknown) || (listed && ty.is_loose()) {
+            if matches!(ty, Type::Str | Type::Unknown) || (listed && ty.is_loose()) {
                 value
             } else {
                 converted(profile, value, ty, Type::Str)
@@ -174,6 +469,11 @@ fn as_texts(profile: &Profile, values: Vec<(Term, Type)>, listed: bool) -> Vec<T
 
 /// How a test by a string operator compares, and whether it searches its text.
 /// `None` for a regular expression.
+#[verus_spec(r =>
+    ensures
+        r is None <==> op is Regex,
+        r matches Some((of, searched)) ==> operator_as(op, values@, of, searched),
+)]
 fn operator(profile: &Profile, op: TextOp, values: &[Term]) -> Option<(Op, bool)> {
     Some(match op {
         TextOp::Equal => (Op::Eq(None), false),
@@ -190,7 +490,87 @@ fn operator(profile: &Profile, op: TextOp, values: &[Term]) -> Option<(Op, bool)
     })
 }
 
+/// The only value of a list of one.
+#[verus_spec(r =>
+    requires
+        values@.len() == 1,
+    ensures
+        r == values@[0],
+)]
+fn only_term(mut values: Vec<Term>) -> Term {
+    values.remove(0)
+}
+
+/// A list of one value.
+#[verus_spec(r =>
+    ensures
+        r@ == seq![of],
+)]
+#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
+fn one_term(of: Term) -> Vec<Term> {
+    let mut all = Vec::new();
+    all.push(of);
+    all
+}
+
+/// The operator that compares two texts made small, where the needle that the
+/// query writes is not of ASCII and the operator ignores letter case.
+#[verus_spec(r =>
+    ensures
+        r is Some ==> values@.len() == 1 && is_inexact(op) && forall|s: Text| #[trigger]
+            one_text(values@, s) ==> !is_ascii_chars(s),
+        r is None ==> (values@.len() == 1 && is_inexact(op) ==> forall|s: Text| #[trigger]
+            one_text(values@, s) ==> is_ascii_chars(s)),
+        r matches Some(of) ==> exact_as(op, of),
+)]
+#[expect(
+    clippy::question_mark,
+    reason = "a proof stands in the branch that returns"
+)]
+fn lowered_operator(op: TextOp, values: &[Term]) -> Option<Op> {
+    if values.len() != 1 {
+        return None;
+    }
+    let Some(text) = text_of(&values[0]) else {
+        proof! {
+            assert forall|s: Text| #[trigger] one_text(values@, s) implies is_ascii_chars(s) by {
+                lemma_text_constant(values@[0], s);
+            }
+        }
+        return None;
+    };
+    if text.is_ascii() {
+        proof! {
+            assert forall|s: Text| #[trigger] one_text(values@, s) implies is_ascii_chars(s) by {
+                lemma_text_constant(values@[0], s);
+                assert(s == text@);
+            }
+        }
+        return None;
+    }
+    let exact = Choice::of(Case::Exact);
+    let made = match op {
+        TextOp::Caseless => Op::Eq(Some(exact)),
+        TextOp::Contains(false) => Op::Contains(exact),
+        TextOp::Prefix(false) => Op::Prefix(exact),
+        TextOp::Suffix(false) => Op::Suffix(exact),
+        TextOp::Word(part, false) => by_words(exact, part),
+        _ => return None,
+    };
+    proof! {
+        assert forall|s: Text| #[trigger] one_text(values@, s) implies !is_ascii_chars(s) by {
+            lemma_text_constant(values@[0], s);
+            assert(s == text@);
+        }
+    }
+    Some(made)
+}
+
 /// The letter case of a test.
+#[verus_spec(r =>
+    ensures
+        case_of(values@, r, exact),
+)]
 fn folding(profile: &Profile, values: &[Term], exact: bool) -> Choice<Case> {
     if exact {
         Choice::of(Case::Exact)
@@ -200,15 +580,31 @@ fn folding(profile: &Profile, values: &[Term], exact: bool) -> Choice<Case> {
 }
 
 /// A test of a word of a text.
+#[verus_spec(r =>
+    ensures
+        r matches Op::Word(of, tokenizer, in_it) && of == case && in_it == part
+            && tokenizer.formal() == formal::Json::Str("letters_digits"@),
+)]
 fn by_words(case: Choice<Case>, part: WordPart) -> Op {
     Op::Word(case, Choice::of("letters_digits"), part)
 }
 
 /// Whether a value is, or has among its texts, the empty one; `None` where its
 /// texts are not known.
+#[verus_spec(r =>
+    ensures
+        constant_in(*of) matches Some(Value::Str(s)) ==> r == Some(s.len() == 0),
+)]
 fn has_empty(of: &Term) -> Option<bool> {
     let texts = texts_of(of)?;
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            constant_in(*of) matches Some(Value::Str(s)) ==> texts@.len() == 1 && texts@[0]@ == s,
+            constant_in(*of) matches Some(Value::Str(s)) ==> (i > 0 ==> s.len() != 0),
+        decreases texts@.len() - i,
+    ))]
     while i < texts.len() {
         if texts[i].is_empty() {
             return Some(true);
@@ -219,11 +615,22 @@ fn has_empty(of: &Term) -> Option<bool> {
 }
 
 /// Whether a value's texts are known, and each is empty.
+#[verus_spec(r =>
+    ensures
+        constant_in(*of) matches Some(Value::Str(s)) ==> r == (s.len() == 0),
+)]
 fn only_empty(of: &Term) -> bool {
     let Some(texts) = texts_of(of) else {
         return false;
     };
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            constant_in(*of) matches Some(Value::Str(s)) ==> texts@.len() == 1 && texts@[0]@ == s,
+            forall|k: int| 0 <= k < i ==> (#[trigger] texts@[k])@.len() == 0,
+        decreases texts@.len() - i,
+    ))]
     while i < texts.len() {
         if !texts[i].is_empty() {
             return false;
@@ -234,8 +641,18 @@ fn only_empty(of: &Term) -> bool {
 }
 
 /// Whether some value is known to have the empty text.
+#[verus_spec(r =>
+    ensures
+        forall|s: Text| #[trigger] one_text(values@, s) ==> r == (s.len() == 0),
+)]
 fn has_empty_one(values: &[Term]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|s: Text| #[trigger] one_text(values@, s) && i > 0 ==> s.len() != 0,
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if matches!(has_empty(&values[i]), Some(true)) {
             return true;
@@ -246,8 +663,15 @@ fn has_empty_one(values: &[Term]) -> bool {
 }
 
 /// Whether some value may have the empty text.
+// unproved(no-decision): it asks `has_empty` of each value.
+#[verus_verify]
 fn may_have_empty(values: &[Term]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if !matches!(has_empty(&values[i]), Some(false)) {
             return true;
@@ -258,6 +682,8 @@ fn may_have_empty(values: &[Term]) -> bool {
 }
 
 /// What the empty text makes of a test by words: every text has it as a word.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 enum Emptied {
     /// No text can change what the test gives; these are still read.
     Settled(Vec<Term>),
@@ -266,6 +692,15 @@ enum Emptied {
 }
 
 /// See [`Emptied`].
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).formal()),
+    ensures
+        r matches Emptied::Settled(of) ==> forall|i: int| 0 <= i < of@.len() ==> plainly((#[trigger] of@[i]).formal()),
+        matching is Any ==> (r matches Emptied::Settled(of) ==> of@ == values@ && forall|s: Text| #[trigger] one_text(values@, s) ==> s.len() == 0),
+        matching is Any && (exists|s: Text| #[trigger] one_text(values@, s) && s.len() > 0) ==> (r matches Emptied::Left(left, open)
+            && left@ == values@ && open is None),
+)]
 fn emptied(values: Vec<Term>, matching: Quantor, missing: Truth) -> Emptied {
     match matching {
         Quantor::All => {
@@ -292,9 +727,23 @@ fn emptied(values: Vec<Term>, matching: Quantor, missing: Truth) -> Emptied {
 }
 
 /// The values that have a text that is not empty, or one not known.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < values@.len() ==> plainly((#[trigger] values@[i]).formal()),
+    ensures
+        forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal()),
+)]
 fn not_only_empty(values: Vec<Term>) -> Vec<Term> {
-    let mut left = Vec::with_capacity(values.len());
+    let mut left: Vec<Term> = Vec::with_capacity(values.len());
+    proof_decl! { let ghost all = values@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).formal()),
+            forall|i: int| 0 <= i < left@.len() ==> plainly((#[trigger] left@[i]).formal()),
+    ))]
     for value in values {
+        proof! { assert(value == all[iter.index() as int]); }
         if !only_empty(&value) {
             left.push(value);
         }
@@ -303,9 +752,19 @@ fn not_only_empty(values: Vec<Term>) -> Vec<Term> {
 }
 
 /// The values whose texts are not known.
+#[verus_spec(r =>
+    ensures
+        forall|s: Text| #[trigger] one_text(values@, s) ==> r@.len() == 0,
+)]
 fn not_known(values: &[Term]) -> Vec<Term> {
-    let mut open = Vec::new();
+    let mut open: Vec<Term> = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|s: Text| #[trigger] one_text(values@, s) ==> open@.len() == 0,
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if has_empty(&values[i]).is_none() {
             open.push(values[i].again());
@@ -317,6 +776,14 @@ fn not_known(values: &[Term]) -> Vec<Term> {
 
 /// The text that a test reads. A search of a dynamic value does not see a
 /// fraction in it.
+#[verus_spec(r =>
+    requires
+        plainly(tested.0.formal()),
+    ensures
+        !loose(tested.1) ==> forall|q: Asked, w: World, at: Scope, may: Comes|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, tested.0, at, may)
+                ==> worth_any(w, r, at, as_written(value_converted(q, may, tested.1, Type::Str), tested.1, Type::Str, constant_in(tested.0))),
+)]
 fn tested_text(profile: &Profile, tested: (Term, Type), searched: bool, values: &[Term]) -> Term {
     let (term, ty) = tested;
     if ty.is_loose() && searched {
@@ -332,13 +799,25 @@ fn tested_text(profile: &Profile, tested: (Term, Type), searched: bool, values: 
 }
 
 /// Whether every value is of texts that [`is_plain`].
+// unproved(pending #5243): a search of a loose value is said of nothing yet.
+#[verus_verify]
 fn all_plain(values: &[Term]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         let Some(texts) = texts_of(&values[i]) else {
             return false;
         };
         let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= texts@.len(),
+            decreases texts@.len() - n,
+        ))]
         while n < texts.len() {
             if !is_plain(texts[n]) {
                 return false;
@@ -357,6 +836,9 @@ fn is_letter(byte: u8) -> bool {
 
 /// Whether a text is one that JSON writes as it is and no number or word of
 /// JSON holds: then the text of any dynamic value answers a search for it.
+// unproved(library): it asks std whether a text is in another.
+// Trusted: claims nothing.
+#[verus_verify(external_body)]
 fn is_plain(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut letter = false;
@@ -374,12 +856,21 @@ fn is_plain(text: &str) -> bool {
 }
 
 /// Whether a text, in any letter case, is a part of a word of JSON.
+// unproved(library): it is std that says whether a text is in another.
 fn in_a_json_word(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     "true".contains(&lower) || "false".contains(&lower) || "null".contains(&lower)
 }
 
 /// The test, negated where the operator is, with the test of an empty value.
+#[verus_spec(r =>
+    ensures
+        or_empty is None ==> (if negated {
+            put_in(test.formal(), "negated"@, formal::Json::Bool(true), r.formal())
+        } else {
+            r == test
+        }),
+)]
 fn joined(negated: bool, test: Predicate, or_empty: Option<Predicate>) -> Predicate {
     match or_empty {
         Some(empty) if negated => Predicate::all(vec![test.negated(), empty.negated()]),
@@ -390,6 +881,10 @@ fn joined(negated: bool, test: Predicate, or_empty: Option<Predicate>) -> Predic
 }
 
 /// The test, which a missing value does not meet where it has to be there.
+#[verus_spec(r =>
+    ensures
+        present is None ==> r == test,
+)]
 fn with_present(present: Option<Predicate>, negated: bool, test: Predicate) -> Predicate {
     match present {
         Some(present) if negated => Predicate::some_of(vec![Predicate::not(present), test]),
@@ -402,6 +897,11 @@ fn with_present(present: Option<Predicate>, negated: bool, test: Predicate) -> P
 /// is found by the text that reads as it, never by a part of its digits (measured:
 /// `* contains "462"` does not find the number 4625). A number inside a dynamic
 /// value is taken as any other, though Kusto searches the text of that one.
+// unproved(pending #5243): a search of the row is said of nothing yet.
+#[verus_spec(
+    requires
+        plainly(row.formal()),
+)]
 fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
     let Some(numbers) = numbers_in(&values) else {
         // A text that the query computes: nobody knows yet if it reads as a number.
@@ -420,9 +920,20 @@ fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
 }
 
 /// The numbers that the texts read as; `None` where a value is no constant text.
+#[verus_spec(r =>
+    ensures
+        r is None ==> exists|i: int| 0 <= i < values@.len() && constant_text((#[trigger] values@[i])) is None,
+        (forall|i: int| 0 <= i < values@.len() ==> constant_text((#[trigger] values@[i])) is Some) ==> r is Some,
+)]
 fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
     let mut numbers = Vec::new();
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> constant_text((#[trigger] values@[k])) is Some,
+        decreases values@.len() - i,
+    ))]
     while i < values.len() {
         if let Some(number) = literal::searched(text_of(&values[i])?) {
             numbers.push(Term::constant(number));
@@ -433,6 +944,8 @@ fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
 }
 
 /// A test of any column of the row.
+// unproved(pending #5243): part of a search of the row.
+#[verus_verify]
 fn row_test(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
     let missing = if negated { Truth::True } else { Truth::False };
     let test = Predicate::test(row, op, values, missing).elements(Elements::Any);
@@ -451,6 +964,7 @@ fn has_star(text: &str) -> bool {
 
 /// A text a `search` looks for in every column: a whole word, or with `*` at an
 /// end the start or the end of one.
+// unproved(pending #5243): a search of the row is said of nothing yet.
 pub(super) fn anywhere(profile: &Profile, text: &str, exact: bool) -> Predicate {
     let (from, to) = (begins(text, "*"), ends(text, "*") && text.len() > 1);
     let inner = unstarred(text);
@@ -469,7 +983,35 @@ pub(super) fn anywhere(profile: &Profile, text: &str, exact: bool) -> Predicate 
 }
 
 /// The operator that a `search` is, by where its `*` stand, and its name.
+#[verus_spec(r =>
+    ensures
+        op_named(r.1@) == Some(r.0),
+)]
 fn searched_as(from: bool, to: bool, exact: bool) -> (TextOp, &'static str) {
+    proof! {
+        reveal_strlit("==");
+        reveal_strlit("=~");
+        reveal_strlit("~");
+        reveal_strlit("has_any");
+        reveal_strlit("has_all");
+        reveal_strlit("matches regex");
+        reveal_strlit("contains");
+        reveal_strlit("like");
+        reveal_strlit("contains_cs");
+        reveal_strlit("containscs");
+        reveal_strlit("likecs");
+        reveal_strlit("startswith");
+        reveal_strlit("startswith_cs");
+        reveal_strlit("endswith");
+        reveal_strlit("endswith_cs");
+        reveal_strlit("has");
+        reveal_strlit(":");
+        reveal_strlit("has_cs");
+        reveal_strlit("hasprefix");
+        reveal_strlit("hasprefix_cs");
+        reveal_strlit("hassuffix");
+        reveal_strlit("hassuffix_cs");
+    }
     match (from, to, exact) {
         (true, true, false) => (TextOp::Contains(false), "contains"),
         (true, true, true) => (TextOp::Contains(true), "contains_cs"),
@@ -483,12 +1025,19 @@ fn searched_as(from: bool, to: bool, exact: bool) -> (TextOp, &'static str) {
 }
 
 /// The pattern that a leading `(?i)` makes of a text.
+#[verus_verify]
 fn unflagged(of: &Term) -> Option<Term> {
     Some(Term::text(without_flag(text_of(of)?)?))
 }
 
 /// `matches regex`: RE2's grammar, anywhere in the text. A leading `(?i)` is
 /// the letter case.
+// unproved(pending #5243): the pattern a module reads is a constant's, which
+// the contract of `without_flag` does not yet give.
+#[verus_spec(
+    requires
+        plainly(tested.0.formal()),
+)]
 fn pattern(
     profile: &Profile,
     tested: (Term, Type),
@@ -512,4 +1061,926 @@ fn pattern(
     }
     let term = converted(profile, tested.0, tested.1, Type::Str);
     Predicate::test(term, op, values, Truth::False).written(written)
+}
+
+verus! {
+
+// ------------------------------------------------------------------ names
+/// The operator that a name is, without what negates it.
+pub(super) open spec fn op_named(plain: Text) -> Option<TextOp> {
+    if plain == "=="@ {
+        Some(TextOp::Equal)
+    } else if plain == "=~"@ || plain == "~"@ {
+        Some(TextOp::Caseless)
+    } else if plain == "has_any"@ || plain == "has_all"@ {
+        Some(TextOp::Listed)
+    } else if plain == "matches regex"@ {
+        Some(TextOp::Regex)
+    } else if contains_named(plain) is Some {
+        contains_named(plain)
+    } else if end_named(plain) is Some {
+        end_named(plain)
+    } else {
+        word_named(plain)
+    }
+}
+
+pub(super) open spec fn contains_named(plain: Text) -> Option<TextOp> {
+    if plain == "contains"@ || plain == "like"@ {
+        Some(TextOp::Contains(false))
+    } else if plain == "contains_cs"@ || plain == "containscs"@ || plain == "likecs"@ {
+        Some(TextOp::Contains(true))
+    } else {
+        None
+    }
+}
+
+pub(super) open spec fn end_named(plain: Text) -> Option<TextOp> {
+    if plain == "startswith"@ {
+        Some(TextOp::Prefix(false))
+    } else if plain == "startswith_cs"@ {
+        Some(TextOp::Prefix(true))
+    } else if plain == "endswith"@ {
+        Some(TextOp::Suffix(false))
+    } else if plain == "endswith_cs"@ {
+        Some(TextOp::Suffix(true))
+    } else {
+        None
+    }
+}
+
+pub(super) open spec fn word_named(plain: Text) -> Option<TextOp> {
+    if plain == "has"@ || plain == ":"@ {
+        Some(TextOp::Word(WordPart::Whole, false))
+    } else if plain == "has_cs"@ {
+        Some(TextOp::Word(WordPart::Whole, true))
+    } else if plain == "hasprefix"@ {
+        Some(TextOp::Word(WordPart::Prefix, false))
+    } else if plain == "hasprefix_cs"@ {
+        Some(TextOp::Word(WordPart::Prefix, true))
+    } else if plain == "hassuffix"@ {
+        Some(TextOp::Word(WordPart::Suffix, false))
+    } else if plain == "hassuffix_cs"@ {
+        Some(TextOp::Word(WordPart::Suffix, true))
+    } else {
+        None
+    }
+}
+
+/// Whether a string operator is written negated.
+pub(super) open spec fn negated_as(written: Text) -> bool {
+    begins_with(written, "!"@) || begins_with(written, "not"@)
+}
+
+pub(super) open spec fn begins_with(text: Text, with: Text) -> bool {
+    with.len() <= text.len() && text.take(with.len() as int) == with
+}
+
+// ------------------------------------------------------------------ what the code makes
+/// The letter case a test takes, where it can be said.
+pub(super) open spec fn case_of(values: Seq<Term>, case: Choice<Case>, exact: bool) -> bool {
+    &&& exact ==> case.formal() == MeansCase::Exact.formal()
+    &&& !exact ==> forall|s: Text| #[trigger]
+        one_text(values, s) && is_ascii_chars(s) ==> case.formal() == MeansCase::Ascii.formal()
+}
+
+/// The module's operator that a string operator is.
+pub(super) open spec fn operator_as(op: TextOp, values: Seq<Term>, of: Op, searched: bool) -> bool {
+    match op {
+        TextOp::Equal => of == Op::Eq(None) && !searched,
+        TextOp::Caseless => !searched && (of matches Op::Eq(Some(case)) && case_of(
+            values,
+            case,
+            false,
+        )),
+        TextOp::Contains(exact) => searched && (of matches Op::Contains(case) && case_of(
+            values,
+            case,
+            exact,
+        )),
+        TextOp::Prefix(exact) => !searched && (of matches Op::Prefix(case) && case_of(
+            values,
+            case,
+            exact,
+        )),
+        TextOp::Suffix(exact) => !searched && (of matches Op::Suffix(case) && case_of(
+            values,
+            case,
+            exact,
+        )),
+        TextOp::Word(part, exact) => searched && (of matches Op::Word(case, tokenizer, in_it)
+            && case_of(values, case, exact) && in_it == part && tokenizer.formal()
+            == formal::Json::Str("letters_digits"@)),
+        TextOp::Listed => searched && of is Word,
+        TextOp::Regex => false,
+    }
+}
+
+/// Whether the operator of a test looks for what KQL's does.
+pub(super) open spec fn looks(op: TextOp, looked: Looked, cs: bool) -> bool {
+    match op {
+        TextOp::Caseless => looked is Equal && !cs,
+        TextOp::Contains(exact) => looked is Contains && cs == exact,
+        TextOp::Prefix(exact) => looked is Starts && cs == exact,
+        TextOp::Suffix(exact) => looked is Ends && cs == exact,
+        TextOp::Word(part, exact) => looked == Looked::Word(part) && cs == exact,
+        _ => false,
+    }
+}
+
+/// Whether every value that there is, is a text.
+pub(super) open spec fn texts_only(x: Comes) -> bool {
+    forall|v: Value| #[trigger] x(Ok(v)) ==> one(v) is Str
+}
+
+/// Whether a term comes to this text alone.
+pub(super) open spec fn needle(w: World, of: Term, at: Scope, s: Text) -> bool {
+    worth_any(w, of, at, just(Value::Str(s)))
+}
+
+/// Where a test by a string operator is said of: of a tested value of one type
+/// that is no row, and a text that the query writes beside it. A loose value is searched by other rows than KQL's meaning
+/// reads it by, and an empty text is found without reading.
+pub(super) open spec fn said_of_text(
+    q: Asked,
+    op: TextOp,
+    written: Text,
+    a: Comes,
+    tested: (Term, Type),
+    value: (Term, Type),
+    s: Text,
+) -> bool {
+    &&& text_operator(written) matches Some((looked, cs, negated)) && looks(op, looked, cs)
+        && negated == negated_as(written)
+    &&& !loose(tested.1)
+    &&& value.1 == Type::Str
+    &&& get(tested.0.formal(), "row"@) is None
+    &&& constant_in(value.0) == Some(Value::Str(s))
+    &&& s.len() > 0
+    &&& constant_in(tested.0) matches Some(c) ==> read_constant(tested.1, Type::Str, c) is None
+    &&& texts_only(value_converted(q, a, tested.1, Type::Str))
+}
+
+spec fn values_len_one(values: Seq<(Term, Type)>, matching: Quantor) -> bool {
+    values.len() == 1 && matching is Any
+}
+
+/// What [`on_text`] gives of one value: where [`said_of_text`] holds, the test
+/// comes to what KQL's operator does.
+#[verifier::opaque]
+pub(super) closed spec fn text_says(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    tested: (Term, Type),
+    value: (Term, Type),
+    r: Predicate,
+) -> bool {
+    forall|q: Asked, w: World, at: Scope, a: Comes, s: Text|
+        #![trigger asks(q, w, at), worth_any(w, tested.0, at, a), needle(w, value.0, at, s)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, tested.0, at, a) && needle(
+            w,
+            value.0,
+            at,
+            s,
+        ) && said_of_text(q, op, written, a, tested, value, s) ==> may_be(
+            w,
+            r,
+            at,
+            on_text_may(q, written, a, tested.1, just(Value::Str(s)), value.1, Some(Value::Str(s))),
+        )
+}
+
+/// [`text_says`] of one query.
+pub(super) proof fn lemma_text_says(
+    q: Asked,
+    w: World,
+    at: Scope,
+    op: TextOp,
+    written: Text,
+    tested: (Term, Type),
+    value: (Term, Type),
+    r: Predicate,
+    a: Comes,
+    s: Text,
+)
+    requires
+        text_says(q.rows, op, written, tested, value, r),
+        asks(q, w, at),
+        worth_any(w, tested.0, at, a),
+        needle(w, value.0, at, s),
+        said_of_text(q, op, written, a, tested, value, s),
+    ensures
+        may_be(
+            w,
+            r,
+            at,
+            on_text_may(q, written, a, tested.1, just(Value::Str(s)), value.1, Some(Value::Str(s))),
+        ),
+{
+    reveal(text_says);
+}
+
+/// A regular expression is no string operator.
+proof fn lemma_text_unsaid(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    tested: (Term, Type),
+    input: Seq<(Term, Type)>,
+    matching: Quantor,
+    r: Predicate,
+)
+    requires
+        op is Regex,
+    ensures
+        values_len_one(input, matching) ==> text_says(rows, op, written, tested, input[0], r),
+{
+    reveal(text_says);
+}
+
+/// Nothing is said of a row.
+proof fn lemma_row_unsaid(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    tested: (Term, Type),
+    input: Seq<(Term, Type)>,
+    matching: Quantor,
+    r: Predicate,
+)
+    requires
+        get(tested.0.formal(), "row"@) is Some,
+    ensures
+        values_len_one(input, matching) ==> text_says(rows, op, written, tested, input[0], r),
+{
+    reveal(text_says);
+}
+
+/// A test that no text can change is of an empty one, of which nothing is said.
+proof fn lemma_settled_unsaid(
+    rows: RowsSay,
+    op: TextOp,
+    written: Text,
+    tested: (Term, Type),
+    input: Seq<(Term, Type)>,
+    texts: Seq<Term>,
+    matching: Quantor,
+    r: Predicate,
+)
+    requires
+        values_len_one(input, matching) ==> texts.len() == 1 && (input[0].1 == Type::Str
+            ==> texts[0] == input[0].0),
+        values_len_one(input, matching) ==> forall|s: Text| #[trigger]
+            one_text(texts, s) ==> s.len() == 0,
+    ensures
+        values_len_one(input, matching) ==> text_says(rows, op, written, tested, input[0], r),
+{
+    reveal(text_says);
+    if values_len_one(input, matching) {
+        assert forall|q: Asked, a: Comes, s: Text| #[trigger]
+            said_of_text(q, op, written, a, tested, input[0], s) implies false by {
+            assert(one_text(texts, s));
+        }
+    }
+}
+
+/// What a module's operator is read as.
+spec fn means_of(op: Op) -> means::Op {
+    match op {
+        Op::Eq(_) => means::Op::Eq,
+        Op::Contains(_) => means::Op::Contains,
+        Op::Prefix(_) => means::Op::Prefix,
+        Op::Suffix(_) => means::Op::Suffix,
+        Op::Word(_, _, part) => means::Op::Word(
+            means::Choice::Set("letters_digits"@),
+            means::Choice::Set(part),
+        ),
+        _ => means::Op::Eq,
+    }
+}
+
+/// The test that a string operator is.
+spec fn text_shape(how: means::Op, case: MeansCase, missing: Truth, negated: bool) -> means::Test {
+    means::Test {
+        test: means::Term::Now,
+        op: how,
+        values: Seq::empty(),
+        matches: means::Choice::Set(Quantor::Any),
+        case: means::Choice::Set(case),
+        convert: None,
+        elements: means::Choice::Set(Elements::Any),
+        negated: means::Choice::Set(negated),
+        missing: means::Choice::Set(missing),
+        both_missing: means::Choice::Set(missing),
+    }
+}
+
+/// The test made of a string operator is read as its shape.
+proof fn lemma_text_sides(
+    w: World,
+    r: Predicate,
+    x: Term,
+    y: Term,
+    first: formal::Json,
+    second: formal::Json,
+    third: formal::Json,
+    op: Op,
+    how: means::Op,
+    case: MeansCase,
+    missing: Truth,
+    negated: bool,
+    at: Scope,
+    a: Comes,
+    b: Comes,
+)
+    requires
+        compares(first, x.formal(), op, each(seq![y]), missing.formal()),
+        how == means_of(op),
+        match op {
+            Op::Eq(Some(of)) | Op::Contains(of) | Op::Prefix(of) | Op::Suffix(of) => of.formal()
+                == case.formal(),
+            Op::Word(of, tokenizer, _) => of.formal() == case.formal() && tokenizer.formal()
+                == formal::Json::Str("letters_digits"@),
+            _ => false,
+        },
+        put_in(first, "match"@, Quantor::Any.formal(), second),
+        crate::made::dressed(third, second),
+        if negated {
+            put_in(third, "negated"@, formal::Json::Bool(true), r.formal())
+        } else {
+            r.formal() == third
+        },
+        worth_any(w, x, at, a),
+        worth_any(w, y, at, b),
+    ensures
+        may_be(
+            w,
+            r,
+            at,
+            tried(w.env, w.module.tokenizers, text_shape(how, case, missing, negated), a, seq![b]),
+        ),
+{
+    let shaped = text_shape(how, case, missing, negated);
+    assert forall|p: means::Predicate| #[trigger]
+        says(r.formal(), p) implies crate::told::outcomes::drafts::reads_test(
+        p,
+        x,
+        seq![y],
+        shaped,
+    ) by {
+        reveal_strlit("match");
+        reveal_strlit("as");
+        reveal_strlit("elements");
+        reveal_strlit("negated");
+        reveal_strlit("both_missing");
+        reveal_strlit("at");
+        reveal_strlit("via");
+        reveal_strlit("written");
+        reveal_strlit("from");
+        reveal_strlit("letters_digits");
+        let j = r.formal();
+        lemma_plain_options(first, x.formal(), op, each(seq![y]), missing.formal());
+        assert forall|k: Seq<char>| !crate::made::put_later(k) implies #[trigger] get(j, k) == get(
+            first,
+            k,
+        ) by {
+            assert(get(j, k) == get(third, k));
+            assert(get(third, k) == get(second, k));
+        }
+        assert(get(j, "match"@) == get(second, "match"@));
+        assert(get(j, "as"@) == get(second, "as"@));
+        assert(get(j, "elements"@) == get(second, "elements"@));
+        assert(get(j, "both_missing"@) == get(second, "both_missing"@));
+        lemma_test(first, j, x.formal(), op, each(seq![y]), missing.formal(), p);
+        missing.lemma_reads();
+        case.lemma_reads();
+        Quantor::Any.lemma_reads();
+        lemma_yes();
+        if let Op::Word(_, _, part) = op {
+            part.lemma_reads();
+        }
+        let t = p->Test_0;
+        let written = each(seq![y])->List_0;
+        assert(written[0] == y.formal());
+        assert(says_term(seq![y][0].formal(), t.values[0]));
+    }
+    lemma_test_may_be(w, of_predicate(r), x, seq![y], shaped, at, a, seq![b]);
+}
+
+spec fn of_predicate(r: Predicate) -> Predicate {
+    r
+}
+
+/// `true` is read as itself.
+proof fn lemma_yes()
+    ensures
+        form::option::<bool>(formal::Json::Bool(true)) == Some(means::Choice::Set(true)),
+{
+    let j = formal::Json::Bool(true);
+    assert(true.word() == formal::value_of(j));
+    assert(!opentide_semantics::canonical::has_key(j, "open"@));
+    assert(form::word_of::<bool>(j) == Some(true));
+}
+
+/// What the test of a text against one that is written comes to is what KQL's
+/// operator does.
+proof fn lemma_text_close(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    tl: Type,
+    s: Text,
+    looked: Looked,
+    cs: bool,
+    negated: bool,
+    how: means::Op,
+    case: MeansCase,
+    missing: Truth,
+)
+    requires
+        text_operator(written) == Some((looked, cs, negated)),
+        !loose(tl),
+        match looked {
+            Looked::Equal => how is Eq,
+            Looked::Contains => how is Contains,
+            Looked::Starts => how is Prefix,
+            Looked::Ends => how is Suffix,
+            Looked::Word(part) => how == means::Op::Word(
+                means::Choice::Set("letters_digits"@),
+                means::Choice::Set(part),
+            ),
+        },
+        case == (if cs {
+            MeansCase::Exact
+        } else {
+            MeansCase::Ascii
+        }),
+        !cs ==> is_ascii_chars(s),
+        s.len() > 0,
+        missing == (if negated {
+            Truth::True
+        } else {
+            Truth::False
+        }),
+        texts_only(value_converted(q, a, tl, Type::Str)),
+    ensures
+        forall|t: Fate<Said>| #[trigger]
+            tried(
+                q.env,
+                q.own,
+                text_shape(how, case, missing, negated),
+                value_converted(q, a, tl, Type::Str),
+                seq![just(Value::Str(s))],
+            )(t) ==> on_text_may(
+                q,
+                written,
+                a,
+                tl,
+                just(Value::Str(s)),
+                Type::Str,
+                Some(Value::Str(s)),
+            )(t),
+{
+    let shaped = text_shape(how, case, missing, negated);
+    let x = value_converted(q, a, tl, Type::Str);
+    let b = just(Value::Str(s));
+    assert(value_converted(q, b, Type::Str, Type::Str) == b);
+    let positive = of_texts(q, looked, cs, x, b);
+    assert forall|t: Fate<Said>| #[trigger]
+        tried(q.env, q.own, shaped, x, seq![b])(t) implies on_text_may(
+        q,
+        written,
+        a,
+        tl,
+        b,
+        Type::Str,
+        Some(Value::Str(s)),
+    )(t) by {
+        let (fa, fates) = choose|f: Fate<Value>, fates: Seq<Fate<Value>>|
+            #![trigger x(f), crate::told::outcomes::drawn(seq![b], fates)]
+            x(f) && crate::told::outcomes::drawn(seq![b], fates) && t
+                == crate::told::outcomes::compared(
+                q.env,
+                q.own,
+                shaped,
+                f,
+                crate::told::outcomes::in_order(fates),
+            );
+        let fb = fates[0];
+        assert(seq![b][0](fates[0]));
+        assert(fb == Ok::<Value, Stop>(Value::Str(s)));
+        lemma_drawn_one(fates);
+        assert(super::meaning::values::pair(x, b, fa, fb));
+        let g: Fate<Said> = match fa {
+            Ok(u) => Ok(said(super::meaning::texts::held(q, looked, case, text_in(u), s))),
+            Err(stop) => Err(stop),
+        };
+        assert(positive(g)) by {
+            if let Ok(u) = fa {
+                assert(x(Ok(u)));
+                assert(text_in(Value::Str(s)) == s);
+            }
+        }
+        if let Ok(u) = fa {
+            assert(x(Ok(u)));
+            lemma_text_value(q, u, s, looked, how, case, missing, negated);
+            if negated {
+                assert(t == crate::told::exact::turned(g));
+            } else {
+                assert(t == g);
+            }
+        } else {
+            assert(t == g);
+            if negated {
+                assert(t == crate::told::exact::turned(g));
+            }
+        }
+    }
+}
+
+proof fn lemma_drawn_one(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 1,
+        fates[0] is Ok,
+    ensures
+        crate::told::outcomes::in_order(fates) == Ok::<Seq<Value>, Stop>(seq![fates[0]->Ok_0]),
+{
+    reveal_with_fuel(opentide_semantics::env::each, 3);
+    assert(Seq::<Value>::empty().push(fates[0]->Ok_0) =~= seq![fates[0]->Ok_0]);
+}
+
+/// The test of one text against another.
+proof fn lemma_text_value(
+    q: Asked,
+    u: Value,
+    s: Text,
+    looked: Looked,
+    how: means::Op,
+    case: MeansCase,
+    missing: Truth,
+    negated: bool,
+)
+    requires
+        one(u) is Str,
+        s.len() > 0,
+        match looked {
+            Looked::Equal => how is Eq,
+            Looked::Contains => how is Contains,
+            Looked::Starts => how is Prefix,
+            Looked::Ends => how is Suffix,
+            Looked::Word(part) => how == means::Op::Word(
+                means::Choice::Set("letters_digits"@),
+                means::Choice::Set(part),
+            ),
+        },
+    ensures
+        test(q.env, q.own, text_shape(how, case, missing, negated), u, seq![Value::Str(s)]) == ({
+            let found = said(super::meaning::texts::held(q, looked, case, text_in(u), s));
+            if negated {
+                not(found)
+            } else {
+                found
+            }
+        }),
+{
+    reveal(test);
+    reveal(on_texts);
+    let shaped = text_shape(how, case, missing, negated);
+    let v = Value::Str(s);
+    lemma_compared_alone(v);
+    let against = compared_with(seq![v], Elements::Any);
+    assert(one(v) == v);
+    assert(against =~= seq![v]);
+    let t = one(u);
+    let each = against.map_values(|v: Value| compare(q.env, q.own, shaped, t, v));
+    let c = compare(q.env, q.own, shaped, t, v);
+    assert(each =~= seq![c]);
+    assert(one(t) == t);
+    assert(c == said(super::meaning::texts::held(q, looked, case, text_in(u), s)));
+    assert(opentide_semantics::truth::any(seq![c]) == c) by {
+        assert(seq![c][0] == c);
+    }
+}
+
+/// Whether an operator ignores letter case.
+pub(super) open spec fn is_inexact(op: TextOp) -> bool {
+    match op {
+        TextOp::Caseless => true,
+        TextOp::Contains(exact) | TextOp::Prefix(exact) | TextOp::Suffix(exact) => !exact,
+        TextOp::Word(_, exact) => !exact,
+        _ => false,
+    }
+}
+
+/// A text that a term is read as is the one it writes with no type beside it.
+proof fn lemma_text_constant(term: Term, s: Text)
+    requires
+        constant_in(term) == Some(Value::Str(s)),
+    ensures
+        constant_text(term) == Some(s),
+{
+    reveal(form::constant);
+}
+
+/// Whether a module's operator is the one of this string operator, with letter case counting.
+pub(super) open spec fn exact_as(op: TextOp, of: Op) -> bool {
+    let exact = MeansCase::Exact.formal();
+    match op {
+        TextOp::Caseless => of matches Op::Eq(Some(case)) && case.formal() == exact,
+        TextOp::Contains(_) => of matches Op::Contains(case) && case.formal() == exact,
+        TextOp::Prefix(_) => of matches Op::Prefix(case) && case.formal() == exact,
+        TextOp::Suffix(_) => of matches Op::Suffix(case) && case.formal() == exact,
+        TextOp::Word(part, _) => of matches Op::Word(case, tokenizer, in_it) && case.formal()
+            == exact && in_it == part && tokenizer.formal() == formal::Json::Str("letters_digits"@),
+        _ => false,
+    }
+}
+
+/// The operator of a string operator that ignores letter case, made to count it, is read as
+/// the one it looks for.
+proof fn lemma_exact_looks(op: TextOp, of: Op, looked: Looked)
+    requires
+        is_inexact(op),
+        exact_as(op, of),
+        looks(op, looked, false),
+    ensures
+        match looked {
+            Looked::Equal => means_of(of) is Eq,
+            Looked::Contains => means_of(of) is Contains,
+            Looked::Starts => means_of(of) is Prefix,
+            Looked::Ends => means_of(of) is Suffix,
+            Looked::Word(part) => means_of(of) == means::Op::Word(
+                means::Choice::Set("letters_digits"@),
+                means::Choice::Set(part),
+            ),
+        },
+{
+}
+
+/// What the test of two texts made small comes to is what KQL's operator does of a needle
+/// that is not of ASCII: both texts are made small.
+proof fn lemma_lowered_close(
+    q: Asked,
+    written: Text,
+    a: Comes,
+    tl: Type,
+    s: Text,
+    looked: Looked,
+    negated: bool,
+    how: means::Op,
+    missing: Truth,
+)
+    requires
+        text_operator(written) == Some((looked, false, negated)),
+        !loose(tl),
+        match looked {
+            Looked::Equal => how is Eq,
+            Looked::Contains => how is Contains,
+            Looked::Starts => how is Prefix,
+            Looked::Ends => how is Suffix,
+            Looked::Word(part) => how == means::Op::Word(
+                means::Choice::Set("letters_digits"@),
+                means::Choice::Set(part),
+            ),
+        },
+        s.len() > 0,
+        !ascii_text(s),
+        missing == (if negated {
+            Truth::True
+        } else {
+            Truth::False
+        }),
+        texts_only(value_converted(q, a, tl, Type::Str)),
+    ensures
+        forall|t: Fate<Said>| #[trigger]
+            tried(
+                q.env,
+                q.own,
+                text_shape(how, MeansCase::Exact, missing, negated),
+                lowered_comes(q.env, value_converted(q, a, tl, Type::Str)),
+                seq![lowered_comes(q.env, just(Value::Str(s)))],
+            )(t) ==> on_text_may(
+                q,
+                written,
+                a,
+                tl,
+                just(Value::Str(s)),
+                Type::Str,
+                Some(Value::Str(s)),
+            )(t),
+{
+    reveal(opentide_semantics::unicode::unicode_lower);
+    let shaped = text_shape(how, MeansCase::Exact, missing, negated);
+    let x = value_converted(q, a, tl, Type::Str);
+    let b = just(Value::Str(s));
+    let lo = unicode_lower(s, false);
+    assert(lo.len() == s.len());
+    assert(value_converted(q, b, Type::Str, Type::Str) == b);
+    let positive = of_texts(q, looked, false, x, b);
+    assert forall|t: Fate<Said>| #[trigger]
+        tried(q.env, q.own, shaped, lowered_comes(q.env, x), seq![lowered_comes(q.env, b)])(
+            t,
+        ) implies on_text_may(q, written, a, tl, b, Type::Str, Some(Value::Str(s)))(t) by {
+        let (fa, fates) = choose|f: Fate<Value>, fates: Seq<Fate<Value>>|
+            #![trigger lowered_comes(q.env, x)(f), crate::told::outcomes::drawn(seq![lowered_comes(q.env, b)], fates)]
+            lowered_comes(q.env, x)(f) && crate::told::outcomes::drawn(
+                seq![lowered_comes(q.env, b)],
+                fates,
+            ) && t == crate::told::outcomes::compared(
+                q.env,
+                q.own,
+                shaped,
+                f,
+                crate::told::outcomes::in_order(fates),
+            );
+        let fb = fates[0];
+        assert(seq![lowered_comes(q.env, b)][0](fates[0]));
+        // The needle made small.
+        let fates_b = choose|fs: Seq<Fate<Value>>|
+            #![trigger crate::told::outcomes::drawn(seq![b], fs)]
+            crate::told::outcomes::drawn(seq![b], fs) && fb
+                == match crate::told::outcomes::in_order(fs) {
+                Ok(values) => crate::told::outcomes::called(q.env, simple_lower(), false)(values),
+                Err(stop) => Err(stop),
+            };
+        assert(seq![b][0](fates_b[0]));
+        assert(fates_b[0] == Ok::<Value, Stop>(Value::Str(s)));
+        lemma_drawn_one(fates_b);
+        lemma_simple(q.env, Value::Str(s), nothing_own());
+        lemma_has_text(Value::Str(s));
+        assert(fb == Ok::<Value, Stop>(Value::Str(lo)));
+        lemma_drawn_one_of(fates);
+        // The text made small.
+        let fates_a = choose|fs: Seq<Fate<Value>>|
+            #![trigger crate::told::outcomes::drawn(seq![x], fs)]
+            crate::told::outcomes::drawn(seq![x], fs) && fa
+                == match crate::told::outcomes::in_order(fs) {
+                Ok(values) => crate::told::outcomes::called(q.env, simple_lower(), false)(values),
+                Err(stop) => Err(stop),
+            };
+        assert(seq![x][0](fates_a[0]));
+        let f0 = fates_a[0];
+        match f0 {
+            Ok(u) => {
+                lemma_drawn_one(fates_a);
+                lemma_simple(q.env, u, nothing_own());
+                lemma_has_text(u);
+                assert(x(Ok(u)));
+                assert(one(u) is Str);
+                let small = Value::Str(unicode_lower(text_in(u), false));
+                assert(fa == Ok::<Value, Stop>(small));
+                assert(one(small) is Str);
+                lemma_drawn_one(fates);
+                lemma_text_value(q, small, lo, looked, how, MeansCase::Exact, missing, negated);
+                let g: Fate<Said> = Ok(
+                    said(
+                        super::meaning::texts::held(
+                            q,
+                            looked,
+                            MeansCase::Exact,
+                            text_in(small),
+                            lo,
+                        ),
+                    ),
+                );
+                assert(text_in(small) == unicode_lower(text_in(u), false));
+                assert(positive(g)) by {
+                    assert(x(Ok(u)));
+                    assert(b(Ok::<Value, Stop>(Value::Str(s))));
+                    assert(super::meaning::values::pair(
+                        x,
+                        b,
+                        Ok(u),
+                        Ok::<Value, Stop>(Value::Str(s)),
+                    ));
+                    assert(text_in(Value::Str(s)) == s);
+                }
+                if negated {
+                    assert(t == crate::told::exact::turned(g));
+                } else {
+                    assert(t == g);
+                }
+            },
+            Err(stop) => {
+                lemma_in_order_err(fates_a);
+                assert(fa == Err::<Value, Stop>(stop));
+                lemma_drawn_one_of(fates);
+                let g: Fate<Said> = Err(stop);
+                assert(positive(g)) by {
+                    assert(x(Err::<Value, Stop>(stop)));
+                    assert(super::meaning::values::pair(
+                        x,
+                        b,
+                        Err(stop),
+                        Ok::<Value, Stop>(Value::Str(s)),
+                    ));
+                }
+                assert(t == g);
+                if negated {
+                    assert(t == crate::told::exact::turned(g));
+                }
+            },
+        }
+    }
+}
+
+/// The one of a list of one that stops stops it.
+proof fn lemma_in_order_err(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 1,
+        fates[0] is Err,
+    ensures
+        crate::told::outcomes::in_order(fates) == Err::<Seq<Value>, Stop>(fates[0]->Err_0),
+{
+    reveal_with_fuel(opentide_semantics::env::each, 3);
+}
+
+/// An outcome of one value that comes of one that is an outcome.
+proof fn lemma_drawn_one_of(fates: Seq<Fate<Value>>)
+    requires
+        fates.len() == 1,
+    ensures
+        fates[0] is Ok ==> crate::told::outcomes::in_order(fates) == Ok::<Seq<Value>, Stop>(
+            seq![fates[0]->Ok_0],
+        ),
+{
+    if fates[0] is Ok {
+        lemma_drawn_one(fates);
+    }
+}
+
+/// Whether an operator looks for a text in another.
+pub(super) open spec fn is_looking(op: TextOp) -> bool {
+    match op {
+        TextOp::Caseless | TextOp::Contains(_) | TextOp::Prefix(_) | TextOp::Suffix(_) => true,
+        TextOp::Word(..) => true,
+        _ => false,
+    }
+}
+
+/// A name that is an operator that looks for a text is, for the meaning, the same one.
+proof fn lemma_op_looks(plain: Text)
+    ensures
+        match op_named(plain) {
+            Some(op) => is_looking(op) && plain != "~"@ ==> (text_operator(plain) matches Some(
+                (looked, cs, negated),
+            ) && !negated && looks(op, looked, cs)),
+            None => true,
+        },
+{
+    reveal_strlit("=~");
+    reveal_strlit("~");
+    reveal_strlit("==");
+    reveal_strlit("has_any");
+    reveal_strlit("has_all");
+    reveal_strlit("matches regex");
+    reveal_strlit("contains");
+    reveal_strlit("like");
+    reveal_strlit("contains_cs");
+    reveal_strlit("containscs");
+    reveal_strlit("likecs");
+    reveal_strlit("startswith");
+    reveal_strlit("startswith_cs");
+    reveal_strlit("endswith");
+    reveal_strlit("endswith_cs");
+    reveal_strlit("has");
+    reveal_strlit(":");
+    reveal_strlit("has_cs");
+    reveal_strlit("hasprefix");
+    reveal_strlit("hasprefix_cs");
+    reveal_strlit("hassuffix");
+    reveal_strlit("hassuffix_cs");
+    reveal_strlit("!~");
+    reveal_strlit("!contains");
+    reveal_strlit("notcontains");
+    reveal_strlit("notlike");
+    reveal_strlit("!contains_cs");
+    reveal_strlit("notcontainscs");
+    reveal_strlit("notlikecs");
+    reveal_strlit("!startswith");
+    reveal_strlit("!startswith_cs");
+    reveal_strlit("!endswith");
+    reveal_strlit("!endswith_cs");
+    reveal_strlit("!has");
+    reveal_strlit("!has_cs");
+    reveal_strlit("!hasprefix");
+    reveal_strlit("!hasprefix_cs");
+    reveal_strlit("!hassuffix");
+    reveal_strlit("!hassuffix_cs");
+}
+
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::is_plain;
+
+    #[test]
+    fn a_plain_text_is_no_part_of_a_word_of_json() {
+        assert!(is_plain("powershell"));
+        for other in ["a", "tru", "NULL", "a\"b", "42"] {
+            assert!(!is_plain(other), "{other}");
+        }
+    }
 }

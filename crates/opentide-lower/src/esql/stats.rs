@@ -55,15 +55,6 @@ impl Lower<'_> {
         })
     }
 
-    /// The name and the value of each field of an `EVAL` or a `ROW`.
-    // unproved(pending #5242)
-    pub fn assigned<'e>(&self, fields: &'e [Field]) -> Option<Vec<(String, &'e Expr)>> {
-        fields
-            .iter()
-            .map(|field| self.asked(field).map(|a| (a.name, a.value)))
-            .collect()
-    }
-
     /// A field of `STATS` with a condition that no aggregate of it reads.
     // unproved(pending #5242)
     fn unfiltered(

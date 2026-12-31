@@ -59,7 +59,8 @@ impl Lowering<'_> {
                     Val::made(concat(&left, &right), Kind::Str)
                 } else if parts(left.term.draft()) + parts(right.term.draft()) > TWICE {
                     // Each side is written twice below, and that is too large.
-                    self.session.cut(at, "a sum too large for a module");
+                    // A sum too large for a module.
+                    self.session.too_large(at);
                     Val::made(
                         Term::boxed(Boxed::new(
                             "+",

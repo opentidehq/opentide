@@ -1,10 +1,13 @@
-//! KQL's types, and a table with what is known of its columns.
-//!
-//! Verus: out of scope (rule 3): a finite table
+//! KQL's types, proved to be what KQL's meaning says of them, and a table with
+//! what is known of its columns.
 
 use vstd::prelude::*;
 
 use super::copies::Copies;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::type_name;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{calls::any_type, either_type, loose, number_type, type_named, whole_type};
 use crate::form::{Choice, Order, Plan, Term};
 use crate::words::{Dir, Place};
 
@@ -27,8 +30,13 @@ pub(super) enum Type {
     Unknown,
 }
 
+#[verus_verify]
 impl Type {
     /// By its name in KQL.
+    #[verus_spec(r =>
+        ensures
+            r == type_named(name@),
+    )]
     pub(super) fn named(name: &str) -> Self {
         if name == "string" {
             Self::Str
@@ -54,6 +62,10 @@ impl Type {
     }
 
     /// Its name in the rows of the profile that convert values.
+    #[verus_spec(r =>
+        ensures
+            self != Type::Unknown ==> r@ == type_name(self),
+    )]
     pub(super) const fn name(self) -> &'static str {
         match self {
             Self::Str => "string",
@@ -70,6 +82,10 @@ impl Type {
     }
 
     /// Whether it is that type.
+    #[verus_spec(r =>
+        ensures
+            r == (self == other),
+    )]
     pub(super) const fn is(self, other: Self) -> bool {
         matches!(
             (self, other),
@@ -86,45 +102,84 @@ impl Type {
         )
     }
 
+    /// Whether it is a whole number's.
+    #[verus_spec(r =>
+        ensures
+            r == whole_type(self),
+    )]
     pub(super) const fn is_whole(self) -> bool {
         matches!(self, Self::Int | Self::Long)
     }
 
+    /// Whether it is a number's.
+    #[verus_spec(r =>
+        ensures
+            r == number_type(self),
+    )]
     pub(super) const fn is_number(self) -> bool {
         matches!(self, Self::Int | Self::Long | Self::Real)
     }
 
     /// Whether a value of it may be of several types.
+    #[verus_spec(r =>
+        ensures
+            r == loose(self),
+    )]
     pub(super) const fn is_loose(self) -> bool {
         matches!(self, Self::Dyn | Self::Unknown)
     }
 
-    /// The type of one of two values.
-    pub(super) fn or(self, other: Self) -> Self {
+    /// The type of one of two values: a typed one's beside a loose one.
+    #[verus_spec(r =>
+        ensures
+            r == either_type(self, other),
+    )]
+    pub(super) const fn or(self, other: Self) -> Self {
         if self.is(other) {
             self
         } else if self.is_whole() && other.is_whole() {
             Self::Long
         } else if self.is_number() && other.is_number() {
             Self::Real
-        } else if matches!(self, Self::Dyn) || matches!(other, Self::Dyn) {
+        } else if self.is_loose() && other.is_loose() {
             Self::Dyn
+        } else if self.is_loose() {
+            other
+        } else if other.is_loose() {
+            self
         } else {
             Self::Unknown
         }
     }
 
     /// The type of one of these values, `None` for none.
+    #[verus_spec(r =>
+        ensures
+            r == (if types@.len() == 0 { None } else { Some(any_type(types@)) }),
+    )]
     pub(super) fn one_of(types: &[Self]) -> Option<Self> {
         if types.is_empty() {
             return None;
         }
         let mut of = types[0];
         let mut i = 1;
+        proof! { assert(types@.take(1).last() == types@[0]); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= i <= types@.len(),
+                of == any_type(types@.take(i as int)),
+            decreases types@.len() - i,
+        ))]
         while i < types.len() {
             of = of.or(types[i]);
             i += 1;
+            proof! {
+                let sofar = types@.take(i as int);
+                assert(sofar.drop_last() =~= types@.take(i - 1));
+                assert(sofar.last() == types@[i - 1]);
+            }
         }
+        proof! { assert(types@.take(i as int) =~= types@); }
         Some(of)
     }
 }
@@ -133,6 +188,7 @@ impl Type {
 pub(super) type Columns = Vec<(String, Type)>;
 
 /// A table: its plan, and its columns.
+#[verus_verify]
 pub(super) struct Table {
     pub(super) plan: Plan,
     pub(super) columns: Columns,

@@ -12,18 +12,21 @@
 
 mod aggregate;
 mod array;
+mod asks;
 mod branch;
 mod buckets;
 mod call;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 mod compared;
-mod compute;
 mod correlate;
+mod edits;
 mod expr;
 mod fields;
 mod filter;
-mod format;
+#[cfg(verus_keep_ghost)]
+pub mod flow;
+mod given;
 mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
@@ -33,6 +36,8 @@ mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod numbers;
+mod passing;
 mod patterns;
 mod place;
 mod read;
@@ -41,9 +46,15 @@ mod saved;
 #[cfg(verus_keep_ghost)]
 pub mod seen;
 mod sequences;
+#[cfg(verus_keep_ghost)]
+pub mod stages;
 mod stats;
+mod steps;
 mod strings;
+mod terms;
 mod text;
+mod texts;
+mod times;
 mod transform;
 mod values;
 mod wide;
@@ -58,14 +69,17 @@ use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Record, Text, Value, value_at};
 use vstd::prelude::*;
 
-use crate::form::{Aggregate, Argument, Boxed, From, Json, Limit, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Aggregate, From, Json, Limit, Plan, Predicate, Term};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::BoxRows;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans;
 
 use names::Names;
 pub use saved::Definitions;
@@ -79,6 +93,7 @@ const DEPTH: usize = 16;
 const PLANS: usize = 20;
 
 /// The events a search reads.
+#[verus_verify]
 const SOURCE: &str = "events";
 
 /// How many events a search without an aggregate function shows.
@@ -194,6 +209,19 @@ impl<'a> Written<'a> {
             })
     }
 
+    /// Whether a stage, or a saved search it calls, may read which order the rows
+    /// stand in. A name of such a function in its text says that it may.
+    fn reads_order(self, text: &str, step: &Step) -> bool {
+        let written = text.get(step.at.start..step.at.end).unwrap_or_default();
+        let written = written.to_ascii_lowercase();
+        transform::READ_ORDER.iter().any(|f| written.contains(f))
+            || step.calls.iter().any(|&at| {
+                self.called(at).is_some_and(|(one, inner)| {
+                    one.steps.iter().any(|s| inner.reads_order(&one.text, s))
+                })
+            })
+    }
+
     /// Whether a stage changes the rows, so that free text no longer searches
     /// them as they are.
     fn changes(self, step: &Step) -> bool {
@@ -294,6 +322,10 @@ struct Lowerer<'q> {
     tables: BTreeMap<String, join::Table>,
     /// How many names were made up.
     names: usize,
+    /// How many columns that rows are ordered by.
+    orders: usize,
+    /// Whether a later stage reads which order the rows stand in.
+    ahead: bool,
     /// Whether the module says how many elements of an array it reads.
     arrays: bool,
     /// What is read after each stage that adds all columns of a file.
@@ -370,11 +402,18 @@ struct Columns {
     elements: Vec<Element>,
     /// What the rows are ordered by.
     sorted: Vec<transform::SortKey>,
+    /// Whether they stand in an order that no column of theirs has.
+    lost: bool,
     /// The stages that added all columns of a file.
     open: Vec<wide::Since>,
 }
 
 verus! {
+
+/// The fields that every row has, what the rows are ordered by, and whether they stand
+/// in an order that no column has.
+#[cfg(verus_keep_ghost)]
+type Kept = (Set<Text>, Seq<flow::ways::Way>, bool);
 
 /// Where the event is, as the meaning says it.
 spec fn event_of(event: Event) -> meaning::Event {
@@ -397,6 +436,102 @@ proof fn lemma_event_kept(cols: Columns)
 /// The columns that some names have in a module.
 spec fn columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::column_of(name))
+}
+
+/// The columns that some arrays have in a module.
+spec fn list_columns_of(names: Set<Text>) -> Set<Text> {
+    names.map(|name: Text| meaning::list_column(name))
+}
+
+/// The columns of some arrays with one more, and with one less.
+proof fn lemma_list_columns_of(names: Set<Text>, one: Text)
+    ensures
+        list_columns_of(names.insert(one)) == list_columns_of(names).insert(
+            meaning::list_column(one),
+        ),
+        list_columns_of(names.remove(one)) == list_columns_of(names).remove(
+            meaning::list_column(one),
+        ),
+        list_columns_of(names).contains(meaning::list_column(one)) == names.contains(one),
+{
+    let of = |name: Text| meaning::list_column(name);
+    assert forall|a: Text, b: Text| #[trigger] of(a) == #[trigger] of(b) implies a == b by {
+        columns::lemma_list_columns(a, b);
+    }
+    let (more, less) = (names.insert(one), names.remove(one));
+    assert forall|c: Text| #[trigger]
+        list_columns_of(more).contains(c) <==> list_columns_of(names).insert(of(one)).contains(
+            c,
+        ) by {
+        if list_columns_of(names).contains(c) {
+            let a = choose|a: Text| names.contains(a) && of(a) == c;
+            assert(more.contains(a));
+        }
+        if list_columns_of(more).contains(c) {
+            let a = choose|a: Text| more.contains(a) && of(a) == c;
+            assert(a == one || names.contains(a));
+        }
+        assert(more.contains(one));
+    }
+    assert(list_columns_of(more) =~= list_columns_of(names).insert(of(one)));
+    assert forall|c: Text| #[trigger]
+        list_columns_of(less).contains(c) <==> list_columns_of(names).remove(of(one)).contains(
+            c,
+        ) by {
+        if list_columns_of(names).contains(c) && c != of(one) {
+            let a = choose|a: Text| names.contains(a) && of(a) == c;
+            assert(less.contains(a));
+        }
+    }
+    assert(list_columns_of(less) =~= list_columns_of(names).remove(of(one)));
+    if names.contains(one) {
+        assert(list_columns_of(names).contains(of(one)));
+    }
+}
+
+/// A field that has the column of an array has the name of an element of it, so no field
+/// that is none has its column.
+proof fn lemma_no_field_of_a_list(cols: Columns, name: Text)
+    ensures
+        cols.layout().lists.contains(meaning::column_of(name)) ==> name.len() > 0 && name.last()
+            == ']' && flow::layouts::array_of(cols.layout(), name) is Some,
+{
+    let names = cols.lists.of();
+    let c = meaning::column_of(name);
+    if list_columns_of(names).contains(c) {
+        let a = choose|a: Text| names.contains(a) && meaning::list_column(a) == c;
+        columns::lemma_list_columns(name, a);
+        columns::lemma_no_number(a);
+        lemma_list_columns_of(names, a);
+    }
+}
+
+/// The columns of the names that two sets share are those that both have.
+proof fn lemma_columns_of_both(one: Set<Text>, other: Set<Text>)
+    ensures
+        columns_of(one.intersect(other)) == columns_of(one).intersect(columns_of(other)),
+{
+    let of = |name: Text| meaning::column_of(name);
+    assert forall|a: Text, b: Text| #[trigger] of(a) == #[trigger] of(b) implies a == b by {
+        columns::lemma_columns_apart(a, b);
+    }
+    let both = one.intersect(other);
+    assert forall|c: Text| #[trigger]
+        columns_of(both).contains(c) <==> columns_of(one).intersect(columns_of(other)).contains(
+            c,
+        ) by {
+        if columns_of(one).contains(c) && columns_of(other).contains(c) {
+            let a = choose|a: Text| one.contains(a) && of(a) == c;
+            let b = choose|b: Text| other.contains(b) && of(b) == c;
+            assert(of(a) == of(b));
+            assert(both.contains(a));
+        }
+        if columns_of(both).contains(c) {
+            let a = choose|a: Text| both.contains(a) && of(a) == c;
+            assert(one.contains(a) && other.contains(a));
+        }
+    }
+    assert(columns_of(both) =~= columns_of(one).intersect(columns_of(other)));
 }
 
 /// The columns of some names with one more, and with one less.
@@ -500,12 +635,22 @@ proof fn lemma_same_elements(a: Seq<Element>, b: Seq<Element>)
 }
 
 impl Columns {
+    /// What the meaning does not say: the names that every row has, the order, and
+    /// whether that is lost.
+    pub closed spec fn kept(self) -> Kept {
+        (
+            self.present.of(),
+            self.sorted@.map_values(|key: transform::SortKey| key.says()),
+            self.lost,
+        )
+    }
+
     /// What the meaning calls the layout of the columns.
     pub closed spec fn layout(self) -> meaning::Layout {
         meaning::Layout {
             made: columns_of(self.made.of()),
             numbers: columns_of(self.numbers.of()),
-            lists: columns_of(self.lists.of()),
+            lists: list_columns_of(self.lists.of()),
             changed: self.changed,
             no_time: self.no_time,
             event: event_of(self.event),
@@ -522,13 +667,16 @@ impl Clone for Columns {
     #[verus_spec(r =>
         ensures
             r.layout() == self.layout(),
+            r.kept() == self.kept(),
     )]
     fn clone(&self) -> Self {
-        let elements = self.elements.clone();
+        let (elements, sorted) = (self.elements.clone(), self.sorted.clone());
         proof! {
             lemma_same_elements(self.elements@, elements@);
             assert(elements@.map_values(|one: Element| one.name@)
                 =~= self.elements@.map_values(|one: Element| one.name@));
+            let says = |key: transform::SortKey| key.says();
+            assert(sorted@.map_values(says) =~= self.sorted@.map_values(says));
         }
         Self {
             made: self.made.clone(),
@@ -539,7 +687,8 @@ impl Clone for Columns {
             event: self.event,
             present: self.present.clone(),
             elements,
-            sorted: self.sorted.clone(),
+            sorted,
+            lost: self.lost,
             open: self.open.clone(),
         }
     }
@@ -587,6 +736,7 @@ impl Columns {
                 around: old(self).layout().around.push(name@),
                 ..old(self).layout()
             }),
+            final(self).kept() == old(self).kept(),
     )]
     fn stands(&mut self, name: String, element: String) {
         proof_decl! { let ghost was = self.elements@; }
@@ -597,19 +747,20 @@ impl Columns {
                 =~= was.map_values(|one: Element| one.name@).push(name@));
         }
     }
-}
-
-impl Columns {
-    /// Whether a name is that of one element of an array that is one column.
-    fn in_list(&self, name: &str) -> bool {
-        names::before_open(name).is_some_and(|base| self.lists.contains(&base))
-    }
 
     /// A column the query writes.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::columns::set_in(old(self).layout(), name@, numeric),
+            final(self).kept() == (old(self).kept().0.remove(name@), old(self).kept().1, old(self).kept().2),
+    )]
     fn set(&mut self, name: &str, numeric: bool) {
+        proof! {
+            lemma_columns_of(self.made.of(), name@);
+            lemma_columns_of(self.numbers.of(), name@);
+        }
         self.made.insert(name.to_owned());
         wide::set(&mut self.open, name);
-        self.lists.remove(name);
         self.present.remove(name);
         if numeric {
             self.numbers.insert(name.to_owned());
@@ -617,25 +768,348 @@ impl Columns {
             self.numbers.remove(name);
         }
     }
+
+    /// An array that is one column from here on, whatever elements it had.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::columns::list_in(old(self).layout(), name@),
+            final(self).kept().1 == old(self).kept().1,
+            final(self).kept().2 == old(self).kept().2,
+    )]
+    fn set_list(&mut self, name: &str) {
+        let element = names::of_no_number(name);
+        proof! {
+            lemma_columns_of(self.numbers.of(), element@);
+            lemma_list_columns_of(self.lists.of(), name@);
+        }
+        self.numbers.remove(&element);
+        self.present.remove(&element);
+        wide::set(&mut self.open, &element);
+        self.lists.insert(name.to_owned());
+    }
+
+    /// An array that is no longer one column.
+    fn no_list(&mut self, name: &str) {
+        self.lists.remove(name);
+    }
+
+    /// Whether what a name has before its last `[` is an array that is one column.
+    #[verus_spec(r =>
+        ensures
+            r == flow::layouts::array_of(self.layout(), name@) is Some,
+            self.layout().lists.contains(meaning::column_of(name@)) ==> r,
+    )]
+    fn within(&self, name: &str) -> bool {
+        proof! { lemma_no_field_of_a_list(*self, name@); }
+        match names::before_open(name) {
+            Some(before) => {
+                proof! { lemma_list_columns_of(self.lists.of(), before@); }
+                self.lists.contains(&before)
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a name is that of one element of an array that is one column.
+    #[verus_spec(r =>
+        ensures
+            r == (name@.len() > 0 && name@.last() == ']'
+                && flow::layouts::array_of(self.layout(), name@) is Some),
+            self.layout().lists.contains(meaning::column_of(name@)) ==> r,
+    )]
+    fn in_list(&self, name: &str) -> bool {
+        proof! { lemma_no_field_of_a_list(*self, name@); }
+        names::ends_in(name, ']') && self.within(name)
+    }
+
+    /// A column the query takes away. What is of the event itself is then read as a
+    /// column that is not there.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::layouts::drop_in(old(self).layout(), name@),
+            final(self).kept() == (old(self).kept().0.remove(name@), old(self).kept().1, old(self).kept().2),
+    )]
+    fn drop(&mut self, name: &str) {
+        proof! {
+            lemma_columns_of(self.made.of(), name@);
+            lemma_columns_of(self.numbers.of(), name@);
+        }
+        let of_the_event = (name == "@id" || name == "@ingesttimestamp") && !self.changed;
+        if of_the_event {
+            self.made.insert(name.to_owned());
+        } else {
+            self.made.remove(name);
+        }
+        self.numbers.remove(name);
+        self.present.remove(name);
+        self.no_time = self.no_time || name == "@timestamp";
+    }
+
+    /// Whether a name that is selected becomes a column of its own.
+    #[verus_spec(r =>
+        ensures
+            r == flow::keeps::anew(self.layout(), name@),
+            self.layout().lists.contains(meaning::column_of(name@)) ==> r,
+    )]
+    fn becomes_column(&self, name: &str) -> bool {
+        proof! { lemma_columns_of(self.made.of(), name@); }
+        let of_the_event = name == "@id" || name == "@ingesttimestamp";
+        self.within(name) || of_the_event && !self.changed && !self.made.contains(name)
+    }
+
+    /// Only these names are left, and none holds a list: the rows are no longer the
+    /// events of the search.
+    #[verus_spec(
+        ensures
+            final(self).layout() == (meaning::Layout {
+                made: old(self).layout().made.intersect(columns_of(names::texts_of(names@).to_set())),
+                numbers: old(self).layout().numbers.intersect(columns_of(names::texts_of(names@).to_set())),
+                lists: Set::empty(),
+                changed: true,
+                no_time: old(self).layout().no_time || !names::texts_of(names@).contains("@timestamp"@),
+                ..old(self).layout()
+            }),
+            final(self).kept() == (old(self).kept().0.intersect(names::texts_of(names@).to_set()), old(self).kept().1, old(self).kept().2),
+    )]
+    fn only_named(&mut self, names: &[String]) {
+        proof_decl! { let ghost was = *self; }
+        let kept = Names::of_all(names);
+        self.made.keep(&kept);
+        self.numbers.keep(&kept);
+        self.present.keep(&kept);
+        self.lists = Names::new();
+        let mut timed = false;
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= names@.len(),
+                timed == names::texts_of(names@.take(next as int)).contains("@timestamp"@),
+            decreases names@.len() - next,
+        ))]
+        while next < names.len() {
+            proof! {
+                let (less, more) = (names::texts_of(names@.take(next as int)), names::texts_of(names@.take(next + 1)));
+                assert(more =~= less.push(names@[next as int]@));
+                flow::drops::lemma_pushed(less, names@[next as int]@, "@timestamp"@);
+            }
+            if names[next].as_str() == "@timestamp" {
+                timed = true;
+            }
+            next += 1;
+        }
+        self.no_time = self.no_time || !timed;
+        self.changed = true;
+        proof! {
+            assert(names@.take(next as int) =~= names@);
+            lemma_columns_of_both(was.made.of(), kept.of());
+            lemma_columns_of_both(was.numbers.of(), kept.of());
+            assert(columns_of(Set::empty()) =~= Set::empty());
+            assert(list_columns_of(Set::empty()) =~= Set::empty());
+        }
+    }
+
+    /// The columns that the rows are ordered by.
+    #[verus_spec(r =>
+        ensures
+            names::texts_of(r@) == flow::ways::columns(self.kept().1),
+    )]
+    fn sorted_columns(&self) -> Vec<String> {
+        let mut columns: Vec<String> = Vec::new();
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= self.sorted@.len(),
+                columns@.len() == next,
+                forall|i: int| 0 <= i < next ==> (#[trigger] columns@[i])@ == self.sorted@[i].says().0,
+            decreases self.sorted@.len() - next,
+        ))]
+        while next < self.sorted.len() {
+            proof! { transform::lemma_column_of_key(self.sorted@[next as int]); }
+            columns.push(self.sorted[next].column.clone());
+            next += 1;
+        }
+        proof! {
+            assert(names::texts_of(columns@) =~= flow::ways::columns(self.kept().1));
+        }
+        columns
+    }
+}
+
+#[verus_verify]
+impl Columns {
+    /// Those of a search: nothing written, and the rows are the events, in no order.
+    #[verus_spec(r =>
+        ensures
+            r.layout() == flow::chain::first_layout(),
+            r.kept() == (Set::<Seq<char>>::empty(), Seq::<flow::ways::Way>::empty(), false),
+    )]
+    fn first() -> Self {
+        let r = Self {
+            made: Names::new(),
+            numbers: Names::new(),
+            lists: Names::new(),
+            changed: false,
+            no_time: false,
+            event: Event::Row,
+            present: Names::new(),
+            elements: Vec::new(),
+            sorted: Vec::new(),
+            lost: false,
+            open: Vec::new(),
+        };
+        proof! {
+            assert(columns_of(Set::<Seq<char>>::empty()) =~= Set::empty());
+            assert(list_columns_of(Set::<Seq<char>>::empty()) =~= Set::empty());
+            assert(r.elements@.map_values(|one: Element| one.name@) =~= Seq::empty());
+            assert(r.kept().1 =~= Seq::empty());
+        }
+        r
+    }
+}
+
+#[verus_verify]
+impl Columns {
+    /// The rows stand in no order from here on.
+    #[verus_spec(
+        ensures
+            final(self).layout() == old(self).layout(),
+            final(self).kept() == (old(self).kept().0, Seq::<flow::ways::Way>::empty(), false),
+    )]
+    fn unsorted(&mut self) {
+        self.sorted.clear();
+        self.lost = false;
+        proof! { assert(self.kept().1 =~= Seq::empty()); }
+    }
+
+    /// No column is known to hold a number from here on.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::boxes::unknown_of(old(self).layout()),
+            final(self).kept() == (
+                Set::<Seq<char>>::empty(),
+                old(self).kept().1,
+                old(self).kept().2,
+            ),
+    )]
+    fn unknown(&mut self) {
+        self.numbers = Names::new();
+        self.present = Names::new();
+        proof! { assert(columns_of(Set::<Seq<char>>::empty()) =~= Set::empty()); }
+    }
+}
+
+#[verus_verify]
+impl Columns {
+    /// Whether a name can be written: it is no element of an array that is one column.
+    #[verus_spec(r =>
+        ensures
+            r == stages::read::calls::writable(self.layout(), name@),
+    )]
+    fn free(&self, name: &str) -> bool {
+        !name.is_empty() && !self.in_list(name)
+    }
 }
 
 /// A pipeline at work.
+#[verus_verify]
 struct Flow {
     plan: Plan,
     cols: Columns,
     /// Whether an aggregate function ran, after which no events are cut.
     aggregated: bool,
+    /// Which events the stages so far may give.
+    #[cfg(verus_keep_ghost_body)]
+    said: Ghost<flow::May>,
+}
+
+verus! {
+
+/// What the proofs say of the rows of a flow whose columns these are: what they are
+/// ordered by, and that the fields that every row has are there.
+spec fn shape_of(query: Text, cols: meaning::Layout, kept: Kept) -> flow::Shape {
+    flow::Shape {
+        query,
+        cols,
+        by: flow::ways::by_keys(kept.1, false),
+        also: |g, row| all_there(kept.0, row),
+    }
+}
+
+/// Whether a row has all of some fields.
+spec fn all_there(names: Set<Text>, row: Record) -> bool {
+    forall|name: Text| #[trigger]
+        names.contains(name) ==> !(value_at(row, meaning::column_of(name)) is Missing)
 }
 
 impl Flow {
+    /// What the proofs say of its rows, but for the plan.
+    pub closed spec fn shape(self, query: Text) -> flow::Shape {
+        shape_of(query, self.cols.layout(), self.cols.kept())
+    }
+
+    /// Whether its plan gives, in every run, events that the stages so far may give.
+    pub closed spec fn told(self, query: Text, names: plans::Names) -> bool {
+        &&& flow::ways::all_own(self.cols.kept().1)
+        &&& flow::flows(self.plan.formal(), names, self.shape(query), self.said@)
+    }
+
+    /// Which events the stages so far may give.
+    pub closed spec fn may(self) -> flow::May {
+        self.said@
+    }
+}
+
+/// A flow that is told in the text of one query is told in that of another: what a row is and
+/// the event it makes do not depend on the text. A saved search, which has one of its own, is
+/// lowered over the flow of the statement around it.
+pub(in crate::cql) proof fn lemma_told_text(flow: Flow, q1: Text, q2: Text, names: plans::Names)
+    requires
+        flow.told(q1, names),
+    ensures
+        flow.told(q2, names),
+{
+    flow::branches::lemma_flows_text(flow.plan.formal(), names, flow.shape(q1), q2, flow.said@);
+    assert(flow.shape(q2) == (flow::Shape { query: q2, ..flow.shape(q1) }));
+}
+
+impl Lowerer<'_> {
+    /// The plans that have a name by now.
+    pub closed spec fn plans(self) -> plans::Names {
+        flow::names_of(self.s.named(), self.s.alone())
+    }
+}
+
+/// What the lowering's plans are told in is what the flows take for granted of the vendor.
+proof fn lemma_plans_vendors(l: Lowerer<'_>)
+    ensures
+        forall|g: crate::told::plans::Ground| #[trigger] (l.plans().given)(g) ==> flow::vendors(g),
+{
+}
+
+} // verus!
+
+#[verus_verify]
+impl Flow {
+    #[verus_spec(r =>
+        with Ghost(said): Ghost<flow::May>
+        ensures
+            r.plan == plan,
+            r.said@ == said,
+            r.cols.layout() == flow::chain::first_layout(),
+            r.cols.kept() == (Set::<Seq<char>>::empty(), Seq::<flow::ways::Way>::empty(), false),
+            !r.aggregated,
+    )]
     fn new(plan: Plan) -> Self {
+        proof_with! { said: Ghost(said) }
         Self {
             plan,
-            cols: Columns::default(),
+            cols: Columns::first(),
             aggregated: false,
         }
     }
+}
 
+impl Flow {
     /// The next node on top of what there is.
     fn then(&mut self, make: impl FnOnce(Plan) -> Plan) {
         let plan = std::mem::replace(&mut self.plan, Plan::named(""));
@@ -678,6 +1152,8 @@ impl<'q> Lowerer<'q> {
             depth: 0,
             tables: BTreeMap::new(),
             names: 0,
+            orders: 0,
+            ahead: false,
             arrays: false,
             reads: wide::Kept::default(),
             files,
@@ -687,7 +1163,7 @@ impl<'q> Lowerer<'q> {
     /// The whole query, once.
     fn read_query(&mut self, tree: &SyntaxNode, pipeline: &Pipeline) -> Result<Lowered, Refused> {
         outline(&mut self.s, tree);
-        let mut flow = Flow::new(Plan::source(&[SOURCE.to_owned()]));
+        let mut flow = self.first_flow();
         self.pipeline(pipeline, &mut flow);
         for table in std::mem::take(&mut self.tables).into_values() {
             self.unread(&table);
@@ -724,87 +1200,6 @@ impl<'q> Lowerer<'q> {
     /// The next node of a pipeline, at its place.
     fn node(&self, flow: &mut Flow, at: ByteSpan, make: impl FnOnce(Plan) -> Plan) {
         flow.then(|plan| self.at(make(plan), at));
-    }
-
-    /// A name no query can write.
-    fn name(&mut self, what: &str) -> String {
-        self.names += 1;
-        format!("{what}::{}", self.names)
-    }
-
-    fn pipeline(&mut self, of: &Pipeline, flow: &mut Flow) {
-        self.stages(&of.steps, flow);
-    }
-
-    /// The stages of a pipeline, one after another.
-    fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
-        let written = self.as_written();
-        for (i, step) in steps.iter().enumerate() {
-            let changes = written.changes(step);
-            if changes && flow.cols.event == Event::Row {
-                let after = steps.get(i + 1..).unwrap_or_default();
-                if after.iter().any(|s| written.searches(s)) {
-                    let at = step.at;
-                    self.everything(&flow.cols);
-                    let row = self.at(Term::row(), at);
-                    self.node(flow, at, |plan| plan.map(vec![(KEPT.to_owned(), row)]));
-                    flow.cols.event = Event::Kept;
-                }
-            }
-            self.step(step, flow);
-            if changes && flow.cols.event == Event::Row {
-                flow.cols.event = Event::Lost;
-            }
-            self.eased(flow);
-        }
-    }
-
-    /// Gives a deep plan a name, after each stage. The session does this too,
-    /// but later, where a debug build no longer checks it on 1 MiB.
-    fn eased(&mut self, flow: &mut Flow) {
-        let plan = std::mem::replace(&mut flow.plan, Plan::named(""));
-        flow.plan = if deep(plan.draft()) {
-            let name = self.name("stage");
-            self.s.plan(&name, plan, false)
-        } else {
-            self.s.eased(plan)
-        };
-    }
-
-    fn step(&mut self, step: &Step, flow: &mut Flow) {
-        let at = step.at;
-        match &step.is {
-            Stage::Filter(f) => self.filter_step(f, flow),
-            Stage::Call(c) => self.call_step(c, None, flow, at),
-            Stage::Not(c) => self.negated_step(c, at, None, flow, at),
-            Stage::Into(field, called) => self.shorthand_step(field, called, flow, at),
-            Stage::Stats(elements) => self.shorthand_stats(elements, flow, at),
-            Stage::Case(branches) => self.case_step(branches, flow, at),
-            Stage::Match(field, branches) => self.match_step(field, branches, flow, at),
-            Stage::Assign(a) => self.assignment_step(a, flow, at),
-            Stage::Saved => self.saved_step(at, flow),
-            Stage::Link(..) => self.opaque(flow, at, "link", Why::Unsupported),
-            Stage::Deep | Stage::Broken => self.opaque(flow, at, "stage", Why::Unsupported),
-        }
-    }
-
-    /// A stage of which only the text is known.
-    fn opaque(&mut self, flow: &mut Flow, at: ByteSpan, name: &str, why: Why) {
-        let text = self.query.get(at.start..at.end).unwrap_or_default();
-        let of = Boxed::new(name, why, vec![Argument::Of(Term::text(text))]);
-        self.boxed_step(flow, at, of, BoxRows::Any);
-    }
-
-    /// A stage that is a box.
-    fn boxed_step(&mut self, flow: &mut Flow, at: ByteSpan, of: Boxed, rows: BoxRows) {
-        if matches!(rows, BoxRows::Any) {
-            self.everything(&flow.cols);
-        }
-        self.node(flow, at, |plan| Plan::boxed(of, vec![plan], rows));
-        flow.cols.changed = true;
-        if flow.cols.event == Event::Row {
-            flow.cols.event = Event::Lost;
-        }
     }
 
     /// A search without an aggregate function shows its newest events, as if

@@ -6,10 +6,8 @@
 //! each call has a text and a tree of its own. The writing reads the parser's
 //! tree; what is lowered of the written text is its plain tree.
 //!
-//! `saved_step` lowers the plain tree and is to be proved; the writing is driven
-//! from `rowan` trees.
-//!
-//! Verus: pending #5245
+//! `saved_entry` lowers the plain tree and is proved; the writing is driven
+//! from `rowan` trees, and what it gives for a call (`expansion`) is trusted.
 
 use std::collections::BTreeMap;
 
@@ -19,12 +17,38 @@ use opentide_cql::reading::{self, Step, span, text, unquote};
 use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_parse::ast::AstNode;
 
-use crate::form::{Predicate, Why};
-use crate::words::Truth;
+use crate::form::Why;
 
 use vstd::prelude::*;
 
-use super::{Flow, Lowerer};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::BoxRows;
+
+#[cfg(verus_keep_ghost)]
+use super::flow::branches::lemma_after_another_piped;
+#[cfg(verus_keep_ghost)]
+use super::flow::chain::{lemma_behind_closed, lemma_has_all_then};
+#[cfg(verus_keep_ghost)]
+use super::flow::{Stage, behind};
+#[cfg(verus_keep_ghost)]
+use super::lemma_told_text;
+#[cfg(verus_keep_ghost)]
+use super::stages::read::boxes::{any_events, left_open};
+#[cfg(verus_keep_ghost)]
+use super::stages::read::branches::{chain_tried, piped, pipeline_reads};
+#[cfg(verus_keep_ghost)]
+use super::stages::read::calls::is_box;
+#[cfg(verus_keep_ghost)]
+use super::stages::read::chain::{one_after_another, reads_chain, step_means};
+#[cfg(verus_keep_ghost)]
+use super::stages::read::saved::{saved_means, saved_search};
+#[cfg(verus_keep_ghost)]
+use super::steps::staged;
+use super::{DEPTH, Flow, Lowerer};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::has_all;
 
 /// What a query is lowered with beside its text.
 #[derive(Debug, Clone, Default)]
@@ -80,7 +104,7 @@ impl Saved {
             calling: Vec::new(),
             calls: 0,
             written: 0,
-            base: query.len() + 1,
+            base: query.len(),
             given: BTreeMap::new(),
         };
         let query = writer.calls(query, tree, 0);
@@ -93,7 +117,12 @@ impl Saved {
 
     /// Whether the query or a text written out for it has this in it.
     pub(super) fn mentions(&self, what: &str) -> bool {
-        self.all.iter().any(|one| one.text.contains(what))
+        self.any(|text| text.contains(what))
+    }
+
+    /// Whether the text of one of them is such a text.
+    pub(super) fn any(&self, is: impl Fn(&str) -> bool) -> bool {
+        self.all.iter().any(|one| is(&one.text))
     }
 }
 
@@ -158,7 +187,7 @@ impl Writer<'_> {
         }
         let tables = only_tables(&written, &tree);
         let base = self.base;
-        self.base += written.len() + 1;
+        self.base += written.len();
         self.calling.push(name.clone());
         let calls = self.calls(&written, &tree, base);
         self.calling.pop();
@@ -276,32 +305,141 @@ fn substitute(
     (out.len() <= room).then_some(out)
 }
 
-impl Lowerer<'_> {
-    /// A stage that calls a saved search: the stages of that search.
-    pub(super) fn saved_step(&mut self, at: ByteSpan, flow: &mut Flow) {
-        let saved: &Saved = self.saved;
+/// A saved search that a call stands for, written out.
+#[verus_verify]
+pub(super) struct Called<'a> {
+    /// What the context calls it.
+    pub name: &'a str,
+    /// The text, with the arguments of the call in the place of its parameters.
+    pub text: &'a str,
+    /// Its stages, as that text is read.
+    pub steps: &'a [Step],
+    /// The calls in that text.
+    pub calls: &'a Calls,
+    /// What tells a place in that text from one in another.
+    pub base: usize,
+    /// Whether all its stages are `defineTable()`.
+    pub tables: bool,
+}
+
+#[verus_verify]
+impl<'q> Lowerer<'q> {
+    /// The saved search that the call at `at` stands for, written out: or why there is none.
+    /// What it claims is the one thing the meaning names ([`saved_search`]): the text and
+    /// the stages of the context's search, with the arguments of the call in it.
+    // unproved(library): it looks the call up in what the context gave
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Ok(one) ==> saved_search(self.query@, at) matches Some((text, body))
+                && text == one.text@ && body.steps@ == one.steps@,
+    )]
+    fn expansion(&self, at: ByteSpan) -> Result<Called<'q>, Why> {
+        let saved: &'q Saved = self.saved;
         let index = *self.calls.get(&at.start).unwrap_or(&Err(Why::Unsupported));
-        let one = index.and_then(|i| saved.all.get(i).ok_or(Why::Unsupported));
-        let one = match one {
-            Ok(one) if self.depth < super::DEPTH / 2 => one,
-            Ok(_) => return self.opaque(flow, at, "saved search", Why::Unsupported),
-            Err(why) => return self.opaque(flow, at, "saved search", why),
-        };
-        self.s.used(format!("saved_search::{}", one.name));
-        self.s.enter(&one.name, at, "saved search");
-        let outer = (self.query, self.calls, self.base);
-        self.query = &one.text;
-        self.calls = &one.calls;
-        self.base = one.base;
-        self.depth += 1;
-        self.stages(&one.steps, flow);
-        self.depth -= 1;
-        (self.query, self.calls, self.base) = outer;
-        // A table makes no rows, and the call is a stage of the query.
-        if one.tables {
-            let all = self.at(Predicate::literal(Truth::True), at);
-            self.node(flow, at, |plan| plan.filter(all));
+        let one = index.and_then(|i| saved.all.get(i).ok_or(Why::Unsupported))?;
+        Ok(Called {
+            name: &one.name,
+            text: &one.text,
+            steps: &one.steps,
+            calls: &one.calls,
+            base: one.base,
+            tables: one.tables,
+        })
+    }
+
+    /// What the context is told a saved search was read.
+    // unproved(library): `format!`; it claims nothing
+    #[verus_verify(external_body)]
+    fn saved_name(name: &str) -> String {
+        format!("saved_search::{name}")
+    }
+
+    /// A stage that calls a saved search: the stages of that search, over all the events,
+    /// lowered as the text it was written out to; a box where the context has none, or it
+    /// is too deep, or all its stages define tables.
+    #[verus_spec(
+        requires
+            crate::cql::steps::pending_holds(),
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            staged(*final(flow)),
+            exists|s: Stage|
+                (saved_means(old(self).query@, old(flow).cols.layout(), at, old(self).depth as nat, s, final(flow).cols.layout())
+                    || is_box(s))
+                    && final(flow).may() == #[trigger] behind(old(flow).may(), s),
+    )]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    pub(in crate::cql) fn saved_entry(&mut self, at: ByteSpan, flow: &mut Flow) {
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost first = self.plans();
+            let ghost outer = self.query@;
+            let ghost depth = self.depth as nat;
         }
-        self.s.leave();
+        let looked = self.expansion(at);
+        match looked {
+            Ok(one) => {
+                if self.depth < DEPTH / 2 && !one.tables {
+                    let used = Self::saved_name(one.name);
+                    self.s.used(used);
+                    self.s.enter(one.name, at, "saved search");
+                    let (query, calls, base) = (self.query, self.calls, self.base);
+                    self.query = one.text;
+                    self.calls = one.calls;
+                    self.base = one.base;
+                    self.depth += 1;
+                    proof_decl! { let ghost between = self.plans(); }
+                    proof! {
+                        lemma_told_text(was, outer, one.text@, between);
+                    }
+                    self.stages(one.steps, flow);
+                    self.depth -= 1;
+                    self.query = query;
+                    self.calls = calls;
+                    self.base = base;
+                    proof_decl! { let ghost inner = *flow; let ghost made = self.plans(); }
+                    proof! {
+                        lemma_told_text(inner, one.text@, outer, made);
+                    }
+                    self.s.leave();
+                    proof! {
+                        let said = choose|said: Seq<Stage>|
+                            #![trigger one_after_another(was.may(), said)]
+                            reads_chain(
+                                step_means(one.text@, depth + 1),
+                                was.cols.layout(),
+                                one.steps@,
+                                said,
+                                flow.cols.layout(),
+                            ) && flow.may() == one_after_another(was.may(), said);
+                        lemma_after_another_piped(was.may(), said);
+                        let s = piped(said);
+                        assert(flow.may() == behind(was.may(), s));
+                        let (text, body) = saved_search(outer, at)->0;
+                        assert(chain_tried(said, flow.cols.layout()));
+                        assert(pipeline_reads(text, depth, was.cols.layout(), body, s));
+                        assert(saved_means(outer, was.cols.layout(), at, depth, s, flow.cols.layout()));
+                        lemma_has_all_then(first, between, made);
+                    }
+                    return;
+                }
+                self.opaque(flow, at, "saved search", Why::Unsupported);
+            }
+            Err(why) => self.opaque(flow, at, "saved search", why),
+        }
+        proof! {
+            lemma_behind_closed(was.may(), any_events());
+            assert(is_box(any_events())) by {
+                assert(any_events() == left_open(BoxRows::Any, None::<Set<Text>>));
+            }
+            assert(flow.may() == behind(was.may(), any_events()));
+            assert(has_all(self.plans(), first));
+        }
     }
 }
