@@ -350,7 +350,7 @@ impl Lowerer<'_> {
                 }
             }
             reading::Stage::Stats(elements) => {
-                self.stats_entry(elements, flow, at);
+                self.list_entry(elements, flow, at);
                 proof! {
                     let s = choose|s: flow::Stage|
                         (stats_means(query, before, elements@, depth, s, flow.cols.layout()) || is_box(s))

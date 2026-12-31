@@ -8,6 +8,7 @@ mod ends;
 mod exists;
 mod group_counts;
 mod groups;
+mod lists;
 mod orders;
 pub(in crate::cql) mod passed;
 mod pending;
