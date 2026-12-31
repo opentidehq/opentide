@@ -14,6 +14,8 @@
 //!   not fill either ([`is_filled`](super::filled::is_filled));
 //! - the first match in a field that may hold several values, where the column of a group is known
 //!   to hold one: the meaning gives it several there and says that it holds one;
+//! - a pattern so long, and of so many groups, that the module would write more than
+//!   [`MOST_WRITTEN`] characters of it: each group's column has the whole pattern;
 //! - rows of an event that has several `_raw`, rows whose lists get too long to count, and rows
 //!   that hold a list of one null in the column of a group.
 #[cfg(verus_keep_ghost)]
@@ -122,6 +124,9 @@ macro_rules! letters {
 
 verus! {
 
+/// Each group's column writes the whole pattern again: how many characters that may be in all.
+pub(in crate::spl) const MOST_WRITTEN: usize = 200_000;
+
 // ---- What is said
 /// What a `rex` reads: the field, its pattern as Splunk reads it, and whether every match counts.
 #[cfg(verus_keep_ghost)]
@@ -175,6 +180,7 @@ pub(in crate::spl) open spec fn told_reads(cols: Layout, of: Reads) -> bool {
     &&& names.len() > 0
     &&& names == named_in(of.pattern, Seq::empty())
     &&& names_apart(of.pattern)
+    &&& of.pattern.len() * names.len() <= MOST_WRITTEN
     &&& forall|i: int| 0 <= i < names.len() ==> is_filled(cols, #[trigger] names[i])
     &&& forall|i: int| 0 <= i < names.len() ==> #[trigger] names[i] != "named"@
     &&& !of.all && may_be_several(cols, of.source) ==> forall|i: int|
@@ -691,6 +697,10 @@ pub(super) fn extracted(
     let pattern = unslash(written.as_slice(), 0, written.len());
     proof! { assert(written@.subrange(0, written@.len() as int) =~= written@); }
     let names = named_groups(pattern.as_str());
+    let long = characters(pattern.as_str()).len();
+    if !matches!(long.checked_mul(names.len()), Some(all) if all <= MOST_WRITTEN) {
+        return Err(table);
+    }
     if !are_written(names.as_slice(), &table) || super::time::characters(source).is_empty() {
         return Err(table);
     }
