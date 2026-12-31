@@ -482,6 +482,7 @@ impl<'q> Session<'q> {
             r.cuts() == Map::<Seq<char>, Seq<char>>::empty(),
             r.call() is None,
             r.large().len() == 0,
+            r.follows() == profile,
     )]
     pub fn new(profile: &'static Profile, text: &'q str) -> Self {
         Self {

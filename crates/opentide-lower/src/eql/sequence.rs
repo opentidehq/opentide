@@ -654,7 +654,8 @@ pub(super) proof fn lemma_taken(q: Matched)
 } // verus!
 #[verus_verify]
 impl Work<'_, '_> {
-    /// The draft of a sequence: one that gives what Elasticsearch finds, or a box.
+    /// The draft of a sequence: one that gives what Elasticsearch finds, or a box of the whole
+    /// query. It also says whether it is that box, of whose rows nothing is known.
     #[verus_spec(r =>
         requires
             old(self).lower.renamed is None,
@@ -667,23 +668,21 @@ impl Work<'_, '_> {
             final(self).lower.s.cuts() == old(self).lower.s.cuts(),
             final(self).lower.s.call() == old(self).lower.s.call(),
             final(self).lower.s.follows() == old(self).lower.s.follows(),
-            is_left_out(*old(self), *sequence) && is_asked_whole(
-                r,
-                old(self).names(),
-                "sequence"@,
-                sequence.text@,
-            ) || finds_sequence(
-                *old(self),
-                final(self).lower.s.named(),
-                r,
-                *sequence,
-            ),
-            is_never_said(*old(self), *sequence) ==> is_asked_whole(
-                r,
-                old(self).names(),
-                "sequence"@,
-                sequence.text@,
-            ),
+            if r.1 {
+                is_left_out(*old(self), *sequence) && is_asked_whole(
+                    r.0,
+                    old(self).names(),
+                    "sequence"@,
+                    sequence.text@,
+                )
+            } else {
+                !is_never_said(*old(self), *sequence) && finds_sequence(
+                    *old(self),
+                    final(self).lower.s.named(),
+                    r.0,
+                    *sequence,
+                )
+            },
             final(self).lower.s.named() == old(self).lower.s.named() || exists|first: formal::Json|
                 final(self).lower.s.named() == #[trigger] old(self).lower.s.named().push(
                     ("first_step"@, first),
@@ -694,7 +693,7 @@ impl Work<'_, '_> {
         reason = "most of it is what the proof keeps of the loop"
     )]
     #[expect(clippy::manual_map, reason = "Verus reads no closure over `self`")]
-    pub(super) fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
+    pub(super) fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> (Plan, bool) {
         proof_decl! {
             let ghost was = *self;
             let ghost q = *sequence;
@@ -751,10 +750,10 @@ impl Work<'_, '_> {
         let irregular = self.is_irregular(terms, &keys, sequence.until.as_ref(), last.as_ref());
         if irregular {
             proof! { lemma_irregular(was, q); }
-            return self.unread_sequence(sequence, at);
+            return (self.unread_sequence(sequence, at), true);
         }
         if self.not_said(sequence, terms, &keys) {
-            return self.unread_sequence(sequence, at);
+            return (self.unread_sequence(sequence, at), true);
         }
         proof! {
             assert(!is_never_said(was, q));
@@ -1111,7 +1110,7 @@ impl Work<'_, '_> {
                 );
             }
         }
-        r
+        (r, false)
     }
 }
 

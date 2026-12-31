@@ -121,6 +121,7 @@ impl Rows {
             found_of(Asks::Events(*events)) is Events
         },
         r is No ==> found_of(Asks::Events(*events)) is Events,
+        r is Unsure ==> events.category is None,
 )]
 pub(super) fn asks(events: &Events) -> Settled {
     if events.category.is_some() {

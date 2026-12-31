@@ -867,6 +867,35 @@ fn an_eql_missing_event_before_runs_beside_a_tiebreaker_is_a_box() {
     assert!(module.contains(r#""box":"sequence""#), "{module}");
 }
 
+/// The open values of EQL are named after its language, which the theorem of `eql::lower` reads.
+#[test]
+fn the_profile_of_eql_is_of_its_language() {
+    assert_eq!(opentide_lower::eql::profile().language, "eql");
+}
+
+/// Nothing is known of the rows of a sequence that is asked whole, nor of their order, so
+/// each of its pipes is asked too.
+#[test]
+fn the_pipes_after_an_eql_sequence_that_is_a_box_are_boxes() {
+    let ends = "sequence ![a where true] [b where true] ![c where true]";
+    for (query, boxed) in [
+        (format!("{ends} | head 1"), true),
+        (format!("{ends} | tail 2 | head 1"), true),
+        (
+            "sequence [a where true] [b where true] | head 1".to_owned(),
+            false,
+        ),
+    ] {
+        let module = lower("eql", &query).module.write();
+        for name in ["sequence", "head"] {
+            let is = module.contains(&format!(r#""box":"{name}""#));
+            assert_eq!(is, boxed, "{query}, {name}: {module}");
+        }
+        let kept = module.contains(r#""node":"keep""#);
+        assert_eq!(kept, !boxed, "{query}: {module}");
+    }
+}
+
 /// A box is given the event and what the query writes, so that two questions
 /// of the same values don't share an answer.
 #[test]

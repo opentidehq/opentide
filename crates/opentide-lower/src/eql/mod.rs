@@ -105,6 +105,7 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 // unproved(library): std reads a profile when it is first asked for
 #[must_use]
 #[verus_verify(external_body)]
+#[verus_spec(r => ensures r.says().language == "eql"@)]
 pub fn profile() -> &'static Profile {
     &PROFILE
 }
@@ -131,7 +132,9 @@ pub struct Context<'c> {
 /// When it does not parse, or is no query.
 #[verus_spec(r =>
     ensures
-        // It refuses only a text that does not parse, has no query or is too long.
+        // It refuses only a text that does not parse or has no query, or says `Long`: of a text
+        // that is too long, or where not even a box of the whole text can be sealed
+        // (`session::whole`), which nothing here rules out.
         r matches Err(why) ==> tree_of(source@) is None || tree_of(source@) == Some(None::<Query>) || why is Long,
         tree_of(source@) is None || tree_of(source@) == Some(None::<Query>) ==> r is Err,
         tree_of(source@) matches Some(Some(query)) ==> {
@@ -165,7 +168,7 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     proof_decl! {
         let ghost first = plan.formal();
         let ghost named = work.lower.s.named();
-        let ghost may = finds_query(was, query.asks);
+        let ghost may = finds_query(was, of, query.asks);
     }
     proof! { assert(given(first, named, may)); }
     let plan = work.pipes(plan, of, &query.pipes);
@@ -515,8 +518,8 @@ impl Work<'_, '_> {
             final(self).context == old(self).context,
             final(self).lower.s.alone() == old(self).lower.s.alone(),
             are_parts_apart(final(self).lower.s.named()),
-            is_known_as(r.1, query.asks),
-            given(r.0.formal(), final(self).lower.s.named(), finds_query(*old(self), query.asks)),
+            is_known_as(*old(self), r.1, query.asks),
+            given(r.0.formal(), final(self).lower.s.named(), finds_query(*old(self), r.1, query.asks)),
     )]
     fn before_pipes(&mut self, query: &Query) -> (Plan, Rows) {
         proof_decl! { let ghost was = *self; }
@@ -525,21 +528,24 @@ impl Work<'_, '_> {
                 let plan = self.events(events);
                 proof_decl! { let ghost own = plan; }
                 let plan = self.placed(plan, query.at);
-                proof! {
-                    lemma_placed(plan.formal(), own, was.names(), was.met(*events));
-                    lemma_given_events(was, *events, plan, self.lower.s.named());
-                }
                 let of = match asks(events) {
                     Settled::Is(true) => Rows::Everything,
                     Settled::Unsure => Rows::Unsure,
                     _ => Rows::Events,
                 };
+                proof! {
+                    lemma_placed(plan.formal(), own, was.names(), was.met(*events));
+                    lemma_given_events(was, *events, of, plan, self.lower.s.named());
+                }
                 (plan, of)
             }
             Asks::Sequence(sequence) => {
-                let plan = self.sequence(sequence, query.at);
-                proof! { lemma_given_sequence(was, *sequence, plan, self.lower.s.named()); }
-                (plan, Rows::Sequences)
+                let (plan, asked) = self.sequence(sequence, query.at);
+                // Nothing is known of the rows that Elasticsearch answers with, nor is their
+                // order: the pipes are asked too.
+                let of = if asked { Rows::Unsure } else { Rows::Sequences };
+                proof! { lemma_given_sequence(was, *sequence, of, plan, self.lower.s.named()); }
+                (plan, of)
             }
             Asks::Sample(sample) => {
                 let plan = self.sample(sample, query.at);

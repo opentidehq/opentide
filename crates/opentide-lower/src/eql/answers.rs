@@ -44,30 +44,27 @@ pub uninterp spec fn tree_of(source: Text) -> Option<Option<Query>>;
 /// What a query may find in a run, before its pipes:
 ///
 /// - `category where condition`: the events of the indices that meet it, in their order.
-/// - `sequence` and `sample`: a row for each that Elasticsearch finds, in the runs that
-///   something is claimed of (`is_claimed`, `is_claimed_sample`). Or, for a reason that has a
-///   name (`is_left_out`), what Elasticsearch says when it is asked the whole query. A
-///   sequence that `is_never_said` is always asked.
+/// - `sequence`: a row for each that Elasticsearch finds, in the runs that something is
+///   claimed of (`is_claimed`). Or, where nothing is known of the rows (`Rows::Unsure`), what
+///   Elasticsearch says when it is asked the whole query: `is_known_as` says when that may be.
+/// - `sample`: the same, with `is_claimed_sample` and `is_left_out_sample`.
 /// - `join`, which Elasticsearch refuses: what it says when it is asked.
-pub(super) open(super) spec fn finds_query(work: Work, asks: Asks) -> May {
+pub(super) open(super) spec fn finds_query(work: Work, of: Rows, asks: Asks) -> May {
     |w: World, out: Fate<Table>|
         {
             let events = events_of(w, work.names());
             match asks {
-                Asks::Events(of) => out == Ok::<Table, Stop>(
-                    kept(events, |row: Record| work.met(of)(w, row)),
+                Asks::Events(q) => out == Ok::<Table, Stop>(
+                    kept(events, |row: Record| work.met(q)(w, row)),
                 ),
-                Asks::Sequence(q) => {
-                    let asked = asked_by(w.env, "sequence"@, seq![q.text@], events, out);
-                    if is_never_said(work, q) {
-                        asked
-                    } else {
-                        is_left_out(work, q) && asked || (is_claimed(
-                            work.log_of(w),
-                            q,
-                            ties_in(work, w),
-                        ) ==> is_found(out, work.log_of(w), q))
-                    }
+                Asks::Sequence(q) => if of is Unsure {
+                    asked_by(w.env, "sequence"@, seq![q.text@], events, out)
+                } else {
+                    is_claimed(work.log_of(w), q, ties_in(work, w)) ==> is_found(
+                        out,
+                        work.log_of(w),
+                        q,
+                    )
                 },
                 Asks::Sample(q) => is_left_out_sample(work, q) && asked_by(
                     w.env,
@@ -85,19 +82,32 @@ pub(super) open(super) spec fn finds_query(work: Work, asks: Asks) -> May {
         }
 }
 
-/// Whether the pipes know what the query finds as the meaning says it, or nothing: then
-/// each of them is asked.
-pub(super) open(super) spec fn is_known_as(of: Rows, asks: Asks) -> bool {
-    of is Unsure || of.found() == found(asks)
+/// Whether the pipes know what the query finds as the meaning says it. Or they know nothing,
+/// and then each of them is asked: of an event query only where it names no category, so that
+/// it may be the same for every event, of a sequence only where the whole query is asked, for a
+/// reason that has a name (`is_left_out`), and of every sample and `join`. A sequence that
+/// `is_never_said` is always asked.
+pub(super) open(super) spec fn is_known_as(work: Work, of: Rows, asks: Asks) -> bool {
+    match asks {
+        Asks::Events(q) => of.found() == found(asks) || of is Unsure && q.category is None,
+        Asks::Sequence(q) => if of is Unsure {
+            is_left_out(work, q)
+        } else {
+            of is Sequences && !is_never_said(work, q)
+        },
+        Asks::Sample(_) | Asks::Join(_) => of is Unsure,
+    }
 }
 
 // ---- The module
 /// Whether this is the lowering of a query with nothing done yet: what is said of it depends
-/// on nothing but the query's text, the request, and whether the indices are of ECS.
+/// on nothing but the query's text, the request, whether the indices are of ECS, and the
+/// language that the open values are named after.
 pub(super) open(super) spec fn begins(work: Work, source: Text, context: Context<'_>) -> bool {
     &&& work.context == context
     &&& work.lower.source@ == source
     &&& work.lower.renamed is None
+    &&& work.lower.s.follows().says().language == "eql"@
     &&& work.lower.of_ecs() == (context.indices@.len() > 0 && kibana::hold_ecs(context.indices@))
 }
 
@@ -113,6 +123,10 @@ pub open spec fn names_fields(w: World) -> bool {
 /// Whether the plan "main" of a module gives, wherever a run of it reads it, what the query
 /// finds (`finds_query`), and of that what its pipes keep (`meaning::pipes::piped`). A run has
 /// one step left for each plan of the module.
+///
+/// What the pipes keep of events is said where no event has a column `$place`
+/// (`meaning::pipes::unplaced`), as is so in every run that `names_fields`
+/// (`lemma_unplaced`).
 pub closed spec fn answers_query(
     m: means::Module,
     source: Text,
@@ -121,14 +135,17 @@ pub closed spec fn answers_query(
 ) -> bool {
     &&& m.plans.dom().contains("main"@)
     &&& exists|work: Work, of: Rows|
-        #![trigger begins(work, source, context), is_known_as(of, query.asks)]
-        begins(work, source, context) && is_known_as(of, query.asks) && forall|w: World, at: Scope|
+        #![trigger begins(work, source, context), is_known_as(work, of, query.asks)]
+        begins(work, source, context) && is_known_as(work, of, query.asks) && forall|
+            w: World,
+            at: Scope,
+        |
             w.module == m && admits(w.module, w.env) && w.left >= m.plans.dom().len() && at.of
                 == Map::<Text, Record>::empty() ==> #[trigger] gives_so(
                 w,
                 m.plans["main"@],
                 at,
-                then(finds_query(work, query.asks), piping(context, of, query.pipes@)),
+                then(finds_query(work, of, query.asks), piping(context, of, query.pipes@)),
             )
 }
 
@@ -273,14 +290,14 @@ pub(super) proof fn lemma_asked_whole(
 }
 
 /// The events that meet a query.
-pub(super) proof fn lemma_given_events(work: Work, of: Events, plan: Plan, named: Named)
+pub(super) proof fn lemma_given_events(work: Work, of: Events, rows: Rows, plan: Plan, named: Named)
     requires
         forall|p: means::Plan| #[trigger]
             says_plan(plan.formal(), p) ==> finds(p, work.names(), work.met(of)),
     ensures
-        given(plan.formal(), named, finds_query(work, Asks::Events(of))),
+        given(plan.formal(), named, finds_query(work, rows, Asks::Events(of))),
 {
-    let may = finds_query(work, Asks::Events(of));
+    let may = finds_query(work, rows, Asks::Events(of));
     let met = work.met(of);
     assert forall|p: means::Plan, w: World, at: Scope|
         says_plan(plan.formal(), p) && is_read(w, at, named) implies #[trigger] gives_so(
@@ -299,15 +316,20 @@ pub(super) proof fn lemma_given_events(work: Work, of: Events, plan: Plan, named
 }
 
 /// The sequences.
-pub(super) proof fn lemma_given_sequence(work: Work, q: Sequence, plan: Plan, named: Named)
+pub(super) proof fn lemma_given_sequence(
+    work: Work,
+    q: Sequence,
+    of: Rows,
+    plan: Plan,
+    named: Named,
+)
     requires
-        is_left_out(work, q) && is_asked_whole(plan, work.names(), "sequence"@, q.text@)
-            || finds_sequence(work, named, plan, q),
-        is_never_said(work, q) ==> is_asked_whole(plan, work.names(), "sequence"@, q.text@),
+        of is Unsure ==> is_asked_whole(plan, work.names(), "sequence"@, q.text@),
+        !(of is Unsure) ==> finds_sequence(work, named, plan, q),
     ensures
-        given(plan.formal(), named, finds_query(work, Asks::Sequence(q))),
+        given(plan.formal(), named, finds_query(work, of, Asks::Sequence(q))),
 {
-    let may = finds_query(work, Asks::Sequence(q));
+    let may = finds_query(work, of, Asks::Sequence(q));
     assert forall|p: means::Plan, w: World, at: Scope|
         says_plan(plan.formal(), p) && is_read(w, at, named) implies #[trigger] gives_so(
         w,
@@ -329,9 +351,9 @@ pub(super) proof fn lemma_given_sample(work: Work, q: Sample, plan: Plan, named:
         is_left_out_sample(work, q) && is_asked_whole(plan, work.names(), "sample"@, q.text@)
             || finds_sample(work, plan, q),
     ensures
-        given(plan.formal(), named, finds_query(work, Asks::Sample(q))),
+        given(plan.formal(), named, finds_query(work, Rows::Unsure, Asks::Sample(q))),
 {
-    let may = finds_query(work, Asks::Sample(q));
+    let may = finds_query(work, Rows::Unsure, Asks::Sample(q));
     assert forall|p: means::Plan, w: World, at: Scope|
         says_plan(plan.formal(), p) && is_read(w, at, named) implies #[trigger] gives_so(
         w,
@@ -350,9 +372,9 @@ pub(super) proof fn lemma_given_join(work: Work, text: String, plan: Plan, named
     requires
         is_asked_whole(plan, work.names(), "join"@, text@),
     ensures
-        given(plan.formal(), named, finds_query(work, Asks::Join(text))),
+        given(plan.formal(), named, finds_query(work, Rows::Unsure, Asks::Join(text))),
 {
-    let may = finds_query(work, Asks::Join(text));
+    let may = finds_query(work, Rows::Unsure, Asks::Join(text));
     assert forall|p: means::Plan, w: World, at: Scope|
         says_plan(plan.formal(), p) && is_read(w, at, named) implies #[trigger] gives_so(
         w,
@@ -442,23 +464,24 @@ pub(super) proof fn lemma_answers(
 )
     requires
         work.lower.renamed is None,
+        work.lower.s.follows().says().language == "eql"@,
         work.lower.of_ecs() == (work.context.indices@.len() > 0 && kibana::hold_ecs(
             work.context.indices@,
         )),
-        is_known_as(of, query.asks),
+        is_known_as(work, of, query.asks),
         are_parts_apart(named),
         module_says(m, named.push(("main"@, main))),
         m.once == Set::<Text>::empty(),
         given(
             main,
             named,
-            then(finds_query(work, query.asks), piping(work.context, of, query.pipes@)),
+            then(finds_query(work, of, query.asks), piping(work.context, of, query.pipes@)),
         ),
     ensures
         answers_query(m, work.lower.source@, work.context, query),
 {
     lemma_has_parts(m, named, main);
-    let may = then(finds_query(work, query.asks), piping(work.context, of, query.pipes@));
+    let may = then(finds_query(work, of, query.asks), piping(work.context, of, query.pipes@));
     assert(begins(work, work.lower.source@, work.context));
     assert forall|w: World, at: Scope|
         w.module == m && admits(w.module, w.env) && w.left >= m.plans.dom().len() && at.of == Map::<
