@@ -412,25 +412,3 @@ pub(super) fn groups(pattern: &str) -> usize {
     }
     count
 }
-
-/// A YARA-L replacement as the core's: `\1` is `${1}`, and `$` is itself.
-pub(super) fn replacement(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '$' => out.push_str("$$"),
-            '\\' => match chars.next() {
-                Some(d) if d.is_ascii_digit() => {
-                    out.push_str("${");
-                    out.push(d);
-                    out.push('}');
-                }
-                Some(other) => out.push(other),
-                None => out.push('\\'),
-            },
-            c => out.push(c),
-        }
-    }
-    out
-}
