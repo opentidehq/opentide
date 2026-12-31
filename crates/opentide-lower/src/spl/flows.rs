@@ -59,8 +59,8 @@ verus! {
 
 // ---- A run
 /// Whether a run is one of Splunk's: its environment answers as Splunk does, and its events
-/// hold what Splunk's do, which is what the first stage reads. Where it opens the user's zone, that
-/// is a text.
+/// and its lookup files hold what Splunk's do, which is what the first stage reads. Where it opens
+/// the user's zone, that is a text.
 pub(in crate::spl) open spec fn as_splunk(g: Ground) -> bool {
     &&& answers_as_splunk(g.env)
     &&& answers_no_span(g.env)
@@ -72,6 +72,7 @@ pub(in crate::spl) open spec fn as_splunk(g: Ground) -> bool {
             of_events(),
             event_row(g.run.events[i]),
         )
+    &&& super::filed::files_hold_texts(g.env)
 }
 
 /// The plans that a lowering has names for, for the runs of which something is said: Splunk's, of
@@ -93,6 +94,7 @@ pub(in crate::spl) proof fn lemma_declared(me: Lowering, w: World)
     ensures
         admits(w.module, w.env),
         spelled(me.session.cuts(), ground(w).own),
+        as_splunk(ground(w)),
 {
     assert((names(me).given)(ground(w)));
 }

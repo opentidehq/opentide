@@ -44,6 +44,7 @@ use super::deduped::{dedup_in_reach, told_dedup};
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
 use super::extracted::{rex_in_reach, told_rex};
+use super::filed::{file_reached, told_file};
 use super::filled::told_fill;
 use super::flows::{
     asks_of, cols_of, flows, goes_on, is_among, is_row, lemma_aside_goes_on, lemma_asked,
@@ -92,6 +93,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Unread => tells_unread(of),
         Does::Counts(counts) => told_stats(cols, of, counts),
         Does::Bin(words) => told_bin(cols, of, words@),
+        Does::Inputlookup(Some(asks)) => told_file(of, asks),
         _ => false,
     }
 }
@@ -139,7 +141,8 @@ pub(in crate::spl) open spec fn table_in_reach(
     of.does matches Does::Counts(counts) ==> stats_in_reach(s, cols, counts, rows)
 }
 
-/// The same of each table that is allowed, and of each of its rows.
+/// The same of each table that is allowed, of each of its rows, and of the rows that the stage
+/// brings.
 pub(in crate::spl) open spec fn reached(
     whole: Whole,
     cols: Layout,
@@ -156,6 +159,7 @@ pub(in crate::spl) open spec fn reached(
         )
     &&& forall|g: Ground, f: Flow| #[trigger]
         may(g, f) && f.cols == cols ==> table_in_reach(asks_of(g, whole), cols, of, f.rows)
+    &&& of.does matches Does::Inputlookup(Some(asks)) ==> file_reached(whole, asks, may)
 }
 
 /// What a stage may give after a table that is allowed.
@@ -170,9 +174,14 @@ pub(in crate::spl) open spec fn given(
             may(g, before) && command(asks_of(g, whole), of, first, before, after)
 }
 
-/// Whether a stage stands where it is proved: a `search` that reads the index is not.
+/// Whether a stage stands where it is proved: a `search` that reads the index is not, and an
+/// `inputlookup` stands at the start.
 pub(in crate::spl) open spec fn stands(of: Stage, first: bool) -> bool {
-    first ==> !(of.does is Search)
+    if first {
+        !(of.does is Search)
+    } else {
+        !(of.does is Inputlookup)
+    }
 }
 
 /// What a stage promises, as the head of this module says.
