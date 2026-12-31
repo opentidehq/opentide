@@ -2,7 +2,9 @@
 //! What they mean is `meaning::pipes`.
 //!
 //! The decision, which pipe is a `keep`, which skips places and which is asked, is proved to be
-//! the meaning's `run`: [`decide`]. The nodes it writes are not yet (pending #5241).
+//! the meaning's `run`: [`decide`]. So is what the nodes that skip places and that ask give of
+//! the rows before them: `Work::after_place` and `boxed`. The chain of them is not yet (pending
+//! #5241).
 use opentide_eql::reading::{Events, Pipe};
 
 use super::Work;
@@ -12,12 +14,17 @@ use super::meaning::pipes::{
     Found, computed, counted as is_counted, found as found_of, run, run_after, turns,
 };
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, Frame, Keys, Limit, Op, Order, Plan,
-    Predicate, Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Frame, Keys, Limit, Op, Order, Plan, Term,
+    Why,
 };
-use crate::words::{BoxRows, Dir, Place, Truth};
+use crate::index::test;
+use crate::words::{BoxRows, Dir, Place};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+mod after;
+#[cfg(verus_keep_ghost)]
+mod asked;
 #[cfg(verus_keep_ghost)]
 mod chain;
 #[cfg(verus_keep_ghost)]
@@ -38,6 +45,10 @@ mod segment;
 #[cfg(verus_keep_ghost)]
 mod settle;
 #[cfg(verus_keep_ghost)]
+use self::after::{lemma_skips_toward, skips_toward};
+#[cfg(verus_keep_ghost)]
+use self::asked::{asks_pipe, lemma_asks_pipe, writes_text};
+#[cfg(verus_keep_ghost)]
 use self::model::{applied, cut, from_latest, lemma_decided, states};
 #[cfg(verus_keep_ghost)]
 use self::order::order_toward;
@@ -45,11 +56,15 @@ use self::said::settled_here;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::says_order;
+use crate::made::nodes::{aggregate_json, says_order};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, each_pair};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::Asks;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Table;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 
@@ -464,27 +479,86 @@ impl Work<'_, '_> {
         }
         plan
     }
+}
 
+#[verus_verify]
+impl Work<'_, '_> {
     /// The events after the first `skip`.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        ensures
+            skips_toward(plan.formal(), r.formal(), self.context, latest, skip),
+    )]
     fn after_place(&self, plan: Plan, latest: bool, skip: u32) -> Plan {
         const PLACE: &str = "$place";
+        proof_decl! { let ghost input = plan.formal(); }
         let place = Aggregate::new(PLACE, Agg::RowNumber);
-        let place = plan.window(Keys::None, self.towards(latest), Frame::All, vec![place]);
+        let order = self.towards(latest);
+        proof_decl! { let ghost by = order.formal(); }
+        let aggs_of = vec![place];
+        proof_decl! { let ghost aggs = aggs_of@; }
+        let place = plan.window(Keys::None, order, Frame::All, aggs_of);
+        proof_decl! { let ghost window = place.formal(); }
         let of = Term::field(PLACE, None);
-        let skip = Term::constant(Constant::Int(i64::from(skip)));
-        let after = Predicate::test(of, Op::Gt, vec![skip], Truth::False);
-        place.filter(after).without(vec![PLACE.to_owned()])
+        let count = Term::constant(Constant::Int(i64::from(skip)));
+        proof_decl! { let ghost (place_of, past) = (of, count); }
+        let after = test(of, Op::Gt, vec![count]);
+        proof_decl! { let ghost meets = after; }
+        let rest = place.filter(after);
+        proof_decl! { let ghost filter = rest.formal(); }
+        let drop = vec![PLACE.to_owned()];
+        proof_decl! { let ghost dropped = drop@; }
+        let r = rest.without(drop);
+        proof! {
+            let ones = seq![aggregate_json("$place"@, Agg::RowNumber)];
+            assert(each(aggs)->List_0 =~= ones);
+            assert(each(Seq::<Term>::empty())->List_0 =~= Seq::empty());
+            assert(each_pair(Seq::empty())->List_0 =~= Seq::empty());
+            assert(each(dropped)->List_0 =~= seq![formal::Json::Str("$place"@)]);
+            let nothing = formal::Json::List(Seq::empty());
+            let (every, only) = (Frame::All.formal(), formal::Json::List(ones));
+            assert(seq![("input"@, input), ("partition"@, nothing)] + Seq::empty() + seq![("order"@, by)]
+                + seq![("frame"@, every)] + seq![("aggs"@, only)] =~= seq![
+                ("input"@, input), ("partition"@, nothing), ("order"@, by), ("frame"@, every), ("aggs"@, only),
+            ]);
+            lemma_skips_toward(
+                r.formal(), filter, window, input, by, meets, place_of, past, self.context, latest, skip,
+            );
+        }
+        r
     }
 }
 
 /// A pipe that is not lowered.
-// unproved(pending #5241)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        asks_pipe(plan.formal(), r.formal(), *pipe),
+)]
 fn boxed(plan: Plan, pipe: &Pipe) -> Plan {
-    let args = pipe.args.iter();
-    let args = args.map(|arg| Argument::Of(Term::text(&arg.text)));
-    let of = Boxed::new(&pipe.name, Why::Unsupported, args.collect());
-    Plan::boxed(of, vec![plan], BoxRows::Any)
+    proof_decl! { let ghost input = plan; }
+    let mut args: Vec<Argument> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= pipe.args@.len(),
+            args@.len() == n,
+            forall|i: int| 0 <= i < n ==> writes_text(#[trigger] args@[i], pipe.args@[i].text@),
+        decreases pipe.args@.len() - n,
+    ))]
+    while n < pipe.args.len() {
+        args.push(Argument::Of(Term::text(&pipe.args[n].text)));
+        n += 1;
+    }
+    let of = Boxed::new(&pipe.name, Why::Unsupported, args);
+    proof_decl! { let ghost called = of; }
+    let inputs = vec![plan];
+    proof_decl! { let ghost over = inputs@; }
+    let r = Plan::boxed(of, inputs, BoxRows::Any);
+    proof! {
+        assert(over =~= seq![input]);
+        lemma_asks_pipe(called, input, r.formal(), *pipe);
+    }
+    r
 }
 
 const fn towards(latest: bool) -> Dir {

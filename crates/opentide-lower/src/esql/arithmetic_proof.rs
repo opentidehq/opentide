@@ -818,7 +818,6 @@ pub(super) proof fn lemma_chain_next_proved(
         bare_term(r.term),
 {
     reveal(chain_so_far);
-    assert(keeps(before, l));
     lemma_same_chain(before, l, so_far, of, n, stands);
     assert(gives_chain(before, so_far, of, n, stands));
     assert(gives_chain(before, r, of, n + 1, stands) && bare_term(r.term));
