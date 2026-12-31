@@ -61,9 +61,10 @@ use crate::told::{gives, worth};
 verus! {
 
 // ---- One group
-/// Whether what stands above the `group` can be asked of a group, whatever values its
-/// aggregates have that the pages allow: each expression of `outcome` and each line of
-/// `condition` reads what is there, of variables that are from where the lowering reads them.
+/// Whether what stands above the `group` can be asked of a group, with the values that its row
+/// has for its aggregates, where the pages allow several, as for the order of an `array`: each
+/// expression of `outcome` and each line of `condition` reads what is there, of variables that
+/// are from where the lowering reads them.
 /// Of a second expression, that its term has its value before the columns that it does not read.
 pub(super) open spec fn can_ask(
     steps: Steps,
@@ -78,7 +79,7 @@ pub(super) open spec fn can_ask(
     let lines = ctx.query.outcome@;
     let n = lines.len() as int;
     forall|totals: Map<ByteSpan, Value>| #[trigger]
-        totals_allowed(ctx, lines, m, g, totals) ==> {
+        are_totals(l, ctx, m, g, row, totals) ==> {
             let q = group_asked(ctx, g, totals);
             &&& lines_asked(steps, lines, m, Ctx::Grouped, q)
             &&& env_fits(l, asked_at(q, lines, m), w)
@@ -792,7 +793,8 @@ pub(super) open spec fn are_aims(
 }
 
 /// Whether the rows below the `group` are the joined rows of the pages: each with the values of
-/// its keys, and with what the aggregates read.
+/// its keys, and with what the aggregates read. The theorem is of the rows and the windows that it
+/// is given: that these are all that the pages have of the events is of what stands below.
 pub(super) open spec fn are_joined(
     l: Lowering,
     ctx: Pages,
@@ -826,8 +828,8 @@ pub(super) open spec fn are_joined(
             ==> #[trigger] are_aims(l, ctx, m, w, at, names_of(by), aims, members, rows, good, aggs)
 }
 
-/// Whether each row that shows a group of the joined rows is one that what stands above the
-/// `group` can be asked of.
+/// Whether each row that shows a group of the joined rows, under the names of the query, is one
+/// that what stands above the `group` can be asked of.
 pub(super) open spec fn groups_ask(
     steps: Steps,
     l: Lowering,
@@ -848,16 +850,14 @@ pub(super) open spec fn groups_ask(
             aims,
             g,
             t,
-        ) ==> is_steady(l, ctx, ctx.query.outcome@, m, g, t.row) && can_ask(
-            steps,
+        ) && is_named(l, ctx, ctx.query.outcome@, m, names, aggs, aims) ==> is_steady(
             l,
             ctx,
+            ctx.query.outcome@,
             m,
-            w,
-            at,
             g,
             t.row,
-        )
+        ) && can_ask(steps, l, ctx, m, w, at, g, t.row)
 }
 
 /// Whether some rows are what the pages give for the groups of the joined rows.
@@ -1257,6 +1257,7 @@ proof fn lemma_joined_groups(
         &&& can_ask(steps, l, ctx, m, w, at, g, out[i].row)
     } by {
         assert(pages(ctx, windows, members, windows[first[i]]).contains(groups[i]));
+        assert(is_named(l, ctx, ctx.query.outcome@, m, names, aggs, aims));
     }
     (groups, first)
 }

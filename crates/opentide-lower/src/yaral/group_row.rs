@@ -652,4 +652,91 @@ pub(super) proof fn lemma_lines_told(
     }
 }
 
+/// Whether what each expression is worth does not change with the lines between the `m`th and it:
+/// it can be asked before any of them, and is then worth what it is behind them. An expression
+/// that reads aggregates and `match` alone is so, and one that reads the line before is not.
+pub(super) open spec fn stand_apart(steps: Steps, lines: Seq<Line>, m: int, q: Asked) -> bool {
+    forall|j: int, k: int|
+        #![trigger asked_at(q, lines, j), lines[k]]
+        m <= j <= k < lines.len() ==> {
+            let (x, of) = assigned(lines[k])->0;
+            &&& ready(steps.at[k], Ctx::Grouped, asked_at(q, lines, j), of, 0)
+            &&& value(asked_at(q, lines, j), of, 0) == value(asked_at(q, lines, k), of, 0)
+        }
+}
+
+/// The term of each such expression has its value also before the columns between: the premise
+/// of [`lemma_lines_told`] about them.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_told_apart(
+    steps: Steps,
+    lines: Seq<Line>,
+    grouped: bool,
+    m: int,
+    l: Lowering,
+    q: Asked,
+    w: World,
+    at: Scope,
+    row: Record,
+)
+    requires
+        steps_through(steps, lines, grouped, true),
+        grouped || m == lines.len(),
+        proved_in(steps.at[0]),
+        in_turn(lines, m),
+        lines_asked(steps, lines, m, Ctx::Grouped, q),
+        stand_apart(steps, lines, m, q),
+        comes_before(steps.at[lines.len() as int], l),
+        env_fits(l, asked_at(q, lines, m), w),
+        has_asked(l, asked_at(q, lines, m), row),
+    ensures
+        told_apart(
+            w,
+            sets_of(steps.made[lines.len() as int].after),
+            at,
+            row,
+            values_by(asked_at(q, lines, m), told_from(lines, m)),
+        ),
+{
+    hide(ready);
+    hide(fits);
+    hide(env_fits);
+    hide(has_asked);
+    hide(comes_before);
+    let n = lines.len() as int;
+    let columns = steps.made[n].after;
+    let set = sets_of(columns);
+    let told = told_from(lines, m);
+    let values = values_by(asked_at(q, lines, m), told);
+    let pairs = pairs_with(set, values);
+    lemma_columns_told(steps, lines, m, grouped, true, n);
+    assert forall|i: int, b: int|
+        #![trigger set[i], pairs.take(b)]
+        0 <= b < i < set.len() implies worth(
+        w,
+        set[i].1,
+        Scope { row: over(row, pairs.take(b)), ..at },
+        values[i],
+    ) by {
+        let k = m + i;
+        let here = Scope { row: over(row, pairs.take(b)), ..at };
+        let before = asked_at(q, lines, m + b);
+        lemma_after_lines(steps, lines, m, true, columns, l, q, w, row, b);
+        lemma_asked_by(q, lines, m, i);
+        lemma_steps_before(steps, lines, grouped, true, 0, k);
+        lemma_steps_before(steps, lines, grouped, true, k, n);
+        lemma_before_on(steps.mid[k], steps.at[n], l);
+        lemma_asked_before(steps.mid[k], l, before, w, here.row);
+        lemma_asked_fits(steps.mid[k], before, w, here);
+        let (x, of) = assigned(lines[k])->0;
+        assert(columns[i].0@ == x);
+        assert(told[i] == (x, of));
+        assert(lines[k] == lines[m + i]);
+        assert(ready(steps.at[k], Ctx::Grouped, before, of, 0));
+        assert(values[i] == value(asked_at(q, lines, k), of, 0));
+        assert(super::meaning::value_in(before, of, 0, None) == values[i]);
+        assert(set[i].1 == columns[i].1);
+    }
+}
+
 } // verus!

@@ -156,7 +156,7 @@ proof fn lemma_bare_held(q: Asked, lines: Seq<Line>, m: int, n: int, said: Seq<V
 }
 
 /// The count of each name that is counted.
-proof fn lemma_counts(ctx: Pages, g: Group, names: Seq<Text>, name: Text)
+pub(super) proof fn lemma_counts(ctx: Pages, g: Group, names: Seq<Text>, name: Text)
     ensures
         counts_of(ctx, g.members, names).dom().contains(name) == names.contains(name),
         names.contains(name) ==> counts_of(ctx, g.members, names)[name] == Value::Int(
@@ -337,7 +337,7 @@ pub(super) open spec fn totals_allowed(
 }
 
 /// The columns of the keys and of the aggregates, by their places.
-proof fn lemma_row_columns(
+pub(super) proof fn lemma_row_columns(
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
     shown: Seq<Value>,
