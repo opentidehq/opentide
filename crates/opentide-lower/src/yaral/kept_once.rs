@@ -6,7 +6,8 @@
 //!
 //! So a rule that joins events, or copies them, gives of its joined rows one for each choice of
 //! events of which some row meets the condition ([`lemma_events_once`], over
-//! `found_events::lemma_events_found`).
+//! `found_events::lemma_events_found`), each with what the pages say of the detection in its place
+//! (`page::rows_fit`).
 //!
 //! The pages ask the condition of one row of the events, `after::first_of`. Where the copies
 //! are not asked alike that is another answer than this.
@@ -37,7 +38,8 @@ use super::meaning::stages::conditions::condition_met;
 use super::meaning::stages::events::Ctx as Pages;
 use super::meaning::stages::groups::Group;
 use super::page::{
-    all_in, is_a_row, lemma_one_of_each, lemma_one_worth, row_at, rows_fit, same_picked,
+    all_in, is_a_row, lemma_one_of_each, lemma_one_worth, lemma_picked_fit, row_at, rows_fit,
+    same_picked,
 };
 use super::plans::{are_behind, keeps_once};
 use super::steps::{is_over, lemma_keep_read};
@@ -415,6 +417,13 @@ pub(super) proof fn lemma_events_once(
                     those_met(ctx, groups),
                     out,
                     after,
+                ) && rows_fit(l, Ctx::Above, w, at, met, those_met(ctx, groups)) && rows_fit(
+                    l,
+                    Ctx::Above,
+                    w,
+                    at,
+                    out,
+                    after,
                 )),
 {
     hide(steps_through);
@@ -455,6 +464,13 @@ pub(super) proof fn lemma_events_once(
                 those_met(ctx, groups),
                 out,
                 after,
+            ) && rows_fit(l, Ctx::Above, w, at, met, those_met(ctx, groups)) && rows_fit(
+                l,
+                Ctx::Above,
+                w,
+                at,
+                out,
+                after,
             )) by {
             let found = events_found(ctx, groups);
             let left = those_met(ctx, groups);
@@ -478,6 +494,7 @@ pub(super) proof fn lemma_events_once(
             let after = choose|after: Seq<Found>| #[trigger]
                 is_once(l, ids, met, left, out, after) && same_picked(met, left, out, after);
             assert(is_once(l, ids, met, left, out, after) && same_picked(met, left, out, after));
+            lemma_picked_fit(l, Ctx::Above, w, at, met, left, out, after);
         }
     }
     source

@@ -435,7 +435,8 @@ pub(super) proof fn lemma_whole_groups(
 
 /// Whether some rows are those of a query that does not group, before what it says after its
 /// `condition`: those of the joined rows for which the condition is met, or one of them for each
-/// choice of events, by the ids of these inputs.
+/// choice of events, by the ids of these inputs: each row has what the pages say of the detection
+/// in its place, before the choice and after it.
 pub(super) open spec fn are_events_of(
     l: Lowering,
     ctx: Pages,
@@ -451,6 +452,13 @@ pub(super) open spec fn are_events_of(
             is_once(l, ids, met, those_met(ctx, groups), out, after) && same_picked(
                 met,
                 those_met(ctx, groups),
+                out,
+                after,
+            ) && rows_fit(l, Ctx::Above, w, at, met, those_met(ctx, groups)) && rows_fit(
+                l,
+                Ctx::Above,
+                w,
+                at,
                 out,
                 after,
             ),
