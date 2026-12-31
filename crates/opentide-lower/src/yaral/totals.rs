@@ -368,7 +368,7 @@ proof fn lemma_extreme_stands(xs: Seq<Value>, greatest: bool)
 }
 
 /// So of values that are one where they stand alike it is the same in every order.
-proof fn lemma_extreme_turned(xs: Seq<Value>, ys: Seq<Value>, greatest: bool)
+pub(super) proof fn lemma_extreme_turned(xs: Seq<Value>, ys: Seq<Value>, greatest: bool)
     requires
         xs.len() > 0,
         ys.len() > 0,

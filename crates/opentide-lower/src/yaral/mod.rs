@@ -81,6 +81,8 @@ mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 #[cfg(verus_keep_ghost)]
+mod medians;
+#[cfg(verus_keep_ghost)]
 mod members;
 mod named;
 mod nested;
