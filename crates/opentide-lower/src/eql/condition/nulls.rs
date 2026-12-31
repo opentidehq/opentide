@@ -500,41 +500,7 @@ pub(super) fn has_named_run(node: &Expr) -> bool {
     false
 }
 
-/// Whether it calls `number()`.
-#[verus_spec(r =>
-    ensures
-        r == anywhere(*node, meaning::conditions::numbers()),
-    decreases node,
-)]
-pub(super) fn calls_number(node: &Expr) -> bool {
-    if matches!(&node.says, Says::Call { name, .. } if name.as_str() == "number") {
-        return true;
-    }
-    let parts = node.parts();
-    proof! { lemma_parts_smaller(*node); }
-    let mut n = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            n <= parts@.len(),
-            !meaning::conditions::numbers()(*node),
-            parts@.len() == parts_of(*node).len(),
-            forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
-            forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
-            forall|i: int| 0 <= i < n ==> !anywhere(#[trigger] parts_of(*node)[i], meaning::conditions::numbers()),
-        decreases parts@.len() - n,
-    ))]
-    while n < parts.len() {
-        proof! { assert(is_smaller_than(parts_of(*node)[n as int], *node)); }
-        if calls_number(parts[n]) {
-            proof! { assert(anywhere(parts_of(*node)[n as int], meaning::conditions::numbers())); }
-            return true;
-        }
-        n += 1;
-    }
-    false
-}
-
-/// Whether it is a field, also under a `+` or `string()`.
+/// Whether it is a field, also under a sign or `string()`.
 #[verus_spec(r =>
     ensures
         r == meaning::conditions::copies_a_field(*node),
@@ -543,7 +509,7 @@ pub(super) fn calls_number(node: &Expr) -> bool {
 pub(super) fn is_copied(node: &Expr) -> bool {
     match &node.says {
         Says::Field { .. } => true,
-        Says::Signed { minus, of } => !*minus && is_copied(of),
+        Says::Signed { of, .. } => is_copied(of),
         Says::Call { name, args, .. } if name.as_str() == "string" && args.len() == 1 => {
             is_copied(&args[0])
         }

@@ -1416,7 +1416,6 @@ proof fn lemma_literal_no_field(of: Expr)
 
 /// Nothing boxes a comparison of two literals.
 #[verifier::spinoff_prover]
-#[verifier::spinoff_prover]
 proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, right: Expr)
     requires
         literal_in(left) is Some,
@@ -1432,13 +1431,9 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
 {
     hide(literal_in);
     hide(meaning::conditions::copied_beside);
-    hide(meaning::conditions::signed_beside);
     hide(meaning::conditions::boxed_run);
     lemma_literals_no_run(q, left, sign, right);
-    assert(!meaning::conditions::copied_beside(left, right) && !meaning::conditions::signed_beside(
-        left,
-        right,
-    )) by {
+    assert(!meaning::conditions::copied_beside(left, right)) by {
         lemma_literal_no_copy(left, right);
     }
     reveal(meaning::conditions::unsure_text_order);
@@ -1473,19 +1468,18 @@ proof fn lemma_literals_no_run(q: Asked, left: Expr, sign: Sign, right: Expr)
     lemma_literal_no_risky(q, left);
 }
 
-/// A literal copies no field and calls nothing.
-proof fn lemma_literal_calls_none(of: Expr)
+/// A literal copies no field.
+proof fn lemma_literal_copies_none(of: Expr)
     requires
         literal_in(of) is Some,
     ensures
-        !anywhere(of, meaning::conditions::numbers()),
         !meaning::conditions::copies_a_field(of),
     decreases of,
 {
     lemma_parts_smaller(of);
     if let Says::Signed { of: x, .. } = of.says {
         assert(parts_of(of) =~= seq![*x]);
-        lemma_literal_calls_none(*x);
+        lemma_literal_copies_none(*x);
     } else {
         assert(parts_of(of) =~= Seq::<Expr>::empty());
     }
@@ -1496,9 +1490,8 @@ proof fn lemma_literal_no_copy(left: Expr, right: Expr)
         literal_in(left) is Some,
     ensures
         !meaning::conditions::copied_beside(left, right),
-        !meaning::conditions::signed_beside(left, right),
 {
-    lemma_literal_calls_none(left);
+    lemma_literal_copies_none(left);
 }
 
 /// A literal reads no `scaled_float` and computes nothing.

@@ -217,7 +217,6 @@ pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ) is Bool)
     ||| unsaid_beside(q, left, right)
     ||| copied_beside(left, right)
-    ||| signed_beside(left, right)
     ||| only_places(left) && !planned_null(right)
     ||| literal_in(left) is None && !names_a_field(left) && names_on_the_way(left) && !planned_null(
         right,
@@ -287,13 +286,13 @@ pub open spec fn unsaid_beside(q: Asked, left: Expr, right: Expr) -> bool {
     })
 }
 
-/// Whether it is a field, also under a `+` or `string()`.
+/// Whether it is a field, also under a sign or `string()`.
 pub open spec fn copies_a_field(of: Expr) -> bool
     decreases of,
 {
     match of.says {
         Says::Field { .. } => true,
-        Says::Signed { minus, of: a } => !minus && copies_a_field(*a),
+        Says::Signed { of: a, .. } => copies_a_field(*a),
         Says::Call { name, args, .. } => name@ == "string"@ && args@.len() == 1 && copies_a_field(
             args@[0],
         ),
@@ -301,24 +300,11 @@ pub open spec fn copies_a_field(of: Expr) -> bool
     }
 }
 
-/// Whether `string()` of a field is beside a number: Elasticsearch asks the field itself,
-/// where it holds texts, so `string(s) == 1` finds "1" (measured).
+/// Whether `string()` of a field is beside a number or a truth value: Elasticsearch asks
+/// the field itself, where it holds texts, so `string(s) == 1` finds "1" (measured).
 pub open spec fn copied_beside(left: Expr, right: Expr) -> bool {
     copies_a_field(left) && signed_field(left) is None && (literal_in(right) matches Some(w) && (
-    w is Int || w is Real))
-}
-
-/// Whether what `number()` gives is beside a zero, or beside what the query does not write:
-/// of the text "-0.0" it is minus zero, which the module's boxes do not hold. `number(s) ==
-/// -0.0` finds it and `number(s) == 0` does not (measured).
-pub open spec fn signed_beside(left: Expr, right: Expr) -> bool {
-    anywhere(left, numbers()) && !planned_null(right) && (literal_in(right) matches Some(w)
-        ==> is_zero_written(w))
-}
-
-/// Where the calls of `number()` are.
-pub open spec fn numbers() -> spec_fn(Expr) -> bool {
-    |x: Expr| x.says matches Says::Call { name, .. } && name@ == "number"@
+    w is Int || w is Real || w is Bool))
 }
 
 /// Whether a minus stands before it, with or without a plus between.
@@ -411,20 +397,22 @@ pub open spec fn constant_place(of: Expr) -> bool {
     of.says matches Says::Call { name, .. } && name@ == "indexOf"@ && !names_a_field(of)
 }
 
-/// Arithmetic that Java does otherwise than the module, which is a box. Java rounds a whole
-/// number to a `double` before it computes with one: of `n` = 9007199254740993 `n % 2.0 ==
-/// 1` finds nothing and `n - 9007199254740992.0 == 0` finds it. And of `n + indexOf("a",
-/// "b") <= 4`, where the place is none, it finds every event with an `n` (measured).
+/// What Java works out otherwise than the module, which is a box.
+/// - Java rounds a whole number to a `double` before it computes with one: of `n` =
+///   9007199254740993 `n % 2.0 == 1` finds nothing and `n - 9007199254740992.0 == 0` finds it.
+/// - `number()` of the text "-0.0" is minus zero, which a box of the module does not hold:
+///   `number(s) == 0` does not find it.
+/// - Of `n + indexOf("a", "b") <= 4`, where the place is none, it finds every event with an
+///   `n`. All measured.
 pub open spec fn unlike_java(q: Asked, of: Expr) -> bool {
-    is_run(of) && {
-        ||| exists|i: int, j: int|
-            #![trigger parts_of(of)[i], parts_of(of)[j]]
-            0 <= i < parts_of(of).len() && 0 <= j < parts_of(of).len() && is_a_double(
-                q,
-                parts_of(of)[i],
-            ) && may_be_wide(q, parts_of(of)[j])
-        ||| exists|i: int| 0 <= i < parts_of(of).len() && constant_place(#[trigger] parts_of(of)[i])
-    }
+    ||| constant_place(of)
+    ||| of.says matches Says::Call { name, .. } && name@ == "number"@
+    ||| is_run(of) && exists|i: int, j: int|
+        #![trigger parts_of(of)[i], parts_of(of)[j]]
+        0 <= i < parts_of(of).len() && 0 <= j < parts_of(of).len() && is_a_double(
+            q,
+            parts_of(of)[i],
+        ) && may_be_wide(q, parts_of(of)[j])
 }
 
 /// A field the index holds as a `scaled_float`, or arithmetic that Java does otherwise.
@@ -2360,8 +2348,10 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
 {
     match c.says {
         Says::Among { of, negated, how, values } => {
-            if boxed_list(q, whole, how, *of, values@) || listed_box(q, how, *of, values@)
-                && !ored_box(q, whole, how, *of, values@) {
+            if boxed_list(q, whole, how, *of, values@) || how is In && anywhere(
+                *of,
+                scaled_field(q),
+            ) || listed_box(q, how, *of, values@) && !ored_box(q, whole, how, *of, values@) {
                 Some(asked(q, text_of_how(how), c.at) != negated)
             } else if how is In && lists_null(values@) && forall|i: int|
                 0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) {

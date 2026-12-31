@@ -18,9 +18,9 @@ use super::kinds::is_sound;
 use super::kinds::{Kind, Over, as_indexed, is_above_zero, is_large, reads_minus_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::listed::lemma_pair;
-use super::nulls::{calls_number, has_named_run, is_copied, reads_places_only};
 #[cfg(verus_keep_ghost)]
 use super::nulls::{constant_answer, field_name, lacking, one_names, sign_of, some_lack};
+use super::nulls::{has_named_run, is_copied, reads_places_only};
 #[cfg(verus_keep_ghost)]
 use super::planned::lemma_scaled_none;
 use super::planned::texts_in_order;
@@ -870,13 +870,13 @@ impl Lower<'_> {
         {
             return self.not_followed(left, right, sign);
         }
-        // `string()` of a field that holds texts is the field, for Elasticsearch, and what
-        // `number()` gives may be minus zero, which the module's boxes do not hold.
-        let written = literal_of(right);
-        if matches!(written, Some(Literal::Int(_) | Literal::Real(..)))
-            && !is_field(unsigned(left))
+        // `string()` of a field that holds texts is the field, for Elasticsearch.
+        if !is_field(unsigned(left))
             && is_copied(left)
-            || written.as_ref().is_none_or(Literal::is_zero) && calls_number(left)
+            && matches!(
+                literal_of(right),
+                Some(Literal::Int(_) | Literal::Real(..) | Literal::Bool(_))
+            )
         {
             return self.not_followed(left, right, sign);
         }

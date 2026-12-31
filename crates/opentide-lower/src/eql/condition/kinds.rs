@@ -1534,7 +1534,12 @@ impl Lower<'_> {
     pub(super) fn is_unlike_java(&self, node: &Expr) -> bool {
         let runs = match &node.says {
             Says::Math(..) => true,
-            Says::Call { name, .. } => calculation(name).is_some(),
+            Says::Call { name, .. } => {
+                if name.as_str() == "number" || name.as_str() == "indexOf" && !reads_a_field(node) {
+                    return true;
+                }
+                calculation(name).is_some()
+            }
             _ => false,
         };
         if !runs {
@@ -1547,10 +1552,8 @@ impl Lower<'_> {
             invariant
                 n <= parts@.len(),
                 all == parts_of(*node),
-                is_run(*node),
                 parts@.len() == all.len(),
                 forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == all[i],
-                forall|i: int| 0 <= i < n ==> !constant_place(#[trigger] all[i]),
                 forall|q: Asked, w: World, at: Scope|
                     #![trigger self.fits(q, w, at)]
                     self.fits(q, w, at) ==> {
@@ -1562,12 +1565,6 @@ impl Lower<'_> {
         while n < parts.len() {
             let part = parts[n];
             proof! { assert(*part == all[n as int]); }
-            if matches!(&part.says, Says::Call { name, .. } if name.as_str() == "indexOf")
-                && !reads_a_field(part)
-            {
-                proof! { assert(constant_place(all[n as int])); }
-                return true;
-            }
             double = double || matches!(self.kind(part), Kind::Double | Kind::Float);
             wide = wide || self.is_wide(part);
             n += 1;

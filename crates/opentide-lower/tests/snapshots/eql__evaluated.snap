@@ -1,10 +1,11 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-1628 cases: 1592 ran on both evaluators, 36 on the reference only
-     3  box !=
+1651 cases: 1592 ran on both evaluators, 59 on the reference only
+     4  box !=
      2  box <
-     3  box <=
-    23  box ==
-     2  box >
+     7  box <=
+    28  box ==
+     3  box >
      3  box >=
+    12  box in
