@@ -14,9 +14,8 @@ language = "spl"
 [[row]]
 of = "eval"
 names = ["if"]
-takes = ["test", "any", "any"]
 gives = "any"
-term = '{"choose": [[{"test": 0}, {"arg": 1}]], "else": {"arg": 2}}'
+code = "the second argument where the condition is true, else the third. Each keeps its own type"
 status = "measured"
 source = 'Splunk 10.6.1: `if(m="x", 1, 0)` with no `m` → 0: an undecided condition is false'
 
@@ -31,9 +30,8 @@ source = 'Splunk 10.6.1: `case(1=2, "a")` → no field; `validate(1=1, "a")` →
 [[row]]
 of = "eval"
 names = ["coalesce", "ifnull"]
-takes = ["any"]
 gives = "any"
-term = '{"call": "coalesce", "args": [{"args": 0}]}'
+code = "the first argument that has a value, a field of several values among them"
 status = "measured"
 source = 'Splunk 10.6.1: `coalesce(m, "")` with no `m` → `""`: an empty text is a value. `ifnull` gave the same for each of 14 argument lists'
 
@@ -41,7 +39,7 @@ source = 'Splunk 10.6.1: `coalesce(m, "")` with no `m` → `""`: an empty text i
 of = "eval"
 names = ["nullif"]
 gives = "any"
-code = "nothing where the two are equal, compared as `=` does, else the first"
+code = "nothing where the two are equal, compared as `=` does, else the first. A list and one value are never equal"
 status = "measured"
 source = "Splunk 10.6.1: `nullif(5, 5)` → no field"
 
@@ -49,7 +47,7 @@ source = "Splunk 10.6.1: `nullif(5, 5)` → no field"
 of = "eval"
 names = ["null"]
 gives = "any"
-term = '{"const": null}'
+code = "nothing"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions"
 
@@ -57,7 +55,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Co
 of = "eval"
 names = ["true"]
 gives = "bool"
-test = '{"lit": true}'
+code = "true"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions"
 
@@ -65,7 +63,7 @@ source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Co
 of = "eval"
 names = ["false"]
 gives = "bool"
-test = '{"lit": false}'
+code = "false"
 status = "documented"
 source = "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/ConditionalFunctions"
 
@@ -119,18 +117,16 @@ source = "its JSON answer is not lowered: https://docs.splunk.com/Documentation/
 [[row]]
 of = "eval"
 names = ["isnull"]
-takes = ["any"]
 gives = "bool"
-test = '{"not": {"present": {"arg": 0}}}'
+code = "whether there is no value; true for a comparison that is undecided. Of another condition that may be undecided it is a box"
 status = "measured"
-source = 'Splunk 10.6.1: `isnull("")` → false'
+source = 'Splunk 10.6.1: `isnull("")` → false, `isnull(n=5)` with n=x1 → true'
 
 [[row]]
 of = "eval"
 names = ["isnotnull"]
-takes = ["any"]
 gives = "bool"
-test = '{"present": {"arg": 0}}'
+code = "whether there is a value; false for a comparison that is undecided. Of another condition that may be undecided it is a box"
 status = "measured"
 source = 'Splunk 10.6.1: `isnotnull("")` → true'
 

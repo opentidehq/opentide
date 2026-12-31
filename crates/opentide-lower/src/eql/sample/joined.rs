@@ -334,6 +334,74 @@ proof fn lemma_inputs_read(
     }
 }
 
+/// The table of each step is of the events that it finds.
+proof fn lemma_tables_picked(log: Log, w: World, asks: Seq<Asks>)
+    ensures
+        forall|n: int|
+            0 <= n < asks.len() ==> #[trigger] tables_of(log, w, asks)[n] == picked(
+                log.events,
+                holds_of(log, w, asks)[n],
+            ),
+{
+    assert forall|n: int| 0 <= n < asks.len() implies #[trigger] tables_of(log, w, asks)[n]
+        == picked(log.events, holds_of(log, w, asks)[n]) by {
+        lemma_picked(log.events, |row: Record| asks[n](w, row), holds_of(log, w, asks)[n]);
+    }
+}
+
+/// What one step finds in one event is read under the key that it has.
+proof fn lemma_key_read(
+    work: Work,
+    w: World,
+    q: Sample,
+    optional: bool,
+    n: int,
+    by: By,
+    asks: Seq<Asks>,
+    input: Plan,
+    step: Step,
+    s: SequenceOf,
+    i: int,
+    k: Seq<Joined>,
+)
+    requires
+        admits(w.module, w.env),
+        is_regular_sample(work, q),
+        !optional ==> none_optional(q.by@, q.terms@),
+        !crate::eql::meaning::samples::is_optimized(q),
+        0 <= n < q.terms@.len() == asks.len(),
+        0 <= i < work.log_of(w).events.len(),
+        are_all_taken_apart(work.log_of(w), keys_at(q.by@, q.terms@[n])),
+        is_step_of_sample(work, q, optional, n, by, asks[n], input, step),
+        says_of(work.log_of(w), q)[n].len() > 0 ==> s.list is Each && s.missing == if optional {
+            MissingKey::Same
+        } else {
+            MissingKey::Drop
+        },
+        says_of(work.log_of(w), q)[n].len() == 0 ==> (s.missing is Same || s.missing is Drop),
+    ensures
+        (holds_of(work.log_of(w), w, asks)[n](i) && is_key(
+            s.missing,
+            s.list,
+            values_of(says_of(work.log_of(w), q)[n], work.log_of(w).events[i].row),
+            k,
+        )) == (is_of_step(work.log_of(w), q.by@, q.terms@, n, work.log_of(w).events[i].row)
+            && has_key(
+            work.log_of(w),
+            keys_at(q.by@, q.terms@[n]),
+            work.log_of(w).events[i].row,
+            k,
+        )),
+{
+    let log = work.log_of(w);
+    assert(are_taken_apart(
+        log,
+        keys_at(q.by@, q.terms@[n]),
+        crate::eql::meaning::sequences::row_of(log, i),
+    ));
+    lemma_row_read(work, w, q, optional, n, by, asks[n], input, step, s, says_of(log, q)[n], i, k);
+}
+
 /// What each step finds is read under the keys that it has.
 #[verifier::spinoff_prover]
 proof fn lemma_rows_read(
@@ -397,12 +465,12 @@ proof fn lemma_rows_read(
     let log = work.log_of(w);
     let terms = q.terms@;
     let holds = holds_of(log, w, asks);
-    assert(holds.len() == s.steps.len());
+    lemma_tables_picked(log, w, asks);
     assert forall|n: int| 0 <= n < holds.len() implies (#[trigger] s.steps[n]).table == picked(
         log.events,
         holds[n],
     ) by {
-        lemma_picked(log.events, |row: Record| asks[n](w, row), holds[n]);
+        assert(s.steps[n].table == tables_of(log, w, asks)[n]);
     }
     assert forall|n: int, i: int, k: Seq<Joined>|
         0 <= n < holds.len() && 0 <= i < log.events.len() implies ((holds[n](i) && is_key(
@@ -418,27 +486,7 @@ proof fn lemma_rows_read(
     ))) by {
         assert(is_step_of_sample(work, q, optional, n, keys[n], asks[n], inputs[n], steps[n]));
         assert(are_all_taken_apart(log, keys_at(q.by@, terms[n])));
-        assert(are_taken_apart(
-            log,
-            keys_at(q.by@, terms[n]),
-            crate::eql::meaning::sequences::row_of(log, i),
-        ));
-        assert(rd.keys[n] == says_of(log, q)[n]);
-        lemma_row_read(
-            work,
-            w,
-            q,
-            optional,
-            n,
-            keys[n],
-            asks[n],
-            inputs[n],
-            steps[n],
-            s,
-            says_of(log, q)[n],
-            i,
-            k,
-        );
+        lemma_key_read(work, w, q, optional, n, keys[n], asks, inputs[n], steps[n], s, i, k);
     }
 }
 

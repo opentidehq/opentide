@@ -316,7 +316,12 @@ mod tests {
             assert_eq!(lowered.gave_up, None, "{language}");
             // Sigma does not say whether a regular expression matches the whole of a field or a
             // part of it: a test of each, two parts that hold the pattern, so it is there twice.
-            let parts = if language == "sigma" { 2 } else { 1 };
+            // EQL asks before it drafts, and writes the box itself.
+            let parts = match language {
+                "sigma" => 2,
+                "eql" => 0,
+                _ => 1,
+            };
             assert_eq!(lowered.unread.len(), parts, "{language}: {module}");
             let own = format!("{{\"box\":\"{name}\",\"args\":[");
             assert!(module.contains(&own), "{language}: {module}");

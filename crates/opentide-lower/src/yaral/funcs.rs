@@ -2165,7 +2165,7 @@ impl Lowering<'_, '_> {
             depth < NEST,
             expr.is matches Kind::Call(of) && of == *call,
         ensures
-            covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(*old(self)) && defined(
+            covered(*expr, depth as nat) && simple(*expr) && !is_boxed(*call) && proved_in(*old(self)) && defined(
                 call.name@,
             ) == Some(Defined::Here) ==> r is Some && gives_value(
                 *old(self),
@@ -2180,7 +2180,7 @@ impl Lowering<'_, '_> {
     fn text_code(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Option<Term> {
         proof_decl! {
             let ghost was = *self;
-            let ghost all = covered(*expr, depth as nat) && !is_boxed(*call) && proved_in(was)
+            let ghost all = covered(*expr, depth as nat) && simple(*expr) && !is_boxed(*call) && proved_in(was)
                 && defined(call.name@) == Some(Defined::Here);
         }
         if metric_arguments(call) || call.nocase {
