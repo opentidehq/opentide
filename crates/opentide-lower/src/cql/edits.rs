@@ -17,7 +17,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Op, Predicate, Term};
+use crate::form::{Op, Predicate, Term};
 use crate::placed::term;
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
@@ -36,7 +36,7 @@ use super::meaning::texts::{
 use super::meaning::{Asked, args_of, field, other};
 #[cfg(verus_keep_ghost)]
 use super::seen::{lemma_field_seen, lemma_seen};
-use super::values::{Claim, plain_pattern};
+use super::values::Claim;
 use super::{Columns, Lowerer};
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
@@ -47,6 +47,7 @@ use opentide_semantics::coded::Coding;
 mod characters;
 mod coded;
 mod made;
+pub(super) mod parts;
 #[cfg(verus_keep_ghost)]
 use coded::{decoded_as, lemma_coded_worth, lemma_failed_is_none, lemma_url_worth};
 #[cfg(verus_keep_ghost)]
@@ -276,7 +277,6 @@ impl Lowerer<'_> {
     pub(super) fn edited(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
             "replace" => self.replace(call, cols),
-            "splitString" => self.split_part(call, cols),
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
@@ -315,24 +315,6 @@ impl Lowerer<'_> {
             term.with("flags", re.flags)
         };
         Some((term, Ty::Str))
-    }
-
-    /// `splitString()` with an `index`.
-    fn split_part(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "by", "index", "as"]) {
-            return None;
-        }
-        let by = plain_pattern(&call.literal("by")?)?;
-        let index: i64 = call.literal("index")?.parse().ok()?;
-        let field = match call.get("field") {
-            Some(field) => field.literal()?,
-            None => super::filter::RAW.to_owned(),
-        };
-        let read = self.read(&field, cols, call.at).0;
-        let by = self.at(Term::text(&by), call.at);
-        let parts = self.at(Term::call("split", vec![read, by]), call.at);
-        let index = self.at(Term::constant(Constant::Int(index)), call.at);
-        Some((Term::call("get", vec![parts, index]), Ty::Str))
     }
 
     pub(super) fn matches(&self, value: Term, pattern: &str, at: ByteSpan) -> Predicate {
