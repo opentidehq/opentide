@@ -4407,7 +4407,7 @@ any where string(xk) == 1
 
 ## Java's arithmetic: string(process.name) == "1"
 any where string(process.name) == "1"
-{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"settle":{"as":"v1","some":{"field":"process.name"},"where":{"missing":false,"op":"eq","test":{"at":[17,29],"element":"v1"},"values":[{"const":"1"}]}}}}},"profile":"eql/1"}
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"missing":false,"op":"eq","test":{"at":[17,29],"field":"process.name"},"values":[{"const":"1"}]}}},"profile":"eql/1"}
 
 ## Java's arithmetic: concat(process.name) == 1
 any where concat(process.name) == 1
@@ -4536,3 +4536,143 @@ any where not (string(process.name) > false)
 ## Java's arithmetic: string(process.name) in ("1")
 any where string(process.name) in ("1")
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,39],"missing":false,"op":"eq","test":{"at":[17,29],"field":"process.name"},"values":[{"const":"1"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: -(gen_ai.request.temperature * 49) == 2 - 1
+any where -(gen_ai.request.temperature * 49) == 2 - 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,53],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,53],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(gen_ai.request.temperature * 49) == 2 - 1"}],"at":[10,53],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: -(gen_ai.request.temperature * 49) == 1
+any where -(gen_ai.request.temperature * 49) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,49],"missing":false,"op":"eq","test":{"at":[12,38],"field":"gen_ai.request.temperature"},"values":[{"const":-0.02040816326530612,"type":"real"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: +(gen_ai.request.temperature * 49) == 2 - 1
+any where +(gen_ai.request.temperature * 49) == 2 - 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,53],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,53],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"+(gen_ai.request.temperature * 49) == 2 - 1"}],"at":[10,53],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: -(gen_ai.request.temperature * 49) != 2 - 1
+any where -(gen_ai.request.temperature * 49) != 2 - 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,53],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,53],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(gen_ai.request.temperature * 49) != 2 - 1"}],"at":[10,53],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: -(gen_ai.request.temperature * 49) < 2 - 1
+any where -(gen_ai.request.temperature * 49) < 2 - 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,52],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,52],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(gen_ai.request.temperature * 49) < 2 - 1"}],"at":[10,52],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: -(gen_ai.request.temperature * 2) == 2 + 2
+any where -(gen_ai.request.temperature * 2) == 2 + 2
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,52],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,52],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(gen_ai.request.temperature * 2) == 2 + 2"}],"at":[10,52],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: -(-(gen_ai.request.temperature * 49)) == 1
+any where -(-(gen_ai.request.temperature * 49)) == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,52],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,52],"missing":false,"op":"eq","test":{"at":[14,40],"field":"gen_ai.request.temperature"},"values":[{"const":0.02040816326530612,"type":"real"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: -gen_ai.request.temperature * 49 == 1
+any where -gen_ai.request.temperature * 49 == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,47],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,47],"missing":false,"op":"eq","test":{"at":[11,37],"field":"gen_ai.request.temperature"},"values":[{"const":-0.02040816326530612,"type":"real"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: -(gen_ai.request.temperature / 49) == 1.5
+any where -(gen_ai.request.temperature / 49) == 1.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,51],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,51],"settle":{"as":"v1","some":{"field":"gen_ai.request.temperature"},"where":{"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[12,38],"element":"v1"},{"at":[41,43],"const":49}],"at":[12,43],"call":"divide","result":"real"},{"const":-1}],"at":[10,44],"call":"multiply"},"values":[{"const":1.5,"type":"real"}]}}}}},"profile":"eql/1"}
+
+## A side beside a constant: ?gone * 49 == 1.5
+any where ?gone * 49 == 1.5
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,27],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,27],"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"eq","test":{"args":[{"at":[10,15],"element":"v1"},{"at":[18,20],"const":49}],"at":[10,20],"call":"multiply"},"values":[{"const":1.5,"type":"real"}]}}}}},"profile":"eql/1"}
+
+## A side beside a constant: ?gone * 49 == true
+any where ?gone * 49 == true
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,28],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"?gone * 49 == true"}],"at":[10,28],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: ?gone * 49 != 1
+any where ?gone * 49 != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,25],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"?gone * 49 != 1"}],"at":[10,25],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: not (?gone * 49 == 1)
+any where not (?gone * 49 == 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,31],"not":{"settle":{"at":[15,30],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"?gone * 49 == 1"}],"at":[15,30],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## A side beside a constant: not (-(?gone * 49) < 1)
+any where not (-(?gone * 49) < 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,33],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,33],"not":{"settle":{"at":[15,32],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(?gone * 49) < 1"}],"at":[15,32],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}
+
+## A side beside a constant: -(?gone * 49) != 1
+any where -(?gone * 49) != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,28],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"-(?gone * 49) != 1"}],"at":[10,28],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## A side beside a constant: string(process.name) == "1"
+any where string(process.name) == "1"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"missing":false,"op":"eq","test":{"at":[17,29],"field":"process.name"},"values":[{"const":"1"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: +string(process.name) == "1"
+any where +string(process.name) == "1"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"missing":false,"op":"eq","test":{"at":[18,30],"field":"process.name"},"values":[{"const":"1"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: string(process.name) != "1"
+any where string(process.name) != "1"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,37],"not":{"settle":{"missing":false,"op":"eq","test":{"at":[17,29],"field":"process.name"},"values":[{"const":"1"}]}}}}},"profile":"eql/1"}
+
+## A side beside a constant: string(process.name) < "b"
+any where string(process.name) < "b"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"missing":false,"op":"lt","test":{"at":[17,29],"field":"process.name"},"values":[{"const":"b"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: string(process.name) >= "😀"
+any where string(process.name) >= "😀"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"missing":false,"op":"ge","test":{"at":[17,29],"field":"process.name"},"values":[{"const":"😀"}]}}},"profile":"eql/1"}
+
+## A side beside a constant: string(process.name) < ""
+any where string(process.name) < ""
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"missing":false,"op":"lt","test":{"at":[17,29],"field":"process.name"},"values":[{"const":""}]}}},"profile":"eql/1"}
+
+## A side beside a constant: not (string(process.name) > "a")
+any where not (string(process.name) > "a")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,42],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,42],"not":{"settle":{"at":[15,41],"missing":false,"op":"gt","test":{"at":[22,34],"field":"process.name"},"values":[{"const":"a"}]}}}}},"profile":"eql/1"}
+
+## A side beside a constant: concat("") > "a"
+any where concat("") > "a"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,29],"settle":{"missing":false,"op":"gt","test":{"args":[{"at":[17,22],"const":""}],"at":[10,23],"call":"concat"},"values":[{"const":"a"}]}},{"all":[{"settle":{"present":{"args":[{"at":[17,22],"const":""}],"at":[10,23],"call":"concat"}}}]}]}}},"profile":"eql/1"}
+
+## A side beside a constant: concat("") < "a"
+any where concat("") < "a"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,29],"settle":{"missing":false,"op":"lt","test":{"args":[{"at":[17,22],"const":""}],"at":[10,23],"call":"concat"},"values":[{"const":"a"}]}},{"all":[{"settle":{"present":{"args":[{"at":[17,22],"const":""}],"at":[10,23],"call":"concat"}}}]}]}}},"profile":"eql/1"}
+
+## A side beside a constant: concat("😀") > "z"
+any where concat("😀") > "z"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,30],"settle":{"missing":false,"op":"gt","test":{"args":[{"at":[17,23],"const":"😀"}],"at":[10,24],"call":"concat"},"values":[{"const":"z"}]}},{"all":[{"settle":{"present":{"args":[{"at":[17,23],"const":"😀"}],"at":[10,24],"call":"concat"}}}]}]}}},"profile":"eql/1"}
+
+## A side beside a constant: not (concat("😀") <= "z")
+any where not (concat("😀") <= "z")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,37],"not":{"settle":{"at":[15,36],"settle":{"missing":false,"op":"le","test":{"args":[{"at":[22,28],"const":"😀"}],"at":[15,29],"call":"concat"},"values":[{"const":"z"}]}}}},{"all":[{"settle":{"present":{"args":[{"at":[22,28],"const":"😀"}],"at":[15,29],"call":"concat"}}}]}]}}},"profile":"eql/1"}
+
+## A side beside a constant: concat("") > concat("z")
+any where concat("") > concat("z")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,37],"settle":{"missing":false,"op":"gt","test":{"args":[{"at":[17,22],"const":""}],"at":[10,23],"call":"concat"},"values":[{"args":[{"at":[33,36],"const":"z"}],"at":[26,37],"call":"concat"}]}},{"all":[{"settle":{"present":{"args":[{"at":[17,22],"const":""}],"at":[10,23],"call":"concat"}}},{"settle":{"present":{"args":[{"at":[33,36],"const":"z"}],"at":[26,37],"call":"concat"}}}]}]}}},"profile":"eql/1"}
+
+## A side beside a constant: null == 1
+any where null == 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,19],"lit":false}}},"profile":"eql/1"}
+
+## A side beside a constant: null != 1
+any where null != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,19],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,19],"lit":true}}},"profile":"eql/1"}
+
+## A side beside a constant: null != "a"
+any where null != "a"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,21],"lit":true}}},"profile":"eql/1"}
+
+## A side beside a constant: not (null == 1)
+any where not (null == 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,25],"not":{"settle":{"at":[15,24],"lit":false}}}}},"profile":"eql/1"}
+
+## A side beside a constant: not (null != true)
+any where not (null != true)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,28],"not":{"settle":{"at":[15,27],"lit":true}}}}},"profile":"eql/1"}
+
+## A side beside a constant: string(?gone) == "1"
+any where string(?gone) == "1"
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,30],"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"eq","test":{"at":[10,23],"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[17,22],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[17,22],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[17,22],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[17,22],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[17,22],"element":"v1"}],"call":"cast","to":"string"}},"values":[{"const":"1"}]}}}}},"profile":"eql/1"}
+
+## A side beside a constant: not (string(?gone) != "1")
+any where not (string(?gone) != "1")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"not":{"settle":{"at":[15,35],"not":{"settle":{"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"eq","test":{"at":[15,28],"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[22,27],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[22,27],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[22,27],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[22,27],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[22,27],"element":"v1"}],"call":"cast","to":"string"}},"values":[{"const":"1"}]}}}}}}}}},"profile":"eql/1"}
+
+## A side beside a constant: not (string(?gone) < "1")
+any where not (string(?gone) < "1")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[10,35],"not":{"settle":{"at":[15,34],"settle":{"as":"v1","some":{"field":"gone"},"where":{"missing":false,"op":"lt","test":{"at":[15,28],"choose":[[{"missing":false,"op":"eq","test":{"args":[{"at":[22,27],"element":"v1"}],"call":"type_of"},"values":[{"const":"real"},{"const":"time"}]},{"args":[{"at":[22,27],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}],[{"case":"exact","missing":false,"op":"prefix","test":{"args":[{"at":[22,27],"element":"v1"}],"call":"cast","to":"string"},"values":[{"const":"::ffff:"}]},{"args":[{"at":[22,27],"element":"v1"}],"box":"string","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}]],"else":{"args":[{"at":[22,27],"element":"v1"}],"call":"cast","to":"string"}},"values":[{"const":"1"}]}}}}},{"any":[{"present":{"field":"gone"}},{"id":"eql:unmapped:gone","open":[{"lit":true},{"lit":false}],"reason":"No index has this optional field, or one does and the event has no value: the query does not say, and `not` tells them apart."}]}]}}},"profile":"eql/1"}

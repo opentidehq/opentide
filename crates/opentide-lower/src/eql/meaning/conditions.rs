@@ -364,19 +364,26 @@ pub open spec fn high_constant(q: Asked, of: Expr) -> bool {
 /// An order of texts that a script or the planner asks in Java's order, where that
 /// may not be the order of code points: a box. The two orders part only where, at
 /// the first place two texts differ, one has a character past U+FFFF and the other
-/// one of U+E000-U+FFFF, so only beside a text with a character of U+E000 or above.
+/// one of U+E000-U+FFFF, so only where the constant beside the script has a character of
+/// U+E000 or above: a text without one stands the same to every other in both.
 /// Two literals are known when the query is planned ([`units_ordered`]), and a field
 /// beside a constant is asked of the index, in the order of code points (`s >=
 /// concat("😀")` finds `😀` alone, measured). Opaque, as [`units_ordered`].
 #[verifier::opaque]
 pub open spec fn unsure_text_order(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
     &&& is_order(sign)
-    &&& !planned_null(left) && !planned_null(right)
+    &&& !planned_null(right)
     &&& !(literal_in(left) is Some && literal_in(right) is Some)
-    &&& {
-        ||| high_constant(q, right) && signed_field(bare(q, left)) is None
-        ||| high_constant(q, left) && signed_field(bare(q, right)) is None
-    }
+    &&& high_constant(q, right) && signed_field(bare(q, left)) is None
+}
+
+/// Whether Elasticsearch may solve a side for what is multiplied in it beside a text, a
+/// truth value or a number the query does not write as a whole one, which is a box, also
+/// where no index has the field.
+pub open spec fn asked_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    &&& names_a_field(left) && !planned_null(right)
+    &&& !(literal_in(right) matches Some(w) && w is Int)
+    &&& asks_under(q, left, right)
 }
 
 /// Whether a whole number may be 2^53 or further from 0, so that Java rounds it where it
@@ -1291,21 +1298,18 @@ pub open spec fn beside_constant(
             } else {
                 plain(q, side, sign, Written::Int(n), v)
             },
-            literal => if is_product(side) && asks_under(q, side, other) {
-                // A text, `true`, or "a number the query computes".
-                asked(q, text_of_sign(sign), at)
-            } else {
-                plain(
-                    q,
-                    side,
-                    sign,
-                    match literal {
-                        Some(w) => w,
-                        None => written_of(v),
-                    },
-                    v,
-                )
-            },
+            // Where a text, `true`, or "a number the query computes" is solved for, it is a
+            // box ([`asked_beside`]).
+            literal => plain(
+                q,
+                side,
+                sign,
+                match literal {
+                    Some(w) => w,
+                    None => written_of(v),
+                },
+                v,
+            ),
         }
     }
 }
@@ -1513,12 +1517,11 @@ pub open spec fn of_values(
     } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right)
         || twice_box(q, whole, right, sign, left) || named_beside_null(left, sign, right)
         || computed_beside(q, left, right) || minus_zero_unknown(q, left, right)
-        || unsure_text_order(q, left, sign, right) || scaled_beside(q, left, right) || unsure_order(
+        || unsure_text_order(q, left, sign, right) || asked_beside(q, left, right) || scaled_beside(
         q,
         left,
-        sign,
         right,
-    ) {
+    ) || unsure_order(q, left, sign, right) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))
