@@ -710,33 +710,31 @@ pub(super) open spec fn refused_among(q: Asked, op: Text, left: Type, set: Set) 
     }
 }
 
+/// The tests that `and` or `or` joins, in their order.
+pub(super) open spec fn tests(q: Asked, e: Expr) -> Seq<May>
+    decreases e, 0nat, 0nat,
+{
+    match e.says {
+        Says::All(of) | Says::Any(of) => Seq::new(
+            of@.len(),
+            |i: int|
+                if 0 <= i < of@.len() {
+                    test(q, of@[i])
+                } else {
+                    anything_said()
+                },
+        ),
+        _ => Seq::empty(),
+    }
+}
+
 /// The tests: "the connectives are three-valued".
 pub(super) open spec fn shaped(q: Asked, e: Expr) -> May
     decreases e, 1nat, 0nat,
 {
     match e.says {
-        Says::All(of) => all_of(
-            Seq::new(
-                of@.len(),
-                |i: int|
-                    if 0 <= i < of@.len() {
-                        test(q, of@[i])
-                    } else {
-                        anything_said()
-                    },
-            ),
-        ),
-        Says::Any(of) => any_of(
-            Seq::new(
-                of@.len(),
-                |i: int|
-                    if 0 <= i < of@.len() {
-                        test(q, of@[i])
-                    } else {
-                        anything_said()
-                    },
-            ),
-        ),
+        Says::All(_) => all_of(tests(q, e)),
+        Says::Any(_) => any_of(tests(q, e)),
         // "`not(a)`": of anything but one value Kusto refuses the call.
         Says::Not(call) => if call.args@.len() == 1 {
             match call.args@[0] {

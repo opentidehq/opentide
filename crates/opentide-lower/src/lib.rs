@@ -33,6 +33,7 @@ pub mod indexed;
 pub mod kql;
 pub mod kuery;
 pub mod language;
+pub mod lookup;
 pub mod lucene;
 pub mod made;
 mod mend;

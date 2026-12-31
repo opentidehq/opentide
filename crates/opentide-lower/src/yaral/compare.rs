@@ -2,8 +2,6 @@
 //!
 //! Verus: pending #5246
 
-use std::slice;
-
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope, Stop, each as each_of};
 #[cfg(verus_keep_ghost)]
@@ -34,9 +32,9 @@ use super::boxes::{
 };
 #[cfg(verus_keep_ghost)]
 use super::exists::counts_rows;
+use super::expr::is_literal;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered_plain, gives_truth, lemma_same_ready, ready};
-use super::expr::{is_literal, regex_literal};
 use super::fields;
 #[cfg(verus_keep_ghost)]
 use super::fields::{Raw, keyed};
@@ -60,6 +58,8 @@ use super::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, preorder};
+#[cfg(verus_keep_ghost)]
+use super::patterns;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{all_said, below_root, written_as};
 pub(super) use super::words::grouped_fields;
@@ -177,32 +177,6 @@ impl Lowering<'_, '_> {
         self.call_truth_of(expr, of, ctx, depth)
     }
 
-    /// A comparison with a regular expression on one side.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
-    fn compared_to_pattern(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
-        let Kind::Compare(left, sign, right, nocase) = &expr.is else {
-            return self.boxed_truth(expr, ctx);
-        };
-        let (pattern, other) = match (regex_literal(right), regex_literal(left)) {
-            (Some(pattern), _) => (pattern, left),
-            (None, Some(pattern)) => (pattern, right),
-            (None, None) => return self.boxed_truth(expr, ctx),
-        };
-        let (op, nocase, at) = (Compare::read(*sign), *nocase, expr.at);
-        if !matches!(op, Compare::Eq | Compare::Ne) {
-            return self.boxed_truth(expr, ctx);
-        }
-        let other = self.value(other, ctx, depth + 1);
-        // `!=` is `not =`: it holds where the value is missing.
-        if op == Compare::Ne {
-            self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::True)
-                .negated()
-        } else {
-            self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::False)
-        }
-    }
-
     /// A comparison that has no `any` or `all`, or whose element stands.
     #[verus_spec(r =>
         requires
@@ -232,6 +206,7 @@ impl Lowering<'_, '_> {
         if matches!(first.is, Kind::Regex(_)) || matches!(second.is, Kind::Regex(_)) {
             return self.compared_to_pattern(expr, ctx, depth);
         }
+        proof! { assert(covered(*expr, depth as nat) ==> of_values(*expr, depth as nat)); }
         // Only a search has grouped fields, each a word.
         if self.search && matches!(first.is, Kind::Word(_)) {
             if let Some(found) = self.grouped(first, second, op, nocase, ctx, expr.at) {
@@ -253,7 +228,7 @@ impl Lowering<'_, '_> {
             proof! {
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
-                    covered(*expr, depth as nat) && old(self).quantified is None && fits(*self, ctx, q, w, s)
+                    of_values(*expr, depth as nat) && old(self).quantified is None && fits(*self, ctx, q, w, s)
                         && ready(*old(self), ctx, q, *expr, depth as nat) implies true_when(
                     w,
                     r,
@@ -288,7 +263,7 @@ impl Lowering<'_, '_> {
             timed,
         );
         proof! {
-            if covered(*expr, depth as nat) && old(self).quantified is None {
+            if of_values(*expr, depth as nat) && old(self).quantified is None {
                 let below = depth as nat + 1;
                 lemma_grows_on(*old(self), between, *self);
                 assert forall|q: Asked, w: World, s: Scope|
@@ -327,7 +302,7 @@ impl Lowering<'_, '_> {
         requires
             depth < NEST,
         ensures
-            covered(*expr, depth as nat) && old(self).quantified is None ==> {
+            of_values(*expr, depth as nat) && old(self).quantified is None ==> {
                 &&& grows(*old(self), *final(self))
                 &&& forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*final(self), ctx, q, w, s), holds(q, *expr, depth as nat)]
@@ -347,7 +322,7 @@ impl Lowering<'_, '_> {
     fn enum_order(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let r = self.boxed_as(expr, "yaral.enum_order", ctx);
         proof! {
-            if covered(*expr, depth as nat) && old(self).quantified is None {
+            if of_values(*expr, depth as nat) && old(self).quantified is None {
                 assert forall|q: Asked, w: World, s: Scope|
                     #![trigger fits(*self, ctx, q, w, s), holds(q, *expr, depth as nat)]
                     fits(*self, ctx, q, w, s) && orders_enums(q, *expr) && ready(
@@ -494,11 +469,17 @@ pub(super) open spec fn sided(part: Part) -> bool {
     }
 }
 
-/// Whether [`Lowering::comparison`] is proved of a part: a comparison without
-/// `nocase`, of two sides that [`sided`] has and whose values are proved. One
-/// with a regular expression, a word, a call, arithmetic, `if`, a bound of a window, a
-/// test or `any` on a side is not yet.
+/// Whether [`Lowering::comparison`] is proved of a part: a comparison of two
+/// values ([`of_values`]), or of a value with a regular expression
+/// ([`patterns::covered`]).
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+    of_values(part, depth) || patterns::covered(part, depth)
+}
+
+/// Whether a part is a comparison without `nocase`, of two sides that [`sided`]
+/// has and whose values are proved. One with a word, a call, arithmetic, `if`,
+/// a bound of a window, a test or `any` on a side is not proved yet.
+pub(super) open spec fn of_values(part: Part, depth: nat) -> bool {
     part.is matches Kind::Compare(left, _, right, nocase) && {
         &&& !nocase
         &&& simple(part)
@@ -713,7 +694,7 @@ proof fn lemma_comparison_holds(
     r: Predicate,
 )
     requires
-        covered(expr, depth),
+        of_values(expr, depth),
         depth < depth_limit(),
         fits(l, ctx, q, w, s),
         sides_ready(l, ctx, q, expr, depth),

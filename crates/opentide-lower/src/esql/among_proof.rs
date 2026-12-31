@@ -44,7 +44,7 @@ use super::compared_proof::{
 };
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
-    lemma_given_worth, lemma_stays_not, lemma_stays_truth_of, lemma_steady,
+    lemma_given_worth, lemma_proved_no_casing, lemma_stays_not, lemma_stays_truth_of, lemma_steady,
 };
 #[cfg(verus_keep_ghost)]
 use super::expr::Lower;
@@ -227,7 +227,7 @@ pub(super) open spec fn not_ask(q: Asked, of: Expr) -> Value {
 
 /// Whether an `IN` of one value takes a part for the engine's comparison of a
 /// casing beside a text, and what stands under that casing is proved. A casing
-/// is a call, and the proofs of calls wait (T3), so [`operands_proved`] holds of
+/// is a call whose row is no box, and those wait (T3), so [`operands_proved`] holds of
 /// no `IN` that has one: this is what its comparison needs of it alone.
 pub(super) open spec fn casing_reads_proved(of: Expr) -> bool {
     in_casing_read(of) ==> match of.says {
@@ -1391,9 +1391,8 @@ pub(super) proof fn lemma_truth_listed_plain(
         assert(equal_truth(q, l, vals, v, vs) == in_plain(q, x, values));
         assert(in_truth(q, expr) == meaning::negate_if(negated, in_plain(q, x, values)));
         assert(!meaning::lone_in(expr)) by {
-            // A casing is a call, and a call waits.
-            reveal_with_fuel(everywhere, 2);
-            assert(!(x.says is Call));
+            // The rows of `TO_LOWER` and `TO_UPPER` are no boxes, and those calls wait.
+            lemma_proved_no_casing(x);
         }
         lemma_said_in(q, expr, whole);
     }

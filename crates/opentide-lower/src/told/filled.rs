@@ -284,15 +284,28 @@ pub proof fn lemma_row_worth(
     ensures
         stays_worth(w, r, at, row_value(w.env, w.module.tokenizers, w.run.now, t, args)),
 {
+    let keep = |s: Scope| true;
     let h = walk::Case {
         w,
         row: row_world(w.env, w.module.tokenizers, w.run.now),
         of: formals(given),
         at,
-        keep: Set::empty(),
+        keep,
         args,
     };
-    lemma_held(w, given, at, args, h);
+    assert forall|i: int| 0 <= i < args.len() implies plainly((#[trigger] given[i]).term.formal())
+        && forall|here: Scope| #[trigger]
+        walk::kept(here, at, keep) ==> worth(w, given[i].term, here, args[i]) by {
+        assert forall|here: Scope| #[trigger] walk::kept(here, at, keep) implies worth(
+            w,
+            given[i].term,
+            here,
+            args[i],
+        ) by {
+            assert(elsewhere(here, at));
+        }
+    }
+    lemma_held(w, given, at, keep, args, h);
     shape::lemma_filling(t, Spot::Term, Seq::empty(), given);
     let v = row_value(w.env, w.module.tokenizers, w.run.now, t, args);
     assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, r, here, v) by {
@@ -365,15 +378,28 @@ pub proof fn lemma_row_truth(
     ensures
         stays_truth(w, p, at, row_truth(w.env, w.module.tokenizers, w.run.now, t, args)),
 {
+    let keep = |s: Scope| true;
     let h = walk::Case {
         w,
         row: row_world(w.env, w.module.tokenizers, w.run.now),
         of: formals(given),
         at,
-        keep: Set::empty(),
+        keep,
         args,
     };
-    lemma_held(w, given, at, args, h);
+    assert forall|i: int| 0 <= i < args.len() implies plainly((#[trigger] given[i]).term.formal())
+        && forall|here: Scope| #[trigger]
+        walk::kept(here, at, keep) ==> worth(w, given[i].term, here, args[i]) by {
+        assert forall|here: Scope| #[trigger] walk::kept(here, at, keep) implies worth(
+            w,
+            given[i].term,
+            here,
+            args[i],
+        ) by {
+            assert(elsewhere(here, at));
+        }
+    }
+    lemma_held(w, given, at, keep, args, h);
     shape::lemma_filling(t, Spot::Pred, Seq::empty(), given);
     let truth = row_truth(w.env, w.module.tokenizers, w.run.now, t, args);
     let named = filled_with(t, references(args.len()));
@@ -409,24 +435,35 @@ pub proof fn lemma_row_truth(
     }
 }
 
-/// What the arguments of a row are to the walk.
-proof fn lemma_held(w: World, given: Seq<Given>, at: Scope, args: Seq<Value>, h: walk::Case)
+/// What the arguments of a row are to the walk, in the scopes that `keep` leaves.
+proof fn lemma_held(
+    w: World,
+    given: Seq<Given>,
+    at: Scope,
+    keep: spec_fn(Scope) -> bool,
+    args: Seq<Value>,
+    h: walk::Case,
+)
     requires
         admits(w.module, w.env),
         given.len() == args.len(),
         forall|i: int|
-            0 <= i < args.len() ==> plainly((#[trigger] given[i]).term.formal()) && stays_worth(
-                w,
-                given[i].term,
-                at,
-                args[i],
-            ),
+            0 <= i < args.len() ==> plainly((#[trigger] given[i]).term.formal()) && forall|
+                here: Scope,
+            | #[trigger]
+                walk::kept(here, at, keep) ==> worth(w, given[i].term, here, args[i]),
+        forall|b: Scope, n: nat| keep(b) ==> #[trigger] keep(b.part(n)),
+        forall|a: Scope, b: Scope|
+            #![trigger keep(a), keep(b)]
+            keep(a) && crate::told::alike(a, b) ==> keep(b),
+        forall|b: Scope, name: Text, i: nat, v: Value|
+            keep(b) && may_bind(name) ==> #[trigger] keep(b.element(i, name, v)),
         h == (walk::Case {
             w,
             row: row_world(w.env, w.module.tokenizers, w.run.now),
             of: formals(given),
             at,
-            keep: Set::empty(),
+            keep,
             args,
         }),
     ensures
@@ -454,10 +491,86 @@ proof fn lemma_held(w: World, given: Seq<Given>, at: Scope, args: Seq<Value>, h:
                 x,
                 here,
             ) == Ok::<Value, Stop>(args[i]) by {
-                assert(elsewhere(here, at));
                 assert(worth(w, x_of, here, args[i]));
                 reveal(gives);
                 assert(crate::told::alike(here, here));
+            }
+        }
+    }
+}
+
+/// What a tidy row is, where the arguments have their values in the scopes that
+/// `keep` leaves, and not in all that differ in elements: in those, whatever the
+/// module is besides. `keep` is left by a scope that is alike, one that is moved
+/// to a part, and one that has an element added that a row may bind.
+pub proof fn lemma_row_worth_kept(
+    w: World,
+    t: formal::Json,
+    given: Seq<Given>,
+    at: Scope,
+    keep: spec_fn(Scope) -> bool,
+    args: Seq<Value>,
+    r: Term,
+)
+    requires
+        admits(w.module, w.env),
+        tidy(t),
+        given.len() == args.len(),
+        forall|i: int|
+            0 <= i < args.len() ==> plainly((#[trigger] given[i]).term.formal()) && forall|
+                here: Scope,
+            | #[trigger]
+                walk::kept(here, at, keep) ==> worth(w, given[i].term, here, args[i]),
+        forall|b: Scope, n: nat| keep(b) ==> #[trigger] keep(b.part(n)),
+        forall|a: Scope, b: Scope|
+            #![trigger keep(a), keep(b)]
+            keep(a) && crate::told::alike(a, b) ==> keep(b),
+        forall|b: Scope, name: Text, i: nat, v: Value|
+            keep(b) && may_bind(name) ==> #[trigger] keep(b.element(i, name, v)),
+        r.formal() == filling(t, given),
+    ensures
+        forall|here: Scope| #[trigger]
+            walk::kept(here, at, keep) ==> worth(
+                w,
+                r,
+                here,
+                row_value(w.env, w.module.tokenizers, w.run.now, t, args),
+            ),
+{
+    let h = walk::Case {
+        w,
+        row: row_world(w.env, w.module.tokenizers, w.run.now),
+        of: formals(given),
+        at,
+        keep,
+        args,
+    };
+    lemma_held(w, given, at, keep, args, h);
+    shape::lemma_filling(t, Spot::Term, Seq::empty(), given);
+    let v = row_value(w.env, w.module.tokenizers, w.run.now, t, args);
+    assert forall|here: Scope| #[trigger] walk::kept(here, at, keep) implies worth(
+        w,
+        r,
+        here,
+        v,
+    ) by {
+        assert forall|y: means::Term| #[trigger] says_term(r.formal(), y) implies gives(
+            w,
+            y,
+            here,
+            v,
+        ) by {
+            reveal(says_term);
+            let deep = choose|deep: nat| (#[trigger] readers(deep).term)(r.formal()) == Some(y);
+            reveal(gives);
+            assert forall|there: Scope| #[trigger] crate::told::alike(there, here) implies (term(
+                w,
+                y,
+                there,
+            ) matches Ok(u) && u == v) by {
+                assert(keep(there));
+                lemma_row_paired(h, there);
+                lemma_walked(h, t, deep, there, y);
             }
         }
     }
