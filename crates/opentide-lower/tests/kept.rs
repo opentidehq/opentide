@@ -1484,7 +1484,8 @@ fn spl_cuts_a_chain_that_binds_tight() {
     }
 }
 
-/// A long list of `IN` is one test, or one part that is cut: the rest of the search is kept.
+/// A search with a long list of `IN` is kept, whether the list is one test, a comparison for
+/// each value or a part that is cut.
 #[test]
 fn spl_keeps_a_search_with_a_long_list() {
     for (left, value) in [
@@ -1504,6 +1505,22 @@ fn spl_keeps_a_search_with_a_long_list() {
                 assert!(lowered.as_drafted, "{left} IN {many} of {value}");
             }
         }
+    }
+}
+
+/// A list of values of one type is one test, also where only a row says what is tested.
+#[test]
+fn spl_tests_a_list_of_one_type_at_once() {
+    for test in [
+        "(a+b) IN (\"x\",\"y\",\"z\")",
+        "coalesce(a,0) IN (\"x\",\"y\",\"z\")",
+        "coalesce(a,\"w\") IN (7,8,9)",
+    ] {
+        let lowered = lower("spl", &format!("index=main | where {test}"));
+        assert_eq!(lowered.guessed.len(), 1, "{test}: {:?}", lowered.guessed);
+        let module = format!("{:?}", lowered.module);
+        // The other is of `index=main`.
+        assert_eq!(module.matches("Eq").count(), 2, "{test}: {module}");
     }
 }
 

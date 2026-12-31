@@ -512,6 +512,7 @@ proof fn lemma_together(
         lemma_one_joins(ask, tested, values[j], w, at, a, bs[j]);
     }
     assert forall|j: int| 0 <= j < vs.len() implies !((#[trigger] vs[j]) is List) by {
+        // Names the comparison, which is what the fact above is found by.
         assert(compare_holds(Sign::Eq, a, bs[j]) || true);
     }
     lemma_any_says(w, converts(ask), elements_of(ask), side(a), vs);
@@ -562,13 +563,47 @@ fn all_ask(ask: Ask, tested: &Val, values: &[Val]) -> bool {
     true
 }
 
-/// One test of a value with all of them.
+/// What they ask as most rows have them, where only a row says how a value of it compares with
+/// any of them and they are of one type: texts, or numbers.
+#[verus_spec(r =>
+    ensures
+        r matches Some(ask) ==> ask is Texts || ask is Numbers,
+)]
+fn asked_by_most(tested: &Val, values: &[Val]) -> Option<Ask> {
+    let first = values.first()?;
+    if first.list || plainly_asked(Sign::Eq, tested, first) {
+        return None;
+    }
+    let texts = first.only_text();
+    if !texts && (tested.only_text() || !first.only_number()) {
+        return None;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(decreases values@.len() - i))]
+    while i < values.len() {
+        let one = &values[i];
+        if one.list
+            || !(if texts {
+                one.only_text()
+            } else {
+                one.only_number()
+            })
+        {
+            return None;
+        }
+        i += 1;
+    }
+    Some(if texts { Ask::Texts } else { Ask::Numbers })
+}
+
+/// One test of a value with all of them. It says what the meaning says where the types of all
+/// ask for the same.
 #[verus_spec(r =>
     requires
         ask is Texts || ask is Numbers,
-        forall|j: int| 0 <= j < values@.len() ==> joins(ask, *tested, #[trigger] values@[j]),
     ensures
-        forall|w: World, at: Scope, a: Meant, bs: Seq<Meant>| #[trigger] told_among(*tested, values@, w, at, a, bs)
+        (forall|j: int| 0 <= j < values@.len() ==> joins(ask, *tested, #[trigger] values@[j]))
+            ==> forall|w: World, at: Scope, a: Meant, bs: Seq<Meant>| #[trigger] told_among(*tested, values@, w, at, a, bs)
             ==> true_when(w, r, at, is_among(a, bs)),
 )]
 fn together(ask: Ask, tested: &Val, values: &[Val]) -> Predicate {
@@ -606,6 +641,7 @@ fn together(ask: Ask, tested: &Val, values: &[Val]) -> Predicate {
     };
     let r = beside_any(left, terms, to, how);
     proof! {
+        if forall|j: int| 0 <= j < values@.len() ==> joins(ask, *tested, #[trigger] values@[j]) {
         assert forall|w: World, at: Scope, a: Meant, bs: Seq<Meant>| #[trigger] told_among(*tested, values@, w, at, a, bs)
             implies true_when(w, r, at, is_among(a, bs)) by {
             let vs = bs.map_values(|b: Meant| side(b));
@@ -618,14 +654,15 @@ fn together(ask: Ask, tested: &Val, values: &[Val]) -> Predicate {
             assert(all_worth(w, own, given, at, side(a), vs));
             lemma_together(ask, *tested, values@, w, at, a, bs);
         }
+        }
     }
     r
 }
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// `x IN (a, b)`, which is `x=a OR x=b`: one test where its values are of one
-    /// type.
+    /// `x IN (a, b)`, which is `x=a OR x=b`: one test where the types of the value and of the
+    /// list settle one way to compare them all, or most rows do; else a comparison for each.
     #[verus_spec(r =>
         ensures
             final(self).stays_but_aside(*old(self)),
@@ -639,6 +676,10 @@ impl Lowering<'_> {
         }
         if all_ask(Ask::Numbers, tested, values) {
             return together(Ask::Numbers, tested, values);
+        }
+        if let Some(ask) = asked_by_most(tested, values) {
+            self.guess(place);
+            return together(ask, tested, values);
         }
         let mut parts: Vec<Predicate> = Vec::new();
         let mut i = 0;
