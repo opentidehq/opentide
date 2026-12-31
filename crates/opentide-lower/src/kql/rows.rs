@@ -50,6 +50,27 @@ use crate::told::outcomes::{Comes, as_value, comes, just, told_truth, told_value
 
 verus! {
 
+/// Whether a term is neither a constant nor the row.
+pub(super) open spec fn no_constant(j: opentide_semantics::json::Json) -> bool {
+    get(j, "const"@) is None && get(j, "row"@) is None
+}
+
+/// A box is neither.
+proof fn lemma_box_is_no_constant(of: Boxed)
+    ensures
+        no_constant(opentide_semantics::json::Json::Object(of.says())),
+{
+    reveal_strlit("const");
+    reveal_strlit("row");
+    reveal_strlit("box");
+    reveal_strlit("args");
+    reveal_strlit("why");
+    reveal_strlit("reads");
+    reveal_strlit("same_answer");
+    reveal_strlit("on_failure");
+    reveal_with_fuel(opentide_semantics::canonical::member, 7);
+}
+
 /// Whether what was looked up in a profile is this row of it.
 pub(super) open spec fn is_row(found: Option<&Row>, of: Option<Rowed>) -> bool {
     match (found, of) {
@@ -247,11 +268,36 @@ fn is_a_term(of: &Json) -> bool {
         makes_row(r, row, name@, given@),
 )]
 pub(super) fn of_row(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why) -> Term {
+    of_row_or(row, name, given, why, true)
+}
+
+/// Whether the JSON of a row's expression is neither a constant nor the row.
+#[verus_spec(r =>
+    ensures
+        r ==> no_constant(json(*of)),
+)]
+fn is_no_constant(of: &Json) -> bool {
+    under(of, "const").is_none() && under(of, "row").is_none()
+}
+
+/// [`of_row`], where the row may write a constant or, for a row that computes, may not: a box
+/// stands for one that does.
+#[verus_spec(r =>
+    requires
+        suits_box(given@),
+    ensures
+        plainly(r.formal()),
+        makes_row(r, row, name@, given@),
+        !constant ==> no_constant(r.formal()),
+)]
+fn of_row_or(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why, constant: bool) -> Term {
     // These would make a call of nothing.
     let empty = given.is_empty() && splices(name);
     if let (Some(row), false, true) = (row, empty, all_kept(&given)) {
         match (&row.lowers, row.fill(&given)) {
-            (Lowers::Term(_), Some(made)) if is_a_term(&made) => {
+            (Lowers::Term(_), Some(made))
+                if is_a_term(&made) && (constant || is_no_constant(&made)) =>
+            {
                 let r = Term::from_json(made);
                 proof! { lemma_filled_term(r, *row, name@, given@); }
                 return r;
@@ -266,6 +312,7 @@ pub(super) fn of_row(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why)
                 proof_decl! { let ghost all = given@; }
                 let of = signature.of(name, argued(given));
                 let r = Term::boxed(of);
+                proof! { lemma_box_is_no_constant(of); }
                 proof! { lemma_box_of(r, of, Some(row), name@, all); }
                 return r;
             }
@@ -275,7 +322,33 @@ pub(super) fn of_row(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why)
     proof_decl! { let ghost all = given@; }
     let of = Boxed::new(name, why, argued(given));
     let r = Term::boxed(of);
+    proof! { lemma_box_is_no_constant(of); }
     proof! { lemma_box_of(r, of, row, name@, all); }
+    r
+}
+
+/// [`made`] by a row that computes, so what it makes is no constant.
+#[verus_spec(r =>
+    requires
+        suits_box(given@),
+    ensures
+        plainly(r.formal()),
+        no_constant(r.formal()),
+        forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, given@, args)
+                ==> worth_any(w, r, at, by_row(q, of@, name@, args)),
+)]
+pub(super) fn computed(profile: &Profile, of: &str, name: &str, given: Vec<Given>) -> Term {
+    let row = row_of(profile, of, name, given.len());
+    proof_decl! { let ghost all = given@; }
+    let r = of_row_or(row, name, given, Why::Unsupported, false);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                implies worth_any(w, r, at, by_row(q, of@, name@, args)) by {
+            lemma_by_row(q, w, at, r, row, of@, name@, all, args);
+        }
+    }
     r
 }
 
