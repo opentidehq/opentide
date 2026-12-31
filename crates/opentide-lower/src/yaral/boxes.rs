@@ -56,6 +56,8 @@ use super::fits::{
     lemma_same_located, located, placeholder_column, read_term, result_column, widens,
 };
 #[cfg(verus_keep_ghost)]
+use super::gathering::side;
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::fields::{column_value, field_key, field_value};
@@ -172,10 +174,129 @@ proof fn lemma_value_listed(args: Seq<Given>, k: int) -> (i: int)
     }
 }
 
-/// No `any` or `all` is in a simple part.
+/// Whether no part of a part is an `any` or `all`.
+pub(super) open spec fn eachless(part: Part) -> bool
+    decreases part,
+{
+    !(part.is is Each) && forall|i: int|
+        0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> eachless(
+            #[trigger] children(part)[i],
+        )
+}
+
+/// None is in a simple part, nor in a `group` of fields.
+pub(super) proof fn lemma_eachless(part: Part)
+    requires
+        side(part),
+    ensures
+        eachless(part),
+    decreases part,
+{
+    if simple(part) {
+        assert forall|i: int|
+            0 <= i < children(part).len() && is_smaller_than(
+                children(part)[i],
+                part,
+            ) implies eachless(#[trigger] children(part)[i]) by {
+            lemma_eachless(children(part)[i]);
+        }
+    } else if let Kind::Call(call) = part.is {
+        lemma_values_are_fields(call.args@);
+        assert forall|i: int|
+            0 <= i < children(part).len() && is_smaller_than(
+                children(part)[i],
+                part,
+            ) implies eachless(#[trigger] children(part)[i]) by {
+            assert(children(children(part)[i]).len() == 0);
+        }
+    }
+}
+
+/// Where each argument is a field, so is each value.
+proof fn lemma_values_are_fields(args: Seq<Given>)
+    requires
+        forall|i: int|
+            0 <= i < args.len() ==> (#[trigger] args[i]).value is Some
+                && args[i].value->0.is is Field,
+    ensures
+        forall|i: int|
+            0 <= i < values_of(args).len() ==> (#[trigger] values_of(args)[i]).is is Field,
+    decreases args.len(),
+{
+    if args.len() > 0 {
+        lemma_values_are_fields(args.drop_last());
+        assert(args[args.len() - 1].value is Some);
+    }
+}
+
+/// None is met on the way through it.
+pub(super) proof fn lemma_eachless_all(part: Part)
+    requires
+        eachless(part),
+    ensures
+        forall|k: int|
+            0 <= k < preorder(part).len() ==> !((#[trigger] preorder(part)[k]).is is Each),
+    decreases part, 1nat,
+{
+    let below = preorders_under(part, children(part).len());
+    lemma_eachless_under(part, children(part).len());
+    assert forall|k: int| 0 <= k < preorder(part).len() implies !((#[trigger] preorder(
+        part,
+    )[k]).is is Each) by {
+        if k > 0 {
+            assert(preorder(part)[k] == below[k - 1]);
+        }
+    }
+}
+
+/// Nor through the first `n` parts right under it.
+proof fn lemma_eachless_under(part: Part, n: nat)
+    requires
+        eachless(part),
+        n <= children(part).len(),
+    ensures
+        forall|k: int|
+            0 <= k < preorders_under(part, n).len() ==> !((#[trigger] preorders_under(
+                part,
+                n,
+            )[k]).is is Each),
+    decreases part, 0nat, n,
+{
+    if n > 0 {
+        lemma_eachless_under(part, (n - 1) as nat);
+        let child = children(part)[n - 1];
+        let before = preorders_under(part, (n - 1) as nat);
+        if is_smaller_than(child, part) {
+            lemma_eachless_all(child);
+            assert forall|k: int| 0 <= k < preorders_under(part, n).len() implies !((
+            #[trigger] preorders_under(part, n)[k]).is is Each) by {
+                if k < before.len() {
+                    assert(preorders_under(part, n)[k] == before[k]);
+                } else {
+                    assert(preorders_under(part, n)[k] == preorder(child)[k - before.len()]);
+                }
+            }
+        } else {
+            assert(preorders_under(part, n) =~= before);
+        }
+    }
+}
+
+/// No `any` or `all` is in a simple part, nor in a `group` of fields.
 pub(super) proof fn lemma_simple_has_no_each(part: Part)
     requires
-        simple(part),
+        side(part),
+    ensures
+        eaches(part) == Seq::<Part>::empty(),
+{
+    lemma_eachless(part);
+    lemma_none_in(part);
+}
+
+/// The meaning finds none where no part is one.
+proof fn lemma_none_in(part: Part)
+    requires
+        eachless(part),
     ensures
         eaches(part) == Seq::<Part>::empty(),
     decreases part,
@@ -185,7 +306,7 @@ pub(super) proof fn lemma_simple_has_no_each(part: Part)
     assert forall|i: int| 0 <= i < children(part).len() implies eaches(#[trigger] children(part)[i])
         == Seq::<Part>::empty() by {
         lemma_child_below(part, i);
-        lemma_simple_has_no_each(children(part)[i]);
+        lemma_none_in(children(part)[i]);
     }
     match part.is {
         Kind::Math(first, rest) => {

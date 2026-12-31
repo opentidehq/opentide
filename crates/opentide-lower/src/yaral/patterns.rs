@@ -25,7 +25,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::NEST;
 #[cfg(verus_keep_ghost)]
-use super::boxes::{lemma_simple_has_no_each, simple};
+use super::boxes::lemma_simple_has_no_each;
 use super::compare::Compare;
 #[cfg(verus_keep_ghost)]
 use super::compare::{lemma_same_enum, sided, single};
@@ -36,6 +36,8 @@ use super::expr::{covered_plain, gives_truth, ready};
 use super::fits::{fits, lemma_fits_fewer, proved_in};
 #[cfg(verus_keep_ghost)]
 use super::funcs::one_text;
+#[cfg(verus_keep_ghost)]
+use super::gathering::side;
 use super::kinds::{behind_flag, pattern_cased};
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_taken, is_read, without_letters};
@@ -289,7 +291,7 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 {
     part.is matches Kind::Compare(left, sign, right, _) && {
         &&& sign is Eq || sign is Ne
-        &&& simple(part)
+        &&& side(*left) && side(*right)
         &&& pattern_and_other(*left, *right) matches Some((_, other)) && sided(other)
             && covered_plain(other, depth + 1)
     }
@@ -332,7 +334,7 @@ proof fn lemma_holds_pattern(q: Asked, part: Part, depth: nat)
         ) != (sign is Ne))),
 {
     hide(literal_found);
-    hide(simple);
+    hide(side);
     hide(covered_plain);
     lemma_one_test(q, part, depth);
     reveal_with_fuel(atom, 2);

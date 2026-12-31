@@ -2150,6 +2150,33 @@ rule r {
 }
 {"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,62],"input":{"at":[0,84],"input":{"at":[0,84],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[32,53],"field":"principal.hostname"},{"const":""}],"at":[32,53],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,62],"case":"exact","dialect":"re2","missing":false,"op":"regex","span":"part","test":{"at":[32,53],"field":"principal.hostname"},"values":[{"at":[55,61],"id":"yaral:string_escape","open":[{"at":[55,61],"const":"a.b"},{"at":[55,61],"const":"a\\.b"}],"reason":"The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."}]}}},"profile":"yaral/1"}
 
+## a replacement with an escape no page has
+rule r {
+  events:
+    re.replace($e.principal.hostname, "a\.b", "x") = "x"
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,75],"input":{"at":[0,97],"input":{"at":[0,97],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[34,55],"field":"principal.hostname"},{"const":""}],"at":[34,55],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,75],"missing":false,"op":"eq","test":{"args":[{"at":[34,55],"field":"principal.hostname"},{"at":[57,63],"id":"yaral:string_escape","open":[{"at":[57,63],"const":"a.b"},{"at":[57,63],"const":"a\\.b"}],"reason":"The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."},{"at":[23,69],"const":"x"}],"at":[23,69],"call":"replace","case":"exact","dialect":"re2"},"values":[{"at":[72,75],"const":"x"}]}}},"profile":"yaral/1"}
+
+## every capture with an escape no page has
+rule r {
+  events:
+    arrays.length(re.capture_all($e.principal.hostname, "a\.(b)")) = 2
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,89],"input":{"at":[0,111],"input":{"at":[0,111],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[52,73],"field":"principal.hostname"},{"const":""}],"at":[52,73],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,89],"missing":false,"op":"eq","test":{"args":[{"args":[{"at":[37,84],"id":"yaral:string_escape","open":[{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"at":[37,84],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"a.(b)"},{"all":true,"args":[{"at":[52,73],"field":"principal.hostname"}],"at":[37,84],"call":"capture","case":"exact","dialect":"re2","group":1,"no_match":"empty","pattern":"a\\.(b)"}],"reason":"The pages have five escapes, and use others in their examples: no page says whether the backslash of these is a part of the text."}],"at":[23,85],"call":"size"},{"at":[23,85],"const":0}],"at":[23,85],"call":"coalesce"},"values":[{"at":[88,89],"const":2}]}}},"profile":"yaral/1"}
+
+## a text split by an empty text
+rule r {
+  events:
+    arrays.length(strings.split($e.principal.hostname, "")) = 3
+  condition:
+    $e
+}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,82],"input":{"at":[0,104],"input":{"at":[0,104],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[51,72],"field":"principal.hostname"},{"const":""}],"at":[51,72],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,82],"missing":false,"op":"eq","test":{"args":[{"args":[{"all":true,"args":[{"at":[51,72],"field":"principal.hostname"}],"at":[37,77],"call":"capture","case":"exact","dialect":"re2","group":0,"no_match":"empty","pattern":"(?s)."}],"at":[23,78],"call":"size"},{"at":[23,78],"const":0}],"at":[23,78],"call":"coalesce"},"values":[{"at":[81,82],"const":3}]}}},"profile":"yaral/1"}
+
 ## a capture with an escape no page has
 rule r {
   events:

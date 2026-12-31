@@ -33,6 +33,7 @@ mod fields;
 #[cfg(verus_keep_ghost)]
 mod fits;
 mod funcs;
+mod gathering;
 #[cfg(verus_keep_ghost)]
 mod grouped;
 mod kinds;
@@ -45,6 +46,7 @@ mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod named;
+mod nested;
 #[cfg(verus_keep_ghost)]
 mod node_rows;
 mod numbers;

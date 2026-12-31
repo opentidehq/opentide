@@ -32,7 +32,7 @@ use super::fields::{enum_as, keyed, open_repeats};
 use super::fits::{
     carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
     is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, listing, located,
-    names_itself, path_fits, plain, read_term, read_typing, stage_fits, steps_at,
+    names_itself, path_fits, plain, read_term, read_typing, source_root, stage_fits, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -41,8 +41,10 @@ use super::meaning::fields::{
     column_value, field_value, looked, own_column, record, seen, steps_of, whole as meaning_whole,
 };
 #[cfg(verus_keep_ghost)]
+use super::own::typed_as;
+#[cfg(verus_keep_ghost)]
 use super::spelled::{
-    Said, all_said, ends_repeated, own_name, read_name, without_graph, written_as,
+    Said, all_said, below_root, ends_repeated, own_name, read_name, without_graph, written_as,
 };
 use super::{Ctx, Lowering};
 use crate::cast::count;
@@ -133,7 +135,7 @@ impl Lowering<'_, '_> {
                             field_value(q, p)
                         },
                     ) by {
-                        lemma_path_worth(was, *self, p, input as int, path, whole, ctx, q, w, s, r);
+                        lemma_path_worth(was, *self, p, input as int, all_said(path.steps@), whole, ctx, q, w, s, r);
                     }
                     assert forall|q: Asked, w: World, s: Scope, table: String, name: String|
                         #![trigger fits(*self, ctx, q, w, s), column_value(q, table@, name@)]
@@ -170,6 +172,7 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             *final(self) == *old(self),
+            r matches Some((input, _)) ==> input < old(self).inputs@.len(),
             expr.is matches Kind::Field(path) ==> match r {
                 Some((input, typed)) => located(*old(self), path) == Some(
                     (input as int, all_said(typed.steps@)),
@@ -182,6 +185,14 @@ impl Lowering<'_, '_> {
                 !keyed(path.steps@) ==> open_repeats(typed.open@, all_said(typed.steps@))),
                 None => located(*old(self), path) is None,
             },
+            expr.is matches Kind::Field(path) ==> path.of@.len() == 0 ==> (r matches Some((input, typed)) ==> typed_as(
+                typed.steps@,
+                typed.zero,
+                typed.list,
+                typed.timed,
+                source_root(old(self).inputs@[input as int].source, path.steps@),
+                below_root(path.steps@),
+            )),
             expr.is matches Kind::Column(table, name) ==> match r {
                 Some((input, typed)) => input_of(*old(self), "%"@ + table@) == Some(input as int)
                     && input < old(self).inputs@.len() && all_said(typed.steps@) == seq![
@@ -713,12 +724,13 @@ proof fn lemma_table_worth(
     ) by {}
 }
 
+/// What the lowering reads of a path is worth what the meaning gives it.
 pub(super) proof fn lemma_path_worth(
     was: Lowering,
     is: Lowering,
     path: reading::Path,
     input: int,
-    typed: fields::Path,
+    steps: Seq<Said>,
     whole: bool,
     ctx: Ctx,
     q: Asked,
@@ -727,7 +739,7 @@ pub(super) proof fn lemma_path_worth(
     r: Term,
 )
     requires
-        located(was, path) == Some((input, all_said(typed.steps@))),
+        located(was, path) == Some((input, steps)),
         0 <= input < was.inputs@.len(),
         input <= usize::MAX,
         grows(was, is),
@@ -735,7 +747,6 @@ pub(super) proof fn lemma_path_worth(
         reads_column(was, path, whole, ctx, q),
         ({
             let source = was.inputs@[input].source;
-            let steps = all_said(typed.steps@);
             let written = written_as(steps);
             let now = is.inputs@[input];
             if names_itself(source) && own_name(written) is Some {
@@ -763,14 +774,13 @@ pub(super) proof fn lemma_path_worth(
             w,
             r,
             s,
-            if whole && ends_repeated(all_said(typed.steps@)) {
+            if whole && ends_repeated(steps) {
                 listing(meaning_whole(q, path))
             } else {
                 field_value(q, path)
             },
         ),
 {
-    let steps = all_said(typed.steps@);
     let written = written_as(steps);
     let source = was.inputs@[input].source;
     lemma_input_is(was.inputs@, path.of@, 0);

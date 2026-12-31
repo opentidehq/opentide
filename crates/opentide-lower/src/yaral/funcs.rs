@@ -41,6 +41,8 @@ use super::captures::{found, groups_in, is_said, swapped};
 use super::coded::{as_flagged, speaks_of, terms_of};
 use super::coded::{cut_at, first_written, in_a_row, text_or_default};
 #[cfg(verus_keep_ghost)]
+use super::columns::{lemma_one_grew, reads};
+#[cfg(verus_keep_ghost)]
 use super::compare::single;
 #[cfg(verus_keep_ghost)]
 use super::dates::{
@@ -55,12 +57,18 @@ use super::expr::{
     covered as value_covered, gives_truth, gives_value, lemma_placed_worth, lemma_same_ready,
     lemma_still, ready, taken_reading,
 };
-use super::fields::Source;
 #[cfg(verus_keep_ghost)]
 use super::fields::lists_last;
+use super::fields::{self, Source};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    fits, grows, lemma_fits_elsewhere, lemma_fits_fewer, proved_in, row_says, rows_hold, steps_at,
+    fits, grows, has as has_column, input_of, lemma_fits_elsewhere, lemma_fits_fewer,
+    lemma_same_input, proved_in, row_says, rows_hold, steps_at,
+};
+#[cfg(verus_keep_ghost)]
+use super::gathering::{
+    gathers_fields, group_call, group_fits, group_ready, lemma_group_column, lemma_group_meant,
+    lemma_has_zero, lemma_same_group, path_at, read_as,
 };
 use super::kinds::{behind_flag, pattern_cased, put_case};
 #[cfg(verus_keep_ghost)]
@@ -78,9 +86,9 @@ use super::meaning::fields::{column_value, elements, item};
 #[cfg(verus_keep_ghost)]
 use super::meaning::functions::{
     argument, as_string, call_value, capture, coalesce, coded, coded_of, concat, folded, found_in,
-    has_metric_argument, join, letter_case, literal_at, math_log, math_round, metric_argument,
-    names_groups, replace, replaces, settings_written, split_text, takes, tests_text, text_or,
-    time_part, trim, unix_seconds, vendor_told,
+    group, has_metric_argument, join, letter_case, literal_at, math_log, math_round,
+    metric_argument, names_groups, replace, replaces, settings_written, split_text, takes,
+    tests_text, text_or, time_part, trim, unix_seconds, vendor_told,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -2277,6 +2285,7 @@ proof fn lemma_carried(
 )
     requires
         part.is is Call,
+        !group_call(part),
         depth < depth_limit(),
         carries(was, is, given, part, ctx, depth + 1),
         fits(is, ctx, q, w, s),
@@ -2335,6 +2344,10 @@ proof fn lemma_lists_alike(l: Lowering, ctx: Ctx, q: Asked, part: Part, call: Ca
         ),
 {
     hide(meant);
+    assert(!group_call(part)) by {
+        reveal_strlit("group");
+        reveal_strlit("arrays.");
+    }
     assert(call_ready(l, ctx, q, part, depth));
     lemma_reads_alike(
         l,
@@ -2658,15 +2671,16 @@ impl Lowering<'_, '_> {
                 ctx,
                 depth as nat,
             ),
+            group_call(*expr) ==> gives_value(*old(self), *final(self), r, *expr, ctx, depth as nat),
         decreases *expr, 5nat,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
-        expect(clippy::collapsible_if, reason = "Verus does not read let chains")
-    )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(clippy::too_many_lines, reason = "most of it is the proof")
+        expect(
+            clippy::collapsible_if,
+            clippy::too_many_lines,
+            reason = "Verus does not read let chains, and most of it is the proof"
+        )
     )]
     pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
         proof_decl! {
@@ -2691,6 +2705,28 @@ impl Lowering<'_, '_> {
             if let Some(row) = row {
                 match &row.lowers {
                     Lowers::Code(_) => {
+                        if name == "group" {
+                            let made = self.gathered_call(call, ctx, at);
+                            proof_decl! { let ghost (between, found) = (*self, made); }
+                            let r = match made {
+                                Some(r) => r,
+                                None => self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
+                            };
+                            proof! {
+                                lemma_grows_on(was, between, *self);
+                                if group_call(*expr) {
+                                    assert forall|q: Asked, w: World, s: Scope|
+                                        #![trigger fits(*self, ctx, q, w, s), meant(q, *expr, depth as nat, None)]
+                                        fits(*self, ctx, q, w, s) && ready(was, ctx, q, *expr, depth as nat)
+                                            implies worth(w, r, s, meant(q, *expr, depth as nat, None)) by {
+                                        lemma_group_meant(q, *expr, depth as nat);
+                                        lemma_fits_fewer(between, *self, ctx, q, w, s);
+                                        assert(worth(w, found->0, s, group(q, *call)));
+                                    }
+                                }
+                            }
+                            return r;
+                        }
                         proof! {
                             if all && (of_texts(*expr, *call, depth as nat) || of_two(*expr, *call, depth as nat)) {
                                 lemma_text_names(*call, name@);
@@ -4288,6 +4324,97 @@ proof fn lemma_tested_value(
 
 #[verus_verify]
 impl Lowering<'_, '_> {
+    /// `group(..)` of the fields of one event, in a search: the column that has each of their
+    /// values in a copy of its own. Nothing where it is not that.
+    #[verus_spec(r =>
+        ensures
+            grows(*old(self), *final(self)),
+            r is None ==> *final(self) == *old(self),
+            gathers_fields(*call) ==> forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s), group(q, *call)]
+                fits(*final(self), ctx, q, w, s) && group_ready(*old(self), ctx, q, *call)
+                    ==> (r matches Some(r) && plainly(r.formal()) && worth(w, r, s, group(q, *call))),
+            r matches Some(r) ==> plainly(r.formal()),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::question_mark, reason = "Verus has no `?`")
+    )]
+    fn gathered_call(&mut self, call: &Call, ctx: Ctx, at: ByteSpan) -> Option<Term> {
+        proof! { lemma_still(*self); }
+        if call.nocase
+            || !self.search
+            || matches!(ctx, Ctx::Grouped)
+            || call.args.is_empty()
+            || metric_arguments(call)
+        {
+            return None;
+        }
+        let place = self.session.place(at);
+        let mut input = 0;
+        let mut paths: Vec<fields::Path> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= call.args@.len(),
+                *self == *old(self),
+                paths@.len() == i,
+                i > 0 ==> input < self.inputs@.len(),
+                gathers_fields(*call) && i > 0 ==> input_of(*self, Seq::empty()) == Some(input as int),
+                gathers_fields(*call) ==> forall|k: int| 0 <= k < i ==> read_as(*self, path_at(*call, k), #[trigger] paths@[k]),
+            decreases call.args@.len() - i,
+        ))]
+        while i < call.args.len() {
+            proof! { assert(gathers_fields(*call) ==> call.args@[i as int].name is None && path_at(*call, i as int).of@ =~= Seq::<char>::empty()); }
+            let Some(of) = &call.args[i].value else {
+                return None;
+            };
+            let Some((found, path)) = self.locate(of) else {
+                return None;
+            };
+            if i > 0 && found != input {
+                return None;
+            }
+            input = found;
+            paths.push(path);
+            i += 1;
+        }
+        if !matches!(
+            self.inputs[input].source,
+            Source::Events | Source::Detections
+        ) {
+            return None;
+        }
+        proof_decl! { let ghost was = *self; }
+        let column = self.inputs[input].gathered(self.profile, paths.as_slice(), place);
+        proof! {
+            lemma_one_grew(was, *self, input as int);
+        }
+        let named = self.named(input, column.as_str(), ctx);
+        proof_decl! { let ghost bare = named; }
+        let r = named.at(place, self.session.via());
+        proof! {
+            if gathers_fields(*call) {
+                assert forall|q: Asked, w: World, s: Scope|
+                    #![trigger fits(*self, ctx, q, w, s), group(q, *call)]
+                    fits(*self, ctx, q, w, s) && group_ready(was, ctx, q, *call)
+                        implies worth(w, r, s, group(q, *call)) by {
+                    lemma_same_group(was, *self, ctx, q, *call);
+                    lemma_group_column(was, *call, paths@);
+                    assert(group_fits(*self, ctx, q, w, s, *call));
+                    lemma_same_input(was.inputs@, self.inputs@, Seq::empty(), 0);
+                    assert(path_at(*call, 0) == path_at(*call, 0));
+                    assert(read_as(was, path_at(*call, 0), paths@[0]));
+                    lemma_has_zero(was, q, path_at(*call, 0), paths@[0]);
+                    assert(has_column(self.inputs@[input as int], column@));
+                    assert(worth(w, bare, s, group(q, *call)));
+                    lemma_placed_worth(w, r, bare, s, group(q, *call));
+                }
+            }
+        }
+        Some(r)
+    }
+
     /// A call of a function that only the vendor answers, or that is not one expression
     /// with holes.
     // unproved(pending #5246)
@@ -4494,27 +4621,6 @@ impl Lowering<'_, '_> {
                 call_of("replace", vec![of, pattern, text(&with)])
                     .with("dialect", "re2")
                     .with("case", case)
-            }
-            "group" => {
-                let mut of = None;
-                let mut paths = Vec::new();
-                for (named, arg) in &args {
-                    let (input, path) = self.locate(arg)?;
-                    if named.is_some() || *of.get_or_insert(input) != input {
-                        return None;
-                    }
-                    paths.push(path);
-                }
-                let input = of.filter(|_| self.search && ctx != Ctx::Grouped)?;
-                let read = self
-                    .inputs
-                    .get(input)
-                    .is_some_and(|i| matches!(i.source, Source::Events | Source::Detections));
-                if !read {
-                    return None;
-                }
-                let column = self.inputs[input].gathered(self.profile, &paths, place);
-                self.named(input, &column, ctx)
             }
             "arrays.length" => {
                 let [(_, of)] = args.as_slice() else {

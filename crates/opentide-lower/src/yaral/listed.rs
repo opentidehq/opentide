@@ -596,7 +596,7 @@ impl Lowering<'_, '_> {
                 fits(*self, ctx, q, w, s) && reads_list(was, ctx, q, *arg)
                     implies worth(w, made, s, read_arg(q, *arg, true, below)) by {
                 reveal_strlit("$element.");
-                lemma_path_worth(was, *self, at, input as int, path, true, ctx, q, w, s, made);
+                lemma_path_worth(was, *self, at, input as int, all_said(path.steps@), true, ctx, q, w, s, made);
                 assert(listing(whole(q, at)) == read_arg(q, *arg, true, below));
             }
         }

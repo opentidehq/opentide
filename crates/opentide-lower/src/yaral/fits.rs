@@ -24,11 +24,13 @@ use opentide_semantics::text::second;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, one};
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::Path;
+use opentide_yaral::reading::{Call, Path};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::fields::{Input, Raw, Source, typed_by_steps};
+#[cfg(verus_keep_ghost)]
+use super::gathering::{gathers_fields, group_column, group_fits, lemma_same_group};
 #[cfg(verus_keep_ghost)]
 use super::listed::{lists_of, picks};
 #[cfg(verus_keep_ghost)]
@@ -523,6 +525,12 @@ pub(super) open spec fn fits(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scop
     &&& fits_tables(l, ctx, q, w, at)
     &&& fits_own(l, ctx, q, w, at)
     &&& fits_variables(l, ctx, q, w, at)
+    &&& fits_groups(l, ctx, q, w, at)
+}
+
+/// The row has the value of its copy under the column of every `group` that an input has.
+pub(super) open spec fn fits_groups(l: Lowering, ctx: Ctx, q: Asked, w: World, at: Scope) -> bool {
+    forall|call: Call| #[trigger] group_fits(l, ctx, q, w, at, call)
 }
 
 /// A column has one value whatever the elements are.
@@ -580,6 +588,9 @@ pub(super) proof fn lemma_fits_elsewhere(
     }
     assert forall|path: Path| #[trigger] stage_fits(l, ctx, q, w, here, path) by {
         assert(stage_fits(l, ctx, q, w, at, path));
+    }
+    assert forall|call: Call| #[trigger] group_fits(l, ctx, q, w, here, call) by {
+        assert(group_fits(l, ctx, q, w, at, call));
     }
 }
 
@@ -707,6 +718,19 @@ pub(super) proof fn lemma_fits_fewer(
             assert(input_grows(was.inputs@[i], is.inputs@[i]));
             let name = written_as(steps);
             assert(read_term(was, i, name, ctx) == read_term(is, i, name, ctx));
+        }
+    }
+    assert forall|call: Call| #[trigger] group_fits(was, ctx, q, w, at, call) by {
+        assert(group_fits(is, ctx, q, w, at, call));
+        if gathers_fields(call) {
+            lemma_same_group(was, is, ctx, q, call);
+            let variable = Seq::<char>::empty();
+            assert(input_of(was, variable) == input_of(is, variable));
+            if let Some(i) = input_of(was, variable) {
+                assert(input_grows(was.inputs@[i], is.inputs@[i]));
+                let name = group_column(was, call);
+                assert(read_term(was, i, name, ctx) == read_term(is, i, name, ctx));
+            }
         }
     }
     assert(fits_tables(was, ctx, q, w, at)) by {
@@ -1175,6 +1199,7 @@ pub(super) open spec fn fits_one(l: Lowering, one: usize, q: Asked, w: World, at
             looked(record(seen(q, l.inputs@[i].var@)), name),
         )
     &&& fits_variables(l, Ctx::Below(one), q, w, at)
+    &&& fits_groups(l, Ctx::Below(one), q, w, at)
 }
 
 /// What the row of one input alone has is all that `fits` asks under `Below`:

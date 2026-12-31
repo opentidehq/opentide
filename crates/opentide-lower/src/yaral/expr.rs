@@ -30,6 +30,8 @@ use super::fits::{
     read_term, result_column,
 };
 #[cfg(verus_keep_ghost)]
+use super::gathering::{call_of, group_call, group_ready, lemma_same_group};
+#[cfg(verus_keep_ghost)]
 use super::listed::{ITEMS, array_ready, lemma_same_array};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
@@ -39,6 +41,8 @@ use super::meaning::{
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, preorder};
+#[cfg(verus_keep_ghost)]
+use super::words::{lemma_same_word, of_word, word_ready};
 use super::{Ctx, Lowering, NEST};
 #[cfg(verus_keep_ghost)]
 use super::{compare, each, exists, funcs, lists, math};
@@ -1222,15 +1226,17 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 pub(super) open spec fn covered_plain(part: Part, depth: nat) -> bool
     decreases part, 3nat,
 {
-    &&& simple(part)
-    &&& depth >= depth_limit() || plain_literal(part) || part.is is Field || part.is is Column
-        || part.is is Variable || part.is is Count || boxy(part) || (math::is_math(part)
-        && math::covered(part, depth)) || (part.is is Call && funcs::covered(part, depth)) || (
-    part.is is Array && (children(part).len() > ITEMS || forall|i: int|
+    ||| group_call(part) && depth < depth_limit()
+    ||| simple(part) && (depth >= depth_limit() || plain_literal(part) || part.is is Field
+        || part.is is Column || part.is is Variable || part.is is Count || boxy(part) || (
+    math::is_math(part) && math::covered(part, depth)) || (part.is is Call && funcs::covered(
+        part,
+        depth,
+    )) || (part.is is Array && (children(part).len() > ITEMS || forall|i: int|
         0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> covered(
             #[trigger] children(part)[i],
             depth + 1,
-        )))
+        ))))
 }
 
 /// The same of [`Lowering::truth`]: past the limit any simple part is a box;
@@ -1244,6 +1250,8 @@ pub(super) open spec fn covered_truth(part: Part, depth: nat) -> bool
     decreases part, 4nat,
 {
     ||| compare::of_each(part) && depth + 1 < depth_limit()
+    ||| depth < depth_limit() && part.is is Compare && compare::covered(part, depth)
+    ||| depth < depth_limit() && part.is is In && lists::covered(part, depth)
     ||| connective(part) && depth < depth_limit() && forall|i: int|
         0 <= i < children(part).len() && is_smaller_than(children(part)[i], part) ==> covered_truth(
             #[trigger] children(part)[i],
@@ -1295,6 +1303,10 @@ pub(super) open spec fn ready(l: Lowering, ctx: Ctx, q: Asked, part: Part, depth
             ),
             _ => if compare::of_each(part) {
                 each::list_ready(l, ctx, q, part, depth)
+            } else if of_word(part) {
+                word_ready(l, ctx, q, part)
+            } else if group_call(part) {
+                group_ready(l, ctx, q, call_of(part))
             } else if boxy(part) {
                 readable(l, ctx, q, part, false)
             } else {
@@ -1377,6 +1389,10 @@ pub(super) proof fn lemma_same_ready(
     hide(funcs::call_ready);
     hide(array_ready);
     lemma_same_array(was, is, ctx, q, part, depth);
+    if group_call(part) {
+        lemma_same_group(was, is, ctx, q, call_of(part));
+    }
+    lemma_same_word(was, is, ctx, q, part);
     lemma_same_readable(was, is, ctx, q, part);
     compare::lemma_same_sides(was, is, ctx, q, part, depth);
     each::lemma_same_list(was, is, ctx, q, part, depth);

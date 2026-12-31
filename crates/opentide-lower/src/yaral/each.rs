@@ -517,7 +517,7 @@ pub(super) open spec fn are_items(xs: Seq<Value>) -> bool {
 
 /// Such a list has its elements in the value that its column is read as, also where it has
 /// one and is read as that one.
-proof fn lemma_items(xs: Seq<Value>)
+pub(super) proof fn lemma_items(xs: Seq<Value>)
     requires
         are_items(xs),
     ensures
