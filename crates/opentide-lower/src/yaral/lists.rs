@@ -36,7 +36,7 @@ use super::NEST;
 use super::boxes::{lemma_simple_has_no_each, simple};
 #[cfg(verus_keep_ghost)]
 use super::compare::{
-    known_alike, lemma_no_letters, lemma_same_enum, letters_ready, sided, single,
+    known_alike, lemma_no_letters, lemma_same_enum, letters_ready, sided, single, unlettered,
 };
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered_plain, gives_truth, ready};
@@ -473,11 +473,15 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
 }
 
 /// What `in` needs beside what its left side needs: what ignoring case needs
-/// ([`letters_ready`]); the side has one value, and a type that both know; and each row
+/// ([`letters_ready`]), with a side that has no letters no text at all, so a date
+/// ([`super::kinds::gives_no_letters`]) is left out; the side has one value, and a type that both know; and each row
 /// of the list has one, or none.
 pub(super) open spec fn list_ready(l: Lowering, q: Asked, part: Part, depth: nat) -> bool {
     part.is matches Kind::In(left, _, right, nocase) ==> {
         &&& letters_ready(l, q, *left, *right, depth, nocase)
+        &&& l.search || nocase ==> unlettered(l, q, *left) ==> !(one(
+            meant(q, *left, depth + 1, None),
+        ) is Str)
         &&& known_alike(l, q, *left)
         &&& single(meant(q, *left, depth + 1, None))
         &&& looked_in(*right) matches Some((table, column)) ==> forall|i: int|
