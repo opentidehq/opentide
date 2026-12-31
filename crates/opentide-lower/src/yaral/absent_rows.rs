@@ -4,7 +4,7 @@
 //! there with those of the one that may be absent gives a row for each member of
 //! `stages::events::joined`, as often and no other: beside each event that meets the rest, and
 //! with none where no event does. That is the meaning's "a variable has no event only where
-//! none joins" (`unextended`).
+//! none joins" (`unextended`). A row's window is no part of a pick, as in `members`.
 //!
 //! Ghost only.
 

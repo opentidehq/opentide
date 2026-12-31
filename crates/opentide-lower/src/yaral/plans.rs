@@ -763,10 +763,7 @@ impl Lowering<'_, '_> {
                     );
                     plan = plan.group(Keys::None, aggs, on_empty).at(group_at, &[]);
                 } else {
-                    for input in (0..self.inputs.len()).filter(|i| !self.has_no_id(*i)) {
-                        let id = self.named(input, "$id", Ctx::Above).at(group_at, &[]);
-                        keys.push((format!("$id.{input}"), id));
-                    }
+                    keys = self.event_ids(group_at);
                     plan = plan
                         .group(Keys::by(keys, MissingKey::Same), aggs, OnEmpty::None)
                         .at(group_at, &[]);

@@ -15,6 +15,8 @@ use vstd::prelude::*;
 
 use super::NEST;
 #[cfg(verus_keep_ghost)]
+use super::conditions::{is_sifted, lemma_sifts_filtered, tests_of};
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::outcomes::is_aggregate;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{aggregated, asked_there, call_storeys, reach, reach_under};
@@ -30,7 +32,7 @@ use super::sifted::{
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Json, Plan, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::{each_says, lemma_dressed, pair, says};
+use crate::made::{each_says, lemma_dressed, pair, says, says_plan};
 use crate::words::BoxRows;
 
 /// The most filters or columns in a row before they are written as one, so
@@ -118,12 +120,13 @@ fn hull(places: &[ByteSpan]) -> ByteSpan {
 /// many.
 #[verus_spec(r =>
     ensures
-        sifted(r.formal(), plan.formal(), filters@.map_values(|f: (Predicate, ByteSpan)| f.0)),
+        sifted(r.formal(), plan.formal(), tests_of(filters@)),
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> is_sifted(plan.formal(), filters@, p),
 )]
 pub(super) fn filtered(plan: Plan, filters: Vec<(Predicate, ByteSpan)>) -> Plan {
     proof_decl! {
         let ghost from = plan.formal();
-        let ghost tests = filters@.map_values(|f: (Predicate, ByteSpan)| f.0);
+        let ghost tests = tests_of(filters@);
     }
     if filters.len() > APART {
         let mut places = Vec::new();
@@ -164,6 +167,9 @@ pub(super) fn filtered(plan: Plan, filters: Vec<(Predicate, ByteSpan)>) -> Plan 
             }
             assert(sieves(bare, from, whole.formal()));
             lemma_dressed_sieve(r.formal(), bare, from, whole.formal());
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies is_sifted(from, filters@, p) by {
+                assert(sieves(r.formal(), from, whole.formal()));
+            }
         }
         return r;
     }
@@ -173,7 +179,7 @@ pub(super) fn filtered(plan: Plan, filters: Vec<(Predicate, ByteSpan)>) -> Plan 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= filters@.len(),
-            tests == filters@.map_values(|f: (Predicate, ByteSpan)| f.0),
+            tests == tests_of(filters@),
             sifts(plan.formal(), from, tests.take(i as int)),
         decreases filters@.len() - i,
     ))]
@@ -192,7 +198,12 @@ pub(super) fn filtered(plan: Plan, filters: Vec<(Predicate, ByteSpan)>) -> Plan 
         }
         i += 1;
     }
-    proof! { assert(tests.take(i as int) =~= tests); }
+    proof! {
+        assert(tests.take(i as int) =~= tests);
+        assert forall|p: means::Plan| #[trigger] says_plan(plan.formal(), p) implies is_sifted(from, filters@, p) by {
+            lemma_sifts_filtered(plan.formal(), from, filters@, p);
+        }
+    }
     plan
 }
 

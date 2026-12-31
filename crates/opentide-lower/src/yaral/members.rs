@@ -7,6 +7,8 @@
 //! the lines of the query do is its premise. For `=` of two events' values, a line that is a key
 //! of a join, that is [`lemma_key_equal`]. With `paired::lemma_spine_rows` the rows of the joins
 //! are those members ([`lemma_events_rows`]).
+//! A row's window is no part of a pick: with a window in `match` this is of the rows of one
+//! window at a time.
 //!
 //! Ghost only.
 

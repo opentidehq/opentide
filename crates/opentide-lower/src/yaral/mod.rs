@@ -30,7 +30,13 @@ mod clauses;
 mod coded;
 mod columns;
 mod compare;
+#[cfg(verus_keep_ghost)]
+mod conditions;
+#[cfg(verus_keep_ghost)]
+mod counts;
 mod dates;
+#[cfg(verus_keep_ghost)]
+mod depths;
 mod each;
 #[cfg(verus_keep_ghost)]
 mod event_rows;
@@ -45,10 +51,14 @@ mod gathering;
 mod grouped;
 #[cfg(verus_keep_ghost)]
 mod joint;
+#[cfg(verus_keep_ghost)]
+mod keyed;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod laid;
 mod letters;
+#[cfg(verus_keep_ghost)]
+mod lines;
 mod listed;
 mod lists;
 #[cfg(verus_keep_ghost)]

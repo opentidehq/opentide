@@ -608,6 +608,7 @@ pub(super) proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
         is.optional == was.optional,
         is.matched == was.matched,
         is.quantified == was.quantified,
+        is.counts == was.counts,
     ensures
         grows(was, is),
 {
