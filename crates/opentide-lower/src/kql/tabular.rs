@@ -10,11 +10,13 @@ use vstd::prelude::*;
 
 use super::convert::as_text;
 #[cfg(verus_keep_ghost)]
+use super::extended::walks_extend;
+#[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
 use super::staged::{
-    lemma_all_stages, lemma_eased, lemma_no_stage, lemma_one_stage, lemma_past_room,
-    lemma_same_rows, lemma_where_stage, walks_first, walks_stage, walks_stages,
+    lemma_all_stages, lemma_eased, lemma_marks_back, lemma_no_stage, lemma_one_stage,
+    lemma_past_room, lemma_same_rows, lemma_where_stage, walks_first, walks_stage, walks_stages,
 };
 use super::tree::{Does, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
@@ -22,6 +24,7 @@ use super::{Kql, copies};
 use crate::form::{Agg, Aggregate, Keys, Term, under};
 use crate::words::{BoxRows, OnEmpty};
 
+mod added;
 mod columns;
 mod expand;
 mod join;
@@ -81,6 +84,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             walks_stages(*old(self), table, *final(self), r, of@),
+            final(self).s.large().len() >= old(self).s.large().len(),
     )]
     pub(super) fn stages(&mut self, of: &[Stage], table: Table) -> Table {
         let wanted = Rc::new(copies::wanted(of));
@@ -90,6 +94,7 @@ impl Kql<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= of@.len(),
+                self.s.large().len() >= old(self).s.large().len(),
                 walks_first(*old(self), table, *self, made, of@, i as nat),
             decreases of@.len() - i,
         ))]
@@ -99,7 +104,13 @@ impl Kql<'_> {
                 return made;
             }
             proof_decl! { let ghost (was, before) = (*self, made); }
+            // What was too large for a module stays so, whatever a stage does.
+            let large = self.s.take_large();
+            proof_decl! { let ghost clean = *self; }
             made = self.one_stage(&of[i], made, &wanted);
+            proof_decl! { let ghost done = *self; }
+            self.s.again_large(large);
+            proof! { lemma_marks_back(was, clean, before, done, made, *self, of@[i as int]); }
             proof! { lemma_one_stage(*old(self), table, was, before, *self, made, of@, i as nat); }
             i += 1;
         }
@@ -176,6 +187,11 @@ impl Kql<'_> {
                 self.s.leave_out(at, "it draws the rows and changes none");
                 proof! { lemma_same_rows(*old(self), was, *self, *of); }
                 table
+            }
+            Does::Extend(items) if added::are_new(items) => {
+                let r = self.added(table, items);
+                proof! { assert(walks_extend(*old(self), was, *self, r, items@)); }
+                r
             }
             _ => self.other_stage(of, table),
         }

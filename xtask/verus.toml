@@ -284,13 +284,14 @@ unverified = [
 # verify` checks that each module named is the crate's own and is in one part only. To rebalance,
 # move a module between the lists and record the parts' budgets and times again.
 [parts]
-# `opentide-lower`: 7,366 M of solver work on 31 December 2026 (3,553 M, 1,871 M and 1,942 M). While
-# there were two parts, the second took 21 minutes of a job's 30, so the languages whose proofs
-# still grew then (#5237) are a part of their own, and the other languages, the shared modules and
-# the root are the last. History: the first split had `exabeam` in the first part; the `eql` and
-# `esql` proofs (#5567, #5770) moved it to the rest.
+# `opentide-lower`: 8,317 M of solver work on 31 December 2026, and growing (#5237). A part is a job
+# of its own, and a job has 30 minutes. `esql` and `eql` were one part until it took 21 of them, and
+# are a part each. The other languages whose proofs still grow are the third, and the last is the
+# rest: the languages that are done, the shared modules and the root. History: the first split had
+# `esql` with `exabeam`, then with `eql` (#5567, #5770), and the rest was one part until #5858.
 opentide-lower = [
-  ["esql", "eql"],
+  ["esql"],
+  ["eql"],
   ["cql", "kql", "spl", "yaral"],
 ]
 

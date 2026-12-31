@@ -5970,6 +5970,40 @@
   ]
  },
  {
+  "name": "test of a bare word reads the field of that name",
+  "query": "test(expression=enabled)",
+  "covers": [
+   "function::test"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-test.html",
+  "events": [
+   {
+    "fields": {
+     "enabled": "true"
+    }
+   },
+   {
+    "fields": {
+     "enabled": "false"
+    }
+   },
+   {
+    "fields": {
+     "enabled": "yes"
+    }
+   },
+   {
+    "fields": {
+     "other": "true"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "test keeps the events its expression is true for",
   "query": "test(a > b)",
   "covers": [
@@ -22241,6 +22275,48 @@
   "ids": [
    "b",
    "c"
+  ]
+ },
+ {
+  "name": "array:contains inside array:exists whose element has a name of ours",
+  "query": "array:exists(array=\"x[]\", var=\"element::1\", condition={\"element::1\"=\"a\" | array:contains(\"y[]\", value=\"b\")})",
+  "covers": [
+   "function::array:exists",
+   "function::array:contains"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-array-exists.html",
+  "events": [
+   {
+    "fields": {
+     "x[0]": "a",
+     "y[0]": "b"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "b",
+     "y[0]": "a"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "a",
+     "y[0]": "a"
+    }
+   },
+   {
+    "fields": {
+     "x[0]": "c",
+     "x[1]": "a",
+     "y[0]": "c",
+     "y[1]": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "d"
   ]
  },
  {

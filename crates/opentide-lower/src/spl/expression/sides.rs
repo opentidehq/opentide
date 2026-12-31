@@ -103,7 +103,7 @@ pub(in crate::spl) open spec fn typed(a: Meant) -> bool {
         Value::Missing => true,
         Value::List(items) => items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
             0 <= i < items.len() ==> of_a_list(#[trigger] items[i]),
-        Value::Map(_) | Value::Bool(_) => false,
+        Value::Map(_) | Value::Bool(_) | Value::Duration(_) => false,
         v => match a.ty {
             Ty::Num => v is Int || v is Real || v is Time,
             Ty::Str => v is Str,
@@ -115,7 +115,8 @@ pub(in crate::spl) open spec fn typed(a: Meant) -> bool {
 
 /// Whether this is one of the values that a list has.
 pub(in crate::spl) open spec fn of_a_list(x: Value) -> bool {
-    !(x is Missing) && !(x is List) && !(x is Map) && !(x is Time) && !(x is Bool)
+    !(x is Missing) && !(x is List) && !(x is Map) && !(x is Time) && !(x is Bool) && !(
+    x is Duration)
 }
 
 /// Whether a value may be a number that is written or computed.
@@ -948,7 +949,7 @@ proof fn lemma_positive(n: nat)
 }
 
 /// What a test has of a side: a time as its seconds, and all else as it is.
-proof fn lemma_side(of: Val, w: World, at: Scope, a: Meant)
+pub(super) proof fn lemma_side(of: Val, w: World, at: Scope, a: Meant)
     requires
         told_val(of, w, at, a),
     ensures
@@ -1281,7 +1282,7 @@ pub(in crate::spl) open spec fn told_both(
 }
 
 /// What a value's type tells of the sides that are asked about.
-proof fn lemma_types(of: Val, w: World, at: Scope, a: Meant)
+pub(super) proof fn lemma_types(of: Val, w: World, at: Scope, a: Meant)
     requires
         told_val(of, w, at, a),
         some(a.v),

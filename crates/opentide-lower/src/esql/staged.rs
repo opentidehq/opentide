@@ -31,7 +31,8 @@ use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
-    cols_of, covered, fits, rows_hold, said_of, singles_hold, steady_under, truth_of, written_only,
+    cols_of, covered, fits, operators_answer, rows_hold, said_of, singles_hold, steady_under,
+    truth_of, written_only,
 };
 use super::meaning::{Columns, kept};
 use super::stages::{Flow, Told, asked, where_command};
@@ -61,7 +62,8 @@ pub(super) open spec fn has_plans(m: means::Module, named: Seq<(Text, Json)>) ->
 
 /// Whether a world is one that a plan of this query is read in: the module is one that
 /// an engine runs, what [`Told`] has of the run is the run's, and the lowering's
-/// premise about the profile holds ([`rows_hold`], which a test of the profile reads).
+/// premises about the profile hold ([`rows_hold`], which a test of the profile reads, and
+/// [`operators_answer`]).
 pub(super) open spec fn is_read(h: How, w: World) -> bool {
     &&& admits(w.module, w.env)
     &&& h.t.env == w.env
@@ -74,6 +76,7 @@ pub(super) open spec fn is_read(h: How, w: World) -> bool {
     // No plan is evaluated once whatever refers to it: a `FORK` (S3) has to refine this.
     &&& w.module.once == Set::<Text>::empty()
     &&& rows_hold()
+    &&& operators_answer(w.env, w.module.tokenizers, w.run.now)
 }
 
 /// Whether every row has the columns that `cols` say never hold a list as the meaning of

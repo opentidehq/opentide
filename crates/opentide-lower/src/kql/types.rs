@@ -5,6 +5,10 @@ use vstd::prelude::*;
 
 use super::copies::Copies;
 #[cfg(verus_keep_ghost)]
+use super::frame::known;
+#[cfg(verus_keep_ghost)]
+use super::meaning::tables::rows::set_column;
+#[cfg(verus_keep_ghost)]
 use super::meaning::values::type_name;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{calls::any_type, either_type, loose, number_type, type_named, whole_type};
@@ -240,6 +244,68 @@ impl Table {
     }
 }
 
+#[verus_verify]
+impl Table {
+    /// Sets a column: in its place where it is there, else at the end.
+    #[verus_spec(
+        ensures
+            *final(self) == (Table { columns: final(self).columns, copies: final(self).copies, ..*old(self) }),
+            known(final(self).columns@) == set_column(known(old(self).columns@), name@, ty),
+            old(self).copies.keeps_none() ==> final(self).copies.keeps_none(),
+    )]
+    pub(super) fn set(&mut self, name: &str, ty: Type) {
+        self.copies.forget(name);
+        self.typed(name, ty);
+    }
+
+    /// Says the type of a column, whose value stays.
+    #[verus_spec(
+        ensures
+            *final(self) == (Table { columns: final(self).columns, ..*old(self) }),
+            known(final(self).columns@) == set_column(known(old(self).columns@), name@, ty),
+    )]
+    pub(super) fn typed(&mut self, name: &str, ty: Type) {
+        let mut there = false;
+        let mut i = 0;
+        proof_decl! { let ghost was = known(self.columns@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.columns@.len(),
+                self.columns@.len() == was.len(),
+                was == known(old(self).columns@),
+                *self == (Table { columns: self.columns, ..*old(self) }),
+                there == exists|j: int| 0 <= j < i && (#[trigger] was[j]).0 == name@,
+                forall|j: int| 0 <= j < was.len() ==> #[trigger] known(self.columns@)[j] == if j < i && was[j].0 == name@ { (name@, ty) } else { was[j] },
+            decreases self.columns@.len() - i,
+        ))]
+        while i < self.columns.len() {
+            proof! { assert(known(self.columns@)[i as int] == was[i as int]); }
+            if self.columns[i].0.as_str() == name {
+                proof_decl! { let ghost so_far = known(self.columns@); }
+                self.columns[i] = (name.to_owned(), ty);
+                proof! { assert(known(self.columns@) =~= so_far.update(i as int, (name@, ty))); }
+                there = true;
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost looped = known(self.columns@); }
+        if !there {
+            self.columns.push((name.to_owned(), ty));
+            proof! { assert(known(self.columns@) =~= looped.push((name@, ty))); }
+        }
+        proof! {
+            let want = set_column(was, name@, ty);
+            if there {
+                assert forall|j: int| 0 <= j < was.len() implies looped[j] == #[trigger] want[j] by {}
+                assert(looped =~= want);
+            } else {
+                assert forall|j: int| 0 <= j < was.len() implies looped[j] == #[trigger] was[j] by {}
+                assert(looped =~= was);
+            }
+        }
+    }
+}
+
 impl Table {
     /// The name a column had before a `union` named it by its type.
     pub(super) fn before<'n>(&'n self, name: &'n str) -> &'n str {
@@ -257,20 +323,6 @@ impl Table {
     /// Its columns by the names before.
     pub(super) fn named_before(&self) -> impl Iterator<Item = (&str, Type)> {
         self.columns.iter().map(|(n, ty)| (self.before(n), *ty))
-    }
-
-    /// Sets a column: in its place where it is there, else at the end.
-    pub(super) fn set(&mut self, name: &str, ty: Type) {
-        self.copies.forget(name);
-        self.typed(name, ty);
-    }
-
-    /// Says the type of a column, whose value stays.
-    pub(super) fn typed(&mut self, name: &str, ty: Type) {
-        match self.columns.iter_mut().find(|(n, _)| n == name) {
-            Some(column) => column.1 = ty,
-            None => self.columns.push((name.to_owned(), ty)),
-        }
     }
 
     /// The same rows with one more column.
