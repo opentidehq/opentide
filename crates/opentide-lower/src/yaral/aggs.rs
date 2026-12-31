@@ -61,8 +61,8 @@ use super::parts::values_of;
 use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, Constant, From, Json, Limit, Order, Predicate, Term,
-    Why,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
+    Predicate, Term, Why,
 };
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
 
@@ -567,7 +567,12 @@ impl Lowering<'_, '_> {
                 lemma_total_later(was, later, *self, made, name@, column@, of, depth as nat + 1, leaves_none(was, name@));
             }
         }
-        if ignores || name == "window.range" || name == "window.median" {
+        if ignores
+            || name == "window.range"
+            || name == "window.median"
+            || name == "earliest"
+            || name == "latest"
+        {
             return self.total_read(name, &args, column.as_str(), ignores, place, depth);
         }
         Term::field(column.as_str(), None).at(place, self.session.via())
@@ -630,8 +635,26 @@ impl Lowering<'_, '_> {
         })
     }
 
+    /// The time in a column at the resolution of `earliest` and `latest`, which is a
+    /// microsecond: cut to it, or the nearest.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn to_microseconds(&self, column: &str, place: ByteSpan) -> Term {
+        let put = |term: Term| term.at(place, self.session.via());
+        let time = put(Term::field(column, None));
+        let half = put(Term::constant(Constant::Duration(Duration(500))));
+        let nearest = put(Term::call("add", vec![time.again(), half]));
+        let cut = |of: Term| {
+            let epoch = put(Term::constant(Constant::Time(0)));
+            let bin = Term::call("bin", vec![of]).with("width", Limit::stated(Duration(1_000)));
+            put(bin.with("origin", epoch))
+        };
+        let why = self.profile.unknown("microsecond_round");
+        put(Term::open(&why, cut(time), cut(nearest)))
+    }
+
     /// What is read of an aggregate that is not its column alone: what leaves zeros out,
-    /// `window.range` and `window.median`.
+    /// `window.range`, `window.median`, `earliest` and `latest`.
     // unproved(pending #5246)
     #[verus_verify(external_body)]
     fn total_read(
@@ -643,6 +666,9 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
         depth: u32,
     ) -> Term {
+        if name == "earliest" || name == "latest" {
+            return self.to_microseconds(column, place);
+        }
         // `window.range` answers with the least and the greatest.
         let greatest = (name == "window.range")
             .then(|| self.greatest(args, place, depth))
@@ -710,7 +736,7 @@ impl Lowering<'_, '_> {
 
     /// What a line of `outcome` that aggregates is: the aggregates of the group, and what the
     /// line reads of them after it. A line that is one aggregate alone is that aggregate,
-    /// under the name of the line, and reads nothing more.
+    /// under the name of the line, and reads nothing more, but for `earliest` and `latest`.
     #[verus_spec(r =>
         ensures
             value.is matches Kind::Call(call) ==> reads_one(call, 1) && has_function(*old(self), call.name@) && proved_in(*old(self)) ==> {
@@ -754,7 +780,10 @@ impl Lowering<'_, '_> {
         let mut bare = false;
         let term = match &value.is {
             Kind::Call(call) if aggregates(call.name.as_str()) => {
-                bare = true;
+                // What is read of these two is not their column as it is.
+                let called = call.name.as_str();
+                bare = !(called == "earliest" || called == "latest");
+                proof! { lemma_names(); }
                 if self.is_function(call) {
                     self.aggregate(value, call.name.as_str(), call, 0)
                 } else {

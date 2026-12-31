@@ -8,3 +8,4 @@
   - The rows of `detection.` are in each hop window that their `time_window` overlaps, and in the other windows by the open value `yaral:detection_windows`.
   - `window.median` and `window.range` give floats, of whole numbers too: `2.0`, where they gave `2`.
   - The order of `window.last` has a missing value first, so it is not the last.
+  - `earliest` and `latest` read their `min` or `max` through a `bin` of a microsecond, under the open value `yaral:microsecond_round`.

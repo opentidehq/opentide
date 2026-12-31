@@ -17542,5 +17542,91 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "the earliest and latest times are cut to microseconds",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $lo = earliest($e.metadata.event_timestamp)\n    $hi = latest($e.metadata.event_timestamp)\n  condition:\n    $e\n}",
+  "covers": [
+   "function::earliest",
+   "function::latest"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search; whether it cuts or rounds is open (microsecond_round)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456600Z"
+    },
+    "time": "2026-01-01T00:00:01.123456600Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456789Z"
+    },
+    "time": "2026-01-01T00:00:01.123456789Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:microsecond_round": 0
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "lo": "2026-01-01T00:00:01.123456Z",
+    "hi": "2026-01-01T00:00:01.123456Z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the earliest and latest times are rounded to microseconds",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $lo = earliest($e.metadata.event_timestamp)\n    $hi = latest($e.metadata.event_timestamp)\n  condition:\n    $e\n}",
+  "covers": [
+   "function::earliest",
+   "function::latest"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search; whether it cuts or rounds is open (microsecond_round)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456600Z"
+    },
+    "time": "2026-01-01T00:00:01.123456600Z"
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "metadata.event_timestamp": "2026-01-01T00:00:01.123456789Z"
+    },
+    "time": "2026-01-01T00:00:01.123456789Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:microsecond_round": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "lo": "2026-01-01T00:00:01.123457Z",
+    "hi": "2026-01-01T00:00:01.123457Z",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

@@ -55,7 +55,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-
 [[row]]
 of = "function"
 names = ["earliest", "latest"]
-code = "The `min` or `max` of the times."
+code = "The `min` or `max` of the times, at the resolution of a microsecond. Whether it is cut or rounded to it is open."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-aggregations-in-udm-search"
 

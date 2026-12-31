@@ -71,13 +71,12 @@ verus! {
 
 /// The functions whose aggregate is proved here. Not `stddev`, of which it is open what it is
 /// over, not `window.first` and `window.last`, which read in an order ([`super::ended`]) and
-/// have two arguments, and not `window.median` and `window.range`, which
-/// are made of two aggregates.
+/// have two arguments, not `window.median` and `window.range`, which are made of two aggregates,
+/// and not `earliest` and `latest`, whose column is read at the resolution of a microsecond.
 pub open spec fn is_proved(name: Text) -> bool {
     name == "count"@ || name == "count_distinct"@ || name == "sum"@ || name == "avg"@ || name
-        == "window.avg"@ || name == "min"@ || name == "max"@ || name == "earliest"@ || name
-        == "latest"@ || name == "array"@ || name == "array_distinct"@ || name == "window.variance"@
-        || name == "window.stddev"@
+        == "window.avg"@ || name == "min"@ || name == "max"@ || name == "array"@ || name
+        == "array_distinct"@ || name == "window.variance"@ || name == "window.stddev"@
 }
 
 /// The word and the options of the aggregate that the lowering makes of a function.
