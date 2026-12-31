@@ -48,15 +48,83 @@ pub(super) struct Copies {
     others: BTreeSet<String>,
 }
 
+verus! {
+
 impl Copies {
-    /// Of a table as it came: every column has its lists.
-    pub(super) fn of_source() -> Self {
+    /// Whether no column is in the rows for its copies alone.
+    pub(in crate::kql) closed spec fn keeps_none(self) -> bool {
+        self.kept@.len() == 0
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Copies {
+    /// Of a table of which nothing is known.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none(),
+    )]
+    pub(super) fn none() -> Self {
         Self {
-            lists: true,
-            ..Self::default()
+            of: Vec::new(),
+            kept: Vec::new(),
+            wanted: Rc::default(),
+            lists: false,
+            others: BTreeSet::new(),
         }
     }
 
+    /// Of a table as it came: every column has its lists.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none(),
+    )]
+    pub(super) fn of_source() -> Self {
+        Self {
+            lists: true,
+            ..Self::none()
+        }
+    }
+
+    /// Says which columns the stages from here on make rows of.
+    #[verus_spec(
+        ensures
+            final(self).keeps_none() == old(self).keeps_none(),
+    )]
+    pub(super) fn want(&mut self, wanted: &Rc<BTreeSet<String>>) {
+        self.wanted = Rc::clone(wanted);
+    }
+
+    /// Takes the columns out that are in the rows for a copy: all of them, or those
+    /// that have no copy left.
+    #[verus_spec(r =>
+        ensures
+            old(self).keeps_none() ==> r@.len() == 0 && *final(self) == *old(self),
+    )]
+    pub(super) fn let_go(&mut self, all: bool) -> Vec<String> {
+        if self.kept.is_empty() {
+            return Vec::new();
+        }
+        self.gone(all)
+    }
+
+    // unproved(pending #5243): no stage that is covered keeps a column for a copy
+    #[verus_verify(external_body)]
+    fn gone(&mut self, all: bool) -> Vec<String> {
+        let (gone, kept) = std::mem::take(&mut self.kept)
+            .into_iter()
+            .partition(|kept| all || self.of.iter().all(|(_, source)| source != kept));
+        self.kept = kept;
+        for name in &gone {
+            self.forget(name);
+        }
+        gone
+    }
+}
+
+impl Copies {
     /// Whether a list of one is told from its element in the column that has this
     /// one's value as it came.
     pub(super) fn has_list(&self, name: &str) -> bool {
@@ -76,11 +144,6 @@ impl Copies {
     pub(super) fn source<'a>(&'a self, name: &'a str) -> &'a str {
         let found = self.of.iter().find(|(copy, _)| copy == name);
         found.map_or(name, |(_, source)| source)
-    }
-
-    /// Says which columns the stages from here on make rows of.
-    pub(super) fn want(&mut self, wanted: &Rc<BTreeSet<String>>) {
-        self.wanted = Rc::clone(wanted);
     }
 
     /// A column has another value now, which may have been read from a list of one.
@@ -144,23 +207,12 @@ impl Copies {
         self.kept.extend(held.iter().cloned());
         held
     }
-
-    /// Takes the columns out that are in the rows for a copy: all of them, or those
-    /// that have no copy left.
-    pub(super) fn let_go(&mut self, all: bool) -> Vec<String> {
-        let (gone, kept) = std::mem::take(&mut self.kept)
-            .into_iter()
-            .partition(|kept| all || self.of.iter().all(|(_, source)| source != kept));
-        self.kept = kept;
-        for name in &gone {
-            self.forget(name);
-        }
-        gone
-    }
 }
 
 /// The columns whose lists some stage makes rows of, by each name that they have on
 /// the way there.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
 pub(super) fn wanted(stages: &[Stage]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for stage in stages.iter().rev() {
