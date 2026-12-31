@@ -555,15 +555,21 @@ impl Lower<'_> {
             return None;
         }
         let (of, held) = held_one(&of);
+        // Past a `long` the engine rounds nothing: what is left is the number times the
+        // power of ten and divided by it again, which can move its last digit.
+        let itself = Term::call("add", vec![of.term.again(), whole(0)]);
         let nearest = if digits == 0 {
-            Term::call("cast", vec![to_nearest(of.term.again())]).with("to", "real")
+            let nearest = to_nearest(of.term.again());
+            vec![Term::call("cast", vec![nearest]).with("to", "real"), itself]
         } else {
             let scale = power_of_ten(digits);
             let widened = Term::call("cast", vec![of.term.again()]).with("to", "real");
-            let scaled = to_nearest(Term::call("multiply", vec![widened, whole(scale)]));
-            Term::call("divide", vec![scaled, whole(scale)]).with("result", "real")
+            let scaled = Term::call("multiply", vec![widened, whole(scale)]);
+            let back =
+                |of: Term| Term::call("divide", vec![of, whole(scale)]).with("result", "real");
+            vec![back(to_nearest(scaled.again())), back(scaled), itself]
         };
-        let nearest = or_itself(nearest, of.term.again());
+        let nearest = Term::call("coalesce", nearest);
         let unknown = matches!(of.ty, Ty::Unknown);
         let lists = unknown && !of.one && args.len() == 1;
         let term = if lists {
@@ -1661,15 +1667,6 @@ pub(super) fn whole_or(of: Term, made: Term) -> Term {
 fn is_whole(of: Term) -> Predicate {
     let kind = Term::call("type_of", vec![of]);
     Predicate::test(kind, Op::Eq(None), vec![Term::text("int")], Truth::False)
-}
-
-/// What a rounding gives, or the one number itself where that is past a `long`: a
-/// `double` that large has no digit to round.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-fn or_itself(rounded: Term, of: Term) -> Term {
-    let itself = Term::call("add", vec![of, whole(0)]);
-    Term::call("coalesce", vec![rounded, itself])
 }
 
 /// One `unsigned_long` less another: null below zero

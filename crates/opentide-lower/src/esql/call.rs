@@ -1295,8 +1295,8 @@ mod tests {
     }
 
     /// What `rows` claims of the functions of `row_called` (`fits_call::plain_function`),
-    /// and that `row_call` may write the row alone: nothing is held, converted or taken
-    /// from a list around it.
+    /// and that the row is all that `row_call` writes, but for a large argument that it
+    /// holds around the row (`row_holding`): nothing is converted or taken from a list.
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));

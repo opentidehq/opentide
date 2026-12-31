@@ -100,6 +100,18 @@
 //!   keeps both: for a zero below zero. So do `MV_SORT([0.0, -0.0])`, which is
 //!   `[-0.0, 0.0]`, and `LEAST(0.0, -0.0)`, which is `-0.0` in either order.
 //!   `ATAN2(-0.0, -1)` is -π and `ATAN2(0, -0.0)` is π, and here π and 0.
+//!   `CEIL(-0.5)` and `SIGNUM(-0.0)` are `-0.0`.
+//! - A list of whole numbers that a document holds for a `double` field whose type
+//!   the query does not say, in `CEIL`, `FLOOR` and `ROUND` without decimals: null to
+//!   the engine, and here left as it is, which is right of an `integer` and a `long`
+//!   ([`left_whole`]). Measured on 9.5.6: `WHERE CEIL(d) IS NULL` finds `"d": [1, 2]`.
+//! - `MV_AVG` of whole numbers whose sum is past a `long` or past 2^53, and of
+//!   `double`s whose sum is past a `double` or loses digits on the way: the engine adds
+//!   them as `double`s one by one. Measured on 9.5.6: of 9223372036854775807 and 1 it
+//!   is 4.611686018427388E18, and here null; of 1e16, 1.0 and -1e16 it is 0.0, and
+//!   here a third.
+//! - `RIGHT` with a length near -2^31, where the engine's own subtraction overflows:
+//!   `RIGHT("abc", -2147483648)` is `"abc"`, and here `""`.
 //! - A list of an event that is empty, or that holds a null: the index keeps
 //!   neither. Measured on 9.5.6: of `"s": []` `MV_COUNT(s)` and
 //!   `MV_CONCAT(s, ",")` are null, and here 0 and `""`; of `"s": ["a", null]`
@@ -2389,13 +2401,16 @@ pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
                         }
                     } else {
                         let scale = Value::Int(opentide_semantics::number::ten_to(d as nat) as int);
-                        divide(
-                            round(arithmetic(Operation::Multiply, v, scale), Half::Away, 0),
-                            scale,
-                            Quotient::Real,
-                        )
+                        let scaled = arithmetic(Operation::Multiply, v, scale);
+                        let nearest = divide(round(scaled, Half::Away, 0), scale, Quotient::Real);
+                        // Past a `long` nothing is rounded, and the way there and back
+                        // can move the last digit.
+                        if nearest is Missing {
+                            divide(scaled, scale, Quotient::Real)
+                        } else {
+                            nearest
+                        }
                     };
-                    // Past a `long` a `double` has no digit to round.
                     if nearest is Missing {
                         arithmetic(Operation::Add, v, Value::Int(0))
                     } else {
