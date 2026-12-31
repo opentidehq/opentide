@@ -1596,6 +1596,7 @@ proof fn nullif_of_a_list_and_a_value(on: On, e: Expr, l: Expr, b: Expr)
 {
     hide(made);
     hide(settled);
+    hide(super::unless_equal);
     lemma_name(on, l, "l"@, Value::List(b_a_b()));
     lemma_text(on, b, "b"@);
     lemma_chosen_names();
