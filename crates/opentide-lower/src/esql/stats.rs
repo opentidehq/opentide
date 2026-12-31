@@ -32,7 +32,7 @@ struct Grouped {
 }
 
 /// Why a field of `STATS` whose name another one takes is left out.
-const REPLACED: &str = "another field of the same name is the column";
+pub(super) const REPLACED: &str = "another field of the same name is the column";
 
 impl Lower<'_> {
     /// Its keys, aggregates and outputs; `None` where a part does not read.

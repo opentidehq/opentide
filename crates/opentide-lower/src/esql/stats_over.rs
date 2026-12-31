@@ -56,7 +56,7 @@ fn same_expr(of: &Expr) -> Expr {
     ensures
         r == *of,
 )]
-fn same_field(of: &Field) -> Field {
+pub(super) fn same_field(of: &Field) -> Field {
     of.clone()
 }
 
@@ -414,7 +414,7 @@ impl Lower<'_> {
                         then(may, over_step(h.t, *stats)),
                     ),
     )]
-    pub(super) fn stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
+    pub(super) fn split_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
         proof_decl! {
             let ghost start = *self;
             let ghost input = plan.formal();

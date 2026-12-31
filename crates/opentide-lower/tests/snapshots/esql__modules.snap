@@ -163,7 +163,7 @@ FROM t | STATS SUM(id) WHERE n > 0
 
 ## FROM t | STATS a = COUNT(*), a = SUM(id)
 FROM t | STATS a = COUNT(*), a = SUM(id)
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"at":[9,40],"input":{"aggs":[{"agg":"count","at":[19,27],"name":"$agg.1"},{"agg":"sum","at":[33,40],"elements":"each","name":"$agg.2","of":{"at":[37,39],"field":"id"}}],"at":[9,40],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[],"node":"group","on_empty":"row"},"keep":[],"node":"map","set":[["a",{"at":[33,40],"field":"$agg.2"}]]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"sum","at":[33,40],"elements":"each","name":"a","of":{"at":[37,39],"field":"id"}}],"at":[9,40],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[],"node":"group","on_empty":"row"}},"profile":"esql/1"}
 
 ## FROM t | STATS a=COUNT_DISTINCT(id, 10) | EVAL z=a+1
 FROM t | STATS a=COUNT_DISTINCT(id, 10) | EVAL z=a+1
@@ -267,7 +267,7 @@ FROM t | STATS c=COUNT(*) WHERE n > 0, d=COUNT(*) WHERE NOT n > 0
 
 ## FROM t | STATS c=COUNT(*), c=SUM(id)
 FROM t | STATS c=COUNT(*), c=SUM(id)
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"at":[9,36],"input":{"aggs":[{"agg":"count","at":[17,25],"name":"$agg.1"},{"agg":"sum","at":[29,36],"elements":"each","name":"$agg.2","of":{"at":[33,35],"field":"id"}}],"at":[9,36],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[],"node":"group","on_empty":"row"},"keep":[],"node":"map","set":[["c",{"at":[29,36],"field":"$agg.2"}]]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"aggs":[{"agg":"sum","at":[29,36],"elements":"each","name":"c","of":{"at":[33,35],"field":"id"}}],"at":[9,36],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[],"node":"group","on_empty":"row"}},"profile":"esql/1"}
 
 ## FROM t | STATS c=COUNT(*), cs=COUNT(s), cd=COUNT_DISTINCT(s), v=VALUES(s), mi=MIN(n), ma=MAX(n), su=SUM(n), av=AVG(n), me=MEDIAN(n)
 FROM t | STATS c=COUNT(*), cs=COUNT(s), cd=COUNT_DISTINCT(s), v=VALUES(s), mi=MIN(n), ma=MAX(n), su=SUM(n), av=AVG(n), me=MEDIAN(n)
@@ -291,7 +291,7 @@ FROM t | STATS f=FIRST(s, ts), l=LAST(s, ts), fu=FIRST(u,id), fu2=LAST(u,id)
 
 ## FROM t | STATS s=COUNT(*) BY s
 FROM t | STATS s=COUNT(*) BY s
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[9,30],"input":{"aggs":[{"agg":"count","at":[17,25],"name":"$agg.1"}],"at":[9,30],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[["s",{"at":[29,30],"field":"s"}]],"list_key":"each","missing_key":"same","node":"group"},"keep":["s"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"aggs":[],"at":[9,30],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[["s",{"at":[29,30],"field":"s"}]],"list_key":"each","missing_key":"same","node":"group"},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM t | STATS sd=STD_DEV(id), va=VARIANCE(id), me=MEDIAN(id), p=PERCENTILE(id, 90), p1=PERCENTILE(id, 50), w=WEIGHTED_AVG(id, id)
 FROM t | STATS sd=STD_DEV(id), va=VARIANCE(id), me=MEDIAN(id), p=PERCENTILE(id, 90), p1=PERCENTILE(id, 50), w=WEIGHTED_AVG(id, id)
@@ -1531,7 +1531,7 @@ FROM t | WHERE id > 100 | STATS c = COUNT(*) BY u
 
 ## FROM t | STATS a = COUNT(*) WHERE u == "foo", b = SUM(n) WHERE id < 3 BY b
 FROM t | STATS a = COUNT(*) WHERE u == "foo", b = SUM(n) WHERE id < 3 BY b
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[9,74],"input":{"aggs":[{"agg":"count","at":[19,27],"name":"$agg.1","where":{"at":[34,44],"elements":"single","missing":"unknown","op":"eq","test":{"at":[34,35],"field":"u"},"values":[{"at":[39,44],"const":"foo"}]}},{"agg":"sum","at":[50,56],"elements":"each","name":"$agg.2","of":{"at":[54,55],"field":"n"},"where":{"at":[63,69],"elements":"single","missing":"unknown","op":"lt","test":{"at":[63,65],"field":"id"},"values":[{"at":[68,69],"const":3}]}}],"at":[9,74],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[["b",{"at":[73,74],"field":"b"}]],"list_key":"each","missing_key":"same","node":"group"},"keep":["b"],"node":"map","set":[["a",{"at":[19,27],"field":"$agg.1"}]]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"aggs":[{"agg":"count","at":[19,27],"name":"a","where":{"at":[34,44],"elements":"single","missing":"unknown","op":"eq","test":{"at":[34,35],"field":"u"},"values":[{"at":[39,44],"const":"foo"}]}}],"at":[9,74],"input":{"at":[0,6],"name":"t","node":"source"},"keys":[["b",{"at":[73,74],"field":"b"}]],"list_key":"each","missing_key":"same","node":"group"},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM t | RENAME u AS w, w AS z | KEEP id, z
 FROM t | RENAME u AS w, w AS z | KEEP id, z
