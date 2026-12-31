@@ -20,6 +20,7 @@ mod beside;
 mod boxed;
 mod boxes;
 mod captures;
+mod carried;
 mod catalogue;
 mod clauses;
 mod coded;
@@ -44,6 +45,8 @@ mod laid;
 mod letters;
 mod listed;
 mod lists;
+#[cfg(verus_keep_ghost)]
+mod matched;
 mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
@@ -66,12 +69,15 @@ mod picks;
 mod plans;
 mod quantify;
 mod query;
+mod read_rows;
 mod readings;
 mod setup;
 mod several;
 mod shape;
 #[cfg(verus_keep_ghost)]
 mod shows;
+#[cfg(verus_keep_ghost)]
+mod sifted;
 #[cfg(verus_keep_ghost)]
 mod spelled;
 mod stamps;

@@ -504,7 +504,7 @@ impl Lowering<'_, '_> {
     ensures
         r == "$ph."@.is_prefix_of(name@),
 )]
-fn begins_ph(name: &str) -> bool {
+pub(super) fn begins_ph(name: &str) -> bool {
     proof! { reveal_strlit("$ph."); }
     let r = name.unicode_len() >= 4
         && name.get_char(0) == '$'

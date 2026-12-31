@@ -94,7 +94,7 @@ use crate::called::{all_worth, lemma_call_worth, made_call};
 use crate::cast::{as_a, count};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Duration, Plan, Predicate, Term};
+use crate::form::{Constant, Duration, Plan, Term};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::under_keys;
 #[cfg(verus_keep_ghost)]
@@ -108,7 +108,7 @@ use crate::told::{
     child, gives, lemma_constant_worth, lemma_get_gives, lemma_get_named, lemma_plain_gives,
     lemma_text_worth, worth,
 };
-use crate::words::{DropKeep, Fraction, Kind, Maps, Truth};
+use crate::words::{DropKeep, Fraction, Kind, Maps};
 
 /// Names, letter by letter.
 #[cfg(verus_keep_ghost)]

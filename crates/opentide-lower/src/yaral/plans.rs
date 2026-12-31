@@ -10,12 +10,14 @@ use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Line, Query, Says, Sign};
 
 use super::absent::Chain;
+use super::carried::carried;
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
 use super::query::{
     Blocks, Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
+use super::read_rows::over_input;
 use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
 use super::tail::is_true;
 use super::{Ctx, Lowering, Placeholder};
@@ -307,10 +309,6 @@ impl Lowering<'_, '_> {
         } else {
             base
         };
-        let mut plan = match &one.source {
-            Source::Stage(_) => base,
-            _ => one.plan(base, at),
-        };
         let bound = events
             .bound
             .get(input)
@@ -318,7 +316,6 @@ impl Lowering<'_, '_> {
             .flatten()
             .map(|(name, value, span)| (name.clone(), value.again(), self.session.place(*span)))
             .collect();
-        plan = mapped(plan, bound);
         let filters = events
             .filters
             .get(input)
@@ -329,7 +326,7 @@ impl Lowering<'_, '_> {
                 (filter.again(), span.unwrap_or(at))
             })
             .collect();
-        plan = filtered(plan, filters);
+        let mut plan = over_input(one, base, bound, filters, at);
         if let Some(window) = window {
             plan = self.windowed(plan, input, window);
         }
@@ -347,43 +344,25 @@ impl Lowering<'_, '_> {
         let Some(one) = self.inputs.get(input) else {
             return plan;
         };
-        let var = &one.shown;
-        let mut names = one.columns();
-        if matches!(one.source, Source::Graph) {
-            names.push("metadata.interval.start_time".to_owned());
-            names.push("metadata.interval.end_time".to_owned());
-            names.extend(one.table.iter().cloned());
-        }
-        if matches!(one.source, Source::Table(_) | Source::Stage(_)) {
-            names.extend(one.table.iter().cloned());
-        }
-        if matches!(
-            one.source,
-            Source::Events | Source::Detections | Source::Stage(_)
-        ) {
-            names.push("$id".to_owned());
-            names.push("$time".to_owned());
-            names.push("$ws".to_owned());
-            names.push("$we".to_owned());
-        }
         let marked = self.has_no_id(input);
-        names.sort();
-        names.dedup();
-        let mut set: Vec<(String, Term)> = names
-            .iter()
-            .filter(|n| !n.starts_with("$ph."))
-            .map(|n| (format!("{var}.{n}"), Term::field(n, None).at(at, &[])))
-            .collect();
-        if marked && self.copies() {
-            set.push((format!("{var}.{ROW}"), Term::field(ROW, None).at(at, &[])));
+        let mark = if marked && self.copies() {
+            Some((ROW.to_owned(), Term::field(ROW, None).at(at, &[])))
         } else if marked && self.optional.contains(&input) {
-            let there = Term::constant(Constant::Bool(true)).at(at, &[]);
-            set.push((format!("{var}.{ROW}"), there));
-        }
-        for (name, _, _) in events.bound.get(input).into_iter().flatten() {
-            set.push((name.clone(), Term::field(name, None).at(at, &[])));
-        }
-        plan.project(set, Vec::new()).at(at, &[])
+            Some((
+                ROW.to_owned(),
+                Term::constant(Constant::Bool(true)).at(at, &[]),
+            ))
+        } else {
+            None
+        };
+        let bound = events
+            .bound
+            .get(input)
+            .into_iter()
+            .flatten()
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        carried(one, plan, mark, bound, at)
     }
 
     /// The inputs joined, in order, each with the conditions of its join. An

@@ -65,6 +65,12 @@ pub(super) open spec fn laid_out(depths: Depths, of: Typing) -> bool {
     exists|l: Layout| l.of == of && laid(l) && #[trigger] made_as(depths, l)
 }
 
+/// The layout of what an input sets and unnests.
+pub(super) open spec fn layout_of(input: Input) -> Layout {
+    choose|l: Layout|
+        l.of == message_at(input.source) && laid(l) && #[trigger] made_as(input.depths@, l)
+}
+
 /// Whether a list is unnested at a level.
 pub(super) open spec fn opens_at(depths: Depths, d: int, list: Seq<Step>) -> bool {
     0 <= d < depths.len() && exists|k: int|
@@ -836,6 +842,7 @@ pub(super) proof fn lemma_input_copies(
         ),
         says_plan(j, p),
     ensures
+        out.0 == layout_of(input),
         made_as(input.depths@, out.0),
         says_plan(from, out.1.0),
         match table(w, out.1.0, out.1.1) {
@@ -863,7 +870,7 @@ pub(super) proof fn lemma_input_copies(
 {
     let of = message_at(input.source);
     let root = own_root(input.source);
-    let l = choose|l: Layout| l.of == of && laid(l) && #[trigger] made_as(input.depths@, l);
+    let l = layout_of(input);
     let source = lemma_unnested_rows(q, w, l, input.depths@, root, came, from, j, p, at);
     let some = copying(came, read);
     assert forall|i: int| 0 <= i < some.len() implies copied_plainly(came, root, #[trigger] some[i])
