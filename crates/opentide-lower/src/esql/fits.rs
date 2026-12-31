@@ -1680,13 +1680,30 @@ pub(super) open spec fn const_agrees(of: formal::Json, v: Value) -> bool {
     get(of, "const"@) matches Some(c) ==> constant_truth(c) == meaning::as_truth(v)
 }
 
+/// Whether the predicate that a term is, where it is one, comes to what the value of the
+/// expression says as a condition.
+pub(super) open spec fn unwraps(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    forall|p: Predicate, q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, p, at, meaning::as_truth(meaning::value(q, of)))]
+        get(r.term.formal(), "bool"@) == Some(p.formal()) && fits(l, q, w, at) && covered(
+            q,
+            stands.choosing,
+            of,
+        ) && steady(q, stands, of) ==> stays_truth(
+            w,
+            p,
+            at,
+            meaning::as_truth(meaning::value(q, of)),
+        )
+}
+
 /// What [`Lower::condition`] takes of the value of an expression that is no
-/// condition itself, where it reads the term and does not wrap it: the term is no
-/// predicate as a value, and a constant says what the value does.
+/// condition itself, where it reads the term and does not wrap it: a term that is a
+/// predicate as a value, and a constant, say what the value does.
 #[verifier::opaque]
 pub(super) open spec fn bare(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
     !super::expr_proof::is_condition(of) ==> {
-        &&& get(r.term.formal(), "bool"@) is None
+        &&& unwraps(l, r, of, stands)
         &&& forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
             fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of)

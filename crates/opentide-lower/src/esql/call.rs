@@ -12,9 +12,9 @@ use super::call_proof::{
     given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
     is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_first_known_prefix,
     lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call, lemma_row_called,
-    lemma_same_term, lemma_scalar_box, lemma_term_over, lemma_test_over, lemma_word_of_cut,
-    read_ty, reads_event, row_bare, row_keys, row_worth, row_worth_under, takes_every, types_of,
-    word_of,
+    lemma_same_term, lemma_scalar_box, lemma_term_over, lemma_test_over, lemma_unwraps_held,
+    lemma_word_of_cut, read_ty, reads_event, row_bare, row_keys, row_unwraps, row_worth,
+    row_worth_under, takes_every, types_of, word_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{first_known, lemma_first_known_push};
@@ -28,7 +28,7 @@ use super::fits::{
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
     box_row, esql_says, pending_name, plain_function, plain_operator, plain_signature, proved_name,
-    rounding_rows, row_called, takes_lists,
+    rounding_rows, row_called, takes_lists, test_called,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -695,8 +695,29 @@ fn is_row_called(name: &str, args: usize) -> bool {
                 || name == "pow"
                 || name == "left"
                 || name == "mv_concat"
-                || name == "right")
+                || name == "right"
+                || is_test_called(name))
         || args >= 1 && (name == "concat" || name == "coalesce")
+}
+
+/// Whether the row of a function of [`row_called`] is a test ([`test_called`]).
+#[verus_spec(r =>
+    ensures
+        r == test_called(name@),
+)]
+fn is_test_called(name: &str) -> bool {
+    proof! {
+        reveal_strlit("contains");
+        reveal_strlit("starts_with");
+        reveal_strlit("ends_with");
+        reveal_strlit("mv_contains");
+        reveal_strlit("mv_intersects");
+    }
+    name == "contains"
+        || name == "starts_with"
+        || name == "ends_with"
+        || name == "mv_contains"
+        || name == "mv_intersects"
 }
 
 /// Whether a function of [`row_called`] gives a list of a list ([`takes_lists`]).
@@ -960,6 +981,7 @@ fn holes_of(args: &[Val]) -> Vec<Given> {
             _ => false,
         },
         r matches Some(term) ==> row_keys(row.says(), term),
+        r matches Some(term) ==> row_unwraps(row.says(), args@, term),
 )]
 pub(super) fn row_over(row: &Row, args: &[Val]) -> Option<Term> {
     let holes = holes_of(args);
@@ -1020,6 +1042,7 @@ fn again_each(args: &[Val]) -> Vec<Val> {
     ensures
         r matches Some(term) ==> row_worth(row.says(), args@, term),
         r matches Some(term) ==> row_bare(row.says(), term),
+        r matches Some(term) ==> row_unwraps(row.says(), args@, term),
 )]
 pub(super) fn row_holding(row: &Row, args: &[Val]) -> Option<Term> {
     let again = match &row.lowers {
@@ -1039,7 +1062,10 @@ pub(super) fn row_holding(row: &Row, args: &[Val]) -> Option<Term> {
         let ghost around = held@;
     }
     let r = bound(body, held);
-    proof! { lemma_row_bound(row.says(), args@, copy, now@, around, inner, r); }
+    proof! {
+        lemma_row_bound(row.says(), args@, copy, now@, around, inner, r);
+        lemma_unwraps_held(row.says(), args@, copy, now@, around, inner, r);
+    }
     Some(r)
 }
 
@@ -1165,7 +1191,8 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::{
-        Given, Lowers, Repeats, Term, Ty, is_row_called, maps, takes_all, under, uppercase,
+        Given, Lowers, Repeats, Term, Ty, is_row_called, is_test_called, maps, takes_all, under,
+        uppercase,
     };
     use crate::words::{Depends, OnFailure};
 
@@ -1364,6 +1391,31 @@ mod tests {
             for key in ["row", "const", "field", "bool"] {
                 assert!(under(filled.draft(), key).is_none(), "{name}: {key}");
             }
+        }
+    }
+
+    /// The same of those whose row is a test (`fits_call::test_called`): it takes what it is
+    /// given and gives one truth value.
+    #[test]
+    fn the_row_of_a_proved_test_is_a_test() {
+        let names = names_in(spec_fn(include_str!("fits_call.rs"), "test_called"));
+        assert_eq!(names.len(), 5);
+        let fixed = fixed_types();
+        for name in &names {
+            assert!(is_test_called(name) && is_row_called(name, 2), "{name}");
+            assert!(!is_row_called(name, 1) && !is_row_called(name, 3), "{name}");
+            let row = crate::esql::profile().row("function", name).expect("a row");
+            let Lowers::Test(template) = &row.lowers else {
+                panic!("`{name}` is a test");
+            };
+            assert!(crate::told::filled::is_tidy_test(template), "{name}");
+            assert!(row.takes.is_empty() && takes_all(template, 2), "{name}");
+            assert_eq!(row.gives.as_deref(), Some("boolean"), "{name}");
+            assert_eq!(
+                fixed.get(name.as_str()).map(String::as_str),
+                Some("Bool"),
+                "{name}"
+            );
         }
     }
 

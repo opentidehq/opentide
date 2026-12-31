@@ -3,7 +3,7 @@
 //!
 //! A call is lowered by what its row says: a term or a test (`filled`), code
 //! (`coded`), or a box. What is proved is the call of a function whose row is a
-//! box, of those whose row is a term that [`row_called`] names (`COALESCE` among
+//! box, of those whose row is a term or a test that [`row_called`] names (`COALESCE` among
 //! them), and of `CEIL`,
 //! `FLOOR` and `ROUND` ([`rounding_proved`]). [`call_pending`] is every other.
 //!
@@ -21,7 +21,7 @@ use super::widened::scalar_number;
 use crate::fill::hole_of;
 use crate::profile::{EntrySays, LowersSays, ProfileSays, SignatureSays};
 use crate::told::answer;
-use crate::told::filled::tidy;
+use crate::told::filled::{tidy, tidy_test};
 
 verus! {
 
@@ -65,7 +65,7 @@ pub open spec fn plain_operator(name: Text) -> bool {
     }
 }
 
-/// The calls that are proved of a function whose row is a term: it gives the type its
+/// The calls that are proved of a function whose row is a term or a test: it gives the type its
 /// row says, and one value, but for those of [`takes_lists`], which give one where no
 /// argument is a list.
 pub open spec fn row_called(name: Text, args: nat) -> bool {
@@ -75,8 +75,14 @@ pub open spec fn row_called(name: Text, args: nat) -> bool {
         == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
         || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@)
     ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
-        || name == "right"@)
+        || name == "right"@ || test_called(name))
     ||| args >= 1 && (name == "concat"@ || name == "coalesce"@)
+}
+
+/// The functions of [`row_called`] whose row is a test, each of two arguments.
+pub open spec fn test_called(name: Text) -> bool {
+    name == "contains"@ || name == "starts_with"@ || name == "ends_with"@ || name == "mv_contains"@
+        || name == "mv_intersects"@
 }
 
 /// The functions of [`row_called`] that give a list of a list.
@@ -89,16 +95,22 @@ pub open spec fn takes_lists(name: Text) -> bool {
 pub(super) open spec fn plain_function(name: Text) -> bool {
     row_for(name) matches Some(e) && {
         let t = meaning::row_of("function"@, name);
-        &&& e.lowers == LowersSays::Term(t)
-        &&& !meaning::row_is_test("function"@, name)
-        &&& e.absent is None
-        &&& tidy(t)
-        &&& t is Object
-        &&& hole_of(t) is None
-        &&& get(t, "row"@) is None
-        &&& get(t, "const"@) is None
-        &&& get(t, "field"@) is None
-        &&& get(t, "bool"@) is None
+        &&& if test_called(name) {
+            &&& e.lowers == LowersSays::Test(t)
+            &&& meaning::row_is_test("function"@, name)
+            &&& tidy_test(t)
+        } else {
+            &&& e.lowers == LowersSays::Term(t)
+            &&& !meaning::row_is_test("function"@, name)
+            &&& e.absent is None
+            &&& tidy(t)
+            &&& t is Object
+            &&& hole_of(t) is None
+            &&& get(t, "row"@) is None
+            &&& get(t, "const"@) is None
+            &&& get(t, "field"@) is None
+            &&& get(t, "bool"@) is None
+        }
         &&& forall|types: Seq<Ty>| #[trigger]
             meaning::call_of(name, types) == given_type(boxed_gives(e), types)
     }

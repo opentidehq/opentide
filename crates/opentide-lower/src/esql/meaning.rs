@@ -112,6 +112,8 @@
 //!   here a third.
 //! - `RIGHT` with a length near -2^31, where the engine's own subtraction overflows:
 //!   `RIGHT("abc", -2147483648)` is `"abc"`, and here `""`.
+//! - `MV_INTERSECTS(x, x)` of one column that a row has no value of: the engine gives
+//!   `true`, and this file `false`, as both do of two columns that are null.
 //! - A list of an event that is empty, or that holds a null: the index keeps
 //!   neither. Measured on 9.5.6: of `"s": []` `MV_COUNT(s)` and
 //!   `MV_CONCAT(s, ",")` are null, and here 0 and `""`; of `"s": ["a", null]`

@@ -2480,6 +2480,9 @@ pub(super) proof fn lemma_truth_as_value(
         !stands.under_not,
         gives_expr(l, of, expr, stands),
         bare(l, of, expr, stands),
+        get(of.term.formal(), "bool"@) is Some ==> get(of.term.formal(), "bool"@) == Some(
+            r.formal(),
+        ),
         get(of.term.formal(), "bool"@) is None ==> forall|w: World, at: Scope, v: Value|
             #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
             const_agrees(of.term.formal(), v) && stays_worth(w, of.term, at, v) ==> stays_truth(
@@ -2513,6 +2516,7 @@ pub(super) proof fn lemma_truth_as_value(
             lemma_given_worth(l, of, expr, stands, q, w, at);
             assert(stays_worth(w, of.term, at, v));
             assert(const_agrees(of.term.formal(), v));
+            assert(super::fits::unwraps(l, of, expr, stands));
             assert(stays_truth(w, r, at, meaning::as_truth(v)));
             lemma_said_value(q, expr, whole);
         }
