@@ -2080,7 +2080,6 @@ fn the_names_the_week_and_the_millisecond_of_a_time_are_computed_where_there_is_
     }
 }
 
-<<<<<<< HEAD
 #[test]
 fn a_list_of_min_and_max_reads_numbers_as_they_do_alone() {
     // functions-stats, functions-min and functions-max: one group of all events, which gives
@@ -2110,7 +2109,8 @@ fn a_list_beside_several_rows_keeps_its_row_of_no_event() {
         );
         assert!(!lowered.contains(r#""on_empty":{"#), "{query}: {lowered}");
     }
-=======
+}
+
 /// A name of `include` that is quoted with its backticks is the field that they quote, the column
 /// that `match()` then asks the table for.
 #[test]
@@ -2119,5 +2119,4 @@ fn a_table_has_the_columns_that_its_include_quotes_in_backticks() {
         "defineTable(query={t=def}, name=\"roles\", include=[u, \"`role`\"]) | match(\"roles\", field=u, include=role)",
     );
     assert!(!made.contains("\"box\":\"match\""), "{made}");
->>>>>>> origin/proof/cql-g7-joins
 }
