@@ -177,7 +177,7 @@ pub(super) open spec fn listed_on(rows: Table, found: Seq<Found>, parts: Seq<Par
 }
 
 /// A term has one value at a place.
-proof fn lemma_one_worth(w: World, x: means::Term, s: Scope, a: Value, b: Value)
+pub(super) proof fn lemma_one_worth(w: World, x: means::Term, s: Scope, a: Value, b: Value)
     requires
         gives(w, x, s, a),
         gives(w, x, s, b),
@@ -600,7 +600,7 @@ proof fn lemma_keys_of_ones(values: Seq<Value>)
 
 /// One row picked of each group is one of each key.
 #[verifier::spinoff_prover]
-proof fn lemma_one_of_each(
+pub(super) proof fn lemma_one_of_each(
     rows: Table,
     by_keys: spec_fn(Record) -> Seq<Seq<Value>>,
     values: spec_fn(Record) -> Seq<Value>,

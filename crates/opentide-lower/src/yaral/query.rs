@@ -2,7 +2,9 @@
 //! `events` reads, the joins, `match`, `outcome`, `condition` and what comes
 //! after them.
 //!
-//! Verus: pending #5246
+//! What is proved: `assemble` gives a box, or the plan of `whole::is_plan_of`, with what `outcome`
+//! and `condition` make of the lines of the query, in their order; and what `match_names`,
+//! `assignment` and `bare_variable` read. The rest of the file is pending #5246.
 
 #[cfg(verus_keep_ghost)]
 use super::spelled::written_of_path;
@@ -22,7 +24,13 @@ use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::lines::assigned;
 use super::named::Named;
+#[cfg(verus_keep_ghost)]
+use super::shape::is_a_box;
+#[cfg(verus_keep_ghost)]
+use super::whole::{Made, Whole, is_plan_of, is_whole, lemma_made, taken_by};
 use super::{Lowering, Matched, walk};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
 /// Whether there is nothing that reads or says what to read.
@@ -302,55 +310,132 @@ impl Blocks {
     }
 }
 
-/// The plan of a query, whose parts `session` is told of as they are read, and
-/// what a later stage has to know of it.
-// unproved(pending #5246)
-pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
-    l.scan(parts);
-    l.read_setup(parts);
-    let match_names = l.match_names(parts);
-    for statement in &parts.outcome {
-        if let Some(name) = assignment(statement).and_then(|(left, ..)| bare_variable(left)) {
-            l.outcomes.insert(name);
+/// What a query makes of its joined rows, and what it reads them by.
+#[verus_verify]
+struct Read<'p> {
+    /// The things that `match` lists.
+    names: Vec<(String, Option<&'p Part>)>,
+    events: Events<'p>,
+    rest: Rest,
+    /// Whether the query groups its joined rows.
+    grouped: bool,
+}
+
+#[verus_verify]
+impl<'a> Lowering<'a, '_> {
+    /// Reads all of a query before its `outcome`.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn read_first(&mut self, parts: &'a Query) -> Read<'a> {
+        self.scan(parts);
+        self.read_setup(parts);
+        let names = self.match_names(parts);
+        for statement in &parts.outcome {
+            if let Some(name) = assignment(statement).and_then(|(left, ..)| bare_variable(left)) {
+                self.outcomes.insert(name);
+            }
+        }
+        for (name, _) in &names {
+            self.keys.insert(name.clone());
+        }
+        let events = self.events(parts);
+        let mut rest = Rest::default();
+        self.group_keys(parts, &names, &mut rest);
+        let grouped = !rest.keys.is_empty() || self.aggregates(parts);
+        self.rows = !grouped;
+        Read {
+            names,
+            events,
+            rest,
+            grouped,
         }
     }
-    for (name, _) in &match_names {
-        l.keys.insert(name.clone());
+
+    /// What a later stage has to know of a query that is read.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn stage_of(
+        &mut self,
+        parts: &Query,
+        names: &[(String, Option<&Part>)],
+        window: Option<&Window>,
+    ) -> Stage {
+        let window = window
+            .map(|w| {
+                if w.kind == WindowKind::Tumbling {
+                    Blocks::Apart(w.seconds)
+                } else {
+                    Blocks::Over
+                }
+            })
+            .or_else(|| {
+                parts
+                    .matched
+                    .iter()
+                    .any(|m| m.window.is_some())
+                    .then_some(Blocks::Over)
+            });
+        let mut columns = self.defined.clone();
+        for (name, expr) in names {
+            let typed = match expr {
+                Some(expr) => self.typed(expr),
+                None => self.typed_placeholder(name),
+            };
+            columns.insert(name.clone(), typed);
+        }
+        Stage { columns, window }
     }
-    let events = l.events(parts);
-    let mut rest = Rest::default();
-    l.group_keys(parts, &match_names, &mut rest);
-    let grouped = !rest.keys.is_empty() || l.aggregates(parts);
-    l.rows = !grouped;
+}
+
+/// The plan of a query, whose parts `session` is told of as they are read, and
+/// what a later stage has to know of it.
+#[verus_spec(r =>
+    ensures
+        is_a_box(r.0.formal()) || exists|of: Whole, made: Made| #[trigger]
+            is_plan_of(of, made, r.0.formal(), *parts),
+)]
+pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
+    let Read {
+        names,
+        events,
+        rest,
+        grouped,
+    } = l.read_first(parts);
+    proof_decl! { let ghost first = *l; }
     let outcomes = l.outcome(parts, !rest.keys.is_empty(), grouped);
+    proof_decl! { let ghost then = *l; }
     let condition = l.condition(parts, grouped);
-    let window = rest
-        .window
-        .as_ref()
-        .map(|w| {
-            if w.kind == WindowKind::Tumbling {
-                Blocks::Apart(w.seconds)
-            } else {
-                Blocks::Over
-            }
-        })
-        .or_else(|| {
-            parts
-                .matched
-                .iter()
-                .any(|m| m.window.is_some())
-                .then_some(Blocks::Over)
-        });
-    let mut columns = l.defined.clone();
-    for (name, expr) in &match_names {
-        let typed = match expr {
-            Some(expr) => l.typed(expr),
-            None => l.typed_placeholder(name),
+    proof_decl! {
+        let ghost made = Made {
+            first,
+            last: *l,
+            by: rest.keys@.len() > 0,
+            grouped,
+            keys: rest.keys@,
+            window: rest.window,
+            outcomes,
+            filters: condition.filters@,
         };
-        columns.insert(name.clone(), typed);
     }
+    proof! {
+        lemma_made(made, then, *parts);
+    }
+    let stage = l.stage_of(parts, names.as_slice(), rest.window.as_ref());
     let plan = l.materialize(parts, events, rest, outcomes, condition, grouped);
-    (plan, Stage { columns, window })
+    proof! {
+        if !is_a_box(plan.formal()) {
+            let of = choose|of: Whole| #[trigger] is_whole(
+                of,
+                plan.formal(),
+                taken_by(grouped, made.keys),
+                made.window,
+                made.outcomes,
+                made.filters,
+            );
+            assert(is_plan_of(of, made, plan.formal(), *parts));
+        }
+    }
+    (plan, stage)
 }
 
 /// The inputs' filters, and the order in which they are joined.
@@ -364,6 +449,8 @@ pub(super) struct Events<'p> {
 }
 
 /// What `match` makes of the joined rows.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Default)]
 pub(super) struct Rest {
     pub(super) keys: Vec<(String, Term)>,

@@ -9,7 +9,7 @@
 //! the pages alone, and they have no more ([`lemma_alone`]).
 //!
 //! A rule of several inputs, or one that makes copies of its events, keeps one row of each
-//! choice of events after that (`keep` in `plans::materialize`), of which nothing is said here.
+//! choice of events after that (`keep` in `plans::materialize`): see `kept_once`.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_core::ByteSpan;
