@@ -310,6 +310,9 @@ impl Lowering<'_, '_> {
             return plan;
         }
         let at = self.session.place(window.at);
+        if matches!(self.inputs[input].source, Source::Detections) {
+            return super::overlapped::overlapped(plan, window, self.profile, at);
+        }
         // The rows of a stage are where its own windows start.
         let time = match self.inputs[input].source {
             Source::Stage(_) => "window_start",
@@ -869,6 +872,11 @@ impl Lowering<'_, '_> {
         }
         let after = matches!(window.kind, WindowKind::After(_));
         let why = self.profile.unknown("window_edges");
+        if other < self.inputs.len() && matches!(self.inputs[other].source, Source::Detections) {
+            let first = self.named(other, "$ws", ctx).at(at, &[]);
+            let last = self.named(other, "$we", ctx).at(at, &[]);
+            return super::overlapped::beside_pivot(&pivot_time, (&first, &last), window, &why, at);
+        }
         let r = slides(&pivot_time, &time, window.seconds, after, &why, at);
         proof! {
             assert(why.name() =~= open_name(*self, "window_edges"@));
@@ -1639,9 +1647,15 @@ pub(super) open spec fn open_name(l: Lowering, name: Text) -> Text {
     l.profile.says().language + seq![':'] + name
 }
 
+/// Whether the rows of an input are detections, of whose windows nothing is said.
+pub(super) open spec fn detections_at(l: Lowering, i: int) -> bool {
+    0 <= i < l.inputs@.len() && l.inputs@[i].source is Detections
+}
+
 /// Whether a plan has the windows of `match` on the rows of another, those of an input of events:
 /// a column with the start of the block, or a row for each hop. An entity and a data table have
-/// none, and a sliding window is a test of the join.
+/// none, and a sliding window is a test of the join. Of detections it says nothing
+/// ([`super::overlapped`]).
 pub(super) open spec fn in_windows(
     l: Lowering,
     input: int,
@@ -1649,7 +1663,9 @@ pub(super) open spec fn in_windows(
     j: formal::Json,
     from: formal::Json,
 ) -> bool {
-    if events_at(l, input) {
+    if detections_at(l, input) {
+        true
+    } else if events_at(l, input) {
         match window.kind {
             WindowKind::Tumbling => tumbles(
                 j,
@@ -2004,7 +2020,7 @@ pub(super) open spec fn slides_from(
     right: usize,
     test: Predicate,
 ) -> bool {
-    exists|p: Term, t: Term| #[trigger]
+    detections_at(l, other as int) || exists|p: Term, t: Term| #[trigger]
         super::sliding::slid(
             test,
             p,

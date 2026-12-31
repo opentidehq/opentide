@@ -5,3 +5,4 @@
   - A `group` in a sliding window has no `$pivot` key, only the bounds of the window.
   - The `group` of a query with `match` has `missing_key` of `drop`. That of a rule without `match`, by the ids of its events, keeps `same`.
   - The join of two variables of events, or of detections, tests that they are two, under the open value `yaral:same_event`.
+  - The rows of `detection.` are in each hop window that their `time_window` overlaps, and in the other windows by the open value `yaral:detection_windows`.

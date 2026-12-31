@@ -17157,5 +17157,345 @@
   },
   "rows": [],
   "quiet": true
+ },
+ {
+  "name": "a detection is in each hop window that its own window overlaps",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = $r\n  match:\n    $r over 1h\n  condition:\n    $d\n}",
+  "covers": [
+   "window::over"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:20:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:hop_step": {
+     "value": "1h"
+    }
+   }
+  },
+  "rows": [
+   {
+    "r": "R",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "r": "R",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection is in each block that its own window overlaps",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = $r\n  match:\n    $r by 1h\n  condition:\n    $d\n}",
+  "covers": [
+   "window::by"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; whether that holds of a tumbling window is open (detection_windows)",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:20:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:detection_windows": 0
+   }
+  },
+  "rows": [
+   {
+    "r": "R",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "r": "R",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection is in the block of its time",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = $r\n  match:\n    $r by 1h\n  condition:\n    $d\n}",
+  "covers": [
+   "window::by"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; whether that holds of a tumbling window is open (detection_windows)",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:20:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:detection_windows": 1
+   }
+  },
+  "rows": [
+   {
+    "r": "R",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection beside a pivot is there while its own window lasts",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $h = $e.principal.hostname\n    $d.detection.detection.rule_name = $h\n  match:\n    $h over 10m before $e\n  condition:\n    $e and $d\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; whether that holds of a sliding window is open (detection_windows)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "R"
+    },
+    "time": "2026-01-01T01:10:00Z"
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:20:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:detection_windows": 0
+   }
+  },
+  "rows": [
+   {
+    "h": "R",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T01:10:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection beside a pivot is there at its time",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $h = $e.principal.hostname\n    $d.detection.detection.rule_name = $h\n  match:\n    $h over 10m before $e\n  condition:\n    $e and $d\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; whether that holds of a sliding window is open (detection_windows)",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "R"
+    },
+    "time": "2026-01-01T01:10:00Z"
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:20:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:detection_windows": 1
+   }
+  },
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "the end of a detection's window is in it",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = $r\n  match:\n    $r over 1h\n  condition:\n    $d\n}",
+  "covers": [
+   "window::over"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; whether the ends of the detection's window are in it is open (detection_edges)",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:00:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:hop_step": {
+     "value": "1h"
+    },
+    "yaral:detection_edges": 0
+   }
+  },
+  "rows": [
+   {
+    "r": "R",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "r": "R",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the end of a detection's window is not in it",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = $r\n  match:\n    $r over 1h\n  condition:\n    $d\n}",
+  "covers": [
+   "window::over"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; whether the ends of the detection's window are in it is open (detection_edges)",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:00:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:hop_step": {
+     "value": "1h"
+    },
+    "yaral:detection_edges": 1
+   }
+  },
+  "rows": [
+   {
+    "r": "R",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection without a window of its own is in the hop windows of its time",
+  "query": "rule r {\n  events:\n    $d.detection.detection.rule_name = $r\n  match:\n    $r over 1h\n  condition:\n    $d\n}",
+  "covers": [
+   "window::over"
+  ],
+  "says": "hand",
+  "source": "By hand: the composite rules page says what a detection's window is and not what one without it is; it is taken to be at its time.",
+  "events": [
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ]
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:hop_step": {
+     "value": "30m"
+    }
+   }
+  },
+  "rows": [
+   {
+    "r": "R",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   },
+   {
+    "r": "R",
+    "window_start": "2026-01-01T01:30:00Z",
+    "window_end": "2026-01-01T02:30:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
