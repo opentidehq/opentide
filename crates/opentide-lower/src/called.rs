@@ -41,7 +41,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Predicate, Term};
+use crate::form::{Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, call_json, each, lemma_read_term, lemma_under, plainly, put_in, says,
@@ -53,7 +53,8 @@ use crate::told::outcomes::drafts::lemma_call_worth_any;
 use crate::told::outcomes::{Comes, called as called_by, comes, of_each, worth_any};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, gives, lemma_constant_worth, lemma_each, lemma_text_worth, tells, true_when, worth,
+    alike, gives, lemma_constant_worth, lemma_each, lemma_not_tells, lemma_text_worth, tells,
+    true_when, worth,
 };
 use crate::words::{Case, TextUnit};
 
@@ -639,7 +640,7 @@ proof fn lemma_last(e: Env, of: Seq<Text>, inner: spec_fn(int, Value) -> Fate<Va
 }
 
 /// Some texts as a list.
-spec fn texts(of: Seq<Text>) -> Value {
+pub open spec fn texts(of: Seq<Text>) -> Value {
     Value::List(of.map_values(|s: Text| Value::Str(s)))
 }
 
@@ -1384,6 +1385,129 @@ pub open spec fn all_worth(w: World, of: Seq<Term>, at: Scope, values: Seq<Value
 
 } // verus!
 
+/// The parts of a text between another.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, per_text(v, |s: Text| texts(split(s, by@)))),
+)]
+pub fn cut_by(of: Term, by: &str) -> Term {
+    let by_it = Term::text(by);
+    proof_decl! { let ghost given = seq![of, by_it]; }
+    proof! { names!(); }
+    let r = plain_call("split", vec![of, by_it]);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, per_text(v, |s: Text| texts(split(s, by@)))) by {
+            let parts = per_text(v, parted(by@));
+            lemma_text_worth(w, by_it, at, by@);
+            let values = seq![v, Value::Str(by@)];
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, means::Function::Split, values, false, inner) == Ok::<Value, Stop>(parts) by {
+                lemma_split(w.env, v, by@, inner);
+            }
+            lemma_call_worth(w, r, means::Function::Split, given, at, seq![v, Value::Str(by@)], parts);
+            assert(parts == per_text(v, |s: Text| texts(split(s, by@))));
+        }
+    }
+    r
+}
+
+/// The texts of a list that have a character.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope| #[trigger] worth(w, of, at, Value::Missing) ==> worth(w, r, at, Value::Missing),
+        forall|w: World, at: Scope, all: Seq<Text>| #[trigger] worth(w, of, at, texts(all)) ==> worth(w, r, at, texts(all.filter(|s: Text| s.len() > 0))),
+)]
+pub fn without_empty(of: Term) -> Term {
+    let one = crate::index::element();
+    let nothing = Term::text("");
+    let same = crate::index::beside(&one, Op::Eq(None), nothing);
+    proof_decl! { let ghost equal = same; }
+    let holds = crate::index::negated(same);
+    proof_decl! { let ghost own = of; }
+    let args = vec![of];
+    let first = Term::call("list_filter", args);
+    proof_decl! { let ghost a = first; }
+    let second = first.with("as", "t");
+    proof_decl! { let ghost b = second; }
+    let r = second.with("where", holds);
+    proof! {
+        assert(seq![own] =~= args@);
+        lemma_filtered_made(a, b, r, own, "t"@, holds);
+        let hold = |v: Value| v != Value::Str(""@);
+        assert forall|w: World, at: Scope| #[trigger] worth(w, own, at, Value::Missing) implies worth(w, r, at, Value::Missing) by {
+            lemma_nothing_filtered(w, r, own, "t"@, holds, at);
+        }
+        assert forall|w: World, at: Scope, all: Seq<Text>| #[trigger] worth(w, own, at, texts(all)) implies worth(w, r, at, texts(all.filter(|s: Text| s.len() > 0))) by {
+            let items = texts(all)->List_0;
+            assert forall|i: int| 0 <= i < items.len() implies true_when(w, holds, at.element(0, "t"@, #[trigger] items[i]), hold(items[i])) by {
+                let here = at.element(0, "t"@, items[i]);
+                assert(worth(w, one, here, items[i]));
+                lemma_text_worth(w, nothing, here, ""@);
+                let e = crate::indexed::compared(w.env, w.module.tokenizers, means::Op::Eq, items[i], Value::Str(""@));
+                assert(e == !hold(items[i])) by {
+                    lemma_same_text(w.env, w.module.tokenizers, all[i], ""@);
+                }
+                assert(true_when(w, equal, here, e));
+                assert forall|p: means::Predicate| #[trigger] says(holds.formal(), p) implies tells(w, p, here, !e) by {
+                    let q = *p->Not_0;
+                    lemma_not_tells(w, *q->Settle_0, here, e);
+                }
+            }
+            lemma_which_filtered(w, r, own, "t"@, holds, at, items, hold);
+            lemma_texts_kept(all);
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Two texts are one where they are the same.
+proof fn lemma_same_text(e: Env, own: Map<Text, Text>, a: Text, b: Text)
+    ensures
+        crate::indexed::compared(e, own, means::Op::Eq, Value::Str(a), Value::Str(b)) == (a == b),
+{
+    let p = crate::told::plain(means::Op::Eq, Case::Exact);
+    let (x, y) = (Value::Str(a), Value::Str(b));
+    assert(listed(one(x)) =~= seq![x]);
+    assert(seq![y][0] == y);
+    assert(opentide_semantics::test::compare(e, own, p, x, y) is True <==> a == b);
+    assert(listed(one(x))[0] == x);
+}
+
+/// The texts that are kept are the values that are.
+proof fn lemma_texts_kept(all: Seq<Text>)
+    ensures
+        texts(all)->List_0.filter(|v: Value| v != Value::Str(""@)) == texts(
+            all.filter(|s: Text| s.len() > 0),
+        )->List_0,
+    decreases all.len(),
+{
+    let (hold, some) = (|v: Value| v != Value::Str(""@), |s: Text| s.len() > 0);
+    let items = texts(all)->List_0;
+    reveal(Seq::filter);
+    if all.len() > 0 {
+        let (rest, last) = (all.drop_last(), all.last());
+        lemma_texts_kept(rest);
+        assert(items.drop_last() =~= texts(rest)->List_0);
+        assert(items.last() == Value::Str(last));
+        reveal_strlit("");
+        assert((last == ""@) == (last.len() == 0)) by {
+            if last.len() == 0 {
+                assert(last =~= ""@);
+            }
+        }
+        assert(items.filter(hold) =~= texts(all.filter(some))->List_0);
+    } else {
+        assert(items.filter(hold) =~= texts(all.filter(some))->List_0);
+    }
+}
+
+} // verus!
+
 /// Some texts one after the other; `missing` where one is.
 #[must_use]
 #[verus_spec(r =>
@@ -1999,6 +2123,53 @@ pub proof fn lemma_filtered_worth(
     assert(worth(w, r, at, Value::List(items.filter(hold))));
 }
 
+
+/// Such a list has the elements that it holds for, and none where the list is missing.
+pub proof fn lemma_which_filtered(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Text,
+    holds: Predicate,
+    at: Scope,
+    items: Seq<Value>,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        is_filtered(r, of, name, holds),
+        worth(w, of, at, Value::List(items)),
+        forall|i: int|
+            0 <= i < items.len() ==> true_when(
+                w,
+                holds,
+                at.element(0, name, #[trigger] items[i]),
+                hold(items[i]),
+            ),
+    ensures
+        worth(w, r, at, Value::List(items.filter(hold))),
+{
+    lemma_kept_worth(w, r, of, name, holds, at, Value::List(items), hold);
+    lemma_chosen(items, Seq::new(items.len(), |i: int| Value::Bool(hold(items[i]))), hold);
+}
+
+/// A missing list has none.
+pub proof fn lemma_nothing_filtered(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Text,
+    holds: Predicate,
+    at: Scope,
+)
+    requires
+        is_filtered(r, of, name, holds),
+        worth(w, of, at, Value::Missing),
+    ensures
+        worth(w, r, at, Value::Missing),
+{
+    lemma_kept_worth(w, r, of, name, holds, at, Value::Missing, |v: Value| true);
+}
+
 } // verus!
 
 /// A list with a term made of each of its elements, which that term reads under
@@ -2140,7 +2311,6 @@ pub open spec fn counts(r: Term, of: Seq<Term>, name: Text, holds: Predicate) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::form::Op;
     use crate::words::Truth;
     use opentide_mir::{Json, Kind};
 

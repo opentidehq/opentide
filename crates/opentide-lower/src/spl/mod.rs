@@ -55,6 +55,7 @@ mod refusals;
 mod refused;
 mod regexed;
 mod renamed;
+mod revalued;
 mod search;
 mod searched;
 #[cfg(verus_keep_ghost)]

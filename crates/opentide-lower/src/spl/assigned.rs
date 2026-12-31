@@ -632,7 +632,7 @@ proof fn lemma_written_more(
 }
 
 /// Two rows alike are alike with one column written, or taken away.
-proof fn lemma_put_alike(r: Record, x: Record, y: Record, name: Text, v: Value)
+pub(in crate::spl) proof fn lemma_put_alike(r: Record, x: Record, y: Record, name: Text, v: Value)
     requires
         row_alike(x, y),
         row_alike(r, put_in_row(x, name, v)),

@@ -55,6 +55,7 @@ use super::meaning::stages::{Flow, Searched, command, on_row};
 use super::plain::{Columns, Does, Expr, Stage};
 use super::regexed::told_regex;
 use super::renamed::told_rename;
+use super::revalued::{nomv_in_reach, split_in_reach, told_makemv, told_nomv};
 use super::searched::{search_in_reach, told_search};
 use super::sorted::{keys_in_reach, told_sort};
 use super::table::{Running, Table};
@@ -81,6 +82,8 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Head(cut) => of.name@ == "head"@ && told_cut(of, cut),
         Does::Dedup(dedup) => told_dedup(cols, of, dedup),
         Does::Sort(sort) => told_sort(cols, of, sort),
+        Does::Makemv(makemv) => told_makemv(cols, of, makemv),
+        Does::Nomv(field) => told_nomv(cols, of, field),
         _ => false,
     }
 }
@@ -109,6 +112,8 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Rex(Some(pattern)) => rex_in_reach(s, cols, of, pattern@, row),
         Does::Dedup(dedup) => dedup_in_reach(s, cols, dedup, row),
         Does::Sort(sort) => keys_in_reach(s, cols, sort.keys@, row),
+        Does::Makemv(makemv) => split_in_reach(s, cols, makemv, row),
+        Does::Nomv(field) => nomv_in_reach(s, cols, field, row),
         _ => true,
     }
 }
