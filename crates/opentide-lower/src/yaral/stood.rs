@@ -12,10 +12,12 @@
 //! [`lemma_window_lines`] are the theorems of `linked` and `by_window` with that.
 //!
 //! That no test is left out follows from how `Lowering::sort_lines` sorts the lines
-//! ([`lemma_sorted_lines`]), if `definitions` used just the lines that assign a placeholder.
+//! ([`lemma_sorted_lines`]), and `definitions` used just the lines that assign a placeholder
+//! ([`lemma_events_sorted`]).
 //!
-//! Not proved: that the lowering hands the lines on so, which needs `Lowering::definitions` and
-//! which inputs a line is said of. Left out: a placeholder that is assigned from a function, a data
+//! Not proved: that the lowering hands the lines on so, which needs the columns and the tests that
+//! `Lowering::definitions` writes for its lines, and the inputs that a line of placeholders alone
+//! is said of. Left out: a placeholder that is assigned from a function, a data
 //! table's column, another placeholder, or a field without a variable; a search whose setting
 //! ignores case; a field that has no value; entities, which their intervals hold (`times_fit`);
 //! one event for two variables where the environment forbids it (`apart`); and the window of a pivot.
@@ -36,6 +38,8 @@ use super::by_window::{all_panes, all_start, lemma_window_rows, one_pane, paned_
 use super::carried::above;
 use super::chosen::{all_picks, lemma_picks_named, narrowed};
 use super::fed::{Fed, fed_right, feeds, held_by, own_hold, own_of_feds};
+use super::fits::input_of;
+use super::given::{gives_field, says_side};
 use super::joins::{joined_as, pivot_of};
 use super::linked::{
     Chained, Said, agree, agreed, all_told, at_places, given_to, input_at, lemma_linked_rows,
@@ -56,8 +60,9 @@ use super::meaning::stages::groups::{Span, filters_zero, keeps, passes_zero, spa
 use super::meaning::stages::reads::{match_by, named, sides, uses, variables};
 use super::members::{each_holds, lemma_key_equal, member_of, options_of, row_of_member, stands};
 use super::paired::{Link, spine, vars_of};
-use super::query::{Events, Window};
-use super::sorting::{Place, Sorting, among, filters_on, sorts};
+use super::parts::pointed;
+use super::query::{Events, Window, all_conjuncts, are_sorted, sorted_from};
+use super::sorting::{Place, Sorting, among, filters_on, is_sorted, sorts};
 use super::spans::Lie;
 use super::windowed::starts_some;
 use crate::made::says_plan;
@@ -1558,10 +1563,135 @@ pub(super) proof fn lemma_sorted_lines(
     }
 }
 
+/// Whether a query is one of which each line is one condition: none is an `and`, and the field
+/// that a line assigns is of an event variable, and what it assigns is a placeholder.
+pub(super) open spec fn one_each(l: Lowering, query: Query) -> bool {
+    &&& forall|i: int| #[trigger] is_line(query, i) ==> !(line_at(query, i).is is And)
+    &&& forall|i: int, x: Text| #[trigger]
+        defines(query, i, x) ==> input_of(l, x) is None && !l.outcomes.has(x) && (input_of(
+            l,
+            defined(line_at(query, i))->Some_0.1.of@,
+        ) matches Some(n) && 0 <= n <= usize::MAX)
+}
+
+/// The place in the query of each line of the first `n`.
+spec fn places_of(query: Query, n: int) -> Seq<int>
+    decreases n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else if is_line(query, n - 1) {
+        places_of(query, n - 1).push(n - 1)
+    } else {
+        places_of(query, n - 1)
+    }
+}
+
+proof fn lemma_places(query: Query, n: int)
+    requires
+        0 <= n <= query.events@.len(),
+        forall|i: int| #[trigger] is_line(query, i) ==> !(line_at(query, i).is is And),
+    ensures
+        places_of(query, n).len() == all_conjuncts(query.events@, n).len(),
+        forall|k: int|
+            0 <= k < places_of(query, n).len() ==> is_line(query, #[trigger] places_of(query, n)[k])
+                && line_at(query, places_of(query, n)[k]) == all_conjuncts(query.events@, n)[k],
+        forall|e: int| #[trigger] is_line(query, e) && e < n ==> places_of(query, n).contains(e),
+    decreases n,
+{
+    if n > 0 {
+        lemma_places(query, n - 1);
+        let (less, all) = (places_of(query, n - 1), places_of(query, n));
+        assert forall|e: int| #[trigger] is_line(query, e) && e < n implies all.contains(e) by {
+            if e < n - 1 {
+                let k = choose|k: int| 0 <= k < less.len() && less[k] == e;
+                assert(all[k] == e);
+            } else {
+                assert(all[less.len() as int] == e);
+            }
+        }
+    }
+}
+
+/// Whether the lines that were sorted are those of the query: `at` is the place there of each,
+/// each line of the query is among them, and those that were not sorted for being used as a
+/// definition are just those that assign a placeholder.
+pub(super) open spec fn sorts_query(
+    query: Query,
+    lines: Seq<&Part>,
+    at: Seq<int>,
+    used: Seq<bool>,
+) -> bool {
+    &&& at.len() == lines.len()
+    &&& used.len() == lines.len()
+    &&& forall|n: int|
+        0 <= n < at.len() ==> is_line(query, #[trigger] at[n]) && line_at(query, at[n]) == *lines[n]
+    &&& forall|e: int| #[trigger] is_line(query, e) ==> at.contains(e)
+    &&& forall|n: int| 0 <= n < at.len() ==> used[n] == !is_test(query, #[trigger] at[n])
+}
+
+/// What `Lowering::events` returns is of the lines of the query so: its filters, keys and
+/// conditions are the tests of it, sorted (`sorting::is_sorted`), and `definitions` used just the
+/// lines that assign a placeholder. This is what [`lemma_sorted_lines`] asks.
+pub(super) proof fn lemma_events_sorted(l: Lowering, is: Lowering, query: Query, r: Events)
+    requires
+        are_sorted(l, is, query.events@, r),
+        plain_lines(query),
+        one_each(l, query),
+    ensures
+        exists|mid: Lowering, lines: Seq<&Part>, used: Seq<bool>, had: Events, at: Seq<int>|
+         #[trigger]
+            is_sorted(mid, is, lines, used, had, r) && #[trigger] sorts_query(
+                query,
+                lines,
+                at,
+                used,
+            ),
+{
+    let (mid, lines, used, had) = choose|
+        mid: Lowering,
+        lines: Seq<&Part>,
+        used: Seq<bool>,
+        had: Events,
+    | #[trigger]
+        sorted_from(l, mid, is, query.events@, lines, used, had, r);
+    let n = query.events@.len() as int;
+    let at = places_of(query, n);
+    lemma_places(query, n);
+    assert forall|k: int| 0 <= k < at.len() implies is_line(query, #[trigger] at[k]) && line_at(
+        query,
+        at[k],
+    ) == *lines[k] && used[k] == !is_test(query, at[k]) by {
+        assert(pointed(lines)[k] == *lines[k]);
+        let part = *lines[k];
+        if is_test(query, at[k]) {
+            if used[k] {
+                let (name, other) = choose|name: Text, other: Part| #[trigger]
+                    says_side(part, name, other);
+                assert(sides(part).len() > 0);
+            }
+        } else {
+            let (x, path) = defined(part)->Some_0;
+            assert(defines(query, at[k], x));
+            let input = input_of(l, path.of@)->Some_0 as usize;
+            if let Kind::Compare(a, _, b, _) = part.is {
+                let other = if a.is is Variable {
+                    *b
+                } else {
+                    *a
+                };
+                assert(says_side(part, x, other));
+            }
+            assert(gives_field(l, *lines[k], x, input));
+        }
+    }
+    assert(sorts_query(query, lines, at, used));
+}
+
 /// The rule of two events that share an address, one of them a login: `$e1.principal.ip = $ip`,
 /// `$e2.principal.ip = $ip` and a test of `$e1.metadata.event_type`, in this order. Each line is
-/// plain, so the theorems are of it.
-proof fn lemma_ordinary(query: Query, a: Path, b: Path, login: Part, ip: Text)
+/// plain, so the theorems are of it, and [`lemma_events_sorted`] too, where the two events are inputs.
+proof fn lemma_ordinary(l: Lowering, query: Query, a: Path, b: Path, login: Part, ip: Text)
     requires
         query.events@.len() == 3,
         forall|i: int| 0 <= i < 3 ==> (#[trigger] query.events@[i]).says is Part,
@@ -1570,8 +1700,13 @@ proof fn lemma_ordinary(query: Query, a: Path, b: Path, login: Part, ip: Text)
         line_at(query, 2) == login,
         login.is matches Kind::Compare(left, Sign::Eq, right, false) && left.is is Field
             && right.is is Text,
+        input_of(l, a.of@) matches Some(n) && 0 <= n <= usize::MAX,
+        input_of(l, b.of@) matches Some(n) && 0 <= n <= usize::MAX,
+        input_of(l, ip) is None,
+        !l.outcomes.has(ip),
     ensures
         plain_lines(query),
+        one_each(l, query),
         assigns(query, ip),
         forall|i: int| #[trigger] is_test(query, i) <==> i == 2,
 {

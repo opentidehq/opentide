@@ -11,21 +11,29 @@ use super::spelled::written_of_path;
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
 use vstd::prelude::*;
 
 use super::clauses::written_of;
 use super::compare::Compare;
-use super::expr::conjuncts_of;
 use super::fields::{self, Raw, Source};
+#[cfg(verus_keep_ghost)]
+use super::given::{gives_field, used_told};
 #[cfg(verus_keep_ghost)]
 use super::keyed::{names_part, names_parts};
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::lines::assigned;
 use super::named::Named;
+use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::parts::{children, lemma_pointed_push, lemma_preorder, pointed, preorder};
 #[cfg(verus_keep_ghost)]
 use super::shape::is_a_box;
+#[cfg(verus_keep_ghost)]
+use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
 use super::whole::{Made, Whole, is_plan_of, is_whole, lemma_made, taken_by};
 use super::{Lowering, Matched, walk};
@@ -247,21 +255,41 @@ impl Lowering<'_, '_> {
                 .push(fields::Input::new("", Source::Events, parts.at));
         }
     }
-
-    pub(super) fn is_event_variable(&self, name: &str) -> bool {
-        self.input_named(name).is_some()
-    }
 }
 
 /// The variables an expression names that are not fields.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        part.is is Field ==> r@.len() == 0,
+)]
 pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
-    walk(part)
-        .filter_map(|p| match &p.is {
-            Kind::Variable(name) => Some(name.clone()),
-            _ => None,
-        })
-        .collect()
+    let mut parts = Vec::new();
+    parts_of(part, &mut parts);
+    let mut names: Vec<String> = Vec::new();
+    let mut n = 0;
+    proof! {
+        assert(pointed(parts@) =~= preorder(*part));
+        lemma_preorder(*part);
+        if part.is is Field {
+            assert(children(*part) =~= Seq::empty());
+            assert(preorder(*part) =~= seq![*part]);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts@.len(),
+            pointed(parts@) == preorder(*part),
+            part.is is Field ==> preorder(*part) == seq![*part] && names@.len() == 0,
+        decreases parts@.len() - n,
+    ))]
+    while n < parts.len() {
+        proof! { assert(pointed(parts@)[n as int] == *parts@[n as int]); }
+        if let Kind::Variable(name) = &parts[n].is {
+            names.push(name.clone());
+        }
+        n += 1;
+    }
+    names
 }
 
 /// The name of a bare `$x`.
@@ -657,18 +685,44 @@ impl Lowering<'_, '_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// The conditions of `events`, sorted into filters, keys and the rest.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            are_sorted(*old(self), *final(self), parts.events@, r),
+    )]
     pub(super) fn events<'p>(&mut self, parts: &'p Query) -> Events<'p> {
         let mut out = Events {
-            filters: self.inputs.iter().map(|_| Vec::new()).collect(),
-            bound: self.inputs.iter().map(|_| Vec::new()).collect(),
+            filters: Vec::new(),
+            bound: Vec::new(),
             pairs: Vec::new(),
             wheres: Vec::new(),
         };
-        let mut conjuncts: Vec<&Part> = Vec::new();
-        for statement in &parts.events {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= self.inputs@.len(),
+                *self == *old(self),
+            decreases self.inputs@.len() - n,
+        ))]
+        while n < self.inputs.len() {
+            out.filters.push(Vec::new());
+            out.bound.push(Vec::new());
+            n += 1;
+        }
+        let mut conjuncts: Vec<&'p Part> = Vec::new();
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts.events@.len(),
+                self.inputs == old(self).inputs,
+                self.outcomes == old(self).outcomes,
+                pointed(conjuncts@) == all_conjuncts(parts.events@, n as int),
+            decreases parts.events@.len() - n,
+        ))]
+        while n < parts.events.len() {
+            let statement = &parts.events[n];
             match &statement.says {
                 Says::Cross(_) => {
                     self.session.stage(statement.at);
@@ -681,14 +735,120 @@ impl Lowering<'_, '_> {
                 Says::Outer(_) => self.session.stage(statement.at),
                 // The lines of a section are one `and`, so an `and` written on
                 // one of them is a part of the same chain.
-                Says::Part(expr) => conjuncts.extend(conjuncts_of(expr)),
+                Says::Part(expr) => add_conjuncts(expr, &mut conjuncts),
             }
+            n += 1;
         }
-        for conjunct in &conjuncts {
-            self.tell(conjunct, 0);
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= conjuncts@.len(),
+                self.inputs == old(self).inputs,
+                self.outcomes == old(self).outcomes,
+            decreases conjuncts@.len() - n,
+        ))]
+        while n < conjuncts.len() {
+            self.tell(conjuncts[n], 0);
+            n += 1;
         }
+        proof_decl! { let ghost from = *self; }
         let used = self.definitions(parts, &conjuncts, &mut out);
+        proof_decl! { let ghost (mid, had) = (*self, out); }
+        proof! {
+            assert forall|c: int, name: Text, input: usize| 0 <= c < conjuncts@.len() && #[trigger] gives_field(
+                *old(self), *conjuncts@[c], name, input) implies used@[c] by {
+                assert(gives_field(from, *conjuncts@[c], name, input));
+            }
+            assert(used_told(*old(self), conjuncts@, used@));
+        }
         self.sort_lines(&conjuncts, &used, &mut out);
+        proof! {
+            assert(sorted_from(*old(self), mid, *self, parts.events@, conjuncts@, used@, had, out));
+        }
         out
+    }
+}
+
+verus! {
+
+/// The lines that a part is: those of an `and`, or the part.
+pub(super) open spec fn conjuncts(part: Part) -> Seq<Part> {
+    match part.is {
+        Kind::And(of) => of@,
+        _ => seq![part],
+    }
+}
+
+/// The lines of the first `n` statements of `events`, an `and` as its parts.
+pub(super) open spec fn all_conjuncts(events: Seq<Line>, n: int) -> Seq<Part>
+    decreases n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else {
+        all_conjuncts(events, n - 1) + match events[n - 1].says {
+            Says::Part(part) => conjuncts(part),
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// Whether some lines are those of `events`, the ones `used` are its definitions
+/// ([`used_told`]), and the others were sorted into what `r` has more than `had`.
+pub(super) open spec fn sorted_from(
+    l: Lowering,
+    mid: Lowering,
+    is: Lowering,
+    events: Seq<Line>,
+    lines: Seq<&Part>,
+    used: Seq<bool>,
+    had: Events,
+    r: Events,
+) -> bool {
+    &&& pointed(lines) == all_conjuncts(events, events.len() as int)
+    &&& used_told(l, lines, used)
+    &&& is_sorted(mid, is, lines, used, had, r)
+}
+
+/// Whether `r` is the lines of `events`, sorted.
+pub(super) open spec fn are_sorted(
+    l: Lowering,
+    is: Lowering,
+    events: Seq<Line>,
+    r: Events,
+) -> bool {
+    exists|mid: Lowering, lines: Seq<&Part>, used: Seq<bool>, had: Events| #[trigger]
+        sorted_from(l, mid, is, events, lines, used, had, r)
+}
+
+} // verus!
+
+/// Adds the lines that a part is.
+#[verus_spec(
+    ensures
+        pointed(final(out)@) == pointed(old(out)@) + conjuncts(*part),
+)]
+fn add_conjuncts<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
+    proof! { broadcast use lemma_pointed_push; }
+    proof_decl! { let ghost was = pointed(out@); }
+    if let Kind::And(of) = &part.is {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= of@.len(),
+                pointed(out@) =~= was + of@.take(n as int),
+            decreases of@.len() - n,
+        ))]
+        while n < of.len() {
+            proof_decl! { let ghost before = out@; }
+            out.push(&of[n]);
+            proof! { lemma_pointed_push(before, &of@[n as int]); }
+            proof! { assert(of@.take(n + 1) =~= of@.take(n as int).push(of@[n as int])); }
+            n += 1;
+        }
+        proof! { assert(of@.take(n as int) =~= of@); }
+    } else {
+        out.push(part);
+        proof! { assert(pointed(out@) =~= was + seq![*part]); }
     }
 }

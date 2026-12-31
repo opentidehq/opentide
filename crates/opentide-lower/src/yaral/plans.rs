@@ -61,6 +61,7 @@ use super::shape::{INPUTS, filtered, is_tall, mapped, stages, too_tall, whole_bo
 #[cfg(verus_keep_ghost)]
 use super::sifted::sets_turned;
 use super::sliding::far_end;
+use super::sorting::filtered_on;
 #[cfg(verus_keep_ghost)]
 use super::steps::{is_over, is_step, same_keys, set_members};
 use super::tail::{After, has_column, is_true};
@@ -76,18 +77,68 @@ use crate::made::{dressed, nodes::is_node, plainly, says_plan};
 use crate::told::{gives, worth};
 use crate::words::{BoxRows, MissingKey, OnEmpty, Truth};
 
+verus! {
+
+/// Whether each input has the filters that it had, at their places, and maybe more behind them,
+/// and nothing else of the lines has changed.
+pub(super) open spec fn only_filters(was: Events, is: Events) -> bool {
+    &&& is == (Events { filters: is.filters, ..was })
+    &&& is.filters@.len() == was.filters@.len()
+    &&& forall|k: int|
+        #![trigger is.filters@[k]]
+        #![trigger was.filters@[k]]
+        0 <= k < was.filters@.len() ==> was.filters@[k]@.is_prefix_of(is.filters@[k]@)
+}
+
+} // verus!
+
+#[verus_verify]
 impl Lowering<'_, '_> {
     /// The zero value filters of the match variables.
-    // unproved(pending #5246)
+    #[verus_spec(
+        ensures
+            only_filters(*old(events), *final(events)),
+    )]
     pub(super) fn zero_filters(&mut self, parts: &Query, events: &mut Events) {
+        let tests = self.zero_tests(parts);
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= tests@.len(),
+                only_filters(*old(events), *events),
+            decreases tests@.len() - n,
+        ))]
+        while n < tests.len() {
+            proof_decl! { let ghost before = *events; }
+            filtered_on(&mut events.filters, tests[n].0.as_slice(), &tests[n].1);
+            proof! {
+                assert forall|k: int|
+                    #![trigger events.filters@[k]]
+                    #![trigger old(events).filters@[k]]
+                    0 <= k < old(events).filters@.len() implies old(events).filters@[k]@.is_prefix_of(
+                    events.filters@[k]@) by {
+                    assert(before.filters@[k]@.is_prefix_of(events.filters@[k]@));
+                    assert(old(events).filters@[k]@.is_prefix_of(before.filters@[k]@));
+                }
+            }
+            n += 1;
+        }
+    }
+
+    /// The test of each match variable that its value is not the zero value, with the inputs
+    /// that it is a filter of.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn zero_tests(&mut self, parts: &Query) -> Vec<(Vec<usize>, Predicate)> {
+        let mut tests = Vec::new();
         if self.search {
-            return;
+            return tests;
         }
         if self.option(parts, "allow_zero_values").is_some_and(is_true) {
-            return;
+            return tests;
         }
         let Some(at) = parts.matched.first().map(|clause| &clause.at) else {
-            return;
+            return tests;
         };
         let place = self.session.place(*at);
         let keys: Vec<String> = self.keys.iter().cloned().collect();
@@ -117,14 +168,13 @@ impl Lowering<'_, '_> {
                 _ => continue,
             };
             let test = test.from(From::Engine).at(place, &[]);
-            for input in on {
-                if let Some(filters) = events.filters.get_mut(input) {
-                    filters.push(test.again());
-                }
-            }
+            tests.push((on, test));
         }
+        tests
     }
+}
 
+impl Lowering<'_, '_> {
     /// What tells the event or the row of an input from every other one, also in
     /// its copies.
     // unproved(pending #5246)
@@ -259,8 +309,10 @@ impl Lowering<'_, '_> {
     }
 
     /// The zero value filters, as [`Self::zero_filters`] adds them to `events`.
-    // unproved(pending #5246): it claims nothing
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            only_filters(events, r),
+    )]
     fn with_zeros<'p>(&mut self, parts: &Query, mut events: Events<'p>) -> Events<'p> {
         self.zero_filters(parts, &mut events);
         events

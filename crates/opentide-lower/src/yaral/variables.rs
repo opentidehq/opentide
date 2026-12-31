@@ -13,50 +13,32 @@
 //! A variable that only absent events have, and that others can make without
 //! them, has a value that no join carries, so the query is a box.
 //!
+//! What is proved: which lines `Lowering::definitions` uses ([`used_told`]), by [`super::given`],
+//! and that `reads_of` has the inputs whose fields a part reads. What it writes for them is not.
+//!
 //! Verus: pending #5246
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use opentide_yaral::reading::{Kind, Part, Query, Sign};
+use opentide_yaral::reading::{Kind, Part, Query};
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
 
-use super::expr::is_literal;
-use super::query::{Events, bare_variable, counted, placeholder_names, said, variables_of};
+use super::given::{Side, Step, both, steps_of};
+#[cfg(verus_keep_ghost)]
+use super::given::{lemma_used, side_right, some_reads, step_right, used_told};
+#[cfg(verus_keep_ghost)]
+use super::parts::preorder;
+use super::query::{Events, bare_variable, counted, placeholder_names, said};
 use super::{Ctx, Lowering, Placeholder, walk};
 
-/// A condition read as the definition of a variable: `$name = other`.
-struct Side<'p> {
-    /// The place of the condition in the list.
-    condition: usize,
-    name: String,
-    other: &'p Part,
-    /// The variables that `other` reads.
-    by: Vec<String>,
-    /// The inputs whose fields `other` reads.
-    fields: BTreeSet<usize>,
-}
-
-/// What a condition that defines a variable is on one input.
-struct Step {
-    side: usize,
-    input: usize,
-    /// Whether it gives the variable there. Else the input has the variable
-    /// already, and this is a test of it.
-    gives: bool,
-}
-
+#[verus_verify]
 impl Lowering<'_, '_> {
-    /// Binds the variables of `events`, `$x = $e.field`, and finds the events
-    /// that may be absent, which the conditions are read by. Which conditions
-    /// were definitions.
-    // unproved(pending #5246)
-    pub(super) fn definitions(
-        &mut self,
-        parts: &Query,
-        conditions: &[&Part],
-        out: &mut Events,
-    ) -> Vec<bool> {
-        let sides = self.sides(conditions);
-        let steps = self.steps(&sides);
+    /// Gives the variables to the inputs, and finds the events that may be absent.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn give(&mut self, parts: &Query, sides: &[Side], steps: &[Step]) {
         for step in steps.iter().filter(|step| step.gives) {
             if let Some(side) = sides.get(step.side) {
                 let found = self.placeholders.or_default(side.name.clone());
@@ -64,24 +46,32 @@ impl Lowering<'_, '_> {
                 found.by.insert(step.input, side.condition);
             }
         }
-        self.kinds_of(&sides);
+        self.kinds_of(sides);
         self.find_optional(parts);
         let optional = &self.optional;
         for found in self.placeholders.values_mut() {
             found.inputs.sort_by_key(|input| optional.contains(input));
         }
-        self.find_apart(parts, &sides);
-        let mut used = vec![false; conditions.len()];
-        for step in &steps {
+        self.find_apart(parts, sides);
+    }
+
+    /// Writes the column of each variable that a step gives, and the test of each other step.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn define_all(
+        &mut self,
+        conditions: &[&Part],
+        sides: &[Side],
+        steps: &[Step],
+        out: &mut Events,
+    ) {
+        for step in steps {
             let Some(side) = sides.get(step.side) else {
                 continue;
             };
             let Some(condition) = conditions.get(side.condition) else {
                 continue;
             };
-            if let Some(used) = used.get_mut(side.condition) {
-                *used |= !side.fields.is_empty() || self.settles(step.input, condition);
-            }
             if step.gives {
                 self.define(side, step.input, condition, out);
             } else {
@@ -91,85 +81,119 @@ impl Lowering<'_, '_> {
                 }
             }
         }
+    }
+
+    /// Binds the variables of `events`, `$x = $e.field`, and finds the events
+    /// that may be absent, which the conditions are read by. Which conditions
+    /// were definitions.
+    #[verus_spec(r =>
+        ensures
+            used_told(*old(self), conditions@, r@),
+    )]
+    pub(super) fn definitions(
+        &mut self,
+        parts: &Query,
+        conditions: &[&Part],
+        out: &mut Events,
+    ) -> Vec<bool> {
+        proof_decl! { let ghost was = *self; }
+        let sides = self.sides(conditions);
+        let steps = steps_of(&sides, self.inputs.len(), &self.outcomes);
+        self.give(parts, &sides, &steps);
+        proof! {
+            assert forall|n: int| 0 <= n < sides@.len() implies #[trigger] sides@[n].condition
+                < conditions@.len() && btree_set_inv(&sides@[n].fields) by {
+                assert(side_right(was, conditions@, sides@[n]));
+            }
+            assert forall|k: int| 0 <= k < steps@.len() implies (#[trigger] steps@[k]).side
+                < sides@.len() by {
+                assert(step_right(sides@, steps@.take(k), steps@[k]));
+            }
+        }
+        let used = self.used_by(conditions, &sides, &steps);
+        self.define_all(conditions, &sides, &steps, out);
+        proof! {
+            assert(used@.len() == used.len());
+            lemma_used(was, conditions@, sides@, steps@, used@);
+        }
         used
     }
 
-    /// What each condition may define, and by what.
-    // unproved(pending #5246)
-    fn sides<'p>(&self, conditions: &[&'p Part]) -> Vec<Side<'p>> {
-        let mut sides = Vec::new();
-        for (condition, part) in conditions.iter().enumerate() {
-            let Kind::Compare(left, Sign::Eq, right, false) = &part.is else {
-                continue;
-            };
-            for (side, other) in [(left, right), (right, left)] {
-                let Some(name) = bare_variable(side) else {
-                    continue;
-                };
-                let by = placeholder_names(other);
-                if self.is_event_variable(&name)
-                    || self.outcomes.contains(&name)
-                    || is_literal(other)
-                    || by.contains(&name)
-                {
-                    continue;
-                }
-                let fields = self.fields_of(other);
-                sides.push(Side {
-                    condition,
-                    name,
-                    other,
-                    by,
-                    fields,
-                });
-            }
+    /// Whether a condition on variables that is said of `input`, and of the others
+    /// that have them all, needs no other: the input has to be there, or where
+    /// none of those is there, one of the variables has no value.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn settles(&self, input: usize, condition: &Part) -> bool {
+        if !self.optional.contains(&input) {
+            return true;
         }
-        sides
+        let on = self.having_all(condition);
+        placeholder_names(condition)
+            .iter()
+            .filter_map(|name| self.placeholders.get(name))
+            .any(|found| found.inputs.iter().all(|of| on.contains(of)))
     }
 
-    /// Which condition gives which variable to which input, or tests it there,
-    /// each after those that it reads.
-    // unproved(pending #5246)
-    fn steps(&self, sides: &[Side]) -> Vec<Step> {
-        let mut readers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        // The sides to look at, on which input: again once it has a variable
-        // that the side reads.
-        let mut open: BTreeSet<(usize, usize)> = BTreeSet::new();
-        for (n, side) in sides.iter().enumerate() {
-            for name in &side.by {
-                readers.entry(name).or_default().push(n);
-            }
-            open.extend(side.fields.iter().map(|input| (n, *input)));
-        }
-        let mut held: BTreeSet<(&str, usize)> = BTreeSet::new();
-        let mut said: BTreeSet<(usize, usize)> = BTreeSet::new();
-        let mut steps = Vec::new();
-        while let Some((n, input)) = open.pop_first() {
-            let Some(side) = sides.get(n) else {
-                continue;
-            };
-            // An outcome is of no event.
-            let known = side.fields.iter().all(|of| *of == input)
-                && side.by.iter().all(|name| {
-                    held.contains(&(name.as_str(), input)) || self.outcomes.contains(name)
-                });
-            if !known || !said.insert((side.condition, input)) {
-                continue;
-            }
-            let gives = held.insert((&side.name, input));
-            steps.push(Step {
-                side: n,
-                input,
-                gives,
-            });
-            if gives {
-                let readers = readers.get(side.name.as_str()).into_iter().flatten();
-                open.extend(readers.map(|reader| (*reader, input)));
+    /// The inputs an expression reads: those of its fields, and one that has
+    /// each variable: the same for all, but not one that may be absent where
+    /// each variable is also of one that has to be there.
+    #[verus_spec(r =>
+        ensures
+            btree_set_inv(&r),
+            forall|i: usize| #[trigger] some_reads(*self, preorder(*part), i) ==> r@.contains(i),
+    )]
+    pub(super) fn reads_of(&self, part: &Part) -> BTreeSet<usize> {
+        let fields = self.fields_of(part);
+        let others = self.reads_beside(part, &fields);
+        let all = both(&fields, &others);
+        proof! {
+            assert forall|i: usize| #[trigger] some_reads(*self, preorder(*part), i) implies all@.contains(i) by {
+                assert(fields@.contains(i));
             }
         }
-        steps
+        all
     }
 
+    /// The inputs that an expression reads variables of, beside those of its fields.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    fn reads_beside(&self, part: &Part, fields: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut reads = fields.clone();
+        let names = placeholder_names(part);
+        if reads.is_empty()
+            && names
+                .iter()
+                .any(|name| self.placeholders.contains_key(name))
+        {
+            let one = self.having_all(part).into_iter().next();
+            reads.extend(one.filter(|input| self.settles(*input, part)));
+        }
+        for found in names.iter().filter_map(|name| self.placeholders.get(name)) {
+            if !found.inputs.iter().any(|input| reads.contains(input)) {
+                reads.extend(found.inputs.first());
+            }
+        }
+        reads
+    }
+
+    /// The inputs that a condition which reads no field is said of: one that has
+    /// to be there, or else each that it can be said of.
+    // unproved(pending #5246): it claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn said_of(&self, part: &Part) -> Vec<usize> {
+        let mut on = self.having_all(part);
+        if on
+            .first()
+            .is_some_and(|first| !self.optional.contains(first))
+        {
+            on.truncate(1);
+        }
+        on
+    }
+}
+
+impl Lowering<'_, '_> {
     /// Marks a variable that only events have that may be absent, where one of
     /// its definitions can have a value without any of them. It has that value
     /// there, and no event gives it. That is seen only where something else
@@ -205,21 +229,6 @@ impl Lowering<'_, '_> {
                 found.apart = true;
             }
         }
-    }
-
-    /// Whether a condition on variables that is said of `input`, and of the others
-    /// that have them all, needs no other: the input has to be there, or where
-    /// none of those is there, one of the variables has no value.
-    // unproved(pending #5246)
-    pub(super) fn settles(&self, input: usize, condition: &Part) -> bool {
-        if !self.optional.contains(&input) {
-            return true;
-        }
-        let on = self.having_all(condition);
-        placeholder_names(condition)
-            .iter()
-            .filter_map(|name| self.placeholders.get(name))
-            .any(|found| found.inputs.iter().all(|of| on.contains(of)))
     }
 
     /// What the variables hold: their type, their zero value and whether a
@@ -270,17 +279,6 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The inputs whose fields or columns a part reads itself.
-    // unproved(pending #5246)
-    pub(super) fn fields_of(&self, part: &Part) -> BTreeSet<usize> {
-        let mut found = Vec::new();
-        variables_of(part, &mut found);
-        found
-            .iter()
-            .filter_map(|(name, _)| self.input_named(name))
-            .collect()
-    }
-
     /// The inputs that have every variable a part reads, those that have to be
     /// there first. Every input, where it reads none.
     // unproved(pending #5246)
@@ -299,29 +297,6 @@ impl Lowering<'_, '_> {
         on
     }
 
-    /// The inputs an expression reads: those of its fields, and one that has
-    /// each variable: the same for all, but not one that may be absent where
-    /// each variable is also of one that has to be there.
-    // unproved(pending #5246)
-    pub(super) fn reads_of(&self, part: &Part) -> BTreeSet<usize> {
-        let mut reads = self.fields_of(part);
-        let names = placeholder_names(part);
-        if reads.is_empty()
-            && names
-                .iter()
-                .any(|name| self.placeholders.contains_key(name))
-        {
-            let one = self.having_all(part).into_iter().next();
-            reads.extend(one.filter(|input| self.settles(*input, part)));
-        }
-        for found in names.iter().filter_map(|name| self.placeholders.get(name)) {
-            if !found.inputs.iter().any(|input| reads.contains(input)) {
-                reads.extend(found.inputs.first());
-            }
-        }
-        reads
-    }
-
     /// The inputs that a part has to have an event of to have a value, one of each
     /// set: that of a field, and any that has the variable.
     // unproved(pending #5246)
@@ -334,20 +309,6 @@ impl Lowering<'_, '_> {
             }
         }
         needs
-    }
-
-    /// The inputs that a condition which reads no field is said of: one that has
-    /// to be there, or else each that it can be said of.
-    // unproved(pending #5246)
-    pub(super) fn said_of(&self, part: &Part) -> Vec<usize> {
-        let mut on = self.having_all(part);
-        if on
-            .first()
-            .is_some_and(|first| !self.optional.contains(first))
-        {
-            on.truncate(1);
-        }
-        on
     }
 }
 

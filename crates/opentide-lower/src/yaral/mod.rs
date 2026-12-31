@@ -64,6 +64,7 @@ mod found_events;
 mod found_groups;
 mod funcs;
 mod gathering;
+mod given;
 #[cfg(verus_keep_ghost)]
 mod group_row;
 #[cfg(verus_keep_ghost)]
