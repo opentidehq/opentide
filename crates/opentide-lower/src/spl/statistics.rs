@@ -128,7 +128,7 @@ impl Lowering<'_> {
         Table::of(plan, columns, order)
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): what `counted` leaves: aggregates that read an order, percentiles and spreads
     pub(super) fn stats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let name = of.name.as_str();
         let Does::Counts(counts) = &of.does else {
@@ -164,7 +164,7 @@ impl Lowering<'_> {
         Ok(after)
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
     pub(super) fn eventstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -182,7 +182,7 @@ impl Lowering<'_> {
     }
 
     /// Aggregates beside each row. A row without a key has none.
-    // unproved(pending #5244)
+    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows
     fn windowed(
         &mut self,
         names: &[String],
@@ -230,7 +230,7 @@ impl Lowering<'_> {
         })
     }
 
-    // unproved(pending #5244)
+    // unproved(pending #5244): told::windowed has no window whose rows without a key stay, or that counts rows up to one
     pub(super) fn streamstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Counts(counts) = &of.does else {
             return Err(table);
@@ -276,9 +276,9 @@ impl Lowering<'_> {
     /// `top` and `rare`: the values that are there most, or least.
     #[expect(
         clippy::too_many_lines,
-    // unproved(pending #5244)
         reason = "the options, the counts and their columns"
     )]
+    // unproved(pending #5244): a window of all rows, then groups cut to the first of each
     pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
@@ -394,7 +394,7 @@ impl Lowering<'_> {
 
     /// `tstats`: a `stats` over a data model, or over what the index holds of
     /// each event.
-    // unproved(pending #5244)
+    // unproved(pending #5244): its events are a source of their own, whose window has no lemma beside `search`'s
     pub(super) fn tstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Tstats(tstats) = &of.does else {
             return Err(table);
