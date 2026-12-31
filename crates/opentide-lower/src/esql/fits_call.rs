@@ -74,9 +74,11 @@ pub open spec fn row_called(name: Text, args: nat) -> bool {
         == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name == "trim"@ || name
         == "ltrim"@ || name == "rtrim"@ || name == "md5"@ || name == "sha1"@ || name == "sha256"@
         || name == "mv_count"@ || name == "signum"@ || name == "mv_avg"@ || name == "to_lower"@
-        || name == "to_upper"@)
+        || name == "to_upper"@ || narrows(name))
     ||| args == 2 && (name == "atan2"@ || name == "pow"@ || name == "left"@ || name == "mv_concat"@
-        || name == "right"@ || test_called(name))
+        || name == "right"@ || name == "clamp_max"@ || name == "clamp_min"@ || name == "mv_append"@
+        || test_called(name))
+    ||| args == 3 && name == "clamp"@
     ||| args >= 1 && (name == "concat"@ || name == "coalesce"@)
 }
 
@@ -90,6 +92,34 @@ pub open spec fn test_called(name: Text) -> bool {
 /// casings each of it.
 pub open spec fn takes_lists(name: Text) -> bool {
     name == "coalesce"@ || name == "to_lower"@ || name == "to_upper"@
+}
+
+/// The functions of [`row_called`] whose value is of the type of the call: numbers of a
+/// `double` are doubles.
+pub open spec fn cast_whole(name: Text) -> bool {
+    name == "coalesce"@ || meaning::clamps(name)
+}
+
+/// The functions of [`row_called`] that are null past 32 bits where the call is an
+/// `integer`.
+pub open spec fn narrows(name: Text) -> bool {
+    name == "abs"@ || name == "mv_sum"@
+}
+
+/// The functions of [`row_called`] whose type is their arguments', `null` where each is.
+#[verifier::opaque]
+pub open spec fn typed_as_given(name: Text) -> bool {
+    cast_whole(name) || narrows(name) || name == "mv_append"@
+}
+
+/// The type of a call of [`row_called`] whose row says it gives this, of arguments of these
+/// types.
+pub(super) open spec fn row_type(name: Text, gives: Text, types: Seq<Ty>) -> Ty {
+    if meaning::clamps(name) {
+        meaning::clamped_type(types, given_type(gives, types))
+    } else {
+        given_type(gives, types)
+    }
 }
 
 /// Whether the row of such a function is what the meaning reads as its row, as
@@ -114,15 +144,17 @@ pub(super) open spec fn plain_function(name: Text) -> bool {
             &&& get(t, "bool"@) is None
         }
         &&& forall|types: Seq<Ty>| #[trigger]
-            meaning::call_of(name, types) == given_type(boxed_gives(e), types)
+            meaning::call_of(name, types) == row_type(name, boxed_gives(e), types)
     }
 }
 
 /// What the meaning makes of what the row of such a function gives, where the call is of
-/// this type: a value of `COALESCE` is in the type of the first.
+/// this type: a value of [`cast_whole`] is in that type, and one of [`narrows`] fits it.
 pub open spec fn after_row(name: Text, ty: Ty, v: Value) -> Value {
-    if name == "coalesce"@ {
+    if cast_whole(name) {
         meaning::case_value(ty, v)
+    } else if narrows(name) {
+        meaning::narrow(ty, v)
     } else {
         v
     }
@@ -130,21 +162,22 @@ pub open spec fn after_row(name: Text, ty: Ty, v: Value) -> Value {
 
 /// What the proof of such a call takes of the values it is asked for: the row gives no
 /// list of values that are none, or no list at all but for [`takes_lists`], nor a list of
-/// one or of none, which a column would hold as that value or as null; a `COALESCE` of a
-/// `double` gives a number or none, and no list, which the lowering reads too (`widened`)
-/// and the proof does not; and the engine asked for the function itself, where the row's
+/// one or of none, which a column would hold as that value or as null; one of [`cast_whole`] of
+/// a `double` gives a number or none, and no list, which the lowering reads too (`widened`)
+/// and the proof does not; one of [`narrows`] of an `integer` gives a whole number or none;
+/// and the engine asked for the function itself, where the row's
 /// expression is too large to be written, answers what the call gives.
 #[verifier::opaque]
 pub(super) open spec fn agrees_rows(q: Asked, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (row_called(c.name@, c.args@.len()) ==> {
         let values = meaning::values_to(q, of, c.args@.len());
         let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
-        &&& !takes_lists(c.name@) || (forall|i: int|
-            0 <= i < values.len() ==> !(#[trigger] values[i] is List)) ==> !(given is List)
+        &&& c.name@ == "mv_append"@ || (takes_lists(c.name@) && exists|i: int|
+            0 <= i < values.len() && (#[trigger] values[i] is List)) || !(given is List)
         &&& meaning::held(given) == given
-        &&& c.name@ == "coalesce"@ && meaning::type_of(q.cols, of) is Double ==> scalar_number(
-            given,
-        )
+        &&& narrows(c.name@) && meaning::type_of(q.cols, of) is Int ==> given is Int
+            || given is Missing
+        &&& cast_whole(c.name@) && meaning::type_of(q.cols, of) is Double ==> scalar_number(given)
         &&& answer(q.env, meaning::upper(c.name@), values) == after_row(
             c.name@,
             meaning::type_of(q.cols, of),
@@ -290,7 +323,7 @@ pub(super) open spec fn proved_name(name: Text, args: Seq<Expr>) -> bool {
                 #[trigger] args[i],
             )
             // Elasticsearch works out a constant before it reads a row.
-        &&& name == "coalesce"@ ==> exists|i: int|
+        &&& typed_as_given(name) ==> exists|i: int|
             0 <= i < args.len() && !meaning::row_free(#[trigger] args[i])
     }
     ||| rounding_proved(name, args)

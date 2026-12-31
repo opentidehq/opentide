@@ -13,6 +13,7 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
+use super::arithmetic::narrowed;
 use super::case_proof::first_known;
 use super::expr::{Lower, Stands};
 use super::expr_proof::{lemma_as_value, lemma_as_value_here, lemma_bare_plain};
@@ -23,8 +24,8 @@ use super::fits::{
 };
 use super::fits_call::{
     after_row, agrees_call_types, agrees_calls, agrees_rows, box_row, boxed_gives, call_pending,
-    pending_name, plain_box_row, plain_function, plain_operator, proved_name, row_called, row_for,
-    row_of_operator, takes_lists, test_called,
+    cast_whole, narrows, pending_name, plain_box_row, plain_function, plain_operator, proved_name,
+    row_called, row_for, row_of_operator, row_type, takes_lists, test_called, typed_as_given,
 };
 use super::meaning::{self, Asked};
 use super::once::{held_as, holding, lemma_held, once_name, premises};
@@ -413,13 +414,16 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
             &&& pending_name(name)
             &&& name.len() > 0 && name[0] != '?'
             &&& name != "case"@ && !meaning::is_full_text(name)
-            &&& name != "abs"@ && name != "mv_sum"@ && name != "mv_min"@ && name != "mv_max"@
+            &&& name != "mv_min"@ && name != "mv_max"@
             &&& forall|each: bool, gives: Ty| #[trigger]
-                meaning::call_single(name, each, gives) == (!takes_lists(name) || each)
+                meaning::call_single(name, each, gives) == (name != "mv_append"@ && (!takes_lists(
+                    name,
+                ) || each))
             &&& forall|types: Seq<Ty>|
-                name != "coalesce"@ ==> !(#[trigger] meaning::call_of(name, types) is Null)
+                !typed_as_given(name) ==> !(#[trigger] meaning::call_of(name, types) is Null)
         },
 {
+    reveal(typed_as_given);
     reveal_strlit("acos");
     reveal_strlit("asin");
     reveal_strlit("atan");
@@ -470,6 +474,18 @@ pub(super) proof fn lemma_row_called(name: Text, args: nat)
     reveal_strlit("to_upper");
     reveal_strlit("abs");
     reveal_strlit("mv_sum");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_strlit("mv_append");
+    reveal_strlit("split");
+    reveal_strlit("mv_dedupe");
+    reveal_strlit("mv_intersection");
+    reveal_strlit("mv_difference");
+    reveal_strlit("mv_union");
+    reveal_strlit("mv_sort");
+    reveal_strlit("mv_slice");
+    reveal_strlit("field_extract");
     reveal_strlit("mv_min");
     reveal_strlit("mv_max");
     reveal_strlit("contains");
@@ -493,19 +509,74 @@ proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
             let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
             let ty = meaning::type_of(q.cols, of);
             &&& meaning::value(q, of) == after_row(c.name@, ty, given)
-            &&& !takes_lists(c.name@) || (forall|i: int|
-                0 <= i < values.len() ==> !(#[trigger] values[i] is List)) ==> !(given is List)
-            &&& c.name@ == "coalesce"@ && ty is Double ==> scalar_number(given)
+            &&& c.name@ == "mv_append"@ || (takes_lists(c.name@) && exists|i: int|
+                0 <= i < values.len() && (#[trigger] values[i] is List)) || !(given is List)
+            &&& narrows(c.name@) && ty is Int ==> given is Int || given is Missing
+            &&& cast_whole(c.name@) && ty is Double ==> scalar_number(given)
             &&& answer(q.env, meaning::upper(c.name@), values) == meaning::value(q, of)
         }),
 {
-    if c.name@ == "coalesce"@ {
+    if cast_whole(c.name@) || narrows(c.name@) {
         lemma_call_types(q, of, c);
     }
-    lemma_row_called(c.name@, c.args@.len());
+    let n = c.args@.len();
+    lemma_row_called(c.name@, n);
     lemma_call_value(q, of, c);
-    reveal(meaning::called);
+    lemma_called_row(
+        q,
+        c,
+        meaning::values_to(q, of, n),
+        meaning::argument_types(q, c),
+        meaning::argument_ids(q, c),
+    );
     reveal(agrees_rows);
+}
+
+/// What the meaning of such a call is where the row gives what a column holds.
+#[verifier::spinoff_prover]
+proof fn lemma_called_row(q: Asked, c: Call, args: Seq<Value>, types: Seq<Ty>, ids: Seq<Text>)
+    requires
+        c.kind is Scalar,
+        row_called(c.name@, c.args@.len()),
+        args.len() == c.args@.len(),
+        types.len() == args.len(),
+    ensures
+        ({
+            let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, args);
+            meaning::held(given) == given ==> meaning::called(q, c, args, types, ids) == after_row(
+                c.name@,
+                meaning::call_of(c.name@, types),
+                given,
+            )
+        }),
+{
+    hide(meaning::by_row);
+    hide(meaning::case_value);
+    hide(meaning::narrow);
+    lemma_row_called(c.name@, c.args@.len());
+    if narrows(c.name@) {
+        lemma_type_of_one(c.name@, types);
+    }
+    reveal(meaning::called);
+}
+
+/// The type of a call of [`narrows`] is its argument's.
+proof fn lemma_type_of_one(name: Text, types: Seq<Ty>)
+    requires
+        narrows(name),
+        types.len() == 1,
+    ensures
+        meaning::call_of(name, types) == types[0],
+{
+    reveal_strlit("abs");
+    reveal_strlit("mv_sum");
+    reveal_strlit("case");
+    reveal_strlit("round");
+    reveal_strlit("clamp");
+    reveal_strlit("clamp_max");
+    reveal_strlit("clamp_min");
+    reveal_with_fuel(first_known, 2);
+    lemma_first_is_known(types);
 }
 
 /// The types of a call's arguments, as its type is asked for and as its value is.
@@ -531,8 +602,10 @@ proof fn lemma_call_types(q: Asked, of: Expr, c: Call)
 /// Whether a term is what is written around the row of a call of this type, or around the
 /// box of the function.
 pub(super) open spec fn around_row(name: Text, ty: Ty, made: Term, r: Term) -> bool {
-    if name == "coalesce"@ && ty is Double {
+    if cast_whole(name) && ty is Double {
         widened_of(made, r)
+    } else if narrows(name) && ty is Int {
+        narrowed(r, made)
     } else {
         r == made
     }
@@ -562,9 +635,9 @@ pub(super) proof fn lemma_row_call(
         get(r.term.formal(), "field"@) is None,
         boxed || !test_called(name) ==> get(r.term.formal(), "bool"@) is None,
         !boxed ==> row_unwraps(row_for(name)->0, given, r.term),
-        r.ty == given_type(boxed_gives(row_for(name)->0), types_of(given)),
-        r.one == (!takes_lists(name) || forall|i: int|
-            0 <= i < given.len() ==> (#[trigger] given[i]).one),
+        r.ty == row_type(name, boxed_gives(row_for(name)->0), types_of(given)),
+        r.one == (name != "mv_append"@ && (!takes_lists(name) || forall|i: int|
+            0 <= i < given.len() ==> (#[trigger] given[i]).one)),
         boxed ==> forall|x: means::Term| #[trigger]
             says_term(made.formal(), x) ==> asks(
                 x,
@@ -766,9 +839,9 @@ proof fn lemma_row_shaped(l: Lower<'_>, r: Val, of: Expr, c: Call, given: Seq<Va
         typed(cols_of(l.env), of),
         gives_each(l, given, c.args@, stands),
         forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i]),
-        r.ty == given_type(boxed_gives(row_for(c.name@)->0), types_of(given)),
-        r.one == (!takes_lists(c.name@) || forall|i: int|
-            0 <= i < given.len() ==> (#[trigger] given[i]).one),
+        r.ty == row_type(c.name@, boxed_gives(row_for(c.name@)->0), types_of(given)),
+        r.one == (c.name@ != "mv_append"@ && (!takes_lists(c.name@) || forall|i: int|
+            0 <= i < given.len() ==> (#[trigger] given[i]).one)),
         get(r.term.formal(), "const"@) is None,
         get(r.term.formal(), "field"@) is None,
     ensures
@@ -816,8 +889,8 @@ proof fn lemma_row_call_worth(
         !boxed ==> row_worth(row_for(c.name@)->0, given, made),
         around_row(c.name@, r.ty, made, r.term),
         r.ty == meaning::type_of(q.cols, of),
-        r.one == (!takes_lists(c.name@) || forall|i: int|
-            0 <= i < given.len() ==> (#[trigger] given[i]).one),
+        r.one == (c.name@ != "mv_append"@ && (!takes_lists(c.name@) || forall|i: int|
+            0 <= i < given.len() ==> (#[trigger] given[i]).one)),
         fits(l, q, w, at),
         covered(q, stands.choosing, of),
         steady(q, stands, of),
@@ -854,7 +927,7 @@ proof fn lemma_row_call_worth(
         meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values)
     };
     assert(stays_worth(w, made, at, first));
-    if c.name@ == "coalesce"@ && ty is Double {
+    if cast_whole(c.name@) && ty is Double {
         assert(scalar_number(first));
         assert(meaning::as_double(first) == meaning::value(q, of));
         assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(

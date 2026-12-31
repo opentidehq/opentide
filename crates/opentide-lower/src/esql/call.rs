@@ -27,8 +27,8 @@ use super::fits::{
 };
 #[cfg(verus_keep_ghost)]
 use super::fits_call::{
-    box_row, esql_says, pending_name, plain_function, plain_operator, plain_signature, proved_name,
-    rounding_rows, row_called, takes_lists, test_called,
+    box_row, esql_says, narrows, pending_name, plain_function, plain_operator, plain_signature,
+    proved_name, rounding_rows, row_called, takes_lists, test_called,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -355,16 +355,24 @@ impl Lower<'_> {
             None => ("", None),
         };
         let ty = type_given(gives, &values);
-        let one = !is_takes_lists(function) || all_one(&values);
+        let ty = if is_clamp(function) {
+            clamped(&values, ty)
+        } else {
+            ty
+        };
+        let one = function != "mv_append" && (!is_takes_lists(function) || all_one(&values));
         proof_decl! { let ghost asked = filled is None; }
         let term = match filled {
             Some(of) => of,
             None => boxed_call(function, values),
         };
         proof_decl! { let ghost made = term; }
-        // Its later values are in the type of the first (`meaning::case_value`).
-        let term = if function == "coalesce" && matches!(ty, Ty::Double) {
+        // Each value is in the type of the call (`meaning::case_value`), and an `integer`
+        // has 32 bits.
+        let term = if (function == "coalesce" || is_clamp(function)) && matches!(ty, Ty::Double) {
             widened(term)
+        } else if is_narrowed(function) && matches!(ty, Ty::Int) {
+            within_32_bits(term)
         } else {
             term
         };
@@ -372,6 +380,7 @@ impl Lower<'_> {
         proof! {
             reveal_strlit("function");
             reveal_strlit("coalesce");
+            reveal_strlit("mv_append");
             assert(plain_function(function@));
             if all_proved(args@) && proved_name(function@, args@) {
                 lemma_row_call(*old(self), made, r, function@, args@, given, asked, stands);
@@ -495,12 +504,6 @@ impl Lower<'_> {
             ty
         };
         let term = bound(term, held);
-        // Of `integer`s these two may leave 32 bits.
-        let term = if (name == "abs" || name == "mv_sum") && matches!(ty, Ty::Int) {
-            within_32_bits(term)
-        } else {
-            term
-        };
         Val { term, ty, one }
     }
 
@@ -671,6 +674,10 @@ fn is_row_called(name: &str, args: usize) -> bool {
         reveal_strlit("coalesce");
         reveal_strlit("to_lower");
         reveal_strlit("to_upper");
+        reveal_strlit("clamp");
+        reveal_strlit("clamp_max");
+        reveal_strlit("clamp_min");
+        reveal_strlit("mv_append");
     }
     args == 1
         && (name == "acos"
@@ -694,15 +701,98 @@ fn is_row_called(name: &str, args: usize) -> bool {
             || name == "signum"
             || name == "mv_avg"
             || name == "to_lower"
-            || name == "to_upper")
+            || name == "to_upper"
+            || is_narrowed(name))
         || args == 2
             && (name == "atan2"
                 || name == "pow"
                 || name == "left"
                 || name == "mv_concat"
                 || name == "right"
+                || name == "clamp_max"
+                || name == "clamp_min"
+                || name == "mv_append"
                 || is_test_called(name))
+        || args == 3 && name == "clamp"
         || args >= 1 && (name == "concat" || name == "coalesce")
+}
+
+/// Whether a function keeps a value between two others ([`meaning::clamps`]).
+#[verus_spec(r =>
+    ensures
+        r == meaning::clamps(name@),
+)]
+fn is_clamp(name: &str) -> bool {
+    proof! {
+        reveal_strlit("clamp");
+        reveal_strlit("clamp_max");
+        reveal_strlit("clamp_min");
+    }
+    name == "clamp" || name == "clamp_max" || name == "clamp_min"
+}
+
+/// Whether an `integer` of a function is null past 32 bits ([`narrows`]).
+#[verus_spec(r =>
+    ensures
+        r == narrows(name@),
+)]
+fn is_narrowed(name: &str) -> bool {
+    proof! {
+        reveal_strlit("abs");
+        reveal_strlit("mv_sum");
+    }
+    name == "abs" || name == "mv_sum"
+}
+
+/// The type of numbers kept between two others: the widest of theirs, and of anything
+/// else, the first.
+#[verus_spec(r =>
+    ensures
+        r == meaning::clamped_type(types_of(args@), first),
+)]
+fn clamped(args: &[Val], first: Ty) -> Ty {
+    proof! { reveal(meaning::clamped_type); }
+    if !matches!(first, Ty::Int | Ty::Long | Ty::Unknown) {
+        return first;
+    }
+    let mut unknown = false;
+    let mut long = false;
+    let mut i = 0;
+    proof_decl! { let ghost tys = types_of(args@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            tys == types_of(args@),
+            tys.len() == args@.len(),
+            first is Int || first is Long || first is Unknown,
+            forall|j: int| 0 <= j < i ==> !((#[trigger] tys[j]) is Double),
+            unknown == exists|j: int| 0 <= j < i && (#[trigger] tys[j]) is Unknown,
+            long == exists|j: int| 0 <= j < i && (#[trigger] tys[j]) is Long,
+        decreases args@.len() - i,
+    ))]
+    while i < args.len() {
+        proof! { assert(tys[i as int] == args@[i as int].ty); }
+        match args[i].ty {
+            Ty::Double => {
+                proof! {
+                    reveal(meaning::clamped_type);
+                    assert(tys[i as int] == Ty::Double);
+                }
+                return Ty::Double;
+            }
+            Ty::Unknown => unknown = true,
+            Ty::Long => long = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    if unknown {
+        Ty::Unknown
+    } else if long {
+        Ty::Long
+    } else {
+        first
+    }
 }
 
 /// Whether the row of a function of [`row_called`] is a test ([`test_called`]).
@@ -1358,16 +1448,18 @@ mod tests {
 
     /// What `rows` claims of the functions of `row_called` (`fits_call::plain_function`),
     /// and that the row is all that `row_call` writes, but for a large argument that it
-    /// holds around the row (`row_holding`) and the cast of a `COALESCE` that is a `double`
-    /// (`widened`): nothing is converted or taken from a list.
+    /// holds around the row (`row_holding`), the cast of a `COALESCE` or a `CLAMP` that is a
+    /// `double` (`widened`) and the bounds of an `ABS` or a `MV_SUM` that is an `integer`
+    /// (`within_32_bits`): nothing is converted or taken from a list.
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
-        assert_eq!(names.len(), 29);
+        assert_eq!(names.len(), 33);
         let lists = names_in(spec_fn(include_str!("fits_call.rs"), "takes_lists"));
         let fixed = fixed_types();
-        for name in &names {
-            let args = (1..=2).find(|n| is_row_called(name, *n)).expect("a call");
+        let narrowed = names_in(spec_fn(include_str!("fits_call.rs"), "narrows"));
+        for name in names.iter().chain(&narrowed) {
+            let args = (1..=3).find(|n| is_row_called(name, *n)).expect("a call");
             let row = crate::esql::profile().row("function", name).expect("a row");
             let Lowers::Term(template) = &row.lowers else {
                 panic!("`{name}` is a term");
@@ -1384,6 +1476,10 @@ mod tests {
                     "keyword*"
                 };
                 assert_eq!(gives, own, "{name}");
+            } else if name == "mv_append" {
+                assert_eq!(gives, "same[]", "{name}");
+            } else if name.starts_with("clamp") || narrowed.contains(name) {
+                assert_eq!(gives, "same", "{name}");
             } else {
                 assert!(says_one(gives), "{name}");
                 assert_eq!(

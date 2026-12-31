@@ -57,6 +57,7 @@
 //!   (`ImplicitCasting` of `Analyzer.java`), and [`case_value`] does not know the
 //!   type. Measured on 9.5.6: `CASE(c, x, 1)` of a `double` `x` is 1.0 where `c`
 //!   is false, and `COALESCE(x, 5)` is 5.0 where `x` is null: for a whole number.
+//!   So are the bounds of a `CLAMP`, `CLAMP_MIN` or `CLAMP_MAX` of such a column.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
 //!   holds, which the engine drops there too (`PruneFilters.java`): for a null.
 //! - `SUBSTRING` with a negative length, which fails the whole query where a row
@@ -636,6 +637,28 @@ pub open spec fn has_row(name: Text) -> bool {
     ||| name == "to_ip"@ || name == "to_datetime"@
 }
 
+/// The functions that keep a value between two others.
+pub open spec fn clamps(name: Text) -> bool {
+    name == "clamp"@ || name == "clamp_max"@ || name == "clamp_min"@
+}
+
+/// The type of a call of these: that of the first argument that has one, and of numbers of
+/// more than one type the widest: `CLAMP_MIN(LENGTH(s), 1.5)` is a `double` on 9.5.6.
+#[verifier::opaque]
+pub open spec fn clamped_type(types: Seq<Ty>, first: Ty) -> Ty {
+    if !(first is Int || first is Long || first is Unknown) {
+        first
+    } else if types.contains(Ty::Double) {
+        Ty::Double
+    } else if types.contains(Ty::Unknown) {
+        Ty::Unknown
+    } else if types.contains(Ty::Long) {
+        Ty::Long
+    } else {
+        first
+    }
+}
+
 /// The type a call gives, from the `gives` of its row, for the types of its
 /// arguments. `first` is the type of the first argument that is not a null.
 pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
@@ -649,12 +672,14 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
         // `ROUND(null, 2)` is a null.
         at(0)
     } else if name == "abs"@ || name == "ceil"@ || name == "floor"@ || name == "greatest"@ || name
-        == "least"@ || name == "clamp"@ || name == "clamp_max"@ || name == "clamp_min"@ || name
-        == "coalesce"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name == "mv_intersection"@
-        || name == "mv_difference"@ || name == "mv_union"@ || name == "mv_first"@ || name
-        == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@ || name == "mv_sort"@ || name
-        == "mv_slice"@ || name == "mv_sum"@ || name == "to_counter"@ || name == "to_gauge"@ {
+        == "least"@ || name == "coalesce"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name
+        == "mv_intersection"@ || name == "mv_difference"@ || name == "mv_union"@ || name
+        == "mv_first"@ || name == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@ || name
+        == "mv_sort"@ || name == "mv_slice"@ || name == "mv_sum"@ || name == "to_counter"@ || name
+        == "to_gauge"@ {
         first
+    } else if clamps(name) {
+        clamped_type(types, first)
     } else if name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@ || name
         == "sin"@ || name == "tan"@ || name == "exp"@ || name == "atan2"@ || name == "sqrt"@ || name
         == "pow"@ || name == "log"@ || name == "log10"@ || name == "signum"@ || name == "e"@ || name
@@ -3201,8 +3226,8 @@ pub open spec fn called(
         // Past the type of the argument there is none (`absExact` in `Abs.java`,
         // `addExact` in `MvSum.java`).
         narrow(t, of_row(q, "function"@, name, args))
-    } else if name == "coalesce"@ {
-        // Each value is in the type of the first, as those of a `CASE` are.
+    } else if name == "coalesce"@ || clamps(name) {
+        // Each value is in the type of the call, as those of a `CASE` are.
         case_value(call_of(name, types), of_row(q, "function"@, name, args))
     } else if has_row(name) {
         of_row(q, "function"@, name, args)
