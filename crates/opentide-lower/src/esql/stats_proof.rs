@@ -138,6 +138,12 @@ pub(super) open spec fn type_ranked(ty: Ty) -> bool {
     !(ty is Ip || ty is Version || ty is Unknown)
 }
 
+/// Whether the module adds values of a type as the engine does: numbers, and those of a column
+/// whose type only the mapping says, where [`arg_ok`] asks that they are numbers.
+pub(super) open spec fn type_added(ty: Ty) -> bool {
+    number_type(ty) || ty is Unknown
+}
+
 /// Whether two fields give columns of two names.
 pub(super) open spec fn names_differ(t: Told, a: Seq<Field>, b: Seq<Field>) -> bool {
     forall|i: int, j: int|
@@ -186,7 +192,7 @@ pub(super) open spec fn field_ready(t: Told, cols: Columns, of: Stats, f: Field)
         // The key that a column is keeps its type.
         &&& type_of(rows_cols(t, cols, of), x) == ty
         &&& ranks(call_in(f.value)) ==> type_ranked(ty)
-        &&& adds(call_in(f.value)) ==> number_type(ty)
+        &&& adds(call_in(f.value)) ==> type_added(ty)
     }
 }
 

@@ -42,7 +42,7 @@ use super::fits::{
     cols_of, column_in, const_of, extends, gives_expr, keeps, proved, truth_of, typed,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::{number_type, type_of};
+use super::meaning::type_of;
 #[cfg(verus_keep_ghost)]
 use super::staged::{How, is_read, singles};
 #[cfg(verus_keep_ghost)]
@@ -52,7 +52,7 @@ use super::stats_proof::among;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     adds, agg_is, arg_ok, call_in, counts_rows, differs, field_ready, gathers, given_type, only_of,
-    only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_ranked, value_of,
+    only_ok, ranks, reads_one, stats_ready, stats_row_ok, type_added, type_ranked, value_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::value::doubled;
@@ -111,7 +111,7 @@ pub(super) open spec fn is_ready(rows: Aggs, c: Call) -> bool {
         &&& typed(cols, x)
         &&& !(type_of(cols, x) is Vector || type_of(cols, x) is Summary)
         &&& ranks(c) ==> type_ranked(type_of(cols, x))
-        &&& adds(c) ==> number_type(type_of(cols, x))
+        &&& adds(c) ==> type_added(type_of(cols, x))
     }
 }
 
@@ -987,7 +987,7 @@ impl Lower<'_> {
         let sums = function == "sum";
         let means = function == "avg";
         let whole = matches!(of.ty, Ty::Int | Ty::Long);
-        let added = (sums || means) && (whole || matches!(of.ty, Ty::Double));
+        let added = (sums || means) && (whole || matches!(of.ty, Ty::Double | Ty::Unknown));
         let differ = function == "count_distinct" && args.len() == 1;
         let set = function == "values";
         if !read || !(counts || ranked || added || differ || set) {
