@@ -1484,6 +1484,29 @@ fn spl_cuts_a_chain_that_binds_tight() {
     }
 }
 
+/// A long list of `IN` is one test, or one part that is cut: the rest of the search is kept.
+#[test]
+fn spl_keeps_a_search_with_a_long_list() {
+    for (left, value) in [
+        ("a", "\"x\""),
+        ("a", "5"),
+        ("a", "b"),
+        ("a+b", "c"),
+        ("a", "b+c"),
+    ] {
+        for many in [2, 100, 3000] {
+            let list = vec![value; many].join(",");
+            for test in [
+                format!("{left} IN ({list})"),
+                format!("NOT {left} IN ({list}, 5, \"y\")"),
+            ] {
+                let lowered = lower("spl", &format!("index=main | where {test} | where y=\"1\""));
+                assert!(lowered.as_drafted, "{left} IN {many} of {value}");
+            }
+        }
+    }
+}
+
 /// Where only the type that a value has in a row says how Splunk compares it, the module
 /// says what holds for most rows, and the lowering says where (`Lowered::guessed`).
 #[test]

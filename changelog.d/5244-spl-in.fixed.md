@@ -1,0 +1,1 @@
+- **`opentide explain query` reads SPL's `IN` in `eval` and `where` as `=` with each value** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). `(n+0) IN ("5")` was true for 5. Splunk never finds a computed number equal to a written text, as in `(n+0)="5"`.

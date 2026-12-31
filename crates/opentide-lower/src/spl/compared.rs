@@ -1985,7 +1985,7 @@ proof fn lemma_number_value(t: Text)
 }
 
 /// Some value of the tested meets the given one when one of them is taken.
-proof fn lemma_exists_one(
+pub(super) proof fn lemma_exists_one(
     e: Env,
     own: Map<Text, Text>,
     p: means::Test,

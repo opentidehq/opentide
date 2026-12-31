@@ -8773,5 +8773,17 @@
       {"b": 8, "c": 17, "d": "33", "e": -5, "f": "522.5", "g": 3},
       {"a": "5qx", "c": 17, "d": "33", "e": -5, "f": "5q2.5"}
     ]
+  },
+  {
+    "name": "operator: IN is as = with each value",
+    "query": "index=main | eval a=case((n+0) IN (\"5\"),1), b=case(n IN (\"5\"),1), c=case((n+0) IN (\"5\",5),1), d=case(n IN (s,7),1), e=case(n LIKE \"5%\",1), f=case(s LIKE \"5%\",1) | table n a b c d e f",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: IN is = with each value, a computed number is never equal to a text that is written, and a field is equal to either; LIKE has the number's text",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "s": "5.0"}},
+      {"fields": {"index": "main", "n": "7", "s": "x"}}
+    ],
+    "rows": [{"n": "5", "b": 1, "c": 1, "d": 1, "e": 1, "f": 1}, {"n": "7", "d": 1}]
   }
 ]
