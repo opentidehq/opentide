@@ -1617,7 +1617,7 @@
   ]
  },
  {
-  "name": "wildcard ignoring case looks anywhere in each of its fields",
+  "name": "wildcard ignoring case is the whole of one of its fields",
   "query": "wildcard(field=[x, y], pattern=\"abc\", ignoreCase=true)",
   "covers": [
    "function::wildcard"
@@ -1627,18 +1627,18 @@
   "events": [
    {
     "fields": {
-     "x": "an ABC z"
+     "x": "ABC"
     }
    },
    {
     "fields": {
+     "y": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "an ABC z",
      "y": "xabcx"
-    }
-   },
-   {
-    "fields": {
-     "x": "ab",
-     "y": "c"
     }
    },
    {
@@ -1648,6 +1648,110 @@
   "ids": [
    "a",
    "b"
+  ]
+ },
+ {
+  "name": "wildcard ignoring case is anchored without a star",
+  "query": "wildcard(field=animal, pattern=\"horse\", ignoreCase=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "animal": "horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "Horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "duck"
+    }
+   },
+   {
+    "fields": {
+     "animal": "HORSES"
+    }
+   },
+   {
+    "fields": {
+     "animal": "crazy hOrSe"
+    }
+   },
+   {
+    "fields": {
+     "animal": "hooorse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "dancing with horses"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "wildcard ignoring case is unanchored between stars",
+  "query": "wildcard(field=animal, pattern=\"*h*rse*\", ignoreCase=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "animal": "horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "Horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "duck"
+    }
+   },
+   {
+    "fields": {
+     "animal": "HORSES"
+    }
+   },
+   {
+    "fields": {
+     "animal": "crazy hOrSe"
+    }
+   },
+   {
+    "fields": {
+     "animal": "hooorse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "dancing with horses"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d",
+   "e",
+   "f",
+   "g"
   ]
  },
  {

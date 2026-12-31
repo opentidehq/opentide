@@ -18,7 +18,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, on_texts};
+use opentide_semantics::test::{compare, conversion, converted, on_texts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Asks, are_flags, read_pattern as read_pattern_of, regex_matches};
 #[cfg(verus_keep_ghost)]
@@ -261,6 +261,57 @@ fn quoted_to(s: &[char], start: usize) -> usize {
     s.len()
 }
 
+/// What a `\` begins, written as it is: where it ends, and whether it is one that is read.
+#[verus_spec(r =>
+    requires
+        i < s@.len(),
+        s@[i as int] == '\\',
+    ensures
+        i < r.0 <= s@.len(),
+        r.1 ==> behind(old(out)@, plain_groups(s@.skip(i as int), classes as nat))
+            == behind(final(out)@, plain_groups(s@.skip(r.0 as int), classes as nat)),
+        !r.1 ==> plain_groups(s@.skip(i as int), classes as nat) is None,
+        forall|n: nat| #[trigger] numbered(s@.skip(i as int), classes as nat, n)
+            == numbered(s@.skip(r.0 as int), classes as nat, n),
+)]
+fn escaped(s: &[char], i: usize, classes: usize, out: &mut String) -> (usize, bool) {
+    proof_decl! { let ghost (was, now, deep) = (out@, s@.skip(i as int), classes as nat); }
+    proof! { assert(now[0] == '\\'); }
+    if s.len() - i == 1 {
+        out.push('\\');
+        proof! {
+            assert(now =~= seq!['\\']);
+            assert(out@ =~= was + now);
+            assert(s@.skip(i + 1) =~= Seq::empty());
+            assert(out@ + Seq::<char>::empty() =~= out@);
+        }
+        return (i + 1, true);
+    }
+    let next = s[i + 1];
+    proof! { assert(now[1] == next); }
+    if next == 'Q' {
+        let end = quoted_to(s, i);
+        let quoted = text_of(s, i, end);
+        out.push_str(quoted.as_str());
+        proof! {
+            let n = end - i;
+            assert(quoted@ =~= now.take(n));
+            assert(now.skip(n) =~= s@.skip(end as int));
+            assert(out@ =~= was + now.take(n));
+            lemma_behind(was, now.take(n), plain_groups(now.skip(n), deep));
+        }
+        return (end, true);
+    }
+    out.push('\\');
+    out.push(next);
+    proof! {
+        assert(now.skip(2) =~= s@.skip(i + 2));
+        assert(out@ =~= was + now.take(2));
+        lemma_behind(was, now.take(2), plain_groups(now.skip(2), deep));
+    }
+    (i + 2, !(next == 'k' && classes == 0))
+}
+
 /// The pattern from a place on with `(?<name>` written `(`, where it is one that is
 /// read, and the number of each name.
 #[verus_spec(r =>
@@ -274,10 +325,6 @@ fn quoted_to(s: &[char], start: usize) -> usize {
         names_fit(r.1@, numbered(s@.skip(from as int), 0, 0), s@.len() <= LONGEST),
 )]
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one walk, and most of it is its proof"
-)]
 fn named_groups(s: &[char], from: usize) -> (Option<String>, Vec<(String, u32)>) {
     let mut out = String::new();
     let mut groups = Vec::new();
@@ -319,43 +366,12 @@ fn named_groups(s: &[char], from: usize) -> (Option<String>, Vec<(String, u32)>)
             assert(now[0] == c);
             assert(now.skip(1) =~= s@.skip(i + 1));
         }
-        if c == '\\' && i + 1 < s.len() && s[i + 1] == 'Q' {
-            let end = quoted_to(s, i);
-            let quoted = text_of(s, i, end);
-            out.push_str(quoted.as_str());
-            proof! {
-                let n = end - i;
-                assert(quoted@ =~= now.take(n));
-                assert(now.skip(n) =~= s@.skip(end as int));
-                assert(out@ =~= was + now.take(n));
-                lemma_behind(was, now.take(n), plain_groups(now.skip(n), deep));
-            }
-            i = end;
-        } else if c == '\\' {
-            out.push(c);
-            if i + 1 == s.len() {
-                proof! {
-                    assert(now =~= seq![c]);
-                    assert(out@ =~= was + now);
-                    assert(s@.skip(i + 1) =~= Seq::empty());
-                }
-                i += 1;
-                proof! { assert(behind(out@, plain_groups(s@.skip(i as int), classes as nat)) == Some(was + now)) by {
-                    assert(out@ + Seq::<char>::empty() =~= out@);
-                } }
-                continue;
-            }
-            let next = s[i + 1];
-            if next == 'k' && classes == 0 {
+        if c == '\\' {
+            let (to, known) = escaped(s, i, classes, &mut out);
+            if !known {
                 read = false;
             }
-            out.push(next);
-            proof! {
-                assert(now.skip(2) =~= s@.skip(i + 2));
-                assert(out@ =~= was + now.take(2));
-                lemma_behind(was, now.take(2), plain_groups(now.skip(2), deep));
-            }
-            i += 2;
+            i = to;
         } else {
             out.push(c);
             let mut after = i + 1;
@@ -698,6 +714,86 @@ spec fn flags_of(op: means::Op) -> Text {
     }
 }
 
+/// Two values read as texts, of which the second is one.
+proof fn lemma_as_texts(op: means::Op, a: Value, pattern: Text)
+    requires
+        op is Regex,
+        one(a) == a,
+        !(a is Missing),
+    ensures
+        converted(conversion(op, Some(As::Str)), a, Value::Str(pattern)) == match as_text(a) {
+            Some(s) => Some((Value::Str(s), Value::Str(pattern))),
+            None => None,
+        },
+{
+    hide(opentide_semantics::text::read_number);
+    assert(as_text(Value::Str(pattern)) == Some(pattern));
+}
+
+/// What the operator on two texts says.
+proof fn lemma_on_regex(
+    e: opentide_semantics::env::Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    s: Text,
+    pattern: Text,
+)
+    requires
+        op matches means::Op::Regex(d, _, span) && d == means::Choice::Set(Dialect::Java) && span
+            == means::Choice::Set(Span::Part),
+    ensures
+        (on_texts(e, own, op, case, s, pattern) is True) == (regex_matches(
+            Dialect::Java,
+            pattern,
+            flags_of(op),
+            case,
+            Asks::Part,
+            s,
+        ) matches Some(of) && of.len() > 0),
+{
+    hide(regex_matches);
+    reveal(on_texts);
+}
+
+/// The definition compares the text of a value by the operator on texts.
+proof fn lemma_compared_as_texts(
+    e: opentide_semantics::env::Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    v: Value,
+    pattern: Text,
+)
+    requires
+        op is Regex,
+    ensures
+        compare(e, own, asking(op, case, Some(As::Str)), v, Value::Str(pattern)) == match as_text(
+            v,
+        ) {
+            Some(s) => on_texts(e, own, op, case, s, pattern),
+            None => opentide_semantics::truth::Truth::Unknown,
+        },
+{
+    hide(opentide_semantics::text::read_number);
+    hide(opentide_semantics::value::keys);
+    hide(opentide_semantics::value::key);
+    hide(opentide_semantics::test::in_network);
+    hide(opentide_semantics::test::folded);
+    hide(converted);
+    reveal(compare);
+    opentide_semantics::value::lemma_one_is_settled(v);
+    let a = one(v);
+    let asked = asking(op, case, Some(As::Str));
+    assert(as_text(a) == as_text(v));
+    assert(one(Value::Str(pattern)) == Value::Str(pattern));
+    assert(asked.op == op && opentide_semantics::env::taken(e, asked.case) == case);
+    assert(opentide_semantics::env::taken_if(e, asked.convert) == Some(As::Str));
+    if !(a is Missing) {
+        lemma_as_texts(op, a, pattern);
+    }
+}
+
 /// A regular expression is found in a value's text as the definition's operator
 /// says.
 proof fn lemma_regex_compare(
@@ -722,15 +818,12 @@ proof fn lemma_regex_compare(
             s,
         ) matches Some(of) && of.len() > 0)),
 {
-    hide(opentide_semantics::text::read_number);
-    hide(opentide_semantics::value::keys);
-    hide(opentide_semantics::value::key);
-    hide(opentide_semantics::test::in_network);
     hide(regex_matches);
-    reveal(on_texts);
-    reveal(compare);
-    opentide_semantics::value::lemma_one_is_settled(v);
-    assert(as_text(Value::Str(pattern)) == Some(pattern));
+    hide(compare);
+    lemma_compared_as_texts(e, own, op, case, v, pattern);
+    if let Some(s) = as_text(v) {
+        lemma_on_regex(e, own, op, case, s, pattern);
+    }
 }
 
 } // verus!

@@ -771,16 +771,6 @@ proof fn lemma_subnets(
     }
 }
 
-/// The pattern that `wildcard()` asks of a field: where the case is ignored it may stand
-/// anywhere in it.
-spec fn looked_for(pattern: Text, ignore: bool) -> Text {
-    if ignore {
-        meaning::anywhere(pattern)
-    } else {
-        pattern
-    }
-}
-
 /// Whether two patterns ask the same of every text, in every letter case.
 spec fn asks_as(a: Text, b: Text) -> bool {
     forall|case: Case, t: Text| #[trigger]
@@ -976,7 +966,6 @@ proof fn lemma_wild_fields(
     ignore: bool,
     everything: bool,
     names: Seq<String>,
-    written: Text,
     r: Predicate,
 )
     requires
@@ -986,9 +975,8 @@ proof fn lemma_wild_fields(
         names.len() == wild_fields(call).len(),
         forall|i: int|
             0 <= i < names.len() ==> #[trigger] always_names(wild_fields(call)[i], names[i]@),
-        asks_as(written, looked_for(pattern, ignore)),
         forall|q: Asked, w: World, s: Scope| #[trigger]
-            of.sees(q, w, s) ==> true_when(w, r, s, in_some(q, names, written, ignore)),
+            of.sees(q, w, s) ==> true_when(w, r, s, in_some(q, names, pattern, ignore)),
     ensures
         passes_as(of, r, |q: Asked| wildcard_said(q, args_of(call), call.at)),
 {
@@ -996,7 +984,6 @@ proof fn lemma_wild_fields(
     let args = args_of(call);
     let said = |q: Asked| wildcard_said(q, args, call.at);
     let items = wild_fields(call);
-    let looked = looked_for(pattern, ignore);
     assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies (said(
         q,
     ) matches Some(b) && true_when(w, r, s, b)) by {
@@ -1011,33 +998,26 @@ proof fn lemma_wild_fields(
         assert(meaning::fields(q, items));
         assert(argument(args, "field"@) is Some);
         assert(argument(args, "field"@) matches Some(arg) && items == items_of(arg));
-        assert(looked == if ignore {
-            meaning::anywhere(pattern)
-        } else {
-            pattern
-        });
         assert(items.len() != 0);
-        let b = meaning::in_a_field(q, items, looked, case);
+        let b = meaning::in_a_field(q, items, pattern, case);
         assert(said(q) == Some(b));
-        assert(b == in_some(q, names, written, ignore)) by {
+        assert(b == in_some(q, names, pattern, ignore)) by {
             if b {
                 let i = choose|i: int|
                     0 <= i < items.len() && text_matches(
                         field(q, field_named(q, #[trigger] items[i])->0),
-                        looked,
+                        pattern,
                         case,
                     );
-                lemma_asks_as(written, looked, field(q, names[i]@), case);
-                assert(text_matches(field(q, names[i]@), written, case));
+                assert(text_matches(field(q, names[i]@), pattern, case));
             }
-            if in_some(q, names, written, ignore) {
+            if in_some(q, names, pattern, ignore) {
                 let j = choose|j: int|
                     0 <= j < names.len() && text_matches(
                         field(q, (#[trigger] names[j])@),
-                        written,
+                        pattern,
                         case,
                     );
-                lemma_asks_as(written, looked, field(q, names[j]@), case);
                 assert(field_named(q, items[j]) == Some(names[j]@));
             }
         }
@@ -1682,16 +1662,12 @@ impl Lowerer<'_> {
         Some(test)
     }
 
-    /// What `wildcard()` looks for: the pattern of the whole of a value, or, where the
-    /// case is ignored, the pattern anywhere in it.
+    /// What `wildcard()` looks for in an event: the pattern anywhere in it.
     #[verus_spec(r =>
         ensures
-            asks_as(r@, looked_for(pattern@, ignore)),
+            asks_as(r@, meaning::anywhere(pattern@)),
     )]
-    fn looked(pattern: &str, ignore: bool) -> String {
-        if !ignore {
-            return pattern.to_owned();
-        }
+    fn looked(pattern: &str) -> String {
         let letters = characters(pattern);
         let (from, to) = trimmed(letters.as_slice());
         let mut out = "*".to_owned();
@@ -1781,7 +1757,7 @@ impl Lowerer<'_> {
         if names.is_empty() {
             let row = self.event(cols, call.at)?;
             proof_decl! { let ghost tested_term = row; }
-            let written = Self::looked(&pattern, true);
+            let written = Self::looked(&pattern);
             let r = if stars {
                 placed::literal(&self.s, true, call.at)
             } else if ignore {
@@ -1801,18 +1777,17 @@ impl Lowerer<'_> {
             }
             return Some(r);
         }
-        let written = Self::looked(&pattern, ignore);
         let mut tests: Vec<Predicate> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= names@.len(),
                 tests@.len() == i,
-                forall|j: int| 0 <= j < i ==> finds_in(self.place(*cols), #[trigger] tests@[j], names@[j]@, written@, ignore),
+                forall|j: int| 0 <= j < i ==> finds_in(self.place(*cols), #[trigger] tests@[j], names@[j]@, pattern@, ignore),
             decreases names@.len() - i,
         ))]
         while i < names.len() {
-            let test = self.field_like(&names[i], &written, ignore, parameter, cols, call.at);
+            let test = self.field_like(&names[i], &pattern, ignore, parameter, cols, call.at);
             tests.push(test);
             i += 1;
         }
@@ -1824,8 +1799,8 @@ impl Lowerer<'_> {
             placed::any(&self.s, tests, call.at)
         };
         proof! {
-            lemma_either(self.place(*cols), all, names@, written@, ignore, single, r);
-            lemma_wild_fields(self.place(*cols), *call, pattern@, ignore, everything, names@, written@, r);
+            lemma_either(self.place(*cols), all, names@, pattern@, ignore, single, r);
+            lemma_wild_fields(self.place(*cols), *call, pattern@, ignore, everything, names@, r);
         }
         Some(r)
     }

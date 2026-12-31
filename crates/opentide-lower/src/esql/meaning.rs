@@ -620,8 +620,8 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
         == "pow"@ || name == "log"@ || name == "log10"@ || name == "signum"@ || name == "e"@ || name
         == "pi"@ || name == "tau"@ || name == "mv_avg"@ || name == "to_double"@ || name == "acosh"@
         || name == "asinh"@ || name == "atanh"@ || name == "cosh"@ || name == "sinh"@ || name
-        == "tanh"@ || name == "cbrt"@ || name == "copy_sign"@ || name == "hypot"@ || name
-        == "scalb"@ || name == "round_to"@ || name == "to_degrees"@ || name == "to_radians"@ {
+        == "tanh"@ || name == "cbrt"@ || name == "hypot"@ || name == "scalb"@ || name
+        == "to_degrees"@ || name == "to_radians"@ {
         Ty::Double
     } else if name == "concat"@ || name == "left"@ || name == "right"@ || name == "substring"@
         || name == "trim"@ || name == "ltrim"@ || name == "rtrim"@ || name == "replace"@ || name

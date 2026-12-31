@@ -1498,9 +1498,10 @@ pub open spec fn in_a_field(q: Asked, of: Seq<Arg>, p: Text, case: Case) -> bool
 
 /// `wildcard()` (functions-wildcard): without a field, `*<pattern>*` on "the
 /// entire, original, unmodified event"; with fields, "`field1=<pattern> OR
-/// field2=<pattern>`", and where the case is ignored "as unanchored regexes": the
-/// pattern anywhere in the field. With `includeEverythingOnAsterisk` and the pattern `*`,
-/// every event.
+/// field2=<pattern>`". A field is matched whole where the case is ignored too: `horse` "is
+/// equivalent to `animal=/\Ahorse\z/i`. Note that it is anchored", and only its stars make
+/// `*h*rse*` "unanchored". With `includeEverythingOnAsterisk` and the pattern `*`, every
+/// event.
 pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -> Option<bool> {
     match (
         literal_of(q, args, "pattern"@),
@@ -1518,12 +1519,7 @@ pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -
             } else if of.len() == 0 {
                 Some(free_text(q, p, case, at))
             } else if fields(q, of) {
-                let asked = if ignore {
-                    anywhere(p)
-                } else {
-                    p
-                };
-                Some(in_a_field(q, of, asked, case))
+                Some(in_a_field(q, of, p, case))
             } else {
                 None
             }

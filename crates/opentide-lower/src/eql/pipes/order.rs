@@ -49,24 +49,21 @@ pub(in crate::eql) open(in crate::eql) spec fn order_toward(
     }
 }
 
-/// What is read of the order that is written is that.
-pub(in crate::eql) proof fn lemma_order_toward(
+/// What is read of an order that is written with some keys is those.
+pub(in crate::eql) proof fn lemma_order_is(
     of: Order,
-    context: Context<'_>,
-    latest: bool,
+    said: Seq<means::OrderKey>,
     o: means::Choice<Seq<means::OrderKey>>,
 )
     requires
         says_order(of.formal(), o),
-        of.0@.len() == order_toward(context, latest).len(),
-        forall|i: int|
-            0 <= i < of.0@.len() ==> is_key(#[trigger] of.0@[i], order_toward(context, latest)[i]),
+        of.0@.len() == said.len(),
+        forall|i: int| 0 <= i < of.0@.len() ==> is_key(#[trigger] of.0@[i], said[i]),
     ensures
-        o == means::Choice::Set(order_toward(context, latest)),
+        o == means::Choice::Set(said),
 {
     lemma_order(of, o);
     let keys = o->Set_0;
-    let said = order_toward(context, latest);
     assert forall|i: int| 0 <= i < keys.len() implies #[trigger] keys[i] == said[i] by {
         let k = of.0@[i];
         assert(is_key(k, said[i]));
