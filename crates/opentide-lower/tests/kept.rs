@@ -1549,6 +1549,18 @@ fn spl_cuts_calls_within_calls() {
         ("if(b=1,", ",c)"),
         ("case(b=1,", ",b=2,c)"),
         ("if(isnull(", "=1),1,0)"),
+        ("lower(", ")"),
+        ("len(", ")"),
+        ("trim(", ")"),
+        ("trim(", ",\"xy\")"),
+        ("substr(", ",2)"),
+        ("substr(", ",-3,2)"),
+        ("tostring(", ")"),
+        ("replace(", ",\"a\",\"b\")"),
+        ("replace(", ",\"^(a*)\",\"<\\1>\")"),
+        ("split(", ",\"a\")"),
+        ("if(in(", ",\"a\",b),1,2)"),
+        ("replace(lower(", "),\"^a*\",\"b\")"),
     ] {
         for many in [1, 5, 12, 20, 40, 100] {
             let call = format!("{}a{}", open.repeat(many), close.repeat(many));
@@ -1574,6 +1586,7 @@ fn spl_keeps_a_long_choice() {
         format!("case({})", join(&|i| format!("u=\"a{i}\",\"b{i}\""))),
         format!("validate({})", join(&|i| format!("u!=\"a{i}\",\"b{i}\""))),
         format!("coalesce({})", join(&|i| format!("f{i}"))),
+        format!("if(in(u,{}),1,2)", join(&|i| format!("\"a{i}\""))),
     ] {
         let lowered = lower("spl", &format!("index=main | eval x={value}"));
         assert!(

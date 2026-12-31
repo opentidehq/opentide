@@ -4,6 +4,7 @@
 //! its sides are written: a number asks for numbers, a quoted text for texts,
 //! and two fields are numbers when both read as one.
 
+mod addresses;
 mod among;
 #[cfg(verus_keep_ghost)]
 mod among_said;
@@ -19,6 +20,10 @@ mod chosen_said;
 mod conditions;
 mod connected;
 mod covers;
+#[cfg(verus_keep_ghost)]
+mod covers_replace;
+mod finds;
+mod included;
 mod joins;
 mod likes;
 mod lists;
@@ -26,17 +31,28 @@ mod numbers;
 mod operators;
 #[cfg(verus_keep_ghost)]
 mod ordered;
+mod parted;
 mod points;
 #[cfg(verus_keep_ghost)]
 mod reach;
+mod replaced;
+#[cfg(verus_keep_ghost)]
+mod replaced_said;
 #[cfg(verus_keep_ghost)]
 mod said;
 mod sides;
 mod sums;
+mod swaps;
+#[cfg(verus_keep_ghost)]
+mod taking;
+mod text_calls;
+mod texted;
 mod texts;
+#[cfg(verus_keep_ghost)]
+mod texts_said;
 mod times;
 
-pub(super) use conditions::{matches, pattern};
+pub(super) use finds::{matches, pattern};
 pub(super) use texts::{groups, swapped};
 pub(super) use times::timed;
 

@@ -1,5 +1,8 @@
 //! The calls of functions that are proved: `isnull`, `isnotnull`, `isnum`, `isstr`, `like`
 //! with a pattern that is written, and `nullif`.
+use super::addresses::{has_slash, within};
+#[cfg(verus_keep_ghost)]
+use super::addresses::{is_cidr, lemma_cidr_said, lemma_no_network_said};
 #[cfg(verus_keep_ghost)]
 use super::among::{is_among, told_among};
 #[cfg(verus_keep_ghost)]
@@ -10,6 +13,9 @@ use super::called_said::{
     opposite,
 };
 use super::choose::{choice_of, literal, null_value};
+use super::finds::matches;
+#[cfg(verus_keep_ghost)]
+use super::finds::{is_match, lemma_match_said};
 #[cfg(verus_keep_ghost)]
 use super::reach::{in_64, lemma_reach_parts, told_reach};
 #[cfg(verus_keep_ghost)]
@@ -18,6 +24,7 @@ use super::said::{lemma_value_at, lemma_value_said_stays};
 use super::sides::{
     lemma_no_list, lemma_side, lemma_types, may_be_number, may_be_text, side, told_both,
 };
+use super::text_calls::how_of;
 use super::{Made, Val, told_text};
 #[cfg(verus_keep_ghost)]
 use super::{
@@ -79,7 +86,7 @@ macro_rules! letters {
 verus! {
 
 /// Whether two conditions hold.
-spec fn two_hold(
+pub(super) open spec fn two_hold(
     w: World,
     a: Predicate,
     b: Predicate,
@@ -103,7 +110,7 @@ pub(super) open spec fn is_one(a: Meant) -> bool {
         forall|w: World, at: Scope, first: bool, second: bool| #[trigger]
             two_hold(w, a, b, at, first, second) ==> true_when(w, r, at, first || second),
 )]
-fn either(a: Predicate, b: Predicate) -> Predicate {
+pub(super) fn either(a: Predicate, b: Predicate) -> Predicate {
     let parts = vec![a, b];
     proof_decl! { let ghost given = parts@; }
     let r = Predicate::some_of(parts);
@@ -203,7 +210,7 @@ pub(super) fn always(holds: bool) -> Predicate {
         forall|w: World, at: Scope, holds: bool, v: Value| #[trigger] one_case(w, when, then, at, holds, v)
             ==> worth(w, r, at, if holds { Value::Missing } else { v }),
 )]
-fn unless(when: Predicate, then: Term) -> Term {
+pub(super) fn unless(when: Predicate, then: Term) -> Term {
     let nothing = Constant::Missing;
     let none = Term::constant(nothing);
     proof_decl! { let ghost empty = none; }
@@ -332,7 +339,7 @@ spec fn three() -> Seq<Meant> {
 /// A field that is one value is equal to a text where its text is that, for none of these
 /// reads as a number.
 #[verifier::spinoff_prover]
-proof fn lemma_same_text(of: Val, w: World, at: Scope, a: Meant, s: Seq<char>)
+pub(super) proof fn lemma_same_text(of: Val, w: World, at: Scope, a: Meant, s: Seq<char>)
     requires
         told_val(of, w, at, a),
         is_one(a),
@@ -468,9 +475,10 @@ proof fn lemma_is_string(of: Val, w: World, at: Scope, a: Meant)
 /// A text that the search writes, as a value.
 #[verus_spec(r =>
     ensures
+        r.kind is Str && !r.list && r.types == super::types_of(Kind::Str),
         forall|w: World, at: Scope| #[trigger] told_val(r, w, at, Meant { v: Value::Str(of@), ty: Ty::Str }),
 )]
-fn a_text(of: &str) -> Val {
+pub(super) fn a_text(of: &str) -> Val {
     let term = told_text(of);
     let r = Val::made(term, Kind::Str);
     proof! {
@@ -837,6 +845,18 @@ fn is_decided(of: &Expr) -> bool {
     false
 }
 
+/// Whether an expression is a text that is written and not empty.
+#[verus_spec(r =>
+    ensures
+        r == (of.says matches Says::Text(text) && text@.len() > 0),
+)]
+fn writes_some(of: &Expr) -> bool {
+    match &of.says {
+        Says::Text(text) => !text.is_empty(),
+        _ => false,
+    }
+}
+
 /// The name of `isnotnull` or `isnull`.
 #[verus_spec(r => ensures r@ == if wanted { "isnotnull"@ } else { "isnull"@ })]
 fn null_name(wanted: bool) -> &'static str {
@@ -904,12 +924,53 @@ impl Lowering<'_> {
             if name.as_str() == "like" && matches!(args[1].says, Says::Text(_)) {
                 return Made::Test(self.like_call(of, &args[0], &args[1], table));
             }
+            if name.as_str() == "match" && matches!(args[1].says, Says::Text(_)) {
+                return Made::Test(self.match_call(of, &args[0], &args[1], table));
+            }
+            if name.as_str() == "cidrmatch" && matches!(args[0].says, Says::Text(_)) {
+                return Made::Test(self.cidr_call(of, &args[0], &args[1], table));
+            }
+            if name.as_str() == "split" && writes_some(&args[1]) {
+                return Made::Value(self.split_call(of, args.as_slice(), table));
+            }
+        }
+        if args.len() >= 2 && name.as_str() == "in" {
+            return Made::Test(self.in_call(of, args.as_slice(), table));
+        }
+        if let Some(how) = how_of(name.as_str(), args.as_slice()) {
+            return Made::Value(self.text_call(of, how, &args[0], table));
+        }
+        proof_decl! { let ghost start = *self; }
+        proof! { old(self).lemma_aside_self(); }
+        let replaced = if name.as_str() == "replace" {
+            self.replace_call(of, table)
+        } else {
+            None
+        };
+        if let Some(r) = replaced {
+            return Made::Value(r);
+        }
+        if args.len() == 1 && name.as_str() == "tostring" {
+            proof! { assert(args@ =~= seq![args@[0]]); }
+            if let Some(r) = self.shown_call(of, &args[0], table) {
+                return Made::Value(r);
+            }
         }
         proof! {
-            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false"];
-            lemma_uncovered(*self, *table, *of);
+            letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch" "replace" "split" "in"];
+            if !(name@ == "tostring"@ && args@.len() == 1) && name@ != "replace"@ {
+                lemma_uncovered(start, *table, *of);
+            }
         }
-        self.call(name, args, of, table)
+        proof_decl! { let ghost before = *self; }
+        let r = self.call(name, args, of, table);
+        proof! {
+            self.lemma_aside_trans(before, start);
+            if cut_free(*self, start) {
+                lemma_cut_free_chain(start, before, *self);
+            }
+        }
+        r
     }
 
     /// `isnull(x)` and the others that ask one thing of a value.
@@ -1139,6 +1200,89 @@ impl Lowering<'_> {
         proof! {
             if cut_free(*self, *old(self)) {
                 lemma_condition_said(*old(self), *table, *of, "like"@, seq![*x, *y], tested, r);
+            }
+        }
+        r
+    }
+
+    /// `match(x, "a+")`.
+    #[verus_spec(r =>
+        requires
+            calls_it(*of, "match"@, seq![*x, *y]),
+            y.says is Text,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Test(r)),
+        decreases *of, 1int,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    fn match_call(&mut self, of: &Expr, x: &Expr, y: &Expr, table: &Table) -> Predicate {
+        proof! { lemma_argument_smaller(*of, 0); }
+        let tested = self.value(x, table);
+        let Says::Text(pattern) = &y.says else {
+            proof! { assert(false); }
+            return always(false);
+        };
+        let own = tested.plain();
+        proof_decl! { let ghost term = own; }
+        let r = matches(own, pattern);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                if is_match("match"@, seq![*x, *y]) {
+                    lemma_match_said(*old(self), *table, *of, *x, *y, pattern@, tested, term, r);
+                } else {
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch"];
+                    lemma_uncovered(*old(self), *table, *of);
+                }
+            }
+        }
+        r
+    }
+
+    /// `cidrmatch("10.0.0.0/8", y)`.
+    #[verus_spec(r =>
+        requires
+            calls_it(*of, "cidrmatch"@, seq![*x, *y]),
+            x.says is Text,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, Made::Test(r)),
+        decreases *of, 1int,
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    fn cidr_call(&mut self, of: &Expr, x: &Expr, y: &Expr, table: &Table) -> Predicate {
+        proof! { lemma_argument_smaller(*of, 1); }
+        let Says::Text(network) = &x.says else {
+            proof! {
+                assert(false);
+                old(self).lemma_aside_self();
+            }
+            return always(false);
+        };
+        if !has_slash(network) {
+            self.needless(y, "no address is in what is no network");
+            let r = always(false);
+            proof! { lemma_no_network_said(*old(self), *table, *of, *x, *y, network@, r); }
+            return r;
+        }
+        let tested = self.value(y, table);
+        let own = tested.plain();
+        proof_decl! { let ghost term = own; }
+        let r = within(own, network);
+        proof! {
+            if cut_free(*self, *old(self)) {
+                if is_cidr("cidrmatch"@, seq![*x, *y]) {
+                    lemma_cidr_said(*old(self), *table, *of, *x, *y, network@, tested, term, r);
+                } else {
+                    letters!["isnull" "isnotnull" "isnum" "isstr" "like" "nullif" "null" "true" "false" "tostring" "match" "cidrmatch"];
+                    lemma_uncovered(*old(self), *table, *of);
+                }
             }
         }
         r
