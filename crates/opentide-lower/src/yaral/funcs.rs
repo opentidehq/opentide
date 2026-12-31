@@ -40,10 +40,10 @@ use super::coded::{cut_at, first_written, in_a_row, text_or_default};
 use super::compare::single;
 #[cfg(verus_keep_ghost)]
 use super::dates::{
-    dated, format_text, is_dated, is_second, is_written, lemma_default_setting, reads_zone,
-    zone_at, zone_text,
+    dated, format_text, is_dated, is_second, is_written, lemma_default_setting, lemma_week_said,
+    names_steady, reads_zone, takes_week, zone_at, zone_text,
 };
-use super::dates::{format_of, timed};
+use super::dates::{format_of, holds_still, timed};
 use super::expr::is_literal;
 use super::expr::regex_literal;
 #[cfg(verus_keep_ghost)]
@@ -68,7 +68,7 @@ use super::meaning::functions::{
     argument, as_string, call_value, capture, coalesce, coded, coded_of, concat, folded, found_in,
     has_metric_argument, letter_case, literal_at, math_log, math_round, metric_argument,
     names_groups, replace, replaces, settings_written, split_text, takes, tests_text, text_or,
-    time_part, trim, vendor_told,
+    time_part, trim, unix_seconds, vendor_told,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
@@ -84,6 +84,9 @@ use super::parts::{children, lemma_child_below, preorder, takes_list_of, values_
 #[cfg(verus_keep_ghost)]
 use super::patterns::found_alike;
 use super::patterns::{groups, patterns_of};
+use super::stamps::seconds_of;
+#[cfg(verus_keep_ghost)]
+use super::stamps::{is_stamp, stamped};
 use super::times::zone_of;
 use super::trims::trimmed;
 use super::{Ctx, Lowering};
@@ -255,10 +258,12 @@ macro_rules! name_letters {
             reveal_strlit("re.replace");
             reveal_strlit("math.round");
             reveal_strlit("math.log");
+            reveal_strlit("timestamp.as_unix_seconds");
             reveal_strlit("timestamp.get_date");
             reveal_strlit("timestamp.get_hour");
             reveal_strlit("timestamp.get_minute");
             reveal_strlit("timestamp.get_day_of_week");
+            reveal_strlit("timestamp.get_week");
             reveal_strlit("timestamp.get_timestamp");
         }}
     };
@@ -275,6 +280,8 @@ macro_rules! open_letters {
             reveal_strlit("round_half");
             reveal_strlit("log_domain");
             reveal_strlit("yaral:log_domain");
+            reveal_strlit("bad_time");
+            reveal_strlit("yaral:bad_time");
             reveal_strlit("yaral:round_half");
         }}
     };
@@ -398,12 +405,44 @@ pub(super) open spec fn of_texts(part: Part, call: Call, depth: nat) -> bool {
         == 1)) || (name == "strings.split"@ && (many == 1 || (many == 2 && depth + 1 < depth_limit()
         && (children(part)[1].is matches Kind::Text(readings) && readings@.len() == 1
         && readings@[0]@.len() > 0)))) || of_regex(part, call, depth) || ((name == "math.round"@
-        || name == "math.log"@) && many == 1) || of_date(part, call, depth)
+        || name == "math.log"@) && many == 1) || of_date(part, call, depth) || of_stamp(
+        part,
+        call,
+        depth,
+    )
+}
+
+/// Whether a call is `timestamp.as_unix_seconds` with a zone that has a name in the module.
+/// For later: with another one.
+pub(super) open spec fn of_stamp(part: Part, call: Call, depth: nat) -> bool {
+    let many = call.args@.len();
+    &&& call.name@ == "timestamp.as_unix_seconds"@
+    &&& 1 <= many <= 2
+    &&& many > 1 ==> depth + 1 < depth_limit() && (string_text(children(part)[1]) matches Some(zone)
+        && (zone_text(zone) matches Some(by) && by.len() > 0))
+}
+
+/// The text that a query writes at an argument, or `default` where it has none there.
+pub(super) open spec fn written_at(part: Part, at: int, default: Seq<char>) -> Seq<char> {
+    if children(part).len() > at {
+        string_text(children(part)[at])->0
+    } else {
+        default
+    }
+}
+
+/// The zone of a function of a time as the module names it.
+pub(super) open spec fn zone_of_call(part: Part, name: Seq<char>) -> Seq<char> {
+    if children(part).len() > zone_at(name) {
+        zone_text(string_text(children(part)[zone_at(name)])->0)->0
+    } else {
+        "GMT"@
+    }
 }
 
 /// Whether a call is one of the functions of a time that [`super::dates`] makes, with a
-/// format whose elements the page shows and a zone that has a name in the module. For later:
-/// `WEEK`, and a zone that the vendor does not take.
+/// format whose elements are known there and a zone that has a name in the module, whose
+/// clocks never change where it asks for `WEEK`. For later: another of these calls.
 pub(super) open spec fn of_date(part: Part, call: Call, depth: nat) -> bool {
     let (name, many) = (call.name@, call.args@.len());
     let last = zone_at(name);
@@ -416,6 +455,9 @@ pub(super) open spec fn of_date(part: Part, call: Call, depth: nat) -> bool {
     &&& many > last ==> (string_text(children(part)[last]) matches Some(zone) && (zone_text(
         zone,
     ) matches Some(by) && by.len() > 0))
+    &&& name == "timestamp.get_timestamp"@ && many > 1 && string_text(children(part)[1]) == Some(
+        "WEEK"@,
+    ) ==> names_steady(zone_of_call(part, name))
 }
 
 /// Whether a call is `re.regex` with a regular expression that the query writes.
@@ -466,10 +508,23 @@ pub(super) open spec fn call_ready(
         &&& call.name@ == "math.round"@ && defined(call.name@) == Some(Defined::Here) ==> rounds(
             argument(values_at(q, part, depth + 1), 0),
         )
+        &&& call.name@ == "timestamp.as_unix_seconds"@ && defined(call.name@) == Some(Defined::Here)
+            ==> {
+            let values = values_at(q, part, depth + 1);
+            &&& is_stamp(values, zone_of_call(part, call.name@))
+            &&& children(part).len() > 1 ==> (string_text(children(part)[1]) matches Some(zone) && (
+            zone_text(zone) matches Some(by) ==> reads_zone(zone, by)))
+        }
         &&& is_dated(call.name@) && defined(call.name@) == Some(Defined::Here) ==> {
             let values = values_at(q, part, depth + 1);
             let last = zone_at(call.name@);
             &&& is_second(values)
+            &&& takes_week(
+                call.name@,
+                written_at(part, 1, "%F %T"@),
+                values,
+                zone_of_call(part, call.name@),
+            )
             &&& !(children(part)[0].is is Int) ==> readable(l, ctx, q, part, false)
             &&& children(part)[0].is is Int ==> argument(values, 0) is Int
             &&& children(part).len() > last ==> (string_text(children(part)[last]) matches Some(
@@ -831,6 +886,8 @@ spec fn texts_give(q: Asked, name: Seq<char>, args: Seq<Has>, unknown: Has) -> H
         math_round(q, args, unknown)
     } else if name == "math.log"@ {
         math_log(q, args)
+    } else if name == "timestamp.as_unix_seconds"@ {
+        unix_seconds(q, args, unknown)
     } else if is_dated(name) {
         time_part(name, args, unknown)
     } else if name == "re.replace"@ {
@@ -867,6 +924,11 @@ spec fn set_to(part: Part, name: Seq<char>, by: Seq<char>, new: Seq<char>) -> bo
     )[1].is matches Kind::Text(readings) && readings@.len() == 1 && readings@[0]@ == by)
     &&& is_regex(name) ==> many >= 2 && one_text(children(part)[1]) == Some(by)
     &&& name == "re.replace"@ ==> many == 3 && one_text(children(part)[2]) == Some(new)
+    &&& name == "timestamp.as_unix_seconds"@ ==> if many > 1 {
+        string_text(children(part)[1]) matches Some(zone) && zone_text(zone) == Some(by)
+    } else {
+        by == "GMT"@
+    }
     &&& is_dated(name) ==> {
         &&& name == "timestamp.get_timestamp"@ ==> new == format_text(
             if many > 1 {
@@ -894,6 +956,7 @@ spec fn takes_these(name: Seq<char>, values: Seq<Has>, by: Seq<char>, new: Seq<c
     &&& name == "math.round"@ ==> rounds(argument(values, 0))
     &&& name == "re.replace"@ ==> text_or(values, 2, Seq::empty()) == new
     &&& is_dated(name) ==> dated(name, values, by, new)
+    &&& name == "timestamp.as_unix_seconds"@ ==> stamped(values, by)
 }
 
 /// Whether what a function of a time gives of a value that is no whole number is worth the
@@ -920,14 +983,14 @@ spec fn takes_setting(name: Seq<char>, by: Seq<char>, new: Seq<char>) -> bool {
         name == "re.capture_all"@,
     ) matches Some(groups) && groups <= 1 && by.len() > 0)
     &&& name == "re.replace"@ ==> replaces(by, new)
-    &&& is_dated(name) ==> by.len() > 0
+    &&& is_dated(name) || name == "timestamp.as_unix_seconds"@ ==> by.len() > 0
 }
 
 /// Whether a function of texts is made in code by a term of its own.
 spec fn is_made(name: Seq<char>) -> bool {
     name == "strings.concat"@ || name == "strings.coalesce"@ || name == "strings.split"@ || name
         == "cast.as_string"@ || is_trim(name) || is_regex(name) || name == "math.round"@ || name
-        == "math.log"@ || is_dated(name)
+        == "math.log"@ || is_dated(name) || name == "timestamp.as_unix_seconds"@
 }
 
 /// The open value that a function's term may have.
@@ -936,6 +999,8 @@ spec fn open_of(name: Seq<char>) -> Seq<char> {
         "yaral:round_half"@
     } else if name == "math.log"@ {
         "yaral:log_domain"@
+    } else if name == "timestamp.as_unix_seconds"@ {
+        "yaral:bad_time"@
     } else {
         "yaral:trimmed_space"@
     }
@@ -950,8 +1015,9 @@ proof fn lemma_text_names(call: Call, name: Seq<char>)
         name != "re.regex"@,
         !takes_list_of(name),
         (literal_at(call, 1) || !(name == "strings.split"@ || name == "math.round"@ || is_trim(name)
-            || is_regex(name) || is_dated(name))) && (literal_at(call, 2) || !(name == "re.replace"@
-            || name == "timestamp.get_timestamp"@)) ==> settings_written(call),
+            || is_regex(name) || is_dated(name) || name == "timestamp.as_unix_seconds"@)) && (
+        literal_at(call, 2) || !(name == "re.replace"@ || name == "timestamp.get_timestamp"@))
+            ==> settings_written(call),
         forall|q: Asked, args: Seq<Has>, unknown: Has| #[trigger]
             coded_of(q, call, args, unknown) == texts_give(q, name, args, unknown),
 {
@@ -969,8 +1035,9 @@ proof fn lemma_settings_of(call: Call, name: Seq<char>)
         name != "re.regex"@,
         !takes_list_of(name),
         (literal_at(call, 1) || !(name == "strings.split"@ || name == "math.round"@ || is_trim(name)
-            || is_regex(name) || is_dated(name))) && (literal_at(call, 2) || !(name == "re.replace"@
-            || name == "timestamp.get_timestamp"@)) ==> settings_written(call),
+            || is_regex(name) || is_dated(name) || name == "timestamp.as_unix_seconds"@)) && (
+        literal_at(call, 2) || !(name == "re.replace"@ || name == "timestamp.get_timestamp"@))
+            ==> settings_written(call),
 {
     hide(literal_at);
     reveal_strlit("strings.concat");
@@ -998,6 +1065,7 @@ proof fn lemma_settings_of(call: Call, name: Seq<char>)
     reveal_strlit("timestamp.get_hour");
     reveal_strlit("timestamp.get_minute");
     reveal_strlit("timestamp.get_day_of_week");
+    reveal_strlit("timestamp.get_week");
     if is_dated(name) {
         assert(name.subrange(0, 14) =~= "timestamp.get_"@);
     }
@@ -1006,6 +1074,7 @@ proof fn lemma_settings_of(call: Call, name: Seq<char>)
     assert("timestamp.get_"@[0] == 't' && "arrays."@[0] == 'a');
     assert(name[0] == 'r' || name[0] == 'm' || name[0] == 't' || name[8] == 'c' || name[8] == 's'
         || name[5] == 'a' || name[8] == 't' || name[9] == 't');
+    assert("timestamp.as_unix_seconds"@[10] == 'a' && "timestamp.get_"@[10] == 'g');
 }
 
 /// What the functions that are made in code give.
@@ -1028,6 +1097,7 @@ proof fn lemma_coded_of(call: Call, name: Seq<char>)
     hide(math_round);
     hide(math_log);
     hide(time_part);
+    hide(unix_seconds);
     hide(text_or);
     hide(argument);
     reveal_strlit("strings.concat");
@@ -1055,6 +1125,7 @@ proof fn lemma_coded_of(call: Call, name: Seq<char>)
     reveal_strlit("timestamp.get_hour");
     reveal_strlit("timestamp.get_minute");
     reveal_strlit("timestamp.get_day_of_week");
+    reveal_strlit("timestamp.get_week");
     if is_dated(name) {
         assert(name.subrange(0, 14) =~= "timestamp.get_"@);
     }
@@ -1063,6 +1134,7 @@ proof fn lemma_coded_of(call: Call, name: Seq<char>)
     assert("timestamp.get_"@[0] == 't' && "arrays."@[0] == 'a');
     assert(name[0] == 'r' || name[0] == 'm' || name[0] == 't' || name[8] == 'c' || name[8] == 's'
         || name[5] == 'a' || name[8] == 't' || name[9] == 't');
+    assert("timestamp.as_unix_seconds"@[10] == 'a' && "timestamp.get_"@[10] == 'g');
 }
 
 /// The meaning of a function of texts.
@@ -1106,7 +1178,7 @@ proof fn lemma_texts_meant(q: Asked, part: Part, call: Call, depth: nat)
     assert(args =~= values_at(q, part, depth + 1));
     if (call.name@ == "strings.split"@ || is_trim(call.name@) || is_regex(call.name@) || is_dated(
         call.name@,
-    )) && call.args@.len() >= 2 {
+    ) || call.name@ == "timestamp.as_unix_seconds"@) && call.args@.len() >= 2 {
         assert(!metric_argument(call, 1));
         assert(children(part)[1] == values_of(call.args@)[1]);
         assert(literal_at(call, 1));
@@ -1162,7 +1234,7 @@ proof fn lemma_text_takes(
         part.is == Kind::Call(call),
         children(part).len() == call.args@.len(),
         of_texts(part, call, depth),
-        !is_dated(call.name@),
+        !is_dated(call.name@) && call.name@ != "timestamp.as_unix_seconds"@,
         defined(call.name@) == Some(Defined::Here),
         call_ready(was, ctx, q, part, depth),
         set_to(part, call.name@, by, new),
@@ -1221,6 +1293,51 @@ proof fn lemma_dated_takes(
     hide(reads_zone);
     hide(is_written);
     hide(format_text);
+    name_letters!();
+    lemma_default_setting();
+    lemma_week_said(written_at(part, 1, "%F %T"@));
+    let args = values_at(q, part, depth + 1);
+    if args.len() >= 2 {
+        lemma_one_again(args[1]);
+        assert(is_text(children(part)[1]) && depth + 1 < depth_limit() ==> args[1] is Str);
+    }
+    if args.len() == 3 {
+        lemma_one_again(args[2]);
+        assert(is_text(children(part)[2]) && depth + 1 < depth_limit() ==> args[2] is Str);
+    }
+}
+
+/// And so is the one of a written time.
+#[verifier::spinoff_prover]
+proof fn lemma_stamp_takes(
+    was: Lowering,
+    ctx: Ctx,
+    q: Asked,
+    part: Part,
+    call: Call,
+    by: Seq<char>,
+    new: Seq<char>,
+    depth: nat,
+)
+    requires
+        part.is == Kind::Call(call),
+        children(part).len() == call.args@.len(),
+        of_texts(part, call, depth),
+        call.name@ == "timestamp.as_unix_seconds"@,
+        defined(call.name@) == Some(Defined::Here),
+        call_ready(was, ctx, q, part, depth),
+        set_to(part, call.name@, by, new),
+        forall|i: int|
+            0 <= i < children(part).len() && is_text(children(part)[i]) && depth + 1 < depth_limit()
+                ==> (#[trigger] values_at(q, part, depth + 1)[i]) is Str && (one_text(
+                children(part)[i],
+            ) matches Some(text) ==> values_at(q, part, depth + 1)[i] == Has::Str(text)),
+    ensures
+        takes_these(call.name@, values_at(q, part, depth + 1), by, new),
+{
+    hide(meant);
+    hide(reads_zone);
+    hide(is_stamp);
     name_letters!();
     lemma_default_setting();
     let args = values_at(q, part, depth + 1);
@@ -1342,6 +1459,8 @@ proof fn lemma_texts_call(
                 lemma_box_value(q, "yaral"@, part, false);
                 assert(worth(w, other->0, s, box_value(q, "yaral"@, part, false)));
             }
+        } else if call.name@ == "timestamp.as_unix_seconds"@ {
+            lemma_stamp_takes(was, ctx, q, part, call, by, new, depth);
         } else {
             lemma_text_takes(was, ctx, q, part, call, by, new, depth);
         }
@@ -2052,6 +2171,8 @@ impl Lowering<'_, '_> {
             "round_half"
         } else if name == "math.log" {
             "log_domain"
+        } else if name == "timestamp.as_unix_seconds" {
+            "bad_time"
         } else {
             "trimmed_space"
         });
@@ -2059,6 +2180,7 @@ impl Lowering<'_, '_> {
             open_letters!();
             reveal_strlit("math.round");
             reveal_strlit("math.log");
+            reveal_strlit("timestamp.as_unix_seconds");
             if self.profile.says().language == "yaral"@ {
                 assert(why.name() =~= open_of(name@));
             }
@@ -2256,6 +2378,8 @@ fn setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String
         }
     } else if of_time(name) {
         date_setting(name, args)
+    } else if name == "timestamp.as_unix_seconds" {
+        Some((stamp_zone(args)?, String::new()))
     } else if ((name == "math.round" || name == "math.log") && args.len() == 1)
         || (name == "cast.as_string" && args.len() <= 2)
         || name == "strings.concat"
@@ -2271,6 +2395,39 @@ fn setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String
     }
 }
 
+/// The zone of `timestamp.as_unix_seconds`.
+#[verus_spec(r =>
+    ensures
+        r matches Some(by) ==> args@.len() > 0 && by@.len() > 0,
+        forall|part: Part, call: Call, depth: nat|
+            #![trigger of_stamp(part, call, depth)]
+            of_stamp(part, call, depth) && call.args@.len() == args@.len() && children(part).len() == args@.len()
+                && (forall|i: int| 0 <= i < args@.len() ==> *(#[trigger] args@[i]).1 == children(part)[i])
+                ==> (r matches Some(by) && set_to(part, "timestamp.as_unix_seconds"@, by@, Seq::empty())),
+)]
+fn stamp_zone(args: &[(Option<&str>, &Part)]) -> Option<String> {
+    proof! {
+        name_letters!();
+        reveal_strlit("GMT");
+        assert forall|part: Part, call: Call, depth: nat|
+            #![trigger of_stamp(part, call, depth)]
+            of_stamp(part, call, depth) && call.args@.len() == args@.len() && children(part).len() == args@.len()
+                && (forall|i: int| 0 <= i < args@.len() ==> *(#[trigger] args@[i]).1 == children(part)[i])
+                && args@.len() > 1 implies *args@[1].1 == children(part)[1] by {
+            assert(*args@[1].1 == children(part)[1]);
+        }
+    }
+    if args.is_empty() || args.len() > 2 {
+        return None;
+    }
+    let by = if args.len() == 2 {
+        zone_of(&string_of(args[1].1)?)?
+    } else {
+        "GMT".to_owned()
+    };
+    if by.is_empty() { None } else { Some(by) }
+}
+
 /// Whether a function of a time is made in code by a term of its own.
 #[verus_spec(r =>
     ensures
@@ -2281,6 +2438,7 @@ fn of_time(name: &str) -> bool {
         || name == "timestamp.get_hour"
         || name == "timestamp.get_minute"
         || name == "timestamp.get_day_of_week"
+        || name == "timestamp.get_week"
         || name == "timestamp.get_timestamp"
 }
 
@@ -2302,6 +2460,7 @@ fn date_setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, S
     proof! {
         name_letters!();
         reveal_strlit("GMT");
+        reveal_strlit("WEEK");
     }
     let stamps = name == "timestamp.get_timestamp";
     let last = if stamps { 2 } else { 1 };
@@ -2344,16 +2503,25 @@ fn date_setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, S
                 part,
             ).len() == args@.len() && (forall|i: int| 0 <= i < args@.len() ==> *(#[trigger] args@[i]).1 == children(
                 part,
-            )[i]) implies by@.len() > 0 && set_to(part, name@, by@, new@) by {
+            )[i]) implies by@.len() > 0 && set_to(part, name@, by@, new@) && (new@ == "WEEK"@ ==> names_steady(by@)) by {
             if args@.len() > 1 {
                 assert(*args@[1].1 == children(part)[1]);
             }
             if args@.len() > 2 {
                 assert(*args@[2].1 == children(part)[2]);
             }
+            lemma_week_said(written_at(part, 1, "%F %T"@));
+            assert(!stamps ==> new@.len() == 0);
+            assert(stamps ==> new@ == format_text(written_at(part, 1, "%F %T"@)));
+            assert(by@ == zone_of_call(part, name@));
+            assert(new@ == "WEEK"@ ==> names_steady(by@));
         }
     }
-    if by.is_empty() { None } else { Some((by, new)) }
+    if by.is_empty() || (new.as_str() == "WEEK" && !holds_still(&by)) {
+        None
+    } else {
+        Some((by, new))
+    }
 }
 
 /// The text of a string literal with one reading, or of a regular expression.
@@ -2431,6 +2599,25 @@ fn made_term(
             }
         }
         r
+    } else if name == "timestamp.as_unix_seconds" {
+        let r = seconds_of(given, setting.0, why);
+        proof! {
+            name_letters!();
+            if why.name() == open_of(name@) {
+                assert forall|
+                    q: Asked,
+                    w: World,
+                    at: Scope,
+                    values: Seq<Has>,
+                    unknown: Has,
+                |
+                    #![trigger all_worth(w, terms_of(given@), at, values), texts_give(q, name@, values, unknown)]
+                    q.env == w.env && all_worth(w, terms_of(given@), at, values) && takes_these(name@, values, setting.0@, setting.1@) implies worth(w, r, at, texts_give(q, name@, values, unknown)) by {
+                    assert(texts_give(q, name@, values, unknown) == unix_seconds(q, values, unknown));
+                }
+            }
+        }
+        r
     } else {
         text_term(name, given, literal, setting, why, open)
     }
@@ -2442,7 +2629,7 @@ fn made_term(
         given@.len() > 0,
         literal@.len() == given@.len(),
         is_made(name@),
-        !is_dated(name@),
+        !is_dated(name@) && name@ != "timestamp.as_unix_seconds"@,
         name@ == "cast.as_string"@ ==> given@.len() <= 2,
         takes_setting(name@, setting.0@, setting.1@),
     ensures
@@ -3103,25 +3290,6 @@ impl Lowering<'_, '_> {
                         Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
                 }
                 call_of("coalesce", vec![made, number(0)])
-            }
-            "timestamp.get_week" | "timestamp.get_timestamp" => {
-                return self.of_week(expr, name, &args, ctx, depth, place);
-            }
-            "timestamp.as_unix_seconds" => {
-                let (of, zone) = match args.as_slice() {
-                    [(_, of)] => (of, "GMT".to_owned()),
-                    [(_, of), (_, z)] => (of, zone_of(&string_of(z)?)?),
-                    _ => return None,
-                };
-                let of = self.value(of, ctx, depth + 1);
-                let time = call_of("parse_time", vec![of])
-                    .with("format", "%Y-%m-%d %H:%M:%S")
-                    .with("zone", zone.as_str());
-                let seconds = call_of("cast", vec![time])
-                    .with("to", "int")
-                    .with("unit", "1s");
-                let bad = Term::any(&self.profile.unknown("bad_time")).at(place, &[]);
-                call_of("coalesce", vec![seconds, bad])
             }
             _ => return None,
         })

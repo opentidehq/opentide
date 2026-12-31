@@ -1,0 +1,952 @@
+//! What a stage of a pipeline promises (#5243): what it is for a plan to give the rows that
+//! KQL's meaning allows of a table, and for which stages the lowering is said to keep that.
+//!
+//! [`gives`] says of a plan, as it is drafted, that in every run that a meaning is asked of
+//! ([`runs`]) and at every place, it gives rows that [`Tabled::may`] allows, each with the
+//! texts that KQL's columns have. A stage takes such a plan and makes one that gives what
+//! [`tables::step`] allows of its rows: the stages are proved apart, and a pipeline is one
+//! after the other.
+//!
+//! Only ghost code: a normal build has none of it.
+//!
+//! Verus: pending #5243
+use opentide_core::ByteSpan;
+use opentide_semantics::env::{
+    Crumb, Event, Fate, Run, Scope, Site, Stop, Table as Tuples, Tuple, each_row,
+};
+use opentide_semantics::equation::ref_is;
+use opentide_semantics::json as formal;
+use opentide_semantics::keys::{first_in, last_in};
+use opentide_semantics::meaning::{World, table, time_or_missing};
+use opentide_semantics::module as means_as;
+use opentide_semantics::truth::Truth;
+use opentide_semantics::value::{Record, Text, Value, one};
+use vstd::prelude::*;
+
+use super::Kql;
+use super::frame::{asked, goes_on, had_room, has_its_strings, holds, known, walks_test};
+use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
+use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
+use super::meaning::values::asks;
+use super::meaning::{Asked, Tabled, test};
+use super::scalar::Row;
+use super::tree::{Does, Expr, Stage};
+use super::types::{Table, Type};
+use crate::form::{Plan, Predicate, Value as _};
+use crate::made::nodes::lemma_ref_says;
+use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
+use crate::session::{is_named, refers};
+use crate::told::exact::{May, comes_to, heard, lemma_filter_comes_on, may_be, sifted};
+use crate::told::plans::lemma_node;
+
+verus! {
+
+// ------------------------------------------------------------------ a run
+/// Whether a place gives a term nothing but its row: no parameter and no element.
+pub(in crate::kql) open spec fn bare(at: Scope) -> bool {
+    &&& at.of == Map::<_, _>::empty()
+    &&& at.params == Map::<_, _>::empty()
+    &&& at.elements == Map::<_, _>::empty()
+}
+
+/// Whether a run is of what a meaning is asked.
+pub(in crate::kql) open spec fn sees(q: Asked, w: World) -> bool {
+    &&& w.env == q.env
+    &&& w.module.tokenizers == q.own
+    &&& w.run.now == q.now
+    &&& in_window(w.run) == q.events
+}
+
+/// Whether an event is in the window of a run, by its own time.
+pub(in crate::kql) open spec fn is_in(run: Run, v: Event) -> bool {
+    &&& match one(time_or_missing(run.start)) {
+        Value::Time(t) => t < v.time || (t == v.time && first_in(run.edges)),
+        _ => true,
+    }
+    &&& match one(time_or_missing(run.end)) {
+        Value::Time(t) => v.time < t || (t == v.time && last_in(run.edges)),
+        _ => true,
+    }
+}
+
+/// The events that a run sees.
+pub(in crate::kql) open spec fn in_window(run: Run) -> Seq<Event> {
+    run.events.filter(|v: Event| is_in(run, v))
+}
+
+/// The same, where its module has these plans under their names and enough `ref`s may be
+/// followed to reach each.
+pub(in crate::kql) open spec fn runs(q: Asked, w: World, named: Seq<(Text, formal::Json)>) -> bool {
+    &&& sees(q, w)
+    &&& w.left >= named.len()
+    &&& forall|i: int|
+        0 <= i < named.len() ==> w.module.plans.contains_key((#[trigger] named[i]).0) && says_plan(
+            named[i].1,
+            w.module.plans[named[i].0],
+        )
+}
+
+// ------------------------------------------------------------------ what a plan gives
+/// The rows of a table, without what stands behind each.
+pub(in crate::kql) open spec fn bare_rows(t: Tuples) -> Seq<Record> {
+    t.map_values(|one: Tuple| one.row)
+}
+
+/// Whether each of some rows has the texts that KQL says its columns have.
+pub(in crate::kql) open spec fn all_fit(q: Asked, t: Tabled, rows: Seq<Record>) -> bool {
+    forall|i: int| 0 <= i < rows.len() ==> has_its_strings(on_row(q, t, #[trigger] rows[i]))
+}
+
+/// Whether what a plan gives here is allowed.
+pub(in crate::kql) open spec fn gives_so(
+    q: Asked,
+    t: Tabled,
+    w: World,
+    p: means_as::Plan,
+    at: Scope,
+) -> bool {
+    match table(w, p, at) {
+        Ok(rows) => (t.may)(Ok(bare_rows(rows))) && all_fit(q, t, bare_rows(rows)),
+        Err(stop) => (t.may)(Err(stop)),
+    }
+}
+
+/// Whether a plan of a draft gives rows that a meaning allows, wherever it stands.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn gives(
+    j: formal::Json,
+    named: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+) -> bool {
+    forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(j, p) && runs(q, w, named) && bare(at) ==> #[trigger] gives_so(q, t, w, p, at)
+}
+
+/// What a plan gives, at one place.
+pub(in crate::kql) proof fn lemma_gives(
+    j: formal::Json,
+    named: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+    w: World,
+    p: means_as::Plan,
+    at: Scope,
+)
+    requires
+        gives(j, named, q, t),
+        says_plan(j, p),
+        runs(q, w, named),
+        bare(at),
+    ensures
+        gives_so(q, t, w, p, at),
+{
+    reveal(gives);
+}
+
+/// Where a plan is says nothing of what it gives.
+pub(in crate::kql) proof fn lemma_placed_plan(
+    r: formal::Json,
+    j: formal::Json,
+    named: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        gives(j, named, q, t),
+        dressed(r, j),
+    ensures
+        gives(r, named, q, t),
+{
+    reveal(gives);
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        q,
+        t,
+        w,
+        p,
+        at,
+    ) by {
+        lemma_dressed_plan(r, j, p);
+    }
+}
+
+/// "Every `ref` reads that table": a reference to a plan gives what the plan does. The plan
+/// has the last name the session gave, and reads only those before it.
+pub(in crate::kql) proof fn lemma_named_plan(
+    r: formal::Json,
+    j: formal::Json,
+    name: Text,
+    named: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        gives(j, named, q, t),
+        refers(r, name),
+    ensures
+        gives(r, named.push((name, j)), q, t),
+{
+    reveal(gives);
+    let more = named.push((name, j));
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(r, p) && runs(q, w, more) && bare(at) implies #[trigger] gives_so(
+        q,
+        t,
+        w,
+        p,
+        at,
+    ) by {
+        assert("plan"@ != "node"@) by {
+            reveal_strlit("node");
+            reveal_strlit("plan");
+        }
+        lemma_node(r, "ref"@, seq![("plan"@, formal::Json::Str(name))]);
+        assert(seq![("plan"@, formal::Json::Str(name))][0].0 == "plan"@);
+        lemma_ref_says(r, p);
+        ref_is(w, p, at);
+        assert(more[named.len() as int] == (name, j));
+        let deeper = w.deeper();
+        assert(runs(q, deeper, named)) by {
+            assert forall|i: int| 0 <= i < named.len() implies deeper.module.plans.contains_key(
+                (#[trigger] named[i]).0,
+            ) && says_plan(named[i].1, deeper.module.plans[named[i].0]) by {
+                assert(more[i] == named[i]);
+            }
+        }
+        let there = if w.module.once.contains(name) {
+            Scope::empty(Site { run: at.site.run, way: seq![Crumb::Plan(name)] })
+        } else {
+            Scope { site: at.site.at(Crumb::Plan(name)), ..at }
+        };
+        assert(bare(there));
+        assert(gives_so(q, t, deeper, w.module.plans[name], there));
+    }
+}
+
+/// What is allowed of a table is allowed of one that allows more, with the same columns.
+pub(in crate::kql) proof fn lemma_wider_table(
+    j: formal::Json,
+    named: Seq<(Text, formal::Json)>,
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+)
+    requires
+        gives(j, named, q, t),
+        u.columns == t.columns,
+        u.stored == t.stored,
+        forall|f: Fate<Seq<Record>>| #[trigger] (t.may)(f) ==> (u.may)(f),
+    ensures
+        gives(j, named, q, u),
+{
+    reveal(gives);
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        q,
+        u,
+        w,
+        p,
+        at,
+    ) by {
+        assert(gives_so(q, t, w, p, at));
+        if let Ok(rows) = table(w, p, at) {
+            let of = bare_rows(rows);
+            assert forall|i: int| 0 <= i < of.len() implies has_its_strings(
+                on_row(q, u, #[trigger] of[i]),
+            ) by {
+                assert(has_its_strings(on_row(q, t, of[i])));
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ `where`
+/// Whether the proof covers a condition over the rows of a table: over each that may come,
+/// and over some row at all, for a table may be empty and the walk is the same.
+pub(in crate::kql) open spec fn covers_where(q: Asked, t: Tabled, e: Expr) -> bool {
+    &&& exists|rows: Seq<Record>|
+        rows.len() > 0 && all_fit(q, t, rows) && #[trigger] holds(at_row(q, t, rows, 0), e)
+    &&& forall|rows: Seq<Record>, i: int|
+        (t.may)(Ok(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len() ==> #[trigger] holds(
+            at_row(q, t, rows, i),
+            e,
+        )
+}
+
+/// What `where` keeps of the row with this number, by what its condition comes to there.
+pub(in crate::kql) open spec fn kept_of(rows: Seq<Record>, said: Seq<Fate<Truth>>) -> spec_fn(
+    int,
+) -> Fate<Seq<Record>> {
+    |i: int|
+        match said[i] {
+            Ok(Truth::True) => Ok::<Seq<Record>, Stop>(seq![rows[i]]),
+            Ok(_) => Ok::<Seq<Record>, Stop>(Seq::empty()),
+            Err(stop) => Err::<Seq<Record>, Stop>(stop),
+        }
+}
+
+/// What a filter gives is what `where` keeps row by row, and each row of it is one it had.
+proof fn lemma_sifted_rows(q: Asked, t: Tabled, rows: Tuples, said: Seq<Fate<Truth>>, n: nat)
+    requires
+        n <= rows.len(),
+        said.len() == rows.len(),
+        all_fit(q, t, bare_rows(rows)),
+    ensures
+        match sifted(rows.take(n as int), said.take(n as int)) {
+            Ok(of) => each_row(n, kept_of(bare_rows(rows), said)) == Ok::<Seq<Record>, Stop>(
+                bare_rows(of),
+            ) && all_fit(q, t, bare_rows(of)),
+            Err(stop) => each_row(n, kept_of(bare_rows(rows), said)) == Err::<Seq<Record>, Stop>(
+                stop,
+            ),
+        },
+    decreases n,
+{
+    let pick = kept_of(bare_rows(rows), said);
+    if n == 0 {
+        assert(bare_rows(Seq::empty()) =~= Seq::<Record>::empty());
+    } else {
+        let k = (n - 1) as nat;
+        lemma_sifted_rows(q, t, rows, said, k);
+        assert(rows.take(n as int).drop_last() =~= rows.take(k as int));
+        assert(said.take(n as int).drop_last() =~= said.take(k as int));
+        assert(rows.take(n as int).last() == rows[k as int]);
+        assert(said.take(n as int).last() == said[k as int]);
+        if let Ok(done) = sifted(rows.take(k as int), said.take(k as int)) {
+            assert(bare_rows(rows)[k as int] == rows[k as int].row);
+            assert(bare_rows(done.push(rows[k as int])) =~= bare_rows(done) + seq![
+                rows[k as int].row,
+            ]);
+            assert(bare_rows(done) + Seq::<Record>::empty() =~= bare_rows(done));
+        }
+    }
+}
+
+/// A filter whose predicate comes to what a condition means gives what `where` allows, at
+/// one place.
+proof fn lemma_where_here(q: Asked, t: Tabled, e: Expr, w: World, p: means_as::Plan, at: Scope)
+    requires
+        p matches means_as::Plan::Filter { input, condition } && gives_so(
+            q,
+            t,
+            w,
+            *input,
+            at.part(0),
+        ) && (table(w, *input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> comes_to(
+                w,
+                condition,
+                at.part(9).on(i as nat, (#[trigger] rows[i]).row),
+                test(at_row(q, t, bare_rows(rows), i), e),
+            )),
+    ensures
+        gives_so(q, with_rows(t, then(t.may, where_rows(q, t, e))), w, p, at),
+{
+    let after = with_rows(t, then(t.may, where_rows(q, t, e)));
+    if let means_as::Plan::Filter { input, condition } = p {
+        let before = table(w, *input, at.part(0));
+        let may = |i: int| test(at_row(q, t, bare_rows(before->Ok_0), i), e);
+        lemma_filter_comes_on(w, p, at, may);
+        match before {
+            Err(stop) => {
+                let g = Err::<Seq<Record>, Stop>(stop);
+                assert((t.may)(g));
+                assert(then(t.may, where_rows(q, t, e))(g));
+            },
+            Ok(rows) => {
+                let of = bare_rows(rows);
+                let said = heard(w, condition, at.part(9), rows);
+                let pick = kept_of(of, said);
+                lemma_sifted_rows(q, t, rows, said, rows.len());
+                assert(rows.take(rows.len() as int) =~= rows);
+                assert(said.take(rows.len() as int) =~= said);
+                let one = where_at(q, t, e, of);
+                assert forall|i: int| 0 <= i < of.len() implies one(i, #[trigger] pick(i)) by {
+                    assert(may(i)(said[i]));
+                }
+                let f = each_row(of.len(), pick);
+                assert(picks(of.len(), one, pick, f));
+                assert(row_by_row(of.len(), one)(f));
+                let g = Ok::<Seq<Record>, Stop>(of);
+                assert((t.may)(g));
+                assert(then(t.may, where_rows(q, t, e))(f));
+                if let Ok(kept) = sifted(rows, said) {
+                    assert forall|i: int| 0 <= i < bare_rows(kept).len() implies has_its_strings(
+                        on_row(q, after, #[trigger] bare_rows(kept)[i]),
+                    ) by {
+                        assert(has_its_strings(on_row(q, t, bare_rows(kept)[i])));
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// `where`: a filter by the test that the walk makes of its condition.
+pub(in crate::kql) proof fn lemma_where(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    e: Expr,
+    meets: Predicate,
+    j: formal::Json,
+    r: formal::Json,
+    q: Asked,
+    t: Tabled,
+)
+    requires
+        walks_test(k, row0, after, row1, e, meets),
+        reads_table(k, row0, q, t),
+        had_room(k, after),
+        covers_where(q, t, e),
+        gives(j, k.s.named(), q, t),
+        forall|p: means_as::Plan| #[trigger]
+            says_plan(r, p) ==> (p matches means_as::Plan::Filter { input, condition } && says_plan(
+                j,
+                *input,
+            ) && says(meets.formal(), condition)),
+    ensures
+        gives(r, k.s.named(), q, with_rows(t, then(t.may, where_rows(q, t, e)))),
+{
+    reveal(gives);
+    let more = with_rows(t, then(t.may, where_rows(q, t, e)));
+    let named = k.s.named();
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        q,
+        more,
+        w,
+        p,
+        at,
+    ) by {
+        if let means_as::Plan::Filter { input, condition } = p {
+            assert(gives_so(q, t, w, *input, at.part(0)));
+            if let Ok(rows) = table(w, *input, at.part(0)) {
+                let of = bare_rows(rows);
+                assert forall|i: int| 0 <= i < rows.len() implies comes_to(
+                    w,
+                    condition,
+                    at.part(9).on(i as nat, (#[trigger] rows[i]).row),
+                    test(at_row(q, t, of, i), e),
+                ) by {
+                    let here = at.part(9).on(i as nat, rows[i].row);
+                    let one = at_row(q, t, of, i);
+                    assert(of[i] == rows[i].row);
+                    lemma_asked_at(k, row0, q, t, of, i);
+                    assert(asks(one, w, here));
+                    assert(holds(one, e));
+                    assert(may_be(w, meets, here, test(one, e)));
+                }
+            }
+            lemma_where_here(q, t, e, w, p, at);
+        }
+    }
+}
+
+/// Whether a walk reads the rows of a table.
+pub(in crate::kql) open spec fn reads_table(k: Kql, row: Row, q: Asked, t: Tabled) -> bool {
+    &&& q.rows == k.s.follows().says().rows
+    &&& t.columns == known(row.columns@)
+    &&& t.open == row.open
+    &&& t.stored == Map::<Text, Text>::empty()
+    &&& row.side is None
+    &&& row.search is None
+    &&& row.aggregates is None
+}
+
+/// A meaning is asked of each of them.
+proof fn lemma_asked_at(k: Kql, row: Row, q: Asked, t: Tabled, rows: Seq<Record>, i: int)
+    requires
+        reads_table(k, row, q, t),
+        all_fit(q, t, rows),
+        0 <= i < rows.len(),
+    ensures
+        asked(k, row, at_row(q, t, rows, i)),
+{
+    assert(has_its_strings(on_row(q, t, rows[i])));
+    let one = at_row(q, t, rows, i);
+    assert forall|name: Text| #[trigger]
+        super::meaning::found(one.columns, name) == Some(Type::Str) && one.names.contains(
+            name,
+        ) implies !(opentide_semantics::value::one(
+        opentide_semantics::value::column(
+            opentide_semantics::value::Value::Map(one.row),
+            super::meaning::kept_as(one.stored, name),
+        ),
+    ) is Missing) by {
+        assert(super::meaning::found(on_row(q, t, rows[i]).columns, name) == Some(Type::Str));
+    }
+}
+
+/// The walk of a covered condition goes on, whatever rows there are.
+pub(in crate::kql) proof fn lemma_where_goes_on(
+    k: Kql,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    e: Expr,
+    meets: Predicate,
+    q: Asked,
+    w: World,
+    t: Tabled,
+)
+    requires
+        walks_test(k, row0, after, row1, e, meets),
+        reads_table(k, row0, q, t),
+        covers_where(q, t, e),
+        sees(q, w),
+    ensures
+        goes_on(k, after),
+        row1 == row0,
+{
+    let rows = choose|rows: Seq<Record>|
+        rows.len() > 0 && all_fit(q, t, rows) && #[trigger] holds(at_row(q, t, rows, 0), e);
+    let one = at_row(q, t, rows, 0);
+    lemma_asked_at(k, row0, q, t, rows, 0);
+    let here = Scope {
+        row: one.row,
+        of: Map::empty(),
+        params: Map::empty(),
+        elements: Map::empty(),
+        site: Site { run: arbitrary(), way: Seq::empty() },
+    };
+    assert(asks(one, w, here));
+}
+
+// ------------------------------------------------------------------ what a stage promises
+/// Whether the lowering reads a table as the meaning does: the same rows of the profile, the
+/// same columns, none under another name and none that is there for a copy or an order alone.
+pub(in crate::kql) open spec fn at_work(k: Kql, table: Table, q: Asked, t: Tabled) -> bool {
+    &&& q.rows == k.s.follows().says().rows
+    &&& t.columns == known(table.columns@)
+    &&& t.open == table.open
+    &&& t.stored == Map::<Text, Text>::empty()
+    &&& table.copies.keeps_none()
+    &&& table.order@.len() == 0
+    &&& all_apart(k.s.named())
+}
+
+/// Whether each plan with a name has one of its own, and none has that of the query's.
+pub(in crate::kql) open spec fn all_apart(named: Seq<(Text, formal::Json)>) -> bool {
+    &&& !is_named(named, "main"@)
+    &&& forall|i: int, j: int|
+        0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0
+}
+
+/// The same while not too much was made: past that the query is one box.
+pub(in crate::kql) open spec fn works(k: Kql, table: Table, q: Asked, t: Tabled) -> bool {
+    k.work >= super::MOST_WORK || at_work(k, table, q, t)
+}
+
+/// Whether the lowering goes on by what it went by, with what it had of its limits' marks.
+pub(in crate::kql) open spec fn moves_on(before: Kql, after: Kql) -> bool {
+    &&& after.s.follows() == before.s.follows()
+    &&& after.s.large().len() >= before.s.large().len()
+    &&& after.work >= before.work
+}
+
+/// Whether a table's plan gives what the meaning allows of it.
+pub(in crate::kql) open spec fn stands(k: Kql, table: Table, q: Asked, t: Tabled) -> bool {
+    gives(table.plan.formal(), k.s.named(), q, t)
+}
+
+/// What is said of a step from one table to another: where the meaning is of `t` before it
+/// and of `u` after it.
+pub(in crate::kql) open spec fn carries(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+) -> bool {
+    &&& moves_on(before, after)
+    &&& works(after, to, q, u)
+    &&& had_room(before, after) && stands(before, from, q, t) ==> stands(after, to, q, u)
+}
+
+/// Whether the proof covers a stage, of this table.
+pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> bool {
+    match of.is {
+        Does::Where(Some(e)) => covers_where(q, t, e),
+        Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
+        _ => false,
+    }
+}
+
+/// What a stage's walk promises.
+pub(in crate::kql) open spec fn walks_stage(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Stage,
+) -> bool {
+    forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(before, from, q, t), sees(q, w)]
+        at_work(before, from, q, t) && sees(q, w) && covers_stage(q, t, of) ==> carries(
+            before,
+            from,
+            after,
+            to,
+            q,
+            t,
+            step(q, t, of),
+        )
+}
+
+/// The same of `where` alone.
+pub(in crate::kql) open spec fn walks_where(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    e: Expr,
+) -> bool {
+    forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(before, from, q, t), sees(q, w)]
+        at_work(before, from, q, t) && sees(q, w) && covers_where(q, t, e) ==> carries(
+            before,
+            from,
+            after,
+            to,
+            q,
+            t,
+            with_rows(t, then(t.may, where_rows(q, t, e))),
+        )
+}
+
+/// What the first `n` of some stages make of a table.
+pub(in crate::kql) open spec fn after_stages(q: Asked, t: Tabled, of: Seq<Stage>, n: nat) -> Tabled
+    decreases n,
+{
+    if 0 < n <= of.len() {
+        step(q, after_stages(q, t, of, (n - 1) as nat), of[n - 1])
+    } else {
+        t
+    }
+}
+
+/// Whether the proof covers the first `n` of some stages, each of what comes before it.
+pub(in crate::kql) open spec fn covers_stages(q: Asked, t: Tabled, of: Seq<Stage>, n: nat) -> bool {
+    forall|i: int|
+        0 <= i < n && i < of.len() ==> covers_stage(
+            q,
+            after_stages(q, t, of, i as nat),
+            #[trigger] of[i],
+        )
+}
+
+/// What the walk of the first `n` of some stages promises.
+pub(in crate::kql) open spec fn walks_first(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Stage>,
+    n: nat,
+) -> bool {
+    forall|q: Asked, w: World, t: Tabled|
+        #![trigger works(before, from, q, t), sees(q, w)]
+        works(before, from, q, t) && sees(q, w) && covers_stages(q, t, of, n) ==> carries(
+            before,
+            from,
+            after,
+            to,
+            q,
+            t,
+            after_stages(q, t, of, n),
+        )
+}
+
+/// What the walk of all of them does.
+pub(in crate::kql) open spec fn walks_stages(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Stage>,
+) -> bool {
+    walks_first(before, from, after, to, of, of.len())
+}
+
+// ------------------------------------------------------------------ the steps of the walk
+/// What the lowering of `where` makes is a filter by its condition, of the table it had.
+pub(in crate::kql) proof fn lemma_filtered(
+    k: Kql,
+    from: Table,
+    row0: Row,
+    after: Kql,
+    row1: Row,
+    e: Expr,
+    meets: Predicate,
+    made: Plan,
+    to: Table,
+)
+    requires
+        walks_test(k, row0, after, row1, e, meets),
+        row0.columns@ == from.columns@,
+        row0.open == from.open,
+        row0.side is None,
+        row0.search is None,
+        row0.aggregates is None,
+        row0.windows matches Some(none) && none@.len() == 0,
+        row1 == row0 ==> to == (Table { plan: made, ..from }),
+        row1 == row0 ==> forall|p: means_as::Plan| #[trigger]
+            says_plan(made.formal(), p) ==> (p matches means_as::Plan::Filter { input, condition }
+                && says_plan(from.plan.formal(), *input) && says(meets.formal(), condition)),
+    ensures
+        walks_where(k, from, after, to, e),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_where(q, t, e) implies carries(
+        k,
+        from,
+        after,
+        to,
+        q,
+        t,
+        with_rows(t, then(t.may, where_rows(q, t, e))),
+    ) by {
+        assert(reads_table(k, row0, q, t));
+        lemma_where_goes_on(k, row0, after, row1, e, meets, q, w, t);
+        if had_room(k, after) && stands(k, from, q, t) {
+            lemma_where(k, row0, after, row1, e, meets, from.plan.formal(), made.formal(), q, t);
+        }
+    }
+}
+
+/// `where` as a stage. Kusto refuses one without a condition, so any rows are allowed there.
+pub(in crate::kql) proof fn lemma_where_stage(k: Kql, from: Table, after: Kql, to: Table, of: Stage)
+    requires
+        of.is matches Does::Where(e) && match e {
+            Some(e) => walks_where(k, from, after, to, e),
+            None => to == from && after == k,
+        },
+    ensures
+        walks_stage(k, from, after, to, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) implies carries(
+        k,
+        from,
+        after,
+        to,
+        q,
+        t,
+        step(q, t, of),
+    ) by {
+        if of.is matches Does::Where(None) {
+            if stands(k, from, q, t) {
+                lemma_wider_table(from.plan.formal(), k.s.named(), q, t, refused_table(t));
+            }
+        }
+    }
+}
+
+/// A stage that changes no row and is left out.
+pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of: Stage)
+    requires
+        of.is is Serialize || of.is is Reorder || of.is is Render,
+        goes_on(k, after),
+    ensures
+        walks_stage(k, table, after, table, of),
+{
+}
+
+/// A stage's plan with its place, or a reference to it, gives what the plan does.
+pub(in crate::kql) proof fn lemma_eased(
+    k: Kql,
+    given: Table,
+    before: Table,
+    done: Kql,
+    bare: Table,
+    placed: Plan,
+    after: Kql,
+    to: Table,
+    of: Stage,
+)
+    requires
+        given.copies.keeps_none() ==> before.plan == given.plan && before.columns == given.columns
+            && before.open == given.open && before.copies.keeps_none() && before.order
+            == given.order,
+        walks_stage(k, before, done, bare, of),
+        dressed(placed.formal(), bare.plan.formal()),
+        to.columns == bare.columns,
+        to.open == bare.open,
+        to.copies == bare.copies,
+        to.order == bare.order,
+        moves_on(done, after),
+        to.plan == placed && after.s.named() == done.s.named() || exists|name: Text|
+            !is_named(done.s.named(), name) && name != "main"@ && after.s.named()
+                == done.s.named().push((name, placed.formal())) && #[trigger] refers(
+                to.plan.formal(),
+                name,
+            ),
+    ensures
+        walks_stage(k, given, after, to, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, given, q, t), sees(q, w)]
+        at_work(k, given, q, t) && sees(q, w) && covers_stage(q, t, of) implies carries(
+        k,
+        given,
+        after,
+        to,
+        q,
+        t,
+        step(q, t, of),
+    ) by {
+        assert(at_work(k, before, q, t));
+        let u = step(q, t, of);
+        assert(carries(k, before, done, bare, q, t, u));
+        if done.work < super::MOST_WORK {
+            assert(at_work(done, bare, q, u));
+            if after.s.named() != done.s.named() {
+                assert(after.s.named().last().0 != "main"@);
+                assert forall|i: int| 0 <= i < after.s.named().len() implies (
+                #[trigger] after.s.named()[i]).0 != "main"@ by {
+                    if i < done.s.named().len() {
+                        assert(after.s.named()[i] == done.s.named()[i]);
+                    }
+                }
+                assert forall|i: int, j: int| 0 <= i < j < after.s.named().len() implies (
+                #[trigger] after.s.named()[i]).0 != (#[trigger] after.s.named()[j]).0 by {
+                    assert(after.s.named()[i] == done.s.named()[i]);
+                    if j < done.s.named().len() {
+                        assert(after.s.named()[j] == done.s.named()[j]);
+                    }
+                }
+            }
+        }
+        if had_room(k, after) && stands(k, given, q, t) {
+            assert(had_room(k, done));
+            assert(stands(done, bare, q, u));
+            lemma_placed_plan(placed.formal(), bare.plan.formal(), done.s.named(), q, u);
+            if !(to.plan == placed && after.s.named() == done.s.named()) {
+                let name = choose|name: Text|
+                    !is_named(done.s.named(), name) && name != "main"@ && after.s.named()
+                        == done.s.named().push((name, placed.formal())) && #[trigger] refers(
+                        to.plan.formal(),
+                        name,
+                    );
+                lemma_named_plan(to.plan.formal(), placed.formal(), name, done.s.named(), q, u);
+            }
+        }
+    }
+}
+
+/// No stage makes nothing.
+pub(in crate::kql) proof fn lemma_no_stage(k: Kql, table: Table, of: Seq<Stage>)
+    ensures
+        walks_first(k, table, k, table, of, 0),
+{
+}
+
+/// One stage after the first `n`.
+pub(in crate::kql) proof fn lemma_one_stage(
+    k: Kql,
+    from: Table,
+    mid: Kql,
+    between: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Stage>,
+    n: nat,
+)
+    requires
+        n < of.len(),
+        mid.work < super::MOST_WORK,
+        walks_first(k, from, mid, between, of, n),
+        walks_stage(mid, between, after, to, of[n as int]),
+    ensures
+        walks_first(k, from, after, to, of, n + 1),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger works(k, from, q, t), sees(q, w)]
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, n + 1) implies carries(
+        k,
+        from,
+        after,
+        to,
+        q,
+        t,
+        after_stages(q, t, of, n + 1),
+    ) by {
+        assert(covers_stages(q, t, of, n));
+        let u = after_stages(q, t, of, n);
+        assert(carries(k, from, mid, between, q, t, u));
+        assert(at_work(mid, between, q, u));
+        assert(covers_stage(q, u, of[n as int]));
+        assert(carries(mid, between, after, to, q, u, step(q, u, of[n as int])));
+    }
+}
+
+/// Past the limit nothing more is made: the query is one box.
+pub(in crate::kql) proof fn lemma_past_room(
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Stage>,
+    n: nat,
+)
+    requires
+        n <= of.len(),
+        after.work >= super::MOST_WORK,
+        walks_first(k, from, after, to, of, n),
+    ensures
+        walks_stages(k, from, after, to, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger works(k, from, q, t), sees(q, w)]
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) implies carries(
+        k,
+        from,
+        after,
+        to,
+        q,
+        t,
+        after_stages(q, t, of, of.len()),
+    ) by {
+        assert(covers_stages(q, t, of, n));
+        assert(carries(k, from, after, to, q, t, after_stages(q, t, of, n)));
+    }
+}
+
+/// After the last stage no column is there for a copy alone.
+pub(in crate::kql) proof fn lemma_all_stages(
+    k: Kql,
+    from: Table,
+    after: Kql,
+    last: Table,
+    to: Table,
+    of: Seq<Stage>,
+)
+    requires
+        walks_first(k, from, after, last, of, of.len()),
+        last.copies.keeps_none() ==> to == last,
+    ensures
+        walks_stages(k, from, after, to, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger works(k, from, q, t), sees(q, w)]
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) implies carries(
+        k,
+        from,
+        after,
+        to,
+        q,
+        t,
+        after_stages(q, t, of, of.len()),
+    ) by {
+        assert(carries(k, from, after, last, q, t, after_stages(q, t, of, of.len())));
+    }
+}
+
+} // verus!

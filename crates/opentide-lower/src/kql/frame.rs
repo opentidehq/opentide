@@ -82,11 +82,11 @@ pub(in crate::kql) open spec fn known(columns: Seq<(String, Type)>) -> Seq<(Text
 }
 
 /// Whether a row holds what KQL says its columns hold: "a `string` is never null", so a
-/// column of that type has a text. A lowering reads the column as it is, and an event with
-/// no such text is not KQL's.
+/// column of that type has a text, where the query names it. A lowering reads the column as
+/// it is, and puts the text in above the source for the columns that the query names alone.
 pub(in crate::kql) open spec fn has_its_strings(q: Asked) -> bool {
     forall|name: Text| #[trigger]
-        found(q.columns, name) == Some(Type::Str) ==> !(one(
+        found(q.columns, name) == Some(Type::Str) && q.names.contains(name) ==> !(one(
             column(Value::Map(q.row), kept_as(q.stored, name)),
         ) is Missing)
 }
@@ -205,7 +205,9 @@ pub(in crate::kql) open spec fn covered(q: Asked, e: Expr) -> bool
             &&& compares(q, "<="@, *of, *high)
         },
         Says::Name(name) => match found(q.columns, name.text@) {
-            Some(_) => doubled(name.text@) == name.text@,
+            Some(ty) => doubled(name.text@) == name.text@ && (ty == Type::Str ==> q.names.contains(
+                name.text@,
+            )),
             None => match name.stands {
                 Stands::Let(one) => match one.of {
                     Of::Value(value) => covered(inside(q), value) && !is_test(value)
@@ -311,9 +313,11 @@ pub(in crate::kql) open spec fn holds(q: Asked, e: Expr) -> bool
 }
 
 // ------------------------------------------------------------------ what a step promises
-/// Whether a walk goes on by what it went by, and has what it had of its limits' marks.
+/// Whether a walk goes on by what it went by, and has what it had of its limits' marks and
+/// of the plans with a name: no expression that is covered gives a plan one.
 pub(in crate::kql) open spec fn goes_on(before: Kql, after: Kql) -> bool {
     &&& after.s.follows() == before.s.follows()
+    &&& after.s.named() == before.s.named()
     &&& after.s.large().len() >= before.s.large().len()
     &&& after.work >= before.work
 }
@@ -1740,6 +1744,7 @@ pub(in crate::kql) proof fn lemma_let_value(
         walks(entered, row0, done, row1, of, r),
         entered.s.follows() == k.s.follows(),
         entered.s.large() == k.s.large(),
+        entered.s.named() == k.s.named(),
         entered.work == k.work,
         goes_on(done, after),
     ensures
