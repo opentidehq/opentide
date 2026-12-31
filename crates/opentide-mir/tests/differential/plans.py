@@ -21,6 +21,21 @@ from terms import Scope, constant, made, predicate, term
 from values import FIELDS, KEYS, TIMES, Gen, clock, references
 
 OWN = {"$time": "time", "$arrived": "time", "$id": "str", "$source": "str"}
+# The nodes after which a row may have no `$time`.
+MAY_LOSE_TIME = (
+    "join",
+    "union",
+    "values",
+    "fill",
+    "group",
+    "ref",
+    "box",
+    "sequence",
+    "path",
+    "apply",
+)
+
+
 @dataclass
 class Table:
     """What the rows of a plan hold, and which columns tell them apart."""
@@ -172,7 +187,8 @@ class Plans:
         allowed = ["whole", "missing"] + (["each"] if each else []) + (["every"] if every else [])
         if g.chance(0.4):
             # `every` stands on a `group` alone, among the candidates of an open value too.
-            out["list_key"] = g.option(g.pick(allowed), allowed, listed=True)
+            # A `list_key` is never open with no known candidate.
+            out["list_key"] = g.option(g.pick(allowed), allowed, unknown=False)
 
     def order_key(self, by: dict) -> dict:
         g = self.g
@@ -236,9 +252,8 @@ class Plans:
             "any",
             "list",
             "set",
+            "stdev",
         ]
-        if g.real_functions:
-            kinds.append("stdev")
         if window:
             kinds += ["row_number", "rank", "lag", "lead"] * 2
         for _ in range(many):
@@ -261,10 +276,11 @@ class Plans:
             "list": "list",
             "set": "list",
         }.get(kind, "num" if kind in ("sum", "avg", "stdev", "variance", "percentile") else "any")
+        # `row_number`, `rank`, `lag` and `lead` count places, and take no `where`.
+        if kind not in ("row_number", "rank", "lag", "lead") and g.chance(0.15):
+            agg["where"] = predicate(g, scope, 1)
         if kind in ("row_number", "rank"):
             return agg, name, gives
-        if kind not in ("lag", "lead") and g.chance(0.15):
-            agg["where"] = predicate(g, scope, 1)
         if kind != "count" or g.chance(0.5):
             wanted = {
                 "sum": "num",
@@ -313,8 +329,12 @@ class Plans:
         if kind in ("lag", "lead") and g.chance(0.6):
             agg["offset"] = g.pick([1, 1, 2, 5])
         if g.chance(0.03) and kind in ("distinct", "percentile", "count"):
-            says = [{}, {"exact_up_to": 100}, {"close_up_to": 10}, {"side": "low"}, {"typical": 2}]
-            agg["estimate"] = g.pick([*says, {"rank_within": 1}] if kind == "percentile" else says)
+            said = [{}, {"exact_up_to": 100}, {"close_up_to": 10}]
+            said += [{"side": "low"}, {"typical": 2}]
+            # `rank_within` is a `percentile`'s alone.
+            if kind == "percentile":
+                said.append({"rank_within": 1})
+            agg["estimate"] = g.pick(said)
         return agg, name, gives
 
     # Stages
@@ -479,8 +499,31 @@ class Plans:
             named.append([name, key])
             columns[name] = table.columns.get(key.get("field", ""), "key")
         aggs, more = self.aggregates(table, g.pick([0, 1, 2, 2, 3, 4]), False)
+        # A variance over the population differs from a sample's by more than rounding only over
+        # several values: now and then all the rows are one group, and the values a field's.
+        for agg in aggs:
+            if (
+                agg["agg"] == "variance"
+                and "of" in agg
+                and table.columns.get("n")
+                and g.chance(0.5)
+            ):
+                agg["of"] = {"field": "n"}
+                agg.pop("elements", None)
+                agg.pop("where", None)
+                named.clear()
+                columns.clear()
         out: dict[str, Any] = {"node": "group", "input": node, "keys": named, "aggs": aggs}
         self.keyed(out, len(named), True, True)
+        # A repeated value is counted again only where something counts.
+        lists = [c for c, k in table.columns.items() if k in ("list", "any")]
+        if "every" in str(out.get("list_key")) and lists:
+            named.append([g.fresh("k"), {"field": g.pick(lists)}])
+            columns[named[-1][0]] = "key"
+            counted = g.fresh("a")
+            aggs.append({"name": counted, "agg": "count"})
+            more[counted] = "int"
+            out.setdefault("missing_key", "same")
         if not named or g.chance(0.1):
             out["on_empty"] = g.option(g.pick(["row", "none"]), ["row", "none"])
         if g.chance(0.08):
@@ -566,6 +609,17 @@ class Plans:
         }
         if g.chance(0.5):
             out["max_gap"] = g.limit(g.pick(lengths), lengths[1])
+            # The reference takes no distance from the row before once a
+            # session's first row has no time, though that is only for
+            # `max_span`: where a time may be missing, it is made never to be.
+            if not timed or any(f'"node": "{n}"' in json.dumps(node) for n in MAY_LOSE_TIME):
+                if timed:
+                    zero = {"const": "2026-01-01T00:00:00Z", "type": "time"}
+                elif kind in ("time", "dur"):
+                    zero = {"const": "0s", "type": "duration"}
+                else:
+                    zero = {"const": 0}
+                out["time"] = {"call": "coalesce", "args": [time, zero]}
         if g.chance(0.3):
             out["max_span"] = g.limit(g.pick(lengths), lengths[2])
         if g.chance(0.25):
@@ -786,7 +840,7 @@ class Plans:
             node, table = self.source()
         many = g.pick([1, 2, 2, 2, 3])
         forbidden = g.pick(range(many + 1)) if g.chance(0.25) else None
-        keys = g.pick([0, 1, 1, 1, 2])
+        keys = g.pick([0, 0, 0, 1, 1, 2])
         key_names = [g.pick(["u", "v", "n", "l", "x"]) for _ in range(keys)]
         steps: list[dict] = []
         wanted: list[tuple[str, Table]] = []
@@ -804,7 +858,10 @@ class Plans:
             # reference takes one, where the engine picks: each row has its own event.
             if "$time" not in other.columns or not one_row_each(inner):
                 inner, other = self.source()
-            if g.chance(0.6):
+            # Most steps take every event: a sequence of filtered rows is seldom found.
+            elif g.chance(0.5):
+                inner, other = {"node": "source", "name": "events"}, self.source()[1]
+            if g.chance(0.3):
                 inner, other = (
                     {
                         "node": "filter",
@@ -882,9 +939,9 @@ class Plans:
                 "by": [{"field": k} for k in key_names],
                 "edges": g.option(g.pick(edges), edges),
             }
+        # A forbidden last step says whether it is settled, and `true` needs `within`.
         if forbidden == total - 1:
-            waits = within is not None and g.chance(0.7)
-            out["settled"] = g.option(waits, [True, False]) if within is not None else False
+            out["settled"] = False if within is None else g.option(g.chance(0.7), [True, False])
         self.keyed(out, keys, True)
         columns: dict[str, str] = {"first": "time", "last": "time"}
         unique = []
