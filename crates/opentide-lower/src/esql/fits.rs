@@ -85,6 +85,7 @@ use super::condition::Written;
 use super::dates_proof::quoted;
 use super::expr;
 use super::expr::{Lower, Stands};
+use super::fits_call::{agrees_call_types, agrees_calls, call_pending};
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val, address_of};
 use crate::form::{Constant, Predicate, Term, Value as _};
@@ -427,6 +428,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_cast(e)
                 &&& agrees_substring(e)
                 &&& agrees_list_types(cols, e)
+                &&& agrees_call_types(cols, e)
             },
     )
 }
@@ -1320,6 +1322,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_functions(q, e)
                 &&& agrees_left(q, choosing, e)
                 &&& agrees_casing(q, e)
+                &&& agrees_calls(e)
                 &&& super::matched_proof::agrees_matches(q, e)
                 &&& agrees_among(q, e)
                 &&& agrees_compared(q, e)
@@ -1369,7 +1372,8 @@ pub(super) open spec fn agrees_compared_casing(
 /// contracts of [`Lower::value`] and [`Lower::condition`] say nothing of an
 /// expression that has such a part ([`proved`]).
 ///
-/// - A call: `call`, `function`, `filled` and `boxed` are not proved.
+/// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
+///   aggregates are not proved.
 /// - An order: `ordered` is not proved. `==` and `!=` are, by `comparison`.
 /// - An `AND`, `OR` or `NOT` with a comparison in it: what `contradict`,
 ///   `shares` and `lone` find of it is not proved.
@@ -1378,7 +1382,7 @@ pub(super) open spec fn agrees_compared_casing(
 ///   `reads_proved_in` holds: its operands are `proved` (`operands_proved`), or, of an `IN` of
 ///   one value that the lowering gives to the engine's comparison of a casing (`in_casing`), what
 ///   stands under the casing is (`casing_reads_proved`), and of the part asked of the engine
-///   (`in_box`) nothing is. A casing is a call, and calls wait, so no `IN` that has one is
+///   (`in_box`) nothing is. A casing is a call whose row is no box, which waits, so no `IN` that has one is
 ///   `proved` yet. `AND` and `OR` read an `IN` as a test (`facts`, `one_test`, `cased_test`,
 ///   `one_of_several`), which the proofs of the connectives do not know, so it waits until they
 ///   do. An `IN` of a query waits for the whole query. An `IN` of tuples is proved, and
@@ -1395,7 +1399,7 @@ pub(super) open spec fn agrees_compared_casing(
 ///   `lemma_constant`).
 pub(super) open spec fn waits(of: Expr) -> bool {
     match of.says {
-        Says::Call(_) => true,
+        Says::Call(c) => call_pending(c),
         Says::Compare(op, ..) => !(op is Eq || op is Ne),
         // What an `AND` says of a column and what one `OR` shares are read of the
         // comparisons in it, which no proof here follows yet.

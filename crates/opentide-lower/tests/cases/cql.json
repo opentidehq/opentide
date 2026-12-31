@@ -1617,6 +1617,204 @@
   ]
  },
  {
+  "name": "wildcard ignoring case is the whole of one of its fields",
+  "query": "wildcard(field=[x, y], pattern=\"abc\", ignoreCase=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "y": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "an ABC z",
+     "y": "xabcx"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "wildcard ignoring case is anchored without a star",
+  "query": "wildcard(field=animal, pattern=\"horse\", ignoreCase=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "animal": "horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "Horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "duck"
+    }
+   },
+   {
+    "fields": {
+     "animal": "HORSES"
+    }
+   },
+   {
+    "fields": {
+     "animal": "crazy hOrSe"
+    }
+   },
+   {
+    "fields": {
+     "animal": "hooorse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "dancing with horses"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "wildcard ignoring case is unanchored between stars",
+  "query": "wildcard(field=animal, pattern=\"*h*rse*\", ignoreCase=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "animal": "horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "Horse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "duck"
+    }
+   },
+   {
+    "fields": {
+     "animal": "HORSES"
+    }
+   },
+   {
+    "fields": {
+     "animal": "crazy hOrSe"
+    }
+   },
+   {
+    "fields": {
+     "animal": "hooorse"
+    }
+   },
+   {
+    "fields": {
+     "animal": "dancing with horses"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d",
+   "e",
+   "f",
+   "g"
+  ]
+ },
+ {
+  "name": "wildcard in two fields is the whole of one of them",
+  "query": "wildcard(field=[x, y], pattern=\"abc*\")",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abcd"
+    }
+   },
+   {
+    "fields": {
+     "y": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "xabc"
+    }
+   },
+   {
+    "fields": {
+     "x": "ABC"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "wildcard of a star and everything keeps an event without the field",
+  "query": "wildcard(field=x, pattern=\"*\", includeEverythingOnAsterisk=true)",
+  "covers": [
+   "function::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-wildcard.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "y": "b"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
   "name": "cidr",
   "query": "cidr(ip, subnet=\"10.0.0.0/8\")",
   "covers": [

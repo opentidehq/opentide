@@ -2,9 +2,8 @@
 //! What they mean is `meaning::pipes`.
 //!
 //! The decision, which pipe is a `keep`, which skips places and which is asked, is proved to be
-//! the meaning's `run`: [`decide`]. So is what the nodes that skip places and that ask give of
-//! the rows before them: `Work::after_place` and `boxed`. The chain of them is not yet (pending
-//! #5241).
+//! the meaning's `run`: [`decide`]. The nodes it writes are proved to give of the rows before
+//! them what the pipes mean: `Work::pipes`.
 use opentide_eql::reading::{Events, Pipe};
 
 use super::Work;
@@ -28,6 +27,8 @@ mod asked;
 #[cfg(verus_keep_ghost)]
 mod chain;
 #[cfg(verus_keep_ghost)]
+mod given;
+#[cfg(verus_keep_ghost)]
 mod kept;
 #[cfg(verus_keep_ghost)]
 mod link;
@@ -37,6 +38,8 @@ mod model;
 mod multi;
 #[cfg(verus_keep_ghost)]
 mod order;
+#[cfg(verus_keep_ghost)]
+mod piped;
 #[cfg(verus_keep_ghost)]
 mod rows;
 mod said;
@@ -49,9 +52,18 @@ use self::after::{lemma_skips_toward, skips_toward};
 #[cfg(verus_keep_ghost)]
 use self::asked::{asks_pipe, lemma_asks_pipe, writes_text};
 #[cfg(verus_keep_ghost)]
+use self::given::{
+    May, chained, given, lemma_chained_more, lemma_chained_none, lemma_given_dressed,
+    lemma_given_eased, lemma_given_step, lemma_given_wider, links, then, writes,
+};
+#[cfg(verus_keep_ghost)]
+use self::kept::{keeps_toward, lemma_keeps_toward};
+#[cfg(verus_keep_ghost)]
 use self::model::{applied, cut, from_latest, lemma_decided, states};
 #[cfg(verus_keep_ghost)]
-use self::order::order_toward;
+use self::order::{by_toward, lemma_order_is, order_toward};
+#[cfg(verus_keep_ghost)]
+use self::piped::{lemma_last, lemma_piping, lemma_sequences_keep, piping, sorting};
 use self::said::settled_here;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -323,6 +335,7 @@ fn step(run: &mut Run, of: Rows, pipe: &Pipe) -> Step {
 /// skip places, and each one after them is asked.
 #[verus_spec(r =>
     ensures
+        r@ == states(of, pipes@, pipes@.len()).0,
         r@.len() == pipes@.len(),
         forall|i: int|
             0 <= i < pipes@.len() ==> ((#[trigger] r@[i]) is Box <==> i >= run(of.found(), pipes@) as int),
@@ -447,38 +460,167 @@ impl Work<'_, '_> {
         proof! {
             assert forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
                 says_order(r.formal(), o) implies o == means::Choice::Set(order_toward(self.context, latest)) by {
-                order::lemma_order_toward(r, self.context, latest, o);
+                lemma_order_is(r, order_toward(self.context, latest), o);
             }
         }
         r
     }
 }
 
+#[verus_verify]
 impl Work<'_, '_> {
-    /// `| head 5` and `| tail 5`.
-    // unproved(pending #5241)
+    /// `| head 5` and `| tail 5`: what they mean of the rows before them (`piped::piping`), whatever
+    /// those are (`given::given`).
+    #[verus_spec(r =>
+        ensures
+            final(self).context == old(self).context,
+            final(self).lower.source == old(self).lower.source,
+            final(self).lower.renamed == old(self).lower.renamed,
+            final(self).lower.ecs == old(self).lower.ecs,
+            final(self).lower.s.alone() == old(self).lower.s.alone(),
+            final(self).lower.s.cuts() == old(self).lower.s.cuts(),
+            final(self).lower.s.set_aside() == old(self).lower.s.set_aside(),
+            final(self).lower.s.call() == old(self).lower.s.call(),
+            forall|may: May| #[trigger] given(plan.formal(), old(self).lower.s.named(), may) ==> given(
+                r.formal(),
+                final(self).lower.s.named(),
+                then(may, piping(old(self).context, of, pipes@)),
+            ),
+    )]
     pub(super) fn pipes(&mut self, mut plan: Plan, of: Rows, pipes: &[Pipe]) -> Plan {
         let steps = decide(of, pipes);
-        for (pipe, step) in pipes.iter().zip(steps) {
-            let next = match step {
-                Step::Keep { count, latest } => {
-                    let order = if matches!(of, Rows::Sequences) {
-                        let by = Term::field("last", None);
-                        let place = if latest { Place::Last } else { Place::First };
-                        Order(vec![(by, towards(latest).into(), place.into())])
-                    } else {
-                        self.towards(latest)
-                    };
-                    plan.keep(Limit::stated(count), Keys::None, order)
-                }
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost by = sorting(of, self.context);
+            let ghost start = self.lower.s.named();
+        }
+        proof! {
+            assert forall|may: May| #[trigger] given(input, start, may) implies given(
+                plan.formal(), start, then(may, chained(by, pipes@, steps@, 0))) by {
+                lemma_chained_none(input, start, may, by, pipes@, steps@);
+            }
+            if of is Sequences {
+                lemma_sequences_keep(pipes@, pipes@.len());
+            }
+        }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= pipes@.len(),
+                steps@.len() == pipes@.len(),
+                by == sorting(of, old(self).context),
+                start == old(self).lower.s.named(),
+                of is Sequences ==> forall|i: int| 0 <= i < steps@.len() ==> !((#[trigger] steps@[i]) is After),
+                self.context == old(self).context,
+                self.lower.source == old(self).lower.source,
+                self.lower.renamed == old(self).lower.renamed,
+                self.lower.ecs == old(self).lower.ecs,
+                self.lower.s.alone() == old(self).lower.s.alone(),
+                self.lower.s.cuts() == old(self).lower.s.cuts(),
+                self.lower.s.set_aside() == old(self).lower.s.set_aside(),
+                self.lower.s.call() == old(self).lower.s.call(),
+                forall|may: May| #[trigger] given(input, start, may) ==> given(
+                    plan.formal(), self.lower.s.named(), then(may, chained(by, pipes@, steps@, n as nat))),
+            decreases pipes@.len() - n,
+        ))]
+        while n < pipes.len() {
+            proof_decl! {
+                let ghost before = plan.formal();
+                let ghost named = self.lower.s.named();
+                let ghost (pipe, step) = (pipes@[n as int], steps@[n as int]);
+            }
+            let next = match steps[n] {
+                Step::Keep { count, latest } => self.kept(plan, of, latest, count),
                 Step::After { skip, latest } => self.after_place(plan, latest, skip),
-                Step::Box => boxed(plan, pipe),
+                Step::Box => boxed(plan, &pipes[n]),
             };
-            plan = self.placed(next, pipe.at);
-            plan = self.lower.s.eased(plan);
+            proof_decl! { let ghost node = next.formal(); }
+            let put = self.placed(next, pipes[n].at);
+            proof_decl! { let ghost placed = put.formal(); }
+            plan = self.lower.s.eased(put);
+            proof! {
+                assert(writes(before, node, by, pipe, step));
+                assert forall|may: May| #[trigger] given(input, start, may) implies given(
+                    plan.formal(), self.lower.s.named(), then(may, chained(by, pipes@, steps@, n as nat + 1))) by {
+                    let so_far = then(may, chained(by, pipes@, steps@, n as nat));
+                    lemma_given_step(before, node, named, so_far, by, pipe, step);
+                    lemma_given_dressed(placed, node, named, then(so_far, links(by, pipe, step)));
+                    lemma_chained_more(placed, named, may, by, pipes@, steps@, n as nat);
+                    lemma_given_eased(
+                        placed, plan.formal(), named, self.lower.s.named(),
+                        then(may, chained(by, pipes@, steps@, n as nat + 1)),
+                    );
+                }
+            }
+            n += 1;
+        }
+        proof! {
+            lemma_piping(old(self).context, of, pipes@);
+            assert forall|may: May| #[trigger] given(input, start, may) implies given(
+                plan.formal(), self.lower.s.named(), then(may, piping(old(self).context, of, pipes@))) by {
+                lemma_given_wider(
+                    plan.formal(), self.lower.s.named(), may,
+                    chained(by, pipes@, steps@, pipes@.len()),
+                    piping(old(self).context, of, pipes@),
+                );
+            }
         }
         plan
     }
+
+    /// The first `count` rows from an end: events by their time, sequences by when they ended.
+    #[verus_spec(r =>
+        ensures
+            keeps_toward(plan.formal(), r.formal(), sorting(of, self.context), latest, count),
+    )]
+    fn kept(&self, plan: Plan, of: Rows, latest: bool, count: u32) -> Plan {
+        proof_decl! { let ghost input = plan.formal(); }
+        let order = if matches!(of, Rows::Sequences) {
+            by_last(latest)
+        } else {
+            self.towards(latest)
+        };
+        proof_decl! { let ghost by = order.formal(); }
+        let r = plan.keep(Limit::stated(count), Keys::None, order);
+        proof! {
+            lemma_last(of, self.context, latest);
+            let nothing = formal::Json::List(Seq::empty());
+            assert(each(Seq::<Term>::empty())->List_0 =~= Seq::empty());
+            assert(seq![("input"@, input), ("n"@, count.formal()), ("per"@, nothing)] + Seq::empty()
+                + seq![("order"@, by)] =~= seq![
+                ("input"@, input), ("n"@, count.formal()), ("per"@, nothing), ("order"@, by),
+            ]);
+            lemma_keeps_toward(r.formal(), input, by, count, sorting(of, self.context), latest);
+        }
+        r
+    }
+}
+
+/// The order of sequences, by when they ended, or the same from the latest.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+            says_order(r.formal(), o) ==> o == means::Choice::Set(seq![by_toward("last"@, latest)]),
+)]
+fn by_last(latest: bool) -> Order {
+    let (dir, place) = if latest {
+        (Dir::Desc, Place::Last)
+    } else {
+        (Dir::Asc, Place::First)
+    };
+    let r = Order(vec![(
+        Term::field("last", None),
+        Choice::of(dir),
+        Choice::of(place),
+    )]);
+    proof! {
+        assert forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+            says_order(r.formal(), o) implies o == means::Choice::Set(seq![by_toward("last"@, latest)]) by {
+            lemma_order_is(r, seq![by_toward("last"@, latest)], o);
+        }
+    }
+    r
 }
 
 #[verus_verify]
@@ -559,8 +701,4 @@ fn boxed(plan: Plan, pipe: &Pipe) -> Plan {
         lemma_asks_pipe(called, input, r.formal(), *pipe);
     }
     r
-}
-
-const fn towards(latest: bool) -> Dir {
-    if latest { Dir::Desc } else { Dir::Asc }
 }
