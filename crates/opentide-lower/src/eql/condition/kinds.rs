@@ -742,7 +742,7 @@ fn is_past_whole(x: f64) -> bool {
 /// Whether a number is so large that it stands otherwise beside a whole number when both
 /// are read as doubles.
 #[verus_spec(r => ensures r == meaning::conditions::past_doubles(itself(literal.means())))]
-fn is_large(literal: &Literal) -> bool {
+pub(super) fn is_large(literal: &Literal) -> bool {
     match literal {
         Literal::Int(n) => is_past_whole(real(*n)),
         Literal::Real(x, _) => is_past_whole(*x),

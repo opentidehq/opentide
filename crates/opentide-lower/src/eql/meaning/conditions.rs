@@ -273,10 +273,16 @@ proof fn unsaid_ends(q: Asked, side: Expr, double: bool, v: Value) {
     }
 }
 
-/// The same of what is computed beside a number the query writes.
+/// The same of what is computed beside a number the query writes. Elasticsearch works out a
+/// side that reads no field before anything goes over to the number, so the number is the one
+/// it writes: `-(-4503599627370496.0 * 4) == 18014398509481985` finds every event (measured).
 pub open spec fn unsaid_beside(q: Asked, left: Expr, right: Expr) -> bool {
     literal_in(left) is None && (literal_in(right) matches Some(w) && (w is Int || w is Real)
-        && unsaid(q, left, double_typed(q, right), itself(w)))
+        && if names_a_field(left) {
+        unsaid(q, left, double_typed(q, right), itself(w))
+    } else {
+        past_doubles(itself(w))
+    })
 }
 
 /// Whether a minus stands before it, with or without a plus between.

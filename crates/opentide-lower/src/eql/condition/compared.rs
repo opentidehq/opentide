@@ -15,7 +15,7 @@ use super::connected::{answers, lemma_is, lemma_some_of, one_of_them};
 use super::doubles::{equal_asked, is_followed, is_parted, one_zero, order_asked};
 #[cfg(verus_keep_ghost)]
 use super::kinds::is_sound;
-use super::kinds::{Kind, Over, as_indexed, is_above_zero, reads_minus_zero, unsigned};
+use super::kinds::{Kind, Over, as_indexed, is_above_zero, is_large, reads_minus_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::listed::lemma_pair;
 #[cfg(verus_keep_ghost)]
@@ -877,10 +877,16 @@ impl Lower<'_> {
             return self.not_followed(left, right, sign);
         }
         // What a factor that goes over leaves unsaid, and a number of 2^53 or more beside
-        // what a script computes, which Elasticsearch may compare as doubles.
+        // what a script computes, which Elasticsearch may compare as doubles. Nothing goes
+        // over from a side that reads no field: Elasticsearch works it out before.
+        let reads = reads_a_field(left);
         if let Some(number @ (Literal::Int(_) | Literal::Real(..))) = &literal
             && literal_of(left).is_none()
-            && self.is_unsaid(left, right, number)
+            && if reads {
+                self.is_unsaid(left, right, number)
+            } else {
+                is_large(number)
+            }
         {
             return self.not_followed(left, right, sign);
         }
@@ -895,10 +901,14 @@ impl Lower<'_> {
                 return self.compared(of, right, mirrored(sign), Some(literal));
             }
         }
-        match self.taken_over(left, sign, right, literal.as_ref()) {
-            Some(Over::Compared(of, sign, to)) => return self.compared(of, right, sign, Some(to)),
-            Some(Over::Unsaid) => return self.not_followed(left, right, sign),
-            None => {}
+        if reads {
+            match self.taken_over(left, sign, right, literal.as_ref()) {
+                Some(Over::Compared(of, sign, to)) => {
+                    return self.compared(of, right, sign, Some(to));
+                }
+                Some(Over::Unsaid) => return self.not_followed(left, right, sign),
+                None => {}
+            }
         }
         let Some(literal) = literal else {
             // Beside a field the index is asked, and the number the query computes is the
