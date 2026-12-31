@@ -51,6 +51,8 @@ mod fits;
 #[cfg(verus_keep_ghost)]
 mod fits_call;
 #[cfg(verus_keep_ghost)]
+mod keyed_proof;
+#[cfg(verus_keep_ghost)]
 mod known_proof;
 #[cfg(verus_keep_ghost)]
 mod like_proof;
@@ -76,6 +78,10 @@ mod same;
 mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sorted_proof;
+#[cfg(verus_keep_ghost)]
+mod sorting_proof;
+#[cfg(verus_keep_ghost)]
+mod sorts_proof;
 mod sources;
 #[cfg(verus_keep_ghost)]
 mod staged;

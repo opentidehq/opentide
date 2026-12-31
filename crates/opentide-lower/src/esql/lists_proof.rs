@@ -1553,7 +1553,7 @@ proof fn lemma_written_at_text(c: Call, args: Seq<Expr>)
 
 /// A term that is open between two is worth what the one that is taken is.
 #[verifier::spinoff_prover]
-proof fn lemma_open_worth(
+pub(super) proof fn lemma_open_worth(
     w: World,
     r: Term,
     why: Unknown,
@@ -1606,7 +1606,7 @@ proof fn lemma_open_worth(
 
 /// `list_sort`.
 #[verifier::spinoff_prover]
-proof fn lemma_sort_call(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+pub(super) proof fn lemma_sort_call(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     ensures
         call(e, means::Function::ListSort, seq![v], false, inner) == Ok::<Value, Stop>(
             if v is Missing {
@@ -2560,7 +2560,7 @@ pub(super) open spec fn not_after(a: Value, b: Value) -> bool {
     !(keys(key(a), key(b)) is After)
 }
 
-proof fn lemma_not_after_on(a: Value, b: Value, c: Value)
+pub(super) proof fn lemma_not_after_on(a: Value, b: Value, c: Value)
     requires
         not_after(a, b),
         not_after(b, c),
@@ -2584,7 +2584,7 @@ pub(super) open spec fn picks_alike(items: Seq<Value>, greatest: bool) -> bool {
 /// The first of the sorted is the least, the first of those tied, and the last
 /// is the greatest where those tied are one.
 #[verifier::spinoff_prover]
-proof fn lemma_pick(items: Seq<Value>, greatest: bool)
+pub(super) proof fn lemma_pick(items: Seq<Value>, greatest: bool)
     requires
         items.len() > 0,
     ensures
@@ -2741,7 +2741,7 @@ proof fn lemma_pick(items: Seq<Value>, greatest: bool)
 
 /// The first or the last of a list that has some.
 #[verifier::spinoff_prover]
-proof fn lemma_end_call(
+pub(super) proof fn lemma_end_call(
     e: Env,
     items: Seq<Value>,
     end: int,

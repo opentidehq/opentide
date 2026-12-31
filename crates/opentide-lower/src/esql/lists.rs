@@ -486,7 +486,7 @@ fn terms_of(of: &[Val]) -> Vec<Term> {
         r.ty == ty && !r.one,
         kept_if_some(of, r.term),
 )]
-fn some_here(of: Term, ty: Ty) -> Val {
+pub(super) fn some_here(of: Term, ty: Ty) -> Val {
     proof_decl! { let ghost list = of; }
     let again = of.again();
     proof_decl! { let ghost same = again; }

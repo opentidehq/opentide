@@ -7,7 +7,8 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Pipeline, Says, Stats};
 
-use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by, some_of_it};
+use super::expr::{Aggs, Column, Env, Lower, Rank, Stands, read_by};
+use super::sorted::end;
 use super::stats_made::{is_computed, is_name_or_constant};
 use super::stats_whole::keyed;
 use super::value::{Ty, Val, stored};
@@ -621,16 +622,6 @@ impl Lower<'_> {
         let unknown = Predicate::all(vec![more("nulls"), Predicate::literal(Truth::Unknown)]);
         Predicate::all(vec![more("rows"), Predicate::some_of(vec![is, unknown])])
     }
-}
-
-/// The least of the values of a sort key, or the greatest.
-pub fn end(of: Val, greatest: bool) -> Term {
-    if of.one {
-        return of.term;
-    }
-    let at = Term::constant(Constant::Int(if greatest { -1 } else { 0 }));
-    let sorted = some_of_it(Term::call("list_sort", vec![of.term]), of.ty).term;
-    Term::call("get", vec![sorted, at])
 }
 
 /// The aggregates under the names the query gives them, where each output is one
