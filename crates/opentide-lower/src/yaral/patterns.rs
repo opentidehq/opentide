@@ -25,7 +25,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::NEST;
 #[cfg(verus_keep_ghost)]
-use super::boxes::simple;
+use super::boxes::{lemma_simple_has_no_each, simple};
 use super::compare::Compare;
 #[cfg(verus_keep_ghost)]
 use super::compare::{lemma_same_enum, sided, single};
@@ -43,8 +43,8 @@ use super::meaning::asked::{Asked, Typing};
 use super::meaning::functions::found_in;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    atom, case_of_sides, depth_limit, eaches, eaches_of, holds, literal_found,
-    tested as holds_tested, typing, value_in as meant,
+    atom, case_of_sides, depth_limit, eaches_of, holds, literal_found, tested as holds_tested,
+    typing, value_in as meant,
 };
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below};
@@ -277,7 +277,9 @@ pub(super) open spec fn pattern_ready(left: Part, right: Part) -> bool {
 
 /// Whether [`Lowering::compared_to_pattern`] is proved of a part: `=` or `!=`
 /// of a side that [`sided`] has and whose value is proved.
-pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
+pub(super) open spec fn covered(part: Part, depth: nat) -> bool
+    decreases part, 2nat,
+{
     part.is matches Kind::Compare(left, sign, right, _) && {
         &&& sign is Eq || sign is Ne
         &&& simple(part)
@@ -297,8 +299,10 @@ proof fn lemma_one_test(q: Asked, part: Part, depth: nat)
     if let Kind::Compare(left, _, right, _) = part.is {
         reveal_with_fuel(holds, 3);
         reveal_with_fuel(holds_tested, 3);
-        assert(eaches(*left) =~= Seq::<Part>::empty());
-        assert(eaches(*right) =~= Seq::<Part>::empty());
+        lemma_child_below(part, 0);
+        lemma_child_below(part, 1);
+        lemma_simple_has_no_each(children(part)[0]);
+        lemma_simple_has_no_each(children(part)[1]);
         assert(eaches_of(part) =~= Seq::<Part>::empty());
     }
 }

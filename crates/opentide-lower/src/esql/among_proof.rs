@@ -756,6 +756,27 @@ proof fn lemma_in_lone(q: Asked, of: Expr)
         meaning::text_literal(v),
         meaning::mapping_id(q, x),
     );
+    lemma_compared_left(
+        q,
+        meaning::value(q, x),
+        meaning::type_of(q.cols, x),
+        meaning::text_literal(x),
+        meaning::value(q, v),
+        meaning::type_of(q.cols, v),
+        meaning::text_literal(v),
+        meaning::mapping_id(q, x),
+        meaning::order_id(q, x, v),
+    );
+    lemma_compared_ne(
+        q,
+        meaning::value(q, x),
+        meaning::type_of(q.cols, x),
+        meaning::text_literal(x),
+        meaning::value(q, v),
+        meaning::type_of(q.cols, v),
+        meaning::text_literal(v),
+        meaning::order_id(q, x, v),
+    );
     let t = in_truth(q, of);
     meaning::lemma_truth_of_value(t);
     assert(values@ =~= seq![v]);

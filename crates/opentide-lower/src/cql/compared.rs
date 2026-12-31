@@ -765,7 +765,7 @@ proof fn lemma_exponent(of: Text)
 }
 
 /// A value that is one string, or a text, is itself as the one.
-proof fn lemma_as_it_is(v: Value)
+pub(super) proof fn lemma_as_it_is(v: Value)
     requires
         one_string(v),
     ensures

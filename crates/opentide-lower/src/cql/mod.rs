@@ -32,6 +32,7 @@ mod given;
 mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod held;
+mod holding;
 mod join;
 mod json;
 mod matches;
@@ -53,7 +54,7 @@ pub mod stages;
 mod stats;
 mod steps;
 mod strings;
-mod terms;
+pub(crate) mod terms;
 mod text;
 mod texts;
 mod times;

@@ -96,20 +96,17 @@ pub open spec fn captured(stage: Stage, query: Text, cols: Layout, of: Captures)
     }
 }
 
-/// What the named groups of a filter function add. Only `regex()` and the expression of
-/// `test()` can write a regular expression with groups that are fields.
+/// What the named groups of a filter function add. Only `regex()` takes a regular
+/// expression whose groups are fields. `test()` "evaluates an arbitrary expression as a
+/// boolean value" (functions-test): no page says that it adds a field, also where a
+/// `regex()` stands in the expression.
 pub open spec fn call_captures(query: Text, call: Call, depth: nat) -> Captures {
     if call.name@ == "regex"@ {
         regex_groups(call)
-    } else if call.name@ == "test"@ {
-        groups_of_call(query, call, depth)
     } else {
         Seq::empty()
     }
 }
-
-/// The same of `test()`: what its contract is to say.
-pub uninterp spec fn groups_of_call(query: Text, call: Call, depth: nat) -> Captures;
 
 // ---- What the catalogue says of a function
 /// The parameter that `field =~ f()` gives the field to: the function's `field` or
