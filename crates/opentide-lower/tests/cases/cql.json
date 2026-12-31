@@ -23715,5 +23715,165 @@
     "n": "4"
    }
   ]
+ },
+ {
+  "name": "a value of a branch reads what the branch has set before it, and a field may be set twice",
+  "query": "case { x=a | y := n * 2 | z := y + 1 | y := z + 1 ; x=b | w := n ; * | y := n } | select([x, y, z, w])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "c",
+     "n": "7",
+     "y": "9"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "y": 4.0,
+    "z": 3.0
+   },
+   {
+    "x": "b",
+    "w": "5"
+   },
+   {
+    "x": "c",
+    "y": "7"
+   }
+  ]
+ },
+ {
+  "name": "a branch of match reads what it has set, and the other branches do not",
+  "query": "x match { a => n := n + 1 | y := n ; b => y := n | n := 0 } | select([x, n, y])",
+  "covers": [
+   "statement::match"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "n": "5"
+    }
+   },
+   {
+    "fields": {
+     "x": "c",
+     "n": "7",
+     "y": "9"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": 2.0,
+    "y": 2.0
+   },
+   {
+    "x": "b",
+    "n": 0,
+    "y": "5"
+   }
+  ]
+ },
+ {
+  "name": "a branch of a case writes its named group over the field it read, and an assignment reads it",
+  "query": "case { n=/v(?<n>\\d+)/ | m := n ; * | m := n } | select([n, m])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "n": "v12"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "12",
+    "m": "12"
+   },
+   {
+    "n": "x",
+    "m": "x"
+   }
+  ]
+ },
+ {
+  "name": "each branch of a case sets the named groups of its own filter",
+  "query": "case { a=/k=(?<k>\\w+)/ | v := k ; b=/k=(?<w>\\w+)/ | v := w ; * | v := c } | select([k, w, v])",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "a": "k=1",
+     "b": "k=2",
+     "c": "3"
+    }
+   },
+   {
+    "fields": {
+     "b": "k=2",
+     "c": "3"
+    }
+   },
+   {
+    "fields": {
+     "c": "3"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "k": "1",
+    "v": "1"
+   },
+   {
+    "w": "2",
+    "v": "2"
+   },
+   {
+    "v": "3"
+   }
+  ]
  }
 ]
