@@ -3,7 +3,7 @@
     python3 -I run_cases.py mir_reference.py < cases.json
 
 Reads a list of `{"name", "module", "trace", "environment", "ids" or "rows", "any_order",
-"last_digits", "six_digits", "stops"}` and prints one line for
+"last_digits", "six_digits", "stops", "known_difference"}` and prints one line for
 each case whose module does not give what the case says, with every choice of the open values that
 the case does not answer. Prints `ran <n>` last, so that a run that stopped early is not taken for one that
 found nothing. The same cases run on `opentide_mir::evaluate` (`evaluate.rs`). This goes when no case needs it.
@@ -116,6 +116,10 @@ def wrong(mir, case):
                 yield "it has `six_digits`, and does not need it"
             gives, says = without_order(shown, names), without_order(says, names)
         gives, says = sorted(gives, key=key), sorted(says, key=key)
+        if case.get("known_difference"):
+            if alike(gives, says, last_digits):
+                yield f"{said}it is no known difference any more: take `known_difference` out"
+            continue
         needed |= not alike(gives, says, False)
         if not alike(gives, says, last_digits):
             yield f"{said}gives {key(gives)}, and the case says {key(says)}"

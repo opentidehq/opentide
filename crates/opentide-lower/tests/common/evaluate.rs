@@ -125,6 +125,14 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
             Err(what) => {
                 lacked.insert(lacks(&what));
             }
+            Ok(alerts) if case.known_difference.is_some() => {
+                // A run that fails is none: the difference is in the rows.
+                if alerts.is_empty() || differs(case, &alerts).is_ok() {
+                    wrong.push(format!(
+                        "{said}it is no known difference any more: take `known_difference` out"
+                    ));
+                }
+            }
             Ok(alerts) => match differs(case, &alerts) {
                 Ok(by_allowance) => needed |= by_allowance,
                 Err(what) => wrong.push(format!("{said}{what}")),
