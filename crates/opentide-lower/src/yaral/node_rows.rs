@@ -466,8 +466,8 @@ pub(super) open spec fn seen_as(from: From, e: Record, c: Copy) -> Seen {
 }
 
 /// Whether a row is that of a copy of an event: each path that is read has its value of
-/// the copy in its own column, a list that is unnested or read whole is as the event has
-/// it, and every other column and the events behind are the event's.
+/// the copy in its own column, a list of the event's own that is unnested or read whole is
+/// as the event has it, and every other column and the events behind are the event's.
 pub(super) open spec fn row_of_copy(
     q: Asked,
     l: Layout,

@@ -171,6 +171,7 @@ impl Lowering<'_, '_> {
                 &&& agg.reads() == Some(values@[0])
                 &&& agg.says() == said_by(name@)
             },
+            is_proved(name@) && count == 1 && values@.len() > 0 ==> r is Some,
     )]
     fn aggregate_of(name: &str, count: usize, flag: bool, values: Vec<Term>) -> Option<Agg> {
         let read = if name == "window.first" || name == "window.last" {
@@ -312,6 +313,10 @@ impl Lowering<'_, '_> {
                 *args@[0].1,
                 depth as nat + 1,
             ),
+            depth < NEST && is_proved(name@) && args@.len() == 1 && all_covered(
+                args@,
+                depth as nat + 1,
+            ) ==> r is Some,
     )]
     fn total(
         &mut self,

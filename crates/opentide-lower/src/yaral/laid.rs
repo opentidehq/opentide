@@ -461,8 +461,8 @@ pub(super) proof fn lemma_opens_meant(depths: Depths, l: Layout, read: Seq<Path>
 /// The rows of an input that `fields::Input::read` made of paths of names, whose node is
 /// `j` over that of its source (`fields::Input::plan`): it stops where its source does,
 /// and else has, for each event of the source in turn, one row for each copy that the
-/// meaning makes of the event for the paths `read`, as often, in which each path has the
-/// value that it has in the copy.
+/// meaning makes of the event for the paths `read`, as often, in which each path that the
+/// input has a column for has the value that it has in the copy.
 pub(super) proof fn lemma_input_copies(
     q: Asked,
     w: World,
