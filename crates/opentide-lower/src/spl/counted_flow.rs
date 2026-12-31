@@ -25,6 +25,7 @@ use super::counted_said::{
     lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values, reads_items, rows_at,
     texts_found, told_groups, well,
 };
+use super::counted_spreads::as_spread;
 use super::counted_table::{
     all_ready, are_out, few_texts, groups_so, has_said, is_row_of_group, key_values, lemma_grouped,
     lemma_row_of_group, rows_textual, upwards,
@@ -279,6 +280,8 @@ pub(in crate::spl) open spec fn is_ask(
             Function::Greatest => a.agg is Max && a.order is None && a.empty == Some(
                 Value::Missing,
             ),
+            Function::Deviation(_) | Function::Variance(_) => as_spread(ask.function, a)
+                && a.order is None,
             _ => a.agg is Distincts && (forall|w: World| #[trigger] by_value(w, a)) && a.max is None
                 && a.empty == Some(Value::Missing),
         }

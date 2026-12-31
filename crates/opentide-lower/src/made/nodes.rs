@@ -1654,20 +1654,20 @@ proof fn lemma_agg_shift(j: formal::Json, a: means::Agg, word: Seq<char>, n: u32
     reveal(form::agg);
 }
 
-/// An aggregate is read as the one it was made of, also with a filter or an
-/// estimate put in it since.
+/// An aggregate is read as the one it was made of, also with a filter, an estimate
+/// or what it reads of a list put in it since.
 pub proof fn lemma_agg(name: Seq<char>, of: Agg, j: formal::Json, a: means::Agg)
     requires
         form::agg(j) == Some(a),
         forall|k: Seq<char>|
-            k != "where"@ && k != "estimate"@ ==> #[trigger] get(j, k) == get(
+            k != "where"@ && k != "estimate"@ && k != "elements"@ ==> #[trigger] get(j, k) == get(
                 aggregate_json(name, of),
                 k,
             ),
     ensures
         agg_says(of, a),
 {
-    letters!["agg" "over" "one" "p" "method" "offset" "where" "estimate"];
+    letters!["agg" "over" "one" "p" "method" "offset" "where" "estimate" "elements"];
     lemma_agg_members(name, of);
     let word = of.says().0;
     assert(get(j, "agg"@) == Some(formal::Json::Str(word)));

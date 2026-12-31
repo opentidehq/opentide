@@ -20,6 +20,7 @@ use vstd::prelude::*;
 
 use super::counted_gives::{lemma_present_bag, lemma_same_items};
 use super::counted_rows::{flat, lemma_flat_bag};
+use super::counted_spreads::is_spread;
 use super::meaning::stages::statistics::{
     Asked, amount, is_number, is_outer, like, number_order, numbers_in, outer, outer_text,
     same_number, texts_in,
@@ -225,7 +226,7 @@ pub(in crate::spl) open spec fn is_bare(x: Value) -> bool {
 }
 
 /// What is so of the items of a list is so of those of its other orders.
-proof fn lemma_still(a: Seq<Value>, b: Seq<Value>, so: spec_fn(Value) -> bool)
+pub(in crate::spl) proof fn lemma_still(a: Seq<Value>, b: Seq<Value>, so: spec_fn(Value) -> bool)
     requires
         a.to_multiset() == b.to_multiset(),
         forall|i: int| 0 <= i < a.len() ==> so(#[trigger] a[i]),
@@ -252,7 +253,7 @@ spec fn as_operand() -> spec_fn(Value) -> Value {
 
 /// The numbers that the module reads are Splunk's.
 #[verifier::spinoff_prover]
-proof fn lemma_summed_numbers(items: Seq<Value>)
+pub(in crate::spl) proof fn lemma_summed_numbers(items: Seq<Value>)
     requires
         are_bare(items),
     ensures
@@ -424,7 +425,7 @@ proof fn lemma_sum_folds(items: Seq<Value>)
 
 /// Two fractions are added in either order.
 #[verifier::spinoff_prover]
-proof fn lemma_added_twice(n: int, d: int, m: int, e: int, k: int, g: int)
+pub(in crate::spl) proof fn lemma_added_twice(n: int, d: int, m: int, e: int, k: int, g: int)
     ensures
         (n * e + m * d) * g + k * (d * e) == (n * g + k * d) * e + m * (d * g),
         (d * e) * g == (d * g) * e,
@@ -486,7 +487,7 @@ pub(in crate::spl) open spec fn sum_fits(items: Seq<Value>) -> bool {
 
 /// Whether an aggregate is proved of what it reads.
 pub(in crate::spl) open spec fn is_ready(ask: Asked, items: Seq<Value>) -> bool {
-    &&& ask.function is Sum || ask.function is Mean ==> are_bare(items)
+    &&& ask.function is Sum || ask.function is Mean || is_spread(ask.function) ==> are_bare(items)
     &&& ask.function is Sum ==> sum_fits(numbers_in(items, false))
 }
 
@@ -513,7 +514,7 @@ pub(in crate::spl) open spec fn are_unclocked(items: Seq<Value>) -> bool {
 }
 
 /// What a sum reads of them is numbers.
-proof fn lemma_summed_are(items: Seq<Value>)
+pub(in crate::spl) proof fn lemma_summed_are(items: Seq<Value>)
     requires
         are_unclocked(items),
     ensures
@@ -544,7 +545,12 @@ proof fn lemma_summed_are(items: Seq<Value>)
 }
 
 /// What the aggregate read, in the engine's order.
-proof fn lemma_read(e: Env, a: means::Aggregate, items: Seq<Value>, v: Value) -> (read: Seq<Value>)
+pub(in crate::spl) proof fn lemma_read(
+    e: Env,
+    a: means::Aggregate,
+    items: Seq<Value>,
+    v: Value,
+) -> (read: Seq<Value>)
     requires
         a.order is None,
         is_of(e, a, items, v),

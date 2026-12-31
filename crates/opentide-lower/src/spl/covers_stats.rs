@@ -226,6 +226,76 @@ proof fn check_numbers(cols: Layout, of: Stage, items: Seq<Item>)
     lemma_three_groups(cols, all_asked(items));
 }
 
+/// `stats stdev(b) as c, var(b) as d by h`.
+#[verifier::spinoff_prover]
+proof fn check_spread(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_of(items[0], "stdev"@, "b"@, "c"@),
+        is_of(items[1], "var"@, "b"@, "d"@),
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(told_groups);
+    hide(said_again);
+    hide(is_plain_item);
+    reveal(told_stats);
+    lemma_spreads(items);
+    lemma_spread_groups(cols, all_asked(items));
+}
+
+/// What the two ask.
+#[verifier::spinoff_prover]
+proof fn lemma_spreads(items: Seq<Item>)
+    requires
+        items.len() == 2,
+        is_of(items[0], "stdev"@, "b"@, "c"@),
+        is_of(items[1], "var"@, "b"@, "d"@),
+    ensures
+        is_plain_item(items[0]) && is_plain_item(items[1]),
+        all_asked(items)[0].name == "c"@ && all_asked(items)[0].function is Deviation && all_asked(
+            items,
+        )[0].of == Of::Field("b"@),
+        all_asked(items)[1].name == "d"@ && all_asked(items)[1].function is Variance && all_asked(
+            items,
+        )[1].of == Of::Field("b"@),
+{
+    hide(function);
+    letters();
+    super::counted::lemma_words();
+}
+
+/// Its groups are said, where `h` and `b` hold no times.
+#[verifier::spinoff_prover]
+proof fn lemma_spread_groups(cols: Layout, all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "c"@ && all[0].function is Deviation && all[0].of == Of::Field("b"@),
+        all[1].name == "d"@ && all[1].function is Variance && all[1].of == Of::Field("b"@),
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_groups(cols, seq!["h"@], all),
+        !said_again(all, 0) && !said_again(all, 1),
+{
+    letters();
+    let by = seq!["h"@];
+    assert(names_of(all) =~= seq!["c"@, "d"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(!(known_of(cols, "b"@).kind is Time));
+}
+
 /// `bin _time span=1h`, and `bin _time span=1d as a`.
 #[verifier::spinoff_prover]
 proof fn check_bin(cols: Layout, of: Stage, words: Seq<Word>, by: Text)
