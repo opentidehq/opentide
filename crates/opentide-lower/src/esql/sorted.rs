@@ -174,7 +174,10 @@ impl Lower<'_> {
             self.named += 1;
             let name = format!("$sort.{}", self.named);
             let last = matches!(dir, Dir::Desc);
-            let boxed = Term::boxed(pure("order of the field's type", vec![by.term.again()]));
+            // Of a list it is the least value or the greatest, which the engine is told.
+            let way = Term::text(if last { "DESC" } else { "ASC" });
+            let asked = vec![by.term.again(), way];
+            let boxed = Term::boxed(pure("order of the field's type", asked));
             let term = match self.rank(&by) {
                 Rank::Other if by.ty == Ty::Ip && by.one => {
                     // These come before every IPv4 address.

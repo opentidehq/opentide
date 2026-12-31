@@ -620,7 +620,10 @@ pub open spec fn asks_order(t: Told, cols: Columns, of: Expr) -> bool {
 }
 
 /// What a row is ordered by: of a list "the lowest value when sorting in
-/// ascending order and the highest when descending" (`sort.md`).
+/// ascending order and the highest when descending" (`sort.md`). Where only the engine
+/// knows the order of the type, it is what the engine answers of the whole value and of
+/// the direction, the question that `Lower::sort` asks: which of a list's values counts
+/// is then the engine's too.
 pub open spec fn sort_value(
     t: Told,
     cols: Columns,
@@ -631,7 +634,20 @@ pub open spec fn sort_value(
     let v = one(on(t, cols, row, by));
     let found = extreme(listed(v).map_values(|x: Value| as_sorted(x)), greatest);
     if asks_order(t, cols, by) && !(found is Missing) {
-        ask(t, "SORT_KEY"@, seq![found])
+        ask(
+            t,
+            "order of the field's type"@,
+            seq![
+                v,
+                Value::Str(
+                    if greatest {
+                        "DESC"@
+                    } else {
+                        "ASC"@
+                    },
+                ),
+            ],
+        )
     } else {
         found
     }
