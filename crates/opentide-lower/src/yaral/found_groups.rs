@@ -53,6 +53,7 @@ use super::{Ctx, Lowering};
 use crate::form::{Aggregate, Predicate, Term, Value as _};
 use crate::made::nodes::says_aggregate;
 use crate::made::{says_plan, says_term};
+use crate::told::groups::ended::{all_any, ends_on};
 use crate::told::groups::read_on;
 use crate::told::rows::within;
 use crate::told::{gives, worth};
@@ -741,6 +742,20 @@ pub(super) proof fn lemma_groups_shown(
 }
 
 // ---- From the joined rows
+/// Whether aggregates read this of the joined rows, and the `first` and `last` among them in the
+/// order of this.
+pub(super) open spec fn reads_placed(
+    w: World,
+    aggs: Seq<means::Aggregate>,
+    at: Scope,
+    read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
+    only: Seq<Option<spec_fn(Record) -> bool>>,
+    good: spec_fn(Record) -> bool,
+) -> bool {
+    read_on(w, all_any(aggs), at, read, only, good) && ends_on(w, aggs, at, placed, good)
+}
+
 /// Whether some aggregates, as a module reads them, are those that the query names and the
 /// pages speak of ([`Aim`]), on the joined rows.
 pub(super) open spec fn are_aims(
@@ -759,16 +774,19 @@ pub(super) open spec fn are_aims(
     &&& is_named(l, ctx, ctx.query.outcome@, m, names, aggs, aims)
     &&& exists|
         read: Seq<Option<spec_fn(Record) -> Value>>,
+        placed: Seq<spec_fn(Record) -> Seq<Value>>,
         only: Seq<Option<spec_fn(Record) -> bool>>,
     | #[trigger]
-        read_on(w, aggs, at, read, only, good) && forall|k: int|
+        reads_placed(w, aggs, at, read, placed, only, good) && forall|k: int|
             0 <= k < aggs.len() ==> reads_aim(
                 ctx,
                 members,
                 rows,
+                w,
                 aims[k],
                 #[trigger] aggs[k],
                 read[k],
+                placed[k],
                 only[k],
             )
 }
@@ -1162,21 +1180,24 @@ proof fn lemma_joined_groups(
     let names = names_of(by);
     let (keys, aggs) = (group->Group_keys, group->Group_aggs);
     assert(are_aims(l, ctx, m, w, at, names, aims, members, rows, good, aggs));
-    let (read, only) = choose|
+    let (read, placed, only) = choose|
         read: Seq<Option<spec_fn(Record) -> Value>>,
+        placed: Seq<spec_fn(Record) -> Seq<Value>>,
         only: Seq<Option<spec_fn(Record) -> bool>>,
     | #[trigger]
-        read_on(w, aggs, at, read, only, good) && forall|k: int|
+        reads_placed(w, aggs, at, read, placed, only, good) && forall|k: int|
             0 <= k < aggs.len() ==> reads_aim(
                 ctx,
                 members,
                 rows,
+                w,
                 aims[k],
                 #[trigger] aggs[k],
                 read[k],
+                placed[k],
                 only[k],
             );
-    assert(read_on(w, aggs, there, read, only, good)) by {
+    assert(reads_placed(w, aggs, there, read, placed, only, good)) by {
         assert forall|here: Scope| #[trigger] within(here, there) implies within(here, at) by {}
     }
     assert forall|here: Scope, k: int|
@@ -1207,6 +1228,7 @@ proof fn lemma_joined_groups(
         values,
         aims,
         read,
+        placed,
         only,
         good,
         rows,

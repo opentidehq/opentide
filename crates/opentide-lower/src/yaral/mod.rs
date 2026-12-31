@@ -39,6 +39,8 @@ mod dates;
 mod depths;
 mod each;
 #[cfg(verus_keep_ghost)]
+mod ended;
+#[cfg(verus_keep_ghost)]
 mod event_row;
 #[cfg(verus_keep_ghost)]
 mod event_rows;

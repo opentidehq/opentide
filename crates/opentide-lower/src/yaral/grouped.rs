@@ -6,7 +6,8 @@
 //! order ([`rows_fit`]): that the inputs and the joins give those is proved elsewhere. Each is
 //! of one window, or of none where `match` has none: a row that is in several hops is there
 //! once for each. A window before or after an event is not this: the module groups by that
-//! event too, the pages by the window alone.
+//! event too, the pages by the window alone. `window.first` and `window.last` read their rows in
+//! an order, which changes nothing of the others (`told::groups::ended`, [`super::ended`]).
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -32,6 +33,8 @@ use super::aggs_read::{asked_values, leaves_zeros, lemma_gives_total, read_of};
 #[cfg(verus_keep_ghost)]
 use super::counts::{lemma_count_told, tells_apart};
 #[cfg(verus_keep_ghost)]
+use super::ended::{ends_fit, is_end_agg, is_end_name, lemma_end_told, reads_end};
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::Typing;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::conditions::count_of;
@@ -54,9 +57,12 @@ use super::totals::{are_single, is_agg_of, is_same};
 #[cfg(verus_keep_ghost)]
 use crate::told::gives;
 #[cfg(verus_keep_ghost)]
+use crate::told::groups::ended::{
+    all_any, are_said, as_any, ends_on, is_row_ended, lemma_group_ended, one_said,
+};
+#[cfg(verus_keep_ghost)]
 use crate::told::groups::{
-    counted, has_key, in_a_group, is_grouped, is_row_where, is_said, keys_by, lemma_group_on,
-    lemma_one_key_in, read_on, rises,
+    counted, has_key, in_a_group, is_grouped, is_said, keys_by, lemma_one_key_in, read_on, rises,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
@@ -998,13 +1004,19 @@ pub open spec fn reads_aim(
     ctx: Ctx,
     members: Seq<Member>,
     rows: Table,
+    w: World,
     aim: Aim,
     a: means::Aggregate,
     read: Option<spec_fn(Record) -> Value>,
+    by: spec_fn(Record) -> Seq<Value>,
     only: Option<spec_fn(Record) -> bool>,
 ) -> bool {
     match aim {
-        Aim::Total(call) => {
+        Aim::Total(call) => if is_end_name(call.name@) {
+            &&& is_end_agg(w, call, a)
+            &&& read is Some
+            &&& reads_end(ctx, members, rows, call, read->Some_0, by, only)
+        } else {
             &&& is_agg_of(ctx.base.env, ctx.base.search, call.name@, a)
             &&& argument(call, 0) is Some
             &&& read is Some
@@ -1030,8 +1042,12 @@ pub open spec fn reads_aim(
 /// Whether the values that a function reads of a group are ones for which the lowering gives
 /// what the pages say ([`is_same`]).
 pub open spec fn values_fit(ctx: Ctx, members: Seq<Member>, call: Call) -> bool {
-    let xs = asked_values(ctx, members, call);
-    are_single(xs) && is_same(call.name@, xs)
+    if is_end_name(call.name@) {
+        ends_fit(ctx, members, call)
+    } else {
+        let xs = asked_values(ctx, members, call);
+        are_single(xs) && is_same(call.name@, xs)
+    }
 }
 
 /// Whether a value is what the pages say that an aggregate gives of the rows of a group, where
@@ -1122,7 +1138,7 @@ proof fn lemma_reads_group(
 }
 
 /// Two tests that say the same of the rows there are leave the same.
-proof fn lemma_reads_some(
+pub(super) proof fn lemma_reads_some(
     at: Seq<int>,
     len: nat,
     f: spec_fn(int) -> bool,
@@ -1158,17 +1174,20 @@ proof fn lemma_told(
     members: Seq<Member>,
     rows: Table,
     at: Seq<int>,
+    w: World,
     aim: Aim,
     a: means::Aggregate,
     read: Option<spec_fn(Record) -> Value>,
+    by: spec_fn(Record) -> Seq<Value>,
     only: Option<spec_fn(Record) -> bool>,
     v: Value,
 )
     requires
+        w.env == ctx.base.env,
         members.len() == rows.len(),
-        reads_aim(ctx, members, rows, aim, a, read, only),
+        reads_aim(ctx, members, rows, w, aim, a, read, by, only),
         forall|i: int| 0 <= i < at.len() ==> 0 <= #[trigger] at[i] < rows.len(),
-        is_said(ctx.base.env, a, rows, counted(rows, at, only), read, v),
+        one_said(w, a, rows, counted(rows, at, only), read, by, v),
     ensures
         is_told(ctx, at.map_values(|i: int| members[i]), aim, v),
 {
@@ -1177,19 +1196,26 @@ proof fn lemma_told(
     hide(is_same);
     hide(asked_values);
     hide(is_said);
+    hide(is_end_agg);
     hide(is_read);
     hide(value_read);
     hide(tells_apart);
     hide(count_of);
     if let Aim::Count(name) = aim {
+        assert(as_any(a) == a);
         assert(read == Some(read->Some_0));
         lemma_count_told(ctx, members, rows, at, name, a, read->Some_0, only, v);
     }
     if let Aim::Total(call) = aim {
         let of = at.map_values(|i: int| members[i]);
-        if values_fit(ctx, of, call) {
+        if values_fit(ctx, of, call) && is_end_name(call.name@) {
+            lemma_end_told(ctx, members, w, rows, at, call, a, read->Some_0, by, only, v);
+        } else if values_fit(ctx, of, call) {
             let value = read->Some_0;
             lemma_reads_group(ctx, members, rows, at, call, value, only);
+            assert(as_any(a) == a) by {
+                reveal(is_agg_of);
+            }
             assert(read == Some(value));
             lemma_gives_total(ctx, of, call, a, rows, counted(rows, at, only), value, v);
         }
@@ -1200,50 +1226,48 @@ proof fn lemma_told(
 #[verifier::spinoff_prover]
 proof fn lemma_shows(
     ctx: Ctx,
+    w: World,
     members: Seq<Member>,
     rows: Table,
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
     aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     of: keys::Group,
     g: Group,
     t: Tuple,
 )
     requires
+        w.env == ctx.base.env,
         members.len() == rows.len(),
         forall|k: int|
             0 <= k < aggs.len() ==> reads_aim(
                 ctx,
                 members,
                 rows,
+                w,
                 aims[k],
                 #[trigger] aggs[k],
                 read[k],
+                placed[k],
                 only[k],
             ),
         forall|i: int| 0 <= i < of.rows.len() ==> 0 <= #[trigger] of.rows[i] < rows.len(),
         same_group(ctx, members, of, g),
-        is_row_where(ctx.base.env, rows, names, aggs, read, only, of, t),
+        is_row_ended(w, rows, names, aggs, read, placed, only, of, t),
     ensures
         shows_group(ctx, names, aggs, aims, g, t),
 {
     hide(is_told);
     hide(reads_aim);
     hide(shows_key);
-    hide(is_said);
+    hide(one_said);
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
-        said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_said(
-                ctx.base.env,
-                aggs[k],
-                rows,
-                counted(rows, of.rows, only[k]),
-                read[k],
-                #[trigger] said[k],
-            )) && t.row == over(
+        said.len() == aggs.len() && are_said(w, rows, aggs, read, placed, only, of.rows, said)
+            && t.row == over(
             over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
             Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
         );
@@ -1253,8 +1277,20 @@ proof fn lemma_shows(
         aims[k],
         #[trigger] said[k],
     ) by {
-        assert(reads_aim(ctx, members, rows, aims[k], aggs[k], read[k], only[k]));
-        lemma_told(ctx, members, rows, of.rows, aims[k], aggs[k], read[k], only[k], said[k]);
+        assert(reads_aim(ctx, members, rows, w, aims[k], aggs[k], read[k], placed[k], only[k]));
+        lemma_told(
+            ctx,
+            members,
+            rows,
+            of.rows,
+            w,
+            aims[k],
+            aggs[k],
+            read[k],
+            placed[k],
+            only[k],
+            said[k],
+        );
     }
     assert(shows_key(ctx, of.values, g));
     let shown = of.values;
@@ -1448,6 +1484,7 @@ pub open spec fn firsts(groups: Seq<keys::Group>) -> Seq<int> {
 #[verifier::spinoff_prover]
 proof fn lemma_rows_show(
     ctx: Ctx,
+    w: World,
     span: Option<Span>,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
@@ -1459,12 +1496,14 @@ proof fn lemma_rows_show(
     by: spec_fn(Record) -> Seq<Seq<Value>>,
     aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     groups: Seq<keys::Group>,
     all: Seq<Group>,
     out: Table,
 )
     requires
+        w.env == ctx.base.env,
         rows_fit(ctx, windows, members, many, rows, values),
         is_grouped(rows, by, groups),
         aims.len() == aggs.len(),
@@ -1473,20 +1512,23 @@ proof fn lemma_rows_show(
                 ctx,
                 members,
                 rows,
+                w,
                 aims[k],
                 #[trigger] aggs[k],
                 read[k],
+                placed[k],
                 only[k],
             ),
         members.len() == rows.len(),
         out.len() == groups.len(),
         forall|g: int|
-            0 <= g < groups.len() ==> is_row_where(
-                ctx.base.env,
+            0 <= g < groups.len() ==> is_row_ended(
+                w,
                 rows,
                 names,
                 aggs,
                 read,
+                placed,
                 only,
                 groups[g],
                 #[trigger] out[g],
@@ -1515,7 +1557,7 @@ proof fn lemma_rows_show(
     hide(key_of);
     hide(reads_aim);
     hide(shows_group);
-    hide(is_row_where);
+    hide(is_row_ended);
     hide(same_group);
     hide(rows_fit);
     assert forall|g: int, h: int|
@@ -1529,7 +1571,21 @@ proof fn lemma_rows_show(
             <= #[trigger] groups[g].rows[i] < rows.len() by {
             assert(groups[g].rows.contains(groups[g].rows[i]));
         }
-        lemma_shows(ctx, members, rows, names, aggs, aims, read, only, groups[g], all[h], out[g]);
+        lemma_shows(
+            ctx,
+            w,
+            members,
+            rows,
+            names,
+            aggs,
+            aims,
+            read,
+            placed,
+            only,
+            groups[g],
+            all[h],
+            out[g],
+        );
     }
     assert forall|n: int|
         0 <= n < out.len() && windows[groups[n].rows[0]] == span && keyed_in(
@@ -1588,6 +1644,7 @@ proof fn lemma_rows_show(
 #[verifier::spinoff_prover]
 proof fn lemma_span_shown(
     ctx: Ctx,
+    w: World,
     span: Option<Span>,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
@@ -1599,11 +1656,13 @@ proof fn lemma_span_shown(
     by: spec_fn(Record) -> Seq<Seq<Value>>,
     aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     groups: Seq<keys::Group>,
     out: Table,
 )
     requires
+        w.env == ctx.base.env,
         rows_fit(ctx, windows, members, many, rows, values),
         is_grouped(rows, by, groups),
         aims.len() == aggs.len(),
@@ -1612,19 +1671,22 @@ proof fn lemma_span_shown(
                 ctx,
                 members,
                 rows,
+                w,
                 aims[k],
                 #[trigger] aggs[k],
                 read[k],
+                placed[k],
                 only[k],
             ),
         out.len() == groups.len(),
         forall|g: int|
-            0 <= g < groups.len() ==> is_row_where(
-                ctx.base.env,
+            0 <= g < groups.len() ==> is_row_ended(
+                w,
                 rows,
                 names,
                 aggs,
                 read,
+                placed,
                 only,
                 groups[g],
                 #[trigger] out[g],
@@ -1652,12 +1714,13 @@ proof fn lemma_span_shown(
 {
     hide(pages);
     hide(reads_aim);
-    hide(is_row_where);
+    hide(is_row_ended);
     hide(is_grouped);
     hide(are_keyed);
     lemma_same_groups(ctx, span, windows, members, many, rows, values, by, groups);
     lemma_rows_show(
         ctx,
+        w,
         span,
         windows,
         members,
@@ -1669,6 +1732,7 @@ proof fn lemma_span_shown(
         by,
         aims,
         read,
+        placed,
         only,
         groups,
         pages(ctx, windows, members, span),
@@ -1679,6 +1743,7 @@ proof fn lemma_span_shown(
 /// A group whose first row has no key in the pages has the keys of that row.
 proof fn lemma_is_odd(
     ctx: Ctx,
+    w: World,
     windows: Seq<Option<Span>>,
     members: Seq<Member>,
     rows: Table,
@@ -1687,16 +1752,18 @@ proof fn lemma_is_odd(
     names: Seq<Text>,
     aggs: Seq<means::Aggregate>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     groups: Seq<keys::Group>,
     g: int,
     t: Tuple,
 )
     requires
+        w.env == ctx.base.env,
         is_grouped(rows, by, groups),
         0 <= g < groups.len(),
         !keyed_in(ctx, windows, members, groups[g].rows[0]),
-        is_row_where(ctx.base.env, rows, names, aggs, read, only, groups[g], t),
+        is_row_ended(w, rows, names, aggs, read, placed, only, groups[g], t),
         forall|i: int|
             0 <= i < rows.len() ==> by((#[trigger] rows[i]).row) == seq![ones(values(rows[i].row))],
     ensures
@@ -1709,15 +1776,16 @@ proof fn lemma_is_odd(
     assert(groups[g].values == ones(values(rows[i].row)));
     let said = choose|said: Seq<Value>|
         #![trigger said.len()]
-        said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_said(
-                ctx.base.env,
-                aggs[k],
-                rows,
-                counted(rows, groups[g].rows, only[k]),
-                read[k],
-                #[trigger] said[k],
-            )) && t.row == over(
+        said.len() == aggs.len() && are_said(
+            w,
+            rows,
+            aggs,
+            read,
+            placed,
+            only,
+            groups[g].rows,
+            said,
+        ) && t.row == over(
             over(
                 Seq::empty(),
                 Seq::new(names.len(), |c: int| (names[c], with_ints(groups[g].values[c]))),
@@ -1750,6 +1818,7 @@ pub proof fn lemma_group_gives(
     values: spec_fn(Record) -> Seq<Value>,
     aims: Seq<Aim>,
     read: Seq<Option<spec_fn(Record) -> Value>>,
+    placed: Seq<spec_fn(Record) -> Seq<Value>>,
     only: Seq<Option<spec_fn(Record) -> bool>>,
     good: spec_fn(Record) -> bool,
     rows: Table,
@@ -1765,7 +1834,8 @@ pub proof fn lemma_group_gives(
                 within(here, at) && good(here.row) && 0 <= k < keys.terms.len()
                     ==> #[trigger] gives(w, keys.terms[k], here, values(here.row)[k])
             &&& forall|row: Record| (#[trigger] values(row)).len() == keys.terms.len()
-            &&& read_on(w, aggs, at, read, only, good)
+            &&& read_on(w, all_any(aggs), at, read, only, good)
+            &&& ends_on(w, aggs, at, placed, good)
             &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(rows)
             &&& aims.len() == aggs.len()
             &&& forall|k: int|
@@ -1773,9 +1843,11 @@ pub proof fn lemma_group_gives(
                     ctx,
                     members,
                     rows,
+                    w,
                     aims[k],
                     #[trigger] aggs[k],
                     read[k],
+                    placed[k],
                     only[k],
                 )
         },
@@ -1816,12 +1888,13 @@ pub proof fn lemma_group_gives(
     hide(is_odd);
     hide(shows_group);
     hide(key_of);
-    hide(is_row_where);
+    hide(is_row_ended);
     hide(is_grouped);
     hide(rows_fit);
     hide(read_on);
+    hide(ends_on);
     hide(groups_shown);
-    lemma_group_on(w, p, at, values, read, only, good);
+    lemma_group_ended(w, p, at, values, read, placed, only, good, rows);
     if let means::Plan::Group { names, keys, aggs, on_empty, .. } = p {
         let out = table(w, p, at)->Ok_0;
         let by = keys_by(w.env, keys, values);
@@ -1831,12 +1904,13 @@ pub proof fn lemma_group_gives(
                 &&& out.len() == groups.len()
                 &&& is_grouped(rows, by, groups)
                 &&& forall|g: int|
-                    0 <= g < groups.len() ==> is_row_where(
-                        w.env,
+                    0 <= g < groups.len() ==> is_row_ended(
+                        w,
                         rows,
                         names,
                         aggs,
                         read,
+                        placed,
                         only,
                         groups[g],
                         #[trigger] out[g],
@@ -1874,6 +1948,7 @@ pub proof fn lemma_group_gives(
             assert(rows_fit(ctx, windows, members, many, rows, values));
             lemma_span_shown(
                 ctx,
+                w,
                 span,
                 windows,
                 members,
@@ -1885,6 +1960,7 @@ pub proof fn lemma_group_gives(
                 by,
                 aims,
                 read,
+                placed,
                 only,
                 groups,
                 out,
@@ -1911,6 +1987,7 @@ pub proof fn lemma_group_gives(
             } else {
                 lemma_is_odd(
                     ctx,
+                    w,
                     windows,
                     members,
                     rows,
@@ -1919,6 +1996,7 @@ pub proof fn lemma_group_gives(
                     names,
                     aggs,
                     read,
+                    placed,
                     only,
                     groups,
                     n,
@@ -1959,6 +2037,7 @@ pub proof fn lemma_group_gives(
                 if !keyed_in(ctx, windows, members, i) {
                     lemma_is_odd(
                         ctx,
+                        w,
                         windows,
                         members,
                         rows,
@@ -1967,6 +2046,7 @@ pub proof fn lemma_group_gives(
                         names,
                         aggs,
                         read,
+                        placed,
                         only,
                         groups,
                         n,
