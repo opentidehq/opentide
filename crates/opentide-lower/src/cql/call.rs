@@ -12,7 +12,7 @@ use crate::form::{Argument, Boxed, Constant, Op, Plan, Predicate, Term, Why, und
 use crate::profile::{Lowers, Signature};
 use crate::words::{BoxRows, Case, Truth};
 
-use super::filter::{Cond, RAW, number, regexp, text_test};
+use super::filter::{Cond, RAW, number, text_test};
 use super::text::{self};
 use super::{Columns, Flow, Lowerer};
 
@@ -224,7 +224,7 @@ impl Lowerer<'_> {
             "text:contains" | "text:startsWith" | "text:endsWith" => {
                 Cond::of(self.text_test(call, cols)?)
             }
-            "regex" => self.regex_call(call, cols)?,
+            "regex" => self.regex(call, cols)?,
             "array:contains" | "array:regex" | "array:exists" => {
                 Cond::of(self.array_test(call, cols)?)
             }
@@ -251,44 +251,6 @@ impl Lowerer<'_> {
             _ => Op::Contains(Case::Exact.into()),
         };
         Some(text_test(of, op, vec![value], Truth::False))
-    }
-
-    /// `regex()`: a filter, unless `strict=false`, and a column for each
-    /// named group.
-    // unproved(pending #5245)
-    fn regex_call(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
-        if !call.only(&["field", "regex", "flags", "strict", "repeat", "limit"]) {
-            return None;
-        }
-        // The limit changes nothing that is lowered, but a query in it would
-        // be read by nobody.
-        if call.get("limit").is_some() && call.literal("limit").is_none() {
-            return None;
-        }
-        let pattern = call.literal("regex")?;
-        let flags = match call.get("flags") {
-            Some(flags) => flags.literal()?,
-            None => "m".to_owned(),
-        };
-        let re = regexp(&pattern, &flags)?;
-        let strict = call.flag("strict", true)?;
-        let repeat = call.flag("repeat", false)?;
-        if repeat && !re.groups.is_empty() {
-            return None;
-        }
-        let field = match call.get("field") {
-            Some(field) => field.literal()?,
-            None => RAW.to_owned(),
-        };
-        let read = self.read(&field, cols, call.at).0;
-        let test = if strict {
-            self.regex_test(read, &re, false)
-        } else {
-            Predicate::literal(Truth::True)
-        };
-        let source = |of: &Self| of.read(&field, cols, call.at).0;
-        let extracts = self.captures(&source(self), &re, call.at);
-        Some(Cond { test, extracts })
     }
 
     /// `createEvents()` with nothing before it makes the events itself.
