@@ -799,6 +799,12 @@ proof fn lemma_row_carried_made(
             Row { row: after, place: place_of(w.env, into, after) },
         ),
 {
+    hide(mapped_row);
+    hide(read);
+    hide(sorts_by);
+    hide(handed_on);
+    hide(with_before);
+    hide(results::is_made_of);
     let keep = kept_names(kept_of(columns, kept));
     let s = setting(how, w, at);
     let q = asked(s, k, row);

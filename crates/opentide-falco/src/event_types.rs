@@ -5,9 +5,9 @@
 
 use crate::loader::expand_lists;
 use crate::{Catalog, Context, expr};
-use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use vstd::std_specs::bits::nat_count_ones;
+use vstd::bits::nat_count_ones;
+use vstd::prelude::*;
 
 // Event-code sets, proved with Verus (#2643): every set holds codes of the
 // universe only (`CodeSet::wf`: no bit at or past its size), `intersect`,

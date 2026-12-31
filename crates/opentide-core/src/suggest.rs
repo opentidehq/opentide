@@ -476,15 +476,7 @@ fn screen(
         assert(other@.len() == p.len() + mb.len() + s.len());
     }
     // The distance is at least the difference in length: skip the rest.
-    #[expect(
-        clippy::manual_abs_diff,
-        reason = "vstd has no specification of `abs_diff`"
-    )]
-    let gap = if value_len >= other_len {
-        value_len - other_len
-    } else {
-        other_len - value_len
-    };
+    let gap = value_len.abs_diff(other_len);
     if gap > edits {
         return None;
     }
@@ -509,15 +501,7 @@ fn screen(
     let words = word_bound(value, other);
     let bound = if edits <= words { edits } else { words };
     let (len_a, len_b) = (char_count(a), char_count(b));
-    #[expect(
-        clippy::manual_abs_diff,
-        reason = "vstd has no specification of `abs_diff`"
-    )]
-    let middle_gap = if len_a >= len_b {
-        len_a - len_b
-    } else {
-        len_b - len_a
-    };
+    let middle_gap = len_a.abs_diff(len_b);
     if middle_gap > bound {
         return None;
     }

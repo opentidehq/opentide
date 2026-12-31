@@ -832,9 +832,8 @@ fn last_place(counted: &Vec<usize>) -> (r: i64)
         r == counted@.len() - 1,
 {
     // A list takes no more bytes than the largest `isize`, which is what bounds its length.
-    #[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "only the proof reads it"))]
     let all: &[usize] = counted.as_slice();
-    layout_for_val_is_valid::<[usize]>(Tracked(all));
+    layout_for_val_is_valid::<[usize]>(all);
     proof {
         broadcast use {layout_of_slices, layout_of_primitives};
 

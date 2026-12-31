@@ -874,6 +874,67 @@ fn part_of_date(time: Term, part: DatePart) -> Term {
     r
 }
 
+/// The number of a time's month: twelve times its year, and its month.
+#[verus_spec(r =>
+    ensures
+        forall|t: means::Term| #[trigger]
+            is_term(time.formal(), t) ==> is_term(r.formal(), month_term(t)),
+)]
+fn number_of_month(time: Term) -> Term {
+    proof_decl! { let ghost time_j = time.formal(); }
+    let again = time.again();
+    let year = part_of_date(time, DatePart::Year);
+    let month = part_of_date(again, DatePart::Month);
+    let twelve = Term::constant(Constant::Int(12));
+    proof_decl! {
+        let ghost year_j = year.formal();
+        let ghost month_j = month.formal();
+        let ghost twelve_j = twelve.formal();
+    }
+    let of_years = vec![year, twelve];
+    proof_decl! { let ghost first = of_years@; }
+    let years = Term::call("multiply", of_years);
+    proof_decl! { let ghost years_j = years.formal(); }
+    let of_count = vec![years, month];
+    proof_decl! { let ghost then = of_count@; }
+    let count = Term::call("add", of_count);
+    proof! {
+        assert forall|t: means::Term| #[trigger] is_term(time_j, t) implies is_term(
+            count.formal(),
+            month_term(t),
+        ) by {
+            assert forall|c: means::Term| #[trigger] says_term(count.formal(), c) implies c
+                == month_term(t) by {
+                // The sum.
+                lemma_plain_call("add"@, crate::made::each(then), c->Call_0);
+                assert(crate::made::each(then)->List_0 =~= seq![years_j, month_j]);
+                let sum = c->Call_1;
+                assert(says_term(years_j, sum[0]) && says_term(month_j, sum[1])) by {
+                    assert(crate::made::each(then)->List_0[0] == years_j);
+                    assert(crate::made::each(then)->List_0[1] == month_j);
+                }
+                // The product.
+                let p = sum[0];
+                lemma_plain_call("multiply"@, crate::made::each(first), p->Call_0);
+                assert(crate::made::each(first)->List_0 =~= seq![year_j, twelve_j]);
+                let product = p->Call_1;
+                assert(says_term(year_j, product[0]) && says_term(twelve_j, product[1])) by {
+                    assert(crate::made::each(first)->List_0[0] == year_j);
+                    assert(crate::made::each(first)->List_0[1] == twelve_j);
+                }
+                assert(product[1] == number(12)) by {
+                    crate::told::lemma_constant_is(Constant::Int(12), product[1]->Const_0);
+                }
+                assert(is_term(year_j, dated(DatePart::Year, t)));
+                assert(is_term(month_j, dated(DatePart::Month, t)));
+                assert(product =~= seq![dated(DatePart::Year, t), number(12)]);
+                assert(sum =~= seq![p, dated(DatePart::Month, t)]);
+            }
+        }
+    }
+    count
+}
+
 /// The `bin` of the number of a time's month by so many months, from January of the year 1.
 #[verus_spec(r =>
     ensures
@@ -885,18 +946,7 @@ fn part_of_date(time: Term, part: DatePart) -> Term {
 )]
 fn number_of_months(time: Term, months: i64) -> Term {
     proof_decl! { let ghost time_j = time.formal(); }
-    let again = time.again();
-    let year = part_of_date(time, DatePart::Year);
-    let month = part_of_date(again, DatePart::Month);
-    let twelve = Term::constant(Constant::Int(12));
-    proof_decl! { let ghost (year_j, month_j, twelve_j) = (year.formal(), month.formal(), twelve.formal()); }
-    let of_years = vec![year, twelve];
-    proof_decl! { let ghost first = of_years@; }
-    let years = Term::call("multiply", of_years);
-    proof_decl! { let ghost years_j = years.formal(); }
-    let of_count = vec![years, month];
-    proof_decl! { let ghost then = of_count@; }
-    let count = Term::call("add", of_count);
+    let count = number_of_month(time);
     proof_decl! { let ghost count_j = count.formal(); }
     let origin = Term::constant(Constant::Int(13));
     proof_decl! { let ghost origin_term = origin; }
@@ -926,30 +976,7 @@ fn number_of_months(time: Term, months: i64) -> Term {
                 assert(o == number(13)) by {
                     crate::told::lemma_constant_is(Constant::Int(13), o->Const_0);
                 }
-                // The sum.
-                lemma_plain_call("add"@, crate::made::each(then), c->Call_0);
-                assert(crate::made::each(then)->List_0 =~= seq![years_j, month_j]);
-                let sum = c->Call_1;
-                assert(says_term(years_j, sum[0]) && says_term(month_j, sum[1])) by {
-                    assert(crate::made::each(then)->List_0[0] == years_j);
-                    assert(crate::made::each(then)->List_0[1] == month_j);
-                }
-                // The product.
-                let p = sum[0];
-                lemma_plain_call("multiply"@, crate::made::each(first), p->Call_0);
-                assert(crate::made::each(first)->List_0 =~= seq![year_j, twelve_j]);
-                let product = p->Call_1;
-                assert(says_term(year_j, product[0]) && says_term(twelve_j, product[1])) by {
-                    assert(crate::made::each(first)->List_0[0] == year_j);
-                    assert(crate::made::each(first)->List_0[1] == twelve_j);
-                }
-                assert(product[1] == number(12)) by {
-                    crate::told::lemma_constant_is(Constant::Int(12), product[1]->Const_0);
-                }
-                assert(is_term(year_j, dated(DatePart::Year, t)));
-                assert(is_term(month_j, dated(DatePart::Month, t)));
-                assert(product =~= seq![dated(DatePart::Year, t), number(12)]);
-                assert(sum =~= seq![p, dated(DatePart::Month, t)]);
+                assert(is_term(count_j, month_term(t)));
                 assert(c == month_term(t));
             }
         }

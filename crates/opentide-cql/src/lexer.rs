@@ -3102,12 +3102,12 @@ impl Driver {
     }
 
     /// A string, tag, number, word, regex or pattern; whether one started at `self.pos`.
-    // rlimit(30): one body proves `spent` for every scan it may run (string,
+    // rlimit(40): one body proves `spent` for every scan it may run (string,
     // regex, number, tag, pattern, word, the longest of four in an operand),
     // each with the opaque `Driver::fronts` revealed and a memo front that may
     // move, and the solver needs that many case splits in one query.
     // Its own solver: a proof this long is near its limit in a shared one.
-    #[verus_verify(spinoff_prover, rlimit(30))]
+    #[verus_verify(spinoff_prover, rlimit(40))]
     #[expect(
         clippy::too_many_lines,
         reason = "the token's scans, and the proof of their reads"

@@ -84,7 +84,7 @@ use crate::indexed::{
     op_of, stands,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{each_says, plainly, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, true_when};
 #[cfg(verus_keep_ghost)]
@@ -1413,7 +1413,11 @@ impl Lower<'_> {
         let strict = if below { Order::Lt } else { Order::Gt };
         let apart = ordered(of, strict, literal, readings, &version);
         let zero = equal(of, literal, self.readings(of, literal));
-        proof_decl! { let ghost (carried, first, is_zero) = (zeros, apart, zero); }
+        proof_decl! {
+            let ghost carried = zeros;
+            let ghost first = apart;
+            let ghost is_zero = zero;
+        }
         let under = signed(zeros, below);
         proof_decl! { let ghost last = under; }
         let beside = Predicate::all(vec![zero, under]);
@@ -1433,15 +1437,7 @@ impl Lower<'_> {
                     assert(true_when(w, first, at, is_apart));
                     assert(true_when(w, is_zero, at, is_equal));
                     assert(true_when(w, last, at, below_zero == below));
-                    lemma_pair(w, second_one, seq![is_zero, last], at, is_equal, below_zero == below);
-                    let hold = seq![is_apart, is_equal && below_zero == below];
-                    let of_all = seq![first, second_one];
-                    assert forall|i: int| 0 <= i < of_all.len() implies true_when(w, #[trigger] of_all[i], at, hold[i]) by {}
-                    lemma_some_of(w, r, of_all, at, hold);
-                    assert(one_of_them(hold) == (is_apart || is_equal && below_zero == below)) by {
-                        assert(hold[0] == is_apart);
-                        assert(hold[1] == (is_equal && below_zero == below));
-                    }
+                    lemma_parted(w, at, x, v, minus, under, sign, strict, first, is_zero, last, second_one, r);
                 }
             }
         }
@@ -1838,6 +1834,71 @@ proof fn lemma_one_reading(
     assert(ss[0] == Stands::Value(v));
     assert(is_beside(e, own, now, x, ty, order, v, ss[0]) == compared(e, own, op_of(order), x, v));
     assert(is_one(e, own, x, ty, v, ss[0]) == compared(e, own, means::Op::Eq, x, v));
+}
+
+/// An order that needs the sign of a zero is that the value is past the literal, or is equal
+/// to it and has the sign.
+#[verifier::spinoff_prover]
+proof fn lemma_parted(
+    w: World,
+    at: Scope,
+    x: MeansValue,
+    v: MeansValue,
+    minus: bool,
+    under: Option<bool>,
+    sign: Sign,
+    strict: Order,
+    first: Predicate,
+    is_zero: Predicate,
+    last: Predicate,
+    second_one: Predicate,
+    r: Predicate,
+)
+    requires
+        is_order(sign),
+        is_parted(sign, minus),
+        strict == if sign is Lt || sign is Le {
+            Order::Lt
+        } else {
+            Order::Gt
+        },
+        under is Some,
+        !minus ==> v != MeansValue::Real(0x8000_0000_0000_0000u64),
+        true_when(w, first, at, compared(w.env, w.module.tokenizers, op_of(strict), x, v)),
+        true_when(w, is_zero, at, compared(w.env, w.module.tokenizers, means::Op::Eq, x, v)),
+        true_when(w, last, at, under->0 == (sign is Lt || sign is Le)),
+        forall|p: means::Predicate| #[trigger]
+            says(second_one.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(
+                seq![is_zero, last],
+                ps,
+            )),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Any(ps) && each_says(
+                seq![first, second_one],
+                ps,
+            )),
+    ensures
+        true_when(w, r, at, placed_so(w, x, v, minus, under, sign)),
+{
+    let own = w.module.tokenizers;
+    let below = sign is Lt || sign is Le;
+    let is_apart = compared(w.env, own, op_of(strict), x, v);
+    let is_equal = compared(w.env, own, means::Op::Eq, x, v);
+    let signed_so = under->0 == below;
+    lemma_pair(w, second_one, seq![is_zero, last], at, is_equal, signed_so);
+    let hold = seq![is_apart, is_equal && signed_so];
+    let of_all = seq![first, second_one];
+    assert forall|i: int| 0 <= i < of_all.len() implies true_when(
+        w,
+        #[trigger] of_all[i],
+        at,
+        hold[i],
+    ) by {}
+    lemma_some_of(w, r, of_all, at, hold);
+    assert(one_of_them(hold) == (is_apart || is_equal && signed_so)) by {
+        assert(hold[0] == is_apart);
+        assert(hold[1] == (is_equal && signed_so));
+    }
 }
 
 /// An order that needs no sign.

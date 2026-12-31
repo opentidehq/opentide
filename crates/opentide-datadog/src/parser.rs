@@ -342,6 +342,9 @@ fn and_at(p: &Parser<'_>) -> Option<K> {
         p@.cut() || (r == Some(K::BANG)) == g::on(p@.toks, p@.pos, K::BANG),
 )]
 fn modifier_at(p: &Parser<'_>, value: bool) -> Option<K> {
+    proof! {
+        assert(p@.pos + 0 == p@.pos);
+    }
     match kind(p, 0) {
         K::MINUS => Some(K::MINUS),
         K::BANG => Some(K::BANG),
@@ -915,6 +918,7 @@ fn value_node(p: &mut Parser<'_>) {
     let first = kind(p, 0);
     proof! {
         let (t, i) = (p@.toks, p@.pos);
+        assert(i + 0 == i);
         assert(p@.cut() || g::on_any(t, i, g::compares()) == (g::on(t, i, K::GT) || g::on(
             t,
             i,

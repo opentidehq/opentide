@@ -303,7 +303,6 @@ pub proof fn shift_starts_flags(p: Quoted, q: Quoted, k: nat, i: nat)
 }
 
 /// A repetition of an item.
-#[verifier::rlimit(100)]
 #[verifier::spinoff_prover]
 pub proof fn shift_repeated(d: Dialect, p: Quoted, q: Quoted, k: nat, i: nat, f: Flags, t: Tree)
     requires
@@ -314,6 +313,9 @@ pub proof fn shift_repeated(d: Dialect, p: Quoted, q: Quoted, k: nat, i: nat, f:
             None => None,
         },
 {
+    // Only that the two read the same is needed of these.
+    hide(sign);
+    hide(doubtful_brace);
     shift_passed(d, p, q, k, i, f);
     if let Some(i1) = passed(d, q, i, f) {
         shift_sign(p, q, k, i1);
@@ -502,6 +504,8 @@ pub proof fn shift_pieces(d: Dialect, p: Quoted, q: Quoted, k: nat, i: nat, f: F
         },
     decreases q.len() - i,
 {
+    // What a piece is made of is not needed, only that it is the same one.
+    hide(piece);
     lemma_at_eq(p, q, k, i);
     lemma_at_eq(p, q, k, i + 1);
     shift_stray_hyphen(p, q, k, i, first);

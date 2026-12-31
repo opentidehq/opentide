@@ -572,8 +572,21 @@ proof fn lemma_places(q: Asked, v: Value, places: int, unknown: Value, values: S
     lemma_one_is_settled(v);
     lemma_tens(places as nat);
     assert(number(v) == number(one(v)));
-    let (n, d) = fraction(number(v)->0);
-    assert(d * 1 == d);
+    if places == 0 {
+        let n = fraction(number(v)->0).0;
+        let d = fraction(number(v)->0).1;
+        let scale = ten_to((-places) as nat) as int;
+        let whole = towards_zero(n, d);
+        assert(scale == 1);
+        assert(d * scale == d) by (nonlinear_arith)
+            requires
+                scale == 1,
+        ;
+        assert(whole * scale == whole) by (nonlinear_arith)
+            requires
+                scale == 1,
+        ;
+    }
 }
 
 /// One of two terms is worth what the one that is taken is.

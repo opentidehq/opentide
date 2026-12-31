@@ -588,7 +588,10 @@ proof fn lemma_some_above(u: int, v: int) -> (r: int)
             v >= 1,
     ;
     lemma_product(n as int, v);
-    let (nr, vr, wr, ur) = (n as real, v as real, w as real, u as real);
+    let nr = n as real;
+    let vr = v as real;
+    let wr = w as real;
+    let ur = u as real;
     let h = x / nr;
     lemma_quotient(x, nr);
     let s = 1real - h;

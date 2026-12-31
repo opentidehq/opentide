@@ -369,10 +369,6 @@ impl NodeRef {
     }
 
     /// The nodes alone, without a source, rooted at this one.
-    #[expect(
-        clippy::assigning_clones,
-        reason = "`vstd` specifies `clone`, not `clone_from`"
-    )]
     #[verus_spec(r => ensures r.buf() == self.buf(), r.root_id() == Some(self.at()))]
     pub(crate) fn alone(&self) -> Tree {
         proof! {
@@ -380,7 +376,7 @@ impl NodeRef {
         }
         let mut tree = Tree::new(self.tree.nodes.duplicate(), Some(self.id));
         tree.expansion = self.tree.expansion;
-        tree.blocks = self.tree.blocks.clone();
+        tree.blocks.clone_from(&self.tree.blocks);
         tree
     }
 }

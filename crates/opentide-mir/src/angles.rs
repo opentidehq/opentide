@@ -268,8 +268,10 @@ proof fn lemma_tangent(p: Point, s: Spot, by: Bounds)
             (x == p.across * unit && y == p.up * unit) || (x == -(p.across * unit) && y == -(p.up
                 * unit)),
     ;
-    let (a, m) = ratio_of(by.low);
-    let (b, n) = ratio_of(by.high);
+    let a = signed_of(by.low.top);
+    let m = by.low.under.is() as int;
+    let b = signed_of(by.high.top);
+    let n = by.high.under.is() as int;
     lemma_over(a, m, 0, 1);
     lemma_over(b, n, 0, 1);
     let u = if s.across.minus {
@@ -293,7 +295,10 @@ proof fn lemma_tangent(p: Point, s: Spot, by: Bounds)
     lemma_at_most(t, x, y, over(a, m), a as real, m as real);
     lemma_product_minus(t, x);
     lemma_product_minus(over(b, n), n as real);
-    lemma_at_most(-t, x, -y, -over(b, n), -(b as real), n as real);
+    let less = -(b as real);
+    assert(less < 0real ==> n as real <= x);
+    assert(less > 0real ==> x <= n as real);
+    lemma_at_most(-t, x, -y, -over(b, n), less, n as real);
 }
 
 /// A product with the sign of one side turned.

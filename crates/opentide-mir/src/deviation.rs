@@ -269,7 +269,10 @@ fn spread_of(of: &Vec<Value>, over: Over, of_one: OfOne) -> Result<Ratio, Value>
     proof! {
         let all = values_of(*of);
         let ((n, d), (s, t)) = (sum(all), squares(all));
-        let (a, q, m) = (signed_of(sum_of), signed_of(squares_of), many.is() as int);
+        let a = signed_of(sum_of);
+        let q = signed_of(squares_of);
+        let m = many.is() as int;
+        assert(d > 0 && t > 0);
         assert(q * m == m * q) by (nonlinear_arith);
         lemma_variance(n, d, s, t, a, q, unit.is() as int, m, rest.is() as int);
     }

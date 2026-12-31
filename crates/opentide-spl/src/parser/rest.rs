@@ -719,6 +719,9 @@ fn templated(p: &mut Parser<'_>) {
         decreases p@.left(),
     ))]
     loop {
+        proof! {
+            assert(p@.pos + 0 == p@.pos);
+        }
         if at_option(p) {
             command_option(p);
         } else if on(p, 0, K::COMMA) {
@@ -868,6 +871,9 @@ fn members(p: &mut Parser<'_>) {
         decreases p@.left(),
     ))]
     loop {
+        proof! {
+            assert(p@.pos + 0 == p@.pos);
+        }
         if at_option(p) {
             command_option(p);
         } else if at_call(p) {

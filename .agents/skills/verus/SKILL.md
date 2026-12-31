@@ -56,7 +56,8 @@ of December 2026 the tests had run the changed code every time.
 These are no causes:
 
 - **"It is async."** The pinned Verus proves an `async fn` with `.await`, though its guide says
-  otherwise.
+  otherwise, and one written in `verus!` takes `Ghost(..)` and `Tracked(..)` arguments, such as the
+  log of what was sent (section 2).
 - **"It uses the network", or the disk, the clock or a syntax tree.** The edge is trusted
   (`external_body`), with a ghost log of what was sent and what came back. What the function sends,
   and in which order, is proved against that log. What the vendor does with it is not.
@@ -64,7 +65,8 @@ These are no causes:
 - **"It would take long."** Then the issue says so: `pending`.
 
 What Verus does not take today: a `match` on string literals (compare with `==`), `&dyn Fn`, a
-contract on an `async fn` of a trait, the text `format!` writes.
+contract on an `async fn` of a trait, a closure that calls an `async fn` (Verus stops with
+"ill-typed AIR code"), the text `format!` writes.
 
 **3. Write the answer.** Both yes: prove it now, with its contract. Not now: name the open issue that
 will. No: say which cause holds and why it holds here, on a line of its own above the function.
@@ -254,6 +256,9 @@ impl TokenSet {
   (#2592). A crate whose *behaviour* the proof models (`logos`, `rowan`, `regex`, `saphyr`, `url`,
   `indexmap`) stays a small adapter with `external_body` in the module that models it. Prefer a
   small exec function of your own with a full proof over either.
+- **A specification of a type's `==` or order** (`PartialEqSpecImpl`, `OrdSpecImpl`) is checked against
+  the impl, a derived one too. Where that impl is not verified, Verus asks for
+  `#[verifier::assume_external_impl]`: that is an assumption, with its row in the trusted base.
 - **No `admit()`, no `assume(...)`, no `#[verifier::external_body]`** in a merged proof, except
   where `docs/internal/proofs.md` lists it with its reason (the trusted base).
 - **State the converse when the issue is about losing data.** A one-way `ensures` ("only when ...")
@@ -313,15 +318,20 @@ and rustdoc see plain functions. New proofs use this style from the first line.
   `#[cfg_attr(verus_keep_ghost, verus_spec(k => ensures ..))] |t: &E| -> T { .. }`
   (`opentide-lucene`'s `finish_state`). **The result type stays on the closure**, never in the
   attribute (`k: T =>`): a normal build does not see the attribute, would infer a type of its own,
-  and can compile other code than what was proved (`{ 1 << x.0 }` proved as `u64` becomes `i32`,
-  and sorts differently). Verus needs `-> T` here even where `verus!` did without. Bound by `let`, that attribute does not compile on stable
-  (E0658), and no proof can name an inline closure: where the proof reads the key
-  (`key.ensures(..)`, `key_le(key, ..)`), write a named `fn` with its `#[verus_spec]` contract
-  beside the caller and pass it (`token_key`, `point_code`). The sort stays as it was.
+  and can compile other code than what was proved (`{ 1 << x.0 }` proved as `u64` becomes `i32`, and
+  sorts differently). Verus refuses the two when they differ, and needs `-> T` here even where
+  `verus!` did without. Bound by `let`, that attribute does not compile on stable (E0658), and no
+  proof can name an inline closure: where the proof reads the key (`key.ensures(..)`,
+  `key_le(key, ..)`), write a named `fn` with its `#[verus_spec]` contract beside the caller and pass
+  it (`token_key`, `point_code`). The sort stays as it was.
 - **A result that is a `Ghost<T>` alone** stays the return type: `-> Ghost<T>`, the value named in
   `#[verus_spec(r => ..)]`, and each value the body builds written
   `verus_exec_expr!(Ghost(..))` (`opentide-compile`'s `walk_folders_logged`). A result that is a
   tuple ending in `Ghost(..)` is returned by `with` instead (below).
+- **An `async fn` with ghost arguments** is written in `verus!`, or in `verus_spec` style when nothing
+  proved calls it: `proof_with!` cannot be put before a call that is awaited. Its caller may be in
+  either style, and passes them in Verus syntax:
+  `verus_exec_expr!(send(call, Tracked(&mut *log)).await)`.
 - **Trait methods with ghost parameters stay in `verus!`:** Verus refuses `#[verus_spec(with ..)]`
   on them, on the trait and on its impls. Moved code calls one in Verus syntax,
   `verus_exec_expr!(objects.read(at, Tracked(&mut *log)))`, each ghost argument marked: a normal
@@ -434,17 +444,8 @@ changes, under `PR gate`, and on every push and the nightly.
   yet moved) is formatted by `cargo xtask verusfmt`, never by hand.
 - **A doc link to a `spec` or `proof` item** (erased in a normal build) breaks `Lint / Rust`
   (`RUSTDOCFLAGS=-D warnings`): write it as a code span (#3117, #3126).
-- **`u8::is_ascii_digit` is unsupported** inside `verus!`: compare a range.
-- **A new module can tip an unrelated loop past its rlimit.** `#[verifier::spinoff_prover]` on the
-  loop fixes it.
-- **A `Vec` used as a stack** (the open folds in `opentide-lsp`'s `blocks.rs` `fold_ends`): vstd's
-  `push` and `pop` specs are enough. The stack's own invariant is a plain `forall` over its
-  entries (`open@[k] < j`), and `pop` carries it from vstd's spec. A vector written in place with
-  `set` (`blocks.rs`'s `ends`) is different: state its invariant through a helper `spec fn`
-  (`end_ok(i, end, n)` under a `forall`) rather than an inline `match` in the trigger, and carry it
-  across the `set` with a short frame proof (`assert forall|i| ... by { if i != top { ... } }`).
-- **`Set::new`** builds a finite set and returns an `Option`; a predicate over a whole type is an
-  `ISet`.
+- **A proof that is right and still fails, or runs past its limit:**
+  [`references/solver.md`](references/solver.md).
 
 ## 4. Reviewing a verified module
 
