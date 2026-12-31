@@ -328,6 +328,7 @@ pub(super) open spec fn by_mapping_made(r: Predicate, left: Val, op: Compare, ri
 }
 
 /// One of two predicates comes to what the one that is taken comes to.
+#[verifier::spinoff_prover]
 proof fn lemma_stays_open(
     w: World,
     r: Predicate,

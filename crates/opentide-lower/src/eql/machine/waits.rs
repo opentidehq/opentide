@@ -805,6 +805,8 @@ proof fn lemma_later_taken(
     hide(is_start);
     hide(is_until);
     hide(is_doomed);
+    hide(is_set);
+    hide(is_begun);
     let waiting = machine.waiting;
     let next = stepped(log, q, rank, values, machine, n).waiting[j];
     lemma_promoted(log, q, s, r, x, rank, values, k, held, waiting, n, j);

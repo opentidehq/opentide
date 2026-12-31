@@ -22,5 +22,8 @@ can make any of these due in a proof that nobody touched.
   `ISet`.
 - **Close what the proof does not open.** `hide(f)` at the head of a proof that only passes `f`'s
   result on: `opentide-lower`'s `nullif_of_a_list_and_a_value` went from over 120 M to 2 M.
+  Not a function of the recursion that the proof reveals: its body names that function by its fuel, and
+  hidden, the two are never seen to be one (`lemma_computed_lone`: 4 M without a `hide`, over 30 M
+  with one). Put the `reveal` in a lemma of its own instead.
 - **Split a proof** that shows two things of the same values: each half has only its own facts to read
   (`opentide-lower`'s `lemma_found_places` and `lemma_found_sorted`).

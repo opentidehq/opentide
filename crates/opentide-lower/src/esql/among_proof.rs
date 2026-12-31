@@ -906,20 +906,46 @@ proof fn lemma_in_cased_negation(q: Asked, of: Expr)
     ));
 }
 
+/// What the part of an `OR` that shares its operand is, of one value: the comparison with it.
+#[verifier::spinoff_prover]
+proof fn lemma_computed_lone(q: Asked, of: Expr, x: Expr, v: Expr)
+    requires
+        of.says matches Says::In(left, _, values) && *left == x && values@.len() == 1 && values@[0]
+            == v,
+    ensures
+        meaning::computed_equals(q, of) == meaning::compared(
+            q,
+            Compare::Eq,
+            meaning::value(q, x),
+            meaning::type_of(q.cols, x),
+            meaning::text_literal(x),
+            meaning::value(q, v),
+            meaning::type_of(q.cols, v),
+            meaning::text_literal(v),
+            meaning::mapping_id(q, x),
+        ),
+{
+    reveal(meaning::computed_equals);
+}
+
 /// The part of an `OR` that shares its operand is computed as the `IN` says.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(100)]
 proof fn lemma_in_computed(q: Asked, of: Expr)
     requires
         of.says matches Says::In(_, negated, values) && !negated && values@.len() == 1,
     ensures
         meaning::computed_equals(q, of) == in_truth(q, of),
 {
-    reveal(meaning::computed_equals);
+    hide(meaning::value);
+    hide(meaning::type_of);
+    hide(meaning::text_literal);
+    hide(meaning::mapping_id);
+    hide(in_plain);
     let (x, values) = match of.says {
         Says::In(x, _, values) => (*x, values),
         _ => arbitrary(),
     };
+    lemma_computed_lone(q, of, x, values@[0]);
     lemma_plain_lone(q, x, values@[0]);
     assert(values@ =~= seq![values@[0]]);
     assert(in_truth(q, of) == meaning::negate_if(false, in_plain(q, x, values@)));

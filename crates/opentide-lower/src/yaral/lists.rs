@@ -241,7 +241,11 @@ impl Lowering<'_, '_> {
                 }
                 let network = self.compared_with(Op::Cidr, column, at);
                 let pattern = self.compared_with(self.found(how), column, at);
-                proof_decl! { let ghost tests = (equal, network, pattern); }
+                proof_decl! {
+                    let ghost first = equal;
+                    let ghost second = network;
+                    let ghost third = pattern;
+                }
                 // Each column has a type of its own.
                 let mut why = self.profile.unknown("column_type");
                 let mut id = why.id.clone();
@@ -268,9 +272,9 @@ impl Lowering<'_, '_> {
                                 finds(w, Within::Cidr, own, column@, here.row, case),
                                 finds(w, Within::Regex, own, column@, here.row, case),
                             ];
-                            assert(true_when(w, tests.0, here, hold[0]));
-                            assert(true_when(w, tests.1, here, hold[1]));
-                            assert(true_when(w, tests.2, here, hold[2]));
+                            assert(true_when(w, first, here, hold[0]));
+                            assert(true_when(w, second, here, hold[1]));
+                            assert(true_when(w, third, here, hold[2]));
                             assert(true_when(w, made, here, hold[picked(w.env, why.name(), 3)]));
                             assert forall|p: means::Predicate| #[trigger] says(r.formal(), p)
                                 implies tells(w, p, here, hold[picked(w.env, why.name(), 3)]) by {
