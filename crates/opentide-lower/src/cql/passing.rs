@@ -4,9 +4,9 @@
 //! `in_said`, `cidr_said` and `wildcard_said` say that the call holds. A call that
 //! they say nothing of is left out: it is the vendor's.
 use opentide_core::ByteSpan;
-#[cfg(verus_keep_ghost)]
-use opentide_cql::reading::arg_written;
 use opentide_cql::reading::{Arg, Call, Given, Kind};
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::{arg_written, misfits};
 use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -61,7 +61,8 @@ use super::given::{Named, field_in, named};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, args_of, argument, cidr_said, field, field_named, field_of, ignoring, in_said,
-    items_of, literal, literal_of, literals, open_name, some_matches, text_matches, wildcard_said,
+    items_of, literal, literal_of, literals, open_name, parameter_of, settled, some_matches,
+    text_matches, wildcard_said,
 };
 use super::names::has_char;
 #[cfg(verus_keep_ghost)]
@@ -82,6 +83,30 @@ pub(super) open spec fn passes_as(
 ) -> bool {
     forall|q: Asked, w: World, s: Scope| #[trigger]
         of.sees(q, w, s) ==> (said(q) matches Some(b) && true_when(w, p, s, b))
+}
+
+/// Whether a call is the vendor's: it has an argument that is none of its function's, or
+/// `meaning` says nothing of it for any row of these columns.
+pub(super) open spec fn leaves(
+    of: Place,
+    call: Call,
+    name: Text,
+    said: spec_fn(Asked) -> Option<bool>,
+) -> bool {
+    ||| call.stray
+    ||| !meaning::binds(name, args_of(call))
+    ||| forall|q: Asked| q.cols == of.cols ==> (#[trigger] said(q)) is None
+}
+
+/// Whether an argument has no one text: it writes none, or it is a parameter whose text
+/// the vendor gives.
+pub(super) closed spec fn unwritten(arg: Arg) -> bool {
+    !settled(arg) || forall|q: Asked| (#[trigger] literal(q, arg)) is None
+}
+
+/// The same of the field that it names.
+spec fn unnamed(arg: Arg) -> bool {
+    parameter_of(arg) is Some || forall|q: Asked| (#[trigger] field_named(q, arg)) is None
 }
 
 /// Whether an argument writes this text whatever the vendor gives a parameter.
@@ -473,6 +498,138 @@ proof fn lemma_not_given(call: Call, name: Text, names: Seq<&str>)
     lemma_none_named(call.args@, name);
 }
 
+/// The arguments of a filter are each of a parameter it has, and none twice: one that is
+/// none of some names is of another parameter.
+proof fn lemma_misfit(call: Call, name: Text, names: Seq<&str>, i: int)
+    requires
+        meaning::binds(name, args_of(call)),
+        misfits(call.args@, names, i),
+    ensures
+        0 <= i < args_of(call).len(),
+        meaning::is_parameter(name, args_of(call)[i].0),
+        argument(args_of(call), args_of(call)[i].0) is Some,
+        forall|k: int| 0 <= k < names.len() ==> (#[trigger] names[k])@ != args_of(call)[i].0,
+{
+    let args = args_of(call);
+    assert(args[i].0 == call.args@[i].0@);
+    lemma_has(args, i);
+    assert forall|j: int| 0 <= j < i implies (#[trigger] call.args@[j]).0@ != call.args@[i].0@ by {
+        assert(args[j].0 == call.args@[j].0@);
+    }
+}
+
+/// An argument that a call has is found by its name.
+proof fn lemma_has(args: Seq<(Text, Arg)>, i: int)
+    requires
+        0 <= i < args.len(),
+    ensures
+        argument(args, args[i].0) is Some,
+    decreases args.len(),
+{
+    if i > 0 && args[0].0 != args[i].0 {
+        assert(args.skip(1)[i - 1] == args[i]);
+        lemma_has(args.skip(1), i - 1);
+    }
+}
+
+/// `in()` with an argument twice, or one that is none of its page's, is the vendor's.
+proof fn lemma_in_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["field", "values", "ignoreCase"],
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        !meaning::binds("in"@, args_of(call)),
+{
+    if meaning::binds("in"@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "in"@, names, i);
+        assert(names[0]@ == "field"@ && names[1]@ == "values"@ && names[2]@ == "ignoreCase"@);
+    }
+}
+
+/// The same of `wildcard()`.
+proof fn lemma_wildcard_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["field", "pattern", "ignoreCase", "includeEverythingOnAsterisk"],
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        !meaning::binds("wildcard"@, args_of(call)),
+{
+    if meaning::binds("wildcard"@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "wildcard"@, names, i);
+        assert(names[0]@ == "field"@ && names[1]@ == "pattern"@);
+        assert(names[2]@ == "ignoreCase"@ && names[3]@ == "includeEverythingOnAsterisk"@);
+    }
+}
+
+/// Whether `cidr()` is the vendor's.
+#[verifier::opaque]
+spec fn cidr_left(call: Call) -> bool {
+    ||| call.stray
+    ||| !meaning::binds("cidr"@, args_of(call))
+    ||| forall|q: Asked| (#[trigger] cidr_said(q, args_of(call))) is None
+}
+
+/// It is with an argument twice, and with a list from a file, which no definition here
+/// says.
+proof fn lemma_cidr_only(call: Call, names: Seq<&str>)
+    requires
+        names =~= seq!["field", "subnet", "negate"],
+        exists|i: int| #[trigger] misfits(call.args@, names, i),
+    ensures
+        cidr_left(call),
+{
+    reveal(cidr_left);
+    if meaning::binds("cidr"@, args_of(call)) {
+        lemma_parameters();
+        let i = choose|i: int| #[trigger] misfits(call.args@, names, i);
+        lemma_misfit(call, "cidr"@, names, i);
+        assert(names[0]@ == "field"@ && names[1]@ == "subnet"@ && names[2]@ == "negate"@);
+    }
+}
+
+/// It is where one of its arguments is not what its page asks for.
+proof fn lemma_cidr_left(call: Call)
+    requires
+        ({
+            let args = args_of(call);
+            ||| flag_unsaid(call, "negate"@, false)
+            ||| forall|q: Asked| #[trigger] meaning::flag(q, args, "negate"@, false) == Some(true)
+            ||| forall|q: Asked| (#[trigger] field_of(q, args, "field"@)) is None
+            ||| !meaning::plain_field(args)
+            ||| argument(args, "subnet"@) is None
+            ||| argument(args, "subnet"@) matches Some(list) && items_of(list).len() == 0
+            ||| argument(args, "subnet"@) matches Some(list) && exists|i: int|
+                0 <= i < items_of(list).len() && unwritten(#[trigger] items_of(list)[i])
+        }),
+    ensures
+        cidr_left(call),
+{
+    reveal(cidr_left);
+    reveal(flag_unsaid);
+    let args = args_of(call);
+    assert forall|q: Asked| (#[trigger] cidr_said(q, args)) is None by {
+        let negate = meaning::flag(q, args, "negate"@, false);
+        let field = field_of(q, args, "field"@);
+        if argument(args, "subnet"@) is Some {
+            let items = items_of(argument(args, "subnet"@)->0);
+            if exists|i: int| 0 <= i < items.len() && unwritten(#[trigger] items[i]) {
+                let i = choose|i: int| 0 <= i < items.len() && unwritten(#[trigger] items[i]);
+                assert(settled(items[i]) ==> literal(q, items[i]) is None);
+            }
+        }
+    }
+}
+
+/// Whether a switch says neither `true` nor `false`, whatever the vendor gives a parameter.
+#[verifier::opaque]
+pub(super) open spec fn flag_unsaid(call: Call, name: Text, left_out: bool) -> bool {
+    forall|q: Asked| (#[trigger] meaning::flag(q, args_of(call), name, left_out)) is None
+}
+
 /// The same of the arguments as they were read.
 proof fn lemma_none_named(args: Seq<(String, Arg)>, name: Text)
     requires
@@ -601,6 +758,9 @@ proof fn lemma_in(
     requires
         in_reads(call, name, list, ignore),
         texts.len() == items_of(list).len(),
+        texts.len() > 0,
+        meaning::all_settled(items_of(list)),
+        meaning::plain_field(args_of(call)),
         forall|i: int| 0 <= i < texts.len() ==> #[trigger] always(items_of(list)[i], texts[i]@),
         forall|q: Asked, w: World, s: Scope| #[trigger]
             of.sees(q, w, s) ==> worth(w, tested_term, s, field(q, name)),
@@ -651,6 +811,21 @@ proof fn lemma_in(
     }
 }
 
+/// What `cidr()` is given, whatever the vendor gives a parameter.
+spec fn subnets_read(call: Call, name: Text, list: Arg, texts: Seq<String>) -> bool {
+    let args = args_of(call);
+    &&& forall|q: Asked| #[trigger] field_of(q, args, "field"@) == Some(name)
+    &&& forall|q: Asked| #[trigger] meaning::flag(q, args, "negate"@, false) == Some(false)
+    &&& argument(args, "column"@) is None
+    &&& argument(args, "file"@) is None
+    &&& argument(args, "subnet"@) == Some(list)
+    &&& texts.len() == items_of(list).len()
+    &&& texts.len() > 0
+    &&& meaning::all_settled(items_of(list))
+    &&& meaning::plain_field(args)
+    &&& forall|i: int| 0 <= i < texts.len() ==> #[trigger] always(items_of(list)[i], texts[i]@)
+}
+
 /// The test that `cidr()` is written as holds where `cidr_said` does.
 proof fn lemma_subnets(
     of: Place,
@@ -664,13 +839,7 @@ proof fn lemma_subnets(
     test: Predicate,
 )
     requires
-        forall|q: Asked| #[trigger] field_of(q, args_of(call), "field"@) == Some(name),
-        argument(args_of(call), "negate"@) is None,
-        argument(args_of(call), "column"@) is None,
-        argument(args_of(call), "file"@) is None,
-        argument(args_of(call), "subnet"@) == Some(list),
-        texts.len() == items_of(list).len(),
-        forall|i: int| 0 <= i < texts.len() ==> #[trigger] always(items_of(list)[i], texts[i]@),
+        subnets_read(call, name, list, texts),
         values.len() == texts.len(),
         forall|i: int| 0 <= i < values.len() ==> #[trigger] is_pattern(values[i], texts[i]@, false),
         how == (How { converted: None, ..as_texts(false, Truth::False) }),
@@ -694,6 +863,7 @@ proof fn lemma_subnets(
         lemma_field_seen(of, q, w, s, name);
         assert(field_of(q, args, "field"@) == Some(name));
         assert(argument(args, "subnet"@) == Some(list));
+        assert(meaning::flag(q, args, "negate"@, false) == Some(false));
         assert forall|j: int| 0 <= j < of_list.len() implies literal(q, #[trigger] of_list[j])
             == Some(texts[j]@) by {
             assert(always(of_list[j], texts[j]@));
@@ -939,6 +1109,7 @@ proof fn lemma_either(
 /// What `wildcard()` is given, whatever the vendor gives a parameter.
 spec fn wild_reads(call: Call, pattern: Text, ignore: bool, everything: bool) -> bool {
     let args = args_of(call);
+    &&& argument(args, "pattern"@) matches Some(arg) && settled(arg)
     &&& forall|q: Asked| #[trigger] literal_of(q, args, "pattern"@) == Some(pattern)
     &&& forall|q: Asked| #[trigger] meaning::flag(q, args, "ignoreCase"@, false) == Some(ignore)
     &&& forall|q: Asked| #[trigger]
@@ -973,6 +1144,7 @@ proof fn lemma_wild_fields(
         !(everything && pattern.len() > 0 && meaning::all_stars(pattern)),
         names.len() > 0,
         names.len() == wild_fields(call).len(),
+        meaning::no_parameters(wild_fields(call)),
         forall|i: int|
             0 <= i < names.len() ==> #[trigger] always_names(wild_fields(call)[i], names[i]@),
         forall|q: Asked, w: World, s: Scope| #[trigger]
@@ -1024,6 +1196,43 @@ proof fn lemma_wild_fields(
     }
 }
 
+/// `wildcard()` of what may be no field is the vendor's.
+proof fn lemma_wild_unnamed(call: Call, pattern: Text, ignore: bool, everything: bool)
+    requires
+        wild_reads(call, pattern, ignore, everything),
+        !(everything && pattern.len() > 0 && meaning::all_stars(pattern)),
+        exists|i: int| 0 <= i < wild_fields(call).len() && unnamed(#[trigger] wild_fields(call)[i]),
+    ensures
+        forall|q: Asked| (#[trigger] wildcard_said(q, args_of(call), call.at)) is None,
+{
+    let items = wild_fields(call);
+    let i = choose|i: int| 0 <= i < items.len() && unnamed(#[trigger] items[i]);
+    let args = args_of(call);
+    assert forall|q: Asked| (#[trigger] wildcard_said(q, args, call.at)) is None by {
+        assert(literal_of(q, args, "pattern"@) == Some(pattern));
+        assert(meaning::flag(q, args, "includeEverythingOnAsterisk"@, false) == Some(everything));
+        assert(parameter_of(items[i]) is None ==> field_named(q, items[i]) is None);
+    }
+}
+
+/// `wildcard()` of an event that is gone is the vendor's.
+proof fn lemma_wild_gone(of: Place, call: Call, pattern: Text, ignore: bool, everything: bool)
+    requires
+        wild_reads(call, pattern, ignore, everything),
+        !meaning::all_stars(pattern),
+        wild_fields(call).len() == 0,
+        of.cols.event is Lost,
+    ensures
+        leaves(of, call, "wildcard"@, |q: Asked| wildcard_said(q, args_of(call), call.at)),
+{
+    let args = args_of(call);
+    let said = |q: Asked| wildcard_said(q, args, call.at);
+    assert forall|q: Asked| q.cols == of.cols implies (#[trigger] said(q)) is None by {
+        assert(literal_of(q, args, "pattern"@) == Some(pattern));
+        assert(meaning::sent(q) is None);
+    }
+}
+
 /// `wildcard()` of the pattern `*` and `includeEverythingOnAsterisk` holds of every event.
 proof fn lemma_wild_all(of: Place, call: Call, pattern: Text, ignore: bool, r: Predicate)
     requires
@@ -1041,6 +1250,37 @@ proof fn lemma_wild_all(of: Place, call: Call, pattern: Text, ignore: bool, r: P
         assert(literal_of(q, args, "pattern"@) == Some(pattern));
         assert(meaning::flag(q, args, "ignoreCase"@, false) == Some(ignore));
         assert(meaning::flag(q, args, "includeEverythingOnAsterisk"@, false) == Some(true));
+        assert(said(q) == Some(true));
+        assert(true_when(w, r, s, true));
+    }
+}
+
+/// `wildcard()` of the pattern `*` and no field holds of every event, also of one that is
+/// gone.
+proof fn lemma_wild_stars(
+    of: Place,
+    call: Call,
+    pattern: Text,
+    ignore: bool,
+    everything: bool,
+    r: Predicate,
+)
+    requires
+        wild_reads(call, pattern, ignore, everything),
+        meaning::all_stars(pattern),
+        wild_fields(call).len() == 0,
+        forall|w: World, s: Scope| #[trigger] true_when(w, r, s, true),
+    ensures
+        passes_as(of, r, |q: Asked| wildcard_said(q, args_of(call), call.at)),
+{
+    let args = args_of(call);
+    let said = |q: Asked| wildcard_said(q, args, call.at);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies (said(
+        q,
+    ) matches Some(b) && true_when(w, r, s, b)) by {
+        assert(literal_of(q, args, "pattern"@) == Some(pattern));
+        assert(meaning::flag(q, args, "ignoreCase"@, false) == Some(ignore));
+        assert(meaning::flag(q, args, "includeEverythingOnAsterisk"@, false) == Some(everything));
         assert(said(q) == Some(true));
         assert(true_when(w, r, s, true));
     }
@@ -1065,9 +1305,8 @@ proof fn lemma_wild_event(
         forall|q: Asked, w: World, s: Scope| #[trigger]
             of.sees(q, w, s) ==> worth(w, row, s, event_value(q)),
         asks_as(written, meaning::anywhere(pattern)),
-        meaning::all_stars(pattern) ==> forall|w: World, s: Scope| #[trigger]
-            true_when(w, r, s, true),
-        !meaning::all_stars(pattern) ==> forall|q: Asked, w: World, s: Scope, v: Value|
+        !meaning::all_stars(pattern),
+        forall|q: Asked, w: World, s: Scope, v: Value|
             #![trigger q.env, worth(w, row, s, v)]
             q.env == w.env && worth(w, row, s, v) ==> true_when(
                 w,
@@ -1093,13 +1332,9 @@ proof fn lemma_wild_event(
         assert(meaning::flag(q, args, "includeEverythingOnAsterisk"@, false) == Some(everything));
         let v = event_value(q);
         let all = listed(one(v));
-        assert(said(q) == Some(meaning::all_stars(pattern) || some_matches(all, looked, case)));
-        if meaning::all_stars(pattern) {
-            assert(true_when(w, r, s, true));
-        } else {
-            assert(worth(w, row, s, v));
-            lemma_asked_as(all, written, looked, case);
-        }
+        assert(said(q) == Some(some_matches(all, looked, case)));
+        assert(worth(w, row, s, v));
+        lemma_asked_as(all, written, looked, case);
     }
 }
 
@@ -1166,6 +1401,17 @@ proof fn lemma_searched_cased(
 /// What the functions here may be given.
 proof fn lemma_parameters()
     ensures
+        meaning::is_filter("in"@) && meaning::is_filter("wildcard"@) && meaning::is_filter("cidr"@),
+        forall|of: Text| #[trigger]
+            meaning::is_parameter("in"@, of) ==> of == "field"@ || of == "values"@ || of
+                == "ignoreCase"@,
+        forall|of: Text| #[trigger]
+            meaning::is_parameter("wildcard"@, of) ==> of == "field"@ || of == "pattern"@ || of
+                == "ignoreCase"@ || of == "includeEverythingOnAsterisk"@,
+        forall|of: Text| #[trigger]
+            meaning::is_parameter("cidr"@, of) ==> of == "field"@ || of == "subnet"@ || of
+                == "negate"@ || of == "column"@ || of == "file"@,
+        meaning::is_parameter("cidr"@, "negate"@),
         meaning::is_parameter("in"@, "field"@),
         meaning::is_parameter("in"@, "values"@),
         meaning::is_parameter("in"@, "ignoreCase"@),
@@ -1177,6 +1423,7 @@ proof fn lemma_parameters()
         meaning::is_parameter("cidr"@, "subnet"@),
         "field"@ != "negate"@ && "field"@ != "column"@ && "field"@ != "file"@,
         "subnet"@ != "negate"@ && "subnet"@ != "column"@ && "subnet"@ != "file"@,
+        "negate"@ != "column"@ && "negate"@ != "file"@,
 {
     reveal_strlit("test");
     reveal_strlit("in");
@@ -1222,7 +1469,8 @@ pub(super) proof fn lemma_binds(call: Call, name: Text, names: Seq<&str>)
 /// search: `*` for one that nothing gives a value. The flag says it is one.
 #[verus_spec(r =>
     ensures
-        r matches Some(of) ==> always(*arg, of.0@),
+        r matches Some(of) ==> always(*arg, of.0@) && settled(*arg),
+        r is None ==> unwritten(*arg),
 )]
 pub(super) fn written(arg: &Arg) -> Option<(String, bool)> {
     let parameter = match &arg.is {
@@ -1237,6 +1485,7 @@ pub(super) fn written(arg: &Arg) -> Option<(String, bool)> {
             Some(default) => default.as_str() == "*",
             None => true,
         };
+        proof! { assert(parameter_of(*arg) == Some(*parameter)); }
         if !any {
             return None;
         }
@@ -1251,9 +1500,11 @@ pub(super) fn written(arg: &Arg) -> Option<(String, bool)> {
 #[verus_spec(r =>
     ensures
         r matches Some(on) ==> forall|q: Asked| #[trigger] meaning::flag(q, args_of(*call), name@, left_out) == Some(on),
+        r is None ==> flag_unsaid(*call, name@, left_out),
 )]
 pub(super) fn turned_on(call: &Call, name: &str, left_out: bool) -> Option<bool> {
     proof! {
+        reveal(flag_unsaid);
         reveal_strlit("true");
         reveal_strlit("false");
         assert("true"@.len() == 4 && "false"@.len() == 5);
@@ -1286,7 +1537,8 @@ pub(super) fn turned_on(call: &Call, name: &str, left_out: bool) -> Option<bool>
 #[verus_spec(r =>
     ensures
         r matches Some(of) ==> of.0@.len() == items@.len() && of.1@.len() == items@.len()
-            && forall|i: int| 0 <= i < items@.len() ==> #[trigger] always(*items@[i], of.0@[i]@),
+            && forall|i: int| 0 <= i < items@.len() ==> #[trigger] always(*items@[i], of.0@[i]@) && settled(*items@[i]),
+        r is None ==> exists|i: int| 0 <= i < items@.len() && unwritten(*(#[trigger] items@[i])),
 )]
 fn all_written(items: &[&Arg]) -> Option<(Vec<String>, Vec<ByteSpan>, bool)> {
     let mut places: Vec<ByteSpan> = Vec::new();
@@ -1298,7 +1550,7 @@ fn all_written(items: &[&Arg]) -> Option<(Vec<String>, Vec<ByteSpan>, bool)> {
             i <= items@.len(),
             texts@.len() == i,
             places@.len() == i,
-            forall|j: int| 0 <= j < i ==> #[trigger] always(*items@[j], texts@[j]@),
+            forall|j: int| 0 <= j < i ==> #[trigger] always(*items@[j], texts@[j]@) && settled(*items@[j]),
         decreases items@.len() - i,
     ))]
     while i < items.len() {
@@ -1318,16 +1570,24 @@ fn all_written(items: &[&Arg]) -> Option<(Vec<String>, Vec<ByteSpan>, bool)> {
 #[verus_spec(r =>
     ensures
         r matches Some(of) ==> !call.stray && meaning::binds("in"@, args_of(*call))
-            && in_reads(*call, of.0@, *of.1, of.2),
+            && in_reads(*call, of.0@, *of.1, of.2) && meaning::plain_field(args_of(*call)),
+        r is None ==> call.stray || !meaning::binds("in"@, args_of(*call))
+            || forall|q: Asked| (#[trigger] in_said(q, args_of(*call))) is None,
 )]
 fn in_given(call: &Call) -> Option<(String, &Arg, bool)> {
     let parameters = ["field", "values", "ignoreCase"];
     if !call.only(&parameters) {
+        proof! {
+            if !call.stray {
+                lemma_in_only(*call, parameters@);
+            }
+        }
         return None;
     }
     proof! {
         lemma_parameters();
         lemma_binds(*call, "in"@, parameters@);
+        reveal(flag_unsaid);
     }
     let Named::Field(field) = named(call, "field") else {
         return None;
@@ -1338,12 +1598,81 @@ fn in_given(call: &Call) -> Option<(String, &Arg, bool)> {
     Some((field, list, ignore))
 }
 
+/// What `cidr()` is given: its field, the argument with its subnets, and their texts
+/// with their places.
+#[verus_spec(r =>
+    ensures
+        r matches Some(of) ==> !call.stray && meaning::binds("cidr"@, args_of(*call)) && subnets_read(*call, of.0@, *of.1, of.2@)
+            && of.3@.len() == of.2@.len(),
+        r is None ==> cidr_left(*call),
+)]
+fn cidr_given(call: &Call) -> Option<(String, &Arg, Vec<String>, Vec<ByteSpan>)> {
+    let parameters = ["field", "subnet", "negate"];
+    if !call.only(&parameters) {
+        proof! {
+            if call.stray {
+                reveal(cidr_left);
+            } else {
+                lemma_cidr_only(*call, parameters@);
+            }
+        }
+        return None;
+    }
+    // `negate` is deprecated, and what it does with a missing field is
+    // not said; `!cidr()` is. `false` is what it is when left out.
+    let Some(false) = turned_on(call, "negate", false) else {
+        proof! { lemma_cidr_left(*call); }
+        return None;
+    };
+    let Named::Field(field) = named(call, "field") else {
+        proof! { lemma_cidr_left(*call); }
+        return None;
+    };
+    let Some(list) = given(call, "subnet") else {
+        proof! { lemma_cidr_left(*call); }
+        return None;
+    };
+    let items = list.parts();
+    proof! {
+        assert(items@.map_values(|a: &Arg| *a) == items_of(*list));
+        assert(items@.len() == items_of(*list).len());
+    }
+    let Some((texts, places, _)) = all_written(&items) else {
+        proof! {
+            let i = choose|i: int| 0 <= i < items@.len() && unwritten(*(#[trigger] items@[i]));
+            assert(items_of(*list)[i] == *items@[i]);
+            lemma_cidr_left(*call);
+        }
+        return None;
+    };
+    if texts.is_empty() {
+        proof! { lemma_cidr_left(*call); }
+        return None;
+    }
+    proof! {
+        lemma_parameters();
+        lemma_binds(*call, "cidr"@, parameters@);
+        lemma_not_given(*call, "column"@, parameters@);
+        lemma_not_given(*call, "file"@, parameters@);
+        assert forall|i: int| 0 <= i < items_of(*list).len() implies settled(#[trigger] items_of(*list)[i]) by {
+            assert(items_of(*list)[i] == *items@[i]);
+            assert(always(*items@[i], texts@[i]@));
+        }
+        assert forall|i: int| 0 <= i < texts@.len() implies #[trigger] always(items_of(*list)[i], texts@[i]@) by {
+            assert(items_of(*list)[i] == *items@[i]);
+        }
+    }
+    Some((field, list, texts, places))
+}
+
 /// What `wildcard()` is given: its pattern, whether that is a parameter's `*`, and its
 /// two switches.
 #[verus_spec(r =>
     ensures
         r matches Some(of) ==> !call.stray && meaning::binds("wildcard"@, args_of(*call))
             && wild_reads(*call, of.0@, of.2, of.3),
+        r is None ==> call.stray || !meaning::binds("wildcard"@, args_of(*call))
+            || forall|q: Asked| (#[trigger] wildcard_said(q, args_of(*call), call.at)) is None,
 )]
 fn wildcard_given(call: &Call) -> Option<(String, bool, bool, bool)> {
     let parameters = [
@@ -1353,11 +1682,17 @@ fn wildcard_given(call: &Call) -> Option<(String, bool, bool, bool)> {
         "includeEverythingOnAsterisk",
     ];
     if !call.only(&parameters) {
+        proof! {
+            if !call.stray {
+                lemma_wildcard_only(*call, parameters@);
+            }
+        }
         return None;
     }
     proof! {
         lemma_parameters();
         lemma_binds(*call, "wildcard"@, parameters@);
+        reveal(flag_unsaid);
     }
     let arg = given(call, "pattern")?;
     let (pattern, parameter) = written(arg)?;
@@ -1375,7 +1710,9 @@ fn wildcard_given(call: &Call) -> Option<(String, bool, bool, bool)> {
 #[verus_spec(r =>
     ensures
         r matches Some(names) ==> names@.len() == items_of(*list).len()
+            && meaning::no_parameters(items_of(*list))
             && forall|i: int| 0 <= i < names@.len() ==> #[trigger] always_names(items_of(*list)[i], names@[i]@),
+        r is None ==> exists|i: int| 0 <= i < items_of(*list).len() && unnamed(#[trigger] items_of(*list)[i]),
 )]
 fn fields_in(list: &Arg) -> Option<Vec<String>> {
     let items = list.parts();
@@ -1389,11 +1726,16 @@ fn fields_in(list: &Arg) -> Option<Vec<String>> {
         invariant
             i <= items@.len(),
             names@.len() == i,
+            items@.len() == items_of(*list).len(),
+            items@.map_values(|a: &Arg| *a) == items_of(*list),
             forall|j: int| 0 <= j < i ==> #[trigger] always_names(*items@[j], names@[j]@),
+            forall|j: int| 0 <= j < i ==> parameter_of(*(#[trigger] items@[j])) is None,
         decreases items@.len() - i,
     ))]
     while i < items.len() {
+        proof! { assert(items_of(*list)[i as int] == *items@[i as int]); }
         let Named::Field(name) = field_in(items[i]) else {
+            proof! { assert(unnamed(items_of(*list)[i as int])); }
             return None;
         };
         proof! {
@@ -1405,6 +1747,9 @@ fn fields_in(list: &Arg) -> Option<Vec<String>> {
     }
     proof! {
         assert forall|j: int| 0 <= j < names@.len() implies #[trigger] always_names(items_of(*list)[j], names@[j]@) by {
+            assert(items_of(*list)[j] == *items@[j]);
+        }
+        assert forall|j: int| 0 <= j < items_of(*list).len() implies parameter_of(#[trigger] items_of(*list)[j]) is None by {
             assert(items_of(*list)[j] == *items@[j]);
         }
     }
@@ -1532,11 +1877,22 @@ impl Lowerer<'_> {
         ensures
             r matches Some(p) ==> !call.stray && meaning::binds("in"@, args_of(*call))
                 && passes_as(self.place(*cols), p, |q: Asked| in_said(q, args_of(*call))),
+            r is None ==> leaves(self.place(*cols), *call, "in"@, |q: Asked| in_said(q, args_of(*call))),
     )]
     pub(super) fn in_values(&self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let (field, list, ignore) = in_given(call)?;
         let items = list.parts();
-        let (texts, places, parameter) = all_written(&items)?;
+        proof! { assert(items@.map_values(|a: &Arg| *a) == items_of(*list)); }
+        let Some((texts, places, parameter)) = all_written(&items) else {
+            proof! {
+                let i = choose|i: int| 0 <= i < items@.len() && unwritten(*(#[trigger] items@[i]));
+                assert(items_of(*list)[i] == *items@[i]);
+                assert forall|q: Asked| (#[trigger] in_said(q, args_of(*call))) is None by {
+                    assert(settled(items_of(*list)[i]) ==> literal(q, items_of(*list)[i]) is None);
+                }
+            }
+            return None;
+        };
         if texts.is_empty() {
             return None;
         }
@@ -1546,6 +1902,10 @@ impl Lowerer<'_> {
         proof! {
             assert forall|i: int| 0 <= i < texts@.len() implies #[trigger] always(items_of(*list)[i], texts@[i]@) by {
                 assert(items_of(*list)[i] == *items@[i]);
+            }
+            assert forall|i: int| 0 <= i < items_of(*list).len() implies settled(#[trigger] items_of(*list)[i]) by {
+                assert(items_of(*list)[i] == *items@[i]);
+                assert(always(*items@[i], texts@[i]@));
             }
             lemma_in(self.place(*cols), *call, field@, *list, texts@, ignore, tested_term, test);
         }
@@ -1620,30 +1980,13 @@ impl Lowerer<'_> {
         ensures
             r matches Some(p) ==> !call.stray && meaning::binds("cidr"@, args_of(*call))
                 && passes_as(self.place(*cols), p, |q: Asked| cidr_said(q, args_of(*call))),
+            r is None ==> leaves(self.place(*cols), *call, "cidr"@, |q: Asked| cidr_said(q, args_of(*call))),
     )]
     pub(super) fn cidr(&self, call: &Call, cols: &Columns) -> Option<Predicate> {
-        // `negate` is deprecated, and what it does with a missing field is
-        // not said; `!cidr()` is.
-        let parameters = ["field", "subnet"];
-        if !call.only(&parameters) {
-            return None;
-        }
-        proof! {
-            lemma_parameters();
-            lemma_binds(*call, "cidr"@, parameters@);
-            lemma_not_given(*call, "negate"@, parameters@);
-            lemma_not_given(*call, "column"@, parameters@);
-            lemma_not_given(*call, "file"@, parameters@);
-        }
-        let Named::Field(field) = named(call, "field") else {
+        let Some((field, list, texts, places)) = cidr_given(call) else {
+            proof! { reveal(cidr_left); }
             return None;
         };
-        let list = given(call, "subnet")?;
-        let items = list.parts();
-        let (texts, places, _) = all_written(&items)?;
-        if texts.is_empty() {
-            return None;
-        }
         let terms = self.text_values(&places, &texts, false);
         proof_decl! { let ghost values = terms@; }
         let read = self.read(&field, cols, call.at).0;
@@ -1741,6 +2084,7 @@ impl Lowerer<'_> {
         ensures
             r matches Some(p) ==> !call.stray && meaning::binds("wildcard"@, args_of(*call))
                 && passes_as(self.place(*cols), p, |q: Asked| wildcard_said(q, args_of(*call), call.at)),
+            r is None ==> leaves(self.place(*cols), *call, "wildcard"@, |q: Asked| wildcard_said(q, args_of(*call), call.at)),
     )]
     pub(super) fn wildcard(&self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let (pattern, parameter, ignore, everything) = wildcard_given(call)?;
@@ -1751,22 +2095,39 @@ impl Lowerer<'_> {
             return Some(r);
         }
         let names = match given(call, "field") {
-            Some(list) => fields_in(list)?,
+            Some(list) => {
+                let Some(names) = fields_in(list) else {
+                    proof! {
+                        assert(wild_fields(*call) == items_of(*list));
+                        let i = choose|i: int| 0 <= i < items_of(*list).len() && unnamed(#[trigger] items_of(*list)[i]);
+                        assert(unnamed(wild_fields(*call)[i]));
+                    }
+                    proof! { lemma_wild_unnamed(*call, pattern@, ignore, everything); }
+                    return None;
+                };
+                names
+            }
             None => Vec::new(),
         };
         if names.is_empty() {
-            let row = self.event(cols, call.at)?;
+            if stars {
+                let r = placed::literal(&self.s, true, call.at);
+                proof! { lemma_wild_stars(self.place(*cols), *call, pattern@, ignore, everything, r); }
+                return Some(r);
+            }
+            let Some(row) = self.event(cols, call.at) else {
+                proof! { lemma_wild_gone(self.place(*cols), *call, pattern@, ignore, everything); }
+                return None;
+            };
             proof_decl! { let ghost tested_term = row; }
             let written = Self::looked(&pattern);
-            let r = if stars {
-                placed::literal(&self.s, true, call.at)
-            } else if ignore {
+            let r = if ignore {
                 self.searched(row, &written, call.at)
             } else {
                 self.contains_row(row, &pattern, call.at)
             };
             proof! {
-                if !stars && !ignore {
+                if !ignore {
                     assert forall|q: Asked, w: World, s: Scope, v: Value|
                         #![trigger q.env, worth(w, tested_term, s, v)]
                         q.env == w.env && worth(w, tested_term, s, v) implies true_when(w, r, s, some_matches(listed(one(v)), written@, ignoring(q, false))) by {

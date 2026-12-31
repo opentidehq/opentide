@@ -1847,6 +1847,38 @@
   ]
  },
  {
+  "name": "cidr whose deprecated negate is off",
+  "query": "cidr(ip, subnet=\"10.0.0.0/8\", negate=false)",
+  "covers": [
+   "function::cidr"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-cidr.html",
+  "events": [
+   {
+    "fields": {
+     "ip": "10.1.2.3"
+    }
+   },
+   {
+    "fields": {
+     "ip": "192.168.0.1"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "ip": "host"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "not cidr keeps events without the field",
   "query": "!cidr(ip, subnet=\"10.0.0.0/8\")",
   "covers": [

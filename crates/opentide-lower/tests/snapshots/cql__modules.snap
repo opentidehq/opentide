@@ -201,6 +201,10 @@ wildcard(field=x, pattern="*", includeEverythingOnAsterisk=true)
 cidr(ip, subnet="10.0.0.0/8")
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,29],"missing":false,"op":"cidr","test":{"at":[0,29],"field":"ip"},"values":[{"at":[16,28],"const":"10.0.0.0/8"}]}}},"profile":"cql/1"}
 
+## cidr whose deprecated negate is off
+cidr(ip, subnet="10.0.0.0/8", negate=false)
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,43],"missing":false,"op":"cidr","test":{"at":[0,43],"field":"ip"},"values":[{"at":[16,28],"const":"10.0.0.0/8"}]}}},"profile":"cql/1"}
+
 ## not cidr keeps events without the field
 !cidr(ip, subnet="10.0.0.0/8")
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,30],"not":{"at":[1,30],"settle":{"at":[1,30],"missing":false,"op":"cidr","test":{"at":[1,30],"field":"ip"},"values":[{"at":[17,29],"const":"10.0.0.0/8"}]}}}}},"profile":"cql/1"}

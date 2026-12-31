@@ -1236,6 +1236,47 @@ pub open spec fn literal(q: Asked, arg: Arg) -> Option<Text> {
     }
 }
 
+/// The saved search's parameter `?p` that an argument is.
+pub open spec fn parameter_of(arg: Arg) -> Option<Parameter> {
+    match arg.is {
+        Given::Expr(x) => match x.is {
+            Kind::Parameter(p) => Some(p),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether an argument has one text, whatever the vendor gives a parameter. One with a
+/// default stands for its default or for `*`, and which is open ([`parameter_text`]): a
+/// pattern or a subnet that may be either is no one pattern, and its call is the vendor's.
+pub open spec fn settled(arg: Arg) -> bool {
+    match parameter_of(arg) {
+        Some(p) => match p.default {
+            Some(of) => of@ == "*"@,
+            None => true,
+        },
+        None => true,
+    }
+}
+
+/// The same of each of some arguments.
+pub open spec fn all_settled(of: Seq<Arg>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> settled(#[trigger] of[i])
+}
+
+/// Whether none of some arguments is a parameter. A field that a parameter names is the
+/// default's, or none where the vendor gives `*` ([`field_named`]): a filter of such a
+/// field is the vendor's.
+pub open spec fn no_parameters(of: Seq<Arg>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> parameter_of(#[trigger] of[i]) is None
+}
+
+/// Whether the field that a filter is given is none that a parameter names.
+pub open spec fn plain_field(args: Seq<(Text, Arg)>) -> bool {
+    argument(args, "field"@) matches Some(arg) ==> parameter_of(arg) is None
+}
+
 /// The argument of a parameter.
 pub open spec fn argument(args: Seq<(Text, Arg)>, name: Text) -> Option<Arg>
     decreases args.len(),
@@ -1258,13 +1299,15 @@ pub open spec fn literal_of(q: Asked, args: Seq<(Text, Arg)>, name: Text) -> Opt
 }
 
 /// A boolean parameter, with what it is when left out; none where the argument
-/// is neither `true` nor `false`.
+/// is neither `true` nor `false`, as a parameter of a saved search is not.
 pub open spec fn flag(q: Asked, args: Seq<(Text, Arg)>, name: Text, left_out: bool) -> Option<
     bool,
 > {
     match argument(args, name) {
         None => Some(left_out),
-        Some(arg) => if literal(q, arg) == Some("true"@) {
+        Some(arg) => if parameter_of(arg) is Some {
+            None
+        } else if literal(q, arg) == Some("true"@) {
             Some(true)
         } else if literal(q, arg) == Some("false"@) {
             Some(false)
@@ -1463,7 +1506,8 @@ pub open spec fn binds(name: Text, args: Seq<(Text, Arg)>) -> bool {
 /// `in()` "may be used to select events in which the given field contains
 /// particular values … Only one match is required. Values can contain
 /// wildcards" (functions-in). Each is a pattern of the whole value, and "even
-/// though only one value is given, you have to include the square-brackets".
+/// though only one value is given, you have to include the square-brackets". Without any
+/// value, `[]`, no page says what it selects.
 pub open spec fn in_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     match (
         field_of(q, args, "field"@),
@@ -1472,7 +1516,8 @@ pub open spec fn in_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     ) {
         (Some(name), Some(values), Some(ignore)) => {
             let of = items_of(values);
-            if is_array(values) && literals(q, of) {
+            if is_array(values) && of.len() > 0 && literals(q, of) && all_settled(of)
+                && plain_field(args) {
                 let case = ignoring(q, ignore);
                 Some(
                     exists|i: int|
@@ -1501,7 +1546,7 @@ pub open spec fn in_a_field(q: Asked, of: Seq<Arg>, p: Text, case: Case) -> bool
 /// field2=<pattern>`". A field is matched whole where the case is ignored too: `horse` "is
 /// equivalent to `animal=/\Ahorse\z/i`. Note that it is anchored", and only its stars make
 /// `*h*rse*` "unanchored". With `includeEverythingOnAsterisk` and the pattern `*`, every
-/// event.
+/// event. Where the event is gone, only `*` can be looked for in it.
 pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -> Option<bool> {
     match (
         literal_of(q, args, "pattern"@),
@@ -1514,11 +1559,17 @@ pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -
                 Some(arg) => items_of(arg),
                 None => Seq::empty(),
             };
-            if everything && p.len() > 0 && all_stars(p) {
+            if !(argument(args, "pattern"@) matches Some(arg) && settled(arg)) {
+                None
+            } else if everything && p.len() > 0 && all_stars(p) {
                 Some(true)
             } else if of.len() == 0 {
-                Some(free_text(q, p, case, at))
-            } else if fields(q, of) {
+                if all_stars(p) || sent(q) is Some {
+                    Some(free_text(q, p, case, at))
+                } else {
+                    None
+                }
+            } else if fields(q, of) && no_parameters(of) {
                 Some(in_a_field(q, of, p, case))
             } else {
                 None
@@ -1530,7 +1581,8 @@ pub open spec fn wildcard_said(q: Asked, args: Seq<(Text, Arg)>, at: ByteSpan) -
 
 /// `cidr()` "filters events based on IPv4 or IPv6 subnet ranges"
 /// (functions-cidr). A list from a file is said by no definition here, and the
-/// deprecated `negate` by no page clearly.
+/// deprecated `negate` by no page clearly. Without any subnet, `[]`, no page says what it
+/// keeps.
 pub open spec fn cidr_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
     if argument(args, "column"@) is Some || argument(args, "file"@) is Some || flag(
         q,
@@ -1543,7 +1595,7 @@ pub open spec fn cidr_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bool> {
         match (field_of(q, args, "field"@), argument(args, "subnet"@)) {
             (Some(name), Some(subnets)) => {
                 let of = items_of(subnets);
-                if literals(q, of) {
+                if of.len() > 0 && literals(q, of) && all_settled(of) && plain_field(args) {
                     Some(
                         exists|i: int|
                             0 <= i < of.len() && in_network(
