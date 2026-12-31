@@ -1,4 +1,5 @@
-//! The filter functions of a pipeline: those that `passing` proves, and the rest behind
+//! The filter functions of a pipeline: those that `passing`,
+//! `captures` and `holding` prove, and those of arrays behind
 //! the contract that is still pending.
 // A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
 #[allow(clippy::wildcard_imports)]
@@ -22,7 +23,7 @@ use super::super::super::lemma_plans_vendors;
 use super::super::super::meaning::captures::regex_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    DEPTH as DEEPEST, cidr_said, in_said, regex_said, wildcard_said,
+    DEPTH as DEEPEST, arg_truth, argument, cidr_said, in_said, regex_said, text_said, wildcard_said,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::super::passing::passes_as;
@@ -30,6 +31,11 @@ use super::super::super::passing::passes_as;
 use super::super::super::seen::Place;
 
 verus! {
+
+/// Whether a function looks for one text in another.
+spec fn is_of_texts(name: Seq<char>) -> bool {
+    name == "text:contains"@ || name == "text:startsWith"@ || name == "text:endsWith"@
+}
 
 /// What the call of such a filter is said to hold of is what its own reading says.
 proof fn lemma_says(call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>)
@@ -42,20 +48,30 @@ proof fn lemma_says(call: Call, depth: nat, said: spec_fn(Asked) -> Option<bool>
             ||| call.name@ == "in"@ && said == (|q: Asked| in_said(q, args))
             ||| call.name@ == "cidr"@ && said == (|q: Asked| cidr_said(q, args))
             ||| call.name@ == "wildcard"@ && said == (|q: Asked| wildcard_said(q, args, call.at))
+            ||| call.name@ == "test"@ && argument(args, "expression"@) is Some && said == (|
+                q: Asked,
+            |
+                Some(arg_truth(q, argument(args, "expression"@)->0, depth + 1)))
+            ||| is_of_texts(call.name@) && said == (|q: Asked|
+                text_said(q, call.name@, args, depth))
         }),
     ensures
         forall|q: Asked|
             said(q) is Some ==> #[trigger] says_call(call, false, depth)(q) == said(q)->0,
-        call.name@ != "regex"@ && call.name@ != "test"@,
+        call.name@ != "regex"@,
 {
     reveal_strlit("test");
     reveal_strlit("in");
     reveal_strlit("cidr");
     reveal_strlit("wildcard");
     reveal_strlit("regex");
+    reveal_strlit("text:contains");
+    reveal_strlit("text:startsWith");
+    reveal_strlit("text:endsWith");
     assert("test"@[0] == 't' && "cidr"@[0] == 'c');
     assert("in"@.len() == 2 && "test"@.len() == 4 && "cidr"@.len() == 4 && "wildcard"@.len() == 8
-        && "regex"@.len() == 5);
+        && "regex"@.len() == 5 && "text:contains"@.len() == 13 && "text:startsWith"@.len() == 15
+        && "text:endsWith"@.len() == 13);
 }
 
 /// The same of `regex()`.
@@ -105,6 +121,11 @@ impl Lowerer<'_> {
         if name == "regex" {
             return self.regex_tested(call, cols);
         }
+        let of_texts =
+            name == "text:contains" || name == "text:startsWith" || name == "text:endsWith";
+        if name == "test" || of_texts {
+            return self.expression_tested(call, cols);
+        }
         if name != "in" && name != "cidr" && name != "wildcard" {
             return self.call_tested_rest(call, cols);
         }
@@ -138,6 +159,52 @@ impl Lowerer<'_> {
                 assert(said(q) is Some && true_when(w, made, s, said(q)->0));
             }
             lemma_true_there(self.plans(), self.query@, cols.layout(), test, says);
+        }
+        Some(Cond::of(test))
+    }
+
+    /// The filters of what an expression gives, whose arguments stand one deeper.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            call.name@ == "test"@ || is_of_texts(call.name@),
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(c) ==> true_there(old(self).plans(), old(self).query@, cols.layout(), c.test, says_call(*call, false, old(self).depth as nat))
+                && captures_fit(old(self).plans(), old(self).query@, cols.layout(), c.extracts@, call_captures(old(self).query@, *call, old(self).depth as nat)),
+    )]
+    fn expression_tested(&mut self, call: &Call, cols: &Columns) -> Option<Cond> {
+        // The deepest that an argument is read.
+        if self.depth >= DEPTH - 1 {
+            return None;
+        }
+        self.depth += 1;
+        let made = if call.name.as_str() == "test" {
+            self.test_holds(call, cols)
+        } else {
+            self.text_holds(call, cols)
+        };
+        self.depth -= 1;
+        let made = made?;
+        proof_decl! { let ghost first = made; }
+        let test = placed::put(&self.s, made, call.at);
+        proof! {
+            let args = args_of(*call);
+            let depth = self.depth as nat;
+            let said = if call.name@ == "test"@ {
+                |q: Asked| Some(arg_truth(q, argument(args, "expression"@)->0, depth + 1))
+            } else {
+                |q: Asked| text_said(q, call.name@, args, depth)
+            };
+            assert(passes_as(old(self).place(*cols), first, said));
+            lemma_says(*call, depth, said);
+            lemma_plans_vendors(*old(self));
+            let says = says_call(*call, false, depth);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] (Place { query: old(self).query@, cols: cols.layout() }).sees(q, w, s) implies true_when(w, test, s, says(q)) by {
+                assert(old(self).place(*cols).sees(q, w, s));
+                assert(said(q) is Some && true_when(w, first, s, said(q)->0));
+            }
+            lemma_true_there(old(self).plans(), old(self).query@, cols.layout(), test, says);
         }
         Some(Cond::of(test))
     }
