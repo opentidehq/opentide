@@ -437,6 +437,74 @@ spec fn columns_of(names: Set<Text>) -> Set<Text> {
     names.map(|name: Text| meaning::column_of(name))
 }
 
+/// The columns that some arrays have in a module.
+spec fn list_columns_of(names: Set<Text>) -> Set<Text> {
+    names.map(|name: Text| meaning::list_column(name))
+}
+
+/// The columns of some arrays with one more, and with one less.
+proof fn lemma_list_columns_of(names: Set<Text>, one: Text)
+    ensures
+        list_columns_of(names.insert(one)) == list_columns_of(names).insert(
+            meaning::list_column(one),
+        ),
+        list_columns_of(names.remove(one)) == list_columns_of(names).remove(
+            meaning::list_column(one),
+        ),
+        list_columns_of(names).contains(meaning::list_column(one)) == names.contains(one),
+{
+    let of = |name: Text| meaning::list_column(name);
+    assert forall|a: Text, b: Text| #[trigger] of(a) == #[trigger] of(b) implies a == b by {
+        columns::lemma_list_columns(a, b);
+    }
+    let (more, less) = (names.insert(one), names.remove(one));
+    assert forall|c: Text| #[trigger]
+        list_columns_of(more).contains(c) <==> list_columns_of(names).insert(of(one)).contains(
+            c,
+        ) by {
+        if list_columns_of(names).contains(c) {
+            let a = choose|a: Text| names.contains(a) && of(a) == c;
+            assert(more.contains(a));
+        }
+        if list_columns_of(more).contains(c) {
+            let a = choose|a: Text| more.contains(a) && of(a) == c;
+            assert(a == one || names.contains(a));
+        }
+        assert(more.contains(one));
+    }
+    assert(list_columns_of(more) =~= list_columns_of(names).insert(of(one)));
+    assert forall|c: Text| #[trigger]
+        list_columns_of(less).contains(c) <==> list_columns_of(names).remove(of(one)).contains(
+            c,
+        ) by {
+        if list_columns_of(names).contains(c) && c != of(one) {
+            let a = choose|a: Text| names.contains(a) && of(a) == c;
+            assert(less.contains(a));
+        }
+    }
+    assert(list_columns_of(less) =~= list_columns_of(names).remove(of(one)));
+    if names.contains(one) {
+        assert(list_columns_of(names).contains(of(one)));
+    }
+}
+
+/// A field that has the column of an array has the name of an element of it, so no field
+/// that is none has its column.
+proof fn lemma_no_field_of_a_list(cols: Columns, name: Text)
+    ensures
+        cols.layout().lists.contains(meaning::column_of(name)) ==> name.len() > 0 && name.last()
+            == ']' && flow::layouts::array_of(cols.layout(), name) is Some,
+{
+    let names = cols.lists.of();
+    let c = meaning::column_of(name);
+    if list_columns_of(names).contains(c) {
+        let a = choose|a: Text| names.contains(a) && meaning::list_column(a) == c;
+        columns::lemma_list_columns(name, a);
+        columns::lemma_no_number(a);
+        lemma_list_columns_of(names, a);
+    }
+}
+
 /// The columns of the names that two sets share are those that both have.
 proof fn lemma_columns_of_both(one: Set<Text>, other: Set<Text>)
     ensures
@@ -576,17 +644,12 @@ impl Columns {
         )
     }
 
-    /// The names of those that hold a list.
-    spec fn lists_named(self) -> Set<Text> {
-        self.lists.of()
-    }
-
     /// What the meaning calls the layout of the columns.
     pub closed spec fn layout(self) -> meaning::Layout {
         meaning::Layout {
             made: columns_of(self.made.of()),
             numbers: columns_of(self.numbers.of()),
-            lists: columns_of(self.lists.of()),
+            lists: list_columns_of(self.lists.of()),
             changed: self.changed,
             no_time: self.no_time,
             event: event_of(self.event),
@@ -694,11 +757,9 @@ impl Columns {
         proof! {
             lemma_columns_of(self.made.of(), name@);
             lemma_columns_of(self.numbers.of(), name@);
-            lemma_columns_of(self.lists.of(), name@);
         }
         self.made.insert(name.to_owned());
         wide::set(&mut self.open, name);
-        self.lists.remove(name);
         self.present.remove(name);
         if numeric {
             self.numbers.insert(name.to_owned());
@@ -707,15 +768,41 @@ impl Columns {
         }
     }
 
+    /// An array that is one column from here on, whatever elements it had.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::columns::list_in(old(self).layout(), name@),
+            final(self).kept().1 == old(self).kept().1,
+            final(self).kept().2 == old(self).kept().2,
+    )]
+    fn set_list(&mut self, name: &str) {
+        let element = names::of_no_number(name);
+        proof! {
+            lemma_columns_of(self.numbers.of(), element@);
+            lemma_list_columns_of(self.lists.of(), name@);
+        }
+        self.numbers.remove(&element);
+        self.present.remove(&element);
+        wide::set(&mut self.open, &element);
+        self.lists.insert(name.to_owned());
+    }
+
+    /// An array that is no longer one column.
+    fn no_list(&mut self, name: &str) {
+        self.lists.remove(name);
+    }
+
     /// Whether what a name has before its last `[` is an array that is one column.
     #[verus_spec(r =>
         ensures
             r == flow::layouts::array_of(self.layout(), name@) is Some,
+            self.layout().lists.contains(meaning::column_of(name@)) ==> r,
     )]
     fn within(&self, name: &str) -> bool {
+        proof! { lemma_no_field_of_a_list(*self, name@); }
         match names::before_open(name) {
             Some(before) => {
-                proof! { lemma_columns_of(self.lists.of(), before@); }
+                proof! { lemma_list_columns_of(self.lists.of(), before@); }
                 self.lists.contains(&before)
             }
             None => false,
@@ -727,8 +814,10 @@ impl Columns {
         ensures
             r == (name@.len() > 0 && name@.last() == ']'
                 && flow::layouts::array_of(self.layout(), name@) is Some),
+            self.layout().lists.contains(meaning::column_of(name@)) ==> r,
     )]
     fn in_list(&self, name: &str) -> bool {
+        proof! { lemma_no_field_of_a_list(*self, name@); }
         names::ends_in(name, ']') && self.within(name)
     }
 
@@ -759,6 +848,7 @@ impl Columns {
     #[verus_spec(r =>
         ensures
             r == flow::keeps::anew(self.layout(), name@),
+            self.layout().lists.contains(meaning::column_of(name@)) ==> r,
     )]
     fn becomes_column(&self, name: &str) -> bool {
         proof! { lemma_columns_of(self.made.of(), name@); }
@@ -813,6 +903,7 @@ impl Columns {
             lemma_columns_of_both(was.made.of(), kept.of());
             lemma_columns_of_both(was.numbers.of(), kept.of());
             assert(columns_of(Set::empty()) =~= Set::empty());
+            assert(list_columns_of(Set::empty()) =~= Set::empty());
         }
     }
 
@@ -867,6 +958,7 @@ impl Columns {
         };
         proof! {
             assert(columns_of(Set::<Seq<char>>::empty()) =~= Set::empty());
+            assert(list_columns_of(Set::<Seq<char>>::empty()) =~= Set::empty());
             assert(r.elements@.map_values(|one: Element| one.name@) =~= Seq::empty());
             assert(r.kept().1 =~= Seq::empty());
         }
@@ -907,15 +999,13 @@ impl Columns {
 
 #[verus_verify]
 impl Columns {
-    /// Whether a name can be written: it is no element of an array that is one
-    /// column, and not that array, whose elements would then be lost.
+    /// Whether a name can be written: it is no element of an array that is one column.
     #[verus_spec(r =>
         ensures
             r == stages::read::calls::writable(self.layout(), name@),
     )]
     fn free(&self, name: &str) -> bool {
-        proof! { lemma_columns_of(self.lists_named(), name@); }
-        !name.is_empty() && !self.lists.contains(name) && !self.in_list(name)
+        !name.is_empty() && !self.in_list(name)
     }
 }
 

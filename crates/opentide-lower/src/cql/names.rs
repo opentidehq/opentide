@@ -8,11 +8,13 @@
 use vstd::hash_set::StringHashSet;
 use vstd::prelude::*;
 
+use crate::esql::value::stored;
+
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::digits_value;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, last_open, unticked};
+use super::meaning::{self, column_of, last_open, list_column, unticked};
 
 /// Some names, each once.
 #[verus_verify]
@@ -436,6 +438,38 @@ pub(super) fn bare(name: &str) -> String {
     } else {
         name.to_owned()
     }
+}
+
+/// The name that an element of an array has without its number, which has the column of
+/// the array.
+#[verus_spec(r =>
+    ensures
+        column_of(r@) == list_column(name@),
+)]
+pub(super) fn of_no_number(name: &str) -> String {
+    let mut out = name.to_owned();
+    out.push('[');
+    out.push(']');
+    proof! {
+        assert(out@ =~= name@ + seq!['[', ']']);
+        assert(name@.len() > 0 ==> out@[0] == name@[0]);
+        assert(column_of(out@) =~= list_column(name@));
+    }
+    out
+}
+
+/// The column a module has for the elements of an array that is one column.
+#[verus_spec(r =>
+    ensures
+        r@ == list_column(name@),
+)]
+pub(super) fn listed(name: &str) -> String {
+    let mut out = stored(name);
+    proof_decl! { let ghost was = out@; }
+    out.push('[');
+    out.push(']');
+    proof! { assert(out@ =~= list_column(name@)); }
+    out
 }
 
 /// The list that a name such as `a[2]` is of: what stands before its last `[`, where

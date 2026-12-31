@@ -521,9 +521,7 @@ fn writes_list(call: &Call, cols: &Columns) -> bool {
         _ if call.output().is_none() && has_as(call) => &["field"],
         _ => return false,
     };
-    // An array has no field of its own name, so there is none to drop.
-    let none = |n: &str| call.name == "drop" && cols.lists.contains(n);
-    let named = |arg: &Arg| arg.literal().is_some_and(|n| !none(&n) && !cols.free(&n));
+    let named = |arg: &Arg| arg.literal().is_some_and(|n| !cols.free(&n));
     !cols.lists.is_empty()
         && parameters
             .iter()

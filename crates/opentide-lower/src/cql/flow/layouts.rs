@@ -21,7 +21,7 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Layout, column_of, index_of, last_open, millis, read};
+use super::super::meaning::{Layout, column_of, index_of, last_open, list_column, millis, read};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::Event;
 #[cfg(verus_keep_ghost)]
@@ -37,7 +37,7 @@ verus! {
 /// The array that a name is an element of, where the pipeline has it as one column.
 pub open spec fn array_of(cols: Layout, name: Text) -> Option<Text> {
     let at = last_open(name);
-    if 0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))) {
+    if 0 <= at && name.last() == ']' && cols.lists.contains(list_column(name.take(at))) {
         Some(name.take(at))
     } else {
         None
@@ -50,7 +50,7 @@ pub open spec fn seen(cols: Layout, row: Record, name: Text) -> Value {
     if array_of(cols, name) is Some {
         match index_of(name) {
             Some(at) => one(
-                get(value_at(row, column_of(array_of(cols, name)->0)), Value::Int(at as int)),
+                get(value_at(row, list_column(array_of(cols, name)->0)), Value::Int(at as int)),
             ),
             None => Value::Missing,
         }
@@ -343,9 +343,8 @@ pub proof fn lemma_fields_set(
             assert(settled(values[i]));
         } else if array_of(cols, name) is Some {
             let list = array_of(cols, name)->0;
-            let d = column_of(list);
-            lemma_columns_apart(list, list);
-            lemma_last_name(to, list);
+            let d = list_column(list);
+            lemma_list_columns(list);
             let k = last_of(set, d);
             if k >= 0 {
                 assert(can_set(cols, to[k].0));
@@ -440,7 +439,7 @@ pub proof fn lemma_drop(g: Ground, query: Text, cols: Layout, row: Record, new: 
         assert(array_of(after, n) == array_of(cols, n));
         if array_of(cols, n) is Some {
             let list = array_of(cols, n)->0;
-            lemma_columns_apart(list, list);
+            lemma_list_columns(list);
         }
         lemma_at_names();
         lemma_columns_apart("@timestamp"@, name);

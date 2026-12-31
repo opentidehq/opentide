@@ -21,7 +21,7 @@ use super::super::super::flow::{Says, Stage, all_alike, assigns, each_by};
 use super::super::super::meaning::values::call_value;
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::{
-    self, Asked, Layout, args_of, argument, column_of, last_open, room, unticked,
+    self, Asked, Layout, args_of, argument, column_of, last_open, list_column, room, unticked,
 };
 #[cfg(verus_keep_ghost)]
 pub use super::super::arrays::array_means;
@@ -75,14 +75,14 @@ pub open spec fn composed(stages: Seq<Stage>) -> Stage
     }
 }
 
-/// Whether a name can be written as a column: it is not empty, and it is neither an array
-/// that is one column nor an element of one. A name that only begins like an element, as
+/// Whether a name can be written as a column: it is not empty, and it is no
+/// element of an array that is one column. A name that only begins like an element, as
 /// `a[0].x`, is a field of its own.
 pub open spec fn writable(cols: Layout, name: Text) -> bool {
     let at = last_open(name);
     &&& name.len() > 0
     &&& !cols.lists.contains(column_of(name))
-    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(column_of(name.take(at))))
+    &&& !(0 <= at && name.last() == ']' && cols.lists.contains(list_column(name.take(at))))
 }
 
 /// A stage, and then the fields that the named groups of its expressions add.

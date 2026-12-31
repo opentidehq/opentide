@@ -212,7 +212,7 @@ impl Lowerer<'_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 next <= names@.len(),
-                forall|i: int| 0 <= i < next ==> !in_array(flow.cols.layout(), (#[trigger] names@[i])@),
+                forall|i: int| 0 <= i < next ==> droppable(flow.cols.layout(), (#[trigger] names@[i])@),
             decreases names@.len() - next,
         ))]
         while next < names.len() {
@@ -227,58 +227,15 @@ impl Lowerer<'_> {
             let ghost does = |g: Ground, x: Event, y: Event|
                 y == rows::drop_fields(rows_asked(g), x, gone(all, false));
         }
-        let mut dropped: Vec<String> = Vec::new();
-        let mut next = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                next <= names@.len(),
-                all == texts_of(names@),
-                cols == flow.cols.layout(),
-                *flow == *old(flow),
-                self.query == old(self).query,
-                self.plans() == old(self).plans(),
-                forall|i: int| 0 <= i < names@.len() ==> !in_array(cols, (#[trigger] names@[i])@),
-                forall|i: int| 0 <= i < dropped@.len() ==> droppable(cols, #[trigger] dropped@[i]@)
-                    && all.contains(dropped@[i]@),
-                forall|i: int| 0 <= i < next ==> no_field(cols, (#[trigger] all[i]))
-                    || texts_of(dropped@).contains(all[i]),
-            decreases names@.len() - next,
-        ))]
-        while next < names.len() {
-            let name = &names[next];
-            proof! {
-                assert(all[next as int] == name@);
-                lemma_columns_of_list(flow.cols, name@);
-            }
-            // The vendor has no field of the name of an array, nor of a name that
-            // only begins as an element of one.
-            if flow.cols.lists.contains(name) || flow.cols.within(name) {
-                self.s
-                    .leave_out(at, "an array has no field of its own name to drop");
-            } else {
-                proof_decl! { let ghost was = dropped@; }
-                dropped.push(name.clone());
-                proof! {
-                    assert(texts_of(dropped@) =~= texts_of(was).push(name@));
-                    assert forall|n: Text| texts_of(was).contains(n) implies #[trigger] texts_of(dropped@).contains(n) by {
-                        lemma_pushed(texts_of(was), name@, n);
-                    }
-                    lemma_pushed(texts_of(was), name@, name@);
-                }
-            }
-            next += 1;
-        }
         proof! {
             assert(drop_stage(*call) == Some(each_by(does))) by {
                 lemma_drop_read(*call, all);
             }
-            lemma_takes_dropped(self.plans(), flow.shape(self.query@), all, texts_of(dropped@), does);
-            assert forall|i: int| 0 <= i < dropped@.len() implies droppable(cols, #[trigger] dropped@[i]@) by {}
+            lemma_takes_dropped(self.plans(), flow.shape(self.query@), all, does);
         }
-        proof_decl! { let ghost gone_fields = texts_of(dropped@); }
         proof_with! { Ghost(does) }
-        self.forget(flow, at, dropped, Vec::new());
-        proof! { lemma_drops_keep(cols, gone_fields); }
+        self.forget(flow, at, names, Vec::new());
+        proof! { lemma_drops_keep(cols, all); }
         true
     }
 }
@@ -330,45 +287,18 @@ proof fn lemma_no_argument(args: Seq<(Text, Arg)>, name: Text)
     }
 }
 
-/// An element of an array that is one column: what its name has before the last `[`
-/// is that array, and it ends with `]`.
-pub(super) open spec fn in_array(cols: Layout, name: Text) -> bool {
-    name.len() > 0 && name.last() == ']' && array_of(cols, name) is Some
-}
-
-/// A name that no event of a flow has a field of: that of an array that is one column,
-/// or one that only begins as an element of it.
-pub(super) open spec fn no_field(cols: Layout, name: Text) -> bool {
-    (cols.lists.contains(column_of(name)) && array_of(cols, name) is None) || (array_of(
-        cols,
-        name,
-    ) is Some && !(name.len() > 0 && name.last() == ']'))
-}
-
-/// The names of the lists, as their columns.
-pub(super) proof fn lemma_columns_of_list(cols: super::super::Columns, name: Text)
-    ensures
-        cols.layout().lists.contains(column_of(name)) == cols.lists_named().contains(name),
-{
-    super::super::lemma_columns_of(cols.lists_named(), name);
-}
-
-/// Taking the others away takes these away too: no event has a field of the rest.
+/// Taking some fields away is what `drop()` of them does.
 proof fn lemma_takes_dropped(
     names: Names,
     s: Shape,
     all: Seq<Text>,
-    dropped: Seq<Text>,
     does: spec_fn(Ground, Event, Event) -> bool,
 )
     requires
         does == (|g: Ground, x: Event, y: Event|
             y == rows::drop_fields(rows_asked(g), x, gone(all, false))),
-        forall|i: int| 0 <= i < dropped.len() ==> all.contains(#[trigger] dropped[i]),
-        forall|i: int|
-            0 <= i < all.len() ==> no_field(s.cols, #[trigger] all[i]) || dropped.contains(all[i]),
     ensures
-        takes(names, s, dropped, does),
+        takes(names, s, all, does),
 {
     assert forall|w: World, row: Record|
         #![trigger has_plans(w, names), fit(ground(w), s, row)]
@@ -376,40 +306,14 @@ proof fn lemma_takes_dropped(
         ground(w),
         does,
         event_of(ground(w), s.query, s.cols, row),
-        without(event_of(ground(w), s.query, s.cols, row), dropped),
+        without(event_of(ground(w), s.query, s.cols, row), all),
     ) by {
         let g = ground(w);
         let was = event_of(g, s.query, s.cols, row);
         let made = rows::drop_fields(rows_asked(g), was, gone(all, false));
-        assert forall|n: Text| n.len() > 0 implies #[trigger] made(n) == without(was, dropped)(
-            n,
-        ) by {
-            if all.contains(n) && !dropped.contains(n) {
-                let i = choose|i: int| 0 <= i < all.len() && all[i] == n;
-                assert(no_field(s.cols, all[i]));
-                lemma_no_field(g, s.query, s.cols, row, n);
-            }
-            if dropped.contains(n) {
-                let i = choose|i: int| 0 <= i < dropped.len() && dropped[i] == n;
-                assert(all.contains(dropped[i]));
-            }
-        }
         assert(does(g, was, made));
-        assert(alike(made, without(was, dropped)));
+        assert(alike(made, without(was, all)));
     }
-}
-
-/// Such a name holds nothing.
-pub(super) proof fn lemma_no_field(g: Ground, query: Text, cols: Layout, row: Record, name: Text)
-    requires
-        sound(g, query, cols, row),
-        no_field(cols, name),
-        name.len() > 0,
-    ensures
-        event_of(g, query, cols, row)(name) is Missing,
-{
-    lemma_seen(g, query, cols, row);
-    assert(event_of(g, query, cols, row)(name) == seen(cols, row, name));
 }
 
 /// What one sequence behind another has.
