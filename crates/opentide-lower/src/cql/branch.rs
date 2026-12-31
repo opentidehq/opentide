@@ -20,8 +20,12 @@ use super::filter::{Cond, literal_regexp};
 use super::names::Names;
 use super::{Columns, DEPTH, Flow, Lowerer};
 
+vstd::prelude::verus! {
+
 /// The most branches that are lowered.
-const BRANCHES: usize = 64;
+pub(super) const BRANCHES: usize = 64;
+
+} // verus!
 /// The most of them where a stage of one leaves rows out.
 const LATE: usize = 16;
 

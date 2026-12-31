@@ -628,6 +628,23 @@ fn the_groups_of_free_text_come_from_the_original_event() {
     }
 }
 
+/// A `case` of filters and assignments keeps each event where it is, as a stage that
+/// takes one event at a time does (syntax-conditional): one filter and one `map`, so the
+/// order of a `sort()` before it holds. The first branch that takes an event sets its
+/// fields.
+#[test]
+fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
+    for query in [
+        "sort(n) | case { x=a | y := 1 ; x=b | z := 2 ; * }",
+        r#"case { x=a | "y" := n ; in(x, values=[b, c]) | !in(x, values=[d]) | y := "k" }"#,
+        "x=a | case { y=1 | z := 1 ; * | z := 2 }",
+    ] {
+        let made = module(query);
+        assert!(!made.contains(r#""union""#), "{query}: {made}");
+        assert!(!made.contains("row_number"), "{query}: {made}");
+    }
+}
+
 /// After the branches of `case`, a column is one thing: where one branch makes an
 /// array of a name and another does not, the stage is a box, and a name is a number
 /// only where every branch makes it one.

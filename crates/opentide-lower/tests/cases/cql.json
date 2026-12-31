@@ -5287,6 +5287,38 @@
   ]
  },
  {
+  "name": "a branch of a case leaves the fields that only other branches set",
+  "query": "case { x=a | y:=1 ; x=b | z:=2 } | y=7",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "y": "7"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "y": "7"
+    }
+   },
+   {
+    "fields": {
+     "x": "c",
+     "y": "7"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
   "name": "the second branch of a case",
   "query": "case { x=a1 | y:=1 ; x=a* | y:=2 ; * | y:=3 } | y=2",
   "covers": [
