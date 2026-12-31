@@ -265,9 +265,10 @@ pub open spec fn number_in(q: Asked, s: Text, radix: int) -> Value {
     }
 }
 
-/// `parseInt()` (functions-parseint) of a text. What a minus gives, "the
-/// conversion is always unsigned", is open (`parse_int_sign`, and for another
-/// base `parse_int_range`); a text that is no such digits gives no value.
+/// `parseInt()` (functions-parseint) of a text. A text that is no such digits
+/// gives no value. What digits with a minus give, "the conversion is always
+/// unsigned", is open: in base 10 no value or the number (`parse_int_sign`),
+/// in another anything (`parse_int_range`).
 ///
 /// None, the vendor's answer, for a prefix the page does not settle: it names
 /// `0x` and `16#` ("other than 0x and 16#"), so `0X` is not said, nor is what
@@ -276,15 +277,21 @@ pub open spec fn parse_int_of(q: Asked, v: Value, radix: int, little: bool) -> O
     match as_text(v) {
         None => Some(Value::Missing),
         Some(s) => if s.len() > 0 && s[0] == '-' {
+            let digits = if radix == 16 {
+                unprefixed(s.skip(1))
+            } else {
+                s.skip(1)
+            };
             Some(
-                left_open(
-                    q,
-                    if radix == 10 {
-                        "parse_int_sign"@
-                    } else {
-                        "parse_int_range"@
-                    },
-                ),
+                if !all_digits(digits, radix) {
+                    Value::Missing
+                } else if radix != 10 {
+                    left_open(q, "parse_int_range"@)
+                } else if other(q, "parse_int_sign"@) {
+                    cast(v, Cast::Int, None, Fraction::Floor)
+                } else {
+                    Value::Missing
+                },
             )
         } else if unprefixed(s) != s && (radix != 16 || s[1] == 'X') {
             None
