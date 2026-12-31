@@ -325,32 +325,32 @@ fn regex_of(call: &Call) -> Option<Regexp> {
     }
     let flags = match given(call, "flags") {
         Some(arg) => {
-            let found = arg.literal();
+            let outcome = arg.literal();
             proof! {
-                if found is None {
+                if outcome is None {
                     lemma_regex_left(*call);
                 }
             }
-            let written = found?;
+            let written = outcome?;
             proof! { assert(arg_written(*arg) == Some(written@)); }
             written
         }
         None => String::new(),
     };
-    let found = given(call, "regex");
+    let outcome = given(call, "regex");
     proof! {
-        if found is None {
+        if outcome is None {
             lemma_regex_left(*call);
         }
     }
-    let arg = found?;
-    let found = arg.literal();
+    let arg = outcome?;
+    let outcome = arg.literal();
     proof! {
-        if found is None {
+        if outcome is None {
             lemma_regex_left(*call);
         }
     }
-    let pattern = found?;
+    let pattern = outcome?;
     proof! {
         assert(arg_written(*arg) == Some(pattern@));
         lemma_parameters();
@@ -361,14 +361,14 @@ fn regex_of(call: &Call) -> Option<Regexp> {
         assert(argument(args_of(*call), "flags"@) is None ==> flags@ =~= Seq::empty());
         assert(gives_regex(*call, pattern@, flags@));
     }
-    let found = regexp(&pattern, &flags);
+    let outcome = regexp(&pattern, &flags);
     proof! {
-        if found is None {
+        if outcome is None {
             assert(unsaid_regex(pattern@, flags@));
             lemma_regex_left(*call);
         }
     }
-    let re = found?;
+    let re = outcome?;
     // The groups of an element are no fields that a page names.
     if !re.groups.is_empty() {
         proof! {
@@ -462,13 +462,13 @@ impl Lowerer<'_> {
     pub(super) fn array_regex(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let name = self.array(call, "array")?;
         let element = self.unused_element(cols);
-        let found = regex_of(call);
+        let outcome = regex_of(call);
         proof! {
-            if found is None {
+            if outcome is None {
                 reveal(regex_left);
             }
         }
-        let re = found?;
+        let re = outcome?;
         let held = self.element_term(&element, call.at);
         proof_decl! { let ghost one = held; }
         let test = self.regex_test(held, &re, false);

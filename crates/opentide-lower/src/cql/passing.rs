@@ -213,6 +213,7 @@ proof fn lemma_cased(
 }
 
 /// Two texts are the same where they are the same in the letter case.
+#[verifier::spinoff_prover]
 proof fn lemma_cased_equal(e: Env, own: Map<Text, Text>, case: Case, v: Value, x: Text)
     ensures
         (compare(e, own, asking(means::Op::Eq, case, Some(As::Str)), v, Value::Str(x)) is True) == (
@@ -220,6 +221,7 @@ proof fn lemma_cased_equal(e: Env, own: Map<Text, Text>, case: Case, v: Value, x
 {
     hide(opentide_semantics::text::read_number);
     hide(opentide_semantics::value::keys);
+    hide(opentide_semantics::value::key);
     hide(in_network);
     hide(on_texts);
     hide(fold);

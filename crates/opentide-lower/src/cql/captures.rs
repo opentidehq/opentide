@@ -5,7 +5,7 @@
 //! that a field may hold.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
-use opentide_cql::reading::arg_written;
+use opentide_cql::reading::{arg_written, misfits};
 use opentide_cql::reading::{Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -992,13 +992,13 @@ fn regex_given(call: &Call) -> Option<Searches> {
         }
         return None;
     }
-    let found = given(call, "regex");
+    let outcome = given(call, "regex");
     proof! {
-        if found is None {
+        if outcome is None {
             lemma_regex_left(*call);
         }
     }
-    found?;
+    outcome?;
     let (Some(pattern), Some(flags)) = (spelled(call, "regex", ""), spelled(call, "flags", "m"))
     else {
         proof! { lemma_regex_left(*call); }
@@ -1022,24 +1022,24 @@ fn regex_given(call: &Call) -> Option<Searches> {
         }
         return None;
     }
-    let found = turned_on(call, "strict", true);
+    let outcome = turned_on(call, "strict", true);
     proof! {
-        if found is None {
+        if outcome is None {
             lemma_regex_left(*call);
         }
     }
-    let strict = found?;
+    let strict = outcome?;
     let Some(false) = turned_on(call, "repeat", false) else {
         proof! { lemma_regex_left(*call); }
         return None;
     };
-    let found = regexp(&pattern, &flags);
+    let outcome = regexp(&pattern, &flags);
     proof! {
-        if found is None {
+        if outcome is None {
             lemma_regex_unread(*call, pattern@, flags@);
         }
     }
-    let re = found?;
+    let re = outcome?;
     proof! {
         lemma_regex_parameters();
         lemma_binds(*call, "regex"@, parameters@);
@@ -1086,13 +1086,13 @@ impl Lowerer<'_> {
             r is None ==> leaves(self.place(*cols), *call, "regex"@, |q: Asked| regex_said(q, args_of(*call), false)),
     )]
     pub(super) fn regex(&self, call: &Call, cols: &Columns) -> Option<Cond> {
-        let found = regex_given(call);
+        let outcome = regex_given(call);
         proof! {
-            if found is None {
+            if outcome is None {
                 reveal(regex_left);
             }
         }
-        let of = found?;
+        let of = outcome?;
         let read = self.read(&of.field, cols, call.at).0;
         proof_decl! { let ghost first = read; }
         let test = if of.strict {
