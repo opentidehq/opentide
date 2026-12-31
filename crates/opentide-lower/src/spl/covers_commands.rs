@@ -17,11 +17,15 @@ use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{eval_layout, eval_refused, eval_said, rename_items};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Assigned, Does, Expr, Says, Stage};
+use super::plain::{Assigned, Does, Expr, Says, Stage, Tested};
+#[cfg(verus_keep_ghost)]
+use super::regexed::told_regex;
 #[cfg(verus_keep_ghost)]
 use super::renamed::told_rename;
 #[cfg(verus_keep_ghost)]
 use super::staged::{stands, told_stage};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{find, starts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
@@ -147,6 +151,30 @@ proof fn check_fill(cols: Layout, of: Stage)
     reveal_strlit("_indextime");
     assert("a"@.len() == 1 && "_time"@.len() == 5 && "_indextime"@.len() == 10);
     assert("a"@[0] == 'a');
+}
+
+/// `regex a=b`, whatever is known of the columns.
+proof fn check_regex(cols: Layout, of: Stage)
+    requires
+        of.does matches Does::Regex(Some(Tested::Compared(t))) && t@ == "a=b"@,
+    ensures
+        told_stage(cols, of),
+{
+    reveal(told_regex);
+    reveal_strlit("a=b");
+    reveal_strlit("=");
+    let t = "a=b"@;
+    assert(t.skip(0)[0] == 'a' && "="@[0] == '=');
+    assert(t.skip(1).take(1) =~= "="@);
+    reveal_with_fuel(find, 3);
+    assert(starts(t.skip(1), "="@));
+    assert(!starts(t.skip(0), "="@)) by {
+        if starts(t.skip(0), "="@) {
+            assert(t.skip(0).take(1)[0] == '=');
+        }
+    }
+    assert(find(t, "="@, 0) == Some(1nat));
+    assert(t.take(1) =~= seq!['a'] && t.skip(2) =~= seq!['b']);
 }
 
 } // verus!

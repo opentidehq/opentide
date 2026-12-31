@@ -6,12 +6,12 @@ use super::assigned::{
     evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
 };
 use super::columns::Columns;
-use super::expression::{groups, is, macro_box, matches, swapped, timed, unless_empty};
+use super::expression::{groups, is, macro_box, swapped, timed, unless_empty};
 #[cfg(verus_keep_ghost)]
 use super::flows::cols_of;
 use super::pins::put;
-use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Tested, Word, WordKind};
-use super::read::{flag, quoted, unescaped};
+use super::plain::{At, Cut, Does, Opt, Pipeline, Search, SortKey, Stage, Word, WordKind};
+use super::read::{flag, unescaped};
 #[cfg(verus_keep_ghost)]
 use super::staged::{lemma_where, stage_said, told_stage};
 use super::table::{Clock, Column, Kind, Running, Table, number, own, whole};
@@ -74,6 +74,7 @@ impl Lowering<'_> {
             },
             Does::Fill(Some(names)) => super::filled::filled(of, names.as_slice(), table),
             Does::Rename(Some(pairs)) => super::renamed::renamed(self, pairs.as_slice(), table),
+            Does::Regex(Some(what)) => super::regexed::regexed(self, what, table),
             _ => Err(table),
         };
         match done {
@@ -226,10 +227,7 @@ impl Lowering<'_> {
                     left_out: Some("it changes how the results are shown or run, and no alert"),
                 };
             }
-            // What `regex` tests is written as an option is.
-            Some(Lowers::Code(_))
-                if name == "regex" || WRITES.contains(&name) || self.options_known(name, of) =>
-            {
+            Some(Lowers::Code(_)) if WRITES.contains(&name) || self.options_known(name, of) => {
                 match self.coded_stage(name, of, table, first) {
                     Ok(made) => return made,
                     Err(table) => return self.box_stage(name, of, table, first).into(),
@@ -380,7 +378,6 @@ impl Lowering<'_> {
             "tstats" => self.tstats(of, table)?,
             "bin" | "bucket" | "discretize" => self.bin(of, table)?,
             "rename" => self.rename(of, table)?,
-            "regex" => self.regex(of, table)?,
             "rex" | "erex" => self.rex(of, table)?,
             "fillnull" => self.fillnull(of, table)?,
             "head" | "tail" => self.head(name == "head", of, table)?,
@@ -554,42 +551,6 @@ impl Lowering<'_> {
             table = moved(table, &old, &new, read, column);
         }
         Ok(table.with(|plan| plan.at(of.at.span, &of.at.via)))
-    }
-
-    // unproved(pending #5244)
-    fn regex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let Does::Regex(Some(part)) = &of.does else {
-            return Err(table);
-        };
-        let (field, not, pattern) = match part {
-            Tested::Text(written) => ("_raw".to_owned(), false, written.as_str()),
-            Tested::Compared(written) => {
-                let Some((name, rest)) = written.split_once('=') else {
-                    return Err(table);
-                };
-                // Splunk splits at the first `=` even inside the name's quotes, and no row
-                // passes: not modelled.
-                if name.matches('"').count() % 2 == 1 {
-                    return Err(table);
-                }
-                let not = name.ends_with('!');
-                let name = name.trim_end_matches('!').trim();
-                let name = quoted(name).map_or(name, |(inside, _)| inside);
-                (name.to_owned(), not, rest.trim())
-            }
-        };
-        let Some((pattern, _)) = quoted(pattern) else {
-            return Err(table);
-        };
-        let of = self.field(&field, &table).plain();
-        let test = matches(of, &unescaped(pattern));
-        let test = if not {
-            // A row without the field stays.
-            test.negated().with("missing", true)
-        } else {
-            test
-        };
-        Ok(table.with(|plan| plan.filter(test)))
     }
 
     // unproved(pending #5244)

@@ -37,6 +37,7 @@ mod formats;
 mod included;
 mod joins;
 mod likes;
+pub(in crate::spl) mod lines;
 mod listed;
 mod listed_calls;
 #[cfg(verus_keep_ghost)]
@@ -64,7 +65,7 @@ mod replaced;
 #[cfg(verus_keep_ghost)]
 mod replaced_said;
 #[cfg(verus_keep_ghost)]
-mod said;
+pub(super) mod said;
 pub(super) mod sides;
 mod sums;
 mod swaps;

@@ -49,6 +49,7 @@ use super::meaning::Layout;
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
 use super::meaning::stages::{Flow, Searched, command, on_row};
 use super::plain::{Columns, Does, Expr, Stage};
+use super::regexed::told_regex;
 use super::renamed::told_rename;
 use super::searched::{search_in_reach, told_search};
 use super::table::Table;
@@ -70,6 +71,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
             == "fields"@) && told_columns(cols, of.name@ == "table"@, minus, texts_of(names@)),
         Does::Fill(Some(names)) => told_fill(cols, of, texts_of(names@)),
         Does::Rename(Some(pairs)) => told_rename(rename_items(pairs@)),
+        Does::Regex(Some(what)) => told_regex(what),
         _ => false,
     }
 }

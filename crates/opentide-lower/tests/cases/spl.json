@@ -9243,5 +9243,15 @@
       {"h": "a", "k": "3", "l": "none"},
       {"h": "b", "k": "none", "l": ["x", "y"]}
     ]
+  },
+  {
+    "name": "regex: the end of a field of several values",
+    "query": "| makeresults count=3 | streamstats count as i | eval l=case(i=1,split(\"ab,cd\",\",\"),i=2,split(\"cd,ef\",\",\"),i=3,\"x\") | regex l=\"b$\" | table i",
+    "covers": ["command::makeresults", "command::streamstats", "aggregate::count", "command::eval", "option::eval:assignment", "eval::case", "eval::split", "command::regex", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "environment": {"open": {"spl:order": {"value": []}}},
+    "rows": []
   }
 ]

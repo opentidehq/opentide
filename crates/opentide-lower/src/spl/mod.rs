@@ -44,6 +44,7 @@ mod read;
 #[cfg(verus_keep_ghost)]
 mod refusals;
 mod refused;
+mod regexed;
 mod renamed;
 mod search;
 mod searched;
