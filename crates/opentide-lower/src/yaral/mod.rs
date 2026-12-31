@@ -12,6 +12,8 @@
 
 mod absent;
 mod aggs;
+#[cfg(verus_keep_ghost)]
+mod aggs_read;
 mod boxed;
 mod boxes;
 mod captures;
@@ -30,6 +32,8 @@ mod fields;
 #[cfg(verus_keep_ghost)]
 mod fits;
 mod funcs;
+#[cfg(verus_keep_ghost)]
+mod grouped;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod laid;
@@ -60,6 +64,8 @@ mod spelled;
 mod stamps;
 mod tail;
 mod times;
+#[cfg(verus_keep_ghost)]
+mod totals;
 mod trims;
 #[cfg(verus_keep_ghost)]
 mod unnested;

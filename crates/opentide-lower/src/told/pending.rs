@@ -33,7 +33,7 @@ use read::{lemma_read_turns, lemma_slot_steps, lemma_wanted};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-mod order;
+pub(crate) mod order;
 #[cfg(verus_keep_ghost)]
 mod read;
 #[cfg(verus_keep_ghost)]
