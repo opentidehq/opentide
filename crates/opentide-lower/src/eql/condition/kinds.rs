@@ -7,11 +7,11 @@ use crate::eql::meaning;
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    Step, another_in_a_list, anywhere, as_double_of, as_float, bits_of, constant, double_typed,
-    float_in, half_up, indexed_as, is_risky_division, is_risky_operator, is_risky_text,
-    is_text_of_minus_zero, is_zero_written, kind_of_parts, may_be_whole, number_kind, one_step,
-    past_whole, risky_division, rounded_to, rounds_in_list, run_stays, solved, step_of, turned_by,
-    whole_in, written_of,
+    Step, another_in_a_list, anywhere, as_double_of, as_float, bits_of, constant, constant_place,
+    double_typed, float_in, half_up, indexed_as, is_a_double, is_risky_division, is_risky_operator,
+    is_risky_text, is_run, is_text_of_minus_zero, is_zero_written, kind_of_parts, may_be_whole,
+    may_be_wide, number_kind, one_step, past_whole, risky_division, rounded_to, rounds_in_list,
+    run_stays, solved, step_of, turned_by, unlike_java, whole_in, written_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
@@ -1498,6 +1498,81 @@ impl Lower<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Whether a whole number may be so large that Java rounds it beside a `double`.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> r == may_be_wide(q, *node),
+    )]
+    fn is_wide(&self, node: &Expr) -> bool {
+        if !matches!(self.kind(node), Kind::Whole | Kind::Unknown) {
+            return false;
+        }
+        let small = match &node.says {
+            Says::Call { name, .. } => name.as_str() == "length" || name.as_str() == "indexOf",
+            _ => false,
+        };
+        if small {
+            return false;
+        }
+        match literal_of(node) {
+            Some(literal) => is_large(&literal),
+            None => true,
+        }
+    }
+
+    /// Whether it is arithmetic that Java does otherwise than the module.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> r == unlike_java(q, *node),
+    )]
+    pub(super) fn is_unlike_java(&self, node: &Expr) -> bool {
+        let runs = match &node.says {
+            Says::Math(..) => true,
+            Says::Call { name, .. } => calculation(name).is_some(),
+            _ => false,
+        };
+        if !runs {
+            return false;
+        }
+        let parts = node.parts();
+        let (mut double, mut wide, mut n) = (false, false, 0);
+        proof_decl! { let ghost all = parts_of(*node); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                all == parts_of(*node),
+                is_run(*node),
+                parts@.len() == all.len(),
+                forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == all[i],
+                forall|i: int| 0 <= i < n ==> !constant_place(#[trigger] all[i]),
+                forall|q: Asked, w: World, at: Scope|
+                    #![trigger self.fits(q, w, at)]
+                    self.fits(q, w, at) ==> {
+                        &&& double <==> exists|i: int| 0 <= i < n && is_a_double(q, #[trigger] all[i])
+                        &&& wide <==> exists|j: int| 0 <= j < n && may_be_wide(q, #[trigger] all[j])
+                    },
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            let part = parts[n];
+            proof! { assert(*part == all[n as int]); }
+            if matches!(&part.says, Says::Call { name, .. } if name.as_str() == "indexOf")
+                && !reads_a_field(part)
+            {
+                proof! { assert(constant_place(all[n as int])); }
+                return true;
+            }
+            double = double || matches!(self.kind(part), Kind::Double | Kind::Float);
+            wide = wide || self.is_wide(part);
+            n += 1;
+        }
+        double && wide
     }
 
     /// Whether it divides, or takes a remainder, by what may be 0 and a whole number, or is

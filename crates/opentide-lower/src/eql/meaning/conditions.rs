@@ -216,6 +216,8 @@ pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
         right,
     ) is Bool)
     ||| unsaid_beside(q, left, right)
+    ||| copied_beside(left, right)
+    ||| signed_beside(left, right)
     ||| only_places(left) && !planned_null(right)
     ||| literal_in(left) is None && !names_a_field(left) && names_on_the_way(left) && !planned_null(
         right,
@@ -283,6 +285,40 @@ pub open spec fn unsaid_beside(q: Asked, left: Expr, right: Expr) -> bool {
     } else {
         past_doubles(itself(w))
     })
+}
+
+/// Whether it is a field, also under a `+` or `string()`.
+pub open spec fn copies_a_field(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Field { .. } => true,
+        Says::Signed { minus, of: a } => !minus && copies_a_field(*a),
+        Says::Call { name, args, .. } => name@ == "string"@ && args@.len() == 1 && copies_a_field(
+            args@[0],
+        ),
+        _ => false,
+    }
+}
+
+/// Whether `string()` of a field is beside a number: Elasticsearch asks the field itself,
+/// where it holds texts, so `string(s) == 1` finds "1" (measured).
+pub open spec fn copied_beside(left: Expr, right: Expr) -> bool {
+    copies_a_field(left) && signed_field(left) is None && (literal_in(right) matches Some(w) && (
+    w is Int || w is Real))
+}
+
+/// Whether what `number()` gives is beside a zero, or beside what the query does not write:
+/// of the text "-0.0" it is minus zero, which the module's boxes do not hold. `number(s) ==
+/// -0.0` finds it and `number(s) == 0` does not (measured).
+pub open spec fn signed_beside(left: Expr, right: Expr) -> bool {
+    anywhere(left, numbers()) && !planned_null(right) && (literal_in(right) matches Some(w)
+        ==> is_zero_written(w))
+}
+
+/// Where the calls of `number()` are.
+pub open spec fn numbers() -> spec_fn(Expr) -> bool {
+    |x: Expr| x.says matches Says::Call { name, .. } && name@ == "number"@
 }
 
 /// Whether a minus stands before it, with or without a plus between.
@@ -357,12 +393,46 @@ pub open spec fn unsure_text_order(q: Asked, left: Expr, sign: Sign, right: Expr
     }
 }
 
-/// A field the index holds as a `scaled_float`.
+/// Whether a whole number may be 2^53 or further from 0, so that Java rounds it where it
+/// computes with a `double`: not what a query writes smaller, nor a length or a place.
+pub open spec fn may_be_wide(q: Asked, of: Expr) -> bool {
+    &&& number_kind(q, of) is Whole || number_kind(q, of) is Unknown
+    &&& !(of.says matches Says::Call { name, .. } && (name@ == "length"@ || name@ == "indexOf"@))
+    &&& literal_in(of) matches Some(w) ==> past_doubles(itself(w))
+}
+
+/// Whether it is a number for Java that is no whole one.
+pub open spec fn is_a_double(q: Asked, of: Expr) -> bool {
+    number_kind(q, of) is Double || number_kind(q, of) is Float
+}
+
+/// Whether it is `indexOf` of constants, which may find nothing.
+pub open spec fn constant_place(of: Expr) -> bool {
+    of.says matches Says::Call { name, .. } && name@ == "indexOf"@ && !names_a_field(of)
+}
+
+/// Arithmetic that Java does otherwise than the module, which is a box. Java rounds a whole
+/// number to a `double` before it computes with one: of `n` = 9007199254740993 `n % 2.0 ==
+/// 1` finds nothing and `n - 9007199254740992.0 == 0` finds it. And of `n + indexOf("a",
+/// "b") <= 4`, where the place is none, it finds every event with an `n` (measured).
+pub open spec fn unlike_java(q: Asked, of: Expr) -> bool {
+    is_run(of) && {
+        ||| exists|i: int, j: int|
+            #![trigger parts_of(of)[i], parts_of(of)[j]]
+            0 <= i < parts_of(of).len() && 0 <= j < parts_of(of).len() && is_a_double(
+                q,
+                parts_of(of)[i],
+            ) && may_be_wide(q, parts_of(of)[j])
+        ||| exists|i: int| 0 <= i < parts_of(of).len() && constant_place(#[trigger] parts_of(of)[i])
+    }
+}
+
+/// A field the index holds as a `scaled_float`, or arithmetic that Java does otherwise.
 pub open spec fn scaled_field(q: Asked) -> spec_fn(Expr) -> bool {
     |x: Expr|
         match x.says {
             Says::Field { name, .. } => is_scaled(read_as(q.renamed, name@), q.ecs),
-            _ => false,
+            _ => unlike_java(q, x),
         }
 }
 
@@ -375,7 +445,7 @@ pub open spec fn scaled_field(q: Asked) -> spec_fn(Expr) -> bool {
 #[verifier::opaque]
 pub open spec fn scaled_beside(q: Asked, left: Expr, right: Expr) -> bool {
     ||| anywhere(left, scaled_field(q)) && !planned_null(right)
-    ||| anywhere(right, scaled_field(q)) && !planned_null(left)
+    ||| anywhere(right, scaled_field(q)) && !planned_null(right)
 }
 
 /// Whether it is a run of arithmetic, or a function that is one.

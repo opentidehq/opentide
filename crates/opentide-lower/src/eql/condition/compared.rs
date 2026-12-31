@@ -18,9 +18,9 @@ use super::kinds::is_sound;
 use super::kinds::{Kind, Over, as_indexed, is_above_zero, is_large, reads_minus_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::listed::lemma_pair;
+use super::nulls::{calls_number, has_named_run, is_copied, reads_places_only};
 #[cfg(verus_keep_ghost)]
 use super::nulls::{constant_answer, field_name, lacking, one_names, sign_of, some_lack};
-use super::nulls::{has_named_run, reads_places_only};
 #[cfg(verus_keep_ghost)]
 use super::planned::lemma_scaled_none;
 use super::planned::texts_in_order;
@@ -589,7 +589,7 @@ impl Lower<'_> {
         }
         // What reads a `scaled_float` is a box: the index rounds the number beside it to
         // its scaling factor, and a script reads the value so rounded.
-        if self.reads_scaled(left) {
+        if self.reads_scaled(left) || self.reads_scaled(right) {
             let r = self.not_followed(left, right, sign);
             proof! {
                 assert(!null);
@@ -867,6 +867,16 @@ impl Lower<'_> {
         // What is a constant where no index has the optional places that it reads.
         if reads_places_only(left)
             || !reads_a_field(left) && literal_of(left).is_none() && has_named_run(left)
+        {
+            return self.not_followed(left, right, sign);
+        }
+        // `string()` of a field that holds texts is the field, for Elasticsearch, and what
+        // `number()` gives may be minus zero, which the module's boxes do not hold.
+        let written = literal_of(right);
+        if matches!(written, Some(Literal::Int(_) | Literal::Real(..)))
+            && !is_field(unsigned(left))
+            && is_copied(left)
+            || written.as_ref().is_none_or(Literal::is_zero) && calls_number(left)
         {
             return self.not_followed(left, right, sign);
         }
@@ -2414,12 +2424,10 @@ proof fn lemma_scaled_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Ex
         !planned_null(right),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
-            old.fits(q, w, at) ==> anywhere(left, scaled_field(q)) && answers(
-                w,
-                r,
-                at,
-                Some(asked(q, text_of_sign(sign), old.asking)),
-            ),
+            old.fits(q, w, at) ==> (anywhere(left, scaled_field(q)) || anywhere(
+                right,
+                scaled_field(q),
+            )) && answers(w, r, at, Some(asked(q, text_of_sign(sign), old.asking))),
     ensures
         compares(old, r, left, sign, right),
 {
