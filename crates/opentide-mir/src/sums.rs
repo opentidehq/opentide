@@ -325,7 +325,11 @@ pub(crate) fn summed(of: &Vec<Value>, middle: bool) -> Value {
         let unit = Big::of(1).doubled(1074);
         proof! { assert(1 * two_to(1074) == two_to(1074)); }
         let top = added_up(of, &unit);
-        proof_decl! { let ghost ((n, d), count, u) = (sum(all), many.is() as int, unit.is() as int); }
+        proof_decl! {
+            let ghost (n, d) = sum(all);
+            let ghost count = many.is() as int;
+            let ghost u = unit.is() as int;
+        }
         if middle {
             proof! {
                 assert(signed_of(top) * (d * count) == n * (u * count)) by (nonlinear_arith)

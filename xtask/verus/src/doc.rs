@@ -442,7 +442,7 @@ mod tests {
         let command = cargo_doc(
             Path::new("/w"),
             Path::new("/t/verusdoc"),
-            "1.100.0",
+            "1.100.1",
             Path::new("/verus"),
             &["a", "b-two"],
             METADATA,
@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(env_of(&command, "RUSTDOC"), wrapper);
         assert_eq!(
             env_of(&command, "RUSTUP_TOOLCHAIN"),
-            Var::Set("1.100.0".to_owned())
+            Var::Set("1.100.1".to_owned())
         );
         let args: Vec<_> = command.get_args().collect();
         assert_eq!(

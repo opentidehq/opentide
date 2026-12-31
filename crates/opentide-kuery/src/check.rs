@@ -858,16 +858,6 @@ pub(crate) fn escaped_at(b: &[u8], at: usize) -> bool {
     odd
 }
 
-/// `u8::is_ascii_alphanumeric`, which Verus has no specification of.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus reads comparisons, not Range::contains"
-)]
-#[verus_spec(r => ensures r == ascii_alnum(c))]
-fn is_alnum(c: u8) -> bool {
-    (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
-}
-
 /// The first control escape of a quoted string's body (the text after the
 /// opening `"`), with its letter: `Some((i, c))` for the first `i` that
 /// `control_escape_at` holds of, `c` the byte after its `\`; `None` when it
@@ -907,7 +897,7 @@ pub(crate) fn control_escape(body: &str) -> Option<(usize, u8)> {
             let next = b[i + 1];
             if (next == b't' || next == b'r' || next == b'n')
                 && b.len() - i > 2
-                && is_alnum(b[i + 2])
+                && b[i + 2].is_ascii_alphanumeric()
             {
                 proof! {
                     opentide_spec::lemma_ascii_char(b@, i as int);

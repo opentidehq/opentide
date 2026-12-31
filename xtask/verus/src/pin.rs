@@ -76,9 +76,11 @@ pub struct Verus {
     pub z3: String,
     /// The crates.io release of `vstd` at that commit.
     pub vstd: String,
-    /// The crates.io release of `verus_builtin` and `verus_builtin_macros`
-    /// that `vstd` requires.
+    /// The crates.io release of `verus_builtin` that `vstd` requires.
     pub verus_builtin: String,
+    /// The crates.io release of `verus_builtin_macros` that `vstd` requires. Verus releases the
+    /// two apart: one that did not change keeps its version.
+    pub verus_builtin_macros: String,
 }
 
 /// The `[crates]` table.
@@ -220,7 +222,7 @@ pub fn check(
     for (name, version) in [
         ("vstd", &pin.verus.vstd),
         ("verus_builtin", &pin.verus.verus_builtin),
-        ("verus_builtin_macros", &pin.verus.verus_builtin),
+        ("verus_builtin_macros", &pin.verus.verus_builtin_macros),
     ] {
         let locked: Vec<&str> = packages
             .into_iter()
@@ -279,6 +281,7 @@ rust = "1.100.1"
 z3 = "4.16.0"
 vstd = "0.0.0-1"
 verus_builtin = "0.0.0-0"
+verus_builtin_macros = "0.0.0-3"
 
 [crates]
 verified = ["a", "b"]
@@ -304,7 +307,7 @@ version = "0.0.0-0"
 
 [[package]]
 name = "verus_builtin_macros"
-version = "0.0.0-0"
+version = "0.0.0-3"
 
 [[package]]
 name = "vstd"
@@ -360,6 +363,19 @@ version = "0.0.0-1"
         let problems = check(&pin, MANIFEST, &relocked, &names(&["a", "b"])).unwrap();
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("verus_builtin "), "{problems:?}");
+    }
+
+    #[test]
+    fn the_macros_locked_at_another_release_fail() {
+        let pin = Pin::parse(PIN).unwrap();
+        // The builtin's own release is not the macros'.
+        let relocked = LOCK.replace("0.0.0-3", "0.0.0-0");
+        let problems = check(&pin, MANIFEST, &relocked, &names(&["a", "b"])).unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains("verus_builtin_macros "),
+            "{problems:?}"
+        );
     }
 
     #[test]

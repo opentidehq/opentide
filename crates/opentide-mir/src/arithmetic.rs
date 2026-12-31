@@ -260,12 +260,16 @@ fn real_sum(a: &Value, b: &Value, less: bool) -> Value {
 )]
 fn sum(a: &Value, b: &Value, less: bool) -> Value {
     proof! {
-        let (x, y) = (value_of(*a), value_of(*b));
+        let x = value_of(*a);
+        let y = value_of(*b);
         let op = if less { formal::Operation::Subtract } else { formal::Operation::Add };
-        let ((n, d), (m, e)) = (formal::fraction(x), formal::fraction(y));
+        let (n, d) = formal::fraction(x);
+        let (m, e) = formal::fraction(y);
         let exact = formal::real_value(n * e + sign(less) * m * d, d * e);
         assert(x is Real && less ==> formal::arithmetic(op, x, y) == if formal::clocked(y) { Means::Missing } else { exact });
         assert(x is Real && !less ==> formal::arithmetic(op, x, y) == if formal::clocked(y) { Means::Missing } else { exact });
+        assert(x is Int && y is Int ==> formal::arithmetic(op, x, y) == formal::int_value(x->Int_0 + sign(less) * y->Int_0));
+        assert(x is Int && formal::clocked(y) ==> formal::arithmetic(op, x, y) == Means::Missing);
         assert(x is Int && y is Real ==> formal::arithmetic(op, x, y) == exact);
         assert(x is Time ==> formal::arithmetic(op, x, y) == if y is Duration { formal::time(x->Time_0 + sign(less) * y->Duration_0) } else if y is Time && less { formal::duration(x->Time_0 - y->Time_0) } else { Means::Missing });
         assert(x is Duration ==> formal::arithmetic(op, x, y) == if y is Duration { formal::duration(x->Duration_0 + sign(less) * y->Duration_0) } else if y is Time && !less { formal::time(x->Duration_0 + y->Time_0) } else { Means::Missing });

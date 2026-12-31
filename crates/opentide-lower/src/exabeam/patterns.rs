@@ -162,6 +162,7 @@ proof fn lemma_regex_value(w: World, case: means::Choice<Case>, v: Value, patter
 
 /// A test of a pattern of `*` and `?` says whether the text of a value is like
 /// the characters that the pattern was written from.
+#[verifier::spinoff_prover]
 proof fn lemma_glob_value(
     w: World,
     case: means::Choice<Case>,

@@ -711,6 +711,7 @@ rust = "1.100.1"
 z3 = "4.16.0"
 vstd = "0.0.0-1"
 verus_builtin = "0.0.0-0"
+verus_builtin_macros = "0.0.0-0"
 
 [verusfmt]
 repository = "https://github.com/verus-lang/verusfmt"

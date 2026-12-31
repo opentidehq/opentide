@@ -100,6 +100,29 @@ pub(in crate::eql) proof fn lemma_found_places(
             assert(t[i] == x);
         }
     }
+    lemma_found_sorted(before, cur, rin, found, context, latest);
+}
+
+/// The second half of `lemma_found_places`: the places are sorted.
+proof fn lemma_found_sorted(
+    before: Table,
+    cur: Seq<int>,
+    rin: Table,
+    found: Seq<int>,
+    context: Context<'_>,
+    latest: bool,
+)
+    requires
+        rin == rows_at(before, cur),
+        is_order(found, rin.len()),
+        is_sorted(rin, found, toward_ways(context, latest), toward_values(context)),
+    ensures
+        sorted_by(
+            Seq::new(found.len(), |i: int| cur[found[i]]),
+            may_stand(before, context, latest),
+        ),
+{
+    let t = Seq::new(found.len(), |i: int| cur[found[i]]);
     let ok = may_stand(before, context, latest);
     assert forall|p: int, q: int| 0 <= p < q < t.len() implies #[trigger] ok(t[p], t[q]) by {
         assert(rin[found[p]] == before[cur[found[p]]]);

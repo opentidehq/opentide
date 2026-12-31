@@ -133,16 +133,6 @@ fn width(lead: u8) -> usize {
     }
 }
 
-/// Whether `b` is an ASCII digit.
-#[verus_verify]
-#[expect(
-    clippy::manual_is_ascii_check,
-    reason = "Verus specifies no `u8::is_ascii_digit`"
-)]
-fn is_digit(b: u8) -> bool {
-    matches!(b, b'0'..=b'9')
-}
-
 /// Appends the token `start..end` when it is not empty.
 #[verus_spec(
     with
@@ -1195,7 +1185,7 @@ fn tag_body(text: &str, start: usize, end: usize, raw: bool, out: &mut Vec<Templ
             }
         } else {
             let mut number = false;
-            if is_digit(lead) {
+            if lead.is_ascii_digit() {
                 proof_with! { Tracked(reads) }
                 let n = is_number(bytes, at, stop);
                 number = n;

@@ -2844,7 +2844,21 @@ mod sane {
         assert(parts.flatten() =~= after);
         assert(per_group(inputs, labels, of, after));
         assert(group_by(q, before, fields, of, 20000, after));
-        // never one group for both
+    }
+
+    /// Never one group for both.
+    proof fn example_group_by_apart(q: Asked, u: Text, c: Text, a: Text)
+        requires
+            read(),
+            u != c,
+    {
+        let before = seq![str(u, a), nothing()];
+        let fields = seq![u];
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
+        assert(fields[0] == u);
+        assert(!same_keys(before[0], before[1], fields)) by {
+            assert(!same(before[0](fields[0]), before[1](fields[0])));
+        }
         let wrong = seq![set(str(u, a), c, Value::Int(2))];
         assert(!group_by(q, before, fields, of, 20000, wrong)) by {
             assert forall|gs: Seq<Seq<int>>, ls: Seq<Event>| #[trigger]

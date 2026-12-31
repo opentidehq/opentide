@@ -510,7 +510,7 @@ pub(crate) fn escape_finding(t: &str, phrase: bool) -> Option<EscapeFinding> {
                 }
                 return Some(EscapeFinding::Unicode(i));
             }
-        } else if phrase && is_alnum(next) {
+        } else if phrase && next.is_ascii_alphanumeric() {
             proof! {
                 opentide_spec::lemma_ascii_char(b@, i + 1);
             }
@@ -552,16 +552,6 @@ pub(crate) fn escape_finding(t: &str, phrase: bool) -> Option<EscapeFinding> {
 #[verus_spec(r => ensures r == hex(c))]
 fn is_hex(c: u8) -> bool {
     (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'F') || (b'a' <= c && c <= b'f')
-}
-
-/// `u8::is_ascii_alphanumeric`, which Verus has no specification of.
-#[expect(
-    clippy::manual_range_contains,
-    reason = "Verus reads comparisons, not Range::contains"
-)]
-#[verus_spec(r => ensures r == ascii_alnum(c))]
-fn is_alnum(c: u8) -> bool {
-    (b'0' <= c && c <= b'9') || (b'A' <= c && c <= b'Z') || (b'a' <= c && c <= b'z')
 }
 
 /// The bytes of the quick fix for a dropped backslash before `letter`
