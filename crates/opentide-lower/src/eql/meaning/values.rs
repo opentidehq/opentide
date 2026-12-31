@@ -7,6 +7,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::conditions::meets;
+#[cfg(verus_keep_ghost)]
 use super::{Asked, kind, open_name, read_as, unread, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::{is_above_nought, is_nought};
@@ -21,7 +23,7 @@ use crate::told::{self, one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use crate::unread::mir_reads;
 #[cfg(verus_keep_ghost)]
-use opentide_eql::reading::{Calc, Expr, How, Says};
+use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{all_texts, between, group_text, length};
 #[cfg(verus_keep_ghost)]
@@ -1967,6 +1969,23 @@ pub open spec fn not_read(folded: bool, patterns: Seq<Text>) -> bool {
         )
 }
 
+/// The same of the expressions that Java is to read for a script.
+pub open spec fn not_read_by_java(folded: bool, patterns: Seq<Text>) -> bool {
+    let case = if folded {
+        Case::Ascii
+    } else {
+        Case::Exact
+    };
+    exists|i: int|
+        0 <= i < patterns.len() && !mir_reads(
+            Dialect::Java,
+            #[trigger] patterns[i],
+            ""@,
+            case,
+            Asks::Whole,
+        )
+}
+
 /// Each expression with its runs of operators made one.
 pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
     patterns.map_values(|p: Text| squashed(p, 0, 0))
@@ -1974,8 +1993,11 @@ pub open spec fn each_squashed(patterns: Seq<Text>) -> Seq<Text> {
 
 /// Whether the module writes a box for some expressions, not all of every text: an
 /// empty one beside others; several that one text alone matches, for Elasticsearch
-/// reads them as one; one that Java reads otherwise; and on a field `regex~` that no node
-/// says, or one that the module's dialect does not read.
+/// reads them as one; one that the module's dialect does not read; beside a script, one that
+/// Java reads otherwise or not at all; and on a field `regex~` that no node says.
+/// Elasticsearch has Lucene read each before it runs a script, and refuses the query where
+/// that fails: `concat(s, "") regex "\\p{L}"` (measured). Of `a**`, which Java does not read,
+/// the script fails (measured).
 pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) -> bool {
     ||| empty_beside(patterns)
     ||| patterns.len() > 1 && one_text_in(union_of(patterns)) is Some
@@ -1983,7 +2005,8 @@ pub open spec fn unsaid_regex(folded: bool, field: bool, patterns: Seq<Text>) ->
         && if field {
         folded && not_folded(each_squashed(patterns)) || not_read(folded, each_squashed(patterns))
     } else {
-        exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i])
+        (exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i]))
+            || not_read(folded, each_squashed(patterns)) || not_read_by_java(folded, patterns)
     }
 }
 
@@ -2225,6 +2248,31 @@ pub open spec fn in_java(pattern: Text, ascii: bool, s: Text) -> Option<bool> {
     }
 }
 
+/// Whether a computed value, or one of several, is a text that such an expression has.
+pub open spec fn has_in_java(v: Value, pattern: Text, ascii: bool) -> bool {
+    exists|k: int|
+        0 <= k < listed(one(v)).len() && (one(#[trigger] listed(one(v))[k]) matches Value::Str(s)
+            && in_java(pattern, ascii, s) == Some(true))
+}
+
+/// Whether a computed value is a text: as it is written, or `folded`, "of every letter".
+/// Elasticsearch refuses a query that asks this of what it knows to be no text
+/// (`length(s) : "1"`, measured), so what stands here of another value is the module's.
+pub open spec fn is_text(q: Asked, folded: bool, v: Value, t: Text) -> bool {
+    if folded {
+        as_text(v) matches Some(s) && same_letters(s, t)
+    } else {
+        one_meets(q.env, q.own, Op::Eq, Case::Exact, v, seq![Value::Str(t)])
+    }
+}
+
+/// Whether a computed value, or one of several, is a text that a pattern of `:` or `like` has.
+pub open spec fn is_in_lines(v: Value, t: Text, case: Case) -> bool {
+    exists|k: int|
+        0 <= k < listed(one(v)).len() && (one(#[trigger] listed(one(v))[k]) matches Value::Str(s)
+            && globbed_in_lines(fold(case, s), like_shape(fold(case, t))))
+}
+
 /// `regex` and `regex~` of a computed value: where one text alone matches it is
 /// compared with that text, "of every letter" with `~`, and else Java reads the
 /// expression.
@@ -2244,30 +2292,21 @@ pub open spec fn script_regex(
     } else if empty_beside(patterns) {
         regex_box(q, folded, v, patterns)
     } else if one_text_in(all) is Some {
-        v matches Value::Str(s) && if folded {
-            same_letters(s, one_text_in(all)->0)
-        } else {
-            s == one_text_in(all)->0
-        }
+        is_text(q, folded, v, one_text_in(all)->0)
     } else if exists|i: int| 0 <= i < patterns.len() && java_differs(#[trigger] patterns[i]) {
         regex_box(q, folded, v, patterns)
     } else {
-        v matches Value::Str(s) && exists|i: int|
-            0 <= i < patterns.len() && in_java(#[trigger] patterns[i], ascii, s) == Some(true)
+        exists|i: int| 0 <= i < patterns.len() && has_in_java(v, #[trigger] patterns[i], ascii)
     }
 }
 
 /// `:`, `like` and `like~` of a computed value, for one text. Without a wildcard
 /// it is compared "of every letter"; a pattern ignores the case of ASCII letters
 /// alone, "and beside a constant not at all".
-pub open spec fn script_like(how: How, v: Value, t: Text, constant: bool) -> bool {
+pub open spec fn script_like(q: Asked, how: How, v: Value, t: Text, constant: bool) -> bool {
     let folded = !(how is Like);
     if !has_wildcard(t) {
-        v matches Value::Str(s) && if folded {
-            same_letters(s, t)
-        } else {
-            s == t
-        }
+        is_text(q, folded, v, t)
     } else if all_stars(t) {
         there(v)
     } else {
@@ -2276,23 +2315,18 @@ pub open spec fn script_like(how: How, v: Value, t: Text, constant: bool) -> boo
         } else {
             Case::Exact
         };
-        v matches Value::Str(s) && globbed_in_lines(fold(case, s), like_shape(fold(case, t)))
+        is_in_lines(v, t, case)
     }
 }
 
-/// The same for one literal, and `in` and `in~`.
+/// The same for one literal, and `in` and `in~`. `in` asks of each what `==` does: a text is
+/// never a number, and "minus zero is before zero".
 pub open spec fn script_one(q: Asked, how: How, v: Value, of: Written, constant: bool) -> bool {
-    let equal = one_meets(q.env, q.own, Op::Eq, Case::Exact, v, seq![itself(of)]);
     match of {
         Written::Null => false,
-        // Also here "minus zero is before zero".
-        Written::Int(_) | Written::Real(..) => same_number(v, itself(of)),
-        Written::Text(t) => match how {
-            How::In => equal,
-            How::InFold => v matches Value::Str(s) && same_letters(s, t),
-            _ => script_like(how, v, t, constant),
-        },
-        _ => equal,
+        Written::Text(t) if how is InFold => is_text(q, true, v, t),
+        Written::Text(t) if !(how is In) => script_like(q, how, v, t, constant),
+        _ => meets(q, v, Sign::Eq, itself(of)),
     }
 }
 

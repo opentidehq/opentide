@@ -672,7 +672,7 @@ proof fn lemma_one_compared(q: Asked, op: Op, a: Value, b: Value)
 }
 
 /// The module's test of a value and a literal says so of one of its values.
-proof fn lemma_compared(q: Asked, op: Op, x: Value, b: Value)
+pub(super) proof fn lemma_compared(q: Asked, op: Op, x: Value, b: Value)
     requires
         is_plain(b),
         op == Op::Eq || op is Lt || op is Le || op is Gt || op is Ge,

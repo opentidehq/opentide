@@ -7,20 +7,18 @@ use crate::eql::meaning;
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    Step, another_in_a_list, anywhere, as_double_of, as_float, bits_of, constant, constant_place,
-    double_typed, float_in, half_up, indexed_as, is_a_double, is_risky_division, is_risky_operator,
-    is_risky_text, is_run, is_text_of_minus_zero, is_zero_written, kind_of_parts, may_be_whole,
-    may_be_wide, number_kind, one_step, past_whole, risky_division, rounded_to, rounds_in_list,
-    run_stays, solved, step_of, turned_by, unlike_java, whole_in, written_of,
+    Step, another_in_a_list, anywhere, as_double_of, as_float, bits_of, constant_place,
+    double_typed, float_in, half_up, indexed_as, int_typed, is_a_double, is_risky_division,
+    is_risky_operator, is_risky_text, is_run, is_text_of_minus_zero, is_zero_written,
+    kind_of_parts, may_be_whole, may_be_wide, number_kind, one_step, past_int, past_whole,
+    risky_division, rounded_to, rounds_in_list, run_stays, solved, step_of, turned_by, unlike_java,
+    whole_in, written_of,
 };
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{
-    calc_of, computed, literal_in, names_a_field, reads, real_literal, run_made, run_reads,
-    same_number, too_long, type_in, worked, worked_each,
-};
+use crate::eql::meaning::values::{calc_of, literal_in, names_a_field, real_literal, same_number};
+#[cfg(verus_keep_ghost)]
+use crate::eql::value::lemma_finite;
 use crate::eql::value::{Literal, MINUS, java_double};
-#[cfg(verus_keep_ghost)]
-use crate::eql::value::{is_above_nought, lemma_finite};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Written, itself};
@@ -36,8 +34,6 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::Op;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::number::Operation as Op2;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{is_finite, nearest as nearest_double};
 #[cfg(verus_keep_ghost)]
@@ -95,61 +91,6 @@ impl Kind {
 /// is written or computed here.
 pub(super) open(super) spec fn is_sound(of: Literal) -> bool {
     of matches Literal::Real(x, _) ==> x.is_finite_spec()
-}
-
-/// Whether it is a number written that is 1 or more.
-pub(super) open(super) spec fn at_least_one(of: Expr) -> bool {
-    match literal_in(of) {
-        Some(Written::Int(n)) => n >= 1,
-        Some(Written::Real(bits, _)) => 0x3ff0_0000_0000_0000u64 <= bits
-            <= 0x7ff0_0000_0000_0000u64,
-        _ => false,
-    }
-}
-
-/// Whether a run multiplies two numbers of which one is 1 or more, which keeps the
-/// other one apart from 0.
-pub(super) open(super) spec fn keeps_apart(first: Expr, rest: Seq<(Calc, Expr)>) -> bool {
-    rest.len() == 1 && (at_least_one(first) || at_least_one(rest[0].1))
-}
-
-/// Whether what a query writes comes to a number above 0 by its form: a number, a
-/// sum, or a product of whole numbers or with a factor of 1 or more. Any other
-/// product of doubles may be too small to be told from 0, so `whole` says that
-/// only whole numbers may stand here.
-pub(super) open(super) spec fn above_nought(of: Expr, whole: bool) -> bool
-    decreases of,
-    via above_nought_ends
-{
-    match of.says {
-        Says::Math(first, rest) => {
-            let whole = whole || has_product(rest@) && !keeps_apart(*first, rest@);
-            &&& !too_long(rest@)
-            &&& above_nought(*first, whole)
-            &&& forall|i: int|
-                0 <= i < rest@.len() ==> ((#[trigger] rest@[i]).0 is Add || rest@[i].0 is Multiply)
-                    && above_nought(rest@[i].1, whole)
-        },
-        _ => literal_in(of) matches Some(w) && is_above_nought(w) && (whole ==> w is Int),
-    }
-}
-
-#[via_fn]
-proof fn above_nought_ends(of: Expr, whole: bool) {
-    lemma_parts_smaller(of);
-    if let Says::Math(first, rest) = of.says {
-        assert(parts_of(of)[0] == *first);
-        assert forall|i: int| 0 <= i < rest@.len() implies is_smaller_than(
-            (#[trigger] rest@[i]).1,
-            of,
-        ) by {
-            assert(parts_of(of)[i + 1] == rest@[i].1);
-        }
-    }
-}
-
-pub(super) open(super) spec fn has_product(rest: Seq<(Calc, Expr)>) -> bool {
-    exists|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0 is Multiply
 }
 
 /// An expression without the signs before it.
@@ -240,130 +181,7 @@ pub(super) fn is_zero(node: &Expr) -> bool {
     }
 }
 
-/// Whether a number written is 1 or more.
-#[verus_spec(r => ensures r == at_least_one(*node))]
-fn is_at_least_one(node: &Expr) -> bool {
-    match literal_of(node) {
-        Some(Literal::Int(n)) => n >= 1,
-        Some(Literal::Real(x, _)) => {
-            matches!(x.to_bits(), 0x3ff0_0000_0000_0000..=0x7ff0_0000_0000_0000)
-        }
-        _ => false,
-    }
-}
-
-/// Whether what a query writes comes to a number above 0 by its form
-/// ([`lemma_above_nought`]), with `whole` by whole numbers alone.
-#[verus_spec(r =>
-    ensures
-        r == above_nought(*node, whole),
-    decreases node,
-)]
-pub(super) fn is_above_zero(node: &Expr, whole: bool) -> bool {
-    let Says::Math(first, rest) = &node.says else {
-        return match literal_of(node) {
-            Some(literal) => {
-                literal.is_above_zero() && (!whole || matches!(literal, Literal::Int(_)))
-            }
-            None => false,
-        };
-    };
-    proof! {
-        lemma_parts_smaller(*node);
-        assert(parts_of(*node)[0] == **first);
-    }
-    if rest.len() >= 32 {
-        return false;
-    }
-    let mut product = false;
-    let mut n = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            n <= rest@.len(),
-            product == has_product(rest@.take(n as int)),
-        decreases rest@.len() - n,
-    ))]
-    while n < rest.len() {
-        product = product || matches!(rest[n].0, Calc::Multiply);
-        proof! { lemma_one_more_product(rest@, n as int); }
-        n += 1;
-    }
-    proof! { assert(rest@.take(n as int) =~= rest@); }
-    let apart = rest.len() == 1 && (is_at_least_one(first) || is_at_least_one(&rest[0].1));
-    let all = whole || product && !apart;
-    if !is_above_zero(first, all) {
-        return false;
-    }
-    let mut n = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            n <= rest@.len(),
-            node.says == Says::Math(*first, *rest),
-            all == (whole || has_product(rest@) && !keeps_apart(**first, rest@)),
-            forall|i: int|
-                0 <= i < n ==> ((#[trigger] rest@[i]).0 is Add || rest@[i].0 is Multiply)
-                    && above_nought(rest@[i].1, all),
-        decreases rest@.len() - n,
-    ))]
-    while n < rest.len() {
-        proof! {
-            lemma_parts_smaller(*node);
-            assert(parts_of(*node)[n + 1] == rest@[n as int].1);
-        }
-        if !matches!(rest[n].0, Calc::Add | Calc::Multiply) || !is_above_zero(&rest[n].1, all) {
-            return false;
-        }
-        n += 1;
-    }
-    true
-}
-
 verus! {
-
-proof fn lemma_one_more_product(rest: Seq<(Calc, Expr)>, n: int)
-    requires
-        0 <= n < rest.len(),
-    ensures
-        has_product(rest.take(n + 1)) == (has_product(rest.take(n)) || rest[n].0 is Multiply),
-{
-    let (few, more) = (rest.take(n), rest.take(n + 1));
-    if has_product(few) {
-        let i = choose|i: int| 0 <= i < few.len() && (#[trigger] few[i]).0 is Multiply;
-        assert(more[i] == few[i]);
-    }
-    if rest[n].0 is Multiply {
-        assert(more[n] == rest[n]);
-    }
-    if has_product(more) {
-        let i = choose|i: int| 0 <= i < more.len() && (#[trigger] more[i]).0 is Multiply;
-        if i < n {
-            assert(few[i] == more[i]);
-        }
-    }
-}
-
-} // verus!
-
-verus! {
-
-/// Whether a value is above 0 or none, and with `whole` a whole number.
-pub(super) open(super) spec fn is_positive(v: Value, whole: bool) -> bool {
-    match v {
-        Value::Missing => true,
-        Value::Int(n) => n > 0,
-        Value::Real(bits) => !whole && 0 < bits <= 0x7ff0_0000_0000_0000u64,
-        _ => false,
-    }
-}
-
-/// Whether a value is a number of 1 or more.
-spec fn is_one_or_more(v: Value) -> bool {
-    match v {
-        Value::Int(n) => n >= 1,
-        Value::Real(bits) => 0x3ff0_0000_0000_0000u64 <= bits <= 0x7ff0_0000_0000_0000u64,
-        _ => false,
-    }
-}
 
 pub(super) proof fn lemma_two_to_add(a: nat, b: nat)
     ensures
@@ -382,335 +200,6 @@ pub(super) proof fn lemma_two_to_add(a: nat, b: nat)
         let (x, y) = (two_to(before), two_to(b));
         assert(2 * (x * y) == (2 * x) * y) by (nonlinear_arith);
     }
-}
-
-/// A double above 0 is at least one of the units of 2^-1074, and one from 1 on
-/// is at least 1.
-proof fn lemma_units_above(bits: u64)
-    requires
-        0 < bits <= 0x7ff0_0000_0000_0000u64,
-    ensures
-        units(bits) >= 1,
-        bits >= 0x3ff0_0000_0000_0000u64 ==> units(bits) >= two_to(1074),
-{
-    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
-    assert(two_to(63) == 0x8000_0000_0000_0000) by (compute);
-    let power = bits as nat / two_to(52) % 2048;
-    let digits = bits as nat % two_to(52);
-    assert(bits as nat / two_to(63) == 0);
-    assert(power == bits as nat / two_to(52));
-    if power > 0 {
-        lemma_two_to_above((power - 1) as nat);
-        let (a, b) = (two_to(52) + digits, two_to((power - 1) as nat));
-        assert(a * b >= two_to(52) * b >= 1) by (nonlinear_arith)
-            requires
-                a >= two_to(52) >= 1,
-                b >= 1,
-        ;
-        if bits >= 0x3ff0_0000_0000_0000u64 {
-            assert(power >= 1023);
-            let more = (power - 1023) as nat;
-            lemma_two_to_add(52, 1022);
-            lemma_two_to_add(1022, more);
-            lemma_two_to_above(more);
-            let (low, high) = (two_to(1022), two_to(more));
-            assert(two_to((power - 1) as nat) == low * high);
-            assert(two_to(1074) == two_to(52) * low);
-            assert(a * b >= two_to(52) * low) by (nonlinear_arith)
-                requires
-                    a >= two_to(52),
-                    b == low * high,
-                    high >= 1,
-                    low >= 0,
-            ;
-        }
-    }
-}
-
-/// A fraction of at least one unit of 2^-1074 rounds to no 0.
-proof fn lemma_real_above(n: int, d: int)
-    requires
-        0 < n,
-        0 < d <= n * two_to(1074),
-    ensures
-        is_positive(opentide_semantics::number::real_value(n, d), false),
-{
-    assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
-    let all = (n as nat) * two_to(1074);
-    let power = opentide_semantics::number::doublings(all, d as nat);
-    lemma_two_to_above(power);
-    let under = (d as nat * two_to(power)) as int;
-    let near = opentide_semantics::number::rounded(all as int, under, Half::Even);
-    assert(under > 0) by (nonlinear_arith)
-        requires
-            under == d * two_to(power),
-            d > 0,
-            two_to(power) > 0,
-    ;
-    assert(near >= 0) by {
-        vstd::arithmetic::div_mod::lemma_div_pos_is_pos(all as int, under);
-    }
-    assert(power * two_to(52) + near >= 1) by {
-        if power == 0 {
-            assert(two_to(0) == 1);
-            assert(under == d) by (nonlinear_arith)
-                requires
-                    under == d * two_to(power),
-                    two_to(power) == 1,
-            ;
-            vstd::arithmetic::div_mod::lemma_div_is_ordered(d, all as int, d);
-            vstd::arithmetic::div_mod::lemma_div_by_self(d);
-        } else {
-            assert(power * two_to(52) >= 1) by (nonlinear_arith)
-                requires
-                    power >= 1,
-                    two_to(52) >= 1,
-            ;
-        }
-    }
-}
-
-/// A number above 0 as a fraction.
-proof fn lemma_fraction_above(v: Value)
-    requires
-        is_positive(v, false),
-        !(v is Missing),
-    ensures
-        ({
-            let (n, d) = opentide_semantics::number::fraction(v);
-            &&& 0 < n
-            &&& 0 < d <= n * two_to(1074)
-            &&& is_one_or_more(v) ==> d <= n
-        }),
-{
-    lemma_two_to_above(1074);
-    match v {
-        Value::Int(n) => {
-            assert(1 <= n * two_to(1074)) by (nonlinear_arith)
-                requires
-                    n >= 1,
-                    two_to(1074) >= 1,
-            ;
-        },
-        Value::Real(bits) => {
-            lemma_units_above(bits);
-            let (n, d) = (units(bits), two_to(1074) as int);
-            assert(d <= n * d) by (nonlinear_arith)
-                requires
-                    n >= 1,
-                    d >= 0,
-            ;
-        },
-        _ => {},
-    }
-}
-
-proof fn lemma_sum_above(a: Value, b: Value, whole: bool)
-    requires
-        is_positive(a, whole),
-        is_positive(b, whole),
-    ensures
-        is_positive(opentide_semantics::number::arithmetic(Op2::Add, a, b), whole),
-{
-    if !(a is Missing) && !(b is Missing) && !(a is Int && b is Int) {
-        lemma_fraction_above(a);
-        lemma_fraction_above(b);
-        let (n, d) = opentide_semantics::number::fraction(a);
-        let (m, e) = opentide_semantics::number::fraction(b);
-        let t = two_to(1074) as int;
-        assert(d * e <= (n * e + m * d) * t && n * e + m * d > 0 && d * e > 0) by (nonlinear_arith)
-            requires
-                0 < n,
-                0 < m,
-                0 < d <= n * t,
-                0 < e,
-                t >= 0,
-        ;
-        lemma_real_above(n * e + m * d, d * e);
-    }
-}
-
-proof fn lemma_product_above(a: Value, b: Value, whole: bool)
-    requires
-        is_positive(a, whole),
-        is_positive(b, whole),
-        whole || is_one_or_more(a) || is_one_or_more(b),
-    ensures
-        is_positive(opentide_semantics::number::arithmetic(Op2::Multiply, a, b), whole),
-{
-    if a is Int && b is Int {
-        let (x, y) = (a->Int_0, b->Int_0);
-        assert(x * y > 0) by (nonlinear_arith)
-            requires
-                x > 0,
-                y > 0,
-        ;
-    } else if !(a is Missing) && !(b is Missing) {
-        lemma_fraction_above(a);
-        lemma_fraction_above(b);
-        let (n, d) = opentide_semantics::number::fraction(a);
-        let (m, e) = opentide_semantics::number::fraction(b);
-        let t = two_to(1074) as int;
-        assert(n * m > 0 && d * e > 0) by (nonlinear_arith)
-            requires
-                n > 0,
-                m > 0,
-                d > 0,
-                e > 0,
-        ;
-        if is_one_or_more(a) {
-            assert(d * e <= (n * m) * t) by (nonlinear_arith)
-                requires
-                    0 < d <= n,
-                    0 < e <= m * t,
-            ;
-        } else {
-            assert(d * e <= (n * m) * t) by (nonlinear_arith)
-                requires
-                    0 < e <= m,
-                    0 < d <= n * t,
-            ;
-        }
-        lemma_real_above(n * m, d * e);
-    }
-}
-
-/// An operand of a run is computed from some of the values the run reads.
-proof fn lemma_worked_each(q: Asked, of: Seq<(Calc, Expr)>, picks: Seq<Value>, i: int)
-    requires
-        0 <= i < of.len(),
-    ensures
-        worked_each(q, of, picks).len() == of.len(),
-        exists|p: Seq<Value>| worked_each(q, of, picks)[i] == #[trigger] worked(q, of[i].1, p),
-    decreases of.len(),
-{
-    let n = run_reads(of.drop_last()).len() as int;
-    lemma_worked_len(q, of.drop_last(), picks.take(n));
-    if i < of.len() - 1 {
-        lemma_worked_each(q, of.drop_last(), picks.take(n), i);
-        assert(of.drop_last()[i] == of[i]);
-        let p = choose|p: Seq<Value>|
-            worked_each(q, of.drop_last(), picks.take(n))[i] == #[trigger] worked(q, of[i].1, p);
-        assert(worked_each(q, of, picks)[i] == worked(q, of[i].1, p));
-    } else {
-        assert(worked_each(q, of, picks)[i] == worked(q, of[i].1, picks.skip(n)));
-    }
-}
-
-proof fn lemma_worked_len(q: Asked, of: Seq<(Calc, Expr)>, picks: Seq<Value>)
-    ensures
-        worked_each(q, of, picks).len() == of.len(),
-    decreases of.len(),
-{
-    if of.len() > 0 {
-        let n = run_reads(of.drop_last()).len() as int;
-        lemma_worked_len(q, of.drop_last(), picks.take(n));
-    }
-}
-
-/// A run of sums and products of numbers above 0 stays above 0, where each
-/// product is of whole numbers or is the first and has a side of 1 or more.
-proof fn lemma_run_above(
-    q: Asked,
-    first: Value,
-    ty: Ty,
-    rest: Seq<(Calc, Expr)>,
-    values: Seq<Value>,
-    n: nat,
-    whole: bool,
-)
-    requires
-        n <= rest.len(),
-        rest.len() == values.len(),
-        is_positive(first, whole),
-        forall|i: int| 0 <= i < values.len() ==> is_positive(#[trigger] values[i], whole),
-        forall|i: int|
-            0 <= i < rest.len() ==> (#[trigger] rest[i]).0 is Add || rest[i].0 is Multiply,
-        forall|i: int|
-            0 <= i < rest.len() && (#[trigger] rest[i]).0 is Multiply ==> whole || i == 0 && (
-            is_one_or_more(first) || is_one_or_more(values[0])),
-    ensures
-        is_positive(run_made(q, first, ty, rest, values, n), whole),
-    decreases n,
-{
-    if n > 0 {
-        let before = (n - 1) as nat;
-        lemma_run_above(q, first, ty, rest, values, before, whole);
-        let acc = run_made(q, first, ty, rest, values, before);
-        assert(is_positive(values[before as int], whole));
-        if rest[before as int].0 is Multiply {
-            assert(before == 0 ==> acc == first);
-            lemma_product_above(acc, values[before as int], whole);
-        } else {
-            assert(rest[before as int].0 is Add);
-            lemma_sum_above(acc, values[before as int], whole);
-        }
-    }
-}
-
-/// What a script computes of it is above 0.
-proof fn lemma_worked_above(q: Asked, of: Expr, whole: bool, picks: Seq<Value>)
-    requires
-        above_nought(of, whole),
-    ensures
-        is_positive(worked(q, of, picks), whole),
-    decreases of,
-{
-    match of.says {
-        Says::Math(first, rest) => {
-            lemma_parts_smaller(of);
-            assert(parts_of(of)[0] == *first);
-            let apart = keeps_apart(*first, rest@);
-            let all = whole || has_product(rest@) && !apart;
-            let k = reads(*first).len() as int;
-            let start = worked(q, *first, picks.take(k));
-            let values = worked_each(q, rest@, picks.skip(k));
-            lemma_worked_above(q, *first, all, picks.take(k));
-            lemma_worked_len(q, rest@, picks.skip(k));
-            assert forall|i: int| 0 <= i < values.len() implies is_positive(
-                #[trigger] values[i],
-                all,
-            ) by {
-                assert(parts_of(of)[i + 1] == rest@[i].1);
-                lemma_worked_each(q, rest@, picks.skip(k), i);
-                let p = choose|p: Seq<Value>| values[i] == #[trigger] worked(q, rest@[i].1, p);
-                lemma_worked_above(q, rest@[i].1, all, p);
-            }
-            assert forall|i: int|
-                0 <= i < rest@.len() && (#[trigger] rest@[i]).0 is Multiply implies all || i == 0
-                && (is_one_or_more(start) || is_one_or_more(values[0])) by {
-                assert(has_product(rest@));
-                if !all {
-                    if at_least_one(*first) {
-                        assert(start == itself(literal_in(*first)->0));
-                    } else {
-                        assert(parts_of(of)[1] == rest@[0].1);
-                        lemma_worked_each(q, rest@, picks.skip(k), 0);
-                        let p = choose|p: Seq<Value>|
-                            values[0] == #[trigger] worked(q, rest@[0].1, p);
-                        assert(values[0] == itself(literal_in(rest@[0].1)->0));
-                    }
-                }
-            }
-            lemma_run_above(q, start, type_in(q, *first), rest@, values, rest@.len(), all);
-        },
-        _ => {},
-    }
-}
-
-/// So a constant that [`is_above_zero`] takes is no 0: it is above 0, or there is
-/// none.
-pub(super) proof fn lemma_above_nought(q: Asked, of: Expr, whole: bool, picks: Seq<Value>)
-    requires
-        above_nought(of, whole),
-    ensures
-        is_positive(worked(q, of, picks), whole),
-        is_positive(computed(q, of, picks), whole),
-        is_positive(constant(q, of), whole),
-{
-    lemma_worked_above(q, of, whole, picks);
-    let none = Seq::new(reads(of).len(), |i: int| Value::Missing);
-    lemma_worked_above(q, of, whole, none);
 }
 
 } // verus!
@@ -746,6 +235,36 @@ pub(super) fn is_large(literal: &Literal) -> bool {
     match literal {
         Literal::Int(n) => is_past_whole(real(*n)),
         Literal::Real(x, _) => is_past_whole(*x),
+        _ => false,
+    }
+}
+
+/// Whether a double is further than 2^24 from 0.
+#[verus_spec(r => ensures r == (x.to_bits_spec() % 0x8000_0000_0000_0000u64 > 0x4170_0000_0000_0000u64))]
+fn is_past_float(x: f64) -> bool {
+    let bits = x.to_bits();
+    proof! {
+        assert(bits & !0x8000_0000_0000_0000u64 == bits % 0x8000_0000_0000_0000u64)
+            by (bit_vector);
+    }
+    bits & !MINUS > 0x4170_0000_0000_0000
+}
+
+/// Whether a number is so large that a `float` may not hold it.
+#[verus_spec(r => ensures r == meaning::conditions::past_floats(itself(literal.means())))]
+pub(super) fn is_past_floats(literal: &Literal) -> bool {
+    match literal {
+        Literal::Int(n) => is_past_float(real(*n)),
+        Literal::Real(x, _) => is_past_float(*x),
+        _ => false,
+    }
+}
+
+/// Whether a literal is a whole number that is none of 32 bits.
+#[verus_spec(r => ensures r == past_int(literal.means()))]
+pub(super) fn is_past_int(literal: &Literal) -> bool {
+    match literal {
+        Literal::Int(n) => *n < -0x8000_0000 || *n >= 0x8000_0000,
         _ => false,
     }
 }
@@ -1500,6 +1019,88 @@ impl Lower<'_> {
         }
     }
 
+    /// Whether what a script computes is an `integer` of Elasticsearch.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> r == int_typed(q, *node),
+        decreases node,
+    )]
+    pub(super) fn int_typed(&self, node: &Expr) -> bool {
+        match &node.says {
+            Says::Number(raw) => match written(raw) {
+                Some(literal) => matches!(literal, Literal::Int(_)) && !is_past_int(&literal),
+                None => false,
+            },
+            Says::Field { name, .. } => matches!(self.ty(self.stands_for(name)), Ty::Int),
+            Says::Signed { of, .. } => self.int_typed(of),
+            Says::Math(first, rest) => {
+                proof! {
+                    lemma_parts_smaller(*node);
+                    assert(parts_of(*node)[0] == **first);
+                }
+                if !self.int_typed(first) {
+                    return false;
+                }
+                let mut n = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        n <= rest@.len(),
+                        node.says == Says::Math(*first, *rest),
+                        parts_of(*node).len() == rest@.len() + 1,
+                        forall|q: Asked, w: World, at: Scope, i: int|
+                            #![trigger self.fits(q, w, at), parts_of(*node)[i]]
+                            self.fits(q, w, at) && 0 <= i < n + 1 ==> int_typed(q, parts_of(*node)[i]),
+                    decreases rest@.len() - n,
+                ))]
+                while n < rest.len() {
+                    proof! {
+                        lemma_parts_smaller(*node);
+                        assert(parts_of(*node)[n + 1] == rest@[n as int].1);
+                    }
+                    if !self.int_typed(&rest[n].1) {
+                        return false;
+                    }
+                    n += 1;
+                }
+                true
+            }
+            Says::Call { name, args, .. } => {
+                if name.as_str() == "length" || name.as_str() == "indexOf" {
+                    return true;
+                }
+                if calculation(name).is_none() {
+                    return false;
+                }
+                proof! { lemma_parts_smaller(*node); }
+                let mut n = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        n <= args@.len(),
+                        parts_of(*node) == args@,
+                        node.says matches Says::Call { name: said, .. } && calc_of(said@) is Some,
+                        forall|q: Asked, w: World, at: Scope, i: int|
+                            #![trigger self.fits(q, w, at), parts_of(*node)[i]]
+                            self.fits(q, w, at) && 0 <= i < n ==> int_typed(q, parts_of(*node)[i]),
+                    decreases args@.len() - n,
+                ))]
+                while n < args.len() {
+                    proof! {
+                        lemma_parts_smaller(*node);
+                        assert(parts_of(*node)[n as int] == args@[n as int]);
+                    }
+                    if !self.int_typed(&args[n]) {
+                        return false;
+                    }
+                    n += 1;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a whole number may be so large that Java rounds it beside a `double`.
     #[verus_spec(r =>
         ensures
@@ -1534,8 +1135,14 @@ impl Lower<'_> {
     pub(super) fn is_unlike_java(&self, node: &Expr) -> bool {
         let runs = match &node.says {
             Says::Math(..) => true,
-            Says::Call { name, .. } => {
+            Says::Call { name, folded, .. } => {
                 if name.as_str() == "number" || name.as_str() == "indexOf" && !reads_a_field(node) {
+                    return true;
+                }
+                if *folded
+                    && (name.as_str() == "concat" || name.as_str() == "string")
+                    && !matches!(self.bared(node).says, Says::Field { .. })
+                {
                     return true;
                 }
                 calculation(name).is_some()

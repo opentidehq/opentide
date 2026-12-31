@@ -134,6 +134,7 @@ spec fn in_case(case: Choice<Case>, ignore: bool) -> bool {
 }
 
 /// A text with no star is asked for whole, each letter in its case.
+#[verifier::rlimit(60)]
 proof fn lemma_whole(t: Text, v: Text, case: Case)
     requires
         !(case is Full),

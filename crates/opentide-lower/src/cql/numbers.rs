@@ -30,9 +30,7 @@ use crate::placed::{both, not, present, term};
 #[cfg(verus_keep_ghost)]
 use crate::told::{there, true_when, worth};
 
-use crate::form::{
-    Choice, Constant, Json, Op, Predicate, Term, Value as _, Why, list, object, text,
-};
+use crate::form::{Choice, Constant, Json, Op, Predicate, Term, Why};
 use crate::profile::Given;
 use crate::words::{Case, Depends, Dialect, Repeats, Span, Truth};
 
@@ -49,12 +47,19 @@ use super::meaning::{Asked, args_of, field, other};
 use super::seen::lemma_seen;
 use super::texts::chosen_if;
 use super::values::Claim;
-use super::values::simple;
 use super::{Columns, Lowerer};
 use crate::cast;
 use opentide_cql::reading::{Arg, Call};
 
+pub(super) mod based;
+pub(super) mod digit_texts;
+pub(super) mod format_numbers;
+pub(super) mod formats;
+pub(super) mod lasting;
 pub(super) mod made;
+mod parsed;
+pub(super) mod subnets;
+pub(super) mod two;
 #[cfg(verus_keep_ghost)]
 use made::{
     how_gives, lemma_double_kind, lemma_log_made, lemma_log_plain, lemma_math_function_one,
@@ -75,68 +80,11 @@ const GEOHASH: &str = "0123456789bcdefghjkmnpqrstuvwxyz";
 /// The bits of each of longitude and latitude in the longest geohash.
 const CELLS: i64 = 1 << 30;
 
-/// An IPv4 address: four numbers to 255, none with a zero before it.
-const IPV4: &str = r"((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
-
 /// The names of the flags of a number, by the bit each stands at.
 pub(super) type Flags = Vec<(u32, String)>;
 
 /// The mean radius of the Earth, in metres.
 const EARTH: f64 = 6_371_009.0;
-
-/// One `%` of a format.
-struct Specifier {
-    /// Which field, from 0, where it says so.
-    index: Option<usize>,
-    flags: String,
-    width: Option<u32>,
-    precision: Option<u32>,
-    /// What stands before the type: `h`, `l`.
-    length: String,
-    kind: char,
-}
-
-/// The characters at the start that meet a test, and the text after them.
-fn leading(of: &str, meets: impl Fn(char) -> bool) -> (&str, &str) {
-    let end = of.find(|c| !meets(c)).unwrap_or(of.len());
-    of.split_at_checked(end).unwrap_or((of, ""))
-}
-
-/// Reads what follows a `%`, and gives the text after it.
-fn specifier(of: &str) -> Option<(Specifier, &str)> {
-    let digit = |c: char| c.is_ascii_digit();
-    let (number, after) = leading(of, digit);
-    let (index, rest) = match after.strip_prefix('$') {
-        Some(after) => (Some(number.parse::<usize>().ok()?.checked_sub(1)?), after),
-        None => (None, of),
-    };
-    let (flags, rest) = leading(rest, |c| matches!(c, '-' | '+' | ' ' | '#' | '0' | ','));
-    let (width, rest) = leading(rest, digit);
-    let width = match width {
-        "" => None,
-        n => Some(n.parse().ok()?),
-    };
-    let (precision, rest) = match rest.strip_prefix('.') {
-        Some(after) => {
-            let (number, after) = leading(after, digit);
-            // A bare point is a precision of 0.
-            let number = if number.is_empty() { "0" } else { number };
-            (Some(number.parse().ok()?), after)
-        }
-        None => (None, rest),
-    };
-    let (length, rest) = leading(rest, |c| matches!(c, 'h' | 'l'));
-    let kind = rest.chars().next()?;
-    let of = Specifier {
-        index,
-        flags: flags.to_owned(),
-        width,
-        precision,
-        length: length.to_owned(),
-        kind,
-    };
-    Some((of, rest.get(kind.len_utf8()..)?))
-}
 
 /// The number that a function of the flags reads.
 pub(super) struct BitField {
@@ -623,184 +571,13 @@ impl Lowerer<'_> {
     /// is not of them, `Mine(None)` one that is and is not lowered as written.
     pub(super) fn numbered(&mut self, call: &Call, cols: &Columns) -> Claim {
         let made = match call.name.as_str() {
-            // Both are rounded down first.
-            "math:mod" => self
-                .two_numbers(call, cols, "modulo", "field", "divisor", true)
-                .map(|term| (term.with("result", "floor"), Ty::Num)),
-            "math:pow" => self
-                .two_numbers(call, cols, "pow", "field", "exponent", false)
-                .map(|term| (term, Ty::Num)),
-            "math:arctan2" => self
-                .two_numbers(call, cols, "atan2", "y", "x", false)
-                .map(|term| (term, Ty::Num)),
-            "parseInt" => self.parse_int(call, cols),
             "shannonEntropy" => self.shannon_entropy(call, cols).map(|term| (term, Ty::Num)),
-            "duration" => self.duration(call),
-            "format" => self.format(call, cols),
-            "subnet" => self.subnet(call, cols),
             "geohash" => self.geohash(call, cols),
             "geography:distance" => self.distance(call, cols),
             "bitfield:extractFlagsAsString" => self.flags_text(call, cols),
             _ => return Claim::Other,
         };
         Claim::Mine(self.placed(made, call))
-    }
-
-    /// `duration()`: the milliseconds it writes.
-    fn duration(&mut self, call: &Call) -> Option<(Term, Ty)> {
-        if !call.only(&["duration", "as"]) {
-            return None;
-        }
-        let of = call.literal("duration")?;
-        Some((self.constant_millis(&of, call.at)?, Ty::Num))
-    }
-
-    fn two_numbers(
-        &mut self,
-        call: &Call,
-        cols: &Columns,
-        function: &str,
-        first: &str,
-        second: &str,
-        down: bool,
-    ) -> Option<Term> {
-        if !call.only(&[first, second, "as"]) {
-            return None;
-        }
-        let mut terms = Vec::new();
-        for parameter in [first, second] {
-            let value = self.input(call, cols, parameter)?;
-            let value = self.numeric(value, Ty::Any, call.at);
-            terms.push(if down {
-                self.at(Term::call("floor", vec![value]), call.at)
-            } else {
-                value
-            });
-        }
-        Some(Term::call(function, terms))
-    }
-
-    /// `parseInt()` in base 10. A module has no function that reads the digits
-    /// of another base, and 16 is the default.
-    fn parse_int(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        let radix = match call.get("radix") {
-            None => 16,
-            Some(radix) => radix.literal()?.parse::<u8>().ok()?,
-        };
-        let little = match call.get("endian") {
-            None => false,
-            Some(endian) => match endian.literal()?.as_str() {
-                "little" => true,
-                "big" => false,
-                _ => return None,
-            },
-        };
-        if !call.only(&["field", "radix", "as", "endian"]) || (little && radix != 16) {
-            return None;
-        }
-        if radix != 10 {
-            return self.digits(call, cols, radix, little).map(|t| (t, Ty::Num));
-        }
-        let mut cases = Vec::new();
-        for (pattern, signed) in [("^[0-9]+$", false), ("^-[0-9]+$", true)] {
-            let tested = self.input(call, cols, "field")?;
-            let value = self.input(call, cols, "field")?;
-            let test = self.matches(tested, pattern, call.at);
-            let cast = self.at(Term::call("cast", vec![value]).with("to", "int"), call.at);
-            let cast = if signed {
-                let none = self.at(Term::constant(Constant::Missing), call.at);
-                let either = Term::open(&self.profile.unknown("parse_int_sign"), none, cast);
-                self.at(either, call.at)
-            } else {
-                cast
-            };
-            cases.push((test, cast));
-        }
-        Some((Term::choose(cases, None), Ty::Num))
-    }
-
-    /// Whether a value has the form of an exact expression.
-    /// The number that digits of another base than 10 write: the sum of each
-    /// digit's place in the alphabet times the weight of where it stands.
-    fn digits(&mut self, call: &Call, cols: &Columns, radix: u8, little: bool) -> Option<Term> {
-        let at = call.at;
-        let alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
-        let (alphabet, _) = alphabet
-            .split_at_checked(usize::from(radix))
-            .filter(|_| radix >= 2)?;
-        let last = alphabet.chars().next_back()?;
-        let class = if last.is_ascii_digit() {
-            format!("[0-{last}]")
-        } else {
-            format!("[0-9a-{last}A-{}]", last.to_ascii_uppercase())
-        };
-        // The weights that fit a number, from the last digit on.
-        let mut weights = vec![1_i64];
-        while let Some(more) = weights
-            .last()
-            .and_then(|w| w.checked_mul(i64::from(radix) * i64::from(radix)))
-            .map(|w| w / i64::from(radix))
-        {
-            weights.push(more);
-        }
-        let prefix = if radix == 16 { "(?:0x|16#)?" } else { "" };
-        let pattern = if little {
-            // Pairs of digits, the last first; a digit that is not of a pair
-            // has no place the page says.
-            weights.truncate(weights.len() / 2 * 2);
-            for pair in weights.chunks_mut(2) {
-                pair.reverse();
-            }
-            format!("^{prefix}((?:{class}{{2}}){{1,{}}})$", weights.len() / 2)
-        } else {
-            format!("^{prefix}0*({class}{{1,{}}})$", weights.len())
-        };
-        let mut text = || {
-            let read = self.input(call, cols, "field")?;
-            Some(self.at(Term::call("cast", vec![read]).with("to", "string"), at))
-        };
-        let (tested, taken, rest) = (text()?, text()?, text()?);
-        let captured = Term::call("capture", vec![taken])
-            .with("pattern", pattern.as_str())
-            .with("dialect", "java")
-            .with("group", 1_u32)
-            .with("case", "exact");
-        let lower = Term::call("lower", vec![self.at(captured, at)]).with("case", "ascii");
-        let mut digits = self.at(lower, at);
-        if !little {
-            digits = self.at(Term::call("reverse", vec![digits]), at);
-        }
-        let element = "$place";
-        let of = |i: i64| {
-            let index = self.whole(i, at);
-            let element = self.at(Term::element(element), at);
-            self.at(Term::call("get", vec![element, index]), at)
-        };
-        let one = self.whole(1, at);
-        let digit = self.at(
-            Term::call("substring", vec![digits, of(0), one]).with("unit", "char"),
-            at,
-        );
-        let alphabet = self.at(Term::text(alphabet), at);
-        let digit = self.at(Term::call("index_of", vec![alphabet, digit]), at);
-        let value = self.at(Term::call("multiply", vec![digit, of(1)]), at);
-        let places = (0_i64..)
-            .zip(&weights)
-            .map(|(i, w)| {
-                let pair = vec![self.whole(i, at), self.whole(*w, at)];
-                self.at(Term::call("list", pair), at)
-            })
-            .collect();
-        let places = self.at(Term::call("list", places), at);
-        let values = Term::call("list_map", vec![places])
-            .with("as", element)
-            .with("do", value);
-        let sum = self.at(Term::call("list_sum", vec![self.at(values, at)]), at);
-        // The engine's numbers may not hold more digits exactly.
-        let short = self.matches(tested, &pattern, at);
-        let other = self.matches(rest, &format!("^-?{prefix}{class}+$"), at);
-        let unsaid = self.at(Term::any(&self.profile.unknown("parse_int_range")), at);
-        Some(Term::choose(vec![(short, sum), (other, unsaid)], None))
     }
 
     /// A function that the profile writes as one expression.
@@ -826,57 +603,6 @@ impl Lowerer<'_> {
         }
         let filled: Json = row.fill(&given)?;
         Some((self.at(Term::from_json(filled), call.at), Ty::Num))
-    }
-
-    /// The network of an IPv4 address, written as `192.168.10.0/23`.
-    fn subnet(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["field", "bits", "as"]) {
-            return None;
-        }
-        let at = call.at;
-        let bits: u32 = call.literal("bits")?.parse().ok()?;
-        if bits > 32 {
-            return None;
-        }
-        let address = self.input(call, cols, "field")?;
-        let mut parts = Vec::new();
-        for i in 0..4_u32 {
-            if i > 0 {
-                parts.push(self.at(Term::text("."), at));
-            }
-            let kept = bits.saturating_sub(8 * i).min(8);
-            if kept == 0 {
-                parts.push(self.at(Term::text("0"), at));
-                continue;
-            }
-            let dot = self.at(Term::text("."), at);
-            let split = self.two("split", address.again(), dot, at);
-            let index = self.whole(i.into(), at);
-            let octet = self.two("get", split, index, at);
-            parts.push(if kept == 8 {
-                octet
-            } else {
-                let number = self.at(Term::call("cast", vec![octet]).with("to", "int"), at);
-                let mask = 256 - (1_i64 << (8 - kept));
-                self.two("bit_and", number, self.whole(mask, at), at)
-            });
-        }
-        parts.push(self.at(Term::text(&format!("/{bits}")), at));
-        let network = self.at(Term::call("concat", parts), at);
-        let test = text_test(
-            address.again(),
-            Op::Regex(
-                crate::words::Case::Exact.into(),
-                Dialect::Java,
-                "",
-                Span::Whole,
-            ),
-            vec![self.at(Term::text(IPV4), at)],
-            Truth::False,
-        );
-        let test = self.at(test, at);
-        let term = self.where_known(call, cols, test, network, vec![address], None);
-        Some((term, Ty::Str))
     }
 
     /// `geography:distance()`: the haversine formula, on a sphere of the radius
@@ -1159,171 +885,6 @@ impl Lowerer<'_> {
             _ => self.at(Predicate::all(there), call.at),
         };
         Term::choose(vec![(known, value), (there, other)], None)
-    }
-
-    /// Texts put one after another.
-    fn join_parts(&self, mut parts: Vec<Term>, at: ByteSpan) -> Term {
-        if parts.len() == 1 {
-            return parts.remove(0);
-        }
-        self.at(Term::call("concat", parts), at)
-    }
-
-    /// The text there is before a `%`, as a part.
-    fn flush(&self, plain: &mut String, parts: &mut Vec<Term>, at: ByteSpan) {
-        if !plain.is_empty() {
-            parts.push(self.at(Term::text(plain), at));
-            plain.clear();
-        }
-    }
-
-    /// `format()`, for texts, whole numbers and numbers with decimals.
-    pub(super) fn format(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if !call.only(&["format", "field", "as"]) || !call.all("field").iter().all(simple) {
-            return None;
-        }
-        let format = call.literal("format")?;
-        let fields = call.all("field");
-        let mut next = 0;
-        let mut read = vec![false; fields.len()];
-        let mut parts = Vec::new();
-        let mut plain = String::new();
-        let mut rest = format.as_str();
-        while let Some(c) = rest.chars().next() {
-            rest = rest.get(c.len_utf8()..)?;
-            if c != '%' {
-                plain.push(c);
-                continue;
-            }
-            let (of, after) = specifier(rest)?;
-            rest = after;
-            let bare = of.index.is_none()
-                && of.flags.is_empty()
-                && of.width.is_none()
-                && of.precision.is_none()
-                && of.length.is_empty();
-            match of.kind {
-                '%' if bare => plain.push('%'),
-                'n' if bare => plain.push('\n'),
-                _ => {
-                    self.flush(&mut plain, &mut parts, call.at);
-                    let index = of.index.unwrap_or(next);
-                    if of.index.is_none() {
-                        next += 1;
-                    }
-                    let field = fields.get(index)?;
-                    *read.get_mut(index)? = true;
-                    let name = field.literal()?;
-                    let (value, numeric) = self.read(&name, cols, field.at);
-                    parts.push(self.formatted(&of, value, numeric, call.at)?);
-                }
-            }
-        }
-        // A field that no `%` reads is a query the vendor does not explain.
-        if !read.iter().all(|r| *r) {
-            return None;
-        }
-        self.flush(&mut plain, &mut parts, call.at);
-        if parts.is_empty() {
-            parts.push(self.at(Term::text(""), call.at));
-        }
-        if parts.iter().all(|p| p.as_constant().is_some()) {
-            return Some((self.join_parts(parts, call.at), Ty::Str));
-        }
-        Some((self.with_nulls(parts, call.at), Ty::Str))
-    }
-
-    /// Parts one after another, where one may be null: that is no text at all,
-    /// a text without the part, or one with the word.
-    fn with_nulls(&self, parts: Vec<Term>, at: ByteSpan) -> Term {
-        let why = self.profile.unknown("format_missing");
-        let mut readings = vec![Term::call(
-            "concat",
-            parts.iter().map(Term::again).collect(),
-        )];
-        for null in ["", "null"] {
-            let parts = parts.iter().map(Term::again).collect();
-            readings.push(Term::call("concat", parts).with("missing", null));
-        }
-        let readings = readings
-            .into_iter()
-            .map(|r| self.at(r, at).json())
-            .collect();
-        Term::from_json(object(vec![
-            ("open", list(readings)),
-            ("id", text(&why.id)),
-            ("reason", text(&why.reason)),
-        ]))
-    }
-
-    /// A field as one `%` writes it. A value that is not what the type asks
-    /// for is missing.
-    fn formatted(&self, of: &Specifier, value: Term, numeric: bool, at: ByteSpan) -> Option<Term> {
-        let has = |flag: char| of.flags.contains(flag);
-        let ty = if numeric { Ty::Num } else { Ty::Any };
-        let whole = |value: Term| {
-            let number = self.numeric(value, ty, at);
-            let cut = Term::call("cast", vec![number])
-                .with("to", "int")
-                .with("fraction", "missing");
-            self.at(cut, at)
-        };
-        // The width counts the sign, and a module's the digits only. Blanks on
-        // the left are not a thing a module can say.
-        let padded = |of_: &Self, term: Term, signed: Option<Term>| match (of.width, signed) {
-            (None, _) => Some(term),
-            (Some(width), None) if has('0') => Some(term.with("width", width)),
-            (Some(width), Some(number)) if has('0') => {
-                let zero = of_.at(Term::constant(Constant::Int(0)), at);
-                let below = Predicate::test(number, Op::Lt, vec![zero], Truth::False);
-                let short = term.again().with("width", width.saturating_sub(1).max(1));
-                let cases = vec![(of_.at(below, at), of_.at(short, at))];
-                let long = of_.at(term.with("width", width), at);
-                Some(Term::choose(cases, Some(long)))
-            }
-            _ => None,
-        };
-        let term = match of.kind {
-            's' => {
-                // `,` groups digits, and a text has none.
-                if of.width.is_some() || of.flags.chars().any(|f| f != ',') {
-                    return None;
-                }
-                match of.precision {
-                    None => return Some(value),
-                    Some(most) => {
-                        let zero = self.at(Term::constant(Constant::Int(0)), at);
-                        let most = self.at(Term::constant(Constant::Int(most.into())), at);
-                        Term::call("substring", vec![value, zero, most]).with("unit", "utf16")
-                    }
-                }
-            }
-            'd' | 'i' if of.precision.is_none() && of.flags.chars().all(|f| ",0".contains(f)) => {
-                let term = Term::call("format_number", vec![whole(value.again())]);
-                if has(',') {
-                    if of.width.is_some() {
-                        return None;
-                    }
-                    term.with("separator", ",")
-                } else {
-                    let number = whole(value.again());
-                    padded(self, term, Some(number))?
-                }
-            }
-            'x' | 'X' if of.precision.is_none() && of.flags.chars().all(|f| f == '0') => {
-                let negative = match of.length.as_str() {
-                    "" | "l" | "ll" => "complement_64",
-                    _ => return None,
-                };
-                let term = Term::call("format_number", vec![whole(value)])
-                    .with("base", 16_u32)
-                    .with("negative", negative)
-                    .with("case", if of.kind == 'X' { "upper" } else { "lower" });
-                padded(self, term, None)?
-            }
-            _ => return None,
-        };
-        Some(self.at(term, at))
     }
 
     /// `shannonEntropy()`: the sum, over the different characters of a text,

@@ -11,7 +11,7 @@ use super::super::stages::Asked;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::orders::{all_sortable, plain, sortable};
+use super::super::stages::read::orders::{all_compared, compared_by, plain};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{self, by_field, by_fields, sorted_before, stand};
 #[cfg(verus_keep_ghost)]
@@ -264,7 +264,8 @@ pub(in crate::cql) open spec fn sorts_said(
     &&& timed ==> by.len() > 0 && by.last().field == "@timestamp"@
     &&& forall|g: Ground, row: Record, k: int|
         #![trigger sources[k](asked(g, s.query, s.cols, row)), fit(g, s, row), by[k]]
-        fit(g, s, row) && 0 <= k < by.len() && sortable(by, event_of(g, s.query, s.cols, row)) ==> {
+        fit(g, s, row) && 0 <= k < by.len() && compared_by(by, event_of(g, s.query, s.cols, row))
+            ==> {
             let has = sources[k](asked(g, s.query, s.cols, row));
             let x = event_of(g, s.query, s.cols, row)(by[k].field);
             if timed && k == by.len() - 1 {
@@ -298,7 +299,7 @@ pub(in crate::cql) proof fn lemma_keys_stand_as(
         event_of(g, s.query, s.cols, a),
         event_of(g, s.query, s.cols, b),
     ) by {
-        if sortable(by, event_of(g, s.query, s.cols, a)) && sortable(
+        if compared_by(by, event_of(g, s.query, s.cols, a)) && compared_by(
             by,
             event_of(g, s.query, s.cols, b),
         ) {
@@ -325,8 +326,8 @@ proof fn lemma_two_rows(
         by_sources(s.query, s.cols, ways, false, sources)(g, a, b),
         fit(g, s, a),
         fit(g, s, b),
-        sortable(by, event_of(g, s.query, s.cols, a)),
-        sortable(by, event_of(g, s.query, s.cols, b)),
+        compared_by(by, event_of(g, s.query, s.cols, a)),
+        compared_by(by, event_of(g, s.query, s.cols, b)),
     ensures
         sorted_before(
             profiled(g.env),
@@ -342,7 +343,7 @@ proof fn lemma_two_rows(
     hide(parts);
     hide(event_of);
     hide(fit);
-    hide(sortable);
+    hide(compared_by);
     let e = g.env;
     let left = seen(sources, asked(g, s.query, s.cols, a));
     let right = seen(sources, asked(g, s.query, s.cols, b));
@@ -428,13 +429,13 @@ pub(in crate::cql) proof fn lemma_sorts(
 )
     requires
         ways.len() == by.len(),
-        all_sortable(by, before),
+        all_compared(by, before),
         firsts(page_order(by, ways), limit)(g, before, after),
     ensures
         rows::sort(rows_asked(g), before, by, limit, after),
 {
     hide(sorted_before);
-    hide(sortable);
+    hide(compared_by);
     let (mf, tf) = (missing_first(g.env, ways), texts_first(g.env, ways));
     let is = page_order(by, ways);
     let one = |a: Event, b: Event| is(g, a, b);

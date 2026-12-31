@@ -9,7 +9,7 @@
 //! wherever the row is seen, and are the vendor's where it says nothing. The other
 //! functions are stated under `pending_holds` and not proved yet.
 
-use opentide_cql::reading::{Arg, Call, Given, Kind};
+use opentide_cql::reading::{Arg, Call, Given};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{each_once, misfits};
 use opentide_mir::spelled::characters;
@@ -79,6 +79,7 @@ macro_rules! letters {
 }
 
 pub(super) mod leaves;
+mod param;
 
 /// What is known of a call's value before there is a row: a number where the function's
 /// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
@@ -417,6 +418,62 @@ fn as_is_a_name(call: &Call) -> bool {
     matches!(of, Named::Field(_))
 }
 
+verus! {
+
+/// Whether a term is worth what an argument is, one deeper, wherever the row is seen.
+#[verifier::opaque]
+spec fn worth_arg(of: Place, term: Term, arg: Arg, depth: nat) -> bool {
+    forall|q: Asked, w: World, s: Scope| #[trigger]
+        of.sees(q, w, s) ==> worth(w, term, s, expr_arg(q, arg, depth + 1)) && one_string(
+            expr_arg(q, arg, depth + 1),
+        )
+}
+
+/// The same of each of some terms, in the order of the arguments.
+#[verifier::opaque]
+spec fn worth_args(of: Place, terms: Seq<Term>, args: Seq<Arg>, depth: nat) -> bool {
+    &&& terms.len() <= args.len()
+    &&& forall|j: int| 0 <= j < terms.len() ==> worth_arg(of, #[trigger] terms[j], args[j], depth)
+}
+
+/// The arguments that some references are to.
+spec fn args_in(parts: Seq<&Arg>) -> Seq<Arg> {
+    Seq::new(parts.len(), |j: int| *parts[j])
+}
+
+proof fn lemma_same_args(parts: Seq<&Arg>, of: Seq<Arg>)
+    requires
+        parts.map_values(|a: &Arg| *a) == of,
+    ensures
+        args_in(parts) == of,
+{
+    assert(args_in(parts) =~= of);
+}
+
+proof fn lemma_one_arg_more(of: Place, terms: Seq<Term>, args: Seq<Arg>, depth: nat, one: Term)
+    requires
+        worth_args(of, terms, args, depth),
+        terms.len() < args.len(),
+        worth_arg(of, one, args[terms.len() as int], depth),
+    ensures
+        worth_args(of, terms.push(one), args, depth),
+{
+    reveal(worth_args);
+}
+
+proof fn lemma_worth_arg(of: Place, term: Term, arg: Arg, depth: nat, q: Asked, w: World, s: Scope)
+    requires
+        worth_arg(of, term, arg, depth),
+        of.sees(q, w, s),
+    ensures
+        worth(w, term, s, expr_arg(q, arg, depth + 1)),
+        one_string(expr_arg(q, arg, depth + 1)),
+{
+    reveal(worth_arg);
+}
+
+} // verus!
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// What a function gives, where that is said here; where it is not, the call is the
@@ -576,6 +633,56 @@ impl Lowerer<'_> {
         Some(r)
     }
 
+    /// What an argument is worth, one deeper.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            worth_arg(old(self).place(*cols), r, *arg, old(self).depth as nat),
+        decreases room(old(self).depth as nat), 3nat,
+    )]
+    fn one_arg(&mut self, arg: &Arg, cols: &Columns) -> Term {
+        let r = self.part(arg, cols);
+        proof! { reveal(worth_arg); }
+        r
+    }
+
+    /// What each argument is worth, in their order.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            r@.len() == parts@.len(),
+            worth_args(old(self).place(*cols), r@, args_in(parts@), old(self).depth as nat),
+        decreases room(old(self).depth as nat), 4nat,
+    )]
+    fn each_arg(&mut self, parts: &[&Arg], cols: &Columns) -> Vec<Term> {
+        let mut terms = Vec::new();
+        let mut i = 0;
+        proof! { reveal(worth_args); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                crate::cql::steps::pending_holds(),
+                i <= parts@.len(),
+                terms@.len() == i,
+                self.as_before(*old(self)),
+                old(self).depth < DEPTH,
+                worth_args(old(self).place(*cols), terms@, args_in(parts@), old(self).depth as nat),
+            decreases parts@.len() - i
+        ))]
+        while i < parts.len() {
+            let one = self.one_arg(parts[i], cols);
+            proof! { lemma_one_arg_more(old(self).place(*cols), terms@, args_in(parts@), old(self).depth as nat, one); }
+            terms.push(one);
+            i += 1;
+        }
+        terms
+    }
+
     /// `coalesce()`: the first of the values that is there and, unless told otherwise, is
     /// not empty.
     #[verus_spec(r =>
@@ -613,52 +720,20 @@ impl Lowerer<'_> {
         if parts.is_empty() {
             return None;
         }
-        let mut terms = Vec::new();
-        let mut i = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                crate::cql::steps::pending_holds(),
-                i <= parts@.len(),
-                terms@.len() == i,
-                self.as_before(was),
-                was == *old(self),
-                was.depth < DEPTH,
-                depth == was.depth,
-                place == was.place(*cols),
-                parts@.map_values(|a: &Arg| *a) == of,
-                forall|q: Asked, w: World, s: Scope, j: int|
-                    #![trigger place.sees(q, w, s), terms@[j]]
-                    place.sees(q, w, s) && 0 <= j < i ==> worth(w, terms@[j], s, expr_arg(q, of[j], depth + 1)) && one_string(expr_arg(q, of[j], depth + 1)),
-            decreases parts@.len() - i
-        ))]
-        while i < parts.len() {
-            proof! { assert(of[i as int] == *parts@[i as int]); }
-            proof_decl! { let ghost had = terms@; }
-            let one = self.part(parts[i], cols);
-            terms.push(one);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope, j: int|
-                    #![trigger place.sees(q, w, s), terms@[j]]
-                    place.sees(q, w, s) && 0 <= j < i + 1 implies
-                    worth(w, terms@[j], s, expr_arg(q, of[j], depth + 1)) && one_string(expr_arg(q, of[j], depth + 1)) by {
-                    if j < i {
-                        assert(terms@[j] == had[j]);
-                    } else {
-                        assert(terms@[j] == one);
-                    }
-                }
-            }
-            i += 1;
-        }
+        proof! { lemma_same_args(parts@, of); }
+        let terms = self.each_arg(parts.as_slice(), cols);
+        proof! { reveal(worth_args); }
         proof_decl! { let ghost each = terms@; }
         let r = coalesced(terms, skip);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
                 (coalesce_given(q, args, depth) matches Some(v) && worth(w, r, s, v) && one_string(v)) by {
                 let values = each_value(q, of, depth);
-                assert forall|j: int| 0 <= j < each.len() implies worth(w, #[trigger] each[j], s, values[j]) by {}
+                assert forall|j: int| 0 <= j < each.len() implies worth(w, #[trigger] each[j], s, values[j]) by {
+                    lemma_worth_arg(place, each[j], of[j], depth, q, w, s);
+                }
                 assert forall|j: int| 0 <= j < values.len() implies one_string(#[trigger] values[j]) by {
-                    let _ = each[j];
+                    lemma_worth_arg(place, each[j], of[j], depth, q, w, s);
                 }
                 assert(all_worth(w, each, s, values) && strings(values));
                 assert(coalesce_given(q, args, depth) == Some(first_of(values, skip)));
@@ -745,12 +820,7 @@ impl Lowerer<'_> {
         if self.by_row(call) {
             return self.row_value(call, cols);
         }
-        let (term, ty) = match call.name.as_str() {
-            "array:length" => self.array_length(call, cols)?,
-            "concatArray" => self.concat_array(call, cols)?,
-            _ => return None,
-        };
-        Some((self.at(term, call.at), ty))
+        None
     }
 
     /// Whether the profile writes the function as one expression.
@@ -785,15 +855,6 @@ impl Lowerer<'_> {
         let of = self.signature_box(call, Why::Unsupported, cols);
         self.at(Term::boxed(of), call.at)
     }
-}
-
-/// Whether an argument is a field or a literal, which may be written twice:
-/// a call in a call would double with each level.
-pub(super) fn simple(arg: &Arg) -> bool {
-    matches!(
-        arg.expr().map(|e| &e.is),
-        Some(Kind::Text(_) | Kind::Number(_) | Kind::Bool(..) | Kind::Name(_))
-    )
 }
 
 /// Whether a character is one that a `\` makes itself.

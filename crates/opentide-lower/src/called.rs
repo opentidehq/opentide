@@ -32,7 +32,7 @@ use opentide_semantics::spelled::{inner_of, lemma_call, nth_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, ascii_upper, find, joined, split, starts};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::unicode::unicode_lower;
+use opentide_semantics::unicode::{unicode_lower, unicode_upper};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -425,6 +425,72 @@ proof fn lemma_read_full(j: formal::Json, args: formal::Json, deep: nat, f: mean
     Case::Full.lemma_reads();
     reveal(form::function_form);
     reveal(form::lower_form);
+}
+
+/// `upper` of every letter by Unicode's simple mapping.
+pub open spec fn simple_upper() -> means::Function {
+    means::Function::Upper { case: means::Choice::Set(Cased::Simple) }
+}
+
+/// What it gives.
+proof fn lemma_simple_upper(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, simple_upper(), seq![v], false, inner) == Ok::<Value, Stop>(
+            per_text(v, |s: Text| Value::Str(unicode_upper(s, false))),
+        ),
+{
+    reveal(call);
+    reveal(function);
+    lemma_has_text(v);
+    let own = seq![v].map_values(|v: Value| one(v));
+    assert(own =~= seq![one(v)]);
+    assert(own[0] == one(v));
+}
+
+/// `upper` with that case.
+proof fn lemma_simple_upper_made(first: Term, r: Term, args: Seq<Term>)
+    requires
+        first.formal() == call_json("upper"@, each(args)),
+        put_in(first.formal(), "case"@, Case::Simple.formal(), r.formal()),
+    ensures
+        made_call(r, simple_upper(), args),
+        plainly(r.formal()),
+{
+    names!();
+    letters!["case" "simple" "field" "const" "row"];
+    lemma_calls("upper"@, each(args));
+    lemma_option(first.formal(), "upper"@, each(args), "case"@, Case::Simple.formal(), r.formal());
+    lemma_plain_option(
+        first.formal(),
+        "upper"@,
+        each(args),
+        "case"@,
+        Case::Simple.formal(),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == simple_upper() && terms_say(
+        each(args),
+        xs,
+    )) by {
+        let deep = lemma_called(r.formal(), "upper"@, each(args), x);
+        lemma_read_simple_upper(r.formal(), each(args), deep, x->Call_0);
+    }
+}
+
+/// An `upper` that says `simple` is read as that.
+proof fn lemma_read_simple_upper(j: formal::Json, args: formal::Json, deep: nat, f: means::Function)
+    requires
+        calls(j, "upper"@, args),
+        form::function_form(form::readers(deep), j) == Some(f),
+    ensures
+        get(j, "case"@) == Some(formal::Json::Str("simple"@)) ==> f == simple_upper(),
+{
+    names!();
+    letters!["case" "simple"];
+    Case::Simple.lemma_reads();
+    reveal(form::function_form);
+    reveal(form::upper_form);
 }
 
 /// `lower` of every letter by Unicode's simple mapping.
@@ -1170,6 +1236,33 @@ pub fn in_simple_lower_case(of: Term) -> Term {
         assert forall|w: World, at: Scope, may: Comes| #[trigger] worth_any(w, of, at, may) implies worth_any(w, r, at, lowered_comes(w.env, may)) by {
             assert(given =~= seq![of]);
             lemma_call_worth_any(w, r, simple_lower(), false, given, at, seq![may]);
+        }
+    }
+    r
+}
+
+/// A text in Unicode's upper case, each character by its simple mapping.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, per_text(v, |s: Text| Value::Str(unicode_upper(s, false)))),
+)]
+pub fn in_simple_upper_case(of: Term) -> Term {
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let first = Term::call("upper", args);
+    proof_decl! { let ghost before = first; }
+    let r = first.with("case", Case::Simple);
+    proof! {
+        lemma_simple_upper_made(before, r, given);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, per_text(v, |s: Text| Value::Str(unicode_upper(s, false)))) by {
+            let u = per_text(v, |s: Text| Value::Str(unicode_upper(s, false)));
+            let values = seq![v];
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, simple_upper(), values, false, inner) == Ok::<Value, Stop>(u) by {
+                lemma_simple_upper(w.env, v, inner);
+            }
+            lemma_call_worth(w, r, simple_upper(), given, at, seq![v], u);
         }
     }
     r

@@ -94,8 +94,12 @@ pub open spec fn piece(p: Text, i: nat, case: Case, negated: bool) -> Option<(Pa
         },
         None => match character(p, i) {
             None => None,
-            Some((low, j)) => if here(p, j) != Some('-') {
+            // "An escaped `\` starts none in either."
+            Some((low, j)) => if here(p, j) != Some('-') || low == '\\' {
                 Some((Part { of: Chars::Range(low, low), negated: false, case }, j))
+            } else if here(p, i) == Some('\\') {
+                // "An escaped character before a `-` in a class."
+                None
             } else {
                 match character(p, j + 1) {
                     // "A range from U+0000."
