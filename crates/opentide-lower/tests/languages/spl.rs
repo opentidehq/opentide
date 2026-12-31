@@ -1008,3 +1008,20 @@ fn a_macro_or_a_subsearch_for_a_name_is_a_box() {
         assert_eq!(last["box"], command, "{search}: {last}");
     }
 }
+
+/// `count()` is `count(*)` to Splunk, a column for each field, and never `count`.
+#[test]
+fn a_function_with_nothing_in_its_parentheses_is_not_the_one_without() {
+    let module = |query: &str| lower(query, &Context::default()).unwrap().module.write();
+    for query in [
+        "index=main | stats count()",
+        "index=main | stats count() as c",
+        "index=main | stats count, count()",
+        "index=main | stats count(), count",
+    ] {
+        let of = module(query);
+        assert!(of.contains(r#""box":"stats""#), "{query}: {of}");
+    }
+    let of = module("index=main | stats count");
+    assert!(!of.contains(r#""box""#), "{of}");
+}

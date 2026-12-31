@@ -37,8 +37,7 @@
 //!   another (ten times 0.1 is not 1), and here a sum is the double nearest to the exact
 //!   one.
 //! - `count()` is `count(*)`, the values of each field in a column of its own, and with
-//!   `as` Splunk refuses it. The plain tree has it as `count`, so what is said here of
-//!   `count` is wrong of a search that writes `count()`.
+//!   `as` Splunk refuses it: a box, as every aggregate of nothing in parentheses.
 //! - `top` and `rare` also give a column `_tc`, the rows of the group, which `table`
 //!   can name.
 //! - A percentile of more than [`exact_until`] values is an estimate: any number.

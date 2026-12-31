@@ -704,7 +704,8 @@ fn same(item: &Node) -> Option<(String, String)> {
     Some(match (call.kind(), nodes(call).as_slice()) {
         (K::FUNCTION_CALL, [word, of]) if of.kind() == K::FUNCTION_CALL => (text(word), text(of)),
         (K::FUNCTION_CALL, [word, of]) => (text(word), name(of)),
-        (K::FUNCTION_CALL, [word]) => (text(word), String::new()),
+        // `count()` is `count(*)`, not `count`.
+        (K::FUNCTION_CALL, [word]) => (text(word), "*".to_owned()),
         _ => (text(call), String::new()),
     })
 }
@@ -728,7 +729,14 @@ fn aggregation(item: &Node, places: &Places<'_>) -> Option<Aggregation> {
     }
     let (function, arg) = match call.kind() {
         K::FUNCTION_CALL => match nodes(call).as_slice() {
-            [name] => (text(name), None),
+            // Splunk reads `count()` as `count(*)`: a column for each field.
+            [name] => {
+                return Some(Aggregation {
+                    function: text(name),
+                    alias: alias.map(self::name),
+                    of: Some(Reads::Other),
+                });
+            }
             [name, arg] => (text(name), Some(arg.clone())),
             _ => return None,
         },
