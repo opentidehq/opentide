@@ -1702,6 +1702,11 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
     decreases of, 4nat, 0nat,
 {
     match of.says {
+        // First, because the solver (z3 4.16.0) crashed on the check that this ends with it last.
+        Says::Not(x) => match one_test(q, *x) {
+            Some(t) => Some(under_not(t)),
+            None => None,
+        },
         Says::Compare(op, left, right) => if !(op is Eq || op is Ne) {
             None
         } else {
@@ -1766,10 +1771,6 @@ pub open spec fn one_test(q: Asked, of: Expr) -> Option<OneTest>
             )
         } else {
             None
-        },
-        Says::Not(x) => match one_test(q, *x) {
-            Some(t) => Some(under_not(t)),
-            None => None,
         },
         Says::All(parts) => if exists|i: int|
             0 <= i < parts@.len() && one_test(q, #[trigger] parts@[i]) is Some && forall|j: int|
