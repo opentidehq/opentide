@@ -4,8 +4,8 @@
 //! What is proved: an expression is read exactly when its flags are LogScale's and
 //! it refers back to no named group, its pattern is then `meaning`'s
 //! `read_pattern`, and the test holds of a value that is one string where
-//! `meaning`'s `found` says so. The numbers of named groups are claimed nothing
-//! of: their columns are a stage's matter.
+//! `meaning`'s `found` says so. The named groups are those that `meaning` counts, also
+//! of an expression that is not read.
 
 use opentide_cql::reading;
 use opentide_mir::spelled::characters;
@@ -18,7 +18,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, on_texts};
+use opentide_semantics::test::{compare, conversion, converted, on_texts};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Asks, are_flags, read_pattern as read_pattern_of, regex_matches};
 #[cfg(verus_keep_ghost)]
@@ -49,9 +49,11 @@ use super::compared::lemma_any_passes;
 #[cfg(verus_keep_ghost)]
 use super::compared::lemma_one_passes;
 #[cfg(verus_keep_ghost)]
+use super::meaning::captures::{groups_named, numbered};
+#[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, all_flags, behind, closing, found, known_flags, module_flags, name_length,
-    open_name, plain_groups, quote_ends, read_pattern, starts_insensitive,
+    self, Asked, LONGEST, all_flags, behind, closing, found, known_flags, module_flags,
+    name_length, open_name, plain_groups, quote_ends, read_pattern, starts_insensitive,
 };
 #[cfg(verus_keep_ghost)]
 use super::seen::one_string;
@@ -70,8 +72,8 @@ pub(super) struct Regexp {
 }
 
 /// Reads a pattern and its flags; `None` for one with a flag that LogScale has not,
-/// for one that refers back to a named group, which plain groups cannot say, and
-/// for one with a `(?P<name>`, which LogScale does not read.
+/// for one that refers back to a named group, which plain groups cannot say, for one
+/// that is too long, and for one with a `(?P<name>`, which LogScale does not read.
 #[verus_spec(r =>
     ensures
         r is Some <==> known_flags(flags@) && read_pattern(source@) is Some,
@@ -113,10 +115,14 @@ pub(super) fn regexp(source: &str, flags: &str) -> Option<Regexp> {
     }
     proof! { assert(flags@.take(i as int) =~= flags@); }
     let all = characters(source);
-    let inline = all.len() >= 4 && all[0] == '(' && all[1] == '?' && all[2] == 'i' && all[3] == ')';
-    let from = if inline { 4 } else { 0 };
+    if all.len() > u32::MAX as usize {
+        return None;
+    }
+    let from = after_insensitive(all.as_slice());
+    let inline = from > 0;
     proof! { assert(all@.skip(0) =~= all@); }
-    let (pattern, groups) = named_groups(all.as_slice(), from)?;
+    let (pattern, groups) = named_groups(all.as_slice(), from);
+    let pattern = pattern?;
     let module = match (lines, dot) {
         (true, true) => "ms",
         (true, false) => "m",
@@ -189,7 +195,7 @@ fn closed_at(s: &[char], start: usize, from: usize) -> Option<usize> {
         start <= s@.len(),
     ensures
         match r {
-            Some((head, at)) => start <= head <= at < s@.len()
+            Some((head, at)) => head == start + 2 && head <= at < s@.len()
                 && name_length(s@.skip(start as int)) == Some((at + 1 - start) as nat),
             None => name_length(s@.skip(start as int)) is None,
         },
@@ -255,34 +261,102 @@ fn quoted_to(s: &[char], start: usize) -> usize {
     s.len()
 }
 
-/// The pattern from a place on with `(?<name>` written `(`, and the number of each
-/// name.
+/// What a `\` begins, written as it is: where it ends, and whether it is one that is read.
+#[verus_spec(r =>
+    requires
+        i < s@.len(),
+        s@[i as int] == '\\',
+    ensures
+        i < r.0 <= s@.len(),
+        r.1 ==> behind(old(out)@, plain_groups(s@.skip(i as int), classes as nat))
+            == behind(final(out)@, plain_groups(s@.skip(r.0 as int), classes as nat)),
+        !r.1 ==> plain_groups(s@.skip(i as int), classes as nat) is None,
+        forall|n: nat| #[trigger] numbered(s@.skip(i as int), classes as nat, n)
+            == numbered(s@.skip(r.0 as int), classes as nat, n),
+)]
+fn escaped(s: &[char], i: usize, classes: usize, out: &mut String) -> (usize, bool) {
+    proof_decl! { let ghost (was, now, deep) = (out@, s@.skip(i as int), classes as nat); }
+    proof! { assert(now[0] == '\\'); }
+    if s.len() - i == 1 {
+        out.push('\\');
+        proof! {
+            assert(now =~= seq!['\\']);
+            assert(out@ =~= was + now);
+            assert(s@.skip(i + 1) =~= Seq::empty());
+            assert(out@ + Seq::<char>::empty() =~= out@);
+        }
+        return (i + 1, true);
+    }
+    let next = s[i + 1];
+    proof! { assert(now[1] == next); }
+    if next == 'Q' {
+        let end = quoted_to(s, i);
+        let quoted = text_of(s, i, end);
+        out.push_str(quoted.as_str());
+        proof! {
+            let n = end - i;
+            assert(quoted@ =~= now.take(n));
+            assert(now.skip(n) =~= s@.skip(end as int));
+            assert(out@ =~= was + now.take(n));
+            lemma_behind(was, now.take(n), plain_groups(now.skip(n), deep));
+        }
+        return (end, true);
+    }
+    out.push('\\');
+    out.push(next);
+    proof! {
+        assert(now.skip(2) =~= s@.skip(i + 2));
+        assert(out@ =~= was + now.take(2));
+        lemma_behind(was, now.take(2), plain_groups(now.skip(2), deep));
+    }
+    (i + 2, !(next == 'k' && classes == 0))
+}
+
+/// The pattern from a place on with `(?<name>` written `(`, where it is one that is
+/// read, and the number of each name.
 #[verus_spec(r =>
     requires
         from <= s@.len(),
     ensures
-        match r {
-            Some((pattern, _)) => plain_groups(s@.skip(from as int), 0) == Some(pattern@),
+        match r.0 {
+            Some(pattern) => plain_groups(s@.skip(from as int), 0) == Some(pattern@),
             None => plain_groups(s@.skip(from as int), 0) is None,
         },
+        names_fit(r.1@, numbered(s@.skip(from as int), 0, 0), s@.len() <= LONGEST),
 )]
-fn named_groups(s: &[char], from: usize) -> Option<(String, Vec<(String, u32)>)> {
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+fn named_groups(s: &[char], from: usize) -> (Option<String>, Vec<(String, u32)>) {
     let mut out = String::new();
     let mut groups = Vec::new();
+    let mut read = true;
     let mut count = 0_u32;
     let mut classes = 0_usize;
     let mut i = from;
+    proof_decl! {
+        let ghost whole = s@.skip(from as int);
+        let ghost mut had: Seq<(Text, nat)> = Seq::empty();
+        let ghost mut n: nat = 0;
+    }
     proof! {
         assert forall|t: Text| behind(Seq::empty(), Some(t)) == Some(t) by {
             assert(Seq::<char>::empty() + t =~= t);
         }
+        assert(had + numbered(whole, 0, 0) =~= numbered(whole, 0, 0));
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             from <= i <= s@.len(),
             classes <= i,
-            plain_groups(s@.skip(from as int), 0)
-                == behind(out@, plain_groups(s@.skip(i as int), classes as nat)),
+            whole == s@.skip(from as int),
+            plain_groups(whole, 0) == if read {
+                behind(out@, plain_groups(s@.skip(i as int), classes as nat))
+            } else {
+                None
+            },
+            n <= i,
+            s@.len() <= LONGEST ==> count == n,
+            names_fit(groups@, had, s@.len() <= LONGEST),
+            numbered(whole, 0, 0) == had + numbered(s@.skip(i as int), classes as nat, n),
         decreases s@.len() - i
     ))]
     while i < s.len() {
@@ -292,43 +366,12 @@ fn named_groups(s: &[char], from: usize) -> Option<(String, Vec<(String, u32)>)>
             assert(now[0] == c);
             assert(now.skip(1) =~= s@.skip(i + 1));
         }
-        if c == '\\' && i + 1 < s.len() && s[i + 1] == 'Q' {
-            let end = quoted_to(s, i);
-            let quoted = text_of(s, i, end);
-            out.push_str(quoted.as_str());
-            proof! {
-                let n = end - i;
-                assert(quoted@ =~= now.take(n));
-                assert(now.skip(n) =~= s@.skip(end as int));
-                assert(out@ =~= was + now.take(n));
-                lemma_behind(was, now.take(n), plain_groups(now.skip(n), deep));
+        if c == '\\' {
+            let (to, known) = escaped(s, i, classes, &mut out);
+            if !known {
+                read = false;
             }
-            i = end;
-        } else if c == '\\' {
-            out.push(c);
-            if i + 1 == s.len() {
-                proof! {
-                    assert(now =~= seq![c]);
-                    assert(out@ =~= was + now);
-                    assert(s@.skip(i + 1) =~= Seq::empty());
-                }
-                i += 1;
-                proof! { assert(behind(out@, plain_groups(s@.skip(i as int), classes as nat)) == Some(was + now)) by {
-                    assert(out@ + Seq::<char>::empty() =~= out@);
-                } }
-                continue;
-            }
-            let next = s[i + 1];
-            if next == 'k' && classes == 0 {
-                return None;
-            }
-            out.push(next);
-            proof! {
-                assert(now.skip(2) =~= s@.skip(i + 2));
-                assert(out@ =~= was + now.take(2));
-                lemma_behind(was, now.take(2), plain_groups(now.skip(2), deep));
-            }
-            i += 2;
+            i = to;
         } else {
             out.push(c);
             let mut after = i + 1;
@@ -338,14 +381,27 @@ fn named_groups(s: &[char], from: usize) -> Option<(String, Vec<(String, u32)>)>
                 classes = classes.saturating_sub(1);
             } else if c == '(' && classes == 0 {
                 if s.len() - i > 3 && s[i + 1] == '?' && s[i + 2] == 'P' && s[i + 3] == '<' {
-                    return None;
+                    read = false;
                 }
                 if let Some((head, at)) = name_at(s, i + 1) {
                     count = count.saturating_add(1);
-                    groups.push((text_of(s, head, at), count));
+                    let name = text_of(s, head, at);
+                    proof! {
+                        let one = (name@, n + 1);
+                        let rest = now.skip(1);
+                        assert(name@ =~= rest.subrange(2, at - i - 1));
+                        assert(rest.skip(at - i) =~= s@.skip(at + 1));
+                        let more = numbered(s@.skip(at + 1), 0, n + 1);
+                        assert(numbered(now, 0, n) == seq![one] + more);
+                        assert(had + (seq![one] + more) =~= had.push(one) + more);
+                        had = had.push(one);
+                        n = n + 1;
+                    }
+                    groups.push((name, count));
                     after = at + 1;
                 } else if !(i + 1 < s.len() && s[i + 1] == '?') {
                     count = count.saturating_add(1);
+                    proof! { n = n + 1; }
                 }
             }
             proof! {
@@ -359,8 +415,48 @@ fn named_groups(s: &[char], from: usize) -> Option<(String, Vec<(String, u32)>)>
     proof! {
         assert(s@.skip(i as int) =~= Seq::empty());
         assert(out@ + Seq::<char>::empty() =~= out@);
+        assert(had + Seq::<(Text, nat)>::empty() =~= had);
     }
-    Some((out, groups))
+    (if read { Some(out) } else { None }, groups)
+}
+
+/// The names of the groups of an expression as the query writes it, also of one that is
+/// not read.
+#[verus_spec(r =>
+    ensures
+        r@.len() == groups_named(source@).len(),
+        forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i])@ == groups_named(source@)[i].0,
+)]
+pub(super) fn group_names(source: &str) -> Vec<String> {
+    let all = characters(source);
+    let from = after_insensitive(all.as_slice());
+    let (_, groups) = named_groups(all.as_slice(), from);
+    proof! { assert(all@.skip(0) =~= all@); }
+    let mut names: Vec<String> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == groups@,
+            names@.len() == it.index@,
+            forall|i: int| 0 <= i < names@.len() ==> (#[trigger] names@[i])@ == groups@[i].0@,
+    ))]
+    for (name, _) in groups {
+        names.push(name);
+    }
+    names
+}
+
+/// How long the `(?i)` is that an expression begins with.
+#[verus_spec(r =>
+    ensures
+        r == if starts_insensitive(all@) { 4int } else { 0 },
+        r <= all@.len(),
+)]
+fn after_insensitive(all: &[char]) -> usize {
+    if all.len() >= 4 && all[0] == '(' && all[1] == '?' && all[2] == 'i' && all[3] == ')' {
+        4
+    } else {
+        0
+    }
 }
 
 /// The pattern and flags of a regex literal.
@@ -499,7 +595,21 @@ pub(super) open spec fn open_case(name: Text, of: Choice<Case>) -> bool {
 pub(super) open spec fn reads(re: Regexp, pattern: Text, flags: Text) -> bool {
     &&& read_pattern(pattern) == Some(re.pattern@)
     &&& same_flags(re.flags@, module_flags(flags))
+    &&& forall|i: int|
+        0 <= i < re.flags@.len() ==> (#[trigger] re.flags@[i] == 's' || re.flags@[i] == 'm')
     &&& re.insensitive == all_flags(pattern, flags).contains('i')
+    &&& names_fit(re.groups@, groups_named(pattern), true)
+}
+
+/// Whether groups are these by name, and by number where they are `counted`.
+pub(super) open spec fn names_fit(
+    of: Seq<(String, u32)>,
+    to: Seq<(Text, nat)>,
+    counted: bool,
+) -> bool {
+    &&& of.len() == to.len()
+    &&& forall|i: int|
+        0 <= i < of.len() ==> (#[trigger] of[i]).0@ == to[i].0 && (counted ==> of[i].1 == to[i].1)
 }
 
 /// Whether an expression finds something in an element of a value.
@@ -604,6 +714,86 @@ spec fn flags_of(op: means::Op) -> Text {
     }
 }
 
+/// Two values read as texts, of which the second is one.
+proof fn lemma_as_texts(op: means::Op, a: Value, pattern: Text)
+    requires
+        op is Regex,
+        one(a) == a,
+        !(a is Missing),
+    ensures
+        converted(conversion(op, Some(As::Str)), a, Value::Str(pattern)) == match as_text(a) {
+            Some(s) => Some((Value::Str(s), Value::Str(pattern))),
+            None => None,
+        },
+{
+    hide(opentide_semantics::text::read_number);
+    assert(as_text(Value::Str(pattern)) == Some(pattern));
+}
+
+/// What the operator on two texts says.
+proof fn lemma_on_regex(
+    e: opentide_semantics::env::Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    s: Text,
+    pattern: Text,
+)
+    requires
+        op matches means::Op::Regex(d, _, span) && d == means::Choice::Set(Dialect::Java) && span
+            == means::Choice::Set(Span::Part),
+    ensures
+        (on_texts(e, own, op, case, s, pattern) is True) == (regex_matches(
+            Dialect::Java,
+            pattern,
+            flags_of(op),
+            case,
+            Asks::Part,
+            s,
+        ) matches Some(of) && of.len() > 0),
+{
+    hide(regex_matches);
+    reveal(on_texts);
+}
+
+/// The definition compares the text of a value by the operator on texts.
+proof fn lemma_compared_as_texts(
+    e: opentide_semantics::env::Env,
+    own: Map<Text, Text>,
+    op: means::Op,
+    case: Case,
+    v: Value,
+    pattern: Text,
+)
+    requires
+        op is Regex,
+    ensures
+        compare(e, own, asking(op, case, Some(As::Str)), v, Value::Str(pattern)) == match as_text(
+            v,
+        ) {
+            Some(s) => on_texts(e, own, op, case, s, pattern),
+            None => opentide_semantics::truth::Truth::Unknown,
+        },
+{
+    hide(opentide_semantics::text::read_number);
+    hide(opentide_semantics::value::keys);
+    hide(opentide_semantics::value::key);
+    hide(opentide_semantics::test::in_network);
+    hide(opentide_semantics::test::folded);
+    hide(converted);
+    reveal(compare);
+    opentide_semantics::value::lemma_one_is_settled(v);
+    let a = one(v);
+    let asked = asking(op, case, Some(As::Str));
+    assert(as_text(a) == as_text(v));
+    assert(one(Value::Str(pattern)) == Value::Str(pattern));
+    assert(asked.op == op && opentide_semantics::env::taken(e, asked.case) == case);
+    assert(opentide_semantics::env::taken_if(e, asked.convert) == Some(As::Str));
+    if !(a is Missing) {
+        lemma_as_texts(op, a, pattern);
+    }
+}
+
 /// A regular expression is found in a value's text as the definition's operator
 /// says.
 proof fn lemma_regex_compare(
@@ -628,10 +818,12 @@ proof fn lemma_regex_compare(
             s,
         ) matches Some(of) && of.len() > 0)),
 {
-    reveal(on_texts);
-    reveal(compare);
-    opentide_semantics::value::lemma_one_is_settled(v);
-    assert(as_text(Value::Str(pattern)) == Some(pattern));
+    hide(regex_matches);
+    hide(compare);
+    lemma_compared_as_texts(e, own, op, case, v, pattern);
+    if let Some(s) = as_text(v) {
+        lemma_on_regex(e, own, op, case, s, pattern);
+    }
 }
 
 } // verus!

@@ -10,7 +10,7 @@ use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Scope};
+use opentide_semantics::env::{Env, Scope, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -35,18 +35,22 @@ use super::NEST;
 #[cfg(verus_keep_ghost)]
 use super::boxes::simple;
 #[cfg(verus_keep_ghost)]
-use super::compare::{sided, single};
+use super::compare::{
+    known_alike, lemma_no_letters, lemma_same_enum, letters_ready, sided, single,
+};
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered_plain, gives_truth, ready};
 #[cfg(verus_keep_ghost)]
-use super::fits::fits;
+use super::fits::{fits, lemma_fits_fewer};
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
-use super::meaning::asked::Asked;
+use super::kinds::{case_in, case_taken, is_read};
+#[cfg(verus_keep_ghost)]
+use super::meaning::asked::{Asked, Typing};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    atom, cell, column_type, column_within, depth_limit, eaches, eaches_of, found_among, holds,
-    member, tested as holds_tested, typing, value_in as meant,
+    atom, case_of_sides, cell, column_type, column_within, depth_limit, eaches, eaches_of,
+    found_among, holds, member, tested as holds_tested, typing, value_in as meant,
 };
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
@@ -128,17 +132,15 @@ impl Lowering<'_, '_> {
             _ => return self.boxed_truth(expr, ctx),
         };
         let nocase = *nocase;
-        let case = match self.typed(left) {
-            Typed::Text => self.case_of(nocase, None),
-            Typed::Plain | Typed::Enum(_) => None,
-        };
+        // An enum is its value, whatever the letters of its name.
+        let kept = !matches!(self.typed(left), Typed::Text);
         let value = self.value(left, ctx, depth + 1);
         proof_decl! { let ghost told = value; }
         let how = Asks {
             within: *within,
             settled,
             nocase,
-            case,
+            kept,
         };
         let meets = self.row_test(how, &name, &column, at);
         proof_decl! { let ghost test = meets; }
@@ -173,11 +175,12 @@ impl Lowering<'_, '_> {
                     assert(worth(w, told, s, v));
                     let (table, column) = looked_in(*right)->0;
                     let as_type = taken_within(w.env, *within, settled, table, column);
-                    let of = |row: Record| finds(w, as_type, v, column, row);
+                    let case = letters(how, self.search, w.env);
+                    let of = |row: Record| finds(w, as_type, v, column, row, case);
                     assert(passes_rows(w, test, v, of)) by {
                         assert forall|here: Scope| here.params.contains_pair("v"@, v)
                             implies #[trigger] true_when(w, test, here, of(here.row)) by {
-                            assert(true_when(w, test, here, finds(w, as_type, v, column, here.row)));
+                            assert(true_when(w, test, here, finds(w, as_type, v, column, here.row, case)));
                         }
                     }
                     let n = many(w, table, of);
@@ -189,7 +192,14 @@ impl Lowering<'_, '_> {
                         }
                     }
                     lemma_holds_in(q, *expr, depth as nat);
-                    lemma_any_found(w, q, *expr, v, of);
+                    lemma_any_found(w, q, *expr, v, of, case);
+                    lemma_fits_fewer(*old(self), *self, ctx, q, w, s);
+                    lemma_same_enum(*old(self), ctx, q, w, s, *left);
+                    lemma_no_letters(*old(self), ctx, q, w, s, *left);
+                    let asked = case_of_sides(q, nocase, typing(q, *left), Typing::Unknown);
+                    if case != asked {
+                        lemma_without_letters(q, *within, one(v), *right, case, asked);
+                    }
                     assert(settled == (right.is is List));
                 }
             }
@@ -201,29 +211,36 @@ impl Lowering<'_, '_> {
     /// has in the column.
     #[verus_spec(r =>
         ensures
-            how.case is None && !how.nocase && !self.search && self.profile.says().language == "yaral"@
-                ==> forall|w: World, here: Scope, own: Given|
-                #![trigger true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row))]
+            self.profile.says().language == "yaral"@ ==> forall|w: World, here: Scope, own: Given|
+                #![trigger true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row, letters(how, self.search, w.env)))]
                 here.params.contains_pair("v"@, own)
-                    ==> true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row)),
+                    ==> true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row, letters(how, self.search, w.env))),
     )]
     fn row_test(&self, how: Asks, table: &str, column: &str, at: ByteSpan) -> Predicate {
         let Asks {
-            within,
-            settled,
-            nocase,
-            case,
+            within, settled, ..
         } = how;
         match within {
             Within::Cidr => self.compared_with(Op::Cidr, column, at),
-            Within::Regex => self.compared_with(self.found(nocase), column, at),
+            Within::Regex => self.compared_with(self.found(how), column, at),
             Within::Plain => {
-                let equal = self.compared_with(Op::Eq(case), column, at);
+                let case = self.letters(how);
+                proof_decl! { let ghost chosen = case; }
+                let op = Op::Eq(case);
+                proof! {
+                    Case::Exact.lemma_reads();
+                    if self.profile.says().language == "yaral"@ {
+                        assert forall|e: Env| #[trigger] asks(op, Within::Plain, e, letters(how, self.search, e)) by {
+                            assert(is_read(chosen) ==> case_taken(chosen, e) == letters(how, self.search, e));
+                        }
+                    }
+                }
+                let equal = self.compared_with(op, column, at);
                 if settled {
                     return equal;
                 }
                 let network = self.compared_with(Op::Cidr, column, at);
-                let pattern = self.compared_with(self.found(nocase), column, at);
+                let pattern = self.compared_with(self.found(how), column, at);
                 proof_decl! { let ghost tests = (equal, network, pattern); }
                 // Each column has a type of its own.
                 let mut why = self.profile.unknown("column_type");
@@ -236,19 +253,20 @@ impl Lowering<'_, '_> {
                 let made = one_of(&why, [equal, network, pattern]);
                 let r = made.at(self.session.place(at), self.session.via());
                 proof! {
-                    if how.case is None && !how.nocase && !self.search && self.profile.says().language == "yaral"@ {
+                    if self.profile.says().language == "yaral"@ {
                         reveal_strlit("column_type");
                         reveal_strlit("yaral");
                         reveal_strlit("yaral:column_type:");
                         assert(why.name() =~= column_type(table@, column@));
                         assert forall|w: World, here: Scope, own: Given|
-                            #![trigger true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row))]
+                            #![trigger true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row, letters(how, self.search, w.env)))]
                             here.params.contains_pair("v"@, own)
-                                implies true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row)) by {
+                                implies true_when(w, r, here, finds(w, taken_within(w.env, how.within, how.settled, table@, column@), own, column@, here.row, letters(how, self.search, w.env))) by {
+                            let case = letters(how, self.search, w.env);
                             let hold = seq![
-                                finds(w, Within::Plain, own, column@, here.row),
-                                finds(w, Within::Cidr, own, column@, here.row),
-                                finds(w, Within::Regex, own, column@, here.row),
+                                finds(w, Within::Plain, own, column@, here.row, case),
+                                finds(w, Within::Cidr, own, column@, here.row, case),
+                                finds(w, Within::Regex, own, column@, here.row, case),
                             ];
                             assert(true_when(w, tests.0, here, hold[0]));
                             assert(true_when(w, tests.1, here, hold[1]));
@@ -266,13 +284,30 @@ impl Lowering<'_, '_> {
         }
     }
 
+    /// The letter case that the value and a row are compared by.
+    #[verus_spec(r =>
+        ensures
+            self.profile.says().language == "yaral"@ && is_read(r) ==> forall|e: Env| #[trigger]
+                case_taken(r, e) == letters(how, self.search, e),
+    )]
+    fn letters(&self, how: Asks) -> Option<Choice<Case>> {
+        if how.kept {
+            None
+        } else {
+            self.case_of(how.nocase, None)
+        }
+    }
+
     /// The operator that finds a pattern.
     #[verus_spec(r =>
         ensures
-            !nocase && !self.search ==> asks(r, Within::Regex),
+            self.profile.says().language == "yaral"@ ==> forall|e: Env| #[trigger]
+                asks(r, Within::Regex, e, letters(how, self.search, e)),
     )]
-    fn found(&self, nocase: bool) -> Op {
-        let case = match self.case_of(nocase, None) {
+    fn found(&self, how: Asks) -> Op {
+        let case = self.letters(how);
+        proof_decl! { let ghost chosen = case; }
+        let case = match case {
             Some(case) => case,
             None => Choice::of(Case::Exact),
         };
@@ -285,16 +320,27 @@ impl Lowering<'_, '_> {
             Dialect::Re2.lemma_reads();
             Span::Part.lemma_reads();
         }
-        Op::Regex(case, Dialect::Re2, "", Span::Part)
+        proof_decl! { let ghost written = case; }
+        let r = Op::Regex(case, Dialect::Re2, "", Span::Part);
+        proof! {
+            if self.profile.says().language == "yaral"@ {
+                assert forall|e: Env| #[trigger] asks(r, Within::Regex, e, letters(how, self.search, e)) by {
+                    assert(case_taken(chosen, e) == case_taken(chosen, e));
+                    assert(is_read(chosen) ==> case_taken(chosen, e) == letters(how, self.search, e));
+                    assert(is_read(chosen) || chosen == Some(written));
+                }
+            }
+        }
+        r
     }
 
     /// The value that is passed in, compared with what a row has in a column.
     #[verus_spec(r =>
         ensures
-            forall|w: World, here: Scope, own: Given, within: Within|
-                #![trigger true_when(w, r, here, finds(w, within, own, column@, here.row))]
-                asks(op, within) && here.params.contains_pair("v"@, own)
-                    ==> true_when(w, r, here, finds(w, within, own, column@, here.row)),
+            forall|w: World, here: Scope, own: Given, within: Within, case: Case|
+                #![trigger true_when(w, r, here, finds(w, within, own, column@, here.row, case))]
+                asks(op, within, w.env, case) && here.params.contains_pair("v"@, own)
+                    ==> true_when(w, r, here, finds(w, within, own, column@, here.row, case)),
     )]
     fn compared_with(&self, op: Op, column: &str, at: ByteSpan) -> Predicate {
         let given = Term::param("v");
@@ -316,10 +362,10 @@ impl Lowering<'_, '_> {
         let made = tested(given, op, values, how);
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
-            assert forall|w: World, here: Scope, own: Given, within: Within|
-                #![trigger true_when(w, r, here, finds(w, within, own, column@, here.row))]
-                asks(op, within) && here.params.contains_pair("v"@, own)
-                    implies true_when(w, r, here, finds(w, within, own, column@, here.row)) by {
+            assert forall|w: World, here: Scope, own: Given, within: Within, case: Case|
+                #![trigger true_when(w, r, here, finds(w, within, own, column@, here.row, case))]
+                asks(op, within, w.env, case) && here.params.contains_pair("v"@, own)
+                    implies true_when(w, r, here, finds(w, within, own, column@, here.row, case)) by {
                 let u = one(column_of(Given::Map(here.row), column@));
                 assert forall|x: means::Term| #[trigger] says_term(first.formal(), x) implies gives(w, x, here, own) by {
                     lemma_dressed_term(first.formal(), bare_given.formal(), x);
@@ -331,7 +377,7 @@ impl Lowering<'_, '_> {
                 }
                 assert(worth(w, first, here, own));
                 assert(worth(w, second, here, u));
-                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, here, finds(w, within, own, column@, here.row)) by {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, here, finds(w, within, own, column@, here.row, case)) by {
                     lemma_dressed(r.formal(), made.formal(), p);
                     let t = p->Test_0;
                     Case::Exact.lemma_reads();
@@ -349,6 +395,7 @@ impl Lowering<'_, '_> {
 
 /// How `in` compares.
 #[verus_verify]
+#[derive(Clone, Copy)]
 struct Asks {
     /// What is written before the list.
     within: Within,
@@ -356,8 +403,9 @@ struct Asks {
     settled: bool,
     /// Whether `nocase` is written.
     nocase: bool,
-    /// The letter case of an equality.
-    case: Option<Choice<Case>>,
+    /// Whether letter case is kept, whatever is written: the value is an enum, or has
+    /// no letters.
+    kept: bool,
 }
 
 /// One of three tests, where the query does not say which.
@@ -411,24 +459,24 @@ pub(super) open spec fn looked_in(right: Part) -> Option<(Text, Text)> {
     }
 }
 
-/// Whether [`Lowering::within_list`] is proved of a part: `in` without `nocase`, of
+/// Whether [`Lowering::within_list`] is proved of a part: `in` of
 /// a side that a proved comparison has too and whose value is proved, and a list or a
 /// column of a data table.
 pub(super) open spec fn covered(part: Part, depth: nat) -> bool {
-    part.is matches Kind::In(left, _, right, nocase) && {
-        &&& !nocase
+    part.is matches Kind::In(left, _, right, _) && {
         &&& simple(part)
         &&& sided(*left) && covered_plain(*left, depth + 1)
         &&& looked_in(*right) is Some
     }
 }
 
-/// What `in` needs beside what its left side needs: it is not in a search, whose
-/// setting may ignore case; the side has one value; and each row of the list has
-/// one, or none.
+/// What `in` needs beside what its left side needs: what ignoring case needs
+/// ([`letters_ready`]); the side has one value, and a type that both know; and each row
+/// of the list has one, or none.
 pub(super) open spec fn list_ready(l: Lowering, q: Asked, part: Part, depth: nat) -> bool {
-    part.is matches Kind::In(left, _, right, _) ==> {
-        &&& !l.search
+    part.is matches Kind::In(left, _, right, nocase) ==> {
+        &&& letters_ready(l, q, *left, *right, depth, nocase)
+        &&& known_alike(l, q, *left)
         &&& single(meant(q, *left, depth + 1, None))
         &&& looked_in(*right) matches Some((table, column)) ==> forall|i: int|
             0 <= i < (q.env.references)(table).len() ==> single(
@@ -464,11 +512,20 @@ spec fn op_of(within: Within) -> means::Op {
     }
 }
 
-/// Whether an operator compares so, letter case kept.
-spec fn asks(op: Op, within: Within) -> bool {
+/// The letter case that a value and a row are compared by.
+spec fn letters(how: Asks, search: bool, e: Env) -> Case {
+    if how.kept {
+        Case::Exact
+    } else {
+        case_in(e, search, how.nocase)
+    }
+}
+
+/// Whether an operator compares so, by this letter case.
+spec fn asks(op: Op, within: Within, e: Env, by: Case) -> bool {
     forall|o: means::Op, case: means::Choice<Case>| #[trigger]
-        op_says(op, o) && #[trigger] case_says(op, case) ==> o == op_of(within) && case
-            == means::Choice::Set(Case::Exact)
+        op_says(op, o) && #[trigger] case_says(op, case) ==> o == op_of(within) && (within
+            == Within::Cidr || taken(e, case) == by)
 }
 
 /// How the test of a row is put together: what is undecided finds nothing.
@@ -477,12 +534,12 @@ spec fn usual() -> How {
 }
 
 /// Whether the test of a row finds a value in what the row has in a column.
-spec fn finds(w: World, within: Within, own: Given, column: Text, row: Record) -> bool {
+spec fn finds(w: World, within: Within, own: Given, column: Text, row: Record, case: Case) -> bool {
     passes(
         w.env,
         w.module.tokenizers,
         op_of(within),
-        Case::Exact,
+        case,
         usual(),
         own,
         seq![one(column_of(Given::Map(row), column))],
@@ -501,18 +558,20 @@ proof fn lemma_column_gives(w: World, x: means::Term, at: Scope, name: Text)
 }
 
 /// The test of one value with one cell says what `in` means of them.
-proof fn lemma_cell_passes(e: Env, own: Map<Text, Text>, within: Within, v: Given, u: Given)
+proof fn lemma_cell_passes(
+    e: Env,
+    own: Map<Text, Text>,
+    within: Within,
+    v: Given,
+    u: Given,
+    case: Case,
+)
     requires
         single(v),
         single(u),
         u == one(u),
     ensures
-        passes(e, own, op_of(within), Case::Exact, usual(), v, seq![u]) == member(
-            within,
-            one(v),
-            u,
-            Case::Exact,
-        ),
+        passes(e, own, op_of(within), case, usual(), v, seq![u]) == member(within, one(v), u, case),
 {
     let values = seq![u];
     lemma_one_is_settled(v);
@@ -521,33 +580,31 @@ proof fn lemma_cell_passes(e: Env, own: Map<Text, Text>, within: Within, v: Give
     assert(values[0] == u);
     assert(listed(one(v)) =~= seq![one(v)]);
     assert(listed(one(v))[0] == one(v));
-    let said = compare(e, own, asking(op_of(within), Case::Exact, None), one(v), u);
+    let said = compare(e, own, asking(op_of(within), case, None), one(v), u);
     reveal(compare);
     reveal(on_texts);
-    assert(said is True == member(within, one(v), u, Case::Exact));
+    assert(said is True == member(within, one(v), u, case));
 }
 
-/// The meaning of `in` in a rule: whether the value is among those of the list.
+/// The meaning of `in`: whether the value is among those of the list.
 #[verifier::spinoff_prover]
 proof fn lemma_holds_in(q: Asked, part: Part, depth: nat)
     requires
         covered(part, depth),
         depth < depth_limit(),
-        !q.search,
     ensures
-        part.is matches Kind::In(left, within, right, _) && found_among(
+        part.is matches Kind::In(left, within, right, nocase) && found_among(
             q,
             within,
             one(meant(q, *left, depth + 1, None)),
             right.is,
-            Case::Exact,
+            case_of_sides(q, nocase, typing(q, *left), Typing::Unknown),
         ) == Some(holds(q, part, depth)),
 {
     hide(simple);
     hide(covered_plain);
-    hide(typing);
     hide(found_among);
-    if let Kind::In(left, within, right, _) = part.is {
+    if let Kind::In(left, within, right, nocase) = part.is {
         assert(holds(q, part, depth) == atom(q, part, depth, None)) by {
             reveal_with_fuel(holds, 3);
             reveal_with_fuel(holds_tested, 3);
@@ -559,7 +616,7 @@ proof fn lemma_holds_in(q: Asked, part: Part, depth: nat)
             within,
             one(meant(q, *left, depth + 1, None)),
             right.is,
-            Case::Exact,
+            case_of_sides(q, nocase, typing(q, *left), Typing::Unknown),
         ) is Some) by {
             reveal(found_among);
         }
@@ -567,8 +624,40 @@ proof fn lemma_holds_in(q: Asked, part: Part, depth: nat)
     }
 }
 
+/// A value that is no text is found by any letter case where it is by another.
+proof fn lemma_without_letters(q: Asked, within: Within, v: Given, right: Part, c: Case, d: Case)
+    requires
+        v == one(v),
+        !(v is Str),
+    ensures
+        found_among(q, within, v, right.is, c) == found_among(q, within, v, right.is, d),
+{
+    assert forall|by: Within, u: Given| #[trigger] member(by, v, u, c) == member(by, v, u, d) by {}
+    if let Some((table, column)) = looked_in(right) {
+        let rows = (q.env.references)(table);
+        let by = if right.is is Column {
+            column_within(q, within, table, column)
+        } else {
+            within
+        };
+        assert forall|i: int| 0 <= i < rows.len() implies member(
+            by,
+            v,
+            cell(#[trigger] rows[i], column),
+            c,
+        ) == member(by, v, cell(rows[i], column), d) by {}
+    }
+}
+
 /// Some row of the table passes exactly when the value is among those of the list.
-proof fn lemma_any_found(w: World, q: Asked, part: Part, v: Given, of: spec_fn(Record) -> bool)
+proof fn lemma_any_found(
+    w: World,
+    q: Asked,
+    part: Part,
+    v: Given,
+    of: spec_fn(Record) -> bool,
+    case: Case,
+)
     requires
         q.env == w.env,
         single(v),
@@ -582,6 +671,7 @@ proof fn lemma_any_found(w: World, q: Asked, part: Part, v: Given, of: spec_fn(R
                     v,
                     column,
                     row,
+                    case,
                 )
             &&& forall|i: int|
                 0 <= i < (q.env.references)(table).len() ==> single(
@@ -590,9 +680,7 @@ proof fn lemma_any_found(w: World, q: Asked, part: Part, v: Given, of: spec_fn(R
         }),
     ensures
         part.is matches Kind::In(_, within, right, _) && (looked_in(*right) matches Some((table, _))
-            && found_among(q, within, one(v), right.is, Case::Exact) == Some(
-            many(w, table, of) > 0,
-        )),
+            && found_among(q, within, one(v), right.is, case) == Some(many(w, table, of) > 0)),
 {
     if let Kind::In(_, within, right, _) = part.is {
         let (table, column) = looked_in(*right)->0;
@@ -605,25 +693,25 @@ proof fn lemma_any_found(w: World, q: Asked, part: Part, v: Given, of: spec_fn(R
             as_type,
             one(v),
             cell(rows[i], column),
-            Case::Exact,
+            case,
         ) by {
             assert(kept[i] == stored(rows[i]));
             let u = cell(rows[i], column);
             assert(single(u));
             lemma_one_is_settled(column_of(Given::Map(stored(rows[i])), column));
-            lemma_cell_passes(w.env, w.module.tokenizers, as_type, v, u);
+            lemma_cell_passes(w.env, w.module.tokenizers, as_type, v, u, case);
         }
         if many(w, table, of) > 0 {
             let i = choose|i: int| 0 <= i < kept.len() && #[trigger] of(kept[i]);
-            assert(member(as_type, one(v), cell(rows[i], column), Case::Exact));
+            assert(member(as_type, one(v), cell(rows[i], column), case));
         }
-        if found_among(q, within, one(v), right.is, Case::Exact) == Some(true) {
+        if found_among(q, within, one(v), right.is, case) == Some(true) {
             let i = choose|i: int|
                 0 <= i < rows.len() && member(
                     as_type,
                     one(v),
                     cell(#[trigger] rows[i], column),
-                    Case::Exact,
+                    case,
                 );
             assert(of(kept[i]));
         }
