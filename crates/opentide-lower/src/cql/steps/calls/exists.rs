@@ -1,0 +1,610 @@
+//! `array:exists()`: whether some element of an array passes a pipeline of filters.
+//!
+//! What is proved: its predicate holds of a row where `meaning`'s `exists_said` says so.
+//! The element goes by the name that the query gives it, in the module as in the
+//! meaning, and each filter of the condition is the one that a stage of its kind is
+//! proved to be.
+// A glob: the imports of `calls` are those of the ghost build too, which clippy does not see.
+#[allow(clippy::wildcard_imports)]
+use super::*;
+
+use opentide_cql::reading::{Kind, Stage as Written, Step};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+
+#[cfg(verus_keep_ghost)]
+use crate::made::says;
+#[cfg(verus_keep_ghost)]
+use crate::placed::each_when;
+#[cfg(verus_keep_ghost)]
+use crate::told::{alike, lemma_literal_tells, lemma_present_tells, tells, true_when, worth};
+use crate::words::Truth;
+
+#[cfg(verus_keep_ghost)]
+use super::super::super::DEPTH;
+#[cfg(verus_keep_ghost)]
+use super::super::super::among::{Holding, all_there, asks_each, some_element};
+use super::super::super::expr::filters;
+#[cfg(verus_keep_ghost)]
+use super::super::super::filter::lemma_connected;
+#[cfg(verus_keep_ghost)]
+use super::super::super::meaning::{
+    array_name, bound as bound_to, element, exists_said, literal_of, passed_by, passes_condition,
+    pipeline_holds, some_meets, step_holds,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::super::passing::{always, lemma_binds, passes_as};
+#[cfg(verus_keep_ghost)]
+use super::super::super::seen::{Place, one_string};
+use super::super::given;
+#[cfg(verus_keep_ghost)]
+use super::passed::{adds_groups, tells_of};
+
+verus! {
+
+/// The parameters of `array:exists()`, by the names that its page gives.
+proof fn lemma_parameters()
+    ensures
+        meaning::is_parameter("array:exists"@, "array"@),
+        meaning::is_parameter("array:exists"@, "condition"@),
+        meaning::is_parameter("array:exists"@, "var"@),
+{
+    reveal_strlit("test");
+    reveal_strlit("in");
+    reveal_strlit("cidr");
+    reveal_strlit("wildcard");
+    reveal_strlit("regex");
+    reveal_strlit("text:contains");
+    reveal_strlit("text:startsWith");
+    reveal_strlit("text:endsWith");
+    reveal_strlit("array:contains");
+    reveal_strlit("array:regex");
+    reveal_strlit("array:exists");
+    assert("in"@.len() == 2 && "test"@.len() == 4 && "cidr"@.len() == 4 && "wildcard"@.len() == 8
+        && "regex"@.len() == 5 && "text:contains"@.len() == 13 && "text:startsWith"@.len() == 15
+        && "text:endsWith"@.len() == 13 && "array:contains"@.len() == 14 && "array:regex"@.len()
+        == 11 && "array:exists"@.len() == 12);
+}
+
+/// The columns that the condition of an element sees.
+spec fn inside(of: Place, var: Text) -> Place {
+    Place {
+        cols: Layout {
+            elements: of.cols.elements.insert(var, var),
+            around: of.cols.around.push(var),
+            event: meaning::Event::Lost,
+            ..of.cols
+        },
+        ..of
+    }
+}
+
+/// What the condition asks of an element is asked of it at its place in the module.
+proof fn lemma_inside(
+    of: Place,
+    q: Asked,
+    w: World,
+    s: Scope,
+    here: Scope,
+    i: nat,
+    var: Text,
+    u: Value,
+)
+    requires
+        of.sees(q, w, s),
+        alike(here, s),
+        one_string(u),
+        forall|other: Text| #[trigger]
+            of.cols.elements.contains_key(other) && other != var ==> of.cols.elements[other] != var,
+    ensures
+        inside(of, var).sees(bound_to(q, var, u), w, here.element(i, var, u)),
+{
+    let (to, at) = (bound_to(q, var, u), here.element(i, var, u));
+    assert forall|name: Text| meaning::read(to, name) == #[trigger] meaning::read(q, name) by {}
+    assert forall|name: Text| #[trigger] to.cols.elements.contains_key(name) implies {
+        let of_it = to.cols.elements[name];
+        to.held.contains_key(of_it) && at.elements.contains_key(of_it) && at.elements[of_it]
+            == to.held[of_it] && one_string(to.held[of_it])
+    } by {
+        if name != var {
+            assert(q.cols.elements.contains_key(name));
+        }
+    }
+}
+
+/// Whether some element meets a condition, where every element is a value.
+proof fn lemma_exists(q: Asked, array: Text, meets: spec_fn(Value) -> bool, hold: Holding)
+    requires
+        all_there(q, array),
+        forall|u: Value| #[trigger] hold(q, u) == (!(u is Missing) && meets(u)),
+    ensures
+        some_meets(q, array, meets) == some_element(q, array, hold),
+{
+    hide(element);
+    if some_element(q, array, hold) {
+        let i = choose|i: int| (#[trigger] element(q, array, i)) matches Some(v) && hold(q, v);
+        assert(meets(element(q, array, i)->0));
+        assert(some_meets(q, array, meets));
+    }
+    if some_meets(q, array, meets) {
+        let i = choose|i: int| (#[trigger] element(q, array, i)) matches Some(v) && meets(v);
+        assert(hold(q, element(q, array, i)->0));
+        assert(some_element(q, array, hold));
+    }
+}
+
+/// A test of an element that is there.
+proof fn lemma_and_there(
+    w: World,
+    made: Predicate,
+    there: Predicate,
+    value: Term,
+    test: Predicate,
+    at: Scope,
+    u: Value,
+    holds: bool,
+)
+    requires
+        worth(w, value, at, u),
+        one_string(u),
+        true_when(w, test, at, holds),
+        forall|p: means::Predicate| #[trigger]
+            says(there.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                value.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
+        forall|p: means::Predicate| #[trigger]
+            says(made.formal(), p) ==> (p matches means::Predicate::All(ps)
+                && crate::made::each_says(seq![there, test], ps)),
+    ensures
+        true_when(w, made, at, !(u is Missing) && holds),
+{
+    assert(true_when(w, there, at, !(u is Missing))) by {
+        assert forall|p: means::Predicate| #[trigger] says(there.formal(), p) implies tells(
+            w,
+            p,
+            at,
+            !(u is Missing),
+        ) by {
+            lemma_present_tells(w, p->Present_0, at, u);
+        }
+    }
+    let hold = seq![!(u is Missing), holds];
+    assert(each_when(w, seq![there, test], at, hold));
+    lemma_connected(w, made, seq![there, test], true, at, hold);
+    assert(hold[0] == !(u is Missing) && hold[1] == holds);
+}
+
+/// What `array:exists()` says of a row is whether some element meets its condition.
+proof fn lemma_says_exists(
+    q: Asked,
+    args: Seq<(Text, Arg)>,
+    array: Text,
+    var: Text,
+    condition: Arg,
+    depth: nat,
+    hold: Holding,
+)
+    requires
+        depth < DEPTH,
+        array_name(q, args) == Some(array),
+        literal_of(q, args, "var"@) == Some(var),
+        argument(args, "condition"@) == Some(condition),
+        all_there(q, array),
+        forall|u: Value| #[trigger]
+            hold(q, u) == (!(u is Missing) && passed_by(q, var, condition, depth + 1)(u)),
+    ensures
+        exists_said(q, args, depth) == Some(some_element(q, array, hold)),
+{
+    hide(element);
+    hide(array_name);
+    hide(literal_of);
+    hide(argument);
+    hide(passes_condition);
+    hide(some_element);
+    hide(some_meets);
+    let meets = passed_by(q, var, condition, depth + 1);
+    lemma_exists(q, array, meets, hold);
+    assert(exists_said(q, args, depth) == Some(some_meets(q, array, meets)));
+}
+
+/// What a condition says of an element is what it says where the element is bound.
+proof fn lemma_passed_by(q: Asked, var: Text, condition: Arg, depth: nat, u: Value)
+    ensures
+        passed_by(q, var, condition, depth)(u) == passes_condition(
+            bound_to(q, var, u),
+            condition,
+            depth,
+        ),
+{
+    hide(meaning::truth);
+    hide(meaning::arg_truth);
+    hide(pipeline_holds);
+    hide(bound_to);
+}
+
+/// The test of an element, that it is there and passes, asks each what `hold` says.
+proof fn lemma_asks(
+    of: Place,
+    made: Predicate,
+    there: Predicate,
+    value: Term,
+    passes: Predicate,
+    var: Text,
+    condition: Arg,
+    depth: nat,
+    hold: Holding,
+)
+    requires
+        forall|other: Text| #[trigger]
+            of.cols.elements.contains_key(other) && other != var ==> of.cols.elements[other] != var,
+        forall|w: World, here: Scope, i: nat, v: Value|
+            #![trigger worth(w, value, here.element(i, var, v), v)]
+            worth(w, value, here.element(i, var, v), v),
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            inside(of, var).sees(q, w, s) ==> true_when(
+                w,
+                passes,
+                s,
+                passes_condition(q, condition, depth),
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(there.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                value.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
+        forall|p: means::Predicate| #[trigger]
+            says(made.formal(), p) ==> (p matches means::Predicate::All(ps)
+                && crate::made::each_says(seq![there, passes], ps)),
+        forall|q: Asked, u: Value| #[trigger]
+            hold(q, u) == (!(u is Missing) && passed_by(q, var, condition, depth)(u)),
+    ensures
+        asks_each(of, made, var, hold),
+{
+    hide(passes_condition);
+    hide(passed_by);
+    assert forall|q: Asked, w: World, s: Scope, here: Scope, i: nat, u: Value|
+        #![trigger of.sees(q, w, s), here.element(i, var, u)]
+        of.sees(q, w, s) && alike(here, s) && one_string(u) implies true_when(
+        w,
+        made,
+        here.element(i, var, u),
+        hold(q, u),
+    ) by {
+        let at = here.element(i, var, u);
+        lemma_inside(of, q, w, s, here, i, var, u);
+        let holds = passes_condition(bound_to(q, var, u), condition, depth);
+        lemma_passed_by(q, var, condition, depth, u);
+        assert(true_when(w, passes, at, holds));
+        assert(worth(w, value, at, u));
+        lemma_and_there(w, made, there, value, passes, at, u, holds);
+    }
+}
+
+/// What is asked of each element: that it is there, and that it passes.
+spec fn holding(var: Text, condition: Arg, depth: nat) -> Holding {
+    |q: Asked, u: Value| !(u is Missing) && passed_by(q, var, condition, depth)(u)
+}
+
+/// What a call of `array:exists()` with these parameters is given.
+proof fn lemma_given(call: Call, parameters: Seq<&str>, named: Arg, var: Text)
+    requires
+        opentide_cql::reading::each_once(call.args@, parameters),
+        parameters =~= seq!["array", "condition", "var"],
+        argument(args_of(call), "var"@) == Some(named),
+        opentide_cql::reading::arg_written(named) == Some(var),
+    ensures
+        meaning::binds("array:exists"@, args_of(call)),
+        forall|q: Asked| #[trigger] literal_of(q, args_of(call), "var"@) == Some(var),
+{
+    lemma_parameters();
+    assert forall|k: int| 0 <= k < parameters.len() implies meaning::is_parameter(
+        "array:exists"@,
+        (#[trigger] parameters[k])@,
+    ) by {
+        assert(k == 0 || k == 1 || k == 2);
+    }
+    lemma_binds(call, "array:exists"@, parameters);
+    assert(always(named, var));
+}
+
+/// The predicate of `array:exists()` holds where its meaning does.
+proof fn lemma_concludes(
+    of: Place,
+    r: Predicate,
+    args: Seq<(Text, Arg)>,
+    array: Text,
+    var: Text,
+    condition: Arg,
+    depth: nat,
+    hold: Holding,
+)
+    requires
+        depth < DEPTH,
+        forall|q: Asked| #[trigger] array_name(q, args) == Some(array),
+        forall|q: Asked| #[trigger] literal_of(q, args, "var"@) == Some(var),
+        argument(args, "condition"@) == Some(condition),
+        forall|q: Asked, w: World, s: Scope| #[trigger]
+            of.sees(q, w, s) ==> true_when(w, r, s, some_element(q, array, hold)) && all_there(
+                q,
+                array,
+            ),
+        forall|q: Asked, u: Value| #[trigger]
+            hold(q, u) == (!(u is Missing) && passed_by(q, var, condition, depth + 1)(u)),
+    ensures
+        passes_as(of, r, |q: Asked| exists_said(q, args, depth)),
+{
+    hide(exists_said);
+    hide(array_name);
+    hide(literal_of);
+    hide(argument);
+    hide(passed_by);
+    hide(some_element);
+    hide(all_there);
+    let said = |q: Asked| exists_said(q, args, depth);
+    assert forall|q: Asked, w: World, s: Scope| #[trigger] of.sees(q, w, s) implies (said(
+        q,
+    ) matches Some(b) && true_when(w, r, s, b)) by {
+        assert(array_name(q, args) == Some(array));
+        assert(literal_of(q, args, "var"@) == Some(var));
+        lemma_says_exists(q, args, array, var, condition, depth, hold);
+    }
+}
+
+} // verus!
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `array:exists()`: "at least one element" passes the condition. Its arguments stand
+    /// one deeper than the call, and are read there.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            0 < old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> !call.stray && meaning::binds("array:exists"@, args_of(*call))
+                && passes_as(old(self).place(*cols), p, |q: Asked| exists_said(q, args_of(*call), (old(self).depth - 1) as nat)),
+        decreases meaning::room(old(self).depth as nat), 6nat,
+    )]
+    pub(in crate::cql) fn array_exists(
+        &mut self,
+        call: &Call,
+        cols: &Columns,
+    ) -> Option<Predicate> {
+        let name = self.array(call, "array")?;
+        let parameters = ["array", "condition", "var"];
+        if !call.only(&parameters) {
+            return None;
+        }
+        let condition = given(call, "condition")?;
+        let named = given(call, "var")?;
+        let var = named.literal()?;
+        // A module has no element without a name, or two of one name at a place.
+        if var.as_str() == "" || cols.taken(&var) {
+            return None;
+        }
+        let test = self.element_test_of(condition, &var, cols, call.at)?;
+        proof_decl! {
+            let ghost place = old(self).place(*cols);
+            let ghost depth = (old(self).depth - 1) as nat;
+            let ghost hold = holding(var@, *condition, depth + 1);
+        }
+        proof_with! { Ghost(hold) }
+        let r = self.some_of_array(&name, &var, test, cols, call.at);
+        proof! {
+            lemma_given(*call, parameters@, *named, var@);
+            lemma_concludes(place, r, args_of(*call), name@, var@, *condition, depth, hold);
+        }
+        Some(r)
+    }
+
+    /// Whether an element is there and passes the condition.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+            forall|other: Text| #[trigger] cols.layout().elements.contains_key(other) && other != var@
+                ==> cols.layout().elements[other] != var@,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> asks_each(old(self).place(*cols), p, var@, holding(var@, *condition, old(self).depth as nat)),
+        decreases meaning::room(old(self).depth as nat), 5nat,
+    )]
+    fn element_test_of(
+        &mut self,
+        condition: &Arg,
+        var: &str,
+        cols: &Columns,
+        at: ByteSpan,
+    ) -> Option<Predicate> {
+        let inner = cols.around_element(var);
+        let passes = self.element_passes(condition, &inner)?;
+        proof_decl! { let ghost first = passes; }
+        let held = self.element_term(var, at);
+        proof_decl! { let ghost one = held; }
+        let made = Predicate::present(held);
+        let there = placed::put(&self.s, made, at);
+        proof_decl! { let ghost present = there; }
+        let tests = vec![there, passes];
+        proof! { assert(tests@ =~= seq![present, first]); }
+        let test = Predicate::all(tests);
+        proof! {
+            let place = old(self).place(*cols);
+            let depth = old(self).depth as nat;
+            assert(old(self).place(inner) == inside(place, var@));
+            lemma_asks(place, test, present, one, first, var@, *condition, depth, holding(var@, *condition, depth));
+        }
+        Some(test)
+    }
+
+    /// The condition of an element: a pipeline of filters, or one filter's call.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| passes_condition(q, *of, old(self).depth as nat)),
+        decreases meaning::room(old(self).depth as nat), 4nat,
+    )]
+    fn element_passes(&mut self, of: &Arg, cols: &Columns) -> Option<Predicate> {
+        let Given::Expr(expr) = &of.is else {
+            return None;
+        };
+        let made = match &expr.is {
+            Kind::Subquery(Some(pipeline)) => self.all_pass(pipeline, cols)?,
+            Kind::Call(call) => {
+                // A function that is no filter gives a value, which is no condition.
+                if !filters(call.name.as_str()) {
+                    return None;
+                }
+                self.predicate(expr, cols)
+            }
+            _ => return None,
+        };
+        Some(placed::put(&self.s, made, of.at))
+    }
+
+    /// Every stage of a pipeline that has nothing but filters.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| pipeline_holds(q, *pipeline, old(self).depth as nat)),
+        decreases meaning::room(old(self).depth as nat), 3nat,
+    )]
+    fn all_pass(&mut self, pipeline: &Pipeline, cols: &Columns) -> Option<Predicate> {
+        proof_decl! {
+            let ghost was = *self;
+            let ghost place = old(self).place(*cols);
+            let ghost depth = old(self).depth as nat;
+            let ghost steps = pipeline.steps@;
+        }
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                crate::cql::steps::pending_holds(),
+                i <= steps.len(),
+                steps == pipeline.steps@,
+                tests@.len() == i,
+                self.as_before(was),
+                was == *old(self),
+                place == was.place(*cols),
+                depth == was.depth,
+                was.depth < DEPTH,
+                forall|j: int| 0 <= j < i ==> tells_of(place, #[trigger] tests@[j], |q: Asked| step_holds(q, steps[j], depth)),
+            decreases steps.len() - i,
+        ))]
+        while i < pipeline.steps.len() {
+            let test = self.step_passes(&pipeline.steps[i], cols)?;
+            tests.push(test);
+            i += 1;
+        }
+        proof_decl! { let ghost given = tests@; }
+        let r = match tests.len() {
+            0 => Predicate::literal(Truth::True),
+            1 => tests.pop()?,
+            _ => Predicate::all(tests),
+        };
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] place.sees(q, w, s) implies
+                true_when(w, r, s, pipeline_holds(q, *pipeline, depth)) by {
+                let hold = Seq::new(steps.len(), |j: int| step_holds(q, steps[j], depth));
+                assert forall|j: int| 0 <= j < steps.len() implies true_when(w, #[trigger] given[j], s, hold[j]) by {
+                    assert(tells_of(place, given[j], |q: Asked| step_holds(q, steps[j], depth)));
+                }
+                lemma_steps(q, *pipeline, depth, hold);
+                if steps.len() == 0 {
+                    lemma_literal_tells(w, opentide_semantics::truth::Truth::True, s);
+                } else if steps.len() == 1 {
+                    assert(r == given[0]);
+                } else {
+                    lemma_connected(w, r, given, true, s, hold);
+                }
+            }
+        }
+        Some(r)
+    }
+
+    /// One stage that is a filter. One that adds columns, or is no filter, is the vendor's.
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+            old(self).depth < DEPTH,
+        ensures
+            final(self).as_before(*old(self)),
+            r matches Some(p) ==> tells_of(old(self).place(*cols), p, |q: Asked| step_holds(q, *step, old(self).depth as nat)),
+        decreases meaning::room(old(self).depth as nat), 2nat,
+    )]
+    fn step_passes(&mut self, step: &Step, cols: &Columns) -> Option<Predicate> {
+        match &step.is {
+            Written::Filter(filter) => {
+                let cond = self.condition(filter, cols);
+                if !cond.extracts.is_empty() {
+                    return None;
+                }
+                Some(placed::put(&self.s, cond.test, filter.at))
+            }
+            Written::Call(call) => {
+                if call.negated {
+                    return None;
+                }
+                let cond = self.filter_call(call, cols)?;
+                if !cond.extracts.is_empty() {
+                    return None;
+                }
+                Some(cond.test)
+            }
+            Written::Not(call) => {
+                // "No page says what `!` makes of" a `regex()` that keeps every event.
+                if call.name.as_str() == "regex"
+                    && !matches!(switched(call, "strict", true), Some(true))
+                {
+                    return None;
+                }
+                let cond = self.filter_call(call, cols)?;
+                if !cond.extracts.is_empty() {
+                    return None;
+                }
+                proof! { lemma_turned(*call, old(self).depth as nat); }
+                Some(self.not_at(cond.test, call.at, step.at))
+            }
+            _ => None,
+        }
+    }
+}
+
+verus! {
+
+/// A pipeline of filters holds where each of its stages does.
+proof fn lemma_steps(q: Asked, pipeline: Pipeline, depth: nat, hold: Seq<bool>)
+    requires
+        hold == Seq::new(pipeline.steps@.len(), |j: int| step_holds(q, pipeline.steps@[j], depth)),
+    ensures
+        pipeline_holds(q, pipeline, depth) == (forall|j: int|
+            0 <= j < hold.len() ==> #[trigger] hold[j]),
+{
+    if forall|j: int| 0 <= j < hold.len() ==> #[trigger] hold[j] {
+        assert forall|j: int| 0 <= j < pipeline.steps@.len() implies step_holds(
+            q,
+            #[trigger] pipeline.steps@[j],
+            depth,
+        ) by {
+            assert(hold[j]);
+        }
+    }
+    if pipeline_holds(q, pipeline, depth) {
+        assert forall|j: int| 0 <= j < hold.len() implies #[trigger] hold[j] by {
+            assert(step_holds(q, pipeline.steps@[j], depth));
+        }
+    }
+}
+
+} // verus!
