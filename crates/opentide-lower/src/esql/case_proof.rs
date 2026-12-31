@@ -117,7 +117,7 @@ pub(super) open spec fn agrees_case_values(q: Asked, of: Expr) -> bool {
 }
 
 /// A first known type does not change where null follows.
-proof fn lemma_first_known_push(types: Seq<Ty>, x: Ty)
+pub(super) proof fn lemma_first_known_push(types: Seq<Ty>, x: Ty)
     ensures
         first_known(types.push(x)) == if first_known(types) is Null {
             x
