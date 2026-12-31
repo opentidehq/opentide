@@ -1,0 +1,32 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "tag=authentication reason_idd IN (alice)",
+    "diagnostics": [
+      {
+        "code": "spl_unknown_datamodel_field",
+        "severity": "warning",
+        "range": "0:19-0:29",
+        "message": "`reason_idd` is not a field of the CIM Authentication.Authentication dataset that `tag=authentication` selects; did you mean `reason_id`?",
+        "suggestion": "reason_id"
+      }
+    ],
+    "tokens": [
+      "0:0-0:3 property",
+      "0:3-0:4 operator",
+      "0:4-0:18 type",
+      "0:19-0:29 variable",
+      "0:30-0:32 operator",
+      "0:33-0:34 punctuation.bracket",
+      "0:34-0:39 variable",
+      "0:39-0:40 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}
