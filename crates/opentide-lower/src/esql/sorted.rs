@@ -3,7 +3,7 @@
 //! Verus: pending #5242
 
 use opentide_core::ByteSpan;
-use opentide_esql::reading::{Does, Expr, Key, Query, Step};
+use opentide_esql::reading::{Does, Expr, Key, Query, Says, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
@@ -23,7 +23,7 @@ use super::staged::{How, gives, then};
 #[cfg(verus_keep_ghost)]
 use super::stages::Flow;
 use super::stats::end;
-use super::value::{Ty, Val};
+use super::value::{Ty, Val, number as read};
 use super::{Context, DEFAULT_ROWS, MOST_ROWS};
 use crate::form::{
     Argument, Boxed, Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Why,
@@ -275,11 +275,19 @@ impl Lower<'_> {
             under_not: false,
         };
         let number = self.value(count, nowhere);
+        // A number the query writes is read from its text, which says that it is one.
+        let said = match &count.says {
+            Says::Number(written) => match read(written) {
+                Some((Constant::Int(n), _)) => Some(n),
+                _ => None,
+            },
+            _ => number.int(),
+        };
         #[expect(
             clippy::checked_conversions,
             reason = "vstd says what this comparison is"
         )]
-        let most = match number.int() {
+        let most = match said {
             Some(n) if 0 <= n && n <= i64::from(u32::MAX) =>
             {
                 #[expect(
