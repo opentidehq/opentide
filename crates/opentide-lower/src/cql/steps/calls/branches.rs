@@ -1,6 +1,6 @@
-//! `case { }` in its usual form: each branch is filters, then at most one assignment, or
-//! several that each assign to a field of its own a literal, or a field that the branch has
-//! not set before it (`copies`).
+//! `case { }` in its usual form: each branch is filters, then assignments, each to a field of
+//! its own. The first may assign any value. Each one after it assigns a literal, or a field
+//! that the branch has not set before it (`copies`).
 //!
 //! Such a statement is one filter, which keeps the events that some branch takes, and one
 //! `map`, which gives each field that a branch assigns what the first branch that takes the
@@ -64,8 +64,6 @@ use super::super::super::flow::chain::closed;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::columns::{lemma_columns_apart, lemma_field_settled, settled};
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::drops::lemma_weaker;
-#[cfg(verus_keep_ghost)]
 use super::super::super::flow::fields::nth;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::filters::{lemma_filtered, lemma_genuine, lemma_sets_elements};
@@ -114,7 +112,10 @@ mod matches;
 
 use copies::source_of;
 #[cfg(verus_keep_ghost)]
-use copies::{follows, lemma_plain_settled, lemma_source, plain, source};
+use copies::{
+    follows, lemma_fewer_settle, lemma_settles, lemma_source, lemma_weaker_met, met, settles,
+    settling, source,
+};
 
 verus! {
 
@@ -287,9 +288,10 @@ spec fn gives_for(
     stages: Seq<Stage>,
     test: Test,
     made: spec_fn(Asked, Event) -> Event,
+    good: spec_fn(Ground) -> bool,
 ) -> bool {
     forall|g: Ground, e: Event| #[trigger]
-        genuine(g, query, cols, e) ==> {
+        genuine(g, query, cols, e) && good(g) ==> {
             let q = of_event(g, query, cols, e);
             let may = one_after_another(starts(g, seq![e]), stages);
             &&& test(q) ==> may(g, seq![made(q, e)])
@@ -305,7 +307,14 @@ spec fn unchanged() -> spec_fn(Asked, Event) -> Event {
 /// Whether the stages of a branch are what the branch does to an event alone.
 spec fn arm_reads(query: Text, cols: Layout, arm: Arm) -> bool {
     &&& arm.stages.len() > 0
-    &&& gives_for(query, cols, arm.stages, arm.test, |q: Asked, e: Event| arm_after(arm, q, e))
+    &&& gives_for(
+        query,
+        cols,
+        arm.stages,
+        arm.test,
+        |q: Asked, e: Event| arm_after(arm, q, e),
+        settling(query, cols, arm.to),
+    )
 }
 
 /// The first branch from `k` on that takes the row, or how many branches there are.
@@ -621,6 +630,7 @@ proof fn lemma_taken(
         closed(was),
         was(g, b0),
         forall|k: int| 0 <= k < arms.len() ==> arm_reads(query, cols, #[trigger] arms[k]),
+        forall|k: int| 0 <= k < arms.len() ==> settles(g, query, cols, (#[trigger] arms[k]).to),
         forall|i: int| 0 <= i < b0.len() ==> genuine(g, query, cols, #[trigger] b0[i]),
         all_alike(b0.filter(|e: Event| some_arm(arms)(of_event(g, query, cols, e))), b1),
         m1.len() == b1.len(),
@@ -665,6 +675,8 @@ proof fn lemma_taken(
             e,
         ) by {
             assert(arm_reads(query, cols, arms[j]));
+            assert(settles(g, query, cols, arms[j].to));
+            assert(settling(query, cols, arms[j].to)(g));
             assert(!whole(arms[j])(q));
             assert(genuine(g, query, cols, e));
             assert((guards[j])(g, e) == (arms[j].guard)(q));
@@ -680,6 +692,8 @@ proof fn lemma_taken(
             assert(some_arm(arms)(q));
             let arm = arms[k];
             assert(arm_reads(query, cols, arm));
+            assert(settles(g, query, cols, arm.to));
+            assert(settling(query, cols, arm.to)(g));
             let after = arm_after(arm, q, e);
             let may = one_after_another(starts(g, seq![e]), arm.stages);
             assert(whole(arm)(q));
@@ -1033,9 +1047,16 @@ proof fn lemma_one_filtered(e: Event, holds: spec_fn(Event) -> bool)
 }
 
 /// A filter after filters.
-proof fn lemma_and_filter(query: Text, cols: Layout, stages: Seq<Stage>, test: Test, says: Test)
+proof fn lemma_and_filter(
+    query: Text,
+    cols: Layout,
+    stages: Seq<Stage>,
+    test: Test,
+    says: Test,
+    good: spec_fn(Ground) -> bool,
+)
     requires
-        gives_for(query, cols, stages, test, unchanged()),
+        gives_for(query, cols, stages, test, unchanged(), good),
     ensures
         gives_for(
             query,
@@ -1043,13 +1064,14 @@ proof fn lemma_and_filter(query: Text, cols: Layout, stages: Seq<Stage>, test: T
             stages.push(passing(query, cols, says)),
             |q: Asked| test(q) && says(q),
             unchanged(),
+            good,
         ),
 {
     let stage = passing(query, cols, says);
     let more = stages.push(stage);
     let both = |q: Asked| test(q) && says(q);
     assert(more.drop_last() =~= stages);
-    assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, cols, e) implies {
+    assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, cols, e) && good(g) implies {
         let q = of_event(g, query, cols, e);
         let may = one_after_another(starts(g, seq![e]), more);
         &&& both(q) ==> may(g, seq![unchanged()(q, e)])
@@ -1156,8 +1178,8 @@ proof fn lemma_row_one(g: Ground, query: Text, had: Layout, x: Event, name: Text
     (after, made)
 }
 
-/// The event that assignments of literals and copies made is that of a row: the row with the
-/// columns set.
+/// The event that assignments made of values that a field may hold is that of a row: the row
+/// with the columns set.
 proof fn lemma_row_after(
     g: Ground,
     query: Text,
@@ -1167,7 +1189,8 @@ proof fn lemma_row_after(
 ) -> (r: (Layout, Event))
     requires
         genuine(g, query, cols, e),
-        forall|i: int| 0 <= i < to.len() ==> can_set(cols, (#[trigger] to[i]).0) && plain(to[i].1),
+        forall|i: int| 0 <= i < to.len() ==> can_set(cols, (#[trigger] to[i]).0),
+        settles(g, query, cols, to),
     ensures
         genuine(g, query, r.0, r.1),
         alike(r.1, assigned_all(e, to, of_event(g, query, cols, e))),
@@ -1180,10 +1203,11 @@ proof fn lemma_row_after(
         (cols, e)
     } else {
         let less = to.drop_last();
-        assert forall|i: int| 0 <= i < less.len() implies can_set(cols, (#[trigger] less[i]).0)
-            && plain(less[i].1) by {
+        assert forall|i: int| 0 <= i < less.len() implies can_set(cols, (#[trigger] less[i]).0) by {
             assert(less[i] == to[i]);
         }
+        assert(to =~= less.push(to.last()));
+        lemma_fewer_settle(g, query, cols, less, to.last());
         let (had, x) = lemma_row_after(g, query, cols, e, less);
         assert(to[to.len() - 1] == to.last());
         let name = to.last().0;
@@ -1193,7 +1217,7 @@ proof fn lemma_row_after(
             (had, x)
         } else {
             assert(can_set(had, name));
-            lemma_plain_settled(g, query, cols, e, to.last().1);
+            assert(settled(to[to.len() - 1].1(q)) && one_string(to[to.len() - 1].1(q)));
             let (after, made) = lemma_row_one(g, query, had, x, name, v);
             assert forall|n: Text| n.len() > 0 implies #[trigger] made(n) == assigned_all(e, to, q)(
                 n,
@@ -1205,7 +1229,7 @@ proof fn lemma_row_after(
     }
 }
 
-/// An assignment after filters, or after filters and assignments of literals and copies.
+/// An assignment after filters, or after filters and other assignments.
 proof fn lemma_then_assign(
     query: Text,
     cols: Layout,
@@ -1216,11 +1240,10 @@ proof fn lemma_then_assign(
     value: flow::Says,
 )
     requires
-        gives_for(query, cols, stages, test, assigning(had)),
+        gives_for(query, cols, stages, test, assigning(had), settling(query, cols, had)),
         had.len() > 0 ==> stages.len() > 0 && follows(value, had),
         distinct(had),
-        forall|i: int|
-            0 <= i < had.len() ==> can_set(cols, (#[trigger] had[i]).0) && plain(had[i].1),
+        forall|i: int| 0 <= i < had.len() ==> can_set(cols, (#[trigger] had[i]).0),
     ensures
         gives_for(
             query,
@@ -1228,6 +1251,7 @@ proof fn lemma_then_assign(
             stages.push(each_by(assigns(name, value))),
             test,
             assigning(had.push((name, value))),
+            settling(query, cols, had.push((name, value))),
         ),
 {
     let stage = each_by(assigns(name, value));
@@ -1235,7 +1259,8 @@ proof fn lemma_then_assign(
     let to = had.push((name, value));
     assert(more.drop_last() =~= stages);
     assert(to.drop_last() =~= had);
-    assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, cols, e) implies {
+    assert forall|g: Ground, e: Event| #[trigger]
+        genuine(g, query, cols, e) && settling(query, cols, to)(g) implies {
         let q = of_event(g, query, cols, e);
         let may = one_after_another(starts(g, seq![e]), more);
         &&& test(q) ==> may(g, seq![assigning(to)(q, e)])
@@ -1245,6 +1270,9 @@ proof fn lemma_then_assign(
         let was = one_after_another(starts(g, seq![e]), stages);
         let may = one_after_another(starts(g, seq![e]), more);
         assert(may == behind(was, stage));
+        assert(settles(g, query, cols, to));
+        lemma_fewer_settle(g, query, cols, had, (name, value));
+        assert(settling(query, cols, had)(g));
         if test(q) {
             let (after, x) = lemma_row_after(g, query, cols, e, had);
             let given = seq![x];
@@ -1797,16 +1825,12 @@ impl Lowerer<'_> {
         }
         let mut tests: Vec<Predicate> = Vec::new();
         let mut set: Vec<(String, Term, bool)> = Vec::new();
-        // Whether every value that is assigned so far is a literal or a copy of a field: a
-        // second assignment reads the event that the first one changed, and only a literal, or
-        // a copy of a field that was not set, is the same of both.
-        let mut fixed = true;
         let mut i = 0;
         proof! {
             assert(steps@.take(0) =~= Seq::empty());
             assert(assigning(to) =~= unchanged());
-            assert(gives_for(query, layout, stages, all_of(says), unchanged())) by {
-                assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, layout, e) implies {
+            assert(gives_for(query, layout, stages, all_of(says), unchanged(), settling(query, layout, to))) by {
+                assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, layout, e) && settling(query, layout, to)(g) implies {
                     let q = of_event(g, query, layout, e);
                     let may = one_after_another(starts(g, seq![e]), stages);
                     &&& all_of(says)(q) ==> may(g, seq![unchanged()(q, e)])
@@ -1839,11 +1863,8 @@ impl Lowerer<'_> {
                 set@.len() <= i,
                 distinct(to),
                 to.len() > 0 ==> stages.len() > 0,
-                to.len() == 0 ==> fixed,
-                fixed ==> forall|k: int| 0 <= k < to.len() ==> plain((#[trigger] to[k]).1),
-                !fixed ==> to.len() == 1,
                 forall|k: int| 0 <= k < set@.len() ==> set_ok(plans, query, layout, #[trigger] set@[k], to[k]),
-                gives_for(query, layout, stages, all_of(says), assigning(to)),
+                gives_for(query, layout, stages, all_of(says), assigning(to), settling(query, layout, to)),
             decreases steps@.len() - i,
         ))]
         while i < steps.len() {
@@ -1873,7 +1894,7 @@ impl Lowerer<'_> {
                         let stage = passing(query, layout, one);
                         assert(filtered(query, layout, *filter, depth) == stage);
                         assert(means_at(means, layout, *step, stage, layout));
-                        lemma_and_filter(query, layout, had, all_of(before), one);
+                        lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
                         says = before.push(one);
                         stages = had.push(stage);
                     }
@@ -1890,7 +1911,7 @@ impl Lowerer<'_> {
                         assert(bound_as(query, *call, None, *call));
                         assert(call_means(query, layout, *call, None, depth, stage, layout));
                         assert(means_at(means, layout, *step, stage, layout));
-                        lemma_and_filter(query, layout, had, all_of(before), one);
+                        lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
                         says = before.push(one);
                         stages = had.push(stage);
                     }
@@ -1912,7 +1933,7 @@ impl Lowerer<'_> {
                         assert(bound_as(query, *call, Some(*field), bound));
                         assert(call_means(query, layout, *call, Some(*field), depth, stage, layout));
                         assert(means_at(means, layout, *step, stage, layout));
-                        lemma_and_filter(query, layout, had, all_of(before), one);
+                        lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
                         says = before.push(one);
                         stages = had.push(stage);
                     }
@@ -1943,7 +1964,7 @@ impl Lowerer<'_> {
                         assert(bound_as(query, *call, None, *call));
                         assert(negated_means(query, layout, *call, None, depth, stage, layout));
                         assert(means_at(means, layout, *step, stage, layout));
-                        lemma_and_filter(query, layout, had, all_of(before), one);
+                        lemma_and_filter(query, layout, had, all_of(before), one, settling(query, layout, to));
                         says = before.push(one);
                         stages = had.push(stage);
                     }
@@ -1952,7 +1973,9 @@ impl Lowerer<'_> {
                 Written::Assign(assignment) => {
                     let literally = is_literal(&assignment.value);
                     let copied = source_of(&assignment.value);
-                    if !set.is_empty() && (!fixed || !(literally || copied.is_some())) {
+                    // An assignment after another reads the event that the other one changed: only a
+                    // literal, or a copy of a field that was not set, is the same of both.
+                    if !(set.is_empty() || literally || copied.is_some()) {
                         return None;
                     }
                     let (name, value, number) = self.usual_value(assignment, cols)?;
@@ -1991,8 +2014,7 @@ impl Lowerer<'_> {
                         assert(assign_says(0, query, layout, *assignment, depth, stage, layout));
                         lemma_assign_means(0, query, layout, *assignment, depth, stage, layout);
                         assert(means_at(means, layout, *step, stage, layout));
-                        assert forall|k: int| 0 <= k < was_to.len() implies can_set(layout, (#[trigger] was_to[k]).0)
-                            && (fixed ==> plain(was_to[k].1)) by {
+                        assert forall|k: int| 0 <= k < was_to.len() implies can_set(layout, (#[trigger] was_to[k]).0) by {
                             assert(set_ok(plans, query, layout, set@[k], was_to[k]));
                         }
                         if source(*assignment.value) is Some {
@@ -2030,21 +2052,11 @@ impl Lowerer<'_> {
                             }
                         }
                     }
-                    fixed = fixed && (literally || copied.is_some());
                     set.push((name, value, number));
                     proof! {
                         assert forall|k: int| 0 <= k < set@.len() implies set_ok(plans, query, layout, #[trigger] set@[k], to[k]) by {
                             if k < was_to.len() {
                                 assert(to[k] == was_to[k]);
-                            }
-                        }
-                        if fixed {
-                            assert forall|k: int| 0 <= k < to.len() implies plain((#[trigger] to[k]).1) by {
-                                if k < was_to.len() {
-                                    assert(to[k] == was_to[k]);
-                                } else if !literal(*assignment.value) {
-                                    assert(copies::copies(to[k].1, source(*assignment.value)->0));
-                                }
                             }
                         }
                     }
@@ -2115,8 +2127,8 @@ impl Lowerer<'_> {
             assert(true_there(plans, query, layout, test, all_of(says)));
             assert(whole(arm) =~= all_of(says));
             assert(arm_reads(query, layout, arm)) by {
-                assert(gives_for(query, layout, stages, arm.test, |q: Asked, e: Event| arm_after(arm, q, e))) by {
-                    assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, layout, e) implies {
+                assert(gives_for(query, layout, stages, arm.test, |q: Asked, e: Event| arm_after(arm, q, e), settling(query, layout, arm.to))) by {
+                    assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, layout, e) && settling(query, layout, arm.to)(g) implies {
                         let q = of_event(g, query, layout, e);
                         let may = one_after_another(starts(g, seq![e]), stages);
                         &&& (arm.test)(q) ==> may(g, seq![arm_after(arm, q, e)])
@@ -2756,7 +2768,11 @@ impl Lowerer<'_> {
             self.filter(flow, at, test);
             proof! {
                 let had = behind(was.said@, passing(query, cols, some));
-                assert forall|g: Ground, a: Events| #[trigger] had(g, a) implies meant(g, a) by {
+                assert forall|g: Ground, a: Events| #[trigger] had(g, a) && met(plans, g) implies meant(g, a) by {
+                    assert forall|k: int| 0 <= k < arms.len() implies settles(g, query, cols, (#[trigger] arms[k]).to) by {
+                        assert(picked_ok(plans, query, cols, picked@[k]));
+                        lemma_settles(plans, query, cols, picked@[k].set@, arms[k].to, g);
+                    }
                     let (b0, m0) = choose|b0: Events, m0: Events| #[trigger]
                         was.said@(g, b0) && #[trigger] passing(query, cols, some)(g, b0, m0) && all_alike(m0, a);
                     let keep = |e: Event| some_arm(arms)(of_event(g, query, cols, e));
@@ -2788,7 +2804,7 @@ impl Lowerer<'_> {
                     lemma_taken(g, query, cols, arms, was.said@, b0, m0, m0, a);
                 }
                 assert(was.cols.kept() == flow.cols.kept());
-                lemma_weaker(flow.plan.formal(), plans, flow.shape(query), had, meant);
+                lemma_weaker_met(flow.plan.formal(), plans, flow.shape(query), had, meant);
                 flow.said@ = meant;
                 lemma_behind_closed(was.said@, statement(query, cols, arms));
             }
@@ -2919,7 +2935,11 @@ impl Lowerer<'_> {
             let made = behind(had, each_by(does));
             let after = flow.shape(query);
             lemma_as_flows(flow.plan.formal(), node.formal(), plans, after, made);
-            assert forall|g: Ground, a: Events| #[trigger] made(g, a) implies meant(g, a) by {
+            assert forall|g: Ground, a: Events| #[trigger] made(g, a) && met(plans, g) implies meant(g, a) by {
+                assert forall|k: int| 0 <= k < arms.len() implies settles(g, query, cols, (#[trigger] arms[k]).to) by {
+                    assert(picked_ok(plans, query, cols, picked@[k]));
+                    lemma_settles(plans, query, cols, picked@[k].set@, arms[k].to, g);
+                }
                 let (b1, m1) = choose|b1: Events, m1: Events| #[trigger]
                     had(g, b1) && #[trigger] each_by(does)(g, b1, m1) && all_alike(m1, a);
                 let (b0, m0) = choose|b0: Events, m0: Events| #[trigger]
@@ -2939,7 +2959,7 @@ impl Lowerer<'_> {
                 }
                 lemma_taken(g, query, cols, arms, was.said@, b0, b1, m1, a);
             }
-            lemma_weaker(flow.plan.formal(), plans, after, made, meant);
+            lemma_weaker_met(flow.plan.formal(), plans, after, made, meant);
             flow.said@ = meant;
             lemma_behind_closed(was.said@, statement(query, cols, arms));
             lemma_sets_elements(cols, to);

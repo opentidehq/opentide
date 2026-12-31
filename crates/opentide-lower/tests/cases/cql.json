@@ -11043,6 +11043,54 @@
   ]
  },
  {
+  "name": "a branch that computes a value and then assigns literals and copies gives each what the event came with",
+  "query": "case { x=a | y:=lower(n) | z:=\"k\" | w:=m ; * | y:=upper(m) }",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-conditional.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a",
+     "n": "AB",
+     "m": "2"
+    }
+   },
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {
+     "x": "b",
+     "m": "cd"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a",
+    "n": "AB",
+    "m": "2",
+    "y": "ab",
+    "z": "k",
+    "w": "2"
+   },
+   {
+    "x": "a",
+    "z": "k"
+   },
+   {
+    "x": "b",
+    "m": "cd",
+    "y": "CD"
+   }
+  ]
+ },
+ {
   "name": "a row that every later filter refuses is dropped",
   "query": "case { x := a | x = 1; y := b | y = 1 }",
   "covers": [

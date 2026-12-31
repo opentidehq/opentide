@@ -687,6 +687,8 @@ fn a_case_of_filters_and_assignments_is_one_filter_and_one_map() {
         "sort(n) | x match { a => y := 1 | z := 2 ; * => y := 3 }",
         r#"sort(n) | case { x=a | y := n | z := m | w := "k" ; * | y := m }"#,
         "sort(n) | x match { a => y := 1 | z := m ; * => y := 3 }",
+        r#"sort(n) | case { x=a | y := lower(n) | z := "k" | w := m ; * | y := upper(m) | z := n }"#,
+        "sort(n) | x match { a => y := lower(n) | z := 2 ; * => y := 3 }",
     ] {
         let made = module(query);
         assert!(!made.contains(r#""union""#), "{query}: {made}");

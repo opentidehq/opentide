@@ -58,13 +58,15 @@ proof fn lemma_own_guard(query: Text, cols: Layout, kept: Arm, said: Test)
         arm_reads(query, cols, Arm { guard: said, ..kept }),
 {
     let new = Arm { guard: said, ..kept };
-    assert forall|g: Ground, e: Event| #[trigger] genuine(g, query, cols, e) implies {
+    assert forall|g: Ground, e: Event| #[trigger]
+        genuine(g, query, cols, e) && settling(query, cols, new.to)(g) implies {
         let q = of_event(g, query, cols, e);
         let may = one_after_another(starts(g, seq![e]), new.stages);
         &&& (new.test)(q) ==> may(g, seq![arm_after(new, q, e)])
         &&& !(new.test)(q) ==> may(g, Seq::<Event>::empty())
     } by {
         let q = of_event(g, query, cols, e);
+        assert(settling(query, cols, kept.to)(g));
         assert(arm_after(new, q, e) == arm_after(kept, q, e));
     }
 }
