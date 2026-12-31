@@ -16,7 +16,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Boxed, Predicate, Term, Why};
+use crate::form::{Boxed, Predicate, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::says_term;
 use crate::placed;
@@ -26,7 +26,6 @@ use crate::words::BoxRows;
 
 #[cfg(verus_keep_ghost)]
 use super::super::asks::{is_list, true_there};
-use super::super::expr::Ty;
 use super::super::filter::Cond;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::boxes::never_stop;
@@ -1552,7 +1551,7 @@ impl Lowerer<'_> {
             final(self).depth == old(self).depth,
     )]
     fn is_value_call(&mut self, call: &Call, cols: &Columns) -> bool {
-        self.function_value(call, cols).is_some() || self.call_test(call, cols).is_some()
+        self.function_worth(call, cols).is_some() || self.call_test(call, cols).is_some()
     }
 }
 
@@ -1632,6 +1631,20 @@ mod tests {
         assert_eq!(catalogue_output(&none), None);
         assert_eq!(parameter_for_field(&none), None);
         assert!(!has_as(&none));
+    }
+
+    /// A parameter takes a field where the catalogue gives it that type, in that function.
+    #[test]
+    fn a_parameter_that_takes_a_field() {
+        use crate::cql::call::names_a_field;
+        let lower = call("lower(x)");
+        assert!(names_a_field(&lower, "field"));
+        assert!(!names_a_field(&lower, "locale"));
+        assert!(!names_a_field(&lower, "source"));
+        assert!(names_a_field(&call("math:abs(x)"), "field"));
+        // An expression, whose value is the name.
+        assert!(!names_a_field(&call("getField(x)"), "source"));
+        assert!(!names_a_field(&call("nothing(x)"), "field"));
     }
 
     /// Two places read the same when their text is, and a copy is what it copies.

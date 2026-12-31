@@ -320,18 +320,19 @@ impl Lowerer<'_> {
         Some(r)
     }
 
-    /// Whether a bare word holds as a condition: whether its value is `true`.
+    /// Whether an argument that is no expression holds as a condition: whether its value is
+    /// `true`.
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
-            arg.is is Word,
+            !(arg.is is Expr),
         ensures
             final(self).as_before(*old(self)),
             forall|q: Asked, w: World, s: Scope| #[trigger] old(self).place(*cols).sees(q, w, s) ==>
                 true_when(w, r, s, arg_truth(q, *arg, old(self).depth as nat)),
         decreases meaning::room(old(self).depth as nat), 12nat,
     )]
-    fn word_holds(&mut self, arg: &Arg, cols: &Columns) -> Predicate {
+    pub(super) fn word_holds(&mut self, arg: &Arg, cols: &Columns) -> Predicate {
         let value = self.arg_value(arg, cols).0;
         proof_decl! { let ghost given = value; }
         let r = self.reads_as(value, "true", arg.at);

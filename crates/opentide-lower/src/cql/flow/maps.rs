@@ -131,7 +131,31 @@ pub proof fn lemma_projects(
     assert((p->Map_keep->0).like =~= Seq::empty());
 }
 
-/// And of one that says which go.
+/// And of one that says which go beside those that it sets.
+pub proof fn lemma_replaces(
+    j: formal::Json,
+    input: formal::Json,
+    of: Seq<(String, Term)>,
+    drop: Seq<String>,
+    p: means::Plan,
+)
+    requires
+        is_node(j, "map"@, seq![("input"@, input), ("set"@, each_pair(of)), ("drop"@, each(drop))]),
+        says_plan(j, p),
+    ensures
+        says_map(p, input, of, None, drop.map_values(|n: String| n@)),
+{
+    lemma_words();
+    let members = seq![("input"@, input), ("set"@, each_pair(of)), ("drop"@, each(drop))];
+    lemma_node(j, "map"@, members);
+    assert(members[0].0 == "input"@ && members[1].0 == "set"@ && members[2].0 == "drop"@);
+    lemma_map_says(j, p);
+    lemma_the_pairs(of, p);
+    lemma_names(drop);
+    assert(p->Map_drop.like =~= Seq::empty());
+}
+
+/// And of one that only says which go.
 pub proof fn lemma_drops(j: formal::Json, input: formal::Json, drop: Seq<String>, p: means::Plan)
     requires
         is_node(

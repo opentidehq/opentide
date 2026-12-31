@@ -8,8 +8,14 @@ mod among;
 #[cfg(verus_keep_ghost)]
 mod among_said;
 mod arms;
+mod called;
+#[cfg(verus_keep_ghost)]
+mod called_said;
 mod calls;
 mod chain;
+mod choose;
+#[cfg(verus_keep_ghost)]
+mod chosen_said;
 mod conditions;
 mod connected;
 mod covers;
@@ -57,6 +63,8 @@ use crate::form::{Argument, Boxed, Constant, Json, Op, Predicate, Term, Why};
 use crate::tested::{How, tested};
 use crate::texts::number as parsed;
 use crate::words::{As, Truth};
+#[cfg(verus_keep_ghost)]
+use called_said::is_proved_call;
 #[cfg(verus_keep_ghost)]
 use connected::{
     is_connective, lemma_all_test, lemma_any_test, lemma_made_test, lemma_not_test,
@@ -214,7 +222,8 @@ pub(in crate::spl) open spec fn told_covered(cols: meaning::Layout, of: Expr) ->
 
 /// Whether an expression is made of the kinds that are proved: fields, numbers, texts,
 /// macros nobody gave, names with points, signs, chains of operators, `AND`, `OR`, `XOR`,
-/// `NOT`, comparisons, `IN`, and `LIKE` with a pattern that is written. Nothing is claimed of
+/// `NOT`, comparisons, `IN`, `LIKE` with a pattern that is written, and calls of the functions
+/// that [`is_proved_call`] names. Nothing is claimed of
 /// one with another kind in it (opentide#5244). A box answers texts and numbers
 /// here (`as_a_field`), never a truth value, so of a macro that stands as a condition
 /// (`` where `m` ``) this says no more than that it does not hold of those.
@@ -237,7 +246,8 @@ pub(in crate::spl) open spec fn is_covered(of: Expr) -> bool
             0 <= i < items@.len() ==> is_covered(#[trigger] items@[i]),
         Says::AmongMacro(tested, _) => is_covered(*tested),
         Says::Like(tested, pattern) => is_covered(*tested) && pattern.says is Text,
-        Says::Call(_, _) => false,
+        Says::Call(name, args) => is_proved_call(name@, args@) && forall|i: int|
+            0 <= i < args@.len() ==> is_covered(#[trigger] args@[i]),
     }
 }
 
@@ -280,17 +290,18 @@ pub(in crate::spl) open spec fn asked(
 }
 
 /// Whether no answer of Splunk's own, to a box that says nothing of its answer, is or has a
-/// length of time, which Splunk has as its seconds.
+/// length of time, which Splunk has as its seconds, or is a list without values, which
+/// Splunk has as nothing.
 pub(in crate::spl) open spec fn answers_no_span(e: opentide_semantics::env::Env) -> bool {
     forall|a: opentide_semantics::env::Ask|
         a.call.holds is None && #[trigger] (e.boxes)(a) is Gives ==> no_span((e.boxes)(a)->Gives_0)
 }
 
-/// Whether a value is no length of time and has none in it.
+/// Whether a value is no length of time and has none in it, and is no list without values.
 pub(in crate::spl) open spec fn no_span(v: Value) -> bool {
     match v {
         Value::Duration(_) => false,
-        Value::List(items) => forall|i: int|
+        Value::List(items) => 0 < items.len() && forall|i: int|
             0 <= i < items.len() ==> !(#[trigger] items[i] is Duration),
         _ => true,
     }
@@ -304,11 +315,11 @@ pub(in crate::spl) open spec fn fields_as_splunk(on: meaning::On) -> bool {
 }
 
 /// Whether a value is no truth value nor a length of time, has none in it, and is no list
-/// that is too long to count.
+/// that is too long to count or that has no value: a field without values is not there.
 pub(in crate::spl) open spec fn as_splunk_holds(v: Value) -> bool {
     match v {
         Value::Bool(_) | Value::Duration(_) => false,
-        Value::List(items) => items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
+        Value::List(items) => 0 < items.len() <= 0x7fff_ffff_ffff_ffff && forall|i: int|
             0 <= i < items.len() ==> !(#[trigger] items[i] is Bool) && !(items[i] is Duration),
         _ => true,
     }
@@ -699,6 +710,16 @@ fn is_too_deep(of: &Json) -> bool {
 #[verus_spec]
 fn is_too_large_twice(one: &Json, other: &Json) -> bool {
     parts(one) + parts(other) > TWICE
+}
+
+/// Whether a call that chooses has become too large or too deep for a module. It may be long,
+/// as a `case` of thousands of pairs is; one that doubles with each call within it is soon past
+/// any limit.
+// unproved(no-promise): nothing is claimed of it, so what follows holds for either answer.
+#[verus_verify(external_body)]
+#[verus_spec]
+fn is_too_large_a_choice(of: &Json) -> bool {
+    parts(of) > 200_000 || levels(of) > DEEP
 }
 
 /// Whether a chain has become too large or too deep for a module.
@@ -1344,21 +1365,10 @@ impl Lowering<'_> {
             | Says::AmongMacro(..)
             | Says::Like(..)
             | Says::Compare(..) => self.binary(of, table),
-            Says::Call(name, args) => {
-                proof! { lemma_uncovered(*self, *table, *of); }
-                self.call(name, args, of, table)
-            }
+            Says::Call(..) => self.call_arm(of, table),
             Says::Macro(_) => Made::Value(self.macro_arm(of, table)),
             Says::Unread(..) => Made::Value(self.unread_arm(of, table)),
         }
-    }
-}
-
-// unproved(pending #5244)
-const fn plain_kind(of: Kind) -> Kind {
-    match of {
-        Kind::Time => Kind::Num,
-        kind => kind,
     }
 }
 
@@ -1553,5 +1563,8 @@ mod tests {
         assert!(!is_too_large_twice(half.draft(), more.draft()));
         assert!(is_too_large_twice(more.draft(), more.draft()));
         assert!(!is_too_large(wide(9_998).draft()) && is_too_large(wide(9_999).draft()));
+        let (long, longer) = (wide(99_998), wide(99_999));
+        assert!(!is_too_large_a_choice(long.draft()) && is_too_large_a_choice(longer.draft()));
+        assert!(is_too_large_a_choice(nested(18).draft()));
     }
 }

@@ -206,6 +206,28 @@ impl Copies {
     }
 }
 
+#[verus_verify]
+impl Copies {
+    /// The same after a stage that sets columns and takes those named away.
+    #[verus_spec(r =>
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none() && r@.len() == 0,
+    )]
+    pub(super) fn these_go(&mut self, made: Vec<(String, Gets)>, gone: &[String]) -> Vec<String> {
+        if self.kept.is_empty() && self.wanted.is_none() {
+            leave_out(&mut self.of, self.lists, &mut self.others, made, gone);
+            return Vec::new();
+        }
+        self.held_of(made, gone)
+    }
+
+    // unproved(pending #5243): no stage that is covered keeps a column for a copy
+    #[verus_verify(external_body)]
+    fn held_of(&mut self, made: Vec<(String, Gets)>, gone: &[String]) -> Vec<String> {
+        self.after(made, |name| !gone.iter().any(|one| one == name))
+    }
+}
+
 impl Copies {
     /// Whether a list of one is told from its element in the column that has this
     /// one's value as it came.
@@ -288,6 +310,20 @@ fn follow_these(
     stay: &[String],
 ) {
     let stays = |name: &str| stay.iter().any(|s| s == name);
+    follow(of, lists, others, &BTreeSet::new(), made, &stays);
+}
+
+/// [`follow`], where these columns go and no copy is wanted.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn leave_out(
+    of: &mut Vec<(String, String)>,
+    lists: bool,
+    others: &mut BTreeSet<String>,
+    made: Vec<(String, Gets)>,
+    gone: &[String],
+) {
+    let stays = |name: &str| !gone.iter().any(|one| one == name);
     follow(of, lists, others, &BTreeSet::new(), made, &stays);
 }
 
@@ -478,6 +514,28 @@ mod tests {
         assert_eq!(wants.these_stay(made(), &stay), [text("e")]);
         assert_eq!(wants.kept, [text("e")]);
         assert_eq!(wants.of, [(text("f"), text("d")), (text("h"), text("e"))]);
+    }
+
+    /// Where some columns go and no list is made rows of, the copies are those that `after`
+    /// leaves, and nothing is held. Where one is, its source is held.
+    #[test]
+    fn the_copies_where_some_go_are_those_of_any_stage() {
+        let made = || vec![(text("h"), Gets::Copy(text("e"))), (text("l"), Gets::List)];
+        let gone = [text("e"), text("f")];
+        let (mut one, mut other) = (some(), some());
+        assert!(one.these_go(made(), &gone).is_empty());
+        let held = other.after(made(), |name| !["e", "f"].contains(&name));
+        assert!(held.is_empty());
+        assert!(one.of.is_empty());
+        assert_eq!(one.of, other.of);
+        assert_eq!(one.others, other.others);
+        assert!(one.kept.is_empty() && one.has_list("l"));
+
+        let mut wants = some();
+        wants.want(&Some(Rc::new(BTreeSet::from([text("h")]))));
+        assert_eq!(wants.these_go(made(), &gone), [text("e")]);
+        assert_eq!(wants.kept, [text("e")]);
+        assert_eq!(wants.of, [(text("h"), text("e"))]);
     }
 
     /// What a set column gets is told by its term: a column's own value, but for a hidden

@@ -18,6 +18,7 @@ use opentide_semantics::value::{Value, listed, one};
 use opentide_yaral::reading::Path;
 use opentide_yaral::reading::{Kind, Part, Sign};
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
 use super::NEST;
@@ -209,15 +210,8 @@ fn element_of(path: &fields::Path, profile: &Profile, at: ByteSpan) -> Term {
         i += 1;
     }
     i = if i < path.steps.len() { i + 1 } else { i };
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= path.steps@.len(),
-        decreases path.steps@.len() - i,
-    ))]
-    while i < path.steps.len() {
-        leaf = fields::step_into(leaf, &path.steps[i], at);
-        i += 1;
-    }
+    let behind = slice_subrange(path.steps.as_slice(), i, path.steps.len());
+    leaf = fields::steps_into(leaf, behind, path.timed, at);
     match zero_term(&path.zero, profile) {
         Some(zero) => Term::call("coalesce", vec![leaf, zero]).at(at, &[]),
         None => leaf,

@@ -598,12 +598,14 @@ proof fn lemma_row_call_worth(
     }
 }
 
-/// A call that is proved is of a type that is not `null`: that of a function that
-/// is no [`pending_name`] is one the lowering says, or `Unknown`.
+/// A call that is proved and reads nothing of the row is of a type that is not `null`:
+/// that of a function that is no [`pending_name`] is one the lowering says, or `Unknown`,
+/// and a rounding of a constant is not proved.
 pub(super) proof fn lemma_call_not_null(cols: meaning::Columns, of: Expr, c: Call)
     requires
         of.says == Says::Call(c),
         proved(of),
+        meaning::row_free(of),
     ensures
         !(meaning::type_of(cols, of) is Null),
 {
@@ -1117,7 +1119,7 @@ proof fn lemma_operator_gives(q: Asked, name: Text, called: Text, values: Seq<Va
 }
 
 /// The box of a call of some terms is worth what the engine answers for their values.
-proof fn lemma_asked_stays(
+pub(super) proof fn lemma_asked_stays(
     w: World,
     r: Term,
     at: Scope,

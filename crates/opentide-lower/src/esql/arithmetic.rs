@@ -67,8 +67,7 @@ use super::fits::{
 use super::fits::{all_proved, of_32_bits};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
-use super::once::{bound, held, held_one};
-use super::texts::element_is;
+use super::once::{bound, held};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::lemma_one_option;
 use super::value::{Length, Ty, Val, number};
@@ -519,71 +518,6 @@ impl Lower<'_> {
             lemma_log_two(*old(self), args@, written@, b, taken, term, r, stands);
         }
         Some(r)
-    }
-
-    /// `ROUND`, which the engine computes with numbers of the type it is given.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-    )]
-    pub(super) fn rounded(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
-        if args.is_empty() || args.len() > 2 {
-            return None;
-        }
-        let of = self.value(&args[0], stands);
-        let digits = if args.len() > 1 {
-            self.value(&args[1], stands).int()?
-        } else {
-            0
-        };
-        if digits >= 0
-            && let Some(as_it_is) = self.already_whole(&of)
-        {
-            // With decimals written it is one value's function, null of several
-            // (`RoundIntEvaluator.java`).
-            if args.len() > 1 && !as_it_is.one {
-                return Some(Val::one(to_nearest(as_it_is.term), as_it_is.ty));
-            }
-            return Some(as_it_is);
-        }
-        let Ok(digits) = u32::try_from(digits) else {
-            return None;
-        };
-        if digits > 15 {
-            return None;
-        }
-        let (of, held) = held_one(&of);
-        // Past a `long` the engine rounds nothing: what is left is the number times the
-        // power of ten and divided by it again, which can move its last digit.
-        let itself = Term::call("add", vec![of.term.again(), whole(0)]);
-        let nearest = if digits == 0 {
-            let nearest = to_nearest(of.term.again());
-            vec![Term::call("cast", vec![nearest]).with("to", "real"), itself]
-        } else {
-            let scale = power_of_ten(digits);
-            let widened = Term::call("cast", vec![of.term.again()]).with("to", "real");
-            let scaled = Term::call("multiply", vec![widened, whole(scale)]);
-            let back =
-                |of: Term| Term::call("divide", vec![of, whole(scale)]).with("result", "real");
-            vec![back(to_nearest(scaled.again())), back(scaled), itself]
-        };
-        let nearest = Term::call("coalesce", nearest);
-        let unknown = matches!(of.ty, Ty::Unknown);
-        let lists = unknown && !of.one && args.len() == 1;
-        let term = if lists {
-            whole_or(of.term, nearest)
-        } else if unknown {
-            Term::choose(vec![(is_whole(of.term.again()), of.term)], Some(nearest))
-        } else {
-            nearest
-        };
-        Some(Val {
-            term: bound(term, held),
-            ty: of.ty,
-            one: !lists,
-        })
     }
 }
 
@@ -1642,33 +1576,6 @@ fn is_base(n: f64) -> bool {
     n > 0.0 && (n - 1.0).abs() > 0.0
 }
 
-/// Ten to the power of `digits`, which is 15 at most.
-fn power_of_ten(digits: u32) -> i64 {
-    10_i64.pow(digits)
-}
-
-/// `CEIL`, `FLOOR` and `ROUND` without decimals of what may be a list: a list of whole
-/// numbers as it is (`EVALUATOR_IDENTITY` in `Round.java`), and else what is made of
-/// one value.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-pub(super) fn whole_or(of: Term, made: Term) -> Term {
-    let other = Term::call("list_filter", vec![of.again()])
-        .with("as", "v")
-        .with("where", Predicate::not(element_is("int")));
-    let none = Term::call("size", vec![other]);
-    let none = Predicate::test(none, Op::Eq(None), vec![whole(0)], Truth::False);
-    Term::choose(vec![(none, of)], Some(made))
-}
-
-/// Whether a value is one whole number.
-// unproved(pending #5242)
-#[cfg_attr(verus_keep_ghost, verifier::external)]
-fn is_whole(of: Term) -> Predicate {
-    let kind = Term::call("type_of", vec![of]);
-    Predicate::test(kind, Op::Eq(None), vec![Term::text("int")], Truth::False)
-}
-
 /// One `unsigned_long` less another: null below zero
 /// (`unsignedLongSubtractExact` in `NumericUtils.java`).
 // unproved(pending #5242)
@@ -1686,11 +1593,6 @@ fn unsigned_difference(left: Val, right: Val) -> Term {
         vec![sides[0].term.again(), sides[1].term.again()],
     );
     bound(Term::choose(vec![(not_below, less)], None), held)
-}
-
-/// The nearest whole number, halves away from zero.
-fn to_nearest(of: Term) -> Term {
-    Term::call("round", vec![of]).with("half", "away")
 }
 
 #[cfg(test)]

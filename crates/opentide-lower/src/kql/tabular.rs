@@ -9,7 +9,11 @@ use super::convert::as_text;
 #[cfg(verus_keep_ghost)]
 use super::extended::walks_extend;
 #[cfg(verus_keep_ghost)]
+use super::narrowed::lemma_narrowed;
+#[cfg(verus_keep_ghost)]
 use super::projected::walks_project;
+#[cfg(verus_keep_ghost)]
+use super::renamed::{lemma_refused, lemma_renamed};
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
 #[cfg(verus_keep_ghost)]
@@ -28,7 +32,9 @@ mod chosen;
 mod columns;
 mod expand;
 mod join;
+mod narrowed;
 mod parse;
+mod renamed;
 mod sources;
 mod summarize;
 mod union;
@@ -204,6 +210,21 @@ impl Kql<'_> {
                 let r = self.chosen(table, items);
                 proof! { assert(walks_project(*old(self), was, *self, r, items@)); }
                 r
+            }
+            Does::Fewer(keep, columns) if narrowed::are_names(columns) => {
+                let r = narrowed::narrowed(table, columns, *keep);
+                proof! { lemma_narrowed(*self, was, r, columns@, *keep, *of); }
+                r
+            }
+            Does::Rename(pairs) => {
+                if renamed::can_rename(&table.columns, pairs) {
+                    let r = renamed::renamed(table, pairs);
+                    proof! { lemma_renamed(*self, was, r, pairs@, *of); }
+                    r
+                } else {
+                    proof! { lemma_refused(was.columns@, pairs@); }
+                    self.other_stage(of, table)
+                }
             }
             Does::Extend(items) if added::are_new(items) => {
                 let r = self.added(table, items);

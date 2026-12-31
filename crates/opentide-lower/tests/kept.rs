@@ -1539,6 +1539,49 @@ fn spl_keeps_a_search_with_a_long_list() {
     }
 }
 
+/// So is a call within itself many times over, some of which write an argument twice.
+#[test]
+fn spl_cuts_calls_within_calls() {
+    for (open, close) in [
+        ("coalesce(", ",b)"),
+        ("nullif(", ",b)"),
+        ("if(b=1,", ",c)"),
+        ("case(b=1,", ",b=2,c)"),
+        ("if(isnull(", "=1),1,0)"),
+    ] {
+        for many in [1, 5, 12, 20, 40, 100] {
+            let call = format!("{}a{}", open.repeat(many), close.repeat(many));
+            let query = format!("index=main | eval x={call} | where y=\"1\"");
+            assert!(lower("spl", &query).as_drafted, "{many} of {open}");
+        }
+    }
+    // Both sides of the comparison are written twice.
+    for many in [1, 2, 5, 12, 20, 40, 100] {
+        let test = format!("{}a{}", "isnull(".repeat(many), "=1)".repeat(many));
+        let lowered = lower("spl", &format!("index=main | where {test}"));
+        assert!(lowered.as_drafted, "{many}");
+        assert_eq!(lowered.large.is_empty(), many < 5, "{many}");
+        assert!(format!("{:?}", lowered.module).len() < 200_000, "{many}");
+    }
+}
+
+/// A call that chooses among thousands of values is kept whole: it is long, and writes none twice.
+#[test]
+fn spl_keeps_a_long_choice() {
+    let join = |one: &dyn Fn(usize) -> String| (0..3_000).map(one).collect::<Vec<_>>().join(",");
+    for value in [
+        format!("case({})", join(&|i| format!("u=\"a{i}\",\"b{i}\""))),
+        format!("validate({})", join(&|i| format!("u!=\"a{i}\",\"b{i}\""))),
+        format!("coalesce({})", join(&|i| format!("f{i}"))),
+    ] {
+        let lowered = lower("spl", &format!("index=main | eval x={value}"));
+        assert!(
+            lowered.as_drafted && lowered.large.is_empty(),
+            "{value:.20}"
+        );
+    }
+}
+
 /// A list of values of one type is one test, also where only a row says what is tested.
 #[test]
 fn spl_tests_a_list_of_one_type_at_once() {

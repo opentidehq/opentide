@@ -32,7 +32,9 @@ use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled, found, kept_as, test};
+use super::narrowed::covers_fewer;
 use super::projected::covers_project;
+use super::renamed::covers_rename;
 use super::scalar::Row;
 use super::tree::{Does, Expr, Stage};
 use super::types::{Table, Type};
@@ -627,6 +629,8 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
+        Does::Fewer(keep, of) => covers_fewer(t, of@, keep),
+        Does::Rename(pairs) => covers_rename(q, t, pairs@),
         Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
         _ => false,
     }

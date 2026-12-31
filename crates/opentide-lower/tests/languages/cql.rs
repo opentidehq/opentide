@@ -1474,6 +1474,16 @@ fn a_text_function_gives_a_value_of_no_known_type() {
     // that held a number before holds one after (`:=` keeps a value where there is no new one).
     assert!(module("y := length(x) | y = 1").contains("cql:number_equality"));
     assert!(!module("y := 1 | y := length(x) | y = 1").contains("cql:number_equality"));
+    // The vendor is asked of a text that `math:abs()` or `time:hour()` is given, and no page
+    // says that it answers with a number.
+    for call in ["now()", "length(x)"] {
+        let query = format!("y := 1 | y := {call} | y = 1");
+        assert!(!module(&query).contains("cql:number_equality"), "{query}");
+    }
+    for call in ["math:abs(x)", "round(x)", "time:hour(x)", "length(?{p=x})"] {
+        let query = format!("y := 1 | y := {call} | y = 1");
+        assert!(module(&query).contains("cql:number_equality"), "{query}");
+    }
 }
 
 #[test]
@@ -1548,6 +1558,102 @@ fn a_parameter_given_twice_is_the_vendors_in_every_stage() {
         ("eval", "eval(a=1, a=2)", false),
     ] {
         boxes(name, &[(query, boxed)]);
+    }
+}
+
+#[test]
+fn a_function_of_the_characters_of_a_text_reads_an_expression() {
+    // A text in quotes is that text, and a name without them is the field.
+    for (call, text) in [
+        (r#"text:trim(" b ")"#, true),
+        ("text:trim(b)", false),
+        (r#"text:length("b")"#, true),
+        ("text:length(b)", false),
+        (r#"text:substring("b", begin=0)"#, true),
+        ("text:substring(b, begin=0)", false),
+    ] {
+        let lowered = module(&format!("test({call} == z)"));
+        assert_eq!(
+            lowered.contains(r#""field":"b""#),
+            !text,
+            "{call}: {lowered}"
+        );
+    }
+    // The places are whole numbers in order, and the side is one of the page's three words.
+    for (call, own) in [
+        ("text:substring(b, begin=1, end=3)", r#""call":"substring""#),
+        ("text:trim(b, mode=start)", r#""call":"trim""#),
+    ] {
+        assert!(module(&format!("y := {call}")).contains(own), "{call}");
+    }
+    for call in [
+        "text:substring(b, begin=3, end=1)",
+        "text:substring(b, begin=1.5)",
+        "text:substring(b, begin=x)",
+        "text:trim(b, mode=left)",
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert!(
+            !lowered.contains(r#""call":"substring""#) && !lowered.contains(r#""call":"trim""#),
+            "{call}: {lowered}"
+        );
+        assert!(lowered.contains("\"box\":"), "{call}: {lowered}");
+    }
+}
+
+#[test]
+fn a_part_of_a_split_text_is_the_vendors_where_an_end_is_empty_or_the_pattern_is_more_than_a_text()
+{
+    // Whether `/a/b` has three parts or two is on no page.
+    for (call, own) in [
+        (r#"splitString(x, by="/", index=0)"#, true),
+        (r#"splitString(x, by="\\|", index=-1)"#, true),
+        (r#"splitString(x, by="a.b", index=0)"#, false),
+        (r#"splitString(x, by="", index=0)"#, false),
+        (r#"splitString(x, by="/", index=1.5)"#, false),
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert_eq!(
+            lowered.contains(r#""call":"split""#),
+            own,
+            "{call}: {lowered}"
+        );
+        assert!(lowered.contains("\"box\":"), "{call}: {lowered}");
+    }
+}
+
+#[test]
+fn a_replacement_by_a_group_is_the_vendors_where_a_match_may_lack_the_group() {
+    for (call, own) in [
+        (
+            r#"replace("(\\w+)@(?<host>.*)", with="$2 $1", field=x)"#,
+            true,
+        ),
+        (r#"replace("[(|](a)\\(", with="$1", field=x)"#, true),
+        (r#"replace("(?i)(?:(a)b)+", with="$0$1", field=x)"#, true),
+        // A group that is left out, that there is not, or that is one of ten or more.
+        (r#"replace("(a)|(b)", with="$1", field=x)"#, false),
+        (r#"replace("(a)?b", with="$1", field=x)"#, false),
+        (r#"replace("(a)b", with="$2", field=x)"#, false),
+        (r#"replace("[(](a)", with="$2", field=x)"#, false),
+        (r#"replace("(a)(?!(b))", with="$1", field=x)"#, false),
+        (r#"replace("(a)b", with="$11", field=x)"#, false),
+        (r#"replace("(?<n>a)b", with="${n}", field=x)"#, false),
+        (r#"replace("(a)|(b)", with="-", field=x)"#, true),
+        (r#"replace("a", with="b", replacement="c", field=x)"#, false),
+        (r#"replace("a", with="b", flags=g, field=x)"#, false),
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert_eq!(
+            lowered.contains(r#""call":"replace""#),
+            own,
+            "{call}: {lowered}"
+        );
+        assert_eq!(
+            lowered.contains(r#""box":"replace""#),
+            !own,
+            "{call}: {lowered}"
+        );
     }
 }
 
