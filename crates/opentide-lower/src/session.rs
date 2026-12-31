@@ -323,6 +323,7 @@ impl Session<'_> {
             final(self).call() == old(self).call(),
             final(self).speaks() == old(self).speaks(),
             final(self).large() == old(self).large(),
+            final(self).follows() == old(self).follows(),
     )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
