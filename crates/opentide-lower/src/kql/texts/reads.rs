@@ -227,6 +227,23 @@ pub(in crate::kql) proof fn lemma_made_slice(r: Term, args: Seq<Term>)
     }
 }
 
+/// A call of `least`.
+pub(in crate::kql) proof fn lemma_made_least(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("least"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Least, args),
+{
+    each_reveal!();
+    lemma_calls("least"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Least
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "least"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
 /// A call of `greatest`.
 pub(in crate::kql) proof fn lemma_made_greatest(r: Term, args: Seq<Term>)
     requires
