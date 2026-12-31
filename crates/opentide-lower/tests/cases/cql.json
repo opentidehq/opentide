@@ -20197,6 +20197,77 @@
   ]
  },
  {
+  "name": "a list tells two whole numbers apart as max() alone does",
+  "query": "[max(n), min(n)]",
+  "covers": [
+   "statement::stats_shorthand",
+   "function::max",
+   "function::min"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html: \"Finds the largest number for the specified field\"; a function in a list reads its numbers as it does alone",
+  "events": [
+   {
+    "fields": {
+     "n": "9007199254740993"
+    }
+   },
+   {
+    "fields": {
+     "n": "9007199254740992"
+    }
+   },
+   {
+    "fields": {
+     "n": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "_max": 9007199254740993,
+    "_min": 9007199254740992
+   }
+  ]
+ },
+ {
+  "name": "a bool is no number to a list of min() and max()",
+  "query": "stats([min(n), max(n)])",
+  "covers": [
+   "function::stats",
+   "function::max",
+   "function::min"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-max.html: \"Finds the largest number for the specified field\"; a bool is a text to LogScale, so true is no number",
+  "events": [
+   {
+    "fields": {
+     "n": true
+    }
+   },
+   {
+    "fields": {
+     "n": "3"
+    }
+   },
+   {
+    "fields": {
+     "n": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "_min": 3,
+    "_max": 7
+   }
+  ]
+ },
+ {
   "name": "max tells two whole numbers apart that no double does",
   "query": "max(n)",
   "covers": [
