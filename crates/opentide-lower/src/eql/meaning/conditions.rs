@@ -11,8 +11,8 @@
 #[cfg(verus_keep_ghost)]
 use super::values::{
     all_reads, all_stars, all_worked, are_picks, as_double, calc_of, computed,
-    divides_by_a_literal, index_finds, index_holds, is_below, is_field, is_numeric, is_whole,
-    literal_in, matches_all, names_a_field, needed, negated, number_written, one_text_in,
+    divides_by_a_literal, every_expression, index_finds, index_holds, is_below, is_field,
+    is_numeric, is_whole, literal_in, names_a_field, needed, negated, number_written, one_text_in,
     patterns_in, reads, real_literal, run_from, run_reads, run_values, same_number, script_finds,
     script_holds, signed, some_argument_stops, some_names, stops, to_float, too_long, type_in,
     type_of_written, union_of, unsaid_regex, worked, zero_signed,
@@ -2213,9 +2213,9 @@ pub open spec fn false_of_null(how: How, among: Seq<Written>) -> bool {
         How::Is | How::LikeFold => all(|p: Text| all_stars(p)),
         How::Like => all(|p: Text| all_stars(p) || exact(p)),
         // The expressions of a list are one expression.
-        How::Regex => among.len() > 0 && matches_all(union_of(patterns_in(among))) || among.len()
-            == 1 && (among[0] matches Written::Text(p) && one_text_in(p) is Some),
-        How::RegexFold => among.len() > 0 && matches_all(union_of(patterns_in(among))),
+        How::Regex => every_expression(patterns_in(among)) || among.len() == 1 && (
+        among[0] matches Written::Text(p) && one_text_in(p) is Some),
+        How::RegexFold => every_expression(patterns_in(among)),
     }
 }
 
@@ -2329,8 +2329,11 @@ pub open spec fn listed_box(q: Asked, how: How, of: Expr, values: Seq<Expr>) -> 
     let among = listed_literals(values);
     ||| how is In && exists|i: int|
         0 <= i < among.len() && unsaid_number(number_kind(q, side), field, #[trigger] among[i])
-    ||| (how is Regex || how is RegexFold) && !matches_all(union_of(patterns_in(among)))
-        && unsaid_regex(how is RegexFold, field, patterns_in(among))
+    ||| (how is Regex || how is RegexFold) && !every_expression(patterns_in(among)) && unsaid_regex(
+        how is RegexFold,
+        field,
+        patterns_in(among),
+    )
     ||| how is In && anywhere(of, scaled_field(q))
 }
 
