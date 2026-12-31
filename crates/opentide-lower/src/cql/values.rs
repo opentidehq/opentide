@@ -429,6 +429,31 @@ spec fn worth_arg(of: Place, term: Term, arg: Arg, depth: nat) -> bool {
         )
 }
 
+/// The same of each of some terms, in the order of the arguments.
+#[verifier::opaque]
+spec fn worth_args(of: Place, terms: Seq<Term>, args: Seq<Arg>, depth: nat) -> bool {
+    &&& terms.len() <= args.len()
+    &&& forall|j: int|
+        0 <= j < terms.len() ==> worth_arg(of, #[trigger] terms[j], args[j], depth)
+}
+
+proof fn lemma_one_arg_more(
+    of: Place,
+    terms: Seq<Term>,
+    args: Seq<Arg>,
+    depth: nat,
+    one: Term,
+)
+    requires
+        worth_args(of, terms, args, depth),
+        terms.len() < args.len(),
+        worth_arg(of, one, args[terms.len() as int], depth),
+    ensures
+        worth_args(of, terms.push(one), args, depth),
+{
+    reveal(worth_args);
+}
+
 proof fn lemma_worth_arg(
     of: Place,
     term: Term,
@@ -667,6 +692,7 @@ impl Lowerer<'_> {
         }
         let mut terms = Vec::new();
         let mut i = 0;
+        proof! { reveal(worth_args); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 crate::cql::steps::pending_holds(),
@@ -679,12 +705,14 @@ impl Lowerer<'_> {
                 place == was.place(*cols),
                 parts@.len() == of.len(),
                 forall|j: int| 0 <= j < of.len() ==> *(#[trigger] parts@[j]) == of[j],
-                forall|j: int| 0 <= j < i ==> worth_arg(place, #[trigger] terms@[j], of[j], depth),
+                worth_args(place, terms@, of, depth),
             decreases parts@.len() - i
         ))]
         while i < parts.len() {
             proof_decl! { let ghost had = terms@; }
+            proof! { assert(self.place(*cols) == place); }
             let one = self.one_arg(parts[i], cols);
+            proof! { lemma_one_arg_more(place, terms@, of, depth, one); }
             terms.push(one);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, j: int|
