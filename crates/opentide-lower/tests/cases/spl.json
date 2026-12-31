@@ -8733,5 +8733,45 @@
       {"h": "a", "t": "gone"},
       {"h": "b", "t": "gone"}
     ]
+  },
+  {
+    "name": "operator: a stored number or a time and a text are put together",
+    "query": "index=main | eval k=5 | eval r=k+\"a\", t=_time+\"a\", u=(n+n)+\"a\", v=(n+s)+1, w=n+s | table r t u v w",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: k+\"a\" is 5a for a stored 5, _time as a text is its seconds, and a computed number and a text give nothing: n+n is 8 and n+s is 4x",
+    "events": [
+      {"fields": {"index": "main", "n": "4", "s": "x"}, "time": "2026-01-01T00:00:00Z"}
+    ],
+    "rows": [{"r": "5a", "t": "1767225600a", "w": "4x"}]
+  },
+  {
+    "name": "operator: what is left of a division by a number that is not above zero",
+    "query": "index=main | eval a=7%-2, b=n%3, c=7%n | table n a b c",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: 7%-2 and a division by 0 give nothing, and -5%3 is 1",
+    "events": [
+      {"fields": {"index": "main", "n": "-5"}},
+      {"fields": {"index": "main", "n": "4"}},
+      {"fields": {"index": "main", "n": "0"}},
+      {"fields": {"index": "main", "n": "x"}}
+    ],
+    "rows": [{"n": "-5", "b": 1}, {"n": "4", "b": 1, "c": 3}, {"n": "0", "b": 0}, {"n": "x"}]
+  },
+  {
+    "name": "operator: a chain goes by what each part of it gives",
+    "query": "index=main | eval a=n+s+\"x\", b=n+s+1, c=2+3*n, d=1+2 . 3, e=-n, f=n.s.2.5, g=10-n-s | table a b c d e f g",
+    "covers": ["command::search", "command::eval", "command::table", "option::eval:assignment"],
+    "says": "hand",
+    "source": "rows by hand, from the rules measured on Splunk 10.6.1 in the #5244 comparison of expressions: two fields are added where both are numbers and put together where not, a computed number beside a text gives nothing, * binds first, 1+2 . 3 is 33, and what follows a point is a number where it reads as one",
+    "events": [
+      {"fields": {"index": "main", "n": "5", "s": "2"}},
+      {"fields": {"index": "main", "n": "5", "s": "q"}}
+    ],
+    "rows": [
+      {"b": 8, "c": 17, "d": "33", "e": -5, "f": "522.5", "g": 3},
+      {"a": "5qx", "c": 17, "d": "33", "e": -5, "f": "5q2.5"}
+    ]
   }
 ]

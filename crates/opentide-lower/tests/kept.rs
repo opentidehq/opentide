@@ -1444,13 +1444,43 @@ fn spl_says_which_part_was_too_large_for_a_module() {
     let small = lower("spl", "index=main | eval x=a+b | where x=\"1\"");
     assert!(small.large.is_empty(), "{:?}", small.large);
 
-    // Fields of no known type are added or put together, so each side is written twice.
-    let sum = "a+b+c+d+e+f+g+h+i+j+k+l";
+    // Fields of no known type are added or put together: the sum and the text are both kept,
+    // and each `+` nests both one level deeper.
+    let sum = "a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t";
     let query = format!("index=main | eval x={sum} | where x=\"1\"");
     let large = lower("spl", &query);
     assert!(!large.large.is_empty(), "the chain is a box");
     for at in &large.large {
         assert_eq!(query.get(at.start..at.end), Some(sum));
+    }
+}
+
+/// So is a chain of `*`, `/` or `%` alone, however long: the rest of the search is kept.
+#[test]
+fn spl_cuts_a_chain_that_binds_tight() {
+    for (sign, many) in [("*", 40), ("/", 40), ("%", 40), ("*", 3000), ("%", 3000)] {
+        let product = vec!["c"; many].join(sign);
+        for chain in [product.clone(), format!("a+{product}")] {
+            let query = format!("index=main | eval x={chain} | where y=\"1\"");
+            let lowered = lower("spl", &query);
+            assert!(
+                !lowered.large.is_empty(),
+                "{many} of {sign}: the chain is a box"
+            );
+            assert!(lowered.as_drafted, "{many} of {sign}: the rest is kept");
+        }
+    }
+    for sign in ["*", "/", "%"] {
+        let query = format!("index=main | eval x={}", ["c"; 5].join(sign));
+        let lowered = lower("spl", &query);
+        assert!(lowered.large.is_empty() && lowered.as_drafted, "{sign}");
+    }
+    // One under the limit is no box, and the module still has room for it.
+    for many in 2..40 {
+        for sign in ["*", "/", "%", "+", "-", "."] {
+            let query = format!("index=main | eval x={}", vec!["c"; many].join(sign));
+            assert!(lower("spl", &query).as_drafted, "{many} of {sign}");
+        }
     }
 }
 
