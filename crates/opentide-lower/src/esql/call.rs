@@ -96,8 +96,7 @@ impl Lower<'_> {
     }
 
     /// A call of a function that the catalogue does not have: a box of its name.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -284,8 +283,7 @@ impl Lower<'_> {
     }
 
     /// A box of a call that reads the event, and the time of the run.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -594,8 +592,7 @@ impl Lower<'_> {
     }
 
     /// A function whose row is a term, a test, code or nothing.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -619,9 +616,10 @@ impl Lower<'_> {
                 None => self.boxed(function, args, None, stands),
             },
             // A call of nothing is no term.
-            Lowers::Term(_) | Lowers::Test(_)
-                if !(options || args.is_empty() && function == "coalesce") =>
-            {
+            Lowers::Term(_) | Lowers::Test(_) => {
+                if options || args.is_empty() && function == "coalesce" {
+                    return self.boxed(function, args, None, stands);
+                }
                 let values = self.values(args, stands);
                 self.filled("function", function, function, values)
             }
@@ -756,6 +754,10 @@ fn as_arguments(terms: Vec<Term>) -> Vec<Argument> {
 }
 
 /// A box as a value.
+#[verus_spec(r =>
+    ensures
+        r.ty is Unknown && !r.one,
+)]
 fn boxed_value(of: Boxed) -> Val {
     Val {
         term: Term::boxed(of),
