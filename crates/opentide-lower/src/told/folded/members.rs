@@ -6,17 +6,22 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{aggregated, items_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Site, Table, is_order, picked, shuffled};
+use opentide_semantics::env::{Site, Stop, Table, is_order, picked, shuffled};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::those;
+use opentide_semantics::keys::{Groups, grouped_by, those};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::keyed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::groups::lemma_items;
+use super::super::groups::{
+    is_grouped, keys_by, lemma_all_grouped, lemma_items, lemma_members, lemma_rows_keys,
+    lemma_wide_keys,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::rows::within;
 #[cfg(verus_keep_ghost)]
@@ -115,6 +120,54 @@ pub proof fn lemma_values_of_members(
         |i: opentide_semantics::aggregate::Item| i.value,
     ) =~= order.map_values(|i: int| base[i]));
     assert(order.map_values(|i: int| base[i]) =~= read_in(sub, value, order));
+}
+
+/// The groups of a `group` whose keys give these values: the rows by key, none alone, each
+/// key as wide as the node has terms.
+pub proof fn lemma_keyed_groups(
+    w: World,
+    keys: means::Keyed,
+    at: Scope,
+    rows: Table,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        !(taken(w.env, keys.list) is Every),
+        keys.missing matches Some(missing) ==> !(taken(w.env, missing) is Alone),
+        forall|here: Scope, k: int|
+            within(here, at) && good(here.row) && 0 <= k < keys.terms.len() ==> #[trigger] gives(
+                w,
+                keys.terms[k],
+                here,
+                values(here.row)[k],
+            ),
+        forall|row: Record| (#[trigger] values(row)).len() == keys.terms.len(),
+        forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+    ensures
+        grouped_by(keyed(w, keys), rows, at, rows.len()) matches Ok(found) && found.alone
+            == Seq::<int>::empty() && is_grouped(
+            rows,
+            keys_by(w.env, keys, values),
+            found.groups,
+        ) && forall|g: int|
+            0 <= g < found.groups.len() ==> (#[trigger] found.groups[g]).values.len()
+                == keys.terms.len(),
+{
+    let by = keyed(w, keys);
+    let of = keys_by(w.env, keys, values);
+    lemma_rows_keys(w, keys, at, rows, values, good);
+    lemma_wide_keys(w.env, keys, values);
+    lemma_all_grouped(by, rows, at, of);
+    let found = grouped_by(by, rows, at, rows.len())->Ok_0;
+    assert forall|g: int| 0 <= g < found.groups.len() implies (#[trigger] found.groups[g]).values.len()
+        == keys.terms.len() by {
+        lemma_members(rows, of, found.groups, g);
+        let first = found.groups[g].rows[0];
+        assert(found.groups[g].rows.len() > 0);
+        assert(of(rows[first].row).contains(found.groups[g].values));
+        assert(super::super::groups::all_wide(of(rows[first].row), keys.terms.len()));
+    }
 }
 
 } // verus!
