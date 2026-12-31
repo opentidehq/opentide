@@ -38,7 +38,7 @@ mod assigns;
 mod boxes;
 #[cfg(verus_keep_ghost)]
 pub(super) use boxes::lemma_writable_set;
-mod calls;
+pub(super) mod calls;
 pub(in crate::cql) use calls::bind_field;
 mod chain;
 mod defaults;
