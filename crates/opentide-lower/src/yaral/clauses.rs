@@ -3,18 +3,163 @@
 //!
 //! Verus: pending #5246
 
-#[cfg(verus_keep_ghost)]
-use super::spelled::written_of_path;
+use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Part, Path, Query, Says, Sign, WindowKind as Windows};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::columns::{lemma_placed, reads};
 use super::expr::conjuncts_of;
+#[cfg(verus_keep_ghost)]
+use super::expr::lemma_still;
 use super::fields;
+#[cfg(verus_keep_ghost)]
+use super::fits::{grows, placeholder_input, proved_in, read_term};
+#[cfg(verus_keep_ghost)]
+use super::keyed::{keys_covered, lemma_placeholder_worth, names_part, names_parts};
+#[cfg(verus_keep_ghost)]
+use super::page::{lemma_one_more, terms_worth};
 use super::query::{
     Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable, placeholder_names,
 };
+#[cfg(verus_keep_ghost)]
+use super::shows::terms_of;
+#[cfg(verus_keep_ghost)]
+use super::spelled::written_of_path;
 use super::{Ctx, Lowering};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The keys that `match` names: a field's value, or a placeholder's column.
+    #[verus_spec(r =>
+        ensures
+            r@.len() == names@.len(),
+            forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i]).0@ == names@[i].0@,
+            proved_in(*old(self)) && !old(self).rows && keys_covered(*old(self), names@) ==> {
+                &&& grows(*old(self), *final(self))
+                &&& forall|by: Seq<Part>| #[trigger] names_parts(names@, by) ==> terms_worth(
+                    *old(self),
+                    *final(self),
+                    Ctx::Above,
+                    terms_of(r@),
+                    by,
+                    true,
+                )
+            },
+    )]
+    fn match_keys(
+        &mut self,
+        names: &[(String, Option<&Part>)],
+        at: ByteSpan,
+    ) -> Vec<(String, Term)> {
+        proof_decl! {
+            let ghost first = *self;
+            let ghost all = proved_in(first) && !first.rows && keys_covered(first, names@);
+        }
+        proof! { lemma_still(first); }
+        let mut keys: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= names@.len(),
+                keys@.len() == i,
+                forall|k: int| 0 <= k < i ==> (#[trigger] keys@[k]).0@ == names@[k].0@,
+                all == (proved_in(first) && !first.rows && keys_covered(first, names@)),
+                all ==> grows(first, *self) && proved_in(*self),
+                all ==> forall|by: Seq<Part>| #[trigger] names_parts(names@, by) ==> terms_worth(
+                    first,
+                    *self,
+                    Ctx::Above,
+                    terms_of(keys@),
+                    by.take(i as int),
+                    true,
+                ),
+            decreases names@.len() - i,
+        ))]
+        while i < names.len() {
+            proof_decl! { let ghost (was, had) = (*self, keys@); }
+            let place = self.session.place(at);
+            let name = names[i].0.as_str();
+            let (key, typed) = match names[i].1 {
+                Some(expr) => {
+                    let typed = self.typed(expr);
+                    (self.value(expr, Ctx::Above, 0), typed)
+                }
+                None => (
+                    self.placeholder_key(name, place),
+                    self.typed_placeholder(name),
+                ),
+            };
+            proof_decl! { let ghost bare = key; }
+            let made = if names[i].1.is_some() || self.placeholders.get(name).is_some() {
+                self.search_key(key, typed, place)
+            } else {
+                key
+            };
+            proof_decl! { let ghost term = made; }
+            keys.push((names[i].0.clone(), made));
+            proof! {
+                if all {
+                    assert(terms_of(keys@) =~= terms_of(had).push(term));
+                    assert forall|by: Seq<Part>| #[trigger] names_parts(names@, by) implies terms_worth(
+                        first, *self, Ctx::Above, terms_of(keys@), by.take(i + 1), true) by {
+                        assert(names_part(names@[i as int], by[i as int]));
+                        let part = by[i as int];
+                        if names@[i as int].1 is None {
+                            lemma_placeholder_worth(was, name@, bare, part);
+                        }
+                        lemma_one_more(first, was, *self, Ctx::Above, terms_of(had), by.take(i as int), bare, term, part, true);
+                        assert(by.take(i as int).push(part) =~= by.take(i + 1));
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            assert forall|by: Seq<Part>| #[trigger] names_parts(names@, by) implies by.take(names@.len() as int) == by by {
+                assert(by.take(names@.len() as int) =~= by);
+            }
+        }
+        keys
+    }
+
+    /// The column of a placeholder that `match` groups by, or a box where there is none.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            self.placeholders.at(name@) matches Some(found) ==> reads(
+                r,
+                read_term(*self, placeholder_input(found, Ctx::Above), "$ph."@ + name@, Ctx::Above),
+            ),
+    )]
+    fn placeholder_key(&self, name: &str, place: ByteSpan) -> Term {
+        let Some(found) = self.placeholders.get(name) else {
+            let of = Argument::Of(Term::text(name));
+            let boxed = Boxed::new("yaral.match", Why::Unresolved, vec![of]);
+            return Term::boxed(boxed).at(place, self.session.via());
+        };
+        let input = if found.inputs.is_empty() {
+            0
+        } else {
+            found.inputs[0]
+        };
+        proof! { reveal_strlit("$ph."); }
+        let mut column = "$ph.".to_owned();
+        column.push_str(name);
+        let first = self.named(input, column.as_str(), Ctx::Above);
+        proof_decl! { let ghost bare = first; }
+        let r = first.at(place, self.session.via());
+        proof! {
+            lemma_placed(r, bare, read_term(*self, input as int, "$ph."@ + name@, Ctx::Above));
+        }
+        r
+    }
+}
 
 impl Lowering<'_, '_> {
     /// The keys of `match`, and what its window puts on each input.
@@ -31,33 +176,7 @@ impl Lowering<'_, '_> {
         let at = &clause.at;
         rest.at = Some(*at);
         self.session.stage(*at);
-        for (name, expr) in names {
-            let place = self.session.place(*at);
-            let term = match expr {
-                Some(expr) => {
-                    let typed = self.typed(expr);
-                    let key = self.value(expr, Ctx::Above, 0);
-                    self.search_key(key, typed, place)
-                }
-                None => match self.placeholders.get(name) {
-                    Some(found) => {
-                        let input = found.inputs.first().copied().unwrap_or(0);
-                        let column = format!("$ph.{name}");
-                        let key = self
-                            .named(input, &column, Ctx::Above)
-                            .at(place, self.session.via());
-                        self.search_key(key, self.typed_placeholder(name), place)
-                    }
-                    None => Term::boxed(Boxed::new(
-                        "yaral.match",
-                        Why::Unresolved,
-                        vec![Argument::Of(Term::text(name))],
-                    ))
-                    .at(self.session.place(*at), self.session.via()),
-                },
-            };
-            rest.keys.push((name.clone(), term));
-        }
+        rest.keys = self.match_keys(names, *at);
         if let Some(window) = &clause.window {
             let number = window.seconds;
             let kind = match &window.kind {
@@ -152,16 +271,9 @@ impl Lowering<'_, '_> {
             let at = statement.at;
             let place = self.session.place(at);
             if aggregating && Self::aggregates_in(value) {
-                let bare = matches!(&value.is, Kind::Call(f) if super::aggs::AGGREGATES.contains(&f.name.as_str()));
-                self.aggregating = Some(Vec::new());
-                let term = self.value(value, Ctx::Grouped, 0);
-                let mut made = self.aggregating.take().unwrap_or_default();
-                if bare && made.len() == 1 {
-                    if let Some(one) = made.pop() {
-                        out.aggregates.push(one.with("name", name.as_str()));
-                    }
-                } else {
-                    out.aggregates.append(&mut made);
+                let (mut made, read) = self.total_line(value, name.as_str());
+                out.aggregates.append(&mut made);
+                if let Some(term) = read {
                     out.after.push((name.clone(), term, at));
                 }
             } else if aggregating && !grouped && !self.reads_outcome(value) {

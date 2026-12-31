@@ -30,7 +30,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{asked_values, leaves_zeros, lemma_gives_total, read_of};
 #[cfg(verus_keep_ghost)]
+use super::counts::{lemma_count_told, tells_apart};
+#[cfg(verus_keep_ghost)]
 use super::meaning::asked::Typing;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::conditions::count_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::data::is_zero;
 #[cfg(verus_keep_ghost)]
@@ -828,6 +832,8 @@ pub open spec fn rows_fit(
 pub ghost enum Aim {
     /// What a function of `outcome` gives.
     Total(Call),
+    /// What `#name` counts in `condition`.
+    Count(Text),
     /// Something that nothing here speaks of.
     Open,
 }
@@ -859,6 +865,11 @@ pub open spec fn reads_aim(
                     &&& is_read(ctx, members[i], call) == passes(only, rows[i].row)
                 }
         },
+        Aim::Count(name) => {
+            &&& a.agg is Distinct
+            &&& read is Some
+            &&& tells_apart(ctx, members, rows, name, read->Some_0, only)
+        },
         Aim::Open => true,
     }
 }
@@ -875,6 +886,7 @@ pub open spec fn values_fit(ctx: Ctx, members: Seq<Member>, call: Call) -> bool 
 pub open spec fn is_told(ctx: Ctx, members: Seq<Member>, aim: Aim, v: Value) -> bool {
     match aim {
         Aim::Total(call) => values_fit(ctx, members, call) ==> is_total(ctx, members, call, v),
+        Aim::Count(name) => v == Value::Int(count_of(ctx, members, name) as int),
         Aim::Open => true,
     }
 }
@@ -1015,6 +1027,12 @@ proof fn lemma_told(
     hide(is_said);
     hide(is_read);
     hide(value_read);
+    hide(tells_apart);
+    hide(count_of);
+    if let Aim::Count(name) = aim {
+        assert(read == Some(read->Some_0));
+        lemma_count_told(ctx, members, rows, at, name, a, read->Some_0, only, v);
+    }
     if let Aim::Total(call) = aim {
         let of = at.map_values(|i: int| members[i]);
         if values_fit(ctx, of, call) {
