@@ -56,7 +56,11 @@ pub(super) proof fn lemma_spread_same<A, B>(
 }
 
 /// Two that give the same as often.
-proof fn lemma_spread_alike<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, g: spec_fn(A) -> Seq<B>)
+pub(super) proof fn lemma_spread_alike<A, B>(
+    xs: Seq<A>,
+    f: spec_fn(A) -> Seq<B>,
+    g: spec_fn(A) -> Seq<B>,
+)
     requires
         forall|i: int|
             0 <= i < xs.len() ==> f(#[trigger] xs[i]).to_multiset() == g(xs[i]).to_multiset(),
@@ -72,7 +76,7 @@ proof fn lemma_spread_alike<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, g: spec_f
 }
 
 /// Some and others.
-proof fn lemma_spread_add<A, B>(xs: Seq<A>, ys: Seq<A>, f: spec_fn(A) -> Seq<B>)
+pub(super) proof fn lemma_spread_add<A, B>(xs: Seq<A>, ys: Seq<A>, f: spec_fn(A) -> Seq<B>)
     ensures
         spread(xs + ys, f) == spread(xs, f) + spread(ys, f),
     decreases ys.len(),
@@ -141,7 +145,11 @@ pub(super) proof fn lemma_spread_some<A, B>(
 }
 
 /// What each of what each gives gives.
-proof fn lemma_spread_twice<A, B, C>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, g: spec_fn(B) -> Seq<C>)
+pub(super) proof fn lemma_spread_twice<A, B, C>(
+    xs: Seq<A>,
+    f: spec_fn(A) -> Seq<B>,
+    g: spec_fn(B) -> Seq<C>,
+)
     ensures
         spread(spread(xs, f), g) == spread(xs, |x: A| spread(f(x), g)),
     decreases xs.len(),
@@ -162,7 +170,11 @@ proof fn lemma_spread_twice<A, B, C>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, g: spe
 }
 
 /// Two parts of what each gives, apart.
-proof fn lemma_spread_sum<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, g: spec_fn(A) -> Seq<B>)
+pub(super) proof fn lemma_spread_sum<A, B>(
+    xs: Seq<A>,
+    f: spec_fn(A) -> Seq<B>,
+    g: spec_fn(A) -> Seq<B>,
+)
     ensures
         spread(xs, |x: A| f(x) + g(x)).to_multiset() == (spread(xs, f) + spread(
             xs,
@@ -403,6 +415,56 @@ pub(super) proof fn lemma_spread_from<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>,
     }
 }
 
+/// A pick with a row of each of two variables, whichever is given first.
+pub(super) proof fn lemma_each_swap(p: Picks, a: Text, b: Text, xs: Seq<Bound>, ys: Seq<Bound>)
+    requires
+        a != b,
+    ensures
+        spread(with_each(a, xs)(p), with_each(b, ys)).to_multiset() == spread(
+            with_each(b, ys)(p),
+            with_each(a, xs),
+        ).to_multiset(),
+{
+    let (fa, fb) = (with_each(a, xs), with_each(b, ys));
+    let h = |x: Bound, y: Bound| seq![p.insert(a, x).insert(b, y)];
+    lemma_spread_swap(xs, ys, h);
+    let rows = |x: Bound| spread(ys, |y: Bound| h(x, y));
+    let columns = |y: Bound| spread(xs, |x: Bound| h(x, y));
+    let (ma, mb) = (|x: Bound| p.insert(a, x), |y: Bound| p.insert(b, y));
+    lemma_each_of(xs, ma, fb);
+    lemma_each_of(ys, mb, fa);
+    assert(fa(p) =~= xs.map_values(ma));
+    assert(fb(p) =~= ys.map_values(mb));
+    assert forall|x: Bound| fb(p.insert(a, x)) == #[trigger] rows(x) by {
+        let m = |y: Bound| p.insert(a, x).insert(b, y);
+        lemma_ones(ys, m);
+        lemma_spread_same(ys, |y: Bound| h(x, y), |y: Bound| seq![m(y)]);
+        assert(fb(p.insert(a, x)) =~= ys.map_values(m));
+    }
+    assert forall|y: Bound| fa(p.insert(b, y)) == #[trigger] columns(y) by {
+        let m = |x: Bound| p.insert(b, y).insert(a, x);
+        lemma_ones(xs, m);
+        assert(fa(p.insert(b, y)) =~= xs.map_values(m));
+        let f = |x: Bound| h(x, y);
+        let g = |x: Bound| seq![m(x)];
+        assert forall|i: int| 0 <= i < xs.len() implies f(#[trigger] xs[i]) == g(xs[i]) by {
+            let x = xs[i];
+            assert(p.insert(a, x).insert(b, y) =~= p.insert(b, y).insert(a, x));
+        }
+        lemma_spread_same(xs, f, g);
+    }
+    let ga = |x: Bound| fb(p.insert(a, x));
+    let gb = |y: Bound| fa(p.insert(b, y));
+    assert forall|i: int| 0 <= i < xs.len() implies ga(#[trigger] xs[i]) == rows(xs[i]) by {}
+    assert forall|i: int| 0 <= i < ys.len() implies gb(#[trigger] ys[i]) == columns(ys[i]) by {}
+    lemma_spread_same(xs, ga, rows);
+    lemma_spread_same(ys, gb, columns);
+    lemma_spread_same(xs, ga, |x: Bound| fb(ma(x)));
+    lemma_spread_same(ys, gb, |y: Bound| fa(mb(y)));
+    assert(spread(fa(p), fb) == spread(xs, rows));
+    assert(spread(fb(p), fa) == spread(ys, columns));
+}
+
 /// Which of two variables comes last makes no difference.
 proof fn lemma_picks_swap(vars: Seq<Text>, a: Text, b: Text, of: spec_fn(Text) -> Seq<Bound>)
     requires
@@ -425,50 +487,7 @@ proof fn lemma_picks_swap(vars: Seq<Text>, a: Text, b: Text, of: spec_fn(Text) -
     let two = |p: Picks| spread(fb(p), fa);
     assert forall|i: int| 0 <= i < before.len() implies one(#[trigger] before[i]).to_multiset()
         == two(before[i]).to_multiset() by {
-        let p = before[i];
-        let h = |x: Bound, y: Bound| seq![p.insert(a, x).insert(b, y)];
-        lemma_spread_swap(of(a), of(b), h);
-        let rows = |x: Bound| spread(of(b), |y: Bound| h(x, y));
-        let columns = |y: Bound| spread(of(a), |x: Bound| h(x, y));
-        let (ma, mb) = (|x: Bound| p.insert(a, x), |y: Bound| p.insert(b, y));
-        lemma_each_of(of(a), ma, fb);
-        lemma_each_of(of(b), mb, fa);
-        assert(fa(p) =~= of(a).map_values(ma));
-        assert(fb(p) =~= of(b).map_values(mb));
-        assert forall|x: Bound| fb(p.insert(a, x)) == #[trigger] rows(x) by {
-            let m = |y: Bound| p.insert(a, x).insert(b, y);
-            lemma_ones(of(b), m);
-            lemma_spread_same(of(b), |y: Bound| h(x, y), |y: Bound| seq![m(y)]);
-            assert(fb(p.insert(a, x)) =~= of(b).map_values(m));
-        }
-        assert forall|y: Bound| fa(p.insert(b, y)) == #[trigger] columns(y) by {
-            let m = |x: Bound| p.insert(b, y).insert(a, x);
-            lemma_ones(of(a), m);
-            assert(fa(p.insert(b, y)) =~= of(a).map_values(m));
-            let f = |x: Bound| h(x, y);
-            let g = |x: Bound| seq![m(x)];
-            assert forall|i: int| 0 <= i < of(a).len() implies f(#[trigger] of(a)[i]) == g(
-                of(a)[i],
-            ) by {
-                let x = of(a)[i];
-                assert(p.insert(a, x).insert(b, y) =~= p.insert(b, y).insert(a, x));
-            }
-            lemma_spread_same(of(a), f, g);
-        }
-        let ga = |x: Bound| fb(p.insert(a, x));
-        let gb = |y: Bound| fa(p.insert(b, y));
-        assert forall|i: int| 0 <= i < of(a).len() implies ga(#[trigger] of(a)[i]) == rows(
-            of(a)[i],
-        ) by {}
-        assert forall|i: int| 0 <= i < of(b).len() implies gb(#[trigger] of(b)[i]) == columns(
-            of(b)[i],
-        ) by {}
-        lemma_spread_same(of(a), ga, rows);
-        lemma_spread_same(of(b), gb, columns);
-        lemma_spread_same(of(a), ga, |x: Bound| fb(ma(x)));
-        lemma_spread_same(of(b), gb, |y: Bound| fa(mb(y)));
-        assert(one(p) == spread(of(a), rows));
-        assert(two(p) == spread(of(b), columns));
+        lemma_each_swap(before[i], a, b, of(a), of(b));
     }
     lemma_spread_alike(before, one, two);
 }

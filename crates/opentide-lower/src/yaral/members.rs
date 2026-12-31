@@ -58,7 +58,7 @@ pub(super) open spec fn stands(ctx: Ctx, m: Member) -> bool {
 }
 
 /// In a query without `group`, one member for each of some picks that meets the section.
-proof fn lemma_meeting(ctx: Ctx, all: Seq<Picks>)
+pub(super) proof fn lemma_meeting(ctx: Ctx, all: Seq<Picks>)
     requires
         groups_read(ctx.query).len() == 0,
     ensures
@@ -180,7 +180,7 @@ pub(super) open spec fn each_holds(vars: Seq<Text>, hold: spec_fn(Text, Bound) -
 
 /// The picks of the rows that each variable's filters leave are those of all its rows of which
 /// the filters hold.
-proof fn lemma_picks_sifted(
+pub(super) proof fn lemma_picks_sifted(
     vars: Seq<Text>,
     of: spec_fn(Text) -> Seq<Bound>,
     hold: spec_fn(Text, Bound) -> bool,
@@ -225,7 +225,7 @@ proof fn lemma_picks_sifted(
 }
 
 /// The filters of each variable, as tests of its row in the picks so far.
-proof fn lemma_each_holds(
+pub(super) proof fn lemma_each_holds(
     vars: Seq<Text>,
     of: spec_fn(Text) -> Seq<Bound>,
     hold: spec_fn(Text, Bound) -> bool,
@@ -421,7 +421,7 @@ pub(super) proof fn lemma_events_rows(
 }
 
 /// The variables of a query are listed once each.
-proof fn lemma_variables_once(ctx: Ctx)
+pub(super) proof fn lemma_variables_once(ctx: Ctx)
     ensures
         variables(ctx.query).no_duplicates(),
 {

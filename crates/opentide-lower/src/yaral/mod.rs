@@ -11,6 +11,8 @@
 //! Verus: pending #5246
 
 mod absent;
+#[cfg(verus_keep_ghost)]
+mod absent_rows;
 mod aggs;
 #[cfg(verus_keep_ghost)]
 mod aggs_read;

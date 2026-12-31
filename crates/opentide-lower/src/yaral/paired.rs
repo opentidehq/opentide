@@ -49,7 +49,7 @@ use crate::made::{
 #[cfg(verus_keep_ghost)]
 use crate::told::joined::is_pair;
 #[cfg(verus_keep_ghost)]
-use crate::told::met::{as_one, between, lemma_join_met, met, tells_between};
+use crate::told::met::{as_one, between, lemma_join_met, met, met_as, tells_between};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::lemma_node;
 #[cfg(verus_keep_ghost)]
@@ -462,9 +462,11 @@ proof fn lemma_decided(w: World, test: Predicate, q: means::Predicate, s: Scope)
     }
 }
 
-/// What one join gives of its two tables: each left row with each right row with which it passes.
-proof fn lemma_link_table(
+/// What one join gives of its two tables: each left row with each right row with which it
+/// passes, and for a left join those that pass with none.
+pub(super) proof fn lemma_link_table(
     w: World,
+    kind: JoinKind,
     j: formal::Json,
     left: formal::Json,
     right: formal::Json,
@@ -483,7 +485,8 @@ proof fn lemma_link_table(
     zs: Seq<Bound>,
 )
     requires
-        joins(j, JoinKind::Inner, left, right, keys, tests),
+        kind is Inner || kind is Left,
+        joins(j, kind, left, right, keys, tests),
         says_plan(j, p),
         within(at, s),
         link_told(w, keys, tests, s, is_left, is_right, var, meets),
@@ -493,10 +496,10 @@ proof fn lemma_link_table(
         along(b, zs, is_right),
     ensures
         table(w, p, at) == Ok::<Table, Stop>(
-            met(a, b, |l: Record, r: Record| pass(w, keys, tests, s, l, r), Clash::Left),
+            met_as(kind, a, b, |l: Record, r: Record| pass(w, keys, tests, s, l, r), Clash::Left),
         ),
 {
-    assert(joins_as(p, JoinKind::Inner, left, right, keys, tests));
+    assert(joins_as(p, kind, left, right, keys, tests));
     let on = p->Join_on;
     let condition = p->Join_condition;
     let left_values = |row: Record| key_values(w, keys, true, row, s);
@@ -585,7 +588,7 @@ proof fn lemma_link_table(
 
 /// The rows that some left rows give with the right rows that they pass with are rows of the
 /// picks with one variable more.
-proof fn lemma_met_matched(
+pub(super) proof fn lemma_met_matched(
     a: Table,
     b: Table,
     passes: spec_fn(Record, Record) -> bool,
@@ -712,6 +715,7 @@ pub(super) proof fn lemma_link_rows(
             along(b, zs, is_right) && zs.to_multiset() == of.to_multiset();
         lemma_link_table(
             w,
+            JoinKind::Inner,
             j,
             left,
             right,

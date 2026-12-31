@@ -1,8 +1,9 @@
-//! What an inner `join` with a condition gives: a row for each two rows that are a pair by
-//! their keys and of which the condition holds.
+//! What an inner or a left `join` with a condition gives: a row for each two rows that are a
+//! pair by their keys and of which the condition holds.
 //!
 //! What is proved ([`lemma_join_met`]): of each left row, one after the other, each right row
-//! that it meets, laid beside it. The condition reads the two as its sides `left` and `right`.
+//! that it meets, laid beside it, and then for a left join those that meet none. The condition
+//! reads the two as its sides `left` and `right`.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -160,8 +161,30 @@ proof fn lemma_met_by(
     all_rows(right).filter(passes)
 }
 
-/// The rows of an inner join, by what each left row matches.
+/// The left rows that meet no right row.
+pub open spec fn alone(left: Table, right: Table, meets: spec_fn(Record, Record) -> bool) -> Table {
+    kept(left, |one: Record| kept(right, |row: Record| meets(one, row)).len() == 0)
+}
+
+/// Each left row with each right row that it meets, and for a left join those that meet none
+/// behind them.
+pub open spec fn met_as(
+    kind: JoinKind,
+    left: Table,
+    right: Table,
+    meets: spec_fn(Record, Record) -> bool,
+    clash: Clash,
+) -> Table {
+    if kind is Left {
+        met(left, right, meets, clash) + alone(left, right, meets)
+    } else {
+        met(left, right, meets, clash)
+    }
+}
+
+/// The rows of an inner or a left join, by what each left row matches.
 proof fn lemma_inner_pairs(
+    kind: JoinKind,
     a: Table,
     b: Table,
     left_by: KeyedBy,
@@ -173,6 +196,7 @@ proof fn lemma_inner_pairs(
     matches: Seq<Seq<int>>,
 )
     requires
+        kind is Inner || kind is Left,
         side_keys(left_by, a, own.part(0)) is Ok,
         side_keys(right_by, b, own.part(1)) is Ok,
         each(
@@ -204,21 +228,35 @@ proof fn lemma_inner_pairs(
                 ),
         ) == Ok::<Seq<Seq<int>>, Stop>(matches),
     ensures
-        nodes::join(JoinKind::Inner, a, b, left_by, right_by, test, names, way, own) == Ok::<
-            Table,
-            Stop,
-        >(
-            Seq::new(
-                a.len(),
-                |i: int|
-                    matches[i].map_values(
-                        |j: int|
-                            Tuple {
-                                row: paired(a[i].row, renamed(b[j].row, names), way),
-                                behind: a[i].behind.union(b[j].behind),
-                            },
-                    ),
-            ).flatten(),
+        nodes::join(kind, a, b, left_by, right_by, test, names, way, own) == Ok::<Table, Stop>(
+            {
+                let pairs = Seq::new(
+                    a.len(),
+                    |i: int|
+                        matches[i].map_values(
+                            |j: int|
+                                Tuple {
+                                    row: paired(a[i].row, renamed(b[j].row, names), way),
+                                    behind: a[i].behind.union(b[j].behind),
+                                },
+                        ),
+                ).flatten();
+                if kind is Left {
+                    pairs + those(
+                        a,
+                        all_rows(a).filter(
+                            |i: int|
+                                matches[i].len() == 0 && side_keys(
+                                    left_by,
+                                    a,
+                                    own.part(0),
+                                )->Ok_0[i].len() > 0,
+                        ),
+                    )
+                } else {
+                    pairs
+                }
+            },
         ),
 {
     reveal(nodes::join);
@@ -251,11 +289,17 @@ proof fn lemma_inner_pairs(
         assert(one[i] =~= two[i]);
     }
     assert(one =~= two);
+    let (f, g) = (
+        |i: int| matches[i].len() == 0 && left_keys[i].len() > 0,
+        |i: int| matches[i].len() == 0 && side_keys(left_by, a, own.part(0))->Ok_0[i].len() > 0,
+    );
+    assert(f =~= g);
 }
 
-/// The rows of an inner join, where the terms of its keys have these values on the rows of each
+/// The rows of an inner or a left join, where the terms of its keys have these values on the rows of each
 /// side and its condition holds of two rows as `holds` says: each left row with each right row
-/// whose keys are equal to its own and of which the condition holds.
+/// whose keys are equal to its own and of which the condition holds, and for a left join each
+/// left row that has none.
 ///
 /// Of a condition it is asked only on rows that are in the two tables (`good_left`,
 /// `good_right`).
@@ -272,7 +316,7 @@ pub proof fn lemma_join_met(
 )
     requires
         p matches means::Plan::Join { kind, on, missing: written, list, condition, names, .. } && {
-            &&& kind is Inner
+            &&& kind is Inner || (kind is Left && missing is Same)
             &&& names == Map::<Text, Text>::empty()
             &&& taken(w.env, list) is Whole
             &&& missing_is(w, written, missing)
@@ -307,13 +351,12 @@ pub proof fn lemma_join_met(
         table(w, *p->Join_right, at.part(1)) matches Ok(rows) ==> forall|i: int|
             0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
     ensures
-        p matches means::Plan::Join { left, right, clash, .. } && table(w, p, at) == match both(
-            table(w, *left, at.part(0)),
-            table(w, *right, at.part(1)),
-        ) {
+        p matches means::Plan::Join { kind, left, right, clash, .. } && table(w, p, at)
+            == match both(table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
             Err(stop) => Err(stop),
             Ok((a, b)) => Ok::<Table, Stop>(
-                met(
+                met_as(
+                    kind,
                     a,
                     b,
                     |l: Record, r: Record|
@@ -325,6 +368,7 @@ pub proof fn lemma_join_met(
 {
     join_is(w, p, at);
     if let means::Plan::Join {
+        kind,
         left,
         right,
         on,
@@ -468,7 +512,20 @@ pub proof fn lemma_join_met(
             }
             assert(pairs =~= want);
             assert(each(a.len(), row_of) == Ok::<Seq<Seq<int>>, Stop>(matches));
-            lemma_inner_pairs(a, b, left_by, right_by, test, names, way, own, matches);
+            lemma_inner_pairs(kind, a, b, left_by, right_by, test, names, way, own, matches);
+            if kind is Left {
+                let none = |one: Record| kept(b, |row: Record| meets(one, row)).len() == 0;
+                let passes = |i: int|
+                    matches[i].len() == 0 && side_keys(left_by, a, own.part(0))->Ok_0[i].len() > 0;
+                assert forall|i: int| 0 <= i < a.len() implies #[trigger] passes(i) == none(
+                    a[i].row,
+                ) by {
+                    assert(row_of(i) == Ok::<Seq<int>, Stop>(matches[i]));
+                    assert(those(b, matches[i]).len() == matches[i].len());
+                    assert(left_keys[i].len() == 1);
+                }
+                lemma_numbers(a, passes, none);
+            }
         }
     }
 }

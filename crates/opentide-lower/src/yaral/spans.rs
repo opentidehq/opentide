@@ -37,7 +37,7 @@ use super::windows::{block_start, bounded, grid, hop_rows, hop_starts, started};
 verus! {
 
 /// Whether a list of some is one of theirs.
-proof fn lemma_spread_has<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, y: B)
+pub(super) proof fn lemma_spread_has<A, B>(xs: Seq<A>, f: spec_fn(A) -> Seq<B>, y: B)
     ensures
         spread(xs, f).contains(y) <==> exists|i: int|
             0 <= i < xs.len() && f(#[trigger] xs[i]).contains(y),
