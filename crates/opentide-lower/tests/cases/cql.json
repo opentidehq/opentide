@@ -9427,6 +9427,46 @@
   ]
  },
  {
+  "name": "formatTime reads en_US and writes a time in Z, as its page's example does",
+  "query": "fmt := formatTime(\"%Y/%m/%d %H:%M:%S\", field=@timestamp, locale=en_US, timezone=Z)",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "time": "2021-11-26T06:54:45Z",
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "fmt": "2021/11/26 06:54:45"
+   }
+  ]
+ },
+ {
+  "name": "formatTime writes the century, the hour of twelve and the date and time",
+  "query": "y := formatTime(\"%C|%l|%c\")",
+  "covers": [
+   "function::formatTime"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-formattime.html",
+  "events": [
+   {
+    "time": "2026-01-01T15:04:05.678Z",
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "y": "20|3|Thu Jan 01 15:04:05 UTC 2026"
+   }
+  ]
+ },
+ {
   "name": "a sort by number puts texts by their letters",
   "query": "sort(n, order=asc, limit=3) | n=*",
   "covers": [

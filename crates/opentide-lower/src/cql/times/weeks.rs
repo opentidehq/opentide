@@ -386,7 +386,7 @@ proof fn lemma_power(n: nat)
 }
 
 /// A comparison of two whole numbers holds as the numbers stand.
-proof fn lemma_stand(e: Env, own: Map<Text, Text>, op: means::Op, a: int, b: int)
+pub(super) proof fn lemma_stand(e: Env, own: Map<Text, Text>, op: means::Op, a: int, b: int)
     requires
         op is Eq || op is Lt || op is Gt,
     ensures
