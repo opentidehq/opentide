@@ -1602,6 +1602,62 @@ fn a_function_of_the_characters_of_a_text_reads_an_expression() {
 }
 
 #[test]
+fn a_part_of_a_split_text_is_the_vendors_where_an_end_is_empty_or_the_pattern_is_more_than_a_text()
+{
+    // Whether `/a/b` has three parts or two is on no page.
+    for (call, own) in [
+        (r#"splitString(x, by="/", index=0)"#, true),
+        (r#"splitString(x, by="\\|", index=-1)"#, true),
+        (r#"splitString(x, by="a.b", index=0)"#, false),
+        (r#"splitString(x, by="", index=0)"#, false),
+        (r#"splitString(x, by="/", index=1.5)"#, false),
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert_eq!(
+            lowered.contains(r#""call":"split""#),
+            own,
+            "{call}: {lowered}"
+        );
+        assert!(lowered.contains("\"box\":"), "{call}: {lowered}");
+    }
+}
+
+#[test]
+fn a_replacement_by_a_group_is_the_vendors_where_a_match_may_lack_the_group() {
+    for (call, own) in [
+        (
+            r#"replace("(\\w+)@(?<host>.*)", with="$2 $1", field=x)"#,
+            true,
+        ),
+        (r#"replace("[(|](a)\\(", with="$1", field=x)"#, true),
+        (r#"replace("(?i)(?:(a)b)+", with="$0$1", field=x)"#, true),
+        // A group that is left out, that there is not, or that is one of ten or more.
+        (r#"replace("(a)|(b)", with="$1", field=x)"#, false),
+        (r#"replace("(a)?b", with="$1", field=x)"#, false),
+        (r#"replace("(a)b", with="$2", field=x)"#, false),
+        (r#"replace("[(](a)", with="$2", field=x)"#, false),
+        (r#"replace("(a)(?!(b))", with="$1", field=x)"#, false),
+        (r#"replace("(a)b", with="$11", field=x)"#, false),
+        (r#"replace("(?<n>a)b", with="${n}", field=x)"#, false),
+        (r#"replace("(a)|(b)", with="-", field=x)"#, true),
+        (r#"replace("a", with="b", replacement="c", field=x)"#, false),
+        (r#"replace("a", with="b", flags=g, field=x)"#, false),
+    ] {
+        let lowered = module(&format!("y := {call}"));
+        assert_eq!(
+            lowered.contains(r#""call":"replace""#),
+            own,
+            "{call}: {lowered}"
+        );
+        assert_eq!(
+            lowered.contains(r#""box":"replace""#),
+            !own,
+            "{call}: {lowered}"
+        );
+    }
+}
+
+#[test]
 fn the_box_of_a_call_that_is_asked_before_its_arms_has_the_type_the_meaning_gives() {
     // A parameter given twice and a field in backticks make the call the vendor's before any
     // arm reads it, and what the vendor gives is of the type of its function's name: a number

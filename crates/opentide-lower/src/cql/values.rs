@@ -12,6 +12,7 @@
 use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{each_once, misfits};
+use opentide_mir::spelled::characters;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -43,8 +44,9 @@ use super::meaning::texts::{hash_given, lower_given};
 use super::meaning::times::time_part_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    all_items, call_value, coalesce_given, concat_given, each_value, first_of, get_field_given,
-    given as said_of, has_parameter, if_given, named_as, takes, truth_of,
+    all_items, ascii_punctuation, call_value, coalesce_given, concat_given, each_value, first_of,
+    get_field_given, given as said_of, has_parameter, if_given, named_as, plain_from, plain_text,
+    regex_meta, takes, truth_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, arg_truth, args_of, argument, expr_arg, room};
@@ -76,7 +78,7 @@ macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
 
-mod leaves;
+pub(super) mod leaves;
 
 /// What is known of a call's value before there is a row: a number where the function's
 /// name says so, else nothing (`call_kind` of the meaning). A call that is the vendor's is
@@ -734,9 +736,6 @@ impl Lowerer<'_> {
             }
             return Some((self.boxed_value(call, cols), kind_of(&call.name)));
         }
-        if let Claim::Mine(made) = self.edited(call, cols) {
-            return made;
-        }
         if let Claim::Mine(made) = self.numbered(call, cols) {
             return made;
         }
@@ -797,23 +796,90 @@ pub(super) fn simple(arg: &Arg) -> bool {
     )
 }
 
+/// Whether a character is one that a `\` makes itself.
+#[expect(clippy::manual_range_contains, reason = "Verus reads the comparisons")]
+#[verus_spec(r => ensures r == ascii_punctuation(c))]
+fn is_punctuation(c: char) -> bool {
+    ('!' <= c && c <= '/')
+        || (':' <= c && c <= '@')
+        || ('[' <= c && c <= '`')
+        || ('{' <= c && c <= '~')
+}
+
+/// Whether a character is one that a regular expression reads as more than itself.
+#[verus_spec(r => ensures r == regex_meta(c))]
+fn is_meta(c: char) -> bool {
+    c == '.'
+        || c == '*'
+        || c == '+'
+        || c == '?'
+        || c == '('
+        || c == ')'
+        || c == '['
+        || c == ']'
+        || c == '{'
+        || c == '}'
+        || c == '|'
+        || c == '^'
+        || c == '$'
+}
+
 /// The text a regular expression matches, where it matches only one.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> plain_text(of@) == Some(t@),
+        r is None ==> plain_text(of@) is None,
+)]
 pub(super) fn plain_pattern(of: &str) -> Option<String> {
+    let all = characters(of);
     let mut out = String::new();
-    let mut chars = of.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.next()? {
-                't' => out.push('\t'),
-                'n' => out.push('\n'),
-                other if other.is_ascii_punctuation() => out.push(other),
-                _ => return None,
-            },
-            '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '^' | '$' => {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == of@,
+            i <= all@.len(),
+            plain_from(of@, 0) == (match plain_from(of@, i as nat) {
+                Some(rest) => Some(out@ + rest),
+                None => None,
+            }),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        let c = all[i];
+        proof_decl! { let ghost before = out@; }
+        if c == '\\' {
+            if i + 1 >= all.len() {
                 return None;
             }
-            other => out.push(other),
+            let d = all[i + 1];
+            let c = if d == 't' {
+                '\t'
+            } else if d == 'n' {
+                '\n'
+            } else if is_punctuation(d) {
+                d
+            } else {
+                return None;
+            };
+            out.push(c);
+            proof! {
+                if let Some(rest) = plain_from(of@, (i + 2) as nat) {
+                    assert(before + (seq![c] + rest) =~= before.push(c) + rest);
+                }
+            }
+            i += 2;
+        } else if is_meta(c) {
+            return None;
+        } else {
+            out.push(c);
+            proof! {
+                if let Some(rest) = plain_from(of@, (i + 1) as nat) {
+                    assert(before + (seq![c] + rest) =~= before.push(c) + rest);
+                }
+            }
+            i += 1;
         }
     }
-    (!out.is_empty()).then_some(out)
+    proof! { assert(out@ + Seq::<char>::empty() =~= out@); }
+    if out.is_empty() { None } else { Some(out) }
 }

@@ -2210,6 +2210,33 @@
   ]
  },
  {
+  "name": "replace by a group of the match",
+  "query": "replace(\"(\\\\d+)\\\\..*\", with=\"$1\", field=a, as=b) | b=\"12\"",
+  "covers": [
+   "function::replace"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-replace.html",
+  "events": [
+   {
+    "fields": {
+     "a": "12.34"
+    }
+   },
+   {
+    "fields": {
+     "a": "13.12"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "replace in place",
   "query": "replace(\"o+\", with=\"0\", field=m) | m=\"n0ne\"",
   "covers": [

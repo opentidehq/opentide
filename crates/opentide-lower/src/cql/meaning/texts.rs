@@ -30,6 +30,7 @@ use super::values::{field_value, listed_fields, named_value, of_arg, text_or_emp
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, all_flags, argument, dialect, module_flags, other, read_pattern, regex_case, room,
+    starts_insensitive,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
@@ -226,16 +227,82 @@ pub open spec fn text_length_given(q: Asked, args: Seq<(Text, Arg)>, depth: nat)
 }
 
 // ---- replace
+/// How many groups an expression captures, where each of them takes part in every
+/// match: behind so many of them, in so many classes. It is none where a group may be
+/// left out, by a `|` or by a `?`, `*` or `{` behind a `)`, and where one only looks
+/// (`(?=`, `(?!`); a `\Q` is not read either. That is more than there need be: no page
+/// says what a reference to a group that took no part gives, and this never says it of
+/// one.
+pub open spec fn sure_groups(s: Text, classes: nat, count: nat) -> Option<nat>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Some(count)
+    } else if s[0] == '\\' {
+        if s.len() == 1 || s[1] == 'Q' {
+            None
+        } else {
+            sure_groups(s.skip(2), classes, count)
+        }
+    } else if s[0] == '[' {
+        sure_groups(s.skip(1), classes + 1, count)
+    } else if classes > 0 {
+        sure_groups(
+            s.skip(1),
+            if s[0] == ']' {
+                (classes - 1) as nat
+            } else {
+                classes
+            },
+            count,
+        )
+    } else if s[0] == '|' {
+        None
+    } else if s[0] == ')' && s.len() > 1 && (s[1] == '?' || s[1] == '*' || s[1] == '{') {
+        None
+    } else if s[0] == '(' && s.len() > 1 && s[1] == '?' {
+        if s.len() > 2 && s[2] == ':' {
+            sure_groups(s.skip(1), classes, count)
+        } else if s.len() > 3 && s[2] == '<' && s[3] != '=' && s[3] != '!' {
+            sure_groups(s.skip(1), classes, count + 1)
+        } else {
+            None
+        }
+    } else if s[0] == '(' {
+        sure_groups(s.skip(1), classes, count + 1)
+    } else {
+        sure_groups(s.skip(1), classes, count)
+    }
+}
+
+/// Those of a pattern as the query writes it.
+pub open spec fn groups_that_match(p: Text) -> nat {
+    match sure_groups(
+        if starts_insensitive(p) {
+            p.skip(4)
+        } else {
+            p
+        },
+        0,
+        0,
+    ) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
 /// Whether a replacement says the same in Java's syntax and in the module's:
-/// no `\`, and every `$` before a `0` that no digit follows ("numbered
-/// references", functions-replace). That is the whole match, which every match
-/// has; a group of a number above 0 is one that the pattern may lack, and no
-/// page says what naming one that it lacks gives.
-pub open spec fn plain_replacement(new: Text) -> bool {
+/// no `\`, and every `$` before one digit that no other follows. `$0` is the whole
+/// match, which every match has, and `$1` the first group: "This query uses the
+/// replace function with numbered references to perform substitution", with
+/// `replace("(\\d+)\\..*", with="$1", field=a, as=b)` (functions-replace). A group that
+/// the pattern has not, or that a match may lack, is the vendor's.
+pub open spec fn plain_replacement(new: Text, groups: nat) -> bool {
     &&& !new.contains('\\')
     &&& forall|i: int|
-        0 <= i < new.len() && #[trigger] new[i] == '$' ==> (i + 1 < new.len() && new[i + 1] == '0'
-            && !(i + 2 < new.len() && '0' <= new[i + 2] <= '9'))
+        0 <= i < new.len() && #[trigger] new[i] == '$' ==> (i + 1 < new.len() && '0' <= new[i + 1]
+            <= '9' && new[i + 1] as int - 48 <= groups && !(i + 2 < new.len() && '0' <= new[i + 2]
+            <= '9'))
 }
 
 /// The flags `replace()` has: `d`, `i` and `m` (functions-replace).
@@ -254,11 +321,11 @@ pub open spec fn replace_flags(flags: Text) -> bool {
 pub open spec fn replace_of(q: Asked, pattern: Text, new: Text, flags: Text, v: Value) -> Option<
     Value,
 > {
-    match as_text(v) {
-        None => Some(Value::Missing),
-        Some(s) => match read_pattern(pattern) {
-            None => None,
-            Some(plain) => match regex_matches(
+    match read_pattern(pattern) {
+        None => None,
+        Some(plain) => match as_text(v) {
+            None => Some(Value::Missing),
+            Some(s) => match regex_matches(
                 dialect(),
                 plain,
                 module_flags(flags),
@@ -293,8 +360,10 @@ pub open spec fn replace_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value
         written_or(args, "flags"@, "m"@),
         field_value(q, args, "field"@, "@rawstring"@),
     ) {
-        (Some(pattern), Some(new), Some(flags), Some(v)) => if plain_replacement(new)
-            && replace_flags(flags) {
+        (Some(pattern), Some(new), Some(flags), Some(v)) => if plain_replacement(
+            new,
+            groups_that_match(pattern),
+        ) && replace_flags(flags) {
             replace_of(q, pattern, new, flags, v)
         } else {
             None
