@@ -13,7 +13,7 @@ use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
 use vstd::prelude::*;
 
 use super::clauses::written_of;
-use super::compare::{Compare, grouped_fields};
+use super::compare::Compare;
 use super::expr::conjuncts_of;
 use super::fields::{self, Raw, Source};
 #[cfg(verus_keep_ghost)]
@@ -22,7 +22,7 @@ use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::lines::assigned;
 use super::named::Named;
-use super::{Ctx, Lowering, Matched, walk};
+use super::{Lowering, Matched, walk};
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
 /// Whether there is nothing that reads or says what to read.
@@ -601,83 +601,7 @@ impl Lowering<'_, '_> {
             self.tell(conjunct, 0);
         }
         let used = self.definitions(parts, &conjuncts, &mut out);
-        for (expr, used) in conjuncts.into_iter().zip(used) {
-            if used {
-                continue;
-            }
-            let mut fields = self.fields_of(expr);
-            // `ip` and the like stand for fields without a variable.
-            if walk(expr).any(|p| matches!(&p.is, Kind::Word(w) if grouped_fields(w).is_some())) {
-                fields.extend(self.input_named(""));
-            }
-            let mut reads = self.reads_of(expr);
-            reads.extend(&fields);
-            let mut needs = self.needs_of(expr);
-            needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
-            needs.sort();
-            needs.dedup();
-            // Of one input, or of each that has all the variables, unless others
-            // have them together too.
-            let on = match fields.first() {
-                Some(input) => vec![*input],
-                None => self.said_of(expr),
-            };
-            let input = on.first().copied().unwrap_or(0);
-            let alone = !fields.is_empty() || needs.is_empty() || self.settles(input, expr);
-            if reads.len() < 2 && alone {
-                let made = self.truth(expr, Ctx::Below(input), 0);
-                // A variable has one name on each input.
-                for input in on {
-                    if let Some(filters) = out.filters.get_mut(input) {
-                        filters.push(made.again());
-                    }
-                }
-                continue;
-            }
-            let one = Conjunct {
-                part: expr,
-                reads,
-                needs,
-            };
-            // A key of a join says nothing of an input that may be absent, but of
-            // the one it is joined by.
-            let absent: Vec<_> = one.open(&self.optional).collect();
-            let plain = absent.is_empty() || matches!(absent[..], [set] if set.len() == 1);
-            match self.pair_of(expr).filter(|_| plain) {
-                Some(pair) => out.pairs.push(pair),
-                None => out.wheres.push(one),
-            }
-        }
+        self.sort_lines(&conjuncts, &used, &mut out);
         out
-    }
-
-    /// An equality between two inputs, which is a key of their join.
-    // unproved(pending #5246)
-    pub(super) fn pair_of(&mut self, expr: &Part) -> Option<Pair> {
-        let Kind::Compare(left, Sign::Eq, right, false) = &expr.is else {
-            return None;
-        };
-        if self.search {
-            return None;
-        }
-        let (a, b) = (self.reads_of(left), self.reads_of(right));
-        let (&[a], &[b]) = (
-            a.into_iter().collect::<Vec<_>>().as_slice(),
-            b.into_iter().collect::<Vec<_>>().as_slice(),
-        ) else {
-            return None;
-        };
-        if a == b {
-            return None;
-        }
-        let at = self.session.place(expr.at);
-        // A key is read over the columns that each side of the join has.
-        let left = self.value(left, Ctx::Above, 0).at(at, &[]);
-        let right = self.value(right, Ctx::Above, 0).at(at, &[]);
-        Some(Pair {
-            left: a,
-            right: b,
-            terms: (left, right),
-        })
     }
 }

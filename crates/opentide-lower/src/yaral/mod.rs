@@ -126,6 +126,7 @@ mod shows;
 #[cfg(verus_keep_ghost)]
 mod sifted;
 mod sliding;
+mod sorting;
 #[cfg(verus_keep_ghost)]
 mod spans;
 #[cfg(verus_keep_ghost)]
