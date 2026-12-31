@@ -23,14 +23,20 @@ mod columns;
 mod compared;
 #[cfg(verus_keep_ghost)]
 mod covers_commands;
+#[cfg(verus_keep_ghost)]
+mod covers_order;
 mod cuts;
+mod deduped;
 mod expression;
 mod extracted;
 #[cfg(verus_keep_ghost)]
 mod extracted_said;
 mod filled;
 #[cfg(verus_keep_ghost)]
+mod firsts;
+#[cfg(verus_keep_ghost)]
 mod flows;
+mod headed;
 #[cfg(verus_keep_ghost)]
 mod held;
 mod kept;

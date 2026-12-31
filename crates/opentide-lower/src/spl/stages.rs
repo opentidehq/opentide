@@ -78,6 +78,8 @@ impl Lowering<'_> {
             Does::Rex(Some(inside)) => {
                 super::extracted::extracted(self, of, inside.as_str(), table)
             }
+            Does::Head(cut) => super::headed::headed(self.session.profile(), of, cut, table),
+            Does::Dedup(dedup) => super::deduped::deduped(self, of, dedup, table),
             _ => Err(table),
         };
         match done {

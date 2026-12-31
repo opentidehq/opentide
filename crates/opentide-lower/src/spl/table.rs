@@ -489,17 +489,6 @@ impl Table {
         self.closed || self.listed.is_some()
     }
 
-    /// The order it runs in, for the node that reads it.
-    // unproved(pending #5244)
-    pub(super) fn running(&self, profile: &Profile) -> Choice<Order> {
-        match &self.order {
-            Running::By(keys) => {
-                Choice::of(ordered(keys.iter().map(|(t, d)| (t.again(), *d)).collect()))
-            }
-            Running::Unknown => Choice::any(&profile.unknown("order")),
-        }
-    }
-
     /// The other way round.
     // unproved(pending #5244)
     pub(super) fn backwards(&self, profile: &Profile) -> Choice<Order> {
@@ -510,6 +499,59 @@ impl Table {
             Running::Unknown => Choice::any(&profile.unknown("order")),
         }
     }
+}
+
+#[verus_verify]
+impl Table {
+    /// The order it runs in, for the node that reads it.
+    #[verus_spec(r =>
+        ensures
+            self.order matches Running::By(keys) ==> runs_by(r.formal(), keys@),
+    )]
+    pub(super) fn running(&self, profile: &Profile) -> Choice<Order> {
+        match &self.order {
+            Running::By(keys) => {
+                let again = keys_again(keys.as_slice());
+                proof_decl! { let ghost all = again@; }
+                let order = ordered(again);
+                proof_decl! { let ghost made = order; }
+                let r = Choice::of(order);
+                proof! {
+                    assert(made.formal() == r.formal());
+                    assert forall|i: int| 0 <= i < keys@.len() implies #[trigger] key_alike(made.0@[i], keys@[i]) by {
+                        assert(in_order(made.0@[i], all[i]));
+                        assert(all[i].0.formal() == keys@[i].0.formal());
+                    }
+                }
+                r
+            }
+            Running::Unknown => Choice::any(&profile.unknown("order")),
+        }
+    }
+}
+
+/// The keys of an order once more.
+#[verus_spec(r =>
+    ensures
+        r@.len() == keys@.len(),
+        forall|i: int| 0 <= i < keys@.len() ==> (#[trigger] r@[i]).0.formal() == keys@[i].0.formal() && r@[i].1 == keys@[i].1,
+)]
+fn keys_again(keys: &[(Term, bool)]) -> Vec<(Term, bool)> {
+    let mut out: Vec<(Term, bool)> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys@.len(),
+            out@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] out@[k]).0.formal() == keys@[k].0.formal() && out@[k].1 == keys@[k].1,
+        decreases keys@.len() - i,
+    ))]
+    while i < keys.len() {
+        let key = &keys[i];
+        out.push((key.0.again(), key.1));
+        i += 1;
+    }
+    out
 }
 
 /// The term that reads a column of the row.
@@ -573,6 +615,29 @@ pub(super) open spec fn in_order(
         Dir::Asc
     }).formal()
     &&& made.2.formal() == Place::Last.formal()
+}
+
+/// The keys of an order that is known.
+pub(super) open spec fn keys_of(order: Running) -> Seq<(Term, bool)> {
+    match order {
+        Running::By(keys) => keys@,
+        Running::Unknown => Seq::empty(),
+    }
+}
+
+/// Whether an order that a node is given is that of some keys, each as `ordered` writes it.
+pub(super) open spec fn runs_by(j: opentide_semantics::json::Json, keys: Seq<(Term, bool)>) -> bool {
+    exists|o: Order| #[trigger]
+        o.formal() == j && o.0@.len() == keys.len() && forall|i: int|
+            0 <= i < keys.len() ==> #[trigger] key_alike(o.0@[i], keys[i])
+}
+
+/// Whether a key of an order says what this one does, with what lacks it last.
+pub(super) open spec fn key_alike(
+    made: (Term, Choice<Dir>, Choice<Place>),
+    key: (Term, bool),
+) -> bool {
+    in_order(made, (made.0, key.1)) && made.0.formal() == key.0.formal()
 }
 
 } // verus!
