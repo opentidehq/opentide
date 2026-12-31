@@ -41,6 +41,9 @@ use super::arithmetic_proof::{
     lemma_wrap_choice, lowered_unsigned, open_claim, operation_of, plain_worth, quotient_claim,
     room_spec, steps, whole_one, whole_value, written_ints,
 };
+use super::call::{boxed_call, row_over, rows};
+#[cfg(verus_keep_ghost)]
+use super::call_proof::lemma_operator_row;
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{lemma_tests_say_here, tests_these};
 #[cfg(verus_keep_ghost)]
@@ -130,7 +133,7 @@ impl Lower<'_> {
         let (ty, one) = (of.ty, of.one);
         let given = vec![of];
         proof_decl! { let ghost taken = given@; }
-        let negated = self.operator_row("neg", given);
+        let negated = operator_row("neg", given);
         proof_decl! {
             let ghost row = negated;
             let ghost after = *self;
@@ -146,25 +149,6 @@ impl Lower<'_> {
             lemma_negative_general(*old(self), after, first, row, r, taken, *operand, stands);
         }
         r
-    }
-
-    /// The row of an operator that the profile has, over these arguments.
-    ///
-    /// Its contract is what `filled` is to prove of every row (#5242): until then
-    /// it claims it.
-    // unproved(pending #5242): `filled` gives what its row says, T3's.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            keeps(*old(self), *final(self)),
-            filled_row(*final(self), r, "operator"@, name@, args@),
-            get(r.term.formal(), "bool"@) is None,
-            get(r.term.formal(), "const"@) is None,
-            get(r.term.formal(), "field"@) is None,
-    )]
-    pub(super) fn operator_row(&mut self, name: &str, args: Vec<Val>) -> Val {
-        let called = if name == "neg" { "-" } else { "%" };
-        self.filled("operator", name, called, args)
     }
 
     /// A chain of one level's operators, from the left.
@@ -312,10 +296,14 @@ impl Lower<'_> {
                 }
                 let given = vec![left, rv];
                 proof_decl! { let ghost taken = given@; }
-                let of = self.operator_row("mod", given);
-                proof_decl! { let ghost after = *self; }
+                let of = operator_row("mod", given);
+                proof_decl! {
+                    let ghost after = *self;
+                    let ghost row = of;
+                }
                 let r = Val::one(of.term, ty);
                 proof! {
+                    assert(filled_row(after, row, "operator"@, "mod"@, taken));
                     assert(taken =~= seq![kept_left, kept_right]);
                     lemma_modulo_steps(
                         *old(self), after, kept_left, kept_right, r, *first, operator, *right,
@@ -1214,6 +1202,50 @@ pub fn negated_number(written: &str) -> String {
     of.push_str(written);
     proof! { assert(of@ =~= seq!['-'] + written@); }
     of
+}
+
+/// The row of an operator that the profile has, over these arguments.
+///
+/// Each of these rows is a call that has one hole for each argument, takes no type and
+/// gives no list, so nothing is held or converted around it as `filled` does. Where the
+/// expression is too large to be written, the engine is asked for the operator.
+#[verus_spec(r =>
+    requires
+        name@ == "neg"@ && args@.len() == 1 || name@ == "mod"@ && args@.len() == 2,
+    ensures
+        forall|l: Lower<'_>| #[trigger] filled_row(l, r, "operator"@, name@, args@),
+        get(r.term.formal(), "bool"@) is None,
+        get(r.term.formal(), "const"@) is None,
+        get(r.term.formal(), "field"@) is None,
+)]
+fn operator_row(name: &str, args: Vec<Val>) -> Val {
+    proof! {
+        reveal_strlit("neg");
+        reveal_strlit("mod");
+        reveal_strlit("operator");
+    }
+    let called = if name == "neg" { "-" } else { "%" };
+    proof_decl! { let ghost given = args@; }
+    let filled = match rows().row("operator", name) {
+        Some(row) => row_over(row, &args),
+        None => None,
+    };
+    proof_decl! { let ghost asked = filled is None; }
+    let term = match filled {
+        Some(of) => of,
+        None => boxed_call(called, args),
+    };
+    let r = Val {
+        term,
+        ty: Ty::Unknown,
+        one: false,
+    };
+    proof! {
+        assert forall|l: Lower<'_>| #[trigger] filled_row(l, r, "operator"@, name@, given) by {
+            lemma_operator_row(l, r, name@, called@, given, asked);
+        }
+    }
+    r
 }
 
 /// 2 to the 32nd. A whole number times it has 64 bits exactly where the number

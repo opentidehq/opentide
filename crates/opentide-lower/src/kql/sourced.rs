@@ -1,0 +1,1307 @@
+//! What the tables of a workspace give (#5243): the plan that the lowering makes of a table's
+//! name, and that it gives the rows KQL's meaning allows of that table.
+//!
+//! An event's row has the module's names for its time and its table, and lacks a text that
+//! the event has not. KQL has both otherwise, so a `map` above the source sets those columns
+//! that the query names ([`all_kept`]). Here is that the `map` sets just these.
+//!
+//! What is asked of the events ([`fits_table`]) is that a `string` column holds no list, as in
+//! Kusto none does.
+//!
+//! Only ghost code: a normal build has none of it.
+//!
+//! Verus: pending #5243
+use std::collections::BTreeSet;
+
+use opentide_kql::CatalogRef;
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Event, Scope, Tuple, as_map, taken};
+use opentide_semantics::equation::source_is;
+use opentide_semantics::json as formal;
+use opentide_semantics::keys::{first_in, last_in};
+use opentide_semantics::meaning::{World, reached, table};
+use opentide_semantics::module as means_as;
+use opentide_semantics::nodes::{self, event_row, fits_name, staying};
+use opentide_semantics::value::{Record, Text, Value, column, in_order, one, over};
+use opentide_semantics::words::Clock;
+use vstd::prelude::*;
+
+use super::Kql;
+use super::frame::{had_room, known};
+use super::meaning::tables::named::items_of;
+use super::meaning::tables::rows::{
+    events_of, exactly, has_column, in_any_order, in_order_of, reorders,
+};
+use super::meaning::tables::shapes::{item_types, shape_step};
+use super::meaning::tables::{
+    self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_table, on_row, own_kept,
+    source, staged, step, tabled, texts_kept, workspace,
+};
+use super::meaning::{Asked, Tabled, found, kept_as};
+use super::staged::{
+    after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
+    covers_stages, fits_row, gives, gives_so, in_window, is_in, lemma_gives, lemma_placed_plan,
+    moves_on, runs, sees, stands, walks_stages, works,
+};
+use super::tree::{Does, Primary, Query, Source, Stage, Stands, Tabular};
+use super::types::{Table, Type};
+use crate::esql::value::doubled;
+use crate::form::{Plan, Term, Value as _};
+use crate::made::nodes::{lemma_map_says, map_says, pairs_say};
+use crate::made::{call_json, dressed, each, says_plan, says_term};
+use crate::made::{lemma_under, module_says};
+use crate::session::{Lowered, Refused};
+use crate::told::applied::{
+    lemma_column_there, lemma_event_row_in_order, lemma_keys, lemma_over_in_order, lemma_over_map,
+    lemma_with_map,
+};
+use crate::told::either::lemma_first_there;
+use crate::told::plans::lemma_node;
+use crate::told::rows::{lemma_map_on, set_on, within};
+use crate::told::{
+    gives as term_gives, lemma_all_stay, lemma_plain_gives, lemma_text_worth, worth,
+};
+
+verus! {
+
+// ------------------------------------------------------------------ what the lowering knows
+/// The columns of a table that the catalogue knows all of.
+pub(in crate::kql) uninterp spec fn catalog_says(of: CatalogRef, name: Text) -> Option<
+    Seq<(Text, Type)>,
+>;
+
+/// Whether its tables are those of advanced hunting.
+pub(in crate::kql) uninterp spec fn hunts(of: CatalogRef) -> bool;
+
+/// The names that a query, or who reads its rows, writes.
+pub(in crate::kql) uninterp spec fn names_of_query(of: BTreeSet<String>) -> Set<Text>;
+
+/// The names that KQL has for the module's own columns.
+pub(in crate::kql) open spec fn own_fields(hunting: bool) -> Map<Text, Text> {
+    let all = Map::empty().insert("TimeGenerated"@, "$time"@).insert("Type"@, "$source"@);
+    if hunting {
+        all.insert("Timestamp"@, "$time"@)
+    } else {
+        all
+    }
+}
+
+/// Whether a meaning is asked with what the lowering knows.
+pub(in crate::kql) open spec fn knows(k: Kql, q: Asked) -> bool {
+    &&& q.rows == k.s.follows().says().rows
+    &&& q.names == names_of_query(k.names)
+    &&& q.fields == own_fields(hunts(k.catalog))
+    &&& forall|name: Text| #[trigger] (q.catalog)(name) == catalog_says(k.catalog, name)
+}
+
+// ------------------------------------------------------------------ what is covered
+/// Whether the events of a table are ones that KQL's could be: each has its columns in
+/// order, each once, and no list in a `string` column.
+pub(in crate::kql) open spec fn fits_table(
+    q: Asked,
+    name: Text,
+    columns: Seq<(Text, Type)>,
+) -> bool {
+    forall|i: int|
+        0 <= i < q.events.len() && (#[trigger] q.events[i]).source == name ==> event_fits(
+            q.events[i],
+            columns,
+        )
+}
+
+/// The same of one event.
+pub(in crate::kql) open spec fn event_fits(v: Event, columns: Seq<(Text, Type)>) -> bool {
+    &&& in_order(v.fields)
+    &&& forall|i: int|
+        0 <= i < columns.len() && (#[trigger] columns[i]).1 == Type::Str ==> !(one(
+            column(Value::Map(event_row(v)), columns[i].0),
+        ) is List)
+}
+
+/// Whether a source reads the events of the table of this name and no others: a module's
+/// name may be a pattern, and one with `-` leaves a source out.
+pub(in crate::kql) open spec fn is_plain_name(name: Text) -> bool {
+    &&& !name.contains('*')
+    &&& !(name.len() > 0 && name[0] == '-')
+}
+
+/// Whether the proof covers a table of the workspace.
+pub(in crate::kql) open spec fn covers_workspace(q: Asked, name: Text) -> bool {
+    &&& is_plain_name(name)
+    &&& (q.catalog)(name) matches Some(columns) && fits_table(q, name, columns) && forall|i: int|
+        0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0
+}
+
+/// Whether the proof covers what a pipeline begins with.
+pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool {
+    of.is matches Primary::Named(name) && name.stands is Nothing && covers_workspace(q, name.text@)
+}
+
+/// Whether it covers a pipeline.
+pub(in crate::kql) open spec fn covers_tabular(q: Asked, of: Tabular) -> bool {
+    &&& covers_source(q, *of.source)
+    &&& covers_stages(q, source(q, *of.source), of.stages@, of.stages@.len())
+}
+
+/// What a step that makes a table promises, where the meaning is of `t`.
+pub(in crate::kql) open spec fn makes(
+    before: Kql,
+    after: Kql,
+    r: Table,
+    q: Asked,
+    t: Tabled,
+) -> bool {
+    &&& after.s.large().len() >= before.s.large().len()
+    &&& after.s.large().len() == before.s.large().len() ==> {
+        &&& moves_on(before, after)
+        &&& works(after, r, q, t)
+        &&& had_room(before, after) ==> stands(after, r, q, t)
+    }
+}
+
+/// What the walk of a pipeline's beginning promises.
+pub(in crate::kql) open spec fn walks_source(
+    before: Kql,
+    after: Kql,
+    r: Table,
+    of: Source,
+) -> bool {
+    forall|q: Asked, w: World|
+        #![trigger knows(before, q), sees(q, w)]
+        knows(before, q) && sees(q, w) && all_apart(before.s.named()) && covers_source(q, of)
+            ==> makes(before, after, r, q, source(q, of))
+}
+
+/// What the walk of a pipeline does.
+pub(in crate::kql) open spec fn walks_tabular(
+    before: Kql,
+    after: Kql,
+    r: Table,
+    of: Tabular,
+) -> bool {
+    forall|q: Asked, w: World|
+        #![trigger knows(before, q), sees(q, w)]
+        knows(before, q) && sees(q, w) && all_apart(before.s.named()) && covers_tabular(q, of)
+            ==> makes(before, after, r, q, tabled(q, of))
+}
+
+// ------------------------------------------------------------------ the columns that are set
+/// Whether a term gives what a column is set to, of every row.
+pub(in crate::kql) open spec fn reads_kept(t: Term, k: Kept) -> bool {
+    forall|w: World, at: Scope| #[trigger] worth(w, t, at, kept_value(k, at.row))
+}
+
+/// Whether columns are set to these.
+pub(in crate::kql) open spec fn sets_kept(set: Seq<(String, Term)>, of: Seq<Kept>) -> bool {
+    &&& set.len() == of.len()
+    &&& forall|i: int|
+        0 <= i < set.len() ==> (#[trigger] set[i]).0@ == of[i].name && reads_kept(set[i].1, of[i])
+}
+
+/// The module's own columns.
+pub(in crate::kql) open spec fn first_kept(q: Asked, columns: Seq<(Text, Type)>) -> Seq<Kept> {
+    own_kept(q, columns, clock_name(q, columns)) + own_kept(q, columns, "Type"@)
+}
+
+pub(in crate::kql) proof fn lemma_own_column(t: Term, of: Text)
+    requires
+        forall|x: means_as::Term| #[trigger]
+            says_term(t.formal(), x) ==> x == means_as::Term::Field(of, None),
+    ensures
+        reads_kept(t, Kept { name: of, of, is_text: false }),
+{
+    let k = Kept { name: of, of, is_text: false };
+    assert forall|w: World, at: Scope| #[trigger] worth(w, t, at, kept_value(k, at.row)) by {
+        assert forall|x: means_as::Term| #[trigger] says_term(t.formal(), x) implies term_gives(
+            w,
+            x,
+            at,
+            kept_value(k, at.row),
+        ) by {
+            lemma_plain_gives(w, x, at, kept_value(k, at.row));
+        }
+    }
+}
+
+pub(in crate::kql) proof fn lemma_text_or_empty(t: Term, value: Term, other: Term, of: Text)
+    requires
+        forall|x: means_as::Term| #[trigger]
+            says_term(value.formal(), x) ==> x == means_as::Term::Field(of, None),
+        forall|w: World, at: Scope| #[trigger] worth(w, other, at, Value::Str(Seq::empty())),
+        t.formal() == call_json("coalesce"@, each(seq![value, other])),
+        forall|x: means_as::Term| #[trigger]
+            says_term(t.formal(), x) ==> (x matches means_as::Term::Call(f, xs, false)
+                && crate::made::terms_say(each(seq![value, other]), xs)
+                && crate::made::says_function(call_json("coalesce"@, each(seq![value, other])), f)),
+    ensures
+        reads_kept(t, Kept { name: of, of, is_text: true }),
+{
+    let k = Kept { name: of, of, is_text: true };
+    let raw = Kept { name: of, of, is_text: false };
+    lemma_own_column(value, of);
+    assert forall|w: World, at: Scope| #[trigger] worth(w, t, at, kept_value(k, at.row)) by {
+        let v = kept_value(raw, at.row);
+        assert(worth(w, value, at, v));
+        assert(worth(w, other, at, Value::Str(Seq::empty())));
+        lemma_first_there(w, t, value, other, at, v, Value::Str(Seq::empty()));
+    }
+}
+
+/// The first columns that are set are the module's own.
+pub(in crate::kql) proof fn lemma_own_first(
+    k: Kql,
+    columns: Seq<(Text, Type)>,
+    clock: Text,
+    set: Seq<(String, Term)>,
+)
+    requires
+        clock == if hunts(k.catalog) && has_column(columns, "Timestamp"@) {
+            "Timestamp"@
+        } else {
+            "TimeGenerated"@
+        },
+        ({
+            let names = names_of_query(k.names);
+            let a = names.contains(clock) && has_column(columns, clock);
+            let b = names.contains("Type"@) && has_column(columns, "Type"@);
+            let n = if a {
+                1int
+            } else {
+                0
+            };
+            &&& set.len() == n + if b {
+                1int
+            } else {
+                0
+            }
+            &&& a ==> set[0].0@ == clock && reads_kept(
+                set[0].1,
+                Kept { name: "$time"@, of: "$time"@, is_text: false },
+            )
+            &&& b ==> set[n].0@ == "Type"@ && reads_kept(
+                set[n].1,
+                Kept { name: "$source"@, of: "$source"@, is_text: false },
+            )
+        }),
+    ensures
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> sets_kept(set, first_kept(q, columns) + texts_kept(q, columns, 0)),
+{
+    reveal_strlit("Timestamp");
+    reveal_strlit("TimeGenerated");
+    reveal_strlit("Type");
+    assert("Timestamp"@.len() == 9 && "TimeGenerated"@.len() == 13 && "Type"@.len() == 4);
+    assert forall|q: Asked| #[trigger] knows(k, q) implies sets_kept(
+        set,
+        first_kept(q, columns) + texts_kept(q, columns, 0),
+    ) by {
+        assert(q.fields.dom().contains("Timestamp"@) == hunts(k.catalog));
+        assert(clock_name(q, columns) == clock);
+        assert(q.fields[clock] == "$time"@ && q.fields["Type"@] == "$source"@);
+        assert(q.fields.dom().contains(clock) && q.fields.dom().contains("Type"@));
+        let of = first_kept(q, columns) + texts_kept(q, columns, 0);
+        assert forall|i: int| 0 <= i < set.len() implies (#[trigger] set[i]).0@ == of[i].name
+            && reads_kept(set[i].1, of[i]) by {
+            let plain = Kept { name: of[i].of, of: of[i].of, is_text: false };
+            assert(reads_kept(set[i].1, plain));
+            assert forall|w: World, at: Scope| #[trigger]
+                worth(w, set[i].1, at, kept_value(of[i], at.row)) by {
+                assert(kept_value(of[i], at.row) == kept_value(plain, at.row));
+                assert(worth(w, set[i].1, at, kept_value(plain, at.row)));
+            }
+        }
+    }
+}
+
+/// One column more is looked at.
+pub(in crate::kql) proof fn lemma_one_text(
+    k: Kql,
+    columns: Seq<(Text, Type)>,
+    n: nat,
+    before: Seq<(String, Term)>,
+    after: Seq<(String, Term)>,
+)
+    requires
+        n < columns.len(),
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> sets_kept(before, first_kept(q, columns) + texts_kept(q, columns, n)),
+        ({
+            let (name, ty) = columns[n as int];
+            if ty == Type::Str && name != "Type"@ && names_of_query(k.names).contains(name) {
+                &&& after.len() == before.len() + 1
+                &&& after.drop_last() == before
+                &&& after.last().0@ == name
+                &&& reads_kept(after.last().1, Kept { name, of: name, is_text: true })
+            } else {
+                after == before
+            }
+        }),
+    ensures
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> sets_kept(
+                after,
+                first_kept(q, columns) + texts_kept(q, columns, n + 1),
+            ),
+{
+    assert forall|q: Asked| #[trigger] knows(k, q) implies sets_kept(
+        after,
+        first_kept(q, columns) + texts_kept(q, columns, n + 1),
+    ) by {
+        let was = first_kept(q, columns) + texts_kept(q, columns, n);
+        let is = first_kept(q, columns) + texts_kept(q, columns, n + 1);
+        assert(sets_kept(before, was));
+        assert forall|i: int| 0 <= i < after.len() implies (#[trigger] after[i]).0@ == is[i].name
+            && reads_kept(after[i].1, is[i]) by {
+            if i < before.len() {
+                assert(after[i] == before[i]);
+                assert(is[i] == was[i]);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ what the plan reads
+/// Whether a plan reads the events of a source, each with these columns set.
+pub(in crate::kql) open spec fn reads_events(j: formal::Json, name: Text, kept: Seq<Kept>) -> bool {
+    forall|p: means_as::Plan| #[trigger]
+        says_plan(j, p) ==> if kept.len() == 0 {
+            is_source(p, name)
+        } else {
+            is_kept_source(p, name, kept)
+        }
+}
+
+/// Whether a plan is a source of this name, of the run's own window by the events' time.
+pub(in crate::kql) open spec fn is_source(p: means_as::Plan, name: Text) -> bool {
+    p matches means_as::Plan::Source { names, clock, window } && names == seq![name] && clock
+        == means_as::Choice::Set(Clock::Time) && window is Run
+}
+
+/// Whether a plan sets these columns above one.
+pub(in crate::kql) open spec fn is_kept_source(
+    p: means_as::Plan,
+    name: Text,
+    kept: Seq<Kept>,
+) -> bool {
+    p matches means_as::Plan::Map { input, set, keep, drop } && is_source(*input, name)
+        && keep is None && drop.names.len() == 0 && drop.like.len() == 0 && set.len() == kept.len()
+        && forall|i: int|
+        0 <= i < set.len() ==> (#[trigger] set[i]).0 == kept[i].name && gives_kept(
+            set[i].1,
+            kept[i],
+        )
+}
+
+/// Whether a term of a module gives what a column is set to.
+pub(in crate::kql) open spec fn gives_kept(x: means_as::Term, k: Kept) -> bool {
+    forall|w: World, at: Scope| #[trigger] term_gives(w, x, at, kept_value(k, at.row))
+}
+
+pub(in crate::kql) proof fn lemma_reads_events(
+    k: Kql,
+    plan: Plan,
+    source: Plan,
+    name: Text,
+    columns: Seq<(Text, Type)>,
+    set: Seq<(String, Term)>,
+)
+    requires
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> sets_kept(
+                set,
+                first_kept(q, columns) + texts_kept(q, columns, columns.len()),
+            ),
+        forall|p: means_as::Plan| #[trigger] says_plan(source.formal(), p) ==> is_source(p, name),
+        set.len() == 0 ==> plan == source,
+        set.len() > 0 ==> crate::made::nodes::is_node(
+            plan.formal(),
+            "map"@,
+            seq![("input"@, source.formal()), ("set"@, crate::made::each_pair(set))],
+        ),
+    ensures
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> reads_events(plan.formal(), name, all_kept(q, columns)),
+{
+    assert forall|q: Asked| #[trigger] knows(k, q) implies reads_events(
+        plan.formal(),
+        name,
+        all_kept(q, columns),
+    ) by {
+        let kept = all_kept(q, columns);
+        assert(sets_kept(set, kept));
+        if set.len() > 0 {
+            assert forall|p: means_as::Plan| #[trigger]
+                says_plan(plan.formal(), p) implies is_kept_source(p, name, kept) by {
+                lemma_map_read(plan.formal(), source.formal(), set, p);
+                if let means_as::Plan::Map { input, set: made, keep, drop } = p {
+                    assert forall|i: int| 0 <= i < made.len() implies (#[trigger] made[i]).0
+                        == kept[i].name && gives_kept(made[i].1, kept[i]) by {
+                        assert(set[i].0@ == kept[i].name && reads_kept(set[i].1, kept[i]));
+                        assert forall|w: World, at: Scope| #[trigger]
+                            term_gives(w, made[i].1, at, kept_value(kept[i], at.row)) by {
+                            assert(worth(w, set[i].1, at, kept_value(kept[i], at.row)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A `map` of a draft that only sets columns, as a module has it.
+pub(in crate::kql) proof fn lemma_map_read(
+    j: formal::Json,
+    of: formal::Json,
+    set: Seq<(String, Term)>,
+    p: means_as::Plan,
+)
+    requires
+        crate::made::nodes::is_node(
+            j,
+            "map"@,
+            seq![("input"@, of), ("set"@, crate::made::each_pair(set))],
+        ),
+        says_plan(j, p),
+    ensures
+        p matches means_as::Plan::Map { input, set: made, keep, drop } && says_plan(of, *input)
+            && keep is None && drop.names.len() == 0 && drop.like.len() == 0 && made.len()
+            == set.len() && forall|i: int|
+            0 <= i < made.len() ==> (#[trigger] made[i]).0 == set[i].0@ && says_term(
+                set[i].1.formal(),
+                made[i].1,
+            ),
+{
+    reveal_strlit("node");
+    reveal_strlit("input");
+    reveal_strlit("set");
+    reveal_strlit("keep");
+    reveal_strlit("keep_like");
+    reveal_strlit("drop");
+    reveal_strlit("drop_like");
+    let members = seq![("input"@, of), ("set"@, crate::made::each_pair(set))];
+    assert("input"@.len() == 5 && "set"@.len() == 3 && "node"@.len() == 4 && "keep"@.len() == 4
+        && "drop"@.len() == 4 && "keep_like"@.len() == 9 && "drop_like"@.len() == 9);
+    assert("node"@[0] == 'n' && "keep"@[0] == 'k' && "drop"@[0] == 'd');
+    lemma_node(j, "map"@, members);
+    assert(members[0].0 == "input"@ && members[1].0 == "set"@);
+    assert(get(j, "input"@) == Some(of));
+    assert(get(j, "set"@) == Some(crate::made::each_pair(set)));
+    assert(get(j, "keep"@) is None);
+    assert(get(j, "keep_like"@) is None);
+    assert(get(j, "drop"@) is None);
+    assert(get(j, "drop_like"@) is None);
+    lemma_map_says(j, p);
+    if let means_as::Plan::Map { input, set: made, keep, drop } = p {
+        let all = crate::made::each_pair(set)->List_0;
+        assert(pairs_say(crate::made::each_pair(set), made));
+        assert forall|i: int| 0 <= i < made.len() implies (#[trigger] made[i]).0 == set[i].0@
+            && says_term(set[i].1.formal(), made[i].1) by {
+            assert(all[i] == crate::made::pair(set[i]));
+        }
+    }
+}
+
+// ------------------------------------------------------------------ what it gives
+/// A name without `*` fits itself alone.
+proof fn lemma_fits_itself(name: Text, of: Text)
+    requires
+        !name.contains('*'),
+    ensures
+        fits_name(name, of) == (name == of),
+    decreases name.len(),
+{
+    if name.len() == 0 {
+        assert(name == of <==> of.len() == 0) by {
+            if of.len() == 0 {
+                assert(name =~= of);
+            }
+        }
+    } else {
+        assert(name[0] != '*') by {
+            assert(name.contains(name[0]));
+        }
+        assert(!name.skip(1).contains('*')) by {
+            if name.skip(1).contains('*') {
+                let i = choose|i: int| 0 <= i < name.skip(1).len() && name.skip(1)[i] == '*';
+                assert(name[i + 1] == '*');
+            }
+        }
+        if of.len() > 0 {
+            lemma_fits_itself(name.skip(1), of.skip(1));
+            if name[0] == of[0] && name.skip(1) == of.skip(1) {
+                assert(name =~= seq![name[0]] + name.skip(1));
+                assert(of =~= seq![of[0]] + of.skip(1));
+            }
+        }
+    }
+}
+
+/// Two choices one after the other are one of both.
+proof fn lemma_filtered_twice(
+    of: Seq<Event>,
+    a: spec_fn(Event) -> bool,
+    b: spec_fn(Event) -> bool,
+    both: spec_fn(Event) -> bool,
+)
+    requires
+        forall|v: Event| #[trigger] both(v) == (a(v) && b(v)),
+    ensures
+        of.filter(a).filter(b) == of.filter(both),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        lemma_filtered_twice(rest, a, b, both);
+        let v = of.last();
+        assert(both(v) == (a(v) && b(v)));
+        if a(v) {
+            assert(rest.filter(a).push(v).drop_last() =~= rest.filter(a));
+            assert(rest.filter(a).push(v).last() == v);
+        }
+    }
+}
+
+/// What a source gives: the events of its table that the run sees.
+proof fn lemma_source_gives(q: Asked, w: World, p: means_as::Plan, at: Scope, name: Text)
+    requires
+        sees(q, w),
+        is_source(p, name),
+        is_plain_name(name),
+    ensures
+        table(w, p, at) matches Ok(rows) && bare_rows(rows) == events_of(q.events, name),
+{
+    source_is(w, p, at);
+    if let means_as::Plan::Source { names, clock, window } = p {
+        reveal(reached);
+        assert(taken(w.env, clock) == Clock::Time) by {
+            reveal(taken);
+        }
+        let read = |v: Event|
+            {
+                let time = if Clock::Time is Time {
+                    v.time
+                } else {
+                    v.arrived
+                };
+                &&& nodes::named(names, v.source)
+                &&& match one(opentide_semantics::meaning::time_or_missing(w.run.start)) {
+                    Value::Time(t) => t < time || (t == time && first_in(w.run.edges)),
+                    _ => true,
+                }
+                &&& match one(opentide_semantics::meaning::time_or_missing(w.run.end)) {
+                    Value::Time(t) => time < t || (t == time && last_in(w.run.edges)),
+                    _ => true,
+                }
+            };
+        let a = |v: Event| is_in(w.run, v);
+        let b = |v: Event| v.source == name;
+        assert forall|v: Event| #[trigger] read(v) == (a(v) && b(v)) by {
+            lemma_fits_itself(name, v.source);
+            assert(names[0] == name);
+        }
+        lemma_filtered_twice(w.run.events, a, b, read);
+        let rows = table(w, p, at)->Ok_0;
+        assert(rows == w.run.events.filter(read).map_values(
+            |v: Event| Tuple { row: event_row(v), behind: Set::empty().insert(v.id) },
+        ));
+        assert(bare_rows(rows) =~= events_of(q.events, name));
+    }
+}
+
+/// Every order of rows has the one they come in.
+proof fn lemma_as_they_come(rows: Seq<Record>)
+    ensures
+        in_any_order(exactly(Ok(rows)))(Ok(rows)),
+{
+    let order = Seq::new(rows.len(), |i: int| i);
+    assert(opentide_semantics::env::is_order(order, rows.len()));
+    assert(in_order_of(rows, order) =~= rows);
+    assert(reorders(exactly(Ok(rows)), Ok(rows), order, Ok(rows)));
+}
+
+/// What a plan that sets columns above a source gives.
+proof fn lemma_kept_gives(
+    q: Asked,
+    w: World,
+    p: means_as::Plan,
+    at: Scope,
+    name: Text,
+    kept: Seq<Kept>,
+)
+    requires
+        sees(q, w),
+        is_kept_source(p, name, kept),
+        is_plain_name(name),
+    ensures
+        table(w, p, at) matches Ok(rows) && bare_rows(rows) == events_of(q.events, name).map_values(
+            |row: Record| as_kql_has(kept, row),
+        ),
+{
+    if let means_as::Plan::Map { input, set, keep, drop } = p {
+        lemma_source_gives(q, w, *input, at.part(0), name);
+        let values = |row: Record| Seq::new(kept.len(), |k: int| kept_value(kept[k], row));
+        let good = |row: Record| true;
+        assert forall|here: Scope, k: int|
+            within(here, at) && good(here.row) && 0 <= k < set.len() implies #[trigger] term_gives(
+            w,
+            set[k].1,
+            here,
+            values(here.row)[k],
+        ) by {
+            assert(gives_kept(set[k].1, kept[k]));
+        }
+        lemma_map_on(w, p, at, values, good);
+        let before = table(w, *input, at.part(0))->Ok_0;
+        let after = table(w, p, at)->Ok_0;
+        let of = events_of(q.events, name);
+        let want = of.map_values(|row: Record| as_kql_has(kept, row));
+        assert forall|i: int| 0 <= i < want.len() implies #[trigger] bare_rows(after)[i]
+            == want[i] by {
+            let row = before[i].row;
+            assert(bare_rows(before)[i] == row);
+            assert(staying(row, keep, drop) == row) by {
+                let stays = |c: (Text, Value)|
+                    !nodes::names_it(drop, c.0) && match keep {
+                        Some(of) => nodes::names_it(of, c.0),
+                        None => true,
+                    };
+                assert forall|j: int| 0 <= j < row.len() implies stays(#[trigger] row[j]) by {
+                    assert(!drop.names.contains(row[j].0));
+                }
+                lemma_all_stay(row, stays);
+            }
+            assert(Seq::new(set.len(), |k: int| (set[k].0, values(row)[k])) =~= Seq::new(
+                kept.len(),
+                |k: int| (kept[k].name, kept_value(kept[k], row)),
+            ));
+        }
+        assert(bare_rows(after) =~= want);
+    }
+}
+
+/// Setting columns to values that are there leaves each of them there.
+proof fn lemma_set_are_there(set: Record, name: Text)
+    requires
+        forall|i: int| 0 <= i < set.len() ==> !(one((#[trigger] set[i]).1) is Missing),
+        exists|i: int| 0 <= i < set.len() && (#[trigger] set[i]).0 == name,
+    ensures
+        as_map(set).contains_key(name) && !(one(as_map(set)[name]) is Missing),
+    decreases set.len(),
+{
+    lemma_as_map_last(set, name);
+    if set.last().0 != name {
+        let i = choose|i: int| 0 <= i < set.len() && (#[trigger] set[i]).0 == name;
+        assert(set.drop_last()[i] == set[i]);
+        assert forall|i: int| 0 <= i < set.drop_last().len() implies !(one(
+            (#[trigger] set.drop_last()[i]).1,
+        ) is Missing) by {
+            assert(set.drop_last()[i] == set[i]);
+        }
+        lemma_set_are_there(set.drop_last(), name);
+    }
+}
+
+/// The last of the columns set is what its name has.
+proof fn lemma_as_map_last(set: Record, name: Text)
+    requires
+        set.len() > 0,
+    ensures
+        as_map(set) == as_map(set.drop_last()).insert(set.last().0, set.last().1),
+{
+}
+
+/// A text that is there, and no list, is so however often its only element is asked for.
+proof fn lemma_kept_is_there(k: Kept, v: Event, columns: Seq<(Text, Type)>)
+    requires
+        event_fits(v, columns),
+        k.is_text ==> exists|i: int|
+            0 <= i < columns.len() && (#[trigger] columns[i]) == (k.of, Type::Str),
+        !k.is_text ==> k.of == "$time"@ || k.of == "$source"@,
+    ensures
+        !(one(kept_value(k, event_row(v))) is Missing),
+{
+    let row = event_row(v);
+    if k.is_text {
+        let i = choose|i: int|
+            0 <= i < columns.len() && (#[trigger] columns[i]) == (k.of, Type::Str);
+        assert(columns[i].1 == Type::Str);
+        assert(!(one(column(Value::Map(row), columns[i].0)) is List));
+    } else {
+        reveal_strlit("$time");
+        reveal_strlit("$source");
+        reveal_strlit("$id");
+        reveal_strlit("$arrived");
+        assert("$time"@.len() == 5 && "$source"@.len() == 7 && "$id"@.len() == 3
+            && "$arrived"@.len() == 8);
+        lemma_event_row_in_order(v);
+        let fields = nodes::stored(v.fields);
+        let time = opentide_semantics::value::with(fields, "$time"@, Value::Time(v.time));
+        let arrived = opentide_semantics::value::with(time, "$arrived"@, Value::Time(v.arrived));
+        let id = opentide_semantics::value::with(arrived, "$id"@, Value::Str(v.id));
+        lemma_with_map(fields, "$time"@, Value::Time(v.time));
+        lemma_with_map(time, "$arrived"@, Value::Time(v.arrived));
+        lemma_with_map(arrived, "$id"@, Value::Str(v.id));
+        lemma_with_map(id, "$source"@, Value::Str(v.source));
+        lemma_column_there(row, k.of);
+    }
+}
+
+/// Each of the columns that are set is one of these.
+proof fn lemma_kept_kinds(q: Asked, columns: Seq<(Text, Type)>, n: nat, hunting: bool)
+    requires
+        n <= columns.len(),
+    ensures
+        forall|i: int|
+            0 <= i < texts_kept(q, columns, n).len() ==> {
+                let k = #[trigger] texts_kept(q, columns, n)[i];
+                k.is_text && exists|j: int|
+                    0 <= j < columns.len() && (#[trigger] columns[j]) == (k.of, Type::Str)
+            },
+        forall|j: int|
+            0 <= j < n && (#[trigger] columns[j]).1 == Type::Str && q.names.contains(columns[j].0)
+                && columns[j].0 != "Type"@ ==> exists|i: int|
+                0 <= i < texts_kept(q, columns, n).len() && (#[trigger] texts_kept(
+                    q,
+                    columns,
+                    n,
+                )[i]).name == columns[j].0,
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_kept_kinds(q, columns, m, hunting);
+        let (was, is) = (texts_kept(q, columns, m), texts_kept(q, columns, n));
+        let more = columns[m as int].1 == Type::Str && q.names.contains(columns[m as int].0)
+            && columns[m as int].0 != "Type"@;
+        assert(more ==> is.last().name == columns[m as int].0 && is.last().of
+            == columns[m as int].0);
+        assert forall|i: int| 0 <= i < is.len() implies {
+            let k = #[trigger] is[i];
+            k.is_text && exists|j: int|
+                0 <= j < columns.len() && (#[trigger] columns[j]) == (k.of, Type::Str)
+        } by {
+            if i < was.len() {
+                assert(is[i] == was[i]);
+            } else {
+                assert(columns[m as int] == (is[i].of, Type::Str));
+            }
+        }
+        assert forall|j: int|
+            0 <= j < n && (#[trigger] columns[j]).1 == Type::Str && q.names.contains(columns[j].0)
+                && columns[j].0 != "Type"@ implies exists|i: int|
+            0 <= i < is.len() && (#[trigger] is[i]).name == columns[j].0 by {
+            if j < m {
+                let i = choose|i: int|
+                    0 <= i < was.len() && (#[trigger] was[i]).name == columns[j].0;
+                assert(is[i] == was[i]);
+            } else {
+                assert(is[is.len() - 1].name == columns[j].0);
+            }
+        }
+    }
+}
+
+/// A column that is found is one of them.
+proof fn lemma_found_there(columns: Seq<(Text, Type)>, name: Text)
+    requires
+        found(columns, name) is Some,
+    ensures
+        exists|i: int|
+            0 <= i < columns.len() && #[trigger] columns[i] == (name, found(columns, name)->0),
+    decreases columns.len(),
+{
+    if columns[0].0 == name {
+        assert(columns[0] == (name, found(columns, name)->0));
+    } else {
+        lemma_found_there(columns.drop_first(), name);
+        let i = choose|i: int|
+            0 <= i < columns.drop_first().len() && #[trigger] columns.drop_first()[i] == (
+                name,
+                found(columns, name)->0,
+            );
+        assert(columns[i + 1] == columns.drop_first()[i]);
+    }
+}
+
+/// The row of an event, as KQL has it, has the texts that KQL says it has.
+proof fn lemma_row_fits(q: Asked, k: Kql, name: Text, columns: Seq<(Text, Type)>, v: Event)
+    requires
+        knows(k, q),
+        (q.catalog)(name) == Some(columns),
+        event_fits(v, columns),
+        forall|i: int|
+            0 <= i < columns.len() ==> doubled((#[trigger] columns[i]).0) == columns[i].0,
+    ensures
+        fits_row(q, workspace(q, name), as_kql_has(all_kept(q, columns), event_row(v))),
+{
+    let kept = all_kept(q, columns);
+    let row = event_row(v);
+    let set = Seq::new(kept.len(), |i: int| (kept[i].name, kept_value(kept[i], row)));
+    let made = as_kql_has(kept, row);
+    let t = workspace(q, name);
+    lemma_kept_kinds(q, columns, columns.len(), true);
+    let first = first_kept(q, columns);
+    let texts = texts_kept(q, columns, columns.len());
+    assert(kept =~= first + texts);
+    assert forall|i: int| 0 <= i < first.len() implies !(#[trigger] first[i]).is_text && (
+    first[i].of == "$time"@ || first[i].of == "$source"@) by {
+        lemma_own_names(q, k, columns);
+    }
+    assert forall|i: int| 0 <= i < set.len() implies !(one((#[trigger] set[i]).1) is Missing) by {
+        if i < first.len() {
+            assert(kept[i] == first[i]);
+        } else {
+            assert(kept[i] == texts[i - first.len()]);
+        }
+        lemma_kept_is_there(kept[i], v, columns);
+    }
+    lemma_event_row_in_order(v);
+    lemma_over_in_order(row, set);
+    lemma_over_map(row, set);
+    assert forall|c: Text| #[trigger]
+        found(t.columns, c) == Some(Type::Str) && q.names.contains(c) implies as_map(
+        made,
+    ).contains_key(kept_as(t.stored, c)) && !(one(
+        as_map(made)[kept_as(t.stored, c)],
+    ) is Missing) by {
+        lemma_found_there(columns, c);
+        let j = choose|j: int| 0 <= j < columns.len() && #[trigger] columns[j] == (c, Type::Str);
+        assert(kept_as(t.stored, c) == c);
+        assert(exists|i: int| 0 <= i < set.len() && (#[trigger] set[i]).0 == c) by {
+            if c == "Type"@ {
+                assert(has_column(columns, c));
+                lemma_own_names(q, k, columns);
+                let own = own_kept(q, columns, "Type"@);
+                let before = own_kept(q, columns, clock_name(q, columns));
+                assert(own.len() == 1 && own[0].name == c);
+                assert(set[before.len() as int].0 == c);
+            } else {
+                let i = choose|i: int|
+                    0 <= i < texts.len() && (#[trigger] texts[i]).name == columns[j].0;
+                assert(kept[first.len() + i] == texts[i]);
+                assert(set[first.len() + i].0 == c);
+            }
+        }
+        lemma_set_are_there(set, c);
+        assert(as_map(made).contains_key(c) && as_map(made)[c] == as_map(set)[c]);
+    }
+}
+
+/// The module's own columns are its time and its source.
+proof fn lemma_own_names(q: Asked, k: Kql, columns: Seq<(Text, Type)>)
+    requires
+        knows(k, q),
+    ensures
+        q.fields.dom().contains("Type"@),
+        forall|i: int|
+            0 <= i < first_kept(q, columns).len() ==> !(#[trigger] first_kept(
+                q,
+                columns,
+            )[i]).is_text && (first_kept(q, columns)[i].of == "$time"@ || first_kept(
+                q,
+                columns,
+            )[i].of == "$source"@),
+{
+    reveal_strlit("Timestamp");
+    reveal_strlit("TimeGenerated");
+    reveal_strlit("Type");
+    assert("Timestamp"@.len() == 9 && "TimeGenerated"@.len() == 13 && "Type"@.len() == 4);
+}
+
+/// The plan of a table of the workspace gives what the meaning allows of it.
+proof fn lemma_events_give(
+    k: Kql,
+    q: Asked,
+    j: formal::Json,
+    named: Seq<(Text, formal::Json)>,
+    name: Text,
+    columns: Seq<(Text, Type)>,
+)
+    requires
+        knows(k, q),
+        covers_workspace(q, name),
+        (q.catalog)(name) == Some(columns),
+        reads_events(j, name, all_kept(q, columns)),
+    ensures
+        gives(j, named, q, workspace(q, name)),
+{
+    reveal(gives);
+    let t = workspace(q, name);
+    let kept = all_kept(q, columns);
+    let of = events_of(q.events, name);
+    let want = of.map_values(|row: Record| as_kql_has(kept, row));
+    assert forall|w: World, p: means_as::Plan, at: Scope|
+        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        q,
+        t,
+        w,
+        p,
+        at,
+    ) by {
+        if kept.len() == 0 {
+            lemma_source_gives(q, w, p, at, name);
+            assert forall|i: int| 0 <= i < of.len() implies of[i] == #[trigger] want[i] by {
+                assert(Seq::new(kept.len(), |k: int| (kept[k].name, kept_value(kept[k], of[i])))
+                    =~= Seq::empty());
+            }
+            assert(of =~= want);
+        } else {
+            lemma_kept_gives(q, w, p, at, name, kept);
+        }
+        lemma_as_they_come(want);
+        assert forall|i: int| 0 <= i < want.len() implies fits_row(q, t, #[trigger] want[i]) by {
+            let own = |v: Event| v.source == name;
+            let mine = q.events.filter(own);
+            assert(of[i] == event_row(mine[i]));
+            q.events.lemma_filter_contains_rev(own, mine[i]);
+            assert(mine.contains(mine[i]));
+            q.events.filter_lemma(own);
+            let at = choose|at: int| 0 <= at < q.events.len() && q.events[at] == mine[i];
+            assert(q.events[at].source == name);
+            lemma_row_fits(q, k, name, columns, mine[i]);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the steps of the walk
+pub(in crate::kql) proof fn lemma_workspace(
+    k: Kql,
+    r: Table,
+    of: Source,
+    name: Text,
+    columns: Seq<(String, Type)>,
+)
+    requires
+        of.is matches Primary::Named(n) && n.stands is Nothing && n.text@ == name,
+        catalog_says(k.catalog, name) == Some(known(columns)),
+        r.columns@ == columns,
+        !r.open,
+        r.order@.len() == 0,
+        r.copies.keeps_none(),
+        forall|q: Asked| #[trigger]
+            knows(k, q) ==> reads_events(r.plan.formal(), name, all_kept(q, known(columns))),
+    ensures
+        walks_source(k, k, r, of),
+{
+    assert forall|q: Asked, w: World|
+        #![trigger knows(k, q), sees(q, w)]
+        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_source(q, of) implies makes(
+        k,
+        k,
+        r,
+        q,
+        source(q, of),
+    ) by {
+        assert((q.catalog)(name) == Some(known(columns)));
+        assert(source(q, of) == workspace(q, name));
+        lemma_events_give(k, q, r.plan.formal(), k.s.named(), name, known(columns));
+        assert(at_work(k, r, q, workspace(q, name)));
+    }
+}
+
+/// Any other beginning is not covered.
+pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
+    requires
+        match of.is {
+            Primary::Named(n) => n.stands is Nothing ==> catalog_says(k.catalog, n.text@) is None,
+            _ => true,
+        },
+    ensures
+        forall|q: Asked| #[trigger] knows(k, q) ==> !covers_source(q, of),
+{
+    assert forall|q: Asked| #[trigger] knows(k, q) implies !covers_source(q, of) by {
+        if let Primary::Named(n) = of.is {
+            assert((q.catalog)(n.text@) == catalog_says(k.catalog, n.text@));
+        }
+    }
+}
+
+/// A table with its place.
+pub(in crate::kql) proof fn lemma_source_placed(
+    k: Kql,
+    deeper: Kql,
+    done: Kql,
+    bare: Table,
+    after: Kql,
+    r: Table,
+    of: Source,
+)
+    requires
+        deeper == (Kql { level: deeper.level, ..k }),
+        after == (Kql { level: after.level, ..done }),
+        walks_source(deeper, done, bare, of),
+        dressed(r.plan.formal(), bare.plan.formal()),
+        r == (Table { plan: r.plan, ..bare }),
+    ensures
+        walks_source(k, after, r, of),
+{
+    assert forall|q: Asked, w: World|
+        #![trigger knows(k, q), sees(q, w)]
+        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_source(q, of) implies makes(
+        k,
+        after,
+        r,
+        q,
+        source(q, of),
+    ) by {
+        assert(knows(deeper, q)) by {
+            assert forall|name: Text| #[trigger]
+                (q.catalog)(name) == catalog_says(deeper.catalog, name) by {}
+        }
+        let t = source(q, of);
+        assert(makes(deeper, done, bare, q, t));
+        if had_room(k, after) {
+            lemma_placed_plan(r.plan.formal(), bare.plan.formal(), done.s.named(), q, t);
+        }
+    }
+}
+
+/// The stages of a pipeline after its table.
+pub(in crate::kql) proof fn lemma_pipeline(
+    k: Kql,
+    mid: Kql,
+    first: Table,
+    after: Kql,
+    r: Table,
+    of: Tabular,
+)
+    requires
+        walks_source(k, mid, first, *of.source),
+        walks_stages(mid, first, after, r, of.stages@),
+        after.s.large().len() >= mid.s.large().len(),
+    ensures
+        walks_tabular(k, after, r, of),
+{
+    assert forall|q: Asked, w: World|
+        #![trigger knows(k, q), sees(q, w)]
+        knows(k, q) && sees(q, w) && all_apart(k.s.named()) && covers_tabular(q, of) implies makes(
+        k,
+        after,
+        r,
+        q,
+        tabled(q, of),
+    ) by {
+        let t = source(q, *of.source);
+        assert(makes(k, mid, first, q, t));
+        lemma_staged(q, of, of.stages@.len());
+        if mid.s.large().len() == k.s.large().len() {
+            assert(super::staged::carries(
+                mid,
+                first,
+                after,
+                r,
+                q,
+                t,
+                after_stages(q, t, of.stages@, of.stages@.len()),
+            ));
+        }
+    }
+}
+
+/// The types of the items of a stage are asked of its columns and not of its rows.
+proof fn lemma_same_types(q: Asked, was: Tabled, before: Tabled, stage: Stage, n: nat)
+    requires
+        on_row(q, was, Seq::empty()) == on_row(q, before, Seq::empty()),
+    ensures
+        item_types(q, was, stage, n) == item_types(q, before, stage, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_same_types(q, was, before, stage, (n - 1) as nat);
+    }
+}
+
+/// What a stage makes has the columns of its shape.
+proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+        covers_stage(q, before, stage),
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    if stage.is is Extend {
+        lemma_same_types(q, was, before, stage, items_of(stage).len());
+    }
+}
+
+/// What the stages make of the table is what the pipeline gives.
+proof fn lemma_staged(q: Asked, of: Tabular, n: nat)
+    requires
+        n <= of.stages@.len(),
+        covers_tabular(q, of),
+    ensures
+        staged(q, of, n) == after_stages(q, source(q, *of.source), of.stages@, n),
+        tables::shapes::shape_staged(q, of, n).columns == staged(q, of, n).columns,
+        tables::shapes::shape_staged(q, of, n).open == staged(q, of, n).open,
+        tables::shapes::shape_staged(q, of, n).stored == staged(q, of, n).stored,
+        tables::shapes::shape_staged(q, of, n).given == staged(q, of, n).given,
+    decreases n,
+{
+    let t = source(q, *of.source);
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_staged(q, of, m);
+        let stage = of.stages@[m as int];
+        let before = after_stages(q, t, of.stages@, m);
+        assert(covers_stage(q, before, stage));
+        let (was, is) = (
+            tables::shapes::shape_staged(q, of, m),
+            tables::shapes::shape_staged(q, of, n),
+        );
+        assert(is == tables::shapes::shape_step(q, was, stage));
+        assert(was.columns == before.columns && was.open == before.open && was.stored
+            == before.stored && was.given == before.given);
+        let made = after_stage(q, before, stage);
+        lemma_same_shape(q, was, before, stage);
+        assert(staged(q, of, n) == (Tabled {
+            columns: is.columns,
+            open: is.open,
+            stored: is.stored,
+            ..step(q, before, stage)
+        }));
+        assert(staged(q, of, n) == made);
+    }
+}
+
+// ------------------------------------------------------------------ the whole query
+/// Whether the main plan of a module gives, in a run, only what a query's meaning allows.
+pub(in crate::kql) open spec fn gives_allowed(q: Asked, of: Query, w: World, at: Scope) -> bool {
+    &&& w.module.plans.contains_key("main"@)
+    &&& tables::query(q, of)(
+        match table(w, w.module.plans["main"@], at) {
+            Ok(rows) => Ok(bare_rows(rows)),
+            Err(stop) => Err(stop),
+        },
+    )
+}
+
+/// What the module of a query is, where it is what the lowering drafted, and had room for
+/// all of it: in every run, what its main plan gives is what KQL's meaning allows.
+pub(in crate::kql) open spec fn answers(k: Kql, of: Query, r: Result<Lowered, Refused>) -> bool {
+    r matches Ok(it) ==> k.level < super::MOST_LEVELS && k.s.named().len() == 0 && it.as_drafted
+        && it.unread@.len() == 0 && it.large@.len() == 0 ==> forall|q: Asked, w: World, at: Scope|
+        knows(k, q) && sees(q, w) && w.module == it.module@ && w.left >= w.module.plans.dom().len()
+            && bare(at) && covers_tabular(q, of.body) ==> #[trigger] gives_allowed(q, of, w, at)
+}
+
+/// A module of some plans whose names differ has as many, and each under its name.
+proof fn lemma_plans_there(
+    m: means_as::Module,
+    named: Seq<(Text, formal::Json)>,
+    main: formal::Json,
+)
+    requires
+        all_apart(named),
+        module_says(m, named.push(("main"@, main))),
+    ensures
+        m.plans.contains_key("main"@),
+        says_plan(main, m.plans["main"@]),
+        forall|i: int|
+            0 <= i < named.len() ==> m.plans.contains_key((#[trigger] named[i]).0) && says_plan(
+                named[i].1,
+                m.plans[named[i].0],
+            ),
+{
+    let all = named.push(("main"@, main));
+    lemma_under(all, "main"@, named.len() as int);
+    assert(m.plans.dom().contains("main"@));
+    assert forall|i: int| 0 <= i < named.len() implies m.plans.contains_key((#[trigger] named[i]).0)
+        && says_plan(named[i].1, m.plans[named[i].0]) by {
+        assert(all[i] == named[i]);
+        assert forall|j: int| i < j < all.len() implies (#[trigger] all[j]).0 != named[i].0 by {
+            if j < named.len() {
+                assert(all[j] == named[j]);
+            }
+        }
+        lemma_under(all, named[i].0, i);
+        assert(m.plans.dom().contains(named[i].0));
+    }
+}
+
+/// As many plans as have names are among those of a module that is finite.
+proof fn lemma_enough(m: means_as::Module, named: Seq<(Text, formal::Json)>)
+    requires
+        all_apart(named),
+        m.plans.dom().finite(),
+        forall|i: int| 0 <= i < named.len() ==> m.plans.dom().contains((#[trigger] named[i]).0),
+    ensures
+        m.plans.dom().len() >= named.len(),
+{
+    let names = named.map_values(|one: (Text, formal::Json)| one.0);
+    assert(names.no_duplicates()) by {
+        assert forall|i: int, j: int|
+            0 <= i < names.len() && 0 <= j < names.len() && i != j implies names[i] != names[j] by {
+            assert(names[i] == named[i].0 && names[j] == named[j].0);
+        }
+    }
+    names.unique_seq_to_set();
+    assert(names.to_set().subset_of(m.plans.dom())) by {
+        assert forall|n: Text| names.to_set().contains(n) implies m.plans.dom().contains(n) by {
+            let i = choose|i: int| 0 <= i < names.len() && names[i] == n;
+            assert(named[i].0 == n);
+        }
+    }
+    vstd::set_lib::lemma_len_subset(names.to_set(), m.plans.dom());
+}
+
+pub(in crate::kql) proof fn lemma_answers(
+    k: Kql,
+    begun: Kql,
+    done: Kql,
+    from: Table,
+    r: Table,
+    of: Query,
+    made: Result<Lowered, Refused>,
+)
+    requires
+        begun.level == k.level,
+        begun.catalog == k.catalog,
+        begun.names == k.names,
+        begun.s.named() == k.s.named(),
+        begun.s.follows() == k.s.follows(),
+        begun.s.large() == k.s.large(),
+        k.level < super::MOST_LEVELS ==> walks_tabular(begun, done, from, of.body),
+        from.copies.keeps_none() && from.order@.len() == 0 ==> r == from,
+        done.work < super::MOST_WORK,
+        made matches Ok(it) ==> it.as_drafted ==> it.large@ == done.s.large(),
+        made matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> module_says(
+            it.module@,
+            done.s.named().push(("main"@, r.plan.formal())),
+        ),
+    ensures
+        answers(k, of, made),
+{
+    if made is Ok && k.level < super::MOST_LEVELS && k.s.named().len() == 0 {
+        let it = made->Ok_0;
+        if it.as_drafted && it.unread@.len() == 0 && it.large@.len() == 0 {
+            let (named, main) = (done.s.named(), r.plan.formal());
+            assert forall|q: Asked, w: World, at: Scope|
+                knows(k, q) && sees(q, w) && w.module == it.module@ && w.left
+                    >= w.module.plans.dom().len() && bare(at) && covers_tabular(
+                    q,
+                    of.body,
+                ) implies #[trigger] gives_allowed(q, of, w, at) by {
+                let t = tabled(q, of.body);
+                assert(knows(begun, q));
+                assert(makes(begun, done, from, q, t));
+                assert(at_work(done, from, q, t));
+                assert(had_room(begun, done));
+                assert(r == from);
+                lemma_plans_there(w.module, named, main);
+                lemma_enough(w.module, named);
+                assert(runs(q, w, named));
+                lemma_gives(main, named, q, t, w, w.module.plans["main"@], at);
+            }
+        }
+    }
+}
+
+} // verus!

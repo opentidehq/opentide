@@ -6,6 +6,7 @@
 use opentide_esql::reading::{Call, Expr, Says};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::Scope;
+use opentide_semantics::formed::admits;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
@@ -14,23 +15,29 @@ use vstd::prelude::*;
 
 use super::case_proof::first_known;
 use super::expr::{Lower, Stands};
-use super::expr_proof::lemma_bare_plain;
+use super::expr_proof::{lemma_as_value, lemma_bare_plain};
 use super::fits::{
-    all_proved, bare, calls, cols_of, covered, everywhere, fits, gives_box, gives_expr, keeps,
-    proved, shaped, steady, typed, waits, written_only,
+    all_proved, bare, calls, cols_of, column_in, const_of, covered, everywhere, filled_row, fits,
+    gives_box, gives_each, gives_expr, holds_values, keeps, negation_row, operators_answer, proved,
+    rest_row, rows_hold, shaped, steady, typed, waits, written_only,
 };
 use super::fits_call::{
-    agrees_call_types, agrees_calls, box_row, boxed_gives, call_pending, pending_name,
-    plain_box_row, row_for,
+    agrees_call_types, agrees_calls, agrees_rows, box_row, boxed_gives, call_pending, pending_name,
+    plain_box_row, plain_function, plain_operator, proved_name, row_called, row_for,
+    row_of_operator,
 };
 use super::meaning::{self, Asked};
 use super::texts_proof::{lemma_call_value, lemma_part};
 use super::value::{Ty, Val};
-use crate::fill::{Hole, has, number};
-use crate::form::{Argument, Boxed, Term, Value as _};
-use crate::made::{argument_says, box_name, box_says, lemma_absent, plainly, says_term};
-use crate::told::filled::{elsewhere, stays_worth};
-use crate::told::{asks, gives, lemma_asks_worth, worth};
+use crate::fill::{Hole, expression_gives, has, hole_of, number};
+use crate::form::{Argument, Boxed, Predicate, Term, Value as _};
+use crate::made::{argument_says, box_name, box_says, lemma_absent, plainly, says, says_term};
+use crate::profile::{EntrySays, Given, LowersSays};
+use crate::told::filled::{
+    elsewhere, lemma_row_keys, lemma_row_truth, lemma_row_worth, row_truth, row_value, stays_worth,
+    tidy, tidy_test,
+};
+use crate::told::{answer, asks, gives, lemma_asks_worth, worth};
 use crate::words::{Depends, OnFailure, Repeats};
 
 verus! {
@@ -278,7 +285,7 @@ pub(super) open spec fn is_call(of: Expr, c: Call) -> bool {
 /// that are not left out.
 pub(super) proof fn lemma_call_gives(l: Lower<'_>, r: Val, c: Call, stands: Stands)
     requires
-        all_proved(c.args@) && !pending_name(c.name@) && box_row(c.name@) ==> gives_scalars(
+        all_proved(c.args@) && proved_name(c.name@, c.args@) ==> gives_scalars(
             l,
             r,
             c.name@,
@@ -394,6 +401,198 @@ pub(super) proof fn lemma_called_box(q: Asked, of: Expr, c: Call)
     reveal(meaning::called);
 }
 
+/// What the names of [`row_called`] are in the meaning: functions with a row, which give
+/// one value of a type of their own.
+pub(super) proof fn lemma_row_called(name: Text, args: nat)
+    ensures
+        row_called(name, args) ==> {
+            &&& meaning::has_row(name)
+            &&& pending_name(name)
+            &&& name.len() > 0 && name[0] != '?'
+            &&& name != "case"@ && !meaning::is_full_text(name) && name != "to_lower"@ && name
+                != "to_upper"@
+            &&& name != "abs"@ && name != "mv_sum"@ && name != "mv_min"@ && name != "mv_max"@
+            &&& forall|each: bool, gives: Ty| #[trigger] meaning::call_single(name, each, gives)
+            &&& forall|types: Seq<Ty>| !(#[trigger] meaning::call_of(name, types) is Null)
+        },
+{
+    reveal_strlit("acos");
+    reveal_strlit("asin");
+    reveal_strlit("atan");
+    reveal_strlit("cos");
+    reveal_strlit("sin");
+    reveal_strlit("tan");
+    reveal_strlit("sqrt");
+    reveal_strlit("log10");
+    reveal_strlit("length");
+    reveal_strlit("byte_length");
+    reveal_strlit("bit_length");
+    reveal_strlit("trim");
+    reveal_strlit("ltrim");
+    reveal_strlit("rtrim");
+    reveal_strlit("md5");
+    reveal_strlit("sha1");
+    reveal_strlit("sha256");
+    reveal_strlit("mv_count");
+    reveal_strlit("atan2");
+    reveal_strlit("pow");
+    reveal_strlit("left");
+    reveal_strlit("mv_concat");
+    reveal_strlit("concat");
+    reveal_strlit("case");
+    reveal_strlit("kql");
+    reveal_strlit("qstr");
+    reveal_strlit("match");
+    reveal_strlit("match_phrase");
+    reveal_strlit("to_lower");
+    reveal_strlit("to_upper");
+    reveal_strlit("abs");
+    reveal_strlit("mv_sum");
+    reveal_strlit("mv_min");
+    reveal_strlit("mv_max");
+}
+
+/// The value of such a call is what the row gives for the values of its arguments.
+proof fn lemma_row_value(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Scalar,
+        row_called(c.name@, c.args@.len()),
+        agrees_rows(q, of),
+    ensures
+        ({
+            let values = meaning::values_to(q, of, c.args@.len());
+            let given = meaning::by_row(q.env, q.own, q.now, "function"@, c.name@, values);
+            &&& meaning::value(q, of) == given
+            &&& !(given is List)
+            &&& answer(q.env, meaning::upper(c.name@), values) == given
+        }),
+{
+    lemma_row_called(c.name@, c.args@.len());
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+    reveal(agrees_rows);
+}
+
+/// A call of [`row_called`] is worth what the meaning says: its row filled, or the
+/// engine asked for the function.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_row_call(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    given: Seq<Val>,
+    boxed: bool,
+    stands: Stands,
+)
+    requires
+        row_called(name, args.len()),
+        plain_function(name),
+        all_proved(args),
+        gives_each(l, given, args, stands),
+        forall|i: int| 0 <= i < args.len() ==> !written_only(#[trigger] args[i]),
+        plainly(r.term.formal()),
+        get(r.term.formal(), "const"@) is None,
+        get(r.term.formal(), "field"@) is None,
+        get(r.term.formal(), "bool"@) is None,
+        r.ty == read_ty(word_of(boxed_gives(row_for(name)->0))),
+        r.one,
+        boxed ==> forall|x: means::Term| #[trigger]
+            says_term(r.term.formal(), x) ==> asks(
+                x,
+                meaning::upper(name),
+                given.map_values(|x: Val| x.term),
+            ),
+        !boxed ==> row_worth(row_for(name)->0, given, r.term),
+    ensures
+        gives_scalars(l, r, name, args, stands),
+{
+    lemma_row_called(name, args.len());
+    assert forall|of: Expr| #[trigger] calls_scalar(of, name, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) && bare(l, r, of, stands) by {
+        let c = match of.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        let cols = cols_of(l.env);
+        assert(!written_only(of));
+        assert(shaped(cols, r, of)) by {
+            reveal_with_fuel(meaning::type_of, 2);
+            reveal_with_fuel(meaning::single, 2);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& r.one ==> !(meaning::value(q, of) is List)
+        } by {
+            lemma_row_call_worth(l, r, of, c, given, boxed, stands, q, w, at);
+        }
+        lemma_bare_plain(l, r, of, stands);
+    }
+}
+
+/// The same at one place.
+#[verifier::spinoff_prover]
+proof fn lemma_row_call_worth(
+    l: Lower<'_>,
+    r: Val,
+    of: Expr,
+    c: Call,
+    given: Seq<Val>,
+    boxed: bool,
+    stands: Stands,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Scalar,
+        row_called(c.name@, c.args@.len()),
+        plain_function(c.name@),
+        gives_each(l, given, c.args@, stands),
+        boxed ==> forall|x: means::Term| #[trigger]
+            says_term(r.term.formal(), x) ==> asks(
+                x,
+                meaning::upper(c.name@),
+                given.map_values(|x: Val| x.term),
+            ),
+        !boxed ==> row_worth(row_for(c.name@)->0, given, r.term),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, of),
+        steady(q, stands, of),
+        forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i]),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, of)),
+        !(meaning::value(q, of) is List),
+{
+    let values = meaning::values_to(q, of, c.args@.len());
+    assert(agrees_rows(q, of)) by {
+        reveal_with_fuel(everywhere, 1);
+    }
+    lemma_row_value(q, of, c);
+    lemma_row_called(c.name@, c.args@.len());
+    lemma_call_value(q, of, c);
+    assert(args_worth(w, given, at, values)) by {
+        assert forall|i: int| 0 <= i < given.len() implies plainly(
+            (#[trigger] given[i]).term.formal(),
+        ) && stays_worth(w, given[i].term, at, values[i]) by {
+            assert(gives_expr(l, given[i], c.args@[i], stands));
+            lemma_part(q, of, c, i, stands);
+            assert(values[i] == meaning::value(q, c.args@[i]));
+        }
+    }
+    if boxed {
+        lemma_asked_stays(w, r.term, at, meaning::upper(c.name@), given, values);
+    }
+}
+
 /// A call that is proved is of a type that is not `null`: that of a function that
 /// is no [`pending_name`] is one the lowering says, or `Unknown`.
 pub(super) proof fn lemma_call_not_null(cols: meaning::Columns, of: Expr, c: Call)
@@ -405,7 +604,7 @@ pub(super) proof fn lemma_call_not_null(cols: meaning::Columns, of: Expr, c: Cal
 {
     reveal_with_fuel(everywhere, 1);
     assert(!waits(of));
-    assert(!pending_name(c.name@));
+    lemma_row_called(c.name@, c.args@.len());
     reveal_with_fuel(meaning::type_of, 2);
     assert(c.name@ != "case"@);
 }
@@ -469,6 +668,285 @@ pub(super) proof fn lemma_scalar_box(
                 lemma_bare_plain(l, r, of, stands);
             },
             _ => {},
+        }
+    }
+}
+
+// A row that is a term or a test ------------------------------------------------------
+/// Whether some terms are worth some values, wherever the elements that a list binds
+/// may stand.
+pub(super) open spec fn args_worth(w: World, args: Seq<Val>, at: Scope, vs: Seq<Value>) -> bool {
+    &&& args.len() == vs.len()
+    &&& forall|i: int|
+        0 <= i < args.len() ==> plainly((#[trigger] args[i]).term.formal()) && stays_worth(
+            w,
+            args[i].term,
+            at,
+            vs[i],
+        )
+}
+
+/// Whether a term is worth what a row gives for the values of its arguments: the row's
+/// expression as `meaning::by_row` reads it. Of a row that is no tidy one, or that says
+/// what it gives without its argument, nothing is said.
+pub(super) open spec fn row_worth(row: EntrySays, args: Seq<Val>, r: Term) -> bool {
+    forall|w: World, at: Scope, vs: Seq<Value>|
+        #![trigger args_worth(w, args, at, vs)]
+        admits(w.module, w.env) && args_worth(w, args, at, vs) ==> match row.lowers {
+            LowersSays::Term(t) => tidy(t) && row.absent is None ==> stays_worth(
+                w,
+                r,
+                at,
+                row_value(w.env, w.module.tokenizers, w.run.now, t, vs),
+            ),
+            LowersSays::Test(t) => tidy_test(t) ==> stays_worth(
+                w,
+                r,
+                at,
+                meaning::as_value(row_truth(w.env, w.module.tokenizers, w.run.now, t, vs)),
+            ),
+            _ => true,
+        }
+}
+
+/// Whether a term has no key that its row has not, where the row is no hole.
+pub(super) open spec fn row_keys(row: EntrySays, r: Term) -> bool {
+    row.lowers matches LowersSays::Term(t) ==> (row.absent is None && tidy(t) && t is Object
+        && hole_of(t) is None && get(t, "row"@) is None ==> {
+        &&& plainly(r.formal())
+        &&& forall|key: Text| get(t, key) is None ==> #[trigger] get(r.formal(), key) is None
+    })
+}
+
+/// Whether some holes are filled with some arguments.
+pub(super) open spec fn holes_hold(holes: Seq<Given>, args: Seq<Val>) -> bool {
+    &&& holes.len() == args.len()
+    &&& forall|i: int|
+        0 <= i < args.len() ==> (#[trigger] holes[i]).term.formal() == args[i].term.formal()
+}
+
+/// A row's term, filled.
+pub(super) proof fn lemma_term_over(
+    row: EntrySays,
+    t: formal::Json,
+    args: Seq<Val>,
+    holes: Seq<Given>,
+    r: Term,
+)
+    requires
+        row.lowers == LowersSays::Term(t),
+        holes_hold(holes, args),
+        expression_gives(t, row.absent, holes, r.formal()),
+    ensures
+        row_worth(row, args, r),
+        row_keys(row, r),
+{
+    if row.absent is None && tidy(t) && t is Object && hole_of(t) is None && get(
+        t,
+        "row"@,
+    ) is None {
+        lemma_row_keys(t, holes, r);
+    }
+    assert forall|w: World, at: Scope, vs: Seq<Value>|
+        #![trigger args_worth(w, args, at, vs)]
+        admits(w.module, w.env) && args_worth(w, args, at, vs) && tidy(t)
+            && row.absent is None implies stays_worth(
+        w,
+        r,
+        at,
+        row_value(w.env, w.module.tokenizers, w.run.now, t, vs),
+    ) by {
+        lemma_holes_worth(w, args, holes, at, vs);
+        lemma_row_worth(w, t, holes, at, vs, r);
+    }
+}
+
+/// A row's test, filled, as a value.
+pub(super) proof fn lemma_test_over(
+    row: EntrySays,
+    t: formal::Json,
+    args: Seq<Val>,
+    holes: Seq<Given>,
+    p: Predicate,
+    r: Term,
+)
+    requires
+        row.lowers == LowersSays::Test(t),
+        holes_hold(holes, args),
+        expression_gives(t, None, holes, p.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Bool(q) && says(p.formal(), *q)),
+    ensures
+        row_worth(row, args, r),
+{
+    assert forall|w: World, at: Scope, vs: Seq<Value>|
+        #![trigger args_worth(w, args, at, vs)]
+        admits(w.module, w.env) && args_worth(w, args, at, vs) && tidy_test(t) implies stays_worth(
+        w,
+        r,
+        at,
+        meaning::as_value(row_truth(w.env, w.module.tokenizers, w.run.now, t, vs)),
+    ) by {
+        lemma_holes_worth(w, args, holes, at, vs);
+        lemma_row_truth(w, t, holes, at, vs, p);
+        lemma_as_value(w, p, r, at, row_truth(w.env, w.module.tokenizers, w.run.now, t, vs));
+    }
+}
+
+/// Whether these are the arguments of `-x` or `%`, and the sign it is asked by.
+pub(super) open spec fn is_operator(name: Text, called: Text, args: nat) -> bool {
+    name == "neg"@ && called == "-"@ && args == 1 || name == "mod"@ && called == "%"@ && args == 2
+}
+
+/// What the meaning says the row of `-x` or `%` gives is the row's value, and what the
+/// engine answers where it is asked for the operator.
+proof fn lemma_operator_gives(q: Asked, name: Text, called: Text, values: Seq<Value>)
+    requires
+        is_operator(name, called, values.len()),
+        plain_operator(name),
+        rows_hold(),
+        operators_answer(q.env, q.own, q.now),
+    ensures
+        meaning::of_row(q, "operator"@, name, values) == row_value(
+            q.env,
+            q.own,
+            q.now,
+            meaning::row_of("operator"@, name),
+            values,
+        ),
+        meaning::of_row(q, "operator"@, name, values) == answer(
+            q.env,
+            meaning::upper(called),
+            values,
+        ),
+{
+    reveal(operators_answer);
+    reveal_strlit("neg");
+    reveal_strlit("mod");
+    let given = meaning::by_row(q.env, q.own, q.now, "operator"@, name, values);
+    if values.len() == 1 {
+        assert(values =~= seq![values[0]]);
+        assert(given == negation_row(q.env, q.own, q.now, values[0]));
+    } else {
+        assert(values =~= seq![values[0], values[1]]);
+        assert(given == rest_row(q.env, q.own, q.now, values[0], values[1]));
+    }
+    assert(!(given is List));
+}
+
+/// The box of a call of some terms is worth what the engine answers for their values.
+proof fn lemma_asked_stays(
+    w: World,
+    r: Term,
+    at: Scope,
+    called: Text,
+    args: Seq<Val>,
+    values: Seq<Value>,
+)
+    requires
+        admits(w.module, w.env),
+        args_worth(w, args, at, values),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> asks(x, called, args.map_values(|x: Val| x.term)),
+    ensures
+        stays_worth(w, r, at, answer(w.env, called, values)),
+{
+    let terms = args.map_values(|x: Val| x.term);
+    let given = answer(w.env, called, values);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, r, here, given) by {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+            w,
+            x,
+            here,
+            given,
+        ) by {
+            assert forall|i: int| 0 <= i < terms.len() implies plainly(
+                (#[trigger] terms[i]).formal(),
+            ) && worth(w, terms[i], here, values[i]) by {
+                assert(plainly(args[i].term.formal()));
+                assert(stays_worth(w, args[i].term, at, values[i]));
+            }
+            lemma_asks_worth(w, x, called, terms, here, values);
+        }
+    }
+}
+
+/// The row of `-x` or `%`, filled, or the engine asked for the operator, gives what the
+/// meaning says the row gives.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_operator_row(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    called: Text,
+    args: Seq<Val>,
+    boxed: bool,
+)
+    requires
+        is_operator(name, called, args.len()),
+        plain_operator(name),
+        plainly(r.term.formal()),
+        const_of(r.term) is None && column_in(r.term) is None,
+        boxed ==> forall|x: means::Term| #[trigger]
+            says_term(r.term.formal(), x) ==> asks(
+                x,
+                meaning::upper(called),
+                args.map_values(|x: Val| x.term),
+            ),
+        !boxed ==> row_worth(row_of_operator(name)->0, args, r.term),
+    ensures
+        filled_row(l, r, "operator"@, name, args),
+{
+    hide(meaning::of_row);
+    hide(asks);
+    hide(plainly);
+    hide(stays_worth);
+    let of = "operator"@;
+    assert forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
+        #![trigger stays_worth(w, r.term, at, meaning::of_row(q, of, name, values))]
+        fits(l, q, w, at) && holds_values(w, at, args, values) implies stays_worth(
+        w,
+        r.term,
+        at,
+        meaning::of_row(q, of, name, values),
+    ) by {
+        lemma_operator_gives(q, name, called, values);
+        assert(args_worth(w, args, at, values)) by {
+            assert forall|i: int| 0 <= i < args.len() implies plainly(
+                (#[trigger] args[i]).term.formal(),
+            ) && stays_worth(w, args[i].term, at, values[i]) by {}
+        }
+        if boxed {
+            lemma_asked_stays(w, r.term, at, meaning::upper(called), args, values);
+        }
+    }
+}
+
+/// What the holes are filled with is worth what the arguments are.
+proof fn lemma_holes_worth(w: World, args: Seq<Val>, holes: Seq<Given>, at: Scope, vs: Seq<Value>)
+    requires
+        holes_hold(holes, args),
+        args_worth(w, args, at, vs),
+    ensures
+        forall|i: int|
+            0 <= i < vs.len() ==> plainly((#[trigger] holes[i]).term.formal()) && stays_worth(
+                w,
+                holes[i].term,
+                at,
+                vs[i],
+            ),
+{
+    assert forall|i: int| 0 <= i < vs.len() implies plainly((#[trigger] holes[i]).term.formal())
+        && stays_worth(w, holes[i].term, at, vs[i]) by {
+        assert(plainly(args[i].term.formal()));
+        assert(holes[i].term.formal() == args[i].term.formal());
+        assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+            w,
+            holes[i].term,
+            here,
+            vs[i],
+        ) by {
+            assert(worth(w, args[i].term, here, vs[i]));
         }
     }
 }
