@@ -8,7 +8,7 @@ use opentide_core::ByteSpan;
 use crate::form::{Agg, Aggregate, Frame, Keys, Limit, Op, Order, Plan, Predicate, Term};
 use crate::words::OnEmpty;
 
-use super::array::flat;
+use super::elements::flat;
 use super::{Flow, Lowerer};
 use opentide_cql::reading::Call;
 

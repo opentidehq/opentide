@@ -1634,20 +1634,17 @@ pub open spec fn array_regex_said(q: Asked, args: Seq<(Text, Arg)>) -> Option<bo
     };
     match (array_name(q, args), literal_of(q, args, "regex"@), flags) {
         (Some(array), Some(pattern), Some(flags)) => if known_flags(flags) {
-            Some(
-                exists|i: int|
-                    (#[trigger] element(q, array, i)) matches Some(v) && found(
-                        q,
-                        v,
-                        pattern,
-                        flags,
-                    ),
-            )
+            Some(found_in_some(q, array, pattern, flags))
         } else {
             None
         },
         _ => None,
     }
+}
+
+/// Whether an expression is found in some element of an array.
+pub open spec fn found_in_some(q: Asked, array: Text, pattern: Text, flags: Text) -> bool {
+    exists|i: int| (#[trigger] element(q, array, i)) matches Some(v) && found(q, v, pattern, flags)
 }
 
 /// `array:exists()`: "at least one element" passes the condition, "a
