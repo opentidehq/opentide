@@ -21,6 +21,7 @@ mod coded;
 mod columns;
 mod compare;
 mod dates;
+mod each;
 mod exists;
 mod expr;
 mod fields;
