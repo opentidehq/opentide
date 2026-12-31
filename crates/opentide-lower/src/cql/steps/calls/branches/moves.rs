@@ -14,20 +14,21 @@
 //!
 //! What is left of the general form, for the lowering itself:
 //!
-//! 1. The plan. One filter keeps the events that some branch takes, one `map` sets `$case`
-//!    to the number of the first branch whose filters hold, and then each assignment of each
-//!    branch is a `map` of its own, `name := coalesce(value, name)` where `$case` is the
-//!    branch and `name` elsewhere. Such a chain reads its input once, so it needs no union.
-//!    A union of one plan for each branch would read it once for each, and two readings of
-//!    a plan that may choose among its rows (the first of equal keys) need not choose the
-//!    same.
-//! 2. That the rows of that chain are [`gets`] of the events: `flow/turns.rs` turns rows
-//!    through `map`s. For each row, [`lemma_set_own`] says that the `map` of `$case` leaves
-//!    its event, [`lemma_set_row`] what each `map` of an assignment makes of it, and
-//!    [`lemma_chained_more`] puts the link on the chain. What is missing is the relation
-//!    between a row and the event it came from after `n` of those `map`s (its `$case`, and a
-//!    chain of the assignments of that branch among the first `n`), and the induction over
-//!    them.
+//! 1. The plan. `branch.rs` writes `$case` into a shared plan, reads that plan once for
+//!    each branch and unites what the branches give. A proof of this needs that each
+//!    reading gives the same rows, the rows of the union
+//!    (`told::windowed::lemma_union_rows`), and that each order the union's rows may be
+//!    read in is one of the events'. Another plan needs none of these, but is a change of
+//!    the lowering that is not made: one filter keeps the events that some branch takes,
+//!    one `map` sets `$case`, and then each assignment of each branch is a `map` of its
+//!    own, `name := coalesce(value, name)` where `$case` is the branch and `name`
+//!    elsewhere. `flow/turns.rs` turns rows through such a chain of `map`s.
+//! 2. That the rows of the plan are [`gets`] of the events. For each row,
+//!    [`lemma_set_own`] says that the `map` of `$case` leaves its event, [`lemma_set_row`]
+//!    what each `map` of an assignment makes of it, and [`lemma_chained_more`] puts the
+//!    link on the chain. What is missing is the relation between a row and the event it
+//!    came from after `n` of those `map`s (its `$case`, and a chain of the assignments of
+//!    that branch among the first `n`), and the induction over them.
 //! 3. Branches where a filter follows an assignment: the second way of `branch.rs`, with
 //!    `$row<depth>` and an anti join.
 //!
