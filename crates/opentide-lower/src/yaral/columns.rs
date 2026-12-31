@@ -31,8 +31,8 @@ use super::fields::{enum_as, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     carried_name, comes_from, fits, grows, has, here, input_from, input_grows, input_of,
-    is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, located, names_itself,
-    path_fits, plain, read_term, read_typing, stage_fits, steps_at,
+    is_bound_of, lemma_same_input, lemma_same_located, lemma_same_plain, listing, located,
+    names_itself, path_fits, plain, read_term, read_typing, stage_fits, steps_at,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::{Asked, From};
@@ -73,7 +73,7 @@ impl Lowering<'_, '_> {
                     r,
                     s,
                     if whole && ends_repeated(steps_at(*old(self), path)) {
-                        Value::List(meaning_whole(q, path))
+                        listing(meaning_whole(q, path))
                     } else {
                         field_value(q, path)
                     },
@@ -126,7 +126,7 @@ impl Lowering<'_, '_> {
                         r,
                         s,
                         if whole && ends_repeated(steps_at(was, p)) {
-                            Value::List(meaning_whole(q, p))
+                            listing(meaning_whole(q, p))
                         } else {
                             field_value(q, p)
                         },
@@ -175,7 +175,8 @@ impl Lowering<'_, '_> {
                     zero_of_enum(typed.zero),
                     read_typing(*old(self), path),
                     keyed(path.steps@),
-                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path))),
+                ) && (zero_is_plain(typed.zero) ==> is_plain(read_typing(*old(self), path)))
+                    && typed.list == ends_repeated(all_said(typed.steps@)),
                 None => located(*old(self), path) is None,
             },
             expr.is matches Kind::Column(table, name) ==> match r {
@@ -560,7 +561,7 @@ proof fn lemma_keyed(all: Seq<Raw>, some: Seq<Raw>)
     }
 }
 
-proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
+pub(super) proof fn lemma_one_grew(was: Lowering, is: Lowering, input: int)
     requires
         0 <= input < was.inputs@.len(),
         is.inputs@ == was.inputs@.update(input, is.inputs@[input]),
@@ -745,7 +746,7 @@ proof fn lemma_path_worth(
             r,
             s,
             if whole && ends_repeated(all_said(typed.steps@)) {
-                Value::List(meaning_whole(q, path))
+                listing(meaning_whole(q, path))
             } else {
                 field_value(q, path)
             },
@@ -760,7 +761,7 @@ proof fn lemma_path_worth(
     lemma_same_plain(was, is, path);
     assert(located(is, path) == Some((input, steps)));
     let expected = if whole && ends_repeated(steps) {
-        Value::List(meaning_whole(q, path))
+        listing(meaning_whole(q, path))
     } else {
         field_value(q, path)
     };
