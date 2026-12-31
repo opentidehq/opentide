@@ -1690,7 +1690,7 @@ proof fn lemma_order_unboxed(q: Asked, whole: Expr, of: Expr, sign: Sign, null: 
     ensures
         !twice_box(q, whole, of, sign, null),
         !twice_box(q, whole, null, sign, of),
-        !named_beside_null(of, sign, null),
+        !named_beside_null(q, of, sign, null),
         !computed_beside(q, of, null),
         !minus_zero_unknown(q, of, null),
         !unsure_text_order(q, of, sign, null),

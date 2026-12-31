@@ -9,7 +9,7 @@ use vstd::prelude::*;
 
 use super::aggs::AGGREGATES;
 #[cfg(verus_keep_ghost)]
-use super::boxes::{lemma_simple_all, simple, simple_one};
+use super::boxes::{eachless, lemma_eachless_all};
 use super::each::asks_for_a_text;
 use super::expr::itself;
 use super::fields::{self, Zero};
@@ -26,7 +26,7 @@ impl Lowering<'_, '_> {
     /// Whether an `any` or `all` is in a part.
     #[verus_spec(r =>
         ensures
-            simple(*expr) ==> !r,
+            eachless(*expr) ==> !r,
     )]
     pub(super) fn has_quantifier(expr: &Part) -> bool {
         let mut parts = Vec::new();
@@ -41,9 +41,9 @@ impl Lowering<'_, '_> {
         while i < parts.len() {
             if matches!(parts[i].is, Kind::Each(..)) {
                 proof! {
-                    if simple(*expr) {
-                        lemma_simple_all(*expr);
-                        assert(simple_one(pointed(parts@)[i as int]));
+                    if eachless(*expr) {
+                        lemma_eachless_all(*expr);
+                        assert(!(pointed(parts@)[i as int].is is Each));
                     }
                 }
                 return true;

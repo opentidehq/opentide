@@ -33,7 +33,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::NEST;
 #[cfg(verus_keep_ghost)]
-use super::boxes::{lemma_simple_has_no_each, simple};
+use super::boxes::{eachless, lemma_eachless, lemma_simple_has_no_each, simple};
 #[cfg(verus_keep_ghost)]
 use super::compare::{
     known_alike, lemma_no_letters, lemma_same_enum, letters_ready, sided, single, unlettered,
@@ -42,6 +42,8 @@ use super::compare::{
 use super::expr::{covered_plain, gives_truth, ready};
 #[cfg(verus_keep_ghost)]
 use super::fits::{fits, lemma_fits_fewer, proved_in};
+#[cfg(verus_keep_ghost)]
+use super::gathering::group_call;
 use super::kinds::Typed;
 #[cfg(verus_keep_ghost)]
 use super::kinds::{case_in, case_taken, is_read};
@@ -52,6 +54,8 @@ use super::meaning::{
     atom, case_of_sides, cell, column_type, column_within, depth_limit, eaches_of, found_among,
     holds, member, tested as holds_tested, typing, value_in as meant,
 };
+#[cfg(verus_keep_ghost)]
+use super::parts::children;
 use super::{Ctx, Lowering};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -95,6 +99,11 @@ impl Lowering<'_, '_> {
         decreases *expr, 7nat,
     )]
     pub(super) fn within_list(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        proof! {
+            if covered(*expr, depth as nat) {
+                lemma_no_each(*expr, depth as nat);
+            }
+        }
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
                 return made;
@@ -487,6 +496,28 @@ pub(super) open spec fn looked_in(right: Part) -> Option<(Text, Text)> {
     }
 }
 
+/// No `any` or `all` is in an `in` that is proved.
+proof fn lemma_no_each(part: Part, depth: nat)
+    requires
+        covered(part, depth),
+    ensures
+        eachless(part),
+{
+    if let Kind::In(left, _, right, _) = part.is {
+        lemma_eachless(*left);
+        if simple(part) {
+            lemma_eachless(part);
+        } else {
+            assert(children(*right).len() == 0);
+            assert forall|i: int| 0 <= i < children(part).len() implies eachless(
+                #[trigger] children(part)[i],
+            ) by {
+                assert(children(part)[i] == *left || children(part)[i] == *right);
+            }
+        }
+    }
+}
+
 /// Whether [`Lowering::within_list`] is proved of a part: `in` of
 /// a side that a proved comparison has too and whose value is proved, and a list or a
 /// column of a data table.
@@ -494,7 +525,7 @@ pub(super) open spec fn covered(part: Part, depth: nat) -> bool
     decreases part, 3nat,
 {
     part.is matches Kind::In(left, _, right, _) && {
-        &&& simple(part)
+        &&& simple(part) || group_call(*left)
         &&& sided(*left) && covered_plain(*left, depth + 1)
         &&& looked_in(*right) is Some
     }
