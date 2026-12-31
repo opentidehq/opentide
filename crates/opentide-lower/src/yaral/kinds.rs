@@ -22,7 +22,6 @@ use opentide_yaral::reading::{self, Call, Gives, Part};
 use vstd::prelude::*;
 
 use super::Lowering;
-use super::aggs::AGGREGATES;
 #[cfg(verus_keep_ghost)]
 use super::catalogue::is_plain;
 use super::expr::itself;
@@ -32,6 +31,8 @@ use super::fields::{enum_as, keyed};
 #[cfg(verus_keep_ghost)]
 use super::fits::{input_of, located, read_typing};
 use super::funcs::{arguments, string_of};
+#[cfg(verus_keep_ghost)]
+use super::parts::{lemma_value_below, values_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
@@ -78,19 +79,68 @@ pub(super) open spec fn holds_plain(l: Lowering, name: Seq<char>) -> bool {
     }
 }
 
+/// The part that an `if` has its type of: what it gives where its test holds, and
+/// so on through one `if` in another.
+pub(super) open spec fn source_of(part: Part) -> Part
+    decreases part,
+{
+    match part.is {
+        reading::Kind::If(parts) => if parts@.len() > 1 {
+            source_of(parts@[1])
+        } else {
+            part
+        },
+        _ => part,
+    }
+}
+
+/// Whether a function gives one of the values that it reads, and has its type.
+pub(super) open spec fn passes_on(name: Seq<char>) -> bool {
+    name == "min"@ || name == "max"@ || name == "window.first"@ || name == "window.last"@
+}
+
+/// Whether a function is one of `math.*`, by its name.
+pub(super) open spec fn is_math(name: Seq<char>) -> bool {
+    name.len() >= 5 && name.take(5) == "math."@
+}
+
+/// Whether what a function gives has no letters by its page: a number, a boolean, a
+/// time, or a date that is digits and `-`. `cast.as_uint` has no page of its own.
+pub(super) open spec fn gives_no_letters(name: Seq<char>) -> bool {
+    is_math(name) || name == "arrays.length"@ || name == "arrays.size"@ || name
+        == "arrays.index_to_int"@ || name == "arrays.index_to_float"@ || name == "arrays.max"@
+        || name == "arrays.min"@ || name == "cast.as_int"@ || name == "cast.as_float"@ || name
+        == "cast.as_uint"@ || name == "cast.as_bool"@ || name == "strings.length"@ || name
+        == "strings.count_substrings"@ || name == "timestamp.get_date"@ || name
+        == "timestamp.get_day_of_week"@ || name == "timestamp.get_hour"@ || name
+        == "timestamp.get_minute"@ || name == "timestamp.get_week"@ || name
+        == "timestamp.as_unix_seconds"@ || name == "timestamp.current_seconds"@ || name
+        == "timestamp.now"@
+}
+
+/// Whether a function is an aggregate (`aggs::AGGREGATES`).
+pub(super) open spec fn is_aggregate(name: Seq<char>) -> bool {
+    passes_on(name) || name == "array"@ || name == "array_distinct"@ || name == "avg"@ || name
+        == "count"@ || name == "count_distinct"@ || name == "earliest"@ || name == "latest"@ || name
+        == "stddev"@ || name == "sum"@ || name == "window.avg"@ || name == "window.median"@ || name
+        == "window.range"@ || name == "window.stddev"@ || name == "window.variance"@
+}
+
 /// What a part is that the lowering says has no letters: a field that is a
 /// number, a boolean or a message in the schema, a variable that holds one
 /// ([`holds_plain`]), or a literal of one, a count or a number that no page has.
+/// An `if` is what it gives ([`source_of`]), and a call by its function's name.
 /// Of what [`typed_as`] leaves out this says nothing either.
 pub(super) open spec fn plain_as(l: Lowering, part: Part) -> bool {
-    match part.is {
+    match source_of(part).is {
         reading::Kind::Field(path) => of_stage(l, path) || located(l, path) is Some && is_plain(
             read_typing(l, path),
         ),
         reading::Kind::Column(table, _) => input_of(l, "%"@ + table@) matches Some(i)
             && l.inputs@[i].source is Stage,
         reading::Kind::Variable(name) => holds_plain(l, name@),
-        reading::Kind::Text(_) | reading::Kind::List(_) => false,
+        reading::Kind::Text(_) | reading::Kind::List(_) | reading::Kind::If(_) => false,
+        reading::Kind::Call(call) => gives_no_letters(call.name@) || is_aggregate(call.name@),
         reading::Kind::Broken(parts) => parts@.len() == 0,
         _ => true,
     }
@@ -287,19 +337,18 @@ pub(super) open spec fn of_stage(l: Lowering, path: reading::Path) -> bool {
 
 /// Whether `found` says that a part is an enum where it is one: a field where
 /// the schema says so ([`enum_as`]), and a variable where what it holds is one.
-/// A column of a stage or of a data table, `if`, `any` of a path, a call and
+/// An `if` is what it gives ([`source_of`]). A column of a stage or of a data
+/// table, `any` of a path, a function that gives what it reads ([`passes_on`]) and
 /// what is too deep are left out, and no other part is an enum.
 pub(super) open spec fn typed_as(l: Lowering, part: Part, found: bool) -> bool {
-    match part.is {
+    match source_of(part).is {
         reading::Kind::Field(path) => located(l, path) is None && !found || of_stage(l, path)
             || enum_as(found, read_typing(l, path), keyed(path.steps@)),
         reading::Kind::Column(table, _) => input_of(l, "%"@ + table@) matches Some(i)
             && l.inputs@[i].source is Stage || !found,
         reading::Kind::Variable(name) => found == holds_enum(l, name@),
-        reading::Kind::If(_)
-        | reading::Kind::Call(_)
-        | reading::Kind::Deep(_, _)
-        | reading::Kind::Each(_, _) => true,
+        reading::Kind::Call(call) => passes_on(call.name@) || !found,
+        reading::Kind::Deep(_, _) | reading::Kind::Each(_, _) => true,
         _ => !found,
     }
 }
@@ -307,9 +356,22 @@ pub(super) open spec fn typed_as(l: Lowering, part: Part, found: bool) -> bool {
 } // verus!
 
 /// One argument of a call.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r matches Some(of) ==> is_smaller_than(*of, *call),
+)]
 fn argument(call: &Call, n: usize) -> Option<&Part> {
-    arguments(call).into_iter().nth(n).map(|(_, a)| a)
+    let all = arguments(call);
+    if n >= all.len() {
+        return None;
+    }
+    let of = all[n].1;
+    proof! {
+        assert(*of == values_of(call.args@)[n as int]);
+        lemma_value_below(call.args, n as int);
+        assert(is_smaller_than(call.args, *call));
+    }
+    Some(of)
 }
 
 /// Whether some letter of a text has another case.
@@ -572,8 +634,8 @@ impl Lowering<'_, '_> {
     }
 
     /// The type of a value: an enum where the schema or the query says that it
-    /// is one ([`typed_as`]). Of `if`, a call and what is past the reader's
-    /// depth nothing is proved.
+    /// is one ([`typed_as`]). Of what is past the reader's depth
+    /// nothing is proved.
     #[verus_spec(r =>
         ensures
             *final(self) == *old(self),
@@ -747,18 +809,46 @@ impl Lowering<'_, '_> {
 
 /// The part of a value that has its type: what `if`, `min` and the like give has
 /// the type of what they read.
-// unproved(pending #5246)
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        ({
+            let of = source_of(*expr);
+            ||| of.is is Deep
+            ||| of.is matches reading::Kind::Call(call) && passes_on(call.name@)
+            ||| *r == of
+        }),
+)]
 fn typed_by(expr: &Part) -> &Part {
+    proof_decl! { let ghost whole = *expr; }
     let mut expr = expr;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            source_of(whole) == source_of(*expr) || (source_of(whole).is matches reading::Kind::Call(call)
+                && passes_on(call.name@)),
+        ensures
+            source_of(*expr) == *expr || (source_of(whole).is matches reading::Kind::Call(call)
+                && passes_on(call.name@)),
+        decreases *expr,
+    ))]
     loop {
         let inner = match &expr.is {
-            reading::Kind::If(parts) => parts.get(1),
-            reading::Kind::Call(call) => match call.name.as_str() {
-                "min" | "max" => argument(call, 0),
-                "window.first" | "window.last" => argument(call, 1),
-                _ => None,
-            },
+            reading::Kind::If(parts) => {
+                if parts.len() > 1 {
+                    Some(&parts[1])
+                } else {
+                    None
+                }
+            }
+            reading::Kind::Call(call) => {
+                let name = call.name.as_str();
+                if name == "min" || name == "max" {
+                    argument(call, 0)
+                } else if name == "window.first" || name == "window.last" {
+                    argument(call, 1)
+                } else {
+                    None
+                }
+            }
             _ => None,
         };
         match inner {
@@ -774,33 +864,147 @@ fn typed_by(expr: &Part) -> &Part {
 }
 
 /// The type of what a function gives.
-// unproved(pending #5246)
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        !(r is Enum),
+        r is Plain ==> gives_no_letters(name@) || is_aggregate(name@),
+)]
 fn typed_call(name: &str) -> Typed {
-    let plain = name.starts_with("math.")
-        || AGGREGATES.contains(&name)
-        || matches!(
-            name,
-            "arrays.length"
-                | "arrays.size"
-                | "arrays.index_to_int"
-                | "arrays.index_to_float"
-                | "arrays.max"
-                | "arrays.min"
-                | "cast.as_int"
-                | "cast.as_float"
-                | "cast.as_uint"
-                | "cast.as_bool"
-                | "strings.length"
-                | "strings.count_substrings"
-                | "timestamp.get_date"
-                | "timestamp.get_day_of_week"
-                | "timestamp.get_hour"
-                | "timestamp.get_minute"
-                | "timestamp.get_week"
-                | "timestamp.as_unix_seconds"
-                | "timestamp.current_seconds"
-                | "timestamp.now"
-        );
+    let plain = of_math(name)
+        || aggregates(name)
+        || name == "arrays.length"
+        || name == "arrays.size"
+        || name == "arrays.index_to_int"
+        || name == "arrays.index_to_float"
+        || name == "arrays.max"
+        || name == "arrays.min"
+        || name == "cast.as_int"
+        || name == "cast.as_float"
+        || name == "cast.as_uint"
+        || name == "cast.as_bool"
+        || name == "strings.length"
+        || name == "strings.count_substrings"
+        || name == "timestamp.get_date"
+        || name == "timestamp.get_day_of_week"
+        || name == "timestamp.get_hour"
+        || name == "timestamp.get_minute"
+        || name == "timestamp.get_week"
+        || name == "timestamp.as_unix_seconds"
+        || name == "timestamp.current_seconds"
+        || name == "timestamp.now";
     if plain { Typed::Plain } else { Typed::Text }
+}
+
+/// Whether a function is an aggregate: one of `aggs::AGGREGATES`.
+#[verus_spec(r =>
+    ensures
+        r == is_aggregate(name@),
+)]
+fn aggregates(name: &str) -> bool {
+    name == "array"
+        || name == "array_distinct"
+        || name == "avg"
+        || name == "count"
+        || name == "count_distinct"
+        || name == "earliest"
+        || name == "latest"
+        || name == "max"
+        || name == "min"
+        || name == "stddev"
+        || name == "sum"
+        || name == "window.avg"
+        || name == "window.first"
+        || name == "window.last"
+        || name == "window.median"
+        || name == "window.range"
+        || name == "window.stddev"
+        || name == "window.variance"
+}
+
+/// Whether a name starts with `math.`.
+#[verus_spec(r =>
+    ensures
+        r == is_math(name@),
+)]
+fn of_math(name: &str) -> bool {
+    let all = characters(name);
+    let r = all.len() >= 5
+        && all[0] == 'm'
+        && all[1] == 'a'
+        && all[2] == 't'
+        && all[3] == 'h'
+        && all[4] == '.';
+    proof! {
+        reveal_strlit("math.");
+        if r {
+            assert(name@.take(5) =~= "math."@);
+        } else if name@.len() >= 5 {
+            assert(name@.take(5)[0] == name@[0] && name@.take(5)[1] == name@[1] && name@.take(5)[2]
+                == name@[2] && name@.take(5)[3] == name@[3] && name@.take(5)[4] == name@[4]);
+        }
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::aggs::AGGREGATES;
+    use super::{aggregates, of_math, typed_by};
+    use opentide_core::ByteSpan;
+    use opentide_yaral::reading::{Argument, Call, Kind, Part};
+
+    fn part(is: Kind) -> Part {
+        let at = ByteSpan { start: 0, end: 0 };
+        Part { at, is }
+    }
+
+    fn call(name: &str, args: &[i64]) -> Part {
+        let args = args.iter().map(|n| Argument {
+            at: ByteSpan { start: 0, end: 0 },
+            name: None,
+            value: Some(part(Kind::Int(*n))),
+            value_at: None,
+        });
+        part(Kind::Call(Call {
+            name: name.to_owned(),
+            args: args.collect(),
+            nocase: false,
+        }))
+    }
+
+    /// The least and the greatest have the type of their first argument, the first and
+    /// the last of a window that of their second, and without it that of the call.
+    #[test]
+    fn what_gives_its_argument_has_its_type() {
+        for (name, args, at) in [
+            ("min", &[7, 8][..], Some(7)),
+            ("max", &[7, 8], Some(7)),
+            ("window.first", &[7, 8], Some(8)),
+            ("window.last", &[7, 8], Some(8)),
+            ("min", &[], None),
+            ("window.last", &[7], None),
+            ("sum", &[7, 8], None),
+        ] {
+            let whole = call(name, args);
+            let of = at.map_or_else(|| whole.clone(), |n| part(Kind::Int(n)));
+            assert_eq!(*typed_by(&whole), of, "{name}");
+            let test = part(Kind::Bool(true));
+            let chosen = part(Kind::If(vec![test, whole]));
+            assert_eq!(*typed_by(&chosen), of, "if of {name}");
+        }
+    }
+
+    /// Each aggregate is one here too, and here are no more of them.
+    #[test]
+    fn the_aggregates_are_those_of_the_lowering() {
+        assert!(AGGREGATES.iter().all(|name| aggregates(name)));
+        assert_eq!(AGGREGATES.len(), 18);
+        assert!(!aggregates("window.last_seen") && !aggregates("math.min"));
+    }
+
+    #[test]
+    fn a_function_of_math_starts_with_math() {
+        assert!(of_math("math.round") && of_math("math."));
+        assert!(!of_math("math") && !of_math("maths.x") && !of_math("strings.math."));
+    }
 }

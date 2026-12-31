@@ -407,16 +407,16 @@ pub open spec fn math_log(q: Asked, args: Seq<Value>) -> Value {
 /// specified number of decimal places"; "math.round(integer) returns the
 /// integer". With places, "`math.round(1.2567, 2)` is 1.25 in the page's
 /// example, which cuts, and the text beside it says that it rounds" (profile,
-/// open `round_digits`).
+/// open `round_digits`). A whole number that is asked for one place or more is then a
+/// double, as GoogleSQL's `ROUND` gives it: the page says that it returns the integer only
+/// where no places are asked for.
 pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value {
     let value = argument(args, 0);
     if args.len() < 2 {
         round(value, half(q), 0)
     } else {
         match argument(args, 1) {
-            Value::Int(places) => if value is Int && places >= 0 {
-                value
-            } else if !crate::told::second(q.env, "yaral:round_digits"@) {
+            Value::Int(places) => if !crate::told::second(q.env, "yaral:round_digits"@) {
                 round(value, half(q), places)
             } else {
                 match number(value) {
@@ -424,7 +424,10 @@ pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value
                         let (n, d) = fraction(read);
                         if places > 0 {
                             let scale = ten_to(places as nat) as int;
-                            real_value(towards_zero(n * scale, d), scale)
+                            match whole_places(read, scale) {
+                                Some(whole) => real_value(whole, scale),
+                                None => Value::Missing,
+                            }
                         } else {
                             let scale = ten_to((-places) as nat) as int;
                             Value::Int(towards_zero(n, d * scale) * scale)
@@ -434,6 +437,25 @@ pub open spec fn math_round(q: Asked, args: Seq<Value>, unknown: Value) -> Value
                 }
             },
             _ => unknown,
+        }
+    }
+}
+
+/// How many whole units of a decimal place a number has: of 1.2567 to two places, 125. No page
+/// says how the cut is computed. Here it is of the product of doubles, as the module has it: 8.7
+/// has 87 tenths, but 869 hundredths. GoogleSQL's `TRUNC` cuts the stored value instead, which
+/// is a little less than 8.7 and has 86 tenths.
+pub open spec fn whole_places(read: Value, scale: int) -> Option<int> {
+    let (n, d) = fraction(read);
+    if read is Int {
+        Some(n * scale)
+    } else {
+        match real_value(n * scale, d) {
+            Value::Real(product) => {
+                let (m, e) = fraction(Value::Real(product));
+                Some(towards_zero(m, e))
+            },
+            _ => None,
         }
     }
 }

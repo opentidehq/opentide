@@ -75,9 +75,9 @@ use super::meaning::{
     boxed_as, boxed_as_at, calculated, called, counted, depth_limit, each_list, eaches_of,
     field_here, given, held, holds, leaf, literal_found, nested, tested, towers, value_in as meant,
 };
+use super::numbers::{logarithm, nearest, nearest_to};
 #[cfg(verus_keep_ghost)]
-use super::numbers::rounds;
-use super::numbers::{logarithm, nearest};
+use super::numbers::{rounds, rounds_to};
 use super::parts::takes_list;
 #[cfg(verus_keep_ghost)]
 use super::parts::{children, lemma_child_below, preorder, takes_list_of, values_of};
@@ -405,11 +405,9 @@ pub(super) open spec fn of_texts(part: Part, call: Call, depth: nat) -> bool {
         == 1)) || (name == "strings.split"@ && (many == 1 || (many == 2 && depth + 1 < depth_limit()
         && (children(part)[1].is matches Kind::Text(readings) && readings@.len() == 1
         && readings@[0]@.len() > 0)))) || of_regex(part, call, depth) || ((name == "math.round"@
-        || name == "math.log"@) && many == 1) || of_date(part, call, depth) || of_stamp(
-        part,
-        call,
-        depth,
-    )
+        || name == "math.log"@) && many == 1) || (name == "math.round"@ && many == 2 && depth + 1
+        < depth_limit() && (children(part)[1].is matches Kind::Int(places) && 0 <= places <= 15))
+        || of_date(part, call, depth) || of_stamp(part, call, depth)
 }
 
 /// Whether a call is `timestamp.as_unix_seconds` with a zone that has a name in the module.
@@ -505,9 +503,14 @@ pub(super) open spec fn call_ready(
             ==> speaks_of(values_at(q, part, depth + 1))
         &&& is_regex(call.name@) && defined(call.name@) == Some(Defined::Here) ==> !q.search
             && reads_texts(call.name@, values_at(q, part, depth + 1))
-        &&& call.name@ == "math.round"@ && defined(call.name@) == Some(Defined::Here) ==> rounds(
-            argument(values_at(q, part, depth + 1), 0),
-        )
+        &&& call.name@ == "math.round"@ && defined(call.name@) == Some(Defined::Here) ==> {
+            let of = argument(values_at(q, part, depth + 1), 0);
+            if children(part).len() > 1 {
+                children(part)[1].is matches Kind::Int(places) && rounds_to(of, places as int)
+            } else {
+                rounds(of)
+            }
+        }
         &&& call.name@ == "timestamp.as_unix_seconds"@ && defined(call.name@) == Some(Defined::Here)
             ==> {
             let values = values_at(q, part, depth + 1);
@@ -924,6 +927,11 @@ spec fn set_to(part: Part, name: Seq<char>, by: Seq<char>, new: Seq<char>) -> bo
     )[1].is matches Kind::Text(readings) && readings@.len() == 1 && readings@[0]@ == by)
     &&& is_regex(name) ==> many >= 2 && one_text(children(part)[1]) == Some(by)
     &&& name == "re.replace"@ ==> many == 3 && one_text(children(part)[2]) == Some(new)
+    &&& name == "math.round"@ ==> if many > 1 {
+        by.len() <= 15 && new.len() > 0 && children(part)[1].is == Kind::Int(by.len() as i64)
+    } else {
+        new.len() == 0
+    }
     &&& name == "timestamp.as_unix_seconds"@ ==> if many > 1 {
         string_text(children(part)[1]) matches Some(zone) && zone_text(zone) == Some(by)
     } else {
@@ -952,8 +960,15 @@ spec fn takes_these(name: Seq<char>, values: Seq<Has>, by: Seq<char>, new: Seq<c
     &&& name == "strings.split"@ ==> text_or(values, 1, seq![',']) == by
     &&& is_trim(name) || is_regex(name) ==> text_or(values, 1, Seq::empty()) == by
     &&& is_regex(name) ==> reads_texts(name, values)
-    &&& name == "math.round"@ || name == "math.log"@ ==> values.len() == 1
-    &&& name == "math.round"@ ==> rounds(argument(values, 0))
+    &&& name == "math.log"@ ==> values.len() == 1
+    &&& name == "math.round"@ ==> if new.len() > 0 {
+        values.len() == 2 && argument(values, 1) == Has::Int(by.len() as int) && rounds_to(
+            argument(values, 0),
+            by.len() as int,
+        )
+    } else {
+        values.len() == 1 && rounds(argument(values, 0))
+    }
     &&& name == "re.replace"@ ==> text_or(values, 2, Seq::empty()) == new
     &&& is_dated(name) ==> dated(name, values, by, new)
     &&& name == "timestamp.as_unix_seconds"@ ==> stamped(values, by)
@@ -984,6 +999,7 @@ spec fn takes_setting(name: Seq<char>, by: Seq<char>, new: Seq<char>) -> bool {
     ) matches Some(groups) && groups <= 1 && by.len() > 0)
     &&& name == "re.replace"@ ==> replaces(by, new)
     &&& is_dated(name) || name == "timestamp.as_unix_seconds"@ ==> by.len() > 0
+    &&& name == "math.round"@ ==> by.len() <= 15
 }
 
 /// Whether a function of texts is made in code by a term of its own.
@@ -1176,9 +1192,9 @@ proof fn lemma_texts_meant(q: Asked, part: Part, call: Call, depth: nat)
         lemma_given(q, part, call, i, depth);
     }
     assert(args =~= values_at(q, part, depth + 1));
-    if (call.name@ == "strings.split"@ || is_trim(call.name@) || is_regex(call.name@) || is_dated(
-        call.name@,
-    ) || call.name@ == "timestamp.as_unix_seconds"@) && call.args@.len() >= 2 {
+    if (call.name@ == "strings.split"@ || call.name@ == "math.round"@ || is_trim(call.name@)
+        || is_regex(call.name@) || is_dated(call.name@) || call.name@
+        == "timestamp.as_unix_seconds"@) && call.args@.len() >= 2 {
         assert(!metric_argument(call, 1));
         assert(children(part)[1] == values_of(call.args@)[1]);
         assert(literal_at(call, 1));
@@ -1202,6 +1218,31 @@ proof fn lemma_text_meant(q: Asked, part: Part, depth: nat)
     ensures
         meant(q, part, depth, None) is Str,
         one_text(part) matches Some(text) ==> meant(q, part, depth, None) == Has::Str(text),
+{
+    hide(each_list);
+    hide(nested);
+    hide(column_value);
+    hide(counted);
+    hide(held);
+    hide(calculated);
+    hide(called);
+    hide(call_value);
+    hide(field_here);
+    hide(boxed_as_at);
+    hide(arithmetic);
+    hide(towers);
+    assert(meant(q, part, depth, None) == leaf(q, part, depth, None));
+}
+
+/// The value of a whole number that the query writes.
+#[verifier::spinoff_prover]
+proof fn lemma_number_meant(q: Asked, part: Part, depth: nat)
+    requires
+        part.is is Int,
+        depth < depth_limit(),
+        !q.totals.dom().contains(part.at),
+    ensures
+        part.is matches Kind::Int(n) ==> meant(q, part, depth, None) == Has::Int(n as int),
 {
     hide(each_list);
     hide(nested);
@@ -1243,11 +1284,15 @@ proof fn lemma_text_takes(
                 ==> (#[trigger] values_at(q, part, depth + 1)[i]) is Str && (one_text(
                 children(part)[i],
             ) matches Some(text) ==> values_at(q, part, depth + 1)[i] == Has::Str(text)),
+        call.name@ == "math.round"@ && children(part).len() == 2 ==> (children(
+            part,
+        )[1].is matches Kind::Int(n) ==> values_at(q, part, depth + 1)[1] == Has::Int(n as int)),
     ensures
         takes_these(call.name@, values_at(q, part, depth + 1), by, new),
 {
     hide(meant);
     hide(speaks_of);
+    hide(rounds_to);
     name_letters!();
     let args = values_at(q, part, depth + 1);
     if args.len() >= 2 {
@@ -1462,6 +1507,13 @@ proof fn lemma_texts_call(
         } else if call.name@ == "timestamp.as_unix_seconds"@ {
             lemma_stamp_takes(was, ctx, q, part, call, by, new, depth);
         } else {
+            if call.name@ == "math.round"@ && children(part).len() == 2 && children(
+                part,
+            )[1].is is Int {
+                lemma_child_below(part, 1);
+                assert(ready(was, ctx, q, children(part)[1], depth + 1));
+                lemma_number_meant(q, children(part)[1], depth + 1);
+            }
             lemma_text_takes(was, ctx, q, part, call, by, new, depth);
         }
         assert(other_worth(w, call.name@, other, s, args, boxed_as(q, "yaral"@, part)));
@@ -2176,13 +2228,17 @@ impl Lowering<'_, '_> {
         } else {
             "trimmed_space"
         });
+        let digits = self.profile.unknown("round_digits");
         proof! {
             open_letters!();
+            reveal_strlit("round_digits");
+            reveal_strlit("yaral:round_digits");
             reveal_strlit("math.round");
             reveal_strlit("math.log");
             reveal_strlit("timestamp.as_unix_seconds");
             if self.profile.says().language == "yaral"@ {
                 assert(why.name() =~= open_of(name@));
+                assert(digits.name() =~= "yaral:round_digits"@);
             }
         }
         // A search's own setting may have it ignore letter case; a rule's call has none.
@@ -2191,7 +2247,15 @@ impl Lowering<'_, '_> {
         } else {
             None
         };
-        let made = made_term(name, &given, &literal, (&by, &new), &why, open, other);
+        let made = made_term(
+            name,
+            &given,
+            &literal,
+            (&by, &new),
+            (&why, &digits),
+            open,
+            other,
+        );
         proof_decl! { let ghost first = made; }
         let r = made.at(self.session.place(at), self.session.via());
         proof! {
@@ -2327,7 +2391,7 @@ impl Lowering<'_, '_> {
 /// not one that is made here, or is not written as it takes its arguments.
 #[verus_spec(r =>
     ensures
-        r is Some ==> (name@ == "math.round"@ || name@ == "math.log"@ ==> args@.len() == 1),
+        r is Some ==> (name@ == "math.log"@ ==> args@.len() == 1),
         r is Some ==> args@.len() > 0 && is_made(name@) && (name@ == "cast.as_string"@ ==> args@.len() <= 2),
         r matches Some((by, new)) ==> takes_setting(name@, by@, new@),
         forall|part: Part, call: Call, depth: nat|
@@ -2380,6 +2444,20 @@ fn setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String
         date_setting(name, args)
     } else if name == "timestamp.as_unix_seconds" {
         Some((stamp_zone(args)?, String::new()))
+    } else if name == "math.round" && args.len() == 2 {
+        // As many zeros as places, and a point for that there are any.
+        let by = places_of(args[1].1)?;
+        proof! {
+            reveal_strlit(".");
+            assert forall|part: Part, call: Call, depth: nat|
+                #![trigger of_texts(part, call, depth)]
+                of_texts(part, call, depth) && call.name@ == name@ && call.args@.len() == args@.len()
+                    && children(part).len() == args@.len() && (forall|i: int| 0 <= i < args@.len()
+                    ==> *(#[trigger] args@[i]).1 == children(part)[i]) implies set_to(part, name@, by@, "."@) by {
+                assert(*args@[1].1 == children(part)[1]);
+            }
+        }
+        Some((by, ".".to_owned()))
     } else if ((name == "math.round" || name == "math.log") && args.len() == 1)
         || (name == "cast.as_string" && args.len() <= 2)
         || name == "strings.concat"
@@ -2393,6 +2471,35 @@ fn setting(name: &str, args: &[(Option<&str>, &Part)]) -> Option<(String, String
     } else {
         None
     }
+}
+
+/// The decimal places that `math.round` is asked for, as many zeros: a whole number that the
+/// query writes, of no more than a double can have.
+#[verus_spec(r =>
+    ensures
+        r matches Some(by) ==> by@.len() <= 15 && part.is == Kind::Int(by@.len() as i64),
+        (part.is matches Kind::Int(places) && 0 <= places <= 15) ==> r is Some,
+)]
+fn places_of(part: &Part) -> Option<String> {
+    let Kind::Int(places) = part.is else {
+        return None;
+    };
+    if !(0..=15).contains(&places) {
+        return None;
+    }
+    let mut by = String::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= n <= places <= 15,
+            by@.len() == n,
+        decreases places - n,
+    ))]
+    while n < places {
+        by.push('0');
+        n += 1;
+    }
+    Some(by)
 }
 
 /// The zone of `timestamp.as_unix_seconds`.
@@ -2549,7 +2656,7 @@ fn text_of_one(part: &Part) -> Option<String> {
         takes_setting(name@, setting.0@, setting.1@),
     ensures
         plainly(given@[0].term.formal()) ==> plainly(r.formal()),
-        plainly(given@[0].term.formal()) && why.name() == open_of(name@) && (open is None
+        plainly(given@[0].term.formal()) && whys.0.name() == open_of(name@) && whys.1.name() == "yaral:round_digits"@ && (open is None
             || !is_regex(name@)) ==> forall|
             q: Asked,
             w: World,
@@ -2571,7 +2678,7 @@ fn made_term(
     given: &[Given],
     literal: &[bool],
     setting: (&str, &str),
-    why: &Unknown,
+    whys: (&Unknown, &Unknown),
     open: Option<Choice<Case>>,
     other: Option<Term>,
 ) -> Term {
@@ -2600,10 +2707,10 @@ fn made_term(
         }
         r
     } else if name == "timestamp.as_unix_seconds" {
-        let r = seconds_of(given, setting.0, why);
+        let r = seconds_of(given, setting.0, whys.0);
         proof! {
             name_letters!();
-            if why.name() == open_of(name@) {
+            if whys.0.name() == open_of(name@) {
                 assert forall|
                     q: Asked,
                     w: World,
@@ -2619,7 +2726,7 @@ fn made_term(
         }
         r
     } else {
-        text_term(name, given, literal, setting, why, open)
+        text_term(name, given, literal, setting, whys, open)
     }
 }
 
@@ -2634,7 +2741,7 @@ fn made_term(
         takes_setting(name@, setting.0@, setting.1@),
     ensures
         plainly(given@[0].term.formal()) ==> plainly(r.formal()),
-        plainly(given@[0].term.formal()) && why.name() == open_of(name@) && (open is None
+        plainly(given@[0].term.formal()) && whys.0.name() == open_of(name@) && whys.1.name() == "yaral:round_digits"@ && (open is None
             || !is_regex(name@)) ==> forall|
             q: Asked,
             w: World,
@@ -2656,10 +2763,11 @@ fn text_term(
     given: &[Given],
     literal: &[bool],
     setting: (&str, &str),
-    why: &Unknown,
+    whys: (&Unknown, &Unknown),
     open: Option<Choice<Case>>,
 ) -> Term {
     let (by, new) = setting;
+    let why = whys.0;
     proof! { name_letters!(); }
     if name == "strings.concat" {
         in_a_row(given, literal)
@@ -2673,6 +2781,10 @@ fn text_term(
         trimmed(given, literal, by, true, false, why)
     } else if name == "strings.rtrim" {
         trimmed(given, literal, by, false, true, why)
+    } else if name == "math.round" && !new.is_empty() {
+        let places = by.unicode_len();
+        #[expect(clippy::cast_possible_truncation, reason = "15 at most")]
+        nearest_to(given, places as u32, why, whys.1)
     } else if name == "math.round" {
         nearest(given, why)
     } else if name == "math.log" {
@@ -3086,11 +3198,6 @@ impl Lowering<'_, '_> {
         let args = arguments(call);
         let at = expr.at;
         let place = self.session.place(at);
-        let values = |this: &mut Self| -> Vec<Term> {
-            args.iter()
-                .map(|(_, a)| this.value(a, ctx, depth + 1))
-                .collect()
-        };
         let text = |t: &str| Term::text(t).at(place, &[]);
         let number = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
@@ -3260,36 +3367,6 @@ impl Lowering<'_, '_> {
                 }
                 let first = call_of("get", vec![call_of("list_sort", vec![of]), number(0)]);
                 call_of("coalesce", vec![first, number(0)])
-            }
-            "math.round" => {
-                let mut all = values(self).into_iter();
-                let of = all.next()?;
-                let digits = all.next();
-                if all.next().is_some() {
-                    return None;
-                }
-                let mut made = call_of("round", vec![of.again()]).with(
-                    "half",
-                    Choice::open(&self.profile.unknown("round_half"), "away", "even"),
-                );
-                if let Some(digits) = digits {
-                    let (value, _) = digits.as_constant()?;
-                    let opentide_mir::Kind::Int(places @ 0..=15) = value.kind else {
-                        return None;
-                    };
-                    made = made.with("digits", crate::form::copy(value));
-                    // The page's example gives 1.25 for two digits of 1.2567.
-                    let tens = (0..places).fold(1.0, |tens, _| tens * 10.0);
-                    let tens = || Term::constant(Constant::Real(tens)).at(place, &[]);
-                    let whole = call_of("multiply", vec![of, tens()]);
-                    let whole = call_of("cast", vec![whole])
-                        .with("to", "int")
-                        .with("fraction", "cut");
-                    let cut = call_of("divide", vec![whole, tens()]).with("result", "real");
-                    made =
-                        Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
-                }
-                call_of("coalesce", vec![made, number(0)])
             }
             _ => return None,
         })
