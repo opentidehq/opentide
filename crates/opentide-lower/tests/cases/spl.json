@@ -9253,5 +9253,38 @@
     "events": [],
     "environment": {"open": {"spl:order": {"value": []}}},
     "rows": []
+  },
+  {
+    "name": "rex: a group of the field's own name",
+    "query": "| makeresults | eval f=\"user=bob\" | rex field=f \"user=(?<f>\\w+)\" | table f",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"f": "bob"}
+    ]
+  },
+  {
+    "name": "rex: what looks like a group behind a backslash",
+    "query": "| makeresults | eval f=\"(<x>bob\" | rex field=f \"\\(?<x>(?<y>\\w+)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"y": "bob"}
+    ]
+  },
+  {
+    "name": "rex: a group that only a later match holds",
+    "query": "| makeresults | eval f=\"a1b2b3\" | rex field=f max_match=0 \"a(?<x>\\d)|b(?<y>\\d)\" | table x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rex", "option::rex:field", "option::rex:max_match", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rex_command` of the meaning says",
+    "events": [],
+    "rows": [
+      {"x": "1", "y": ["2", "3"]}
+    ]
   }
 ]

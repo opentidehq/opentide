@@ -9,13 +9,17 @@ use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::expression::{told_condition, told_covered};
 #[cfg(verus_keep_ghost)]
-use super::filled::told_fill;
+use super::extracted::{name_here, name_run, named_in, told_rex};
+#[cfg(verus_keep_ghost)]
+use super::filled::{is_filled, told_fill};
 #[cfg(verus_keep_ghost)]
 use super::kept::told_columns;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::rows::{eval_layout, eval_refused, eval_said, rename_items};
+use super::meaning::stages::rows::{
+    eval_layout, eval_refused, eval_said, group_names, rename_items, unslashed,
+};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Assigned, Does, Expr, Says, Stage, Tested};
 #[cfg(verus_keep_ghost)]
@@ -175,6 +179,58 @@ proof fn check_regex(cols: Layout, of: Stage)
     }
     assert(find(t, "="@, 0) == Some(1nat));
     assert(t.take(1) =~= seq!['a'] && t.skip(2) =~= seq!['b']);
+}
+
+/// `rex "(?<x>a)"`, whatever is known of the columns but that `x` holds no times. That its group
+/// is `x` is what the reader of patterns says.
+proof fn check_rex(cols: Layout, of: Stage)
+    requires
+        of.name@ == "rex"@,
+        of.does matches Does::Rex(Some(p)) && p@ == "(?<x>a)"@,
+        of.options@.len() == 0,
+        group_names("(?<x>a)"@) == seq!["x"@],
+        !cols.known.contains_key("x"@),
+        !cols.known.contains_key("_raw"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    reveal(told_rex);
+    letters();
+    let p = "(?<x>a)"@;
+    assert(unslashed(p) =~= p) by {
+        reveal_with_fuel(unslashed, 8);
+    }
+    let (after, rest) = (p.skip(2), p.skip(2).skip(1));
+    assert(name_here(after) == Some("x"@)) by {
+        reveal_with_fuel(name_run, 3);
+        assert(rest.skip(1)[0] == '>');
+        assert(name_run(rest) == 1);
+        assert(rest.take(1) =~= "x"@);
+    }
+    assert(named_in(p, Seq::empty()) =~= seq!["x"@]) by {
+        reveal_with_fuel(named_in, 8);
+        assert(Seq::<Text>::empty().push("x"@) =~= seq!["x"@]);
+    }
+    assert(is_filled(cols, "x"@));
+}
+
+/// The letters of the texts above.
+proof fn letters()
+    ensures
+        "x"@ =~= seq!['x'],
+        "(?<x>a)"@ =~= seq!['(', '?', '<', 'x', '>', 'a', ')'],
+        "_time"@.len() == 5,
+        "_indextime"@.len() == 10,
+        "_raw"@.len() == 4,
+        "named"@.len() == 5,
+{
+    reveal_strlit("x");
+    reveal_strlit("(?<x>a)");
+    reveal_strlit("_time");
+    reveal_strlit("_indextime");
+    reveal_strlit("_raw");
+    reveal_strlit("named");
 }
 
 } // verus!

@@ -303,7 +303,7 @@ fn is_set(set: &[(String, Term)], name: &str) -> bool {
 
 /// The columns of some fields.
 #[verus_spec(r => ensures texts_of(r@) == columns_of(texts_of(names@)))]
-fn own_all(names: &[String]) -> Vec<String> {
+pub(super) fn own_all(names: &[String]) -> Vec<String> {
     let mut r: Vec<String> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -425,7 +425,7 @@ pub(in crate::spl) open spec fn next_layout(cols: Layout, name: Text) -> Layout 
     Layout { known: cols.known.insert(name, with_text(known_of(cols, name), false)), ..cols }
 }
 
-proof fn lemma_still_filled(cols: Layout, name: Text, other: Text)
+pub(in crate::spl) proof fn lemma_still_filled(cols: Layout, name: Text, other: Text)
     requires
         is_filled(cols, name),
         is_filled(cols, other),
@@ -628,7 +628,7 @@ proof fn lemma_each_filled(
     }
 }
 
-proof fn lemma_first_column(names: Seq<Text>, c: Text)
+pub(in crate::spl) proof fn lemma_first_column(names: Seq<Text>, c: Text)
     requires
         names.len() > 0,
     ensures

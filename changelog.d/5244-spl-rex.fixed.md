@@ -1,0 +1,1 @@
+- **`opentide explain query` reads more of SPL's `rex`** ([#5244](https://github.com/opentidehq/opentide/issues/5244)). A group may have the name of the field that is read, which was reported as not translated, and what looks like a group behind a backslash, as in `\(?<x>`, is none. A group called `named` is reported as not translated.

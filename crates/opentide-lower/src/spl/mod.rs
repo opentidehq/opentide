@@ -25,6 +25,9 @@ mod compared;
 mod covers_commands;
 mod cuts;
 mod expression;
+mod extracted;
+#[cfg(verus_keep_ghost)]
+mod extracted_said;
 mod filled;
 #[cfg(verus_keep_ghost)]
 mod flows;

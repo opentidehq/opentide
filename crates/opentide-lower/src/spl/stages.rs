@@ -75,6 +75,9 @@ impl Lowering<'_> {
             Does::Fill(Some(names)) => super::filled::filled(of, names.as_slice(), table),
             Does::Rename(Some(pairs)) => super::renamed::renamed(self, pairs.as_slice(), table),
             Does::Regex(Some(what)) => super::regexed::regexed(self, what, table),
+            Does::Rex(Some(inside)) => {
+                super::extracted::extracted(self, of, inside.as_str(), table)
+            }
             _ => Err(table),
         };
         match done {
@@ -553,103 +556,39 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.at(of.at.span, &of.at.via)))
     }
 
-    // unproved(pending #5244)
+    /// `rex mode=sed`.
+    // unproved(pending #5244): what `replace` gives is not proved (`expression/texts.rs`).
     fn rex(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
-        let option = |name: &str| option(of, name);
-        let field = option("field").unwrap_or("_raw").to_owned();
         let Does::Rex(Some(inside)) = &of.does else {
             return Err(table);
         };
+        if option(of, "mode") != Some("sed") || option(of, "max_match").is_some() {
+            return Err(table);
+        }
+        // Splunk reads its backslashes before `sed` does.
+        let Some((regex, new, first)) = sed(&unescaped(inside)) else {
+            return Err(table);
+        };
+        if !first && !goes_on(&regex, &new) {
+            return Err(table);
+        }
+        let field = option(of, "field").unwrap_or("_raw").to_owned();
         let read = self.field(&field, &table).plain();
-        if let Some(mode) = option("mode") {
-            if mode != "sed" || option("max_match").is_some() {
-                return Err(table);
-            }
-            // Splunk reads its backslashes before `sed` does.
-            let Some((regex, new, first)) = sed(&unescaped(inside)) else {
-                return Err(table);
-            };
-            if !first && !goes_on(&regex, &new) {
-                return Err(table);
-            }
-            let column = Column {
-                kind: Kind::Text,
-                ..table.column(&field)
-            };
-            let term = if column.list {
-                let one = swapped(Term::element("it"), &regex, &new, first);
-                unless_empty(
-                    Term::call("list_map", vec![read])
-                        .with("as", "it")
-                        .with("do", one),
-                )
-            } else {
-                swapped(read, &regex, &new, first)
-            };
-            return Ok(put(table, &field, term, column));
-        }
-        let Some(all) = option("max_match").map_or(Some(false), |v| match v {
-            "1" => Some(false),
-            "0" => Some(true),
-            _ => None,
-        }) else {
-            return Err(table);
+        let column = Column {
+            kind: Kind::Text,
+            ..table.column(&field)
         };
-        let regex = unescaped(inside);
-        let names = named_groups(&regex);
-        if names.is_empty() || names.contains(&field) {
-            return Err(table);
-        }
-        let (pattern, case) = super::expression::pattern(&regex);
-        let capture = |name: &str| {
-            Term::call("capture", vec![read.again()])
-                .with("pattern", pattern)
-                .with("dialect", Dialect::Pcre)
-                .with("case", case)
-                .with("group", name)
-                .with("lists", "each")
+        let term = if column.list {
+            let one = swapped(Term::element("it"), &regex, &new, first);
+            unless_empty(
+                Term::call("list_map", vec![read])
+                    .with("as", "it")
+                    .with("do", one),
+            )
+        } else {
+            swapped(read, &regex, &new, first)
         };
-        let table = pinned(table, |read| names.iter().any(|name| own(name) == read));
-        // An event has one `_raw`, until a stage sets it.
-        let one_raw = field == "_raw" && !table.columns.contains_key(&field);
-        let lists = table.column(&field).list && !one_raw;
-        let mut set = Vec::new();
-        for name in &names {
-            let first = capture(name);
-            let found = if all {
-                capture(name).with("all", true)
-            } else {
-                first.again()
-            };
-            if !table.may_have(name) {
-                set.push((own(name), if lists { unless_empty(found) } else { found }));
-                continue;
-            }
-            let old = self.field(name, &table).plain();
-            if !all && !lists {
-                set.push((own(name), Term::call("coalesce", vec![found, old])));
-                continue;
-            }
-            // The first match writes over what a field has already, and the matches after it add
-            // to it. Those in a field of several values all add to it (measured).
-            let mut over = vec![Predicate::present(first)];
-            if lists {
-                let several = Term::call("size", vec![read.again()]);
-                over.push(is(several, Op::Gt, whole(1)).negated());
-            }
-            let joined = Term::call("list_concat", vec![old.again(), found.again()]);
-            let some = Predicate::present(found.again());
-            let made = Term::choose(
-                vec![(Predicate::all(over), found), (some, joined)],
-                Some(old),
-            );
-            set.push((own(name), made));
-        }
-        let mut table = table.with(|plan| plan.map(set));
-        for name in &names {
-            table.set(name, Column::TEXT);
-        }
-        Ok(table)
+        Ok(put(table, &field, term, column))
     }
 
     /// `fillnull` without names: every column, where the search says which there are.
@@ -1483,25 +1422,4 @@ fn nothing_last(of: &regex_syntax::hir::Hir) -> bool {
             before.iter().all(takes_some) && all.iter().all(nothing_last)
         }
     }
-}
-
-/// The names of a pattern's groups.
-// unproved(pending #5244)
-fn named_groups(of: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut rest = of;
-    while let Some(at) = rest.find("(?") {
-        let after = rest.get(at + 2..).unwrap_or_default();
-        let after = after.strip_prefix('P').unwrap_or(after);
-        if let Some(name) = after.strip_prefix('<').and_then(|a| a.split('>').next())
-            && !name.starts_with(['=', '!'])
-            && !name.is_empty()
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && !names.iter().any(|n| n == name)
-        {
-            names.push(name.to_owned());
-        }
-        rest = rest.get(at + 2..).unwrap_or_default();
-    }
-    names
 }

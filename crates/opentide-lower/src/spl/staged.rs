@@ -38,6 +38,7 @@ use super::assigned::{eval_in_reach, told_eval};
 use super::columns::texts_of;
 use super::expression::reach::told_reach;
 use super::expression::{cut_free, test_said, told_covered, told_truth};
+use super::extracted::{rex_in_reach, told_rex};
 use super::filled::told_fill;
 use super::flows::{
     asks_of, cols_of, flows, goes_on, is_among, is_row, lemma_aside_goes_on, lemma_asked,
@@ -72,6 +73,7 @@ pub(in crate::spl) open spec fn told_stage(cols: Layout, of: Stage) -> bool {
         Does::Fill(Some(names)) => told_fill(cols, of, texts_of(names@)),
         Does::Rename(Some(pairs)) => told_rename(rename_items(pairs@)),
         Does::Regex(Some(what)) => told_regex(what),
+        Does::Rex(Some(pattern)) => told_rex(cols, of, pattern@),
         _ => false,
     }
 }
@@ -87,6 +89,7 @@ pub(in crate::spl) open spec fn in_reach(
         Does::Search(Some(search)) => search_in_reach(s, cols, search, row),
         Does::Where(Some(c)) => told_reach(on_row(s, cols, row), c),
         Does::Eval(Some(parts)) => eval_in_reach(s, cols, parts@, row),
+        Does::Rex(Some(pattern)) => rex_in_reach(s, cols, of, pattern@, row),
         _ => true,
     }
 }

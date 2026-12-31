@@ -14,6 +14,7 @@ mod called;
 #[cfg(verus_keep_ghost)]
 mod called_said;
 mod calls;
+pub(in crate::spl) mod captured;
 mod chain;
 pub(in crate::spl) mod choose;
 #[cfg(verus_keep_ghost)]
@@ -72,7 +73,7 @@ mod swaps;
 #[cfg(verus_keep_ghost)]
 mod taking;
 mod text_calls;
-mod texted;
+pub(super) mod texted;
 mod texts;
 #[cfg(verus_keep_ghost)]
 mod texts_said;
