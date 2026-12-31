@@ -502,8 +502,10 @@ impl Lowerer<'_> {
         let Some((written_zone, open)) = self.zone_option(call) else {
             return boxed;
         };
-        let by_day = match part {
-            Shown::Date(DatePart::Day) => true,
+        // Those whose value the zone of the field `@timezone` does not change, or whose page
+        // does not name it.
+        let zoneless = match part {
+            Shown::Date(DatePart::Day) | Shown::Millisecond => true,
             _ => false,
         };
         let written = match call.get("field") {
@@ -526,7 +528,7 @@ impl Lowerer<'_> {
         proof_decl! { let ghost (so, no, partly) = (counted, missed, counted); }
         let core = term(&self.s, chosen_if(test, counted, missed), call.at);
         proof_decl! { let ghost cored = core; }
-        let built = if open && !by_day {
+        let built = if open && !zoneless {
             self.unless_zoned(core, &boxed, cols, call.at)
         } else {
             core

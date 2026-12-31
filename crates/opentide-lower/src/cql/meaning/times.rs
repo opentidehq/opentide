@@ -462,11 +462,12 @@ pub open spec fn zone_written(args: Seq<(Text, Arg)>) -> Option<Option<Text>> {
 /// The zone of a `time:` function. Where the call writes none, it is the query's, but
 /// for the field `@timezone` where it is there (the default of `timezoneField`, but
 /// not for `time:dayOfMonth`, whose page gives it no such default), which only the
-/// vendor reads: none.
+/// vendor reads: none. A millisecond is the same in every zone, whose offsets are
+/// whole seconds, so `time:millisecond` does not ask that field.
 pub open spec fn zone_asked(q: Asked, part: TimePart, args: Seq<(Text, Arg)>) -> Option<Text> {
     match zone_written(args) {
         Some(Some(zone)) => Some(zone),
-        Some(None) => if !(part is Day) && there(field(q, "@timezone"@)) {
+        Some(None) => if !(part is Day) && !(part is Millisecond) && there(field(q, "@timezone"@)) {
             None
         } else {
             Some(query_zone(q))

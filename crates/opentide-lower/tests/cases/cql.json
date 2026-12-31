@@ -23343,5 +23343,27 @@
     "ms": 1451606399999
    }
   ]
+ },
+ {
+  "name": "time:millisecond is computed where the event names a zone",
+  "query": "x := time:millisecond(field=a) | select([x])",
+  "covers": [
+   "function::time:millisecond"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html",
+  "events": [
+   {
+    "fields": {
+     "a": "1756284711312",
+     "@timezone": "Europe/Copenhagen"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": 312
+   }
+  ]
  }
 ]
