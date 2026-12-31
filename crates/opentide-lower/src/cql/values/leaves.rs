@@ -655,6 +655,7 @@ proof fn lemma_one_of_replace(q: Asked, pattern: Text, new: Text, flags: Text, v
 }
 
 /// The same of a call of it.
+#[verifier::rlimit(60)]
 proof fn lemma_one_replaced(q: Asked, args: Seq<(Text, Arg)>)
     ensures
         replace_given(q, args) matches Some(v) ==> one_string(v),
