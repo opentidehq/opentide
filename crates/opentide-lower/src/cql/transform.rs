@@ -49,6 +49,8 @@ use super::flow::{sort_number, sort_reads};
 #[cfg(verus_keep_ghost)]
 use super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
+use super::lemma_no_list_is;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, args_of};
 use super::names::{bare, listed};
 #[cfg(verus_keep_ghost)]
@@ -591,7 +593,11 @@ impl Lowerer<'_> {
             let ghost source = sort_keys::source_of(layout, by, final_key);
             let ghost last = self.orders as nat;
         }
-        proof! { lemma_columns_of(cols.made.of(), "@timestamp"@); }
+        proof! {
+            lemma_columns_of(cols.made.of(), "@timestamp"@);
+            reveal_strlit("@timestamp");
+            lemma_no_list_is(cols.lists.of(), "@timestamp"@);
+        }
         // The column of the time is finer than the field, which is in milliseconds:
         // only a last key may go by it.
         let time = final_key
@@ -1156,27 +1162,6 @@ impl Lowerer<'_> {
         Some(rows)
     }
 
-    /// `head()` and `tail()`.
-    // unproved(pending #5245): where no one column has the time of the events, and the box
-    pub(super) fn ends(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        // "Minimum 1" (functions-tail): `tail(0)` is the vendor's.
-        if call.name == "tail" && limit_written(call) == Some(0) {
-            return self.box_call(call, flow, at);
-        }
-        if self.lower_ends(call, flow, at) {
-            flow.aggregated = true;
-            return;
-        }
-        let Some(rows) = self.rows(call).filter(|_| call.only(&["limit"])) else {
-            return self.box_call(call, flow, at);
-        };
-        let Some(order) = self.ends_order(flow, at, call.name == "tail") else {
-            return self.box_call(call, flow, at);
-        };
-        self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
-        flow.aggregated = true;
-    }
-
     /// The order `head()` takes the first rows of, and `tail()` the last: that of
     /// the time of the events, whatever order a `sort()` left. None where no one column
     /// has it.
@@ -1195,22 +1180,6 @@ impl Lowerer<'_> {
             number: true,
         };
         Some(self.order_by(flow, at, vec![by], tail))
-    }
-
-    // unproved(pending #5245): the box of a call is not proved yet
-    pub(super) fn sort(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.lower_sort(call, flow, at) {
-            return self.box_call(call, flow, at);
-        }
-        flow.aggregated = true;
-    }
-
-    // unproved(pending #5245): the box of a call is not proved yet
-    pub(super) fn table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !self.lower_table(call, flow, at) {
-            return self.box_call(call, flow, at);
-        }
-        flow.aggregated = true;
     }
 }
 

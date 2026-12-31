@@ -1437,12 +1437,14 @@ pub(in crate::cql) proof fn lemma_no_keys()
 {
 }
 
-/// A row of fields alone is sound where no column is said to hold a number.
+/// A row of fields alone is sound where no column is said to hold a number, and the rows are
+/// said to be changed: it has no time.
 pub proof fn lemma_fields_alone(g: Ground, query: Text, cols: Layout, row: Record)
     requires
         a_row(row),
         cols.elements == Map::<Text, Text>::empty(),
         cols.numbers == Set::<Text>::empty(),
+        cols.changed,
     ensures
         sound(g, query, cols, row),
 {

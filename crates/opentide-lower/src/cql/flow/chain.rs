@@ -103,7 +103,7 @@ pub open spec fn first_layout() -> Layout {
 /// The row of an event of a run is sound where nothing is written yet.
 proof fn lemma_event_row(g: Ground, query: Text, v: opentide_semantics::env::Event)
     requires
-        a_row(v.fields),
+        logged(v),
     ensures
         sound(g, query, first_layout(), event_row(v)),
 {
@@ -220,7 +220,7 @@ pub proof fn lemma_source_flows(j: formal::Json, names: Names, s: Shape)
             assert(read.contains(v));
             g.run.events.lemma_filter_contains_rev(searched_event(g), v);
             let k = choose|k: int| 0 <= k < g.run.events.len() && g.run.events[k] == v;
-            assert(a_row(g.run.events[k].fields));
+            assert(logged(g.run.events[k]));
             lemma_event_row(g, s.query, v);
         }
         let same = Seq::new(rows.len(), |i: int| i);

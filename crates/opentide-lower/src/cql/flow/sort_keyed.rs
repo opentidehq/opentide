@@ -11,7 +11,7 @@ use super::super::stages::Asked;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::orders::{all_sortable, plain, sortable};
+use super::super::stages::read::orders::{all_compared, compared_by, plain};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{self, by_field, by_fields, sorted_before, stand};
 #[cfg(verus_keep_ghost)]
@@ -55,11 +55,14 @@ use opentide_semantics::words::{Dir, Place};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::sort_page::lemma_millis;
+#[cfg(verus_keep_ghost)]
 use super::sort_rows::sorts_said;
 verus! {
 
 // ---- From the keys of `order_by`
 /// A column that is known to hold numbers holds one, or nothing.
+#[verifier::spinoff_prover]
 proof fn lemma_numeral(g: Ground, query: Text, cols: Layout, row: Record, name: Text)
     requires
         sound(g, query, cols, row),
@@ -70,6 +73,7 @@ proof fn lemma_numeral(g: Ground, query: Text, cols: Layout, row: Record, name: 
             numeral(v) || v is Missing
         }),
 {
+    hide(millis);
     let q = asked(g, query, cols, row);
     reveal_strlit("$time");
     reveal_strlit("$arrived");
@@ -77,15 +81,18 @@ proof fn lemma_numeral(g: Ground, query: Text, cols: Layout, row: Record, name: 
     lemma_reads(g, query, cols, row, "$arrived"@);
     assert(a_time(read(q, "$time"@)));
     assert(a_time(read(q, "$arrived"@)));
+    lemma_millis(read(q, "$time"@));
+    lemma_millis(read(q, "$arrived"@));
     assert(laid_out(q));
 }
 
-/// A field that the time stands in, where it is there, is the time in milliseconds.
+/// A field that the time stands in is the time in milliseconds, or nothing where the row has
+/// no time.
+#[verifier::spinoff_prover]
 proof fn lemma_milliseconds(g: Ground, query: Text, cols: Layout, row: Record)
     requires
         sound(g, query, cols, row),
         timed(cols, "@timestamp"@),
-        there(field(asked(g, query, cols, row), "@timestamp"@)),
     ensures
         a_time(read(asked(g, query, cols, row), "$time"@)),
         field(asked(g, query, cols, row), "@timestamp"@) == millis(
@@ -128,7 +135,7 @@ pub(in crate::cql) proof fn lemma_keyed(
     assert(timed_last ==> page.last().field == "@timestamp"@);
     assert forall|g: Ground, row: Record, k: int|
         #![trigger sources[k](asked(g, s.query, s.cols, row)), fit(g, s, row), page[k]]
-        fit(g, s, row) && 0 <= k < page.len() && sortable(
+        fit(g, s, row) && 0 <= k < page.len() && compared_by(
             page,
             event_of(g, s.query, s.cols, row),
         ) implies ({

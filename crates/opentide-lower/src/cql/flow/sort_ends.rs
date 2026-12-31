@@ -87,8 +87,8 @@ pub(in crate::cql) proof fn lemma_newer(
     let by = time_key(field, ascending);
     assert(rows::time_of(a) == super::super::stages::number_of(a(field)));
     assert(rows::time_of(b) == super::super::stages::number_of(b(field)));
-    assert(super::super::stages::read::orders::sortable(by, a));
-    assert(super::super::stages::read::orders::sortable(by, b));
+    assert(super::super::stages::read::orders::compared_by(by, a));
+    assert(super::super::stages::read::orders::compared_by(by, b));
     let q = profiled(g.env);
     let (mf, tf) = (missing_first(g.env, ways), texts_first(g.env, ways));
     assert(sorted_before(q, by, mf, tf, a, b));
@@ -246,7 +246,7 @@ pub(in crate::cql) proof fn lemma_said_other_way(
     let turn = other_way(ways);
     assert forall|g: Ground, row: Record, k: int|
         #![trigger sources[k](asked(g, s.query, s.cols, row)), fit(g, s, row), down[k]]
-        fit(g, s, row) && 0 <= k < down.len() && super::super::stages::read::orders::sortable(
+        fit(g, s, row) && 0 <= k < down.len() && super::super::stages::read::orders::compared_by(
             down,
             event_of(g, s.query, s.cols, row),
         ) implies ({
@@ -264,7 +264,7 @@ pub(in crate::cql) proof fn lemma_said_other_way(
         ) by {
             assert(down[i].field == up[i].field);
         }
-        assert(super::super::stages::read::orders::sortable(up, e));
+        assert(super::super::stages::read::orders::compared_by(up, e));
         assert(up[k].field == down[k].field);
     }
 }

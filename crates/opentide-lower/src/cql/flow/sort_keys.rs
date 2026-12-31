@@ -41,7 +41,10 @@ verus! {
 // ---- The keys of `order_by`
 /// Whether a field is ordered by the column that holds the time of the events.
 pub(in crate::cql) open spec fn timed(cols: Layout, field: Text) -> bool {
-    field == "@timestamp"@ && !cols.made.contains(column_of("@timestamp"@)) && !cols.no_time
+    &&& field == "@timestamp"@
+    &&& !cols.made.contains(column_of("@timestamp"@))
+    &&& !cols.lists.contains(column_of("@timestamp"@))
+    &&& !cols.no_time
 }
 
 /// Whether a key is ordered by that column: the last one, of a field read as a

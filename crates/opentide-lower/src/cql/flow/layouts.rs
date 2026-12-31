@@ -83,6 +83,7 @@ pub open spec fn seems(cols: Layout, row: Record) -> bool {
     &&& super::one_strings(cols, row)
     &&& a_time(value_at(row, "$time"@))
     &&& a_time(value_at(row, "$arrived"@))
+    &&& super::events_timed(cols, row)
 }
 
 /// A row is sound where its columns say so, and a field holds what they say.
