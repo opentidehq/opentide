@@ -950,7 +950,18 @@ proof fn fact_concat_leaves_out_the_missing()
     assert(texts_of(none) =~= Seq::<Text>::empty());
 }
 
+/// Two texts with another between them.
+proof fn fact_two_texts_joined(a: Text, b: Text, between: Text)
+    ensures
+        joined(seq![a, b], between) == a + between + b,
+{
+    reveal_with_fuel(joined, 3);
+    assert(seq![a, b].drop_last() =~= seq![a]);
+    assert(seq![a].drop_last() =~= Seq::<Text>::empty());
+}
+
 /// "concatArray stops at a gap": `<1|2>` of `1`, `2`, and `4` after a gap.
+#[verifier::spinoff_prover]
 proof fn fact_concat_array_wraps_the_run(values: Seq<Value>)
     requires
         values == seq![Value::Str(seq!['1']), Value::Str(seq!['2'])],
@@ -960,10 +971,10 @@ proof fn fact_concat_array_wraps_the_run(values: Seq<Value>)
         ),
         concat_array_of(Seq::empty(), seq!['<'], seq!['|'], seq!['>']) == Value::Missing,
 {
-    reveal_with_fuel(joined, 3);
     let texts = values.map_values(|v: Value| text_or_empty(v));
     assert(texts =~= seq![seq!['1'], seq!['2']]);
-    assert(texts.drop_last() =~= seq![seq!['1']]);
+    fact_two_texts_joined(seq!['1'], seq!['2'], seq!['|']);
+    assert(joined(texts, seq!['|']) == seq!['1'] + seq!['|'] + seq!['2']);
     assert(seq!['<'] + joined(texts, seq!['|']) + seq!['>'] =~= seq!['<', '1', '|', '2', '>']);
 }
 
