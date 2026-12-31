@@ -1614,7 +1614,8 @@ pub(super) open spec fn agrees_compared_casing(
 ///
 /// - A call of a function whose row is not a box (`call_pending`): `filled`, `coded` and the
 ///   aggregates are not proved.
-/// - `LIKE` and `RLIKE`: `like` is not proved.
+/// - `LIKE` and `RLIKE` as `like_proof::like_waits` says: of a casing with one plain text,
+///   which is `==` of it, and of patterns that the engine is asked about.
 /// - A comparison with `TO_LOWER` or `TO_UPPER` on a side, which the engine may make another
 ///   test of. As any other value the two are proved.
 /// - `IN` of a query, which waits for the whole query. An `IN` of values does not wait. One of

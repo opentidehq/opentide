@@ -902,7 +902,9 @@ proof fn lemma_proved_kind(of: Expr)
         of.says matches Says::Call(c) ==> !super::fits_call::call_pending(c),
         of.says matches Says::Cast(x, to) ==> proved(*x) && super::fits_call::cast_converts(to@),
         of.says matches Says::Like(l) ==> {
-            &&& !meaning::is_casing(*l.of)
+            &&& meaning::is_casing(*l.of) ==> !super::like_proof::plain_like(l)
+                && !super::like_proof::cased_open(l)
+            &&& meaning::tested_casing(of) is None
             &&& meaning::patterns_read(l)
             &&& !meaning::row_free(*l.of)
         },
@@ -911,6 +913,11 @@ proof fn lemma_proved_kind(of: Expr)
 {
     reveal_with_fuel(super::fits::everywhere, 2);
     assert(!super::fits::waits(of));
+    if let Says::Like(l) = of.says {
+        if meaning::is_casing(*l.of) {
+            super::like_proof::lemma_uncased_no_test(arbitrary(), of, l);
+        }
+    }
 }
 
 /// An `IN` with no part that waits is of no casing, and lists none.
@@ -989,7 +996,13 @@ proof fn lemma_no_test(q: Asked, of: Expr)
             }
             lemma_no_test_parts(q, of, parts@);
         },
-        Says::Like(_) | Says::In(..) => {
+        Says::Like(l) => {
+            if meaning::is_casing(*l.of) {
+                super::like_proof::lemma_uncased_no_test(q, of, l);
+            }
+            reveal(meaning::one_test);
+        },
+        Says::In(..) => {
             reveal(meaning::one_test);
         },
         Says::Compare(op, left, right) => {
@@ -1422,8 +1435,13 @@ proof fn lemma_negation_plain(q: Asked, of: Expr)
     if let Says::Like(like) = of.says {
         let under = Stands { choosing: false, several: false, under_not: true };
         let plain = Stands { choosing: false, several: false, under_not: false };
-        super::like_proof::lemma_like_said(q, of, like, under);
-        super::like_proof::lemma_like_said(q, of, like, plain);
+        if meaning::is_casing(*like.of) {
+            super::like_proof::lemma_uncased_not(q, of, like, under);
+            super::like_proof::lemma_uncased_not(q, of, like, plain);
+        } else {
+            super::like_proof::lemma_like_said(q, of, like, under);
+            super::like_proof::lemma_like_said(q, of, like, plain);
+        }
         assert(meaning::negation_truth(q, of) == not(meaning::holds(q, of)));
     }
     if of.says is Compare {

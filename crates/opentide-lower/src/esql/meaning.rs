@@ -73,6 +73,10 @@
 //!   not seen to be one `IN` (`CombineDisjunctions.java` compares expressions):
 //!   for a null or a letter that is not ASCII, and for a text in the other case
 //!   under a `NOT`.
+//! - `LIKE` of one pattern on a `TO_LOWER` or `TO_UPPER` in a `WHERE` that is not
+//!   handed to the index (beside `LENGTH(s) > 100` in an `OR`, after a `LIMIT`, of
+//!   a `CONCAT`): the engine folds every letter there, and this file those of
+//!   ASCII: for the Kelvin sign and the long s.
 //! - A column that an `EVAL` gave a constant stands for the constant
 //!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
 //!   one: for a null, under a `NOT`. (`EVAL f = false | WHERE TO_LOWER(s) IN
@@ -176,6 +180,8 @@ use opentide_semantics::words::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::in_lucene;
+#[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{row_truth, row_value};
@@ -274,11 +280,6 @@ pub uninterp spec fn ecs_type(name: Text) -> Ty;
 /// The instant, in nanoseconds since the epoch, that the engine reads a text as
 /// where it stands beside a date; `None` where it reads none.
 pub uninterp spec fn dated(text: Text) -> Option<int>;
-
-/// The pattern of `RLIKE` with each ASCII letter that stands outside a range
-/// written as both its cases: Lucene's `RegExp`, told to ignore case, folds a
-/// letter and not the ends of a range (`RLikePattern.java` of 9.5.6).
-pub uninterp spec fn letters_folded(pattern: Text) -> Text;
 
 /// Whether Lucene's automaton for a pattern is larger than the engine builds.
 pub uninterp spec fn too_costly(pattern: Text) -> bool;
@@ -1975,10 +1976,10 @@ pub open spec fn only_text(pattern: Text, regex: bool) -> Option<Text> {
 }
 
 /// Whether a text matches a pattern of `LIKE`: "`*` any run, `?` one character,
-/// `\` escapes".
+/// `\` escapes", both sides in the letter case that `case` folds to.
 pub open spec fn glob_matches(pattern: Text, case: Case, s: Text) -> bool {
     opentide_semantics::text::glob(
-        s,
+        fold(case, s),
         opentide_semantics::text::pieces(pattern, Wildcards::StarMark, case),
     )
 }
@@ -2017,9 +2018,33 @@ pub open spec fn like_plain(q: Asked, v: Value, patterns: Seq<Text>, regex: bool
     }
 }
 
+/// Whether a text matches a pattern of `RLIKE` whatever the letter case: Lucene's
+/// `RegExp`, told to ignore case, folds a letter and not the ends of a range
+/// (`RLikePattern.java` of 9.5.6), as it does for EQL's `regex~`. "One whose automaton
+/// is too large is a box."
+pub open spec fn lucene_uncased(q: Asked, pattern: Text, v: Text) -> Truth {
+    match in_lucene(pattern, true, v) {
+        Some(found) if pattern_read(pattern, Case::Exact) => said(found),
+        _ => as_truth(boxed(q, "RLIKE"@, seq![Value::Str(v), Value::Str(pattern)])),
+    }
+}
+
+/// One value against one pattern that does not match every text, whatever the letter
+/// case ([`matches_one`]).
+pub open spec fn matches_folded(q: Asked, v: Value, pattern: Text, regex: bool) -> Truth {
+    if regex {
+        match one(v) {
+            Value::Missing | Value::List(_) => Truth::Unknown,
+            Value::Str(s) => lucene_uncased(q, pattern, s),
+            _ => Truth::False,
+        }
+    } else {
+        matches_one(q, v, pattern, false, Case::Ascii)
+    }
+}
+
 /// `LIKE` or `RLIKE` of a value with some patterns, whatever the letter case of
-/// ASCII: `LIKE` ignores it, and `RLIKE` is the exact test of the pattern with
-/// [`letters_folded`]. With a letter that is not ASCII, in the value or in a
+/// ASCII ([`matches_folded`]). With a letter that is not ASCII, in the value or in a
 /// pattern, the engine is asked of the value and the patterns (cases
 /// `TO_LOWER(s) LIKE "k*"` and `LIKE ("k*","foo")`, where the value is the
 /// Kelvin sign).
@@ -2037,16 +2062,7 @@ pub open spec fn matches_uncased(q: Asked, x: Value, patterns: Seq<Text>, regex:
                 seq![one(x)] + patterns.map_values(|p: Text| Value::Str(p)),
             ),
         ),
-        _ => any(
-            patterns.map_values(
-                |p: Text|
-                    if regex {
-                        matches_one(q, x, letters_folded(p), true, Case::Exact)
-                    } else {
-                        matches_one(q, x, p, false, Case::Ascii)
-                    },
-            ),
-        ),
+        _ => any(patterns.map_values(|p: Text| matches_folded(q, x, p, regex))),
     }
 }
 
