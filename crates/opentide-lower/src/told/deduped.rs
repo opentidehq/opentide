@@ -193,10 +193,10 @@ proof fn lemma_taken_first(
     assert forall|i: int| 0 <= i < all.len() implies 0 <= #[trigger] all[i] < rows.len() by {
         assert(numbers.contains(all[i]));
     }
-    assert forall|i: int, j: int|
-        #![trigger all[i], all[j]]
-        0 <= i < j < all.len() implies !(by_row(rows, by, values, all[i], all[j]) is After) && (
-    of.contains(all[j]) ==> if of.contains(all[i]) {
+    assert forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len() implies !(
+    by_row(rows, by, values, all[i], all[j]) is After) && (of.contains(all[j]) ==> if of.contains(
+        all[i],
+    ) {
         of.index_of(all[i]) < of.index_of(all[j])
     } else {
         by_row(rows, by, values, all[i], all[j]) is Before
@@ -216,9 +216,8 @@ proof fn lemma_taken_first(
         }
     }
     assert(is_sorted(rows, all, by, values)) by {
-        assert forall|i: int, j: int|
-            #![trigger all[i], all[j]]
-            0 <= i < j < all.len() implies !(stands(
+        assert forall|i: int, j: int| #![trigger all[i], all[j]] 0 <= i < j < all.len() implies !(
+        stands(
             by,
             as_keys(values(rows[all[i]].row)),
             as_keys(values(rows[all[j]].row)),
@@ -462,11 +461,7 @@ pub proof fn lemma_kept_alike<A>(s: Seq<A>, f: spec_fn(A) -> bool, g: spec_fn(A)
 }
 
 /// The rows at the places of which two tests say the same.
-pub proof fn lemma_places_alike(
-    rows: Seq<Record>,
-    f: spec_fn(int) -> bool,
-    g: spec_fn(int) -> bool,
-)
+pub proof fn lemma_places_alike(rows: Seq<Record>, f: spec_fn(int) -> bool, g: spec_fn(int) -> bool)
     requires
         forall|i: int| 0 <= i < rows.len() ==> #[trigger] f(i) == g(i),
     ensures
@@ -592,8 +587,9 @@ proof fn lemma_flat_once(all: Seq<Seq<int>>)
             assert(rest[g] == all[g + 1]);
         }
         assert forall|g: int, h: int, x: int|
-            0 <= g < h < rest.len() && #[trigger] rest[g].contains(x) implies !#[trigger] rest[h]
-            .contains(x) by {
+            0 <= g < h < rest.len() && #[trigger] rest[g].contains(
+                x,
+            ) implies !#[trigger] rest[h].contains(x) by {
             assert(all[g + 1].contains(x));
             assert(rest[h] == all[h + 1]);
         }
@@ -677,10 +673,10 @@ proof fn lemma_one_early(
         is_sorted(rows, turn, by, values),
         0 <= i < all.len(),
         turn.contains(all[i]),
-        forall|x: int| #[trigger] turn.contains(x) ==> 0 <= x < rows.len() && (of.contains(x) <==> upto(
-            turn,
-            n,
-        ).contains(x)),
+        forall|x: int| #[trigger]
+            turn.contains(x) ==> 0 <= x < rows.len() && (of.contains(x) <==> upto(turn, n).contains(
+                x,
+            )),
     ensures
         all.take(i).filter(|x: int| turn.contains(x)).len() < n <==> of.contains(all[i]),
 {
@@ -870,16 +866,18 @@ pub proof fn lemma_first_of_each_arranged(
         }
     }
     assert forall|g: int, h: int, x: int|
-        0 <= g < groups.len() && 0 <= h < groups.len() && turns[g].contains(x)
-            && turns[h].contains(x) implies g == h by {
+        0 <= g < groups.len() && 0 <= h < groups.len() && turns[g].contains(x) && turns[h].contains(
+            x,
+        ) implies g == h by {
         lemma_group_has(rows, keys, by, values, groups, turns, g);
         lemma_group_has(rows, keys, by, values, groups, turns, h);
         reveal(is_grouped);
         assert(as_keys(groups[g].values) == as_keys(groups[h].values));
     }
     assert forall|g: int, h: int, x: int|
-        0 <= g < h < firsts.len() && #[trigger] firsts[g].contains(x) implies !#[trigger] firsts[h]
-        .contains(x) by {
+        0 <= g < h < firsts.len() && #[trigger] firsts[g].contains(
+            x,
+        ) implies !#[trigger] firsts[h].contains(x) by {
         if firsts[h].contains(x) {
             assert(turns[g].contains(x) && turns[h].contains(x));
         }
@@ -915,9 +913,8 @@ pub proof fn lemma_first_of_each_arranged(
         }
     }
     assert(is_sorted(rows, of, by, values)) by {
-        assert forall|i: int, j: int|
-            #![trigger of[i], of[j]]
-            0 <= i < j < of.len() implies !(stands(
+        assert forall|i: int, j: int| #![trigger of[i], of[j]] 0 <= i < j < of.len() implies !(
+        stands(
             by,
             as_keys(values(rows[of[i]].row)),
             as_keys(values(rows[of[j]].row)),
@@ -949,7 +946,8 @@ pub proof fn lemma_first_of_each_arranged(
                 lemma_flat_has(firsts, y);
                 if of.contains(y) {
                     assert(picked.contains(y));
-                    let h = choose|h: int| 0 <= h < firsts.len() && (#[trigger] firsts[h]).contains(y);
+                    let h = choose|h: int|
+                        0 <= h < firsts.len() && (#[trigger] firsts[h]).contains(y);
                     assert(turns[h].contains(y));
                     assert(h == g);
                 }

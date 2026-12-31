@@ -278,10 +278,7 @@ proof fn lemma_value_grows(s: Text, n: nat)
 }
 
 /// The rows of a table are as they are.
-pub(in crate::spl) proof fn lemma_same_rows(
-    cols: super::meaning::Layout,
-    rows: Seq<Record>,
-)
+pub(in crate::spl) proof fn lemma_same_rows(cols: super::meaning::Layout, rows: Seq<Record>)
     ensures
         same_rows(cols, rows, rows),
 {
@@ -343,8 +340,7 @@ proof fn lemma_headed(
                     all,
                     as_told(whole, cols, from.order, values, may),
                 );
-            assert forall|g: Ground, f: Flow| #[trigger]
-                may(g, f) && f.cols == cols implies more(
+            assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies more(
                 g,
                 Flow { rows: upto(f.rows, n), cols },
             ) by {

@@ -403,7 +403,12 @@ proof fn lemma_has_key(s: Searched, cols: Layout, names: Seq<Text>, row: Record)
         cols.elements == Map::<Text, Text>::empty(),
     ensures
         key_values(s, cols, names, row) == ones(key_values(s, cols, names, row)),
-        whole_key(key_values(s, cols, names, row)) is None <==> row_key(s, cols, names, row) is None,
+        whole_key(key_values(s, cols, names, row)) is None <==> row_key(
+            s,
+            cols,
+            names,
+            row,
+        ) is None,
 {
     let values = key_values(s, cols, names, row);
     assert forall|i: int| 0 <= i < values.len() implies #[trigger] ones(values)[i] == values[i] by {
@@ -429,10 +434,7 @@ proof fn lemma_one_field(s: Searched, cols: Layout, row: Record, name: Text)
         one(field_of(s, cols, row, name)) == field_of(s, cols, row, name),
 {
     super::cells::lemma_one_twice(
-        opentide_semantics::value::column(
-            Value::Map(row),
-            super::meaning::place_of(cols, name),
-        ),
+        opentide_semantics::value::column(Value::Map(row), super::meaning::place_of(cols, name)),
     );
 }
 
@@ -495,8 +497,7 @@ proof fn lemma_one_row_key(s: Searched, cols: Layout, dedup: Dedup, a: Record, b
 proof fn lemma_dedup_rows(s: Searched, cols: Layout, dedup: Dedup, n: nat, rows: Seq<Record>)
     requires
         cols.elements == Map::<Text, Text>::empty(),
-        forall|i: int|
-            0 <= i < rows.len() ==> dedup_in_reach(s, cols, dedup, #[trigger] rows[i]),
+        forall|i: int| 0 <= i < rows.len() ==> dedup_in_reach(s, cols, dedup, #[trigger] rows[i]),
     ensures
         first_each(rows, |row: Record| key_values(s, cols, texts_of(dedup.names@), row), n)
             == dedup_rows(s, cols, texts_of(dedup.names@), n, false, rows),

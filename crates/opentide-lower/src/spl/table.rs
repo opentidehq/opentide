@@ -626,7 +626,10 @@ pub(super) open spec fn keys_of(order: Running) -> Seq<(Term, bool)> {
 }
 
 /// Whether an order that a node is given is that of some keys, each as `ordered` writes it.
-pub(super) open spec fn runs_by(j: opentide_semantics::json::Json, keys: Seq<(Term, bool)>) -> bool {
+pub(super) open spec fn runs_by(
+    j: opentide_semantics::json::Json,
+    keys: Seq<(Term, bool)>,
+) -> bool {
     exists|o: Order| #[trigger]
         o.formal() == j && o.0@.len() == keys.len() && forall|i: int|
             0 <= i < keys.len() ==> #[trigger] key_alike(o.0@[i], keys[i])
