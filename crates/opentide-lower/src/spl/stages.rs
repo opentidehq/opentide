@@ -422,6 +422,8 @@ impl Lowering<'_> {
                 };
                 self.mvexpand(field, most, &of.at, table)
             }
+            // Splunk: "The 'append' command cannot be the first command in a search".
+            "append" | "join" if first => return Err(table),
             "append" | "join" => self.with_subsearch(of, table)?,
             // Splunk refuses it after some stages, such as `head`, and adds its
             // rows to those before it after others, such as `eval` (measured).
@@ -430,7 +432,9 @@ impl Lowering<'_> {
                 let Does::Multisearch(Some(parts)) = &of.does else {
                     return Err(table);
                 };
-                if parts.len() < 2 {
+                // "'multisearch' subsearches can contain only streaming commands".
+                let may = |p: &Option<Pipeline>| p.as_ref().is_some_and(super::appended::may_weave);
+                if parts.len() < 2 || !of.options.is_empty() || !parts.iter().all(may) {
                     return Err(table);
                 }
                 let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
@@ -707,7 +711,7 @@ impl Lowering<'_> {
     // unproved(pending #5244)
     fn with_subsearch(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
         match &of.does {
-            Does::Append(Some(pipeline)) => {
+            Does::Append(Some(pipeline)) if of.options.is_empty() => {
                 let inner = self.pipeline(pipeline);
                 self.slow();
                 let order = inner.running(self.session.profile);
@@ -731,8 +735,12 @@ impl Lowering<'_> {
         let mut kind = JoinKind::Inner;
         let mut max = Some(Limit::by(Who::Default, 1));
         let mut right_wins = true;
-        for option in &of.options {
-            match (option.name.as_str(), option.value.as_str()) {
+        for (i, option) in of.options.iter().enumerate() {
+            if option.joins || of.options[..i].iter().any(|o| o.name == option.name) {
+                return Err(table);
+            }
+            let value = option.value.to_ascii_lowercase();
+            match (option.name.as_str(), value.as_str()) {
                 ("type", "inner") => {}
                 ("type", "left" | "outer") => kind = JoinKind::Left,
                 ("max", "0") => max = None,
@@ -747,8 +755,8 @@ impl Lowering<'_> {
                 _ => return Err(table),
             }
         }
-        if names.is_empty() || names.iter().any(|n| n.contains('*')) {
-            // Every field that both have.
+        if !super::appended::are_keys(names) {
+            // Without a name, every field that both have; Splunk refuses one that is there twice.
             return Err(table);
         }
         let (table, inner) = (table.all_known(), self.pipeline(pipeline).all_known());
@@ -904,7 +912,7 @@ impl Lowering<'_> {
         let Does::Inputlookup(Some(lookup)) = &of.does else {
             return Err(table);
         };
-        if !super::filed::is_where(&lookup.terms) {
+        if !super::filed::is_where(lookup.terms.as_ref()) {
             // A word is no test there: `where web1` keeps every row (measured).
             return Err(table);
         }
@@ -1004,6 +1012,13 @@ fn union(tables: Vec<Table>) -> Table {
         tables.into_iter().map(Table::all_known).collect()
     } else {
         tables
+    };
+    let tables = match <[Table; 2]>::try_from(tables) {
+        Ok([one, other]) => match super::appended::appended(one, other) {
+            Ok(both) => return both,
+            Err(two) => vec![two.0, two.1],
+        },
+        Err(tables) => tables,
     };
     let mut columns = Columns::new();
     let closed = tables.iter().all(|t| t.closed);

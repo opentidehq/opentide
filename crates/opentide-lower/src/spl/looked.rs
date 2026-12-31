@@ -126,12 +126,7 @@ spec fn stands_on(me: Lowering, table: Table, w: World, here: Scope) -> bool {
 /// Whether a term has what a field holds, as Splunk has it.
 spec fn is_side(me: Lowering, table: Table, term: Term, name: Text) -> bool {
     forall|w: World, here: Scope| #[trigger]
-        stands_on(me, table, w, here) ==> worth(
-            w,
-            term,
-            here,
-            side(cols_of(table), here.row, name),
-        )
+        stands_on(me, table, w, here) ==> worth(w, term, here, side(cols_of(table), here.row, name))
 }
 
 /// Whether these are the parameters of some fields.
@@ -265,7 +260,7 @@ fn only_local(of: &Stage) -> bool {
 
 /// Whether a name is one field's: it has a letter, and no wildcard.
 #[verus_spec(r => ensures r == (name@.len() > 0 && !starred(name@)))]
-fn is_one(name: &str) -> bool {
+pub(super) fn is_one(name: &str) -> bool {
     let all = characters(name);
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -913,12 +908,7 @@ proof fn lemma_makes_each(
             ],
         ),
         are_params(me, pin, params, looks_of(asks).fields),
-        finds(
-            inner.formal(),
-            looks_of(asks).name,
-            looks_of(asks).columns,
-            looks_of(asks).gives,
-        ),
+        finds(inner.formal(), looks_of(asks).name, looks_of(asks).columns, looks_of(asks).gives),
         says_plan(half.plan.formal(), p),
         forall|g: Ground, row: Record|
             is_among(some, g, cols_of(pin), row) && as_splunk(g) ==> #[trigger] is_look_row(
@@ -929,13 +919,7 @@ proof fn lemma_makes_each(
                 row,
             ),
     ensures
-        makes_each(
-            me,
-            pin,
-            some,
-            beside_found(cols_of(pin), looks_of(asks)),
-            p,
-        ),
+        makes_each(me, pin, some, beside_found(cols_of(pin), looks_of(asks)), p),
 {
     let of = looks_of(asks);
     let cols = cols_of(pin);
@@ -988,12 +972,7 @@ proof fn lemma_one_of_each(
         lookup_said(cols_of(pin), asks),
         has_plans(w, names(me)),
         are_params(me, pin, params, looks_of(asks).fields),
-        finds(
-            inner.formal(),
-            looks_of(asks).name,
-            looks_of(asks).columns,
-            looks_of(asks).gives,
-        ),
+        finds(inner.formal(), looks_of(asks).name, looks_of(asks).columns, looks_of(asks).gives),
         p matches means::Plan::Apply { params: g, plan, left, max, .. } && g == given && says_plan(
             inner.formal(),
             *plan,
@@ -1033,7 +1012,8 @@ proof fn lemma_one_of_each(
     let (input, plan) = (*p->Apply_input, *p->Apply_plan);
     let source = gives_table(w, input, at.part(0));
     if let Ok(rows) = source {
-        if forall|i: int| 0 <= i < rows.len() ==> is_given(me, pin, some, g, #[trigger] rows[i].row) {
+        if forall|i: int|
+            0 <= i < rows.len() ==> is_given(me, pin, some, g, #[trigger] rows[i].row) {
             let values = |row: Record| sides(cols, of, row);
             let good = |row: Record| is_given(me, pin, some, g, row);
             assert forall|here: Scope, k: int|
@@ -1053,10 +1033,9 @@ proof fn lemma_one_of_each(
             let f = |i: int|
                 run_gives(w, plan, at, i, rows[i], passed_in(given, values(rows[i].row)), true);
             let out = Seq::new(rows.len(), |i: int| f(i)->Ok_0[0]);
-            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] f(i) == Ok::<
-                Tuples,
-                Stop,
-            >(seq![out[i]]) && out[i].row == made(g, rows[i].row) by {
+            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] f(i) == Ok::<Tuples, Stop>(
+                seq![out[i]],
+            ) && out[i].row == made(g, rows[i].row) by {
                 assert(is_given(me, pin, some, g, rows[i].row));
                 lemma_one_run(me, cols, asks, given, inner, w, plan, at, i, rows[i]);
             }
@@ -1082,12 +1061,7 @@ proof fn lemma_one_run(
 )
     requires
         is_look_row(ground(w), me, cols, asks, row.row),
-        finds(
-            inner.formal(),
-            looks_of(asks).name,
-            looks_of(asks).columns,
-            looks_of(asks).gives,
-        ),
+        finds(inner.formal(), looks_of(asks).name, looks_of(asks).columns, looks_of(asks).gives),
         says_plan(inner.formal(), plan),
         given.len() == asks.keys@.len(),
         forall|k: int| 0 <= k < given.len() ==> (#[trigger] given[k]).0 == key_name(k),
@@ -1141,7 +1115,9 @@ proof fn lemma_keys_apart(from: Table, pin: Table, of: Looks)
         let lost = lost_by(of);
         assert forall|k: int, n: Text|
             #![trigger names_field(keys@[k].0.formal(), n)]
-            0 <= k < keys@.len() && names_field(keys@[k].0.formal(), n) implies !lost.contains(n) by {
+            0 <= k < keys@.len() && names_field(keys@[k].0.formal(), n) implies !lost.contains(
+            n,
+        ) by {
             if lost.contains(n) {
                 let i = choose|i: int| 0 <= i < lost.len() && lost[i] == n;
                 if pins(from, pin) {
@@ -1246,36 +1222,37 @@ proof fn lemma_read_flow(
             lemma_wider_flow(me, pin, fair, near);
         }
     }
-    assert forall|g: Ground, f: Flow| #[trigger]
-        near(g, f) && rows_in(g, whole, f) implies some(g, f) by {
+    assert forall|g: Ground, f: Flow| #[trigger] near(g, f) && rows_in(g, whole, f) implies some(
+        g,
+        f,
+    ) by {
         let was = choose|was: Flow| #[trigger] fair(g, was) && flow_alike(f, was);
         assert(may(g, was));
         if f.cols == cols && as_splunk(g) {
-        assert forall|i: int| 0 <= i < f.rows.len() implies is_look_row(
-            g,
-            me,
-            cols,
-            asks,
-            #[trigger] f.rows[i],
-        ) && is_look_row(g, me, cols, asks, was.rows[i]) by {
-            assert(row_alike(f.rows[i], was.rows[i]));
-            assert(is_row(g, whole, cols, was.rows[i]));
-            assert(in_reach(asks_of(g, whole), cols, of, was.rows[i]));
-            lemma_look_reached(g, me, cols, asks, f.rows[i], was.rows[i]);
-            assert(row_alike(was.rows[i], was.rows[i]));
-            lemma_look_reached(g, me, cols, asks, was.rows[i], was.rows[i]);
-        }
+            assert forall|i: int| 0 <= i < f.rows.len() implies is_look_row(
+                g,
+                me,
+                cols,
+                asks,
+                #[trigger] f.rows[i],
+            ) && is_look_row(g, me, cols, asks, was.rows[i]) by {
+                assert(row_alike(f.rows[i], was.rows[i]));
+                assert(is_row(g, whole, cols, was.rows[i]));
+                assert(in_reach(asks_of(g, whole), cols, of, was.rows[i]));
+                lemma_look_reached(g, me, cols, asks, f.rows[i], was.rows[i]);
+                assert(row_alike(was.rows[i], was.rows[i]));
+                lemma_look_reached(g, me, cols, asks, was.rows[i], was.rows[i]);
+            }
         }
     }
     lemma_wider_flow(me, pin, near, some);
 }
 
 /// The tables with what each row finds beside it.
-spec fn mid_flows(
-    cols: Layout,
-    of: Looks,
-    some: spec_fn(Ground, Flow) -> bool,
-) -> spec_fn(Ground, Flow) -> bool {
+spec fn mid_flows(cols: Layout, of: Looks, some: spec_fn(Ground, Flow) -> bool) -> spec_fn(
+    Ground,
+    Flow,
+) -> bool {
     |g: Ground, f: Flow|
         exists|was: Flow| #[trigger]
             some(g, was) && was.cols == cols && f.cols == cols && f.rows.len() == was.rows.len()
@@ -1305,11 +1282,7 @@ proof fn lemma_half_flow(
         flows(
             me,
             half,
-            mid_flows(
-                cols_of(from),
-                looks_of(asks),
-                read_flows(me, cols_of(from), asks, may),
-            ),
+            mid_flows(cols_of(from), looks_of(asks), read_flows(me, cols_of(from), asks, may)),
         ),
 {
     hide(is_look_row);
@@ -1319,7 +1292,8 @@ proof fn lemma_half_flow(
     let some = read_flows(me, cols, asks, may);
     let more = mid_flows(cols, of, some);
     let made = beside_found(cols, of);
-    assert forall|g: Ground, row: Record| is_among(some, g, cols, row) && as_splunk(g) implies #[trigger] is_look_row(
+    assert forall|g: Ground, row: Record|
+        is_among(some, g, cols, row) && as_splunk(g) implies #[trigger] is_look_row(
         g,
         me,
         cols,
@@ -1491,11 +1465,7 @@ proof fn lemma_last_mapped(
                 me,
                 half,
                 to,
-                mid_flows(
-                    cols_of(from),
-                    looks_of(asks),
-                    read_flows(me, cols_of(from), asks, may),
-                ),
+                mid_flows(cols_of(from), looks_of(asks), read_flows(me, cols_of(from), asks, may)),
                 last_made(cols_of(from), looks_of(asks), sets(set)),
                 p,
             ),
@@ -1527,13 +1497,8 @@ proof fn lemma_last_mapped(
         assert(stands_on(me, pin, w, here));
         assert(is_written(me, pin, set[i].1, looks, i));
     }
-    assert forall|g: Ground, row: Record| #[trigger] made(g, row) == super::mapped::made_row(
-        row,
-        all,
-        None,
-        dropped(looks),
-        values(g, row),
-    ) by {
+    assert forall|g: Ground, row: Record| #[trigger]
+        made(g, row) == super::mapped::made_row(row, all, None, dropped(looks), values(g, row)) by {
         reveal(last_row);
     }
     lemma_maps_made(me, half, to, mid, terms, all, None, dropped(looks), values, made);
@@ -1559,11 +1524,7 @@ proof fn lemma_last_rows(
             is_given(
                 me,
                 half,
-                mid_flows(
-                    cols_of(from),
-                    looks_of(asks),
-                    read_flows(me, cols_of(from), asks, may),
-                ),
+                mid_flows(cols_of(from), looks_of(asks), read_flows(me, cols_of(from), asks, may)),
                 g,
                 row,
             ) ==> is_row(
@@ -1613,26 +1574,13 @@ proof fn lemma_last_flow(
         flows(
             me,
             half,
-            mid_flows(
-                cols_of(from),
-                looks_of(asks),
-                read_flows(me, cols_of(from), asks, may),
-            ),
+            mid_flows(cols_of(from), looks_of(asks), read_flows(me, cols_of(from), asks, may)),
         ),
         forall|g: Ground, f: Flow| #[trigger]
-            mid_flows(
-                cols_of(from),
-                looks_of(asks),
-                read_flows(me, cols_of(from), asks, may),
-            )(g, f) && f.cols == cols_of(from) && is_run(me, g) && rows_in(g, me.whole(), f)
-                ==> more(
+            mid_flows(cols_of(from), looks_of(asks), read_flows(me, cols_of(from), asks, may))(g, f)
+                && f.cols == cols_of(from) && is_run(me, g) && rows_in(g, me.whole(), f) ==> more(
                 g,
-                made_flow(
-                    g,
-                    last_made(cols_of(from), looks_of(asks), sets(set)),
-                    cols_of(to),
-                    f,
-                ),
+                made_flow(g, last_made(cols_of(from), looks_of(asks), sets(set)), cols_of(to), f),
             ),
     ensures
         flows(me, to, more),
@@ -1714,20 +1662,12 @@ proof fn lemma_keys_kept(
             is_given(
                 me,
                 half,
-                mid_flows(
-                    cols_of(from),
-                    looks_of(asks),
-                    read_flows(me, cols_of(from), asks, may),
-                ),
+                mid_flows(cols_of(from), looks_of(asks), read_flows(me, cols_of(from), asks, may)),
                 g,
                 row,
-            ) && 0 <= k < keys@.len() && names_field(
-                (#[trigger] keys@[k]).0.formal(),
-                n,
-            ) ==> column_at(
-                Value::Map(
-                    #[trigger] last_made(cols_of(from), looks_of(asks), sets(set))(g, row),
-                ),
+            ) && 0 <= k < keys@.len() && names_field((#[trigger] keys@[k]).0.formal(), n)
+                ==> column_at(
+                Value::Map(#[trigger] last_made(cols_of(from), looks_of(asks), sets(set))(g, row)),
                 n,
             ) == #[trigger] column_at(Value::Map(row), n),
 {
@@ -1745,8 +1685,10 @@ proof fn lemma_keys_kept(
         is_given(me, half, mid, g, row) && 0 <= k < keys@.len() && names_field(
             (#[trigger] keys@[k]).0.formal(),
             n,
-        ) implies column_at(Value::Map(#[trigger] made(g, row)), n)
-        == #[trigger] column_at(Value::Map(row), n) by {
+        ) implies column_at(Value::Map(#[trigger] made(g, row)), n) == #[trigger] column_at(
+        Value::Map(row),
+        n,
+    ) by {
         assert(!lost_by(looks).contains(n));
         let base = lemma_among_mid(me, cols, asks, may, g, row);
         lemma_last_row(g, me, cols, asks, all, base);
@@ -1804,7 +1746,9 @@ proof fn lemma_given_rows(
             && forall|i: int|
             0 <= i < f.rows.len() ==> #[trigger] f.rows[i] == mid_row(g, cols, looks, base.rows[i]);
     let was = choose|was: Flow| #[trigger]
-        may(g, was) && flow_alike(base, was) && (base.cols == cols && as_splunk(g) ==> forall|i: int|
+        may(g, was) && flow_alike(base, was) && (base.cols == cols && as_splunk(g) ==> forall|
+            i: int,
+        |
             0 <= i < base.rows.len() ==> is_look_row(g, me, cols, asks, #[trigger] base.rows[i])
                 && is_look_row(g, me, cols, asks, was.rows[i]));
     let s = asks_of(g, whole);
@@ -1862,12 +1806,7 @@ proof fn lemma_given_flow(
     ensures
         given(me.whole(), of, first, may)(
             g,
-            made_flow(
-                g,
-                last_made(cols, looks_of(asks), set),
-                cols_of(to),
-                f,
-            ),
+            made_flow(g, last_made(cols, looks_of(asks), set), cols_of(to), f),
         ),
 {
     hide(command);

@@ -1792,3 +1792,53 @@ fn spl_keeps_an_order_of_many_keys() {
         assert!(module.len() < 4_000_000, "{command:.20}: {}", module.len());
     }
 }
+
+/// What Splunk refuses of the commands that bring in other rows is a box, and so is what of a
+/// lookup file is not proved.
+#[test]
+fn spl_boxes_what_brings_no_rows() {
+    for (query, boxed) in [
+        ("index=main | append [search index=web]", false),
+        ("| append [search index=web]", true),
+        ("index=main | append maxout=5 [search index=web]", true),
+        (
+            "index=main | join type=LEFT h [search index=web | table h st]",
+            false,
+        ),
+        (
+            "index=main | join type=right h [search index=web | table h st]",
+            true,
+        ),
+        (
+            "index=main | join h h [search index=web | table h st]",
+            true,
+        ),
+        ("| join h [search index=web | table h st]", true),
+        (
+            "| multisearch [search index=main] [search index=web]",
+            false,
+        ),
+        (
+            "| multisearch [search index=main | head 3] [search index=web]",
+            true,
+        ),
+        (
+            "| multisearch [search index=main] [inputlookup labx.csv]",
+            true,
+        ),
+        ("index=main | lookup labx.csv k as h OUTPUT v", false),
+        (
+            "index=main | lookup labx.csv k as h OUTPUT v local=t",
+            false,
+        ),
+        (
+            "index=main | lookup labx.csv k as h OUTPUT v as _time",
+            true,
+        ),
+        ("| inputlookup labx.csv where v>2", false),
+        ("| inputlookup labx.csv where web1", true),
+    ] {
+        let module = lower("spl", query).module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
+    }
+}

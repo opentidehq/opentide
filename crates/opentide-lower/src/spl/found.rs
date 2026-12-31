@@ -464,7 +464,10 @@ proof fn lemma_met_passes(w: World, how: How, c: Value, v: Value)
         is_texty(c),
         !(v is List),
     ensures
-        passes(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, how, c, seq![v]) == met(c, v),
+        passes(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, how, c, seq![v]) == met(
+            c,
+            v,
+        ),
 {
     opentide_semantics::test::lemma_compared_alone(v);
     lemma_one_is_settled(v);
@@ -540,8 +543,12 @@ proof fn lemma_row_test(
             all,
         ) by {
             let ps = p->All_0;
-            assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], here, so[i])
-                by {
+            assert forall|i: int| 0 <= i < ps.len() implies tells(
+                w,
+                #[trigger] ps[i],
+                here,
+                so[i],
+            ) by {
                 assert(says(tests[i].formal(), ps[i]));
                 assert(true_when(w, tests[i], here, so[i]));
             }
@@ -631,7 +638,12 @@ proof fn lemma_listed(
     let good = |row: Record| is_text_row(row);
     assert forall|there: Scope|
         #![trigger within(there, group_at(at))]
-        within(there, group_at(at)) && good(there.row) implies gives(w, x, there, value(there.row)) by {
+        within(there, group_at(at)) && good(there.row) implies gives(
+        w,
+        x,
+        there,
+        value(there.row),
+    ) by {
         lemma_text_held(there.row, column);
     }
     lemma_exact_of_values(w, a, rows, at, value, good);
@@ -717,12 +729,9 @@ proof fn lemma_finds(
     assert forall|w: World, p: means::Plan, here: Scope, held: Seq<Value>|
         #![trigger gives_table(w, p, here), says_plan(j, p), are_passed(here.params, held)]
         says_plan(j, p) && files_hold_texts(w.env) && are_passed(here.params, held) && held.len()
-            == columns.len() && hits(
-            (w.env.references)(name),
-            columns,
-            held,
-        ).len() <= 1 implies gives_table(w, p, here) matches Ok(out) && out.len() == 1
-        && out[0].row == found_row(hits((w.env.references)(name), columns, held), wanted) by {
+            == columns.len() && hits((w.env.references)(name), columns, held).len()
+            <= 1 implies gives_table(w, p, here) matches Ok(out) && out.len() == 1 && out[0].row
+        == found_row(hits((w.env.references)(name), columns, held), wanted) by {
         lemma_finder_node(j, some.formal(), each(aggs), p);
         let q = *p->Group_input;
         lemma_found_rows(w, some, file, test, name, columns, q, here.part(0), held);
@@ -897,8 +906,9 @@ proof fn lemma_found_rows(
         let all = unbacked(from.map_values(|row: Record| stored(row)));
         let holds = |row: Record| row_met(columns, held, row);
         let good = |row: Record| is_text_row(row);
-        assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i]).row == from[i]
-            && good(all[i].row) by {
+        assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i]).row == from[i] && good(
+            all[i].row,
+        ) by {
             assert(is_text_row(from[i]));
             lemma_text_cells(from[i]);
         }
@@ -932,12 +942,7 @@ proof fn lemma_found_rows(
 }
 
 /// What the plan is read as.
-proof fn lemma_finder_node(
-    j: formal::Json,
-    input: formal::Json,
-    aggs: formal::Json,
-    p: means::Plan,
-)
+proof fn lemma_finder_node(j: formal::Json, input: formal::Json, aggs: formal::Json, p: means::Plan)
     requires
         is_node(j, "group"@, group_members(input, aggs)),
         aggs is List,
@@ -946,8 +951,8 @@ proof fn lemma_finder_node(
         p matches means::Plan::Group { input: q, names, keys, aggs: of, max_groups, on_empty, .. }
             && says_plan(input, *q) && names.len() == 0 && keys.terms.len() == 0 && of.len()
             == aggs->List_0.len() && (forall|k: int|
-            0 <= k < of.len() ==> says_aggregate(aggs->List_0[k], #[trigger] of[k])) && max_groups is None
-            && on_empty == Some(means::Choice::Set(OnEmpty::Row)),
+            0 <= k < of.len() ==> says_aggregate(aggs->List_0[k], #[trigger] of[k]))
+            && max_groups is None && on_empty == Some(means::Choice::Set(OnEmpty::Row)),
 {
     reveal_strlit("node");
     reveal_strlit("input");
@@ -1127,8 +1132,11 @@ pub(in crate::spl) proof fn lemma_beside_found(row: Record, rows: Seq<Record>, w
         assert(as_map(set).contains_pair(names[k], values[k]));
     }
     assert forall|n: Text|
-        (forall|k: int| 0 <= k < wanted.len() ==> #[trigger] hidden_name(k) != n) implies
-        #[trigger] cell(out, n) == cell(row, n) by {
+        (forall|k: int|
+            0 <= k < wanted.len() ==> #[trigger] hidden_name(k) != n) implies #[trigger] cell(
+        out,
+        n,
+    ) == cell(row, n) by {
         if as_map(set).contains_key(n) {
             let k = choose|k: int| 0 <= k < names.len() && #[trigger] names[k] == n;
             assert(hidden_name(k) == n);
