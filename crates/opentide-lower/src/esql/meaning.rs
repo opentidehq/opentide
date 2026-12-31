@@ -99,6 +99,14 @@
 //!   groups of a `STATS` (`TO_STRING` gives `"-0.0"`), and `MV_UNION(0.0, -0.0)`
 //!   keeps both: for a zero below zero. So do `MV_SORT([0.0, -0.0])`, which is
 //!   `[-0.0, 0.0]`, and `LEAST(0.0, -0.0)`, which is `-0.0` in either order.
+//!   `ATAN2(-0.0, -1)` is -π and `ATAN2(0, -0.0)` is π, and here π and 0.
+//! - A list of an event that is empty, or that holds a null: the index keeps
+//!   neither. Measured on 9.5.6: of `"s": []` `MV_COUNT(s)` and
+//!   `MV_CONCAT(s, ",")` are null, and here 0 and `""`; of `"s": ["a", null]`
+//!   `s` is the one text `a`, and here a list of two.
+//! - `+`, `-`, `*` and `/` of a `double` and a whole number past 2^53, which the
+//!   engine makes a `double` first: `-9007199254740992.0 - l` of `l` =
+//!   -9007199254740993 is 0.0, and here 1.0.
 //! - The type of a list of numbers of several types, which is the widest one's,
 //!   each item cast to it: `MV_FIRST([5, 2.0]) / 2` is 2.5, and here the whole
 //!   5 is divided.

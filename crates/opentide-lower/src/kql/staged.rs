@@ -11,6 +11,7 @@
 //!
 //! Verus: pending #5243
 use opentide_core::ByteSpan;
+use opentide_semantics::env::as_map;
 use opentide_semantics::env::{
     Crumb, Event, Fate, Run, Scope, Site, Stop, Table as Tuples, Tuple, each_row,
 };
@@ -20,15 +21,17 @@ use opentide_semantics::keys::{first_in, last_in};
 use opentide_semantics::meaning::{World, table, time_or_missing};
 use opentide_semantics::module as means_as;
 use opentide_semantics::truth::Truth;
-use opentide_semantics::value::{Record, Text, Value, one};
+use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::extended::covers_extend;
 use super::frame::{asked, goes_on, had_room, has_its_strings, holds, known, walks_test};
 use super::meaning::tables::rows::{picks, refused_table, row_by_row, then, with_rows};
+use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
-use super::meaning::{Asked, Tabled, test};
+use super::meaning::{Asked, Tabled, found, kept_as, test};
 use super::scalar::Row;
 use super::tree::{Does, Expr, Stage};
 use super::types::{Table, Type};
@@ -36,6 +39,7 @@ use crate::form::{Plan, Predicate, Value as _};
 use crate::made::nodes::lemma_ref_says;
 use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
 use crate::session::{is_named, refers};
+use crate::told::applied::lemma_column_there;
 use crate::told::exact::{May, comes_to, heard, lemma_filter_comes_on, may_be, sifted};
 use crate::told::plans::lemma_node;
 
@@ -92,9 +96,38 @@ pub(in crate::kql) open spec fn bare_rows(t: Tuples) -> Seq<Record> {
     t.map_values(|one: Tuple| one.row)
 }
 
+/// Whether a row has the texts that KQL says its columns have, each under its own name, and
+/// its columns in order.
+pub(in crate::kql) open spec fn fits_row(q: Asked, t: Tabled, row: Record) -> bool {
+    &&& in_order(row)
+    &&& forall|name: Text| #[trigger]
+        found(t.columns, name) == Some(Type::Str) && q.names.contains(name) ==> as_map(
+            row,
+        ).contains_key(kept_as(t.stored, name)) && !(one(
+            as_map(row)[kept_as(t.stored, name)],
+        ) is Missing)
+}
+
+/// Such a row is one that the walk of an expression may be asked of.
+pub(in crate::kql) proof fn lemma_fits(q: Asked, t: Tabled, row: Record)
+    requires
+        fits_row(q, t, row),
+    ensures
+        has_its_strings(on_row(q, t, row)),
+{
+    let of = on_row(q, t, row);
+    assert forall|name: Text| #[trigger]
+        found(of.columns, name) == Some(Type::Str) && of.names.contains(name) implies !(one(
+        column(Value::Map(of.row), kept_as(of.stored, name)),
+    ) is Missing) by {
+        assert(found(t.columns, name) == Some(Type::Str));
+        lemma_column_there(row, kept_as(t.stored, name));
+    }
+}
+
 /// Whether each of some rows has the texts that KQL says its columns have.
 pub(in crate::kql) open spec fn all_fit(q: Asked, t: Tabled, rows: Seq<Record>) -> bool {
-    forall|i: int| 0 <= i < rows.len() ==> has_its_strings(on_row(q, t, #[trigger] rows[i]))
+    forall|i: int| 0 <= i < rows.len() ==> fits_row(q, t, #[trigger] rows[i])
 }
 
 /// Whether what a plan gives here is allowed.
@@ -252,10 +285,8 @@ pub(in crate::kql) proof fn lemma_wider_table(
         assert(gives_so(q, t, w, p, at));
         if let Ok(rows) = table(w, p, at) {
             let of = bare_rows(rows);
-            assert forall|i: int| 0 <= i < of.len() implies has_its_strings(
-                on_row(q, u, #[trigger] of[i]),
-            ) by {
-                assert(has_its_strings(on_row(q, t, of[i])));
+            assert forall|i: int| 0 <= i < of.len() implies fits_row(q, u, #[trigger] of[i]) by {
+                assert(fits_row(q, t, of[i]));
             }
         }
     }
@@ -372,10 +403,12 @@ proof fn lemma_where_here(q: Asked, t: Tabled, e: Expr, w: World, p: means_as::P
                 assert((t.may)(g));
                 assert(then(t.may, where_rows(q, t, e))(f));
                 if let Ok(kept) = sifted(rows, said) {
-                    assert forall|i: int| 0 <= i < bare_rows(kept).len() implies has_its_strings(
-                        on_row(q, after, #[trigger] bare_rows(kept)[i]),
+                    assert forall|i: int| 0 <= i < bare_rows(kept).len() implies fits_row(
+                        q,
+                        after,
+                        #[trigger] bare_rows(kept)[i],
                     ) by {
-                        assert(has_its_strings(on_row(q, t, bare_rows(kept)[i])));
+                        assert(fits_row(q, t, bare_rows(kept)[i]));
                     }
                 }
             },
@@ -457,7 +490,14 @@ pub(in crate::kql) open spec fn reads_table(k: Kql, row: Row, q: Asked, t: Table
 }
 
 /// A meaning is asked of each of them.
-proof fn lemma_asked_at(k: Kql, row: Row, q: Asked, t: Tabled, rows: Seq<Record>, i: int)
+pub(in crate::kql) proof fn lemma_asked_at(
+    k: Kql,
+    row: Row,
+    q: Asked,
+    t: Tabled,
+    rows: Seq<Record>,
+    i: int,
+)
     requires
         reads_table(k, row, q, t),
         all_fit(q, t, rows),
@@ -465,7 +505,8 @@ proof fn lemma_asked_at(k: Kql, row: Row, q: Asked, t: Tabled, rows: Seq<Record>
     ensures
         asked(k, row, at_row(q, t, rows, i)),
 {
-    assert(has_its_strings(on_row(q, t, rows[i])));
+    assert(fits_row(q, t, rows[i]));
+    lemma_fits(q, t, rows[i]);
     let one = at_row(q, t, rows, i);
     assert forall|name: Text| #[trigger]
         super::meaning::found(one.columns, name) == Some(Type::Str) && one.names.contains(
@@ -553,7 +594,8 @@ pub(in crate::kql) open spec fn stands(k: Kql, table: Table, q: Asked, t: Tabled
 }
 
 /// What is said of a step from one table to another: where the meaning is of `t` before it
-/// and of `u` after it.
+/// and of `u` after it. A part that was too large for a module is a box of no known type, so
+/// nothing is said of the columns then; but its mark stays.
 pub(in crate::kql) open spec fn carries(
     before: Kql,
     from: Table,
@@ -563,15 +605,26 @@ pub(in crate::kql) open spec fn carries(
     t: Tabled,
     u: Tabled,
 ) -> bool {
-    &&& moves_on(before, after)
-    &&& works(after, to, q, u)
-    &&& had_room(before, after) && stands(before, from, q, t) ==> stands(after, to, q, u)
+    &&& after.s.large().len() >= before.s.large().len()
+    &&& after.s.large().len() == before.s.large().len() ==> {
+        &&& moves_on(before, after)
+        &&& works(after, to, q, u)
+        &&& had_room(before, after) && stands(before, from, q, t) ==> stands(after, to, q, u)
+    }
+}
+
+/// What a stage makes of a table: the rows that [`step`] allows, with the columns that
+/// [`shape_step`] says. A pipeline has them so.
+pub(in crate::kql) open spec fn after_stage(q: Asked, t: Tabled, of: Stage) -> Tabled {
+    let shape = shape_step(q, t, of);
+    Tabled { columns: shape.columns, open: shape.open, stored: shape.stored, ..step(q, t, of) }
 }
 
 /// Whether the proof covers a stage, of this table.
 pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> bool {
     match of.is {
         Does::Where(Some(e)) => covers_where(q, t, e),
+        Does::Extend(items) => covers_extend(q, t, items@),
         Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
         _ => false,
     }
@@ -594,7 +647,7 @@ pub(in crate::kql) open spec fn walks_stage(
             to,
             q,
             t,
-            step(q, t, of),
+            after_stage(q, t, of),
         )
 }
 
@@ -624,7 +677,7 @@ pub(in crate::kql) open spec fn after_stages(q: Asked, t: Tabled, of: Seq<Stage>
     decreases n,
 {
     if 0 < n <= of.len() {
-        step(q, after_stages(q, t, of, (n - 1) as nat), of[n - 1])
+        after_stage(q, after_stages(q, t, of, (n - 1) as nat), of[n - 1])
     } else {
         t
     }
@@ -739,7 +792,7 @@ pub(in crate::kql) proof fn lemma_where_stage(k: Kql, from: Table, after: Kql, t
         to,
         q,
         t,
-        step(q, t, of),
+        after_stage(q, t, of),
     ) by {
         if of.is matches Does::Where(None) {
             if stands(k, from, q, t) {
@@ -800,12 +853,12 @@ pub(in crate::kql) proof fn lemma_eased(
         to,
         q,
         t,
-        step(q, t, of),
+        after_stage(q, t, of),
     ) by {
         assert(at_work(k, before, q, t));
-        let u = step(q, t, of);
+        let u = after_stage(q, t, of);
         assert(carries(k, before, done, bare, q, t, u));
-        if done.work < super::MOST_WORK {
+        if done.work < super::MOST_WORK && done.s.large().len() == k.s.large().len() {
             assert(at_work(done, bare, q, u));
             if after.s.named() != done.s.named() {
                 assert(after.s.named().last().0 != "main"@);
@@ -841,6 +894,45 @@ pub(in crate::kql) proof fn lemma_eased(
     }
 }
 
+/// A stage that is walked with no mark of a part too large, and has the earlier marks back.
+pub(in crate::kql) proof fn lemma_marks_back(
+    k: Kql,
+    clean: Kql,
+    from: Table,
+    done: Kql,
+    to: Table,
+    after: Kql,
+    of: Stage,
+)
+    requires
+        clean.work == k.work,
+        clean.s.follows() == k.s.follows(),
+        clean.s.named() == k.s.named(),
+        clean.s.large().len() == 0,
+        after.work == done.work,
+        after.s.follows() == done.s.follows(),
+        after.s.named() == done.s.named(),
+        after.s.large() == k.s.large() + done.s.large(),
+        walks_stage(clean, from, done, to, of),
+    ensures
+        walks_stage(k, from, after, to, of),
+{
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger at_work(k, from, q, t), sees(q, w)]
+        at_work(k, from, q, t) && sees(q, w) && covers_stage(q, t, of) implies carries(
+        k,
+        from,
+        after,
+        to,
+        q,
+        t,
+        after_stage(q, t, of),
+    ) by {
+        assert(at_work(clean, from, q, t));
+        assert(carries(clean, from, done, to, q, t, after_stage(q, t, of)));
+    }
+}
+
 /// No stage makes nothing.
 pub(in crate::kql) proof fn lemma_no_stage(k: Kql, table: Table, of: Seq<Stage>)
     ensures
@@ -862,6 +954,7 @@ pub(in crate::kql) proof fn lemma_one_stage(
     requires
         n < of.len(),
         mid.work < super::MOST_WORK,
+        after.s.large().len() >= mid.s.large().len(),
         walks_first(k, from, mid, between, of, n),
         walks_stage(mid, between, after, to, of[n as int]),
     ensures
@@ -881,9 +974,11 @@ pub(in crate::kql) proof fn lemma_one_stage(
         assert(covers_stages(q, t, of, n));
         let u = after_stages(q, t, of, n);
         assert(carries(k, from, mid, between, q, t, u));
-        assert(at_work(mid, between, q, u));
         assert(covers_stage(q, u, of[n as int]));
-        assert(carries(mid, between, after, to, q, u, step(q, u, of[n as int])));
+        if mid.s.large().len() == k.s.large().len() {
+            assert(at_work(mid, between, q, u));
+            assert(carries(mid, between, after, to, q, u, after_stage(q, u, of[n as int])));
+        }
     }
 }
 
