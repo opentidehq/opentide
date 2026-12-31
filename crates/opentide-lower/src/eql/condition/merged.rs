@@ -268,6 +268,14 @@ impl Merged {
     {
         is_one_of(self.twice.as_slice(), side)
     }
+
+    /// Whether Elasticsearch may make an `or` in the condition.
+    pub(super) fn is_ored(&self) -> (r: bool)
+        ensures
+            forall|whole: Expr| #[trigger] self.is_of(whole) ==> r == is_ored(whole),
+    {
+        self.ored
+    }
 }
 
 proof fn lemma_not_merged(r: Merged, node: Expr)

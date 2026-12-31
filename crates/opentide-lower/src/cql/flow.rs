@@ -201,6 +201,13 @@ pub open spec fn sound(g: Ground, query: Text, cols: Layout, row: Record) -> boo
     &&& one_strings(cols, row)
     &&& a_time(value_at(row, "$time"@))
     &&& a_time(value_at(row, "$arrived"@))
+    &&& events_timed(cols, row)
+}
+
+/// While the rows are still the events of the search, and no stage has taken the time from
+/// them, each has its time: an event "happened" at one (specs/mir.md, "Traces").
+pub open spec fn events_timed(cols: Layout, row: Record) -> bool {
+    !cols.changed && !cols.no_time ==> value_at(row, "$time"@) is Time
 }
 
 /// What a field holds that is no array: one string, and so does the id of an event that no
@@ -211,9 +218,10 @@ pub open spec fn one_strings(cols: Layout, row: Record) -> bool {
     &&& !cols.changed ==> one_string(value_at(row, "$id"@))
 }
 
-/// Whether a value is a time, or nothing.
+/// Whether a value is a time whose milliseconds are a timestamp's
+/// ([`super::seen::timestamped`]), or nothing.
 pub open spec fn a_time(v: Value) -> bool {
-    v is Time || v is Missing
+    v is Missing || (v matches Value::Time(m) && super::seen::timestamped(m))
 }
 
 // ---- Flows
@@ -302,10 +310,36 @@ pub open spec fn answers_rows(v: Value) -> bool {
         ))
 }
 
-/// What is taken for granted of the events of a run: a field holds what a field may
-/// hold, and none is under a name of the module's own.
+/// What is taken for granted of one event of a run: a field holds what a field may hold,
+/// none is under a name of the module's own, and the milliseconds of its time and of its
+/// arrival are timestamps ([`super::seen::timestamped`]).
+pub open spec fn logged(v: opentide_semantics::env::Event) -> bool {
+    &&& a_row(v.fields)
+    &&& super::seen::timestamped(v.time)
+    &&& super::seen::timestamped(v.arrived)
+}
+
+/// The same of every event of a run.
 pub open spec fn logged_fields(g: Ground) -> bool {
-    forall|i: int| 0 <= i < g.run.events.len() ==> a_row((#[trigger] g.run.events[i]).fields)
+    forall|i: int| 0 <= i < g.run.events.len() ==> logged(#[trigger] g.run.events[i])
+}
+
+/// A run has events that meet it: here one that happened in 2026 and arrived a second later.
+pub proof fn lemma_some_event_is_logged() -> (g: Ground)
+    ensures
+        logged_fields(g),
+        g.run.events.len() == 1,
+{
+    let time = 1_770_000_000_000_000_000int;
+    let v = opentide_semantics::env::Event {
+        id: Seq::empty(),
+        source: Seq::empty(),
+        time,
+        arrived: time + 1_000_000_000,
+        fields: Seq::empty(),
+    };
+    let run = opentide_semantics::env::Run { events: seq![v], ..arbitrary() };
+    Ground { env: arbitrary(), own: Map::empty(), run }
 }
 
 /// What is taken for granted of LogScale's answers: a field holds one value, and an

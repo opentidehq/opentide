@@ -346,7 +346,7 @@ pub open spec fn row_event(g: Ground, t: Shape, row: Record) -> super::super::st
 }
 
 /// What is read of the rows of a table is read of them in any order they stand in.
-proof fn lemma_read_of_arranged(of: Events, order: Seq<int>, read: Events)
+pub(in crate::cql) proof fn lemma_read_of_arranged(of: Events, order: Seq<int>, read: Events)
     requires
         is_order(order, of.len()),
         in_any_order(of, read),
@@ -373,7 +373,7 @@ proof fn lemma_read_of_arranged(of: Events, order: Seq<int>, read: Events)
 }
 
 /// An order names every number below its length.
-proof fn lemma_order_hits(order: Seq<int>, n: nat)
+pub(in crate::cql) proof fn lemma_order_hits(order: Seq<int>, n: nat)
     requires
         is_order(order, n),
     ensures

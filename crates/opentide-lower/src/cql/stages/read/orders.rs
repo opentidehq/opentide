@@ -237,18 +237,6 @@ pub open spec fn in_any_order(lost: bool, stage: Stage) -> Stage {
         }
 }
 
-/// `sort()` of events that have what it compares. Of others it says nothing here.
-pub open spec fn sorted(by: Seq<rows::By>, limit: nat) -> Stage {
-    |g: Ground, before: Events, after: Events|
-        all_sortable(by, before) ==> rows::sort(rows_asked(g), before, by, limit, after)
-}
-
-/// `table()` of events that have what its `sortby` compares.
-pub open spec fn tabled(fields: Seq<Text>, by: Seq<rows::By>, limit: nat) -> Stage {
-    |g: Ground, before: Events, after: Events|
-        all_sortable(by, before) ==> rows::table(rows_asked(g), before, fields, by, limit, after)
-}
-
 /// Whether a call of `sort()` asks for the first `limit` rows by these keys: `field`
 /// is "_count" unless it is given (functions-sort).
 pub open spec fn sort_asked(call: Call, by: Seq<rows::By>, limit: nat) -> bool {

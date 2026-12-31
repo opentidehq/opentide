@@ -1359,7 +1359,7 @@ impl Lower<'_> {
                 }),
         decreases node,
     )]
-    fn bared<'e>(&self, node: &'e Expr) -> &'e Expr {
+    pub(super) fn bared<'e>(&self, node: &'e Expr) -> &'e Expr {
         proof! { lemma_parts_smaller(*node); }
         match &node.says {
             Says::Signed { minus: false, of } => {

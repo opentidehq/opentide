@@ -59,11 +59,15 @@ use super::super::names::{Names, bare};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::aggregates;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::aggregates::{alone, called_reading, count_reading, gathered};
+use super::super::stages::read::aggregates::{
+    Reading, alone, called_reading, count_reading, gathered,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::aggregates::{one_field_of, one_field_read};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::calls::{aggregate_means, is_box};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::{Asked as Stated, Events};
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::chain::staged;
@@ -82,7 +86,7 @@ use crate::told::plans::has_all;
         r.kept().0 == Set::<Text>::empty(),
         r.kept().1.len() == 0,
 )]
-fn grouped_columns() -> Columns {
+pub(in crate::cql) fn grouped_columns() -> Columns {
     let cols = Columns {
         made: Names::new(),
         numbers: Names::new(),
@@ -156,6 +160,74 @@ proof fn lemma_group_node(
 
 } // verus!
 
+verus! {
+
+/// The field of an optional name.
+pub open spec fn written_of(of: Option<String>) -> Option<Text> {
+    match of {
+        Some(of) => Some(of@),
+        None => None,
+    }
+}
+
+/// The reading of a call of `count()` is the count, of a field or of all, under a name.
+pub open spec fn counts_as_read(call: Call, name: Text, of: Option<Text>) -> bool {
+    count_reading(call) matches Some(reading) && reading.columns == seq![(name, true)] && forall|
+        q: Stated,
+        before: Events,
+        after: Events,
+    | #[trigger]
+        (reading.gives)(q, before, after) == aggregates::count(q, before, of, false, name, after)
+}
+
+} // verus!
+
+/// The column that a call of `count()` writes and the field it counts, where the call is
+/// one that is read.
+#[verus_spec(r =>
+    ensures
+        r matches Some(asked) ==> asked.0@.len() > 0 && (asked.1 matches Some(of) ==> of@.len()
+            > 0) && counts_as_read(*call, asked.0@, written_of(asked.1)),
+)]
+pub(in crate::cql) fn count_asked(call: &Call) -> Option<(String, Option<String>)> {
+    proof! {
+        reveal_strlit("field");
+        reveal_strlit("distinct");
+        reveal_strlit("as");
+    }
+    let parameters = ["field", "distinct", "as"];
+    if call.stray || !each_once(call, &parameters) {
+        return None;
+    }
+    proof! {
+        assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "distinct"@, "as"@]);
+    }
+    if switched(call, "distinct", false) != Some(false) {
+        return None;
+    }
+    let name = match given(call, "as") {
+        Some(arg) => {
+            let text = text_written(arg)?;
+            bare(text.as_str())
+        }
+        None => {
+            proof! { reveal_strlit("_count"); }
+            "_count".to_owned()
+        }
+    };
+    let of = match given(call, "field") {
+        Some(arg) => match field_written(arg) {
+            Some(of) if !of.is_empty() => Some(of),
+            _ => return None,
+        },
+        None => None,
+    };
+    if name.is_empty() {
+        return None;
+    }
+    Some((name, of))
+}
+
 #[verus_verify]
 impl Lowerer<'_> {
     /// `count()` as a stage: a `group` of all rows with one aggregate. Where the
@@ -171,58 +243,63 @@ impl Lowerer<'_> {
             ) && final(flow).cols.layout() == flow::layouts::sets_in(gathered(), reading.columns)),
             !r ==> *final(flow) == *old(flow),
     )]
-    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn count_step(&self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        proof! {
-            reveal_strlit("field");
-            reveal_strlit("distinct");
-            reveal_strlit("as");
-        }
-        let parameters = ["field", "distinct", "as"];
-        if call.stray || !each_once(call, &parameters) {
+        let Some((name, of)) = count_asked(call) else {
             return false;
-        }
-        proof! {
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "distinct"@, "as"@]);
-        }
-        if switched(call, "distinct", false) != Some(false) {
-            return false;
-        }
-        let name = match given(call, "as") {
-            Some(arg) => {
-                let Some(text) = text_written(arg) else {
-                    return false;
-                };
-                bare(text.as_str())
-            }
-            None => {
-                proof! { reveal_strlit("_count"); }
-                "_count".to_owned()
-            }
         };
-        let of = match given(call, "field") {
-            Some(arg) => match field_written(arg) {
-                Some(of) if !of.is_empty() => Some(of),
-                _ => return false,
-            },
-            None => None,
-        };
-        if name.is_empty() {
-            return false;
+        proof_decl! {
+            let ghost reading = count_reading(*call)->Some_0;
+            let ghost name_of = name@;
         }
+        proof_with! { Ghost(reading) }
+        self.count_rows(name, of, call.at, flow, at);
+        proof! {
+            assert(reading.columns =~= seq![(name_of, true)]);
+            assert(reading.columns.drop_last() =~= Seq::empty());
+            reveal_with_fuel(flow::layouts::sets_in, 2);
+            assert(flow.cols.layout() == flow::layouts::sets_in(gathered(), reading.columns));
+        }
+        true
+    }
+
+    /// The `group` of all rows that counts them, or those that have a field, under a name.
+    /// It is a flow of every stage that may give what that count gives: `count()`, and
+    /// `groupBy([])` with that count.
+    #[verus_spec(
+        with
+            Ghost(reading): Ghost<Reading>,
+        requires
+            old(flow).told(self.query@, self.plans()),
+            name@.len() > 0,
+            of matches Some(of) ==> of@.len() > 0,
+            forall|q: Stated, before: Events, after: Events|
+                aggregates::count(q, before, written_of(of), false, name@, after)
+                    ==> #[trigger] (reading.gives)(q, before, after),
+        ensures
+            final(flow).told(self.query@, self.plans()),
+            staged(*final(flow)),
+            final(flow).may() == flow::behind(old(flow).may(), alone(reading)),
+            final(flow).cols.layout() == set_in(gathered(), name@, true),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    pub(in crate::cql) fn count_rows(
+        &self,
+        name: String,
+        of: Option<String>,
+        written: ByteSpan,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) {
         let column = stored(name.as_str());
         proof_decl! {
             let ghost was = *flow;
             let ghost (query, names) = (self.query@, self.plans());
             let ghost s = was.shape(query);
-            let ghost asked: Option<Text> = match &of {
-                Some(of) => Some(of@),
-                None => None,
-            };
+            let ghost asked: Option<Text> = written_of(of);
         }
         let aggregate = match &of {
             Some(of) => {
-                let (read, _) = self.field(of.as_str(), &flow.cols, call.at);
+                let (read, _) = self.field(of.as_str(), &flow.cols, written);
                 proof_decl! { let ghost term = read; }
                 proof! {
                     assert(flow::worth_there(
@@ -238,7 +315,7 @@ impl Lowerer<'_> {
             None => Aggregate::new(&column, Agg::Rows),
         };
         proof_decl! { let ghost made = aggregate.formal(); }
-        let aggregate = aggregate.at(self.s.place(call.at), self.s.via());
+        let aggregate = aggregate.at(self.s.place(written), self.s.via());
         proof_decl! {
             let ghost counted = aggregate.formal();
             let ghost said: Said = count_said(asked);
@@ -290,9 +367,6 @@ impl Lowerer<'_> {
         flow.cols = cols;
         flow.aggregated = true;
         proof! {
-            let reading = count_reading(*call)->Some_0;
-            let of_call = count_reading(*call);
-            assert(of_call is Some);
             let columns = seq![column@];
             let each_said = seq![said];
             let of_all = seq![counted];
@@ -346,15 +420,7 @@ impl Lowerer<'_> {
             lemma_behind_closed(was.said@, alone(reading));
             assert(flow.told(query, names));
             assert(staged(*flow));
-            assert(of_call == Some(reading));
-            assert(flow.may() == behind);
-            assert(flow.cols.layout() == flow::layouts::sets_in(gathered(), reading.columns)) by {
-                assert(reading.columns =~= seq![(name_of, true)]);
-                assert(reading.columns.drop_last() =~= Seq::empty());
-                reveal_with_fuel(flow::layouts::sets_in, 2);
-            }
         }
-        true
     }
 
     /// `min()` or `max()` as a stage: a `group` of all rows with one aggregate, of the number
@@ -554,8 +620,8 @@ impl Lowerer<'_> {
         true
     }
 
-    /// An aggregate function as a stage: `count()` is proved, whatever else is one of the
-    /// functions that `aggregate_rest` has until its proof.
+    /// An aggregate function as a stage: each form that a step here proves, and whatever
+    /// else is one of the functions that `aggregate_rest` has until its proof.
     #[verus_spec(
         requires
             crate::cql::steps::pending_holds(),
@@ -630,6 +696,17 @@ impl Lowerer<'_> {
                 }
                 return;
             }
+        }
+        if call.name.as_str() == "groupBy"
+            && (self.group_count_step(call, flow, at) || self.group_all_step(call, flow, at))
+        {
+            proof! {
+                let s = choose|s: Stage|
+                    aggregate_means(query, layout, *call, depth, s, flow.cols.layout())
+                        && flow.may() == #[trigger] flow::behind(was, s);
+                assert(has_all(self.plans(), self.plans()));
+            }
+            return;
         }
         self.aggregate_rest(call, flow, at);
     }

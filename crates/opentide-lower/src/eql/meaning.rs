@@ -30,6 +30,7 @@ use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 pub mod conditions;
+pub mod constants;
 pub mod values;
 
 verus! {

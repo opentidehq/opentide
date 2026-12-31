@@ -51,9 +51,15 @@ pub open spec fn flat(v: Value) -> bool {
         0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List))
 }
 
-/// Whether a value is a time, or nothing.
+/// Whether a time, in nanoseconds since the epoch, has milliseconds that a timestamp
+/// holds: "a 64-bit signed integer" (functions-format).
+pub open spec fn timestamped(time: int) -> bool {
+    opentide_semantics::text::fits(time / 1_000_000)
+}
+
+/// Whether a value is a time whose milliseconds are a timestamp's, or nothing.
 pub open spec fn a_time(v: Value) -> bool {
-    v is Time || v is Missing
+    v is Missing || (v matches Value::Time(m) && timestamped(m))
 }
 
 /// What is taken for granted of LogScale's answers about one event: it always answers,

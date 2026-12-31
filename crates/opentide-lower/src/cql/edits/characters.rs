@@ -122,7 +122,7 @@ proof fn lemma_bytes(s: Text)
 }
 
 /// What lies between two characters.
-proof fn lemma_between(s: Text, start: int, stop: int)
+pub(in crate::cql) proof fn lemma_between(s: Text, start: int, stop: int)
     requires
         0 <= start <= stop,
     ensures
@@ -259,7 +259,7 @@ proof fn lemma_counted_alike(v: Value)
 
 // ---- What the calls give
 /// `substring` of a string between two whole numbers.
-proof fn lemma_substring_out(e: Env, v: Value, start: int, count: int)
+pub(in crate::cql) proof fn lemma_substring_out(e: Env, v: Value, start: int, count: int)
     requires
         one_string(v),
         fits(start),
@@ -299,7 +299,7 @@ proof fn lemma_substring_out(e: Env, v: Value, start: int, count: int)
 }
 
 /// The part of a value's text from one character on, so many of them.
-spec fn cut(v: Value, start: int, count: int) -> Value {
+pub(in crate::cql) open spec fn cut(v: Value, start: int, count: int) -> Value {
     if v is Missing {
         Value::Missing
     } else {
@@ -308,7 +308,7 @@ spec fn cut(v: Value, start: int, count: int) -> Value {
 }
 
 /// A `substring` call with its unit is that function of its arguments.
-proof fn lemma_substring_node(first: formal::Json, r: Term, args: Seq<Term>)
+pub(in crate::cql) proof fn lemma_substring_node(first: formal::Json, r: Term, args: Seq<Term>)
     requires
         first == call_json("substring"@, each(args)),
         put_in(first, "unit"@, TextUnit::Char.formal(), r.formal()),

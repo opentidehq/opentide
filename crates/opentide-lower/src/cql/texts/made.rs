@@ -689,8 +689,8 @@ pub(super) proof fn lemma_either(
     requires
         ps.len() == 1,
         tells(w, ps[0].0, at, so),
-        gives(w, ps[0].1, at, v),
-        gives(w, other, at, u),
+        so ==> gives(w, ps[0].1, at, v),
+        !so ==> gives(w, other, at, u),
     ensures
         gives(
             w,
