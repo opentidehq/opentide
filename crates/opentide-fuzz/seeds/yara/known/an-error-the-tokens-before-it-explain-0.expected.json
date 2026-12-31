@@ -1,0 +1,35 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "rule r { condition: any of (a_*) }",
+    "diagnostics": [
+      {
+        "code": "yara_parse_error",
+        "severity": "error",
+        "range": "0:28-0:31",
+        "message": "YARA syntax error: expecting expression or identifier, found `)`: a rule wildcard in `of` (`name*`) is not YARA-X; list the rules instead, `any of (rule_a, rule_b)`"
+      }
+    ],
+    "tokens": [
+      "0:0-0:4 keyword",
+      "0:5-0:6 type",
+      "0:7-0:8 punctuation.bracket",
+      "0:9-0:18 keyword",
+      "0:18-0:19 punctuation.delimiter",
+      "0:20-0:23 keyword",
+      "0:24-0:26 keyword",
+      "0:27-0:28 punctuation.bracket",
+      "0:28-0:30 variable",
+      "0:30-0:31 operator",
+      "0:31-0:32 punctuation.bracket",
+      "0:33-0:34 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

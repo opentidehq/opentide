@@ -717,3 +717,64 @@ fn a_file_the_run_made_is_not_adopted_by_another_rule_its_text_names() {
         [get(), format!("POST {LIST}"), format!("POST {LIST}")]
     );
 }
+
+/// A `404` that is not the tenant's own "no such file" is the route's: the
+/// file may be there, so nothing is made again or said to be deleted.
+#[test]
+fn a_404_that_is_not_the_tenants_own_is_no_missing_file() {
+    for operation in [Operation::Update, Operation::Delete] {
+        let stand = Stand::new(SOURCE, |method, _, _| match method {
+            "GET" => page(&[]),
+            "POST" => stored("made"),
+            _ => (404, "<html>no such page</html>".to_owned()),
+        });
+        let cx = TenantContext {
+            tenant: &stand.tenant,
+            http: &stand.http,
+            cancel: &stand.cancel,
+        };
+        let request = recorded("x", operation).with_state(stand.state.clone());
+        let outcome = block_on(async { HarfangLab::default().deploy(cx, &request).await }).unwrap();
+        assert!(outcome.is_err(), "{operation:?}: {outcome:?}");
+        assert!(
+            !stand.all_seen().iter().any(|line| line.starts_with("POST")),
+            "{operation:?}"
+        );
+    }
+}
+
+/// A listing that writes its ids as numbers is read as their text, and is
+/// handed on whole.
+#[test]
+fn a_listed_file_with_numbers_for_ids_is_read() {
+    let stand = Stand::new(SOURCE, |_, _, _| {
+        page(&[json!({"id": 7, "source_id": 9, "content": null})])
+    });
+    let cx = TenantContext {
+        tenant: &stand.tenant,
+        http: &stand.http,
+        cancel: &stand.cancel,
+    };
+    let files = block_on(async { yara::list_files(harfanglab::Client::new(cx)).await })
+        .unwrap()
+        .unwrap();
+    let ids: Vec<(Option<&str>, Option<&str>)> = files
+        .iter()
+        .map(|file| (file.id.as_deref(), file.source_id.as_deref()))
+        .collect();
+    assert_eq!(ids, [(Some("7"), Some("9"))]);
+}
+
+/// Whether the tenant names a source for YARA files.
+#[test]
+fn a_tenant_names_a_yara_source_only_where_one_is_set() {
+    for (sources, named) in [(SOURCE, true), ("", false)] {
+        let stand = Stand::new(sources, |_, _, _| page(&[]));
+        let cx = TenantContext {
+            tenant: &stand.tenant,
+            http: &stand.http,
+            cancel: &stand.cancel,
+        };
+        assert_eq!(harfanglab::names_yara_source(cx), named, "{sources:?}");
+    }
+}

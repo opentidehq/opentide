@@ -1044,7 +1044,7 @@ pub(super) fn as_indexed(kind: Kind, literal: Literal) -> Literal {
 verus! {
 
 /// A literal with the other sign is the number so.
-proof fn lemma_negated(of: Written, to: Written)
+pub(super) proof fn lemma_negated(of: Written, to: Written)
     requires
         crate::eql::meaning::values::signed(true, Some(of)) == Some(to),
         of is Int || of is Real,

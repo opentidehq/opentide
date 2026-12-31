@@ -1,0 +1,23 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "@a:>1E-3 @b:2E-ms",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:2 property",
+      "0:2-0:3 operator",
+      "0:3-0:4 operator",
+      "0:4-0:8 number",
+      "0:9-0:11 property",
+      "0:11-0:12 operator",
+      "0:12-0:17 string"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

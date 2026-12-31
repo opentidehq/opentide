@@ -1,0 +1,25 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "search"
+    },
+    "text": "service:(+web OR -db)",
+    "diagnostics": [],
+    "tokens": [
+      "0:0-0:7 property",
+      "0:7-0:8 operator",
+      "0:8-0:9 punctuation.bracket",
+      "0:9-0:10 string",
+      "0:10-0:13 string",
+      "0:14-0:16 keyword",
+      "0:17-0:18 operator",
+      "0:18-0:20 string",
+      "0:20-0:21 punctuation.bracket"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

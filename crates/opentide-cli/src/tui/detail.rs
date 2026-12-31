@@ -1035,6 +1035,13 @@ mod tests {
     }
 
     #[test]
+    fn markdown_headings_and_strong_text_are_bold() {
+        let bold = Some(Style::new().add_modifier(Modifier::BOLD));
+        assert_eq!(capture_style("markdown.heading"), bold);
+        assert_eq!(capture_style("markdown.strong"), bold);
+    }
+
+    #[test]
     fn markdown_links_are_cyan_and_underlined() {
         assert_eq!(
             capture_style("markdown.link"),

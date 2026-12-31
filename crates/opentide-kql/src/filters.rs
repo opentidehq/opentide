@@ -33,16 +33,11 @@ pub fn filter_fault(raw: &str) -> Option<String> {
         return None;
     }
     let file = SourceFile::cast(SyntaxNode::new_root(parsed.green))?;
-    let queries: Vec<_> = file.queries().collect();
-    if file.let_statements().next().is_some()
-        || file.query_parameters_statements().next().is_some()
-        || file.control_command().is_some()
-        || file.semicolon_token().is_some()
-        || queries.len() != 1
-    {
+    // The source starts with a query, so every other statement follows a `;`.
+    if file.semicolon_token().is_some() {
         return Some("it holds a statement of its own, not only pipe stages".into());
     }
-    let body: TabularExpression = queries[0].body()?;
+    let body: TabularExpression = file.queries().next()?.body()?;
     body.tabular_operators()
         .find_map(|operator| refused(&operator))
 }
@@ -142,6 +137,8 @@ mod tests {
             "| join kind=leftouter (W) on H",
             "| union T2",
             "| where A; T2",
+            "| where A; let b = 1",
+            "| where A; declare query_parameters(x: long = 1)",
             "or A == 1",
             "where A == 1",
         ] {

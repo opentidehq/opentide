@@ -993,6 +993,74 @@ proof fn lemma_lacks_concat(q: Asked, a: Seq<Text>, b: Seq<Text>)
     }
 }
 
+/// What a side needs, one of its parts does.
+pub(super) proof fn lemma_needed_part(of: Expr, name: Text)
+    requires
+        needed(of).contains(name),
+        !(of.says is Field),
+    ensures
+        exists|j: int|
+            0 <= j < parts_of(of).len() && #[trigger] needed(parts_of(of)[j]).contains(name),
+{
+    match of.says {
+        Says::Signed { of: x, .. } => {
+            assert(parts_of(of)[0] == *x);
+            assert(needed(parts_of(of)[0]).contains(name));
+        },
+        Says::Math(first, rest) => {
+            lemma_concat(needed(*first), crate::eql::meaning::values::run_needed(rest@), name);
+            if needed(*first).contains(name) {
+                assert(parts_of(of)[0] == *first);
+                assert(needed(parts_of(of)[0]).contains(name));
+            } else {
+                let i = lemma_run_needed_at(rest@, name);
+                assert(parts_of(of)[i + 1] == rest@[i].1);
+                assert(needed(parts_of(of)[i + 1]).contains(name));
+            }
+        },
+        Says::Call { name: called, args, .. } => {
+            let i = lemma_args_needed_at(
+                args@,
+                crate::eql::meaning::values::places_from(called@, args@.len()),
+                name,
+            );
+            assert(parts_of(of)[i] == args@[i]);
+            assert(needed(parts_of(of)[i]).contains(name));
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_run_needed_at(of: Seq<(Calc, Expr)>, name: Text) -> (i: int)
+    requires
+        crate::eql::meaning::values::run_needed(of).contains(name),
+    ensures
+        0 <= i < of.len(),
+        needed(of[i].1).contains(name),
+    decreases of.len(),
+{
+    if needed(of.last().1).contains(name) {
+        of.len() - 1
+    } else {
+        lemma_run_needed_at(of.drop_last(), name)
+    }
+}
+
+proof fn lemma_args_needed_at(of: Seq<Expr>, from: nat, name: Text) -> (i: int)
+    requires
+        crate::eql::meaning::values::args_needed(of, from).contains(name),
+    ensures
+        0 <= i < of.len(),
+        needed(of[i]).contains(name),
+    decreases of.len(),
+{
+    if of.len() - 1 < from && needed(of.last()).contains(name) {
+        of.len() - 1
+    } else {
+        lemma_args_needed_at(of.drop_last(), from, name)
+    }
+}
+
 proof fn lemma_run_needed_step(of: Seq<(Calc, Expr)>, n: int, name: Text)
     requires
         0 <= n < of.len(),
@@ -1022,7 +1090,7 @@ proof fn lemma_args_needed_step(of: Seq<Expr>, n: int, from: nat, name: Text)
 }
 
 /// What it needs is a field of it.
-proof fn lemma_needed_named(of: Expr, name: Text)
+pub(super) proof fn lemma_needed_named(of: Expr, name: Text)
     requires
         needed(of).contains(name),
     ensures
@@ -1998,7 +2066,7 @@ proof fn lemma_unmapped_gone(q: Asked, of: Expr, name: Text)
 }
 
 /// What has a field names one.
-proof fn lemma_named_names(of: Expr, name: Text)
+pub(super) proof fn lemma_named_names(of: Expr, name: Text)
     requires
         anywhere(of, named(name)),
     ensures
