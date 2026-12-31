@@ -168,6 +168,7 @@ fn whole<'q>(
         loose: false,
         timed: Vec::new(),
         guessed: Vec::new(),
+        emptied: false,
     };
     let table = lowering.pipeline(&pipeline);
     let guessed = lowering.guessed;
@@ -199,6 +200,9 @@ pub struct Lowering<'q> {
     /// Where only a row says of which type a value is, and that changes what is asked of it
     /// (`Lowered::guessed`).
     guessed: Vec<opentide_core::ByteSpan>,
+    /// Whether a `makemv` before this may have left a field with no value, which is there for
+    /// `mvexpand` and is nothing to `coalesce`.
+    emptied: bool,
 }
 
 verus! {
