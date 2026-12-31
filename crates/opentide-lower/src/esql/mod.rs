@@ -22,6 +22,8 @@ mod case_proof;
 mod cased;
 #[cfg(verus_keep_ghost)]
 mod cased_proof;
+#[cfg(verus_keep_ghost)]
+mod chained_proof;
 mod coded;
 mod columns;
 #[cfg(verus_keep_ghost)]
