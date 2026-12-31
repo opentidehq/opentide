@@ -385,15 +385,14 @@ impl Lowerer<'_> {
 
     /// Branches whose stages only assign values, as one filter and a chain of
     /// `map`s, which reads its input once. `$case` holds the number of a row's
-    /// branch, the first whose filters it meets, and each assignment of each
-    /// branch is a `map` of its own, which sets the field on the rows of that
-    /// branch and leaves it on every other. Whether the branches are of that
-    /// form; where they are not, the flow is as it was.
+    /// branch, the first whose filters it meets. What the filters of a branch
+    /// take with named groups is one `map`, and each assignment after it one more,
+    /// each of which sets its fields on the rows of that branch and leaves them on
+    /// every other. Whether the branches are of that form; where they are not, the
+    /// flow is as it was.
     fn one_reading(&mut self, flow: &mut Flow, branches: &[Branch], at: ByteSpan) -> bool {
-        let plain = branches.iter().all(|b| {
-            b.extracts.is_empty() && b.steps.iter().all(|s| matches!(s.is, Stage::Assign(_)))
-        });
-        if !plain {
+        let assigns = |s: &Step| matches!(s.is, Stage::Assign(_));
+        if !branches.iter().all(|b| b.steps.iter().all(assigns)) {
             return false;
         }
         let mut made = Flow::new(flow.plan.again());
@@ -423,10 +422,19 @@ impl Lowerer<'_> {
         done
     }
 
-    /// One `map` for each assignment of each branch. `false` for an assignment
-    /// that is not read as a value.
+    /// The `map`s of each branch. `false` for an assignment that is not read as a
+    /// value.
     fn assigned_each(&mut self, flow: &mut Flow, branches: &[Branch]) -> bool {
         for (i, branch) in branches.iter().enumerate() {
+            let extracts = branch
+                .extracts
+                .iter()
+                .map(|(name, value)| {
+                    let value = self.of_branch(i, value.again(), branch.at);
+                    (name.clone(), value)
+                })
+                .collect();
+            self.extract(flow, extracts, branch.at);
             for step in &branch.steps {
                 let Stage::Assign(assignment) = &step.is else {
                     return false;
@@ -437,17 +445,22 @@ impl Lowerer<'_> {
                 let Some((name, value, number)) = self.usual_value(assignment, &flow.cols) else {
                     return false;
                 };
-                let chosen = self.at(Term::field("$case", None), branch.at);
-                let number_of_branch = self.at(Term::constant(number_of(i)), branch.at);
-                let here = self.at(
-                    Predicate::test(chosen, Op::Eq(None), vec![number_of_branch], Truth::False),
-                    branch.at,
-                );
-                let value = self.at(Term::choose(vec![(here, value)], None), step.at);
+                let value = self.of_branch(i, value, step.at);
                 self.set(flow, step.at, &name, value, number);
             }
         }
         true
+    }
+
+    /// A value on the rows of branch `i`, and none on any other.
+    fn of_branch(&mut self, i: usize, value: Term, at: ByteSpan) -> Term {
+        let chosen = self.at(Term::field("$case", None), at);
+        let number = self.at(Term::constant(number_of(i)), at);
+        let here = self.at(
+            Predicate::test(chosen, Op::Eq(None), vec![number], Truth::False),
+            at,
+        );
+        self.at(Term::choose(vec![(here, value)], None), at)
     }
 
     /// The union of the plans of the branches, and its columns. `before` holds those
