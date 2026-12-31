@@ -27,19 +27,16 @@ struct Stand {
 
 impl Stand {
     async fn start(name: &str, secret: &str) -> Self {
+        Self::start_with(name, secret, &HttpSettings::default()).await
+    }
+
+    async fn start_with(name: &str, secret: &str, settings: &HttpSettings) -> Self {
         let server = MockServer::start().await;
         let setup: opentide_core::json::Object =
             toml::from_str("client_secret = \"$SECRET\"\n").unwrap();
         let env = Environment::default().with("SECRET", secret);
-        let tenant = Tenant::from_setup(
-            "stand",
-            name,
-            &setup,
-            &env,
-            Mode::Required,
-            &HttpSettings::default(),
-        )
-        .unwrap();
+        let tenant =
+            Tenant::from_setup("stand", name, &setup, &env, Mode::Required, settings).unwrap();
         let http = HttpClient::new(&tenant.label, &tenant.http, &env, None).unwrap();
         Self {
             server,
@@ -519,4 +516,50 @@ async fn the_secret_reaches_the_token_endpoint_intact() {
         .into_owned()
         .collect();
     assert_eq!(form, [("client_secret".to_owned(), SECRET.to_owned())]);
+}
+
+/// A request a gateway answered may have run: that still holds of the answer
+/// the new token gets, after the old one was refused.
+#[tokio::test]
+async fn a_copy_that_may_have_run_before_the_401_is_said_of_the_new_answer() {
+    let settings = HttpSettings {
+        retry: opentide_connectors::retry::RetryPolicy {
+            base_delay: std::time::Duration::from_millis(1),
+            ..opentide_connectors::retry::RetryPolicy::standard()
+        },
+        ..HttpSettings::default()
+    };
+    let stand = Stand::start_with("a", SECRET, &settings).await;
+    stand.issuing().await;
+    for (status, times) in [(503, 1), (401, 1)] {
+        Mock::given(method("GET"))
+            .and(header("authorization", "Bearer t1"))
+            .respond_with(ResponseTemplate::new(status))
+            .up_to_n_times(times)
+            .mount(&stand.server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(header("authorization", "Bearer t2"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&stand.server)
+        .await;
+    let base = stand.server.uri();
+    let cx = stand.cx();
+    let answer = TokenCache::new()
+        .send(
+            cx,
+            "api",
+            || sign_in(cx, &base),
+            |token| {
+                cx.http
+                    .request(Method::GET, &format!("{base}/rules"))
+                    .header("Authorization", format!("Bearer {}", token.expose()))
+            },
+            &stand.cancel,
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 200);
+    assert!(answer.earlier_copy_may_have_run);
 }

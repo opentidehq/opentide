@@ -32,6 +32,7 @@ use super::meaning::tables::shapes::shape_step;
 use super::meaning::tables::{at_row, on_row, step, where_at, where_rows};
 use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled, found, kept_as, test};
+use super::projected::covers_project;
 use super::scalar::Row;
 use super::tree::{Does, Expr, Stage};
 use super::types::{Table, Type};
@@ -625,6 +626,7 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
     match of.is {
         Does::Where(Some(e)) => covers_where(q, t, e),
         Does::Extend(items) => covers_extend(q, t, items@),
+        Does::Project(items) => covers_project(q, t, items@),
         Does::Where(None) | Does::Serialize | Does::Reorder | Does::Render => true,
         _ => false,
     }
@@ -1011,6 +1013,149 @@ pub(in crate::kql) proof fn lemma_past_room(
     ) by {
         assert(covers_stages(q, t, of, n));
         assert(carries(k, from, after, to, q, t, after_stages(q, t, of, n)));
+    }
+}
+
+/// Whether one of some stages makes rows of a list.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn expands(of: Seq<Stage>) -> bool {
+    exists|i: int| 0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply)
+}
+
+pub(in crate::kql) proof fn lemma_expands(of: Seq<Stage>, i: int)
+    requires
+        0 <= i < of.len(),
+        of[i].is is Expand || of[i].is is Apply,
+    ensures
+        expands(of),
+{
+    reveal(expands);
+}
+
+/// Of such stages nothing is covered yet.
+pub(in crate::kql) proof fn lemma_not_covered(
+    k: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Stage>,
+)
+    requires
+        expands(of),
+    ensures
+        walks_stages(k, from, after, to, of),
+{
+    reveal(expands);
+    let i = choose|i: int|
+        0 <= i < of.len() && ((#[trigger] of[i]).is is Expand || of[i].is is Apply);
+    assert forall|q: Asked, w: World, t: Tabled|
+        #![trigger works(k, from, q, t), sees(q, w)]
+        works(k, from, q, t) && sees(q, w) && covers_stages(q, t, of, of.len()) implies carries(
+        k,
+        from,
+        after,
+        to,
+        q,
+        t,
+        after_stages(q, t, of, of.len()),
+    ) by {
+        assert(covers_stage(q, after_stages(q, t, of, i as nat), of[i]));
+    }
+}
+
+/// What the loop over the stages keeps: the first `n` are walked, or one of all of them
+/// makes rows of a list and nothing is said of any.
+#[verifier::opaque]
+pub(in crate::kql) open spec fn so_far(
+    before: Kql,
+    from: Table,
+    after: Kql,
+    to: Table,
+    of: Seq<Stage>,
+    n: nat,
+    lists: bool,
+) -> bool {
+    if lists {
+        expands(of)
+    } else {
+        walks_first(before, from, after, to, of, n)
+    }
+}
+
+pub(in crate::kql) proof fn lemma_begun(k: Kql, table: Table, of: Seq<Stage>, lists: bool)
+    requires
+        lists ==> expands(of),
+    ensures
+        so_far(k, table, k, table, of, 0, lists),
+{
+    reveal(so_far);
+    lemma_no_stage(k, table, of);
+}
+
+/// One stage more, with what was too large before it put back after it.
+pub(in crate::kql) proof fn lemma_one_more(
+    k: Kql,
+    from: Table,
+    mid: Kql,
+    between: Table,
+    clean: Kql,
+    done: Kql,
+    after: Kql,
+    to: Table,
+    of: Seq<Stage>,
+    n: nat,
+    lists: bool,
+)
+    requires
+        n < of.len(),
+        so_far(k, from, mid, between, of, n, lists),
+        mid.work < super::MOST_WORK,
+        clean.work == mid.work,
+        clean.s.follows() == mid.s.follows(),
+        clean.s.named() == mid.s.named(),
+        clean.s.large().len() == 0,
+        after.work == done.work,
+        after.s.follows() == done.s.follows(),
+        after.s.named() == done.s.named(),
+        after.s.large() == mid.s.large() + done.s.large(),
+        !lists ==> walks_stage(clean, between, done, to, of[n as int]),
+    ensures
+        so_far(k, from, after, to, of, n + 1, lists),
+{
+    reveal(so_far);
+    if !lists {
+        lemma_marks_back(mid, clean, between, done, to, after, of[n as int]);
+        lemma_one_stage(k, from, mid, between, after, to, of, n);
+    }
+}
+
+/// Where the loop ends, for want of room or of stages.
+pub(in crate::kql) proof fn lemma_ended(
+    k: Kql,
+    from: Table,
+    after: Kql,
+    last: Table,
+    to: Table,
+    of: Seq<Stage>,
+    n: nat,
+    lists: bool,
+)
+    requires
+        n <= of.len(),
+        so_far(k, from, after, last, of, n, lists),
+        n == of.len() || after.work >= super::MOST_WORK,
+        last.copies.keeps_none() ==> to == last,
+    ensures
+        walks_stages(k, from, after, to, of),
+{
+    reveal(so_far);
+    if lists {
+        lemma_not_covered(k, from, after, to, of);
+    } else {
+        if n < of.len() {
+            lemma_past_room(k, from, after, last, of, n);
+        }
+        lemma_all_stages(k, from, after, last, to, of);
     }
 }
 

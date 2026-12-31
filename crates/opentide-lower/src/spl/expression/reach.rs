@@ -148,6 +148,7 @@ pub(in crate::spl) proof fn lemma_reach_parts(on: On, of: Expr)
             Says::Minus(a) => told_reach(on, *a) && negates(told_made(on, *a)),
             Says::Xor(a, b) => told_reach(on, *a) && told_reach(on, *b),
             Says::Compare(_, _, a, b) => told_reach(on, *a) && told_reach(on, *b),
+            Says::Among(a, _) | Says::AmongMacro(a, _) | Says::Like(a, _) => told_reach(on, *a),
             _ => true,
         },
 {
@@ -155,7 +156,7 @@ pub(in crate::spl) proof fn lemma_reach_parts(on: On, of: Expr)
     reveal(told_reach);
 }
 
-/// The same of the operands of `AND`, `OR` and a chain.
+/// The same of the operands of `AND`, `OR`, `IN` and a chain.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_reach_part(on: On, of: Expr, i: int)
     requires
@@ -164,6 +165,7 @@ pub(in crate::spl) proof fn lemma_reach_part(on: On, of: Expr, i: int)
         match of.says {
             Says::All(parts) => 0 <= i < parts@.len() ==> told_reach(on, parts@[i]),
             Says::Any(parts) => 0 <= i < parts@.len() ==> told_reach(on, parts@[i]),
+            Says::Among(_, items) => 0 <= i < items@.len() ==> told_reach(on, items@[i]),
             Says::Chain(first, rest) => told_reach(on, *first) && chain_reached(on, *first, rest@)
                 && (0 <= i < rest@.len() ==> told_reach(on, rest@[i].1)),
             _ => true,
@@ -180,6 +182,11 @@ pub(in crate::spl) proof fn lemma_reach_part(on: On, of: Expr, i: int)
         Says::Any(parts) => {
             if 0 <= i < parts@.len() {
                 assert(in_reach(on, parts@[i]));
+            }
+        },
+        Says::Among(_, items) => {
+            if 0 <= i < items@.len() {
+                assert(in_reach(on, items@[i]));
             }
         },
         Says::Chain(_, rest) => {

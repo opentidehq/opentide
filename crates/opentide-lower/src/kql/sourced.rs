@@ -27,6 +27,7 @@ use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
 use super::Kql;
+use super::extended::all_own;
 use super::frame::{had_room, known};
 use super::meaning::tables::named::items_of;
 use super::meaning::tables::rows::{
@@ -38,6 +39,7 @@ use super::meaning::tables::{
     source, staged, step, tabled, texts_kept, workspace,
 };
 use super::meaning::{Asked, Tabled, found, kept_as};
+use super::projected::lemma_made_columns;
 use super::staged::{
     after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
     covers_stages, fits_row, gives, gives_so, in_window, is_in, lemma_gives, lemma_placed_plan,
@@ -1127,9 +1129,35 @@ proof fn lemma_same_shape(q: Asked, was: Tabled, before: Tabled, stage: Stage)
                 && is.given == made.given
         }),
 {
-    if stage.is is Extend {
-        lemma_same_types(q, was, before, stage, items_of(stage).len());
+    match stage.is {
+        Does::Extend(_) => {
+            lemma_same_types(q, was, before, stage, items_of(stage).len());
+        },
+        Does::Project(_) => {
+            lemma_same_project(q, was, before, stage);
+        },
+        _ => {},
     }
+}
+
+/// The same of a `project`.
+proof fn lemma_same_project(q: Asked, was: Tabled, before: Tabled, stage: Stage)
+    requires
+        stage.is is Project,
+        was.columns == before.columns,
+        was.open == before.open,
+        was.stored == before.stored,
+        was.given == before.given,
+        all_own(items_of(stage)),
+    ensures
+        ({
+            let (is, made) = (shape_step(q, was, stage), after_stage(q, before, stage));
+            is.columns == made.columns && is.open == made.open && is.stored == made.stored
+                && is.given == made.given
+        }),
+{
+    lemma_same_types(q, was, before, stage, items_of(stage).len());
+    lemma_made_columns(q, before, stage);
 }
 
 /// What the stages make of the table is what the pipeline gives.

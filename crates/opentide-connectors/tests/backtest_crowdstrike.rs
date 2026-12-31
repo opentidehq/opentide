@@ -889,6 +889,45 @@ async fn a_job_that_counted_what_it_sent_is_not_truncated() {
 
 // --- partial and cancelled jobs -----------------------------------------------
 
+/// What `tracing` logged on this thread at WARN or above.
+#[derive(Clone, Default)]
+struct Warned(Arc<Mutex<Vec<String>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warned {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if *event.metadata().level() <= tracing::Level::WARN {
+            self.0.lock().unwrap().push(format!("{event:?}"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stop_is_warned_about_only_when_it_fails() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    for (status, warnings) in [(204, 0), (404, 0), (400, 1)] {
+        let stand = Stand::new().await;
+        Mock::given(method("DELETE"))
+            .and(path_regex(POLLS))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&stand.server)
+            .await;
+        stand.job("cancelled").await;
+        let warned = Warned::default();
+        let _guard =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(warned.clone()));
+        stand
+            .backtester()
+            .rows(
+                stand.cx(),
+                &rows_request("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z"),
+            )
+            .await
+            .unwrap();
+        let warned = warned.0.lock().unwrap();
+        assert_eq!(warned.len(), warnings, "{status}: {warned:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_job_the_tenant_cancelled_keeps_its_events_says_partial_and_is_stopped() {
     let stand = Stand::new().await;

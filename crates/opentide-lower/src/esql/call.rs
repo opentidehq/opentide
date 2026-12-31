@@ -6,14 +6,15 @@ use opentide_core::ByteSpan;
 use opentide_esql::reading::{Call, Expr, Kind, Says};
 use opentide_mir::Kind as Is;
 
-use super::arithmetic::within_32_bits;
+use super::arithmetic::{whole_or, within_32_bits};
 #[cfg(verus_keep_ghost)]
 use super::call_proof::{
     given_type, gives_list, gives_maybe_list, gives_scalars, gives_term, gives_terms, is_call,
     is_mark, lemma_box_shape, lemma_boxed_gives, lemma_call_gives, lemma_first_known_prefix,
-    lemma_plain_box, lemma_row_call, lemma_row_called, lemma_same_term, lemma_scalar_box,
-    lemma_term_over, lemma_test_over, lemma_word_of_cut, read_ty, reads_event, row_keys, row_worth,
-    takes_every, types_of, word_of,
+    lemma_over_under, lemma_plain_box, lemma_row_bound, lemma_row_call, lemma_row_called,
+    lemma_same_term, lemma_scalar_box, lemma_term_over, lemma_test_over, lemma_word_of_cut,
+    read_ty, reads_event, row_bare, row_keys, row_worth, row_worth_under, takes_every, types_of,
+    word_of,
 };
 #[cfg(verus_keep_ghost)]
 use super::case_proof::{first_known, lemma_first_known_push};
@@ -331,8 +332,8 @@ impl Lower<'_> {
         }
     }
 
-    /// A call of a function whose row is a call that reads each argument once. Nothing is
-    /// held or converted around it as `filled` does, for neither is needed.
+    /// A call of a function of [`row_called`]. Nothing is converted around it as `filled`
+    /// does, for that is not needed.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
@@ -345,7 +346,7 @@ impl Lower<'_> {
         let values = self.values(args, stands);
         proof_decl! { let ghost given = values@; }
         let (gives, filled) = match rows().row("function", function) {
-            Some(row) => (type_word(gives_of(row)), row_over(row, &values)),
+            Some(row) => (type_word(gives_of(row)), row_holding(row, &values)),
             None => ("", None),
         };
         let ty = Ty::read(gives);
@@ -428,6 +429,20 @@ impl Lower<'_> {
             && let Some(as_it_is) = self.already_whole(&args[0])
         {
             return as_it_is;
+        }
+        if (name == "ceil" || name == "floor")
+            && args.len() == 1
+            && matches!(args[0].ty, Ty::Unknown)
+            && !args[0].one
+        {
+            let (of, held) = held_one(&args[0]);
+            if let Some(made) = filled_with(row, &of) {
+                return Val {
+                    term: bound(whole_or(of.term, made), held),
+                    ty: Ty::Unknown,
+                    one: false,
+                };
+            }
         }
         if (name == "mv_min" || name == "mv_max")
             && args.len() == 1
@@ -671,6 +686,9 @@ fn is_row_called(name: &str, args: usize) -> bool {
         reveal_strlit("left");
         reveal_strlit("mv_concat");
         reveal_strlit("concat");
+        reveal_strlit("signum");
+        reveal_strlit("mv_avg");
+        reveal_strlit("right");
     }
     args == 1
         && (name == "acos"
@@ -690,8 +708,15 @@ fn is_row_called(name: &str, args: usize) -> bool {
             || name == "md5"
             || name == "sha1"
             || name == "sha256"
-            || name == "mv_count")
-        || args == 2 && (name == "atan2" || name == "pow" || name == "left" || name == "mv_concat")
+            || name == "mv_count"
+            || name == "signum"
+            || name == "mv_avg")
+        || args == 2
+            && (name == "atan2"
+                || name == "pow"
+                || name == "left"
+                || name == "mv_concat"
+                || name == "right")
         || args >= 1 && name == "concat"
 }
 
@@ -938,6 +963,7 @@ fn holes_of(args: &[Val]) -> Vec<Given> {
 #[verus_spec(r =>
     ensures
         r matches Some(term) ==> row_worth(row.says(), args@, term),
+        r matches Some(term) ==> row_worth_under(row.says(), args@, term),
         r is Some ==> match row.says().lowers {
             LowersSays::Term(t) | LowersSays::Test(t) => takes_every(t, args@.len()),
             _ => false,
@@ -952,7 +978,10 @@ pub(super) fn row_over(row: &Row, args: &[Val]) -> Option<Term> {
                 return None;
             }
             let of = Term::from_json(row.fill(&holes)?);
-            proof! { lemma_term_over(row.says(), template.formal(), args@, holes@, of); }
+            proof! {
+                lemma_term_over(row.says(), template.formal(), args@, holes@, of);
+                lemma_over_under(row.says(), args@, holes@, None, of);
+            }
             Some(of)
         }
         Lowers::Test(template) => {
@@ -962,11 +991,65 @@ pub(super) fn row_over(row: &Row, args: &[Val]) -> Option<Term> {
             let test = Predicate::from_json(row.fill(&holes)?);
             proof_decl! { let ghost asked = test; }
             let of = Term::bool(test);
-            proof! { lemma_test_over(row.says(), template.formal(), args@, holes@, asked, of); }
+            proof! {
+                lemma_test_over(row.says(), template.formal(), args@, holes@, asked, of);
+                lemma_over_under(row.says(), args@, holes@, Some(asked), of);
+            }
             Some(of)
         }
         _ => None,
     }
+}
+
+/// The same arguments once more.
+#[verus_spec(r =>
+    ensures
+        r@.len() == args@.len(),
+        forall|i: int| 0 <= i < args@.len() ==> (#[trigger] r@[i]).term.formal() == args@[i].term.formal(),
+)]
+fn again_each(args: &[Val]) -> Vec<Val> {
+    let mut again: Vec<Val> = Vec::with_capacity(args.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            again@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] again@[j]).term.formal() == args@[j].term.formal(),
+        decreases args@.len() - i,
+    ))]
+    while i < args.len() {
+        again.push(args[i].again());
+        i += 1;
+    }
+    again
+}
+
+/// [`row_over`] of a row that may write an argument several times: a large one is held.
+#[verus_spec(r =>
+    ensures
+        r matches Some(term) ==> row_worth(row.says(), args@, term),
+        r matches Some(term) ==> row_bare(row.says(), term),
+)]
+fn row_holding(row: &Row, args: &[Val]) -> Option<Term> {
+    let again = match &row.lowers {
+        Lowers::Term(template) => writes_again(template, args.len(), true),
+        Lowers::Test(template) => writes_again(template, args.len(), true),
+        _ => false,
+    };
+    if !again {
+        return row_over(row, args);
+    }
+    let again = again_each(args);
+    proof_decl! { let ghost copy = again@; }
+    let (now, held) = held(again);
+    let body = row_over(row, &now)?;
+    proof_decl! {
+        let ghost inner = body;
+        let ghost around = held@;
+    }
+    let r = bound(body, held);
+    proof! { lemma_row_bound(row.says(), args@, copy, now@, around, inner, r); }
+    Some(r)
 }
 
 /// A row's template over one argument, where it fits.
@@ -1093,7 +1176,6 @@ mod tests {
     use super::{
         Given, Lowers, Repeats, Term, Ty, is_row_called, maps, takes_all, under, uppercase,
     };
-    use crate::fill::writes_again;
     use crate::words::{Depends, OnFailure};
 
     /// The names that stand between double quotes and `@`, as the meaning and
@@ -1213,12 +1295,12 @@ mod tests {
     }
 
     /// What `rows` claims of the functions of `row_called` (`fits_call::plain_function`),
-    /// and that `row_call` may write the row alone: nothing is held, converted or taken
-    /// from a list around it.
+    /// and that the row is all that `row_call` writes, but for a large argument that it
+    /// holds around the row (`row_holding`): nothing is converted or taken from a list.
     #[test]
     fn the_row_of_a_proved_call_is_a_call() {
         let names = names_in(spec_fn(include_str!("fits_call.rs"), "row_called"));
-        assert_eq!(names.len(), 23);
+        assert_eq!(names.len(), 26);
         let fixed = fixed_types();
         for name in &names {
             let args = (1..=2).find(|n| is_row_called(name, *n)).expect("a call");
@@ -1228,7 +1310,6 @@ mod tests {
             };
             assert!(crate::told::filled::is_tidy(template), "{name}");
             assert!(row.absent.is_none() && row.takes.is_empty(), "{name}");
-            assert!(!writes_again(template, args, true), "{name}");
             assert!(takes_all(template, args), "{name}");
             let gives = row.gives.as_deref().unwrap_or_default();
             assert!(says_one(gives), "{name}");
@@ -1244,7 +1325,6 @@ mod tests {
                 })
                 .collect();
             let filled = Term::from_json(row.fill(&holes).expect("each hole is filled"));
-            assert!(under(filled.draft(), "call").is_some(), "{name}");
             assert!(!maps(&filled), "{name}");
             for key in ["row", "const", "field", "bool"] {
                 assert!(under(filled.draft(), key).is_none(), "{name}: {key}");

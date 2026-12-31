@@ -59,12 +59,12 @@ impl Lowering<'_> {
             ("like", [left, right]) => {
                 let tested = self.value(left, table);
                 let pattern = self.value(right, table);
-                Made::Test(self.like(&tested, &pattern)?)
+                Made::Test(tested.like(pattern.literal()?))
             }
             ("in", [tested, values @ ..]) if !values.is_empty() => {
                 let tested = self.value(tested, table);
-                let values = values.iter().map(|v| self.value(v, table)).collect();
-                Made::Test(self.one_of(of.at.span, &tested, values))
+                let values: Vec<Val> = values.iter().map(|v| self.value(v, table)).collect();
+                Made::Test(self.one_of(of.at.span, &tested, &values))
             }
             ("isnum" | "isstr" | "isint", [of]) => {
                 let made = self.value(of, table);

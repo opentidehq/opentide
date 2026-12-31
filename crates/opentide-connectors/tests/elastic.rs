@@ -1577,3 +1577,68 @@ fn a_staging_copy_is_deleted_only_when_it_is_proven_opentides() {
         assert_eq!(sent, expected);
     }
 }
+
+/// A read answered with another rule, marker and all, is not the rule to
+/// delete.
+#[test]
+fn a_retire_read_answered_with_another_rule_deletes_nothing() {
+    let other = serde_json::json!({"rule_id": "another", "tags": ["opentide"], "immutable": false});
+    let (outcome, sent) = retire(STAGED, &(200, other.to_string()), &(200, "{}".to_owned()));
+    let error = outcome.unwrap_err();
+    assert!(
+        format!("{error:?}").contains("is not that rule"),
+        "{error:?}"
+    );
+    assert_eq!(sent.len(), 1, "{sent:?}");
+}
+
+/// A KQL query of `limit` rows against a Kibana whose preview raised `alerts`:
+/// whether the rows are said to be truncated.
+fn kuery_truncated(limit: usize, alerts: usize) -> bool {
+    use wiremock::matchers::path_regex;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let server = runtime.block_on(wiremock::MockServer::start());
+    let hits = vec![serde_json::json!({"_source": {"n": 1}}); alerts];
+    let found = serde_json::json!({
+        "timed_out": false,
+        "hits": {"total": {"value": alerts}, "hits": hits},
+    });
+    let previewed = serde_json::json!({"previewId": "p-1", "logs": [], "isAborted": false});
+    for (route, answer) in [("/rules/preview$", previewed), ("/_search$", found)] {
+        runtime.block_on(
+            wiremock::Mock::given(path_regex(route))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(answer))
+                .mount(&server),
+        );
+    }
+    let (tenant, http) = stand_tenant(&server.uri());
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let cx = opentide_connectors::connector::TenantContext {
+        tenant: &tenant,
+        http: &http,
+        cancel: &cancel,
+    };
+    let inputs = fixture("elastic");
+    let mut request = QueryRequest::new(
+        "process.name: cmd.exe",
+        "",
+        window(inputs.get("query").unwrap().get("window").unwrap()),
+    );
+    request.language = "kuery".into();
+    request.limit = limit;
+    let outcome = runtime
+        .block_on(Elastic.run(cx, &request, &setup_index()))
+        .unwrap();
+    assert_eq!(outcome.rows.len(), limit.min(alerts));
+    outcome.truncated
+}
+
+/// Truncated where the preview raised more than the rows asked for, or where
+/// it stopped at its own maximum below what was asked.
+#[test]
+fn a_kql_preview_is_truncated_only_where_rows_may_be_missing() {
+    assert!(!kuery_truncated(2, 2));
+    assert!(kuery_truncated(2, 3));
+    assert!(!kuery_truncated(2000, 0));
+    assert!(kuery_truncated(2000, elastic::MAX_PREVIEW_ALERTS));
+}

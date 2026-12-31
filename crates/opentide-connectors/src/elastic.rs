@@ -5547,4 +5547,26 @@ mod tests {
         assert_eq!(found(true), Vec::<String>::new());
         assert_eq!(found(false), ["actions[1].frequency"]);
     }
+
+    /// What a type change that may not delete says: a delete's own refusal,
+    /// production's "held until the merge", or the change's other refusals.
+    #[test]
+    fn a_kept_rule_says_why_in_its_operations_words() {
+        let warned = |operation, why| {
+            let request = DeployRequest::new("r-1".to_owned(), operation, Vec::new());
+            kept_rule(&request, "lab", why).message
+        };
+        let delete = warned(Operation::Delete, delete::Refusal::Production);
+        assert!(delete.starts_with("nothing was sent: rule r-1"), "{delete}");
+        let held = warned(Operation::Update, delete::Refusal::Production);
+        assert!(
+            held.starts_with("the type change of rule r-1 on tenant \"lab\" is held"),
+            "{held}"
+        );
+        let other = warned(Operation::Update, delete::Refusal::Shared);
+        assert!(
+            other.starts_with("nothing was sent: Kibana changes a rule's type"),
+            "{other}"
+        );
+    }
 }

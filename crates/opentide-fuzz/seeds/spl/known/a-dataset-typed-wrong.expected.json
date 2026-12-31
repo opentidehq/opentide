@@ -1,0 +1,29 @@
+{
+  "at": [],
+  "complete": [],
+  "answer": {
+    "setting": {
+      "platform": "",
+      "profile": "file"
+    },
+    "text": "| datamodel Network_Traffic All_Trafic search",
+    "diagnostics": [
+      {
+        "code": "spl_unknown_datamodel",
+        "severity": "error",
+        "range": "0:12-0:38",
+        "message": "`All_Trafic` is not a dataset of the CIM Network_Traffic data model; did you mean `All_Traffic`?",
+        "suggestion": "Network_Traffic All_Traffic"
+      }
+    ],
+    "tokens": [
+      "0:0-0:1 operator.pipe",
+      "0:2-0:11 keyword",
+      "0:12-0:27 variable",
+      "0:28-0:38 variable",
+      "0:39-0:45 keyword"
+    ],
+    "at": [],
+    "complete": []
+  }
+}

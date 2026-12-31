@@ -585,6 +585,23 @@ spec fn elements_of(all: Seq<Element>) -> Map<Text, Text>
     }
 }
 
+/// Such a name is that of an element that is gone through.
+proof fn lemma_an_element(all: Seq<Element>, name: Text) -> (j: int)
+    requires
+        elements_of(all).contains_key(name),
+    ensures
+        0 <= j < all.len(),
+        all[j].name@ == name,
+        all[j].element@ == elements_of(all)[name],
+    decreases all.len(),
+{
+    if all.last().name@ == name {
+        all.len() - 1
+    } else {
+        lemma_an_element(all.drop_last(), name)
+    }
+}
+
 /// The names that stand for elements are those that are gone through.
 proof fn lemma_around(cols: Columns, at: int)
     requires
@@ -769,31 +786,36 @@ impl Columns {
     /// Whether another name of the query stands for the element of this name.
     #[verus_spec(r =>
         ensures
-            !r ==> forall|other: Text| #[trigger] self.layout().elements.contains_key(other) && other != name@
-                ==> self.layout().elements[other] != name@,
+            r == !(forall|other: Text| #[trigger] self.layout().elements.contains_key(other) && other != name@
+                ==> self.layout().elements[other] != name@),
     )]
     fn taken(&self, name: &str) -> bool {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= self.elements@.len(),
-                forall|other: Text| #[trigger] elements_of(self.elements@.take(i as int)).contains_key(other) && other != name@
-                    ==> elements_of(self.elements@.take(i as int))[other] != name@,
+                forall|j: int| 0 <= j < i && (#[trigger] self.elements@[j]).name@ != name@
+                    && self.elements@[j].element@ == name@
+                    ==> self.layout().elements[self.elements@[j].name@] != name@,
             decreases self.elements@.len() - i
         ))]
         while i < self.elements.len() {
-            if self.elements[i].element.as_str() == name && self.elements[i].name.as_str() != name {
+            let other = self.elements[i].name.as_str();
+            // The last element of a name is the one that it stands for.
+            let element = self.element(other).unwrap_or(other);
+            proof! { lemma_named_element(self.elements@, i as int); }
+            if other != name && self.elements[i].element.as_str() == name && element == name {
                 return true;
-            }
-            proof! {
-                let to = self.elements@.take(i + 1);
-                assert(to.drop_last() =~= self.elements@.take(i as int));
-                assert(to.last() == self.elements@[i as int]);
-                assert(elements_of(to) == elements_of(to.drop_last()).insert(to.last().name@, to.last().element@));
             }
             i += 1;
         }
-        proof! { assert(self.elements@.take(i as int) =~= self.elements@); }
+        proof! {
+            assert forall|other: Text| #[trigger] self.layout().elements.contains_key(other) && other != name@
+                implies self.layout().elements[other] != name@ by {
+                let j = lemma_an_element(self.elements@, other);
+                assert(self.elements@[j].name@ == other);
+            }
+        }
         false
     }
 
@@ -1303,5 +1325,72 @@ impl<'q> Lowerer<'q> {
             );
         }
         flow.plan
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::{list, object, text};
+
+    /// A plan is deep from the 21st plan that nests in one, through whichever member
+    /// a node holds what is under it.
+    #[test]
+    fn a_plan_is_deep_past_twenty_plans_in_one_another() {
+        for member in ["input", "left", "right", "plan", "inputs"] {
+            let over = |below: Json| {
+                let below = if member == "inputs" {
+                    list(vec![below])
+                } else {
+                    below
+                };
+                object(vec![(member, below)])
+            };
+            let nested = |plans: usize| (1..plans).fold(text("events"), |under, _| over(under));
+            assert!(!deep(&nested(PLANS)), "{member}");
+            assert!(deep(&nested(PLANS + 1)), "{member}");
+        }
+    }
+
+    /// What a module of no stages says it lost of this query's outline.
+    fn lost(query: &str) -> String {
+        let profile = profile().unwrap_or_else(|e| panic!("{e}"));
+        let (tree, _) = opentide_cql::parser::parse(query);
+        let mut session = Session::new(profile, query);
+        outline(&mut session, &tree);
+        let lowered = session
+            .finish(Plan::source(&[SOURCE.to_owned()]))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        lowered.gave_up.unwrap_or_default()
+    }
+
+    /// The outline is what a module is held to: a lowering that lost a part of one of
+    /// these would give up and say which.
+    #[test]
+    fn the_outline_has_each_stage_and_connective() {
+        for (query, says) in [
+            ("a=1", "the draft has no `a=1`"),
+            ("[count()]", "the draft has no `[count()]`"),
+            ("a=1 b=2", "the draft does not keep `a=1 b=2`"),
+            ("a=1 or b=2", "the draft does not keep `a=1 or b=2`"),
+            ("not a=1", "the draft does not keep `not a=1`"),
+            (
+                "!in(a, values=[1])",
+                "the draft does not keep `!in(a, values=[1])`",
+            ),
+        ] {
+            assert_eq!(lost(query), says);
+        }
+    }
+
+    /// In a subquery, `[...]` is the list of an aggregation and no stage of its own.
+    #[test]
+    fn a_list_of_functions_in_a_subquery_is_no_stage() {
+        let profile = profile().unwrap_or_else(|e| panic!("{e}"));
+        let query = "groupBy(a, function={[count(), sum(b)]})";
+        let (tree, _) = opentide_cql::parser::parse(query);
+        let mut session = Session::new(profile, query);
+        outline(&mut session, &tree);
+        assert_eq!(session.outline().stages, [(0, query.len())]);
     }
 }

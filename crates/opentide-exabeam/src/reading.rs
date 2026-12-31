@@ -397,4 +397,45 @@ mod tests {
         }
         assert_eq!((depth, part.says), (DEEPEST + 1, Says::Deep));
     }
+
+    #[test]
+    fn each_comparison_sign_is_read_as_itself() {
+        for (query, parts) in [
+            ("a > 1", r#"a Gt One("1")"#),
+            ("a >= 1", r#"a Ge One("1")"#),
+            ("a < 1", r#"a Lt One("1")"#),
+            ("a <= 1", r#"a Le One("1")"#),
+        ] {
+            assert_eq!(line(&of(query)), parts, "{query}");
+        }
+    }
+
+    /// `AND` and `OR` count towards the depth as `NOT` does: a chain that
+    /// alternates them is cut at the same place.
+    #[test]
+    fn alternating_connectives_are_cut_at_the_same_depth() {
+        let levels = DEEPEST + 8;
+        for (first, second) in [("OR", "AND"), ("AND", "OR")] {
+            let mut query = String::new();
+            for level in 0..levels {
+                let joined = if level % 2 == 0 { first } else { second };
+                query.push_str(&format!("\"a\" {joined} ("));
+            }
+            query.push_str("\"b\"");
+            query.push_str(&")".repeat(levels));
+            let mut part = of(&query);
+            let mut depth = 0;
+            loop {
+                part = match part.says {
+                    Says::Or(mut parts) => parts.pop().unwrap(),
+                    Says::And(mut links) => links.pop().unwrap().part,
+                    says => {
+                        assert_eq!((depth, says), (DEEPEST + 1, Says::Deep), "{first}");
+                        break;
+                    }
+                };
+                depth += 1;
+            }
+        }
+    }
 }
