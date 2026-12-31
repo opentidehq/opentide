@@ -5726,6 +5726,34 @@
     "ids": ["a"]
   },
   {
+    "name": "operator: two lists that share a value are not equal",
+    "query": "index=main | where split(a, \",\")=split(b, \",\")",
+    "covers": ["command::search", "command::where", "eval::split"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: two lists are equal where they have the same texts in the same order",
+    "events": [
+      {"fields": {"index": "main", "a": "a,b", "b": "b,c"}},
+      {"fields": {"index": "main", "a": "a,b", "b": "a,b"}},
+      {"fields": {"index": "main", "a": "a,b", "b": "b,a"}},
+      {"fields": {"index": "main", "a": "a", "b": "a"}},
+      {"fields": {"index": "main", "a": "a,b", "b": "a"}}
+    ],
+    "ids": ["b", "d", "e"]
+  },
+  {
+    "name": "operator: a field that coalesce picks is compared as a field",
+    "query": "index=main | eval x=substr(s, 1, 1) | where coalesce(x, \"0\")>3",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment", "eval::substr", "eval::coalesce"],
+    "says": "hand",
+    "source": "rows by hand, from the rule measured on Splunk 10.6.1 in the #5244 comparison of expressions: a field that holds a number is compared as one",
+    "events": [
+      {"fields": {"index": "main", "s": "51"}},
+      {"fields": {"index": "main", "s": "29"}},
+      {"fields": {"index": "main", "s": "9"}}
+    ],
+    "ids": ["a", "c"]
+  },
+  {
     "name": "the host fails on a regular expression that is not read",
     "query": "index=main | where match(b, \"\\p{Greek}+\") OR a=\"k\"",
     "covers": ["eval::match", "command::where"],

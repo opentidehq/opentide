@@ -2,7 +2,7 @@
 
 #[cfg(verus_keep_ghost)]
 use super::sides::told_both;
-use super::sides::{Ask, compared_as, plainly_asked, weighed};
+use super::sides::{Ask, by_lists, compared_as, plainly_asked, weighed};
 #[cfg(verus_keep_ghost)]
 use super::{Meant, compare_holds, cut_free};
 use super::{Val, constant, is, parts};
@@ -161,6 +161,10 @@ impl Lowering<'_> {
             Ask::Either
         };
         let equality = matches!(sign, Sign::Eq | Sign::Ne);
+        if equality && left.list && right.list {
+            // Two lists are equal where they are the same, never where they share a value.
+            return by_lists(sign, ask, left, right);
+        }
         let how = if equality && !matches!(ask, Ask::Numbers) {
             Elements::Any
         } else {

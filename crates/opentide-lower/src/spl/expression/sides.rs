@@ -1598,7 +1598,7 @@ impl Val {
     }
 
     /// Whether it can only be a text that is written or made.
-    #[verus_spec]
+    #[verus_spec(r => ensures r == (may_be_text(*self) && !self.types.field && !may_be_number(*self)))]
     pub(super) fn only_text(&self) -> bool {
         self.textual() && !self.types.field && !self.numeric()
     }
@@ -1887,12 +1887,20 @@ pub(super) fn weighed(sign: Sign, left: &Val, right: &Val) -> Predicate {
     let ask = asks(left, right);
     let equality = matches!(sign, Sign::Eq | Sign::Ne);
     if matches!(ask, Ask::Never) {
-        let r = Predicate::literal(Truth::False);
+        // Beside the comparison, for a part that is in no condition is lost to the module.
+        let sides = compared_as(sign, Ask::Texts, Elements::Single, left, right);
+        let never = Predicate::literal(Truth::False);
+        proof_decl! { let ghost (x, y) = (sides, never); }
+        let both = vec![never, sides];
+        proof! { assert(both@ =~= seq![y, x]); }
+        let r = Predicate::all(both);
         proof! {
             assert forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger] told_both(*left, *right, w, at, a, b)
                 implies true_when(w, r, at, compare_holds(sign, a, b)) by {
+                let h = says_of(w, sign, Some(As::Str), Elements::Single, side(a), side(b));
                 lemma_says_never(sign, *left, *right, w, at, a, b);
                 lemma_literal_tells(w, Truth::False, at);
+                lemma_both(w, at, r, y, x, false, h);
             }
         }
         return r;
@@ -1931,19 +1939,27 @@ pub(super) fn weighed(sign: Sign, left: &Val, right: &Val) -> Predicate {
     by_lists(sign, ask, left, right)
 }
 
+verus! {
+
+/// Whether the types of two sides, of which one may be a list, settle how `=` compares them.
+pub(super) open spec fn lists_settled(sign: Sign, ask: Ask, left: Val, right: Val) -> bool {
+    &&& is_plain(sign, left, right)
+    &&& sign is Eq || sign is Ne
+    &&& left.list || right.list
+    &&& ask == asked_by(left, right)
+    &&& ask is Texts || ask is Either
+}
+
+} // verus!
+
 /// `=` and `!=` where a side may be a list.
 #[verus_spec(r =>
-    requires
-        is_plain(sign, *left, *right),
-        sign is Eq || sign is Ne,
-        left.list || right.list,
-        ask == asked_by(*left, *right),
-        ask is Texts || ask is Either,
     ensures
-        forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger] told_both(*left, *right, w, at, a, b)
+        lists_settled(sign, ask, *left, *right) ==> forall|w: World, at: Scope, a: Meant, b: Meant|
+            #[trigger] told_both(*left, *right, w, at, a, b)
             ==> true_when(w, r, at, compare_holds(sign, a, b)),
 )]
-fn by_lists(sign: Sign, ask: Ask, left: &Val, right: &Val) -> Predicate {
+pub(super) fn by_lists(sign: Sign, ask: Ask, left: &Val, right: &Val) -> Predicate {
     let text = compared_as(sign, Ask::Texts, Elements::Any, left, right);
     let single = compared_as(sign, ask, Elements::Single, left, right);
     proof_decl! { let ghost (x, y) = (text, single); }
@@ -1956,8 +1972,8 @@ fn by_lists(sign: Sign, ask: Ask, left: &Val, right: &Val) -> Predicate {
         proof_decl! { let ghost (m, n) = (many, few); }
         let r = if_several(left, many, few);
         proof! {
-            assert forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger] told_both(*left, *right, w, at, a, b)
-                implies true_when(w, r, at, compare_holds(sign, a, b)) by {
+            assert forall|w: World, at: Scope, a: Meant, b: Meant| lists_settled(sign, ask, *left, *right)
+                && #[trigger] told_both(*left, *right, w, at, a, b) implies true_when(w, r, at, compare_holds(sign, a, b)) by {
                 let h = says_of(w, sign, Some(As::Str), Elements::Any, side(a), side(b));
                 let k = says_of(w, sign, Some(converts(ask)), Elements::Single, side(a), side(b));
                 let l = says_of(w, sign, None, Elements::Whole, over_each(side(a), |v: Value| as_its_text(v)),
@@ -1973,8 +1989,8 @@ fn by_lists(sign: Sign, ask: Ask, left: &Val, right: &Val) -> Predicate {
         let which = if left.list { left } else { right };
         let r = if_several(which, text, single);
         proof! {
-            assert forall|w: World, at: Scope, a: Meant, b: Meant| #[trigger] told_both(*left, *right, w, at, a, b)
-                implies true_when(w, r, at, compare_holds(sign, a, b)) by {
+            assert forall|w: World, at: Scope, a: Meant, b: Meant| lists_settled(sign, ask, *left, *right)
+                && #[trigger] told_both(*left, *right, w, at, a, b) implies true_when(w, r, at, compare_holds(sign, a, b)) by {
                 let h = says_of(w, sign, Some(As::Str), Elements::Any, side(a), side(b));
                 let k = says_of(w, sign, Some(converts(ask)), Elements::Single, side(a), side(b));
                 let l = says_of(w, sign, None, Elements::Whole, over_each(side(a), |v: Value| as_its_text(v)),

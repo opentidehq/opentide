@@ -35,7 +35,11 @@ impl Lowering<'_> {
                 let same = self.compare(of.at.span, Sign::Eq, &a, &b);
                 let none = Term::constant(Constant::Missing);
                 let of = Term::choose(vec![(same, none)], Some(a.plain()));
-                Val::made(of, plain_kind(a.kind)).listed(a.list).into()
+                Val {
+                    types: a.types,
+                    ..Val::made(of, plain_kind(a.kind)).listed(a.list)
+                }
+                .into()
             }
             ("cidrmatch", [net, ip]) => {
                 let net = self.value(net, table);

@@ -1,6 +1,6 @@
 //! A call of a function: the profile's row, or the code of a function that has one.
 
-use super::{DEEP, Made, Val, levels, plain_kind, reads};
+use super::{DEEP, Made, Types, Val, levels, plain_kind, reads};
 #[cfg(verus_keep_ghost)]
 use super::{cut_free, is_call, made_said, value_said};
 use crate::form::{Argument, Constant, Predicate, Term};
@@ -87,6 +87,7 @@ impl Lowering<'_> {
         }
         let mut given = Vec::with_capacity(args.len());
         let mut kinds = Vec::with_capacity(args.len());
+        let mut types: Option<Types> = None;
         let mut lists = false;
         for (i, arg) in args.iter().enumerate() {
             let takes = row.takes.get(i).or(row.takes.last()).map_or("any", |t| t);
@@ -100,6 +101,7 @@ impl Lowering<'_> {
             let value = self.value(arg, table);
             lists |= value.list;
             kinds.push(value.kind);
+            types = Some(types.map_or(value.types, |t| t.or(value.types)));
             let term = match takes {
                 "time" if value.kind != Kind::Time => crate::spl::table::moment(value.term),
                 "time" => value.term,
@@ -133,7 +135,10 @@ impl Lowering<'_> {
                         Some(Kind::Str) => Kind::Str,
                         _ => Kind::Text,
                     };
-                    Val::made(of, kind).listed(lists)
+                    Val {
+                        types: types.unwrap_or(Types::of(kind)),
+                        ..Val::made(of, kind).listed(lists)
+                    }
                 }
                 _ => Val::made(of, Kind::Str),
             }
@@ -205,6 +210,7 @@ impl Lowering<'_> {
     pub(super) fn cases(&mut self, of: &Expr, args: &[Expr], table: &Table, not: bool) -> Val {
         let mut cases = Vec::new();
         let mut kinds = Vec::new();
+        let mut types: Option<Types> = None;
         let mut list = false;
         for [test, value] in args.as_chunks::<2>().0 {
             let test = self.test(test, table);
@@ -215,6 +221,7 @@ impl Lowering<'_> {
             };
             let value = self.value(value, table);
             kinds.push(plain_kind(value.kind));
+            types = Some(types.map_or(value.types, |t| t.or(value.types)));
             list |= value.list;
             cases.push((test, value.plain()));
         }
@@ -223,7 +230,10 @@ impl Lowering<'_> {
             .copied()
             .filter(|k| kinds.iter().all(|other| other == k))
             .unwrap_or(Kind::Text);
-        Val::made(Term::choose(cases, None), kind).listed(list)
+        Val {
+            types: types.unwrap_or(Types::of(kind)),
+            ..Val::made(Term::choose(cases, None), kind).listed(list)
+        }
     }
 }
 

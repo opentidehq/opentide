@@ -1468,3 +1468,22 @@ fn spl_says_which_comparison_a_row_decides() {
     };
     assert_eq!(query.get(at.start..at.end), Some("coalesce(a, 5)=\"5\""));
 }
+
+/// A comparison that Splunk never decides keeps what it compares, for a connective that is
+/// in no condition is lost to the module, which is then one box of the whole search.
+#[test]
+fn spl_keeps_the_sides_of_a_comparison_that_never_holds() {
+    let lowered = lower(
+        "spl",
+        "index=main | where if(a=\"x\" AND b=\"y\", 1, 0)=\"1\"",
+    );
+    assert!(lowered.as_drafted);
+    assert_eq!(lowered.gave_up, None);
+}
+
+/// A number after `+` is the number that is written.
+#[test]
+fn spl_keeps_a_whole_number_after_a_plus_sign_whole() {
+    let module = |query: &str| lower("spl", query).module.write();
+    assert!(!module("index=main | where isint(+5)").contains(r#""box""#));
+}

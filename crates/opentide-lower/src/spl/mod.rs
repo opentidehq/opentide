@@ -294,6 +294,8 @@ impl Lowering<'_> {
     /// Whether a part of the lowering leaves what a search is read with as it was.
     pub closed spec fn stays(self, of: Self) -> bool {
         &&& self.whole() == of.whole()
+        &&& self.negated == of.negated
+        &&& self.loose == of.loose
         &&& self.elements() == of.elements()
         &&& self.session.keeps(of.session)
         &&& self.spoken() == of.spoken()
@@ -304,6 +306,8 @@ impl Lowering<'_> {
     /// an expression that its function does not read (`Session::leave_out`).
     pub closed spec fn stays_but_aside(self, of: Self) -> bool {
         &&& self.whole() == of.whole()
+        &&& self.negated == of.negated
+        &&& self.loose == of.loose
         &&& self.elements() == of.elements()
         &&& self.session.keeps_but_aside(of.session)
         &&& self.spoken() == of.spoken()
@@ -329,12 +333,30 @@ impl Lowering<'_> {
     {
     }
 
-    /// The flags of a condition change nothing that a part of an expression keeps.
-    pub(in crate::spl) proof fn lemma_flags_aside(self, of: Self)
+    /// The flags of a condition change nothing that is asked of a part of an expression, nor
+    /// what was cut or guessed.
+    pub(in crate::spl) proof fn lemma_flags_kept(self, of: Self)
         requires
             self == (Self { loose: self.loose, negated: self.negated, ..of }),
         ensures
-            self.stays_but_aside(of),
+            self.elements() == of.elements(),
+            self.cut_parts() == of.cut_parts(),
+            self.guesses() == of.guesses(),
+            forall|table: Table, on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(table, on, w, at) == of.fits(table, on, w, at),
+    {
+    }
+
+    /// `NOT a`: a flag that is turned before a part, and turned back after it, is as it was.
+    pub(in crate::spl) proof fn lemma_flags_back(self, tested: Self, flipped: Self, start: Self)
+        requires
+            flipped == (Self { negated: !start.negated, ..start }),
+            tested.stays_but_aside(flipped),
+            self == (Self { negated: !tested.negated, ..tested }),
+        ensures
+            self.stays_but_aside(start),
+            self.cut_parts() == tested.cut_parts(),
+            self.guesses() == tested.guesses(),
     {
     }
 

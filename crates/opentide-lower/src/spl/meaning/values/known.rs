@@ -36,9 +36,9 @@ use vstd::prelude::*;
 verus! {
 
 // ---- What the proof takes of the row and of Splunk
-/// What Splunk's own answer can be: texts, numbers and conditions' values, one or
-/// several, and never a time, which Splunk has as its seconds, nor a map. A list of one
-/// value is that value.
+/// What Splunk's own answer can be: texts and numbers, one or several, and never a time,
+/// which Splunk has as its seconds, nor a map or a truth value. A list of one value is that
+/// value.
 pub open spec fn as_a_field(v: Value) -> bool {
     &&& one(v) == v
     &&& listed(v).len() <= 0x7fff_ffff_ffff_ffff

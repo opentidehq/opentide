@@ -8,6 +8,7 @@ mod arms;
 mod calls;
 mod conditions;
 mod connected;
+mod covers;
 mod lists;
 mod numbers;
 mod operators;
@@ -47,7 +48,7 @@ use crate::words::{As, Truth};
 #[cfg(verus_keep_ghost)]
 use connected::{
     is_connective, lemma_all_test, lemma_any_test, lemma_made_test, lemma_not_test,
-    lemma_part_smaller, lemma_test_said_at, lemma_test_said_stays,
+    lemma_part_smaller, lemma_test_said_asked, lemma_test_said_at, lemma_test_said_stays,
 };
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
@@ -195,7 +196,9 @@ pub(in crate::spl) open spec fn told_covered(cols: meaning::Layout, of: Expr) ->
 
 /// Whether an expression is made of the kinds that are proved: fields, numbers, texts,
 /// macros nobody gave, `AND`, `OR`, `XOR`, `NOT`, a plus sign and comparisons. Nothing is
-/// claimed of one with another kind in it (opentide#5244).
+/// claimed of one with another kind in it (opentide#5244). A box answers texts and numbers
+/// here (`as_a_field`), never a truth value, so of a macro that stands as a condition
+/// (`` where `m` ``) this says no more than that it does not hold of those.
 pub(in crate::spl) open spec fn is_covered(of: Expr) -> bool
     decreases of,
 {
@@ -369,7 +372,8 @@ verus! {
 
 /// What nothing else is known of a value of this kind: a text that is made is a text, a
 /// number a number or nothing (the meaning types nothing as a made text, `nothing()`), and a
-/// field's text, which a function may pick, any.
+/// text that may be a field's, any. A value that is picked from others has their types
+/// (`Types::or`), for `coalesce(a, "0")` may be the field `a`.
 pub(in crate::spl) open spec fn types_of(kind: Kind) -> Types {
     match kind {
         Kind::Str => Types { field: false, num: false, text: true },
@@ -406,6 +410,23 @@ impl Types {
     #[verus_spec(r => ensures r == (self.field && !self.num && !self.text))]
     pub(super) const fn only_field(self) -> bool {
         self.field && !self.num && !self.text
+    }
+
+    /// What either of two may be, as of a value that is picked from them.
+    #[verus_spec(r =>
+        ensures
+            r == (Types {
+                field: self.field || other.field,
+                num: self.num || other.num,
+                text: self.text || other.text,
+            }),
+    )]
+    pub(super) const fn or(self, other: Self) -> Self {
+        Self {
+            field: self.field || other.field,
+            num: self.num || other.num,
+            text: self.text || other.text,
+        }
     }
 
     /// What nothing else is known of a value of this kind.
@@ -672,11 +693,11 @@ impl Lowering<'_> {
 
 #[verus_verify]
 impl Lowering<'_> {
-    /// The box of a part this does not lower. Nothing is said of what it is worth: where it
-    /// is made, the lowering has told of a part that is too large.
+    /// The box of a part this does not lower. Nothing is said of what it is worth: a part that
+    /// is too large is told of, and any other is of a kind that `is_covered` leaves out.
     #[verus_verify(external_body)]
     #[verus_spec]
-    // unproved(no-promise): a part too large for a module, which `Lowered::large` says.
+    // unproved(no-promise): a part this does not lower, of which nothing is said.
     fn unknown(&self, of: &Expr, table: &Table) -> Val {
         // A box is called by what its part begins with.
         let name = match &of.says {
@@ -1020,23 +1041,21 @@ impl Lowering<'_> {
     fn not_test(&mut self, of: &Expr, one: &Expr, table: &Table) -> Predicate {
         proof_decl! { let ghost start = *self; }
         self.negated = !self.negated;
-        proof! { self.lemma_flags_aside(start); }
+        proof! { self.lemma_flags_kept(start); }
         proof_decl! { let ghost flipped = *self; }
         let inner = self.test(one, table);
         proof_decl! { let ghost tested = *self; }
         self.negated = !self.negated;
         proof! {
-            self.lemma_flags_aside(tested);
-            self.lemma_aside_trans(tested, flipped);
-            self.lemma_aside_trans(flipped, start);
+            self.lemma_flags_back(tested, flipped, start);
         }
         proof_decl! { let ghost part = inner; }
         let settled = Predicate::settle(inner);
         let r = Predicate::not(settled);
         proof! {
             if cut_free(*self, *old(self)) {
-                lemma_cut_free_chain(start, flipped, tested);
-                lemma_test_said_stays(flipped, start, *table, *one, part);
+                assert(cut_free(tested, flipped));
+                lemma_test_said_asked(flipped, start, *table, *one, part);
                 lemma_not_test(start, *table, r, *of, *one, part, settled);
             }
         }

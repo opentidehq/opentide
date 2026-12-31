@@ -347,6 +347,36 @@ pub(in crate::spl) proof fn lemma_not_test(
     }
 }
 
+/// What a test says is said of a lowering that differs in its flags alone.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_test_said_asked(
+    me: Lowering,
+    was: Lowering,
+    table: Table,
+    of: Expr,
+    r: Predicate,
+)
+    requires
+        me.elements() == was.elements(),
+        forall|t: Table, on: On, w: World, at: Scope| #[trigger]
+            me.fits(t, on, w, at) == was.fits(t, on, w, at),
+        test_said(me, table, of, r),
+    ensures
+        test_said(was, table, of, r),
+{
+    let cols = table.layout(was.elements());
+    assert forall|on: On, w: World, at: Scope| #[trigger]
+        asked(was, table, on, w, at) && told_covered(cols, of) implies true_when(
+        w,
+        r,
+        at,
+        told_truth(on, of),
+    ) by {
+        assert(me.fits(table, on, w, at) == was.fits(table, on, w, at));
+        assert(asked(me, table, on, w, at));
+    }
+}
+
 /// What is said of a part by what it is asked of is said by what stays but for what is left
 /// out.
 #[verifier::spinoff_prover]
