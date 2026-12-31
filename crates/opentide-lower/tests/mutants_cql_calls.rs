@@ -182,12 +182,15 @@ fn format_takes_a_percent_or_a_new_line_only_as_it_is_written_bare() {
 fn format_takes_the_flags_and_widths_that_a_module_can_say() {
     let query = |spec: &str| format!("x := format(\"{spec}\", field=[a])");
     for spec in ["%s", "%.3s", "%d", "%,d", "%05d", "%x", "%05x", "%05X"] {
-        assert!(!boxed(&query(spec), "format"), "{spec}");
+        // What a missing field writes is open only in a text that is computed. A number
+        // has a box beside it, for a fraction or one beyond 64 bits.
+        assert!(told(&query(spec)).contains("format_missing"), "{spec}");
     }
     for spec in [
         "%,s", "%5s", "%-s", "%5d", "%-d", "%.2d", "%,5d", "%5x", "%-x", "%.2x",
     ] {
         assert!(boxed(&query(spec), "format"), "{spec}");
+        assert!(!told(&query(spec)).contains("format_missing"), "{spec}");
     }
     // The sign counts in the width, so a number below 0 has one digit less.
     let padded = told(&query("%05d"));
