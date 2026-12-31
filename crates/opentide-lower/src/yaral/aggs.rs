@@ -309,13 +309,17 @@ impl Lowering<'_, '_> {
             Some(Agg::Percentile(first, half, Choice::of(Method::Nearest)))
         } else if name == "window.first" || name == "window.last" {
             let value = values.pop()?;
-            let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(Place::Last))]);
+            // A row without a value to sort by is neither the first nor the last.
+            let last = name == "window.last";
+            let missing = if last { Place::First } else { Place::Last };
+            let by = Order(vec![(first, Choice::of(Dir::Asc), Choice::of(missing))]);
             proof_decl! { let ghost order = by; }
             let by = Choice::of(by);
             proof! {
                 assert(order.0@.len() == 1);
                 assert(by.formal() == order.formal());
-                assert(is_order_by(by, first));
+                assert(missing == super::ended::far_side(last));
+                assert(is_order_by(by, first, last));
             }
             Some(if name == "window.first" {
                 Agg::First(value, by)

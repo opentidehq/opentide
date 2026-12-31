@@ -7,3 +7,4 @@
   - The join of two variables of events, or of detections, tests that they are two, under the open value `yaral:same_event`.
   - The rows of `detection.` are in each hop window that their `time_window` overlaps, and in the other windows by the open value `yaral:detection_windows`.
   - `window.median` and `window.range` give floats, of whole numbers too: `2.0`, where they gave `2`.
+  - The order of `window.last` has a missing value first, so it is not the last.
