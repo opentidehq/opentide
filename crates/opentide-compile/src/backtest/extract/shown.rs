@@ -18,6 +18,7 @@ use opentide_schema::platforms::PlatformId;
 use regex::Regex;
 
 use crate::Json;
+use vstd::prelude::*;
 
 /// What the alerts of `block` show, each of a `unit`.
 // proved next, #5252

@@ -33,13 +33,13 @@ mod exabeam;
 mod google_secops;
 mod graylog;
 mod harfanglab;
+pub mod meaning;
 mod microsoft_defender;
 mod sentinel;
 mod sentinel_one;
 mod shown;
 mod splunk;
 mod sysdig;
-pub mod meaning;
 pub mod unsupported;
 
 /// What a block says about when its rule runs and what it raises.
