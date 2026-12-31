@@ -9427,5 +9427,81 @@
     "rows": [
       {"x": "1970-01-02", "y": 0, "z": "1970-01-01"}
     ]
+  },
+  {
+    "name": "mvexpand: _indextime stays",
+    "query": "index=main | mvexpand _indextime | eval t=if(isnull(_indextime),\"gone\",\"there\") | table h t",
+    "covers": ["command::search", "command::mvexpand", "command::eval", "eval::if", "eval::isnull", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [
+      {"fields": {"index": "main", "h": "a"}},
+      {"fields": {"index": "main", "h": "b"}}
+    ],
+    "rows": [
+      {"h": "a", "t": "there"},
+      {"h": "b", "t": "there"}
+    ]
+  },
+  {
+    "name": "mvexpand: its limit",
+    "query": "| makeresults | eval a=split(\"p,q,r\",\",\") | mvexpand a limit=2 | table a",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "option::mvexpand:limit", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1 (GitHub runner)",
+    "events": [],
+    "rows": [
+      {"a": "p"},
+      {"a": "q"}
+    ]
+  },
+  {
+    "name": "reverse: a row without the key is first",
+    "query": "index=main | eval n=tonumber(v) | sort 0 n | reverse | head 1 | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::tonumber", "command::sort", "command::reverse", "command::head", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `reverse_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "1"}},
+      {"fields": {"index": "main", "id": "2", "v": "2"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"}
+    ]
+  },
+  {
+    "name": "tail: a row without the key is first",
+    "query": "index=main | eval n=tonumber(v) | sort 0 - n | tail limit=2 | table id",
+    "covers": ["command::search", "command::eval", "option::eval:assignment", "eval::tonumber", "command::sort", "command::tail", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `tail_command` of the meaning says",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "1"}},
+      {"fields": {"index": "main", "id": "2", "v": "2"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "3"},
+      {"id": "1"}
+    ]
+  },
+  {
+    "name": "mvexpand: a limit keeps a row without the field",
+    "query": "index=main | makemv delim=\",\" v | mvexpand v limit=1 | table id v",
+    "covers": ["command::search", "command::makemv", "option::makemv:delim", "command::mvexpand", "option::mvexpand:limit", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `mvexpand_command` of the meaning says",
+    "environment": {"open": {"spl:mvexpand": 1}},
+    "events": [
+      {"fields": {"index": "main", "id": "1", "v": "a,b"}},
+      {"fields": {"index": "main", "id": "2", "v": "c"}},
+      {"fields": {"index": "main", "id": "3"}}
+    ],
+    "rows": [
+      {"id": "1", "v": "a"},
+      {"id": "2", "v": "c"},
+      {"id": "3", "v": ""}
+    ]
   }
 ]

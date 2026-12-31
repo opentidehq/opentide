@@ -76,7 +76,16 @@ impl Lowering<'_> {
             Does::Rex(Some(inside)) => {
                 super::extracted::extracted(self, of, inside.as_str(), table)
             }
-            Does::Head(cut) => super::headed::headed(self.session.profile(), of, cut, table),
+            Does::Head(cut) => {
+                match super::headed::headed(self.session.profile(), of, cut, table) {
+                    Ok(table) => Ok(table),
+                    Err(table) => super::turned::tailed(self.session.profile(), of, cut, table),
+                }
+            }
+            Does::Unread => match super::turned::unread(of, table) {
+                Ok(made) => return made,
+                Err(table) => Err(table),
+            },
             Does::Dedup(dedup) => super::deduped::deduped(self, of, dedup, table),
             Does::Makemv(makemv) => super::revalued::split_field(self, of, makemv, table),
             Does::Nomv(field) => super::revalued::one_line_field(self, of, field, table),
@@ -402,24 +411,13 @@ impl Lowering<'_> {
             "rex" | "erex" => self.rex(of, table)?,
             "fillnull" => self.fillnull(of, table)?,
             "head" | "tail" => self.head(name == "head", of, table)?,
-            "reverse" => {
-                let order = match table.order {
-                    Running::By(keys) => {
-                        Running::By(keys.into_iter().map(|(t, d)| (t, !d)).collect())
-                    }
-                    Running::Unknown => Running::Unknown,
-                };
-                return Ok(Made {
-                    table: Table { order, ..table },
-                    left_out: Some("an order is written in the stage that reads it"),
-                });
-            }
             "mvexpand" => {
                 let limit = option("limit");
-                let (Does::Mvexpand(Some(field)), None | Some("0")) = (&of.does, limit) else {
+                let most = limit.map_or(Ok(0), str::parse::<i64>);
+                let (Does::Mvexpand(Some(field)), Ok(most @ 0..)) = (&of.does, most) else {
                     return Err(table);
                 };
-                self.mvexpand(field, &of.at, table)
+                self.mvexpand(field, most, &of.at, table)
             }
             "append" | "join" => self.with_subsearch(of, table)?,
             // Splunk refuses it after some stages, such as `head`, and adds its
@@ -606,7 +604,8 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.map(set)))
     }
 
-    // unproved(pending #5244)
+    /// `head` and `tail` of a number that the meaning leaves open: 0, and `+5`.
+    // unproved(pending #5244): the meaning says nothing of them.
     fn head(&mut self, head: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let Does::Head(cut) = &of.does else {
             return Err(table);
@@ -632,30 +631,29 @@ impl Lowering<'_> {
             Some(Ok(n)) => Limit::stated(n),
             Some(Err(_)) => return Err(table),
         };
-        let profile = self.session.profile;
-        if head {
-            let order = table.running(profile);
-            return Ok(table.with(|plan| plan.keep(limit, Keys::None, order)));
-        }
-        let order = table.backwards(profile);
-        let mut table = table.with(|plan| plan.keep(limit, Keys::None, order));
-        if let Running::By(keys) = &mut table.order {
-            for (_, down) in keys {
-                *down = !*down;
+        let table = if head {
+            table
+        } else {
+            Table {
+                order: super::turned::from_its_end(&table.order),
+                ..table
             }
-        }
-        Ok(table)
+        };
+        let order = table.running(self.session.profile);
+        Ok(table.with(|plan| plan.keep(limit, Keys::None, order)))
     }
 
-    // unproved(pending #5244)
-    fn mvexpand(&mut self, name: &str, at: &At, table: Table) -> Table {
+    /// A row for each value of a field, the first `most` of them where it is not 0.
+    // unproved(order): its rows run by the keys before it and then by the place of the value, so
+    // of two rows that tie the values may mix, which the meaning keeps apart.
+    fn mvexpand(&mut self, name: &str, most: i64, at: &At, table: Table) -> Table {
+        if name == "_time" && table.clock == Clock::Own || table.is_arrival(name) {
+            // The event's own time is one value.
+            return table.with(|plan| plan.map(Vec::new()));
+        }
         let field = own(name);
-        let read = table.read(name);
         let known = table.knows(name);
         let mut table = pinned(table, |read| read == field);
-        if name == "_time" && table.clock == Clock::Own {
-            table.plan = table.plan.map(vec![(field.clone(), read)]);
-        }
         let index = self.fresh("$index").replace("::", "");
         let kind = table.column(name).kind;
         table.set(name, Column::one(kind));
@@ -680,17 +678,26 @@ impl Lowering<'_> {
             "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
         );
         let (span, via) = (at.span, &at.via);
+        let place = Term::field(&index, None);
         table.with(|plan| {
-            plan.expand(
-                vec![(field.clone(), field.clone())],
-                DropKeep::Keep,
-                DropKeep::Drop,
-                Maps::One,
-            )
-            .with("index", index.as_str())
-            .at(span, via)
-            .map(vec![(field, filled)])
-            .at(span, via)
+            let all = plan
+                .expand(
+                    vec![(field.clone(), field.clone())],
+                    DropKeep::Keep,
+                    DropKeep::Drop,
+                    Maps::One,
+                )
+                .with("index", index.as_str())
+                .at(span, via);
+            let some = if most == 0 {
+                all
+            } else {
+                let there = Predicate::present(place.again());
+                let within = is(place, Op::Lt, whole(most));
+                all.filter(Predicate::some_of(vec![Predicate::not(there), within]))
+                    .at(span, via)
+            };
+            some.map(vec![(field, filled)]).at(span, via)
         })
     }
 
