@@ -3,5 +3,6 @@
 //!
 //! Only ghost code: a normal build has none of it.
 pub mod general;
+pub mod general_meant;
 pub mod groups;
 pub mod members;
