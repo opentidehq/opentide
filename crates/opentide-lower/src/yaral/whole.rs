@@ -128,6 +128,20 @@ pub(super) open spec fn is_whole(
     &&& are_behind(j, of.mid, of.steps)
 }
 
+/// Whether `Lowering::windows_of_none` gives a box for a query: the name of its answer alone.
+/// Nothing is known of it, so a theorem that is not of the box asks `!says_none(l, query, true)`.
+pub(super) uninterp spec fn says_none(l: Lowering, query: Query, has: bool) -> bool;
+
+/// Whether the box for the windows without events stands beside the groups just where the window
+/// is a block and `Lowering::windows_of_none` gave one.
+pub(super) open spec fn is_beside(of: Whole, window: Option<Window>, query: Query) -> bool {
+    if window matches Some(w) && w.kind is Tumbling {
+        says_none(of.l, query, of.beside)
+    } else {
+        !of.beside
+    }
+}
+
 /// What the lowering makes of the sections of a query, behind its events.
 pub(super) ghost struct Made<'a, 's> {
     /// The lowering before `outcome` and after `condition`.
@@ -165,9 +179,11 @@ pub(super) open spec fn is_made(made: Made, steps: Steps, query: Query) -> bool 
 }
 
 /// Whether a plan is that of this query: made, as `is_whole` says, of what `outcome` and
-/// `condition` make of its lines, where those are proved.
+/// `condition` make of its lines, where those are proved, and with the box for the windows without
+/// events just where that was given.
 pub(super) open spec fn is_plan_of(of: Whole, made: Made, j: formal::Json, query: Query) -> bool {
     &&& is_whole(of, j, taken_by(made.grouped, made.keys), made.window, made.outcomes, made.filters)
+    &&& is_beside(of, made.window, query)
     &&& proved_in(made.first) && are_lines(made.first, query.outcome@, made.grouped) ==> exists|
         steps: Steps,
     | #[trigger]

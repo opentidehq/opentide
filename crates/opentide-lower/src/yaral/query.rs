@@ -36,7 +36,7 @@ use super::shape::is_a_box;
 #[cfg(verus_keep_ghost)]
 use super::sorting::is_sorted;
 #[cfg(verus_keep_ghost)]
-use super::whole::{Made, Whole, is_plan_of, is_whole, lemma_made, taken_by};
+use super::whole::{Made, Whole, is_beside, is_plan_of, is_whole, lemma_made, taken_by};
 use super::{Lowering, Matched, walk};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -445,7 +445,8 @@ impl<'a> Lowering<'a, '_> {
 #[verus_spec(r =>
     ensures
         is_a_box(r.0.formal()) || exists|of: Whole, made: Made| #[trigger]
-            is_plan_of(of, made, r.0.formal(), *parts) && is_made_of(*old(l), made, *parts),
+            is_plan_of(of, made, r.0.formal(), *parts) && is_made_of(*old(l), made, *parts)
+                && of.then == *final(l),
 )]
 pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
     let read = l.read_first(parts);
@@ -487,7 +488,7 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
                 made.window,
                 made.outcomes,
                 made.filters,
-            );
+            ) && of.then == *l && is_beside(of, made.window, *parts);
             assert(is_plan_of(of, made, plan.formal(), *parts));
         }
     }

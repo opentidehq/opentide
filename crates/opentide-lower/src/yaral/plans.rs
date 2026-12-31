@@ -7,9 +7,10 @@
 //! `condition` reads are behind the aggregates of `outcome` (`gathered`), and an absent event reads
 //! its zeros (`zeros_above`). Behind them stand the steps that come after, in their order
 //! (`steps_behind`, `behind`). `materialize` gives a box, or a plan that is made of these
-//! (`whole::is_whole`), of which `whole` says what the rows are; that its zero value filters, the
-//! steps of `tail`, its boxes and its joined rows are the right ones is not said. The rest of the file
-//! is pending #5246.
+//! (`whole::is_whole`) by the lowering that it leaves, with the box for the windows without
+//! events just where `windows_of_none` gives one (`whole::is_beside`), of which `whole` says what
+//! the rows are; that its zero value filters, the steps of `tail`, its boxes and its joined rows
+//! are the right ones is not said. The rest of the file is pending #5246.
 
 use std::collections::HashSet;
 
@@ -66,7 +67,7 @@ use super::sorting::filtered_on;
 use super::steps::{is_over, is_step, same_keys, set_members};
 use super::tail::{After, has_column, is_true};
 #[cfg(verus_keep_ghost)]
-use super::whole::{Whole, is_whole, taken_by};
+use super::whole::{Whole, is_beside, is_whole, says_none, taken_by};
 use super::{Ctx, Lowering};
 use crate::form::{Aggregate, Boxed, Choice, From, Keys, Op, Order, Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
@@ -326,8 +327,12 @@ impl Lowering<'_, '_> {
     }
 
     /// The box of the windows without events, where the condition may hold of one.
-    // unproved(pending #5246): it claims nothing
+    // unproved(pending #5246): it claims nothing, and `says_none` is just a name for its answer
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            says_none(*self, *parts, r is Some),
+    )]
     fn windows_of_none(&self, parts: &Query) -> Option<Boxed> {
         self.may_hold_of_none(parts).then(|| self.empty_windows())
     }
@@ -370,7 +375,7 @@ impl Lowering<'_, '_> {
                 rest.window,
                 outcomes,
                 condition.filters@,
-            ),
+            ) && of.then == *final(self) && is_beside(of, rest.window, *parts),
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -471,6 +476,8 @@ impl Lowering<'_, '_> {
         proof! {
             assert(is_whole(of, plan.formal(), taken_by(grouped, said.keys@),
                 said.window, made, tests));
+            assert(of.then == *self);
+            assert(is_beside(of, said.window, *parts));
         }
         plan
     }
