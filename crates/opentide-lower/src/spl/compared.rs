@@ -1586,7 +1586,7 @@ proof fn lemma_or_missing(
 }
 
 /// A test of one value holds as the definition says it does.
-proof fn lemma_pred_is_test(w: World, t: means::Test, at: Scope, u: Held, b: Held)
+pub(super) proof fn lemma_pred_is_test(w: World, t: means::Test, at: Scope, u: Held, b: Held)
     requires
         gives(w, t.test, at, u),
         t.values.len() == 1,
@@ -1746,6 +1746,7 @@ proof fn lemma_compare_missing(e: Env, own: Map<Text, Text>, p: means::Test, b: 
 }
 
 /// A test of a list of several under `single` is undecided.
+#[verifier::spinoff_prover]
 proof fn lemma_single(
     e: Env,
     own: Map<Text, Text>,
