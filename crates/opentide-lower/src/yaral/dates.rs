@@ -535,7 +535,7 @@ pub(super) proof fn lemma_default_setting()
 }
 
 /// What a function of one value that is no list is given.
-proof fn lemma_alone(v: Value)
+pub(super) proof fn lemma_alone(v: Value)
     requires
         !(v is List),
     ensures
@@ -551,7 +551,7 @@ proof fn lemma_alone(v: Value)
 }
 
 /// The zone that is written is the text.
-proof fn lemma_zone_set(zone: Text)
+pub(super) proof fn lemma_zone_set(zone: Text)
     requires
         zone.len() > 0,
     ensures
@@ -852,6 +852,7 @@ proof fn lemma_week_numbers(yearday: int, monday: int)
 }
 
 /// A time some days earlier.
+#[verifier::spinoff_prover]
 proof fn lemma_days_before(at: int, days: int)
     requires
         0 <= days <= 6,
@@ -894,6 +895,7 @@ proof fn lemma_days_before(at: int, days: int)
     let (now, back) = (Value::Time(at * one), Value::Duration(gone));
     assert(opentide_semantics::number::operand(now) == Some(now));
     assert(opentide_semantics::number::operand(back) == Some(back));
+    assert(at * one + -1 * gone == then);
     assert(super::meaning::applied(Operator::Subtract, now, back) == Value::Time(then));
 }
 

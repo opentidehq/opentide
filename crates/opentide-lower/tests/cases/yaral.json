@@ -3203,6 +3203,47 @@
   }
  },
  {
+  "name": "a text as seconds in a zone that is an offset",
+  "query": "rule r {\n  events:\n    timestamp.as_unix_seconds($e.metadata.ingestion_labels[\"v\"], \"+2\") = 1708591380\n  condition:\n    $e\n}",
+  "covers": [
+   "function::timestamp.as_unix_seconds"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "metadata.ingestion_labels": [
+      {
+       "key": "v",
+       "value": "2024-02-22 10:43:00"
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.ingestion_labels": [
+      {
+       "key": "v",
+       "value": "2024-02-22 10:43:01"
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "yaral:bad_time": {
+     "value": 0
+    }
+   }
+  }
+ },
+ {
   "name": "now is after the event",
   "query": "rule r {\n  events:\n    timestamp.current_seconds() - $e.metadata.event_timestamp.seconds > 3600\n  condition:\n    $e\n}",
   "covers": [
