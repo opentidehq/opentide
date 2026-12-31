@@ -532,9 +532,9 @@ pub open spec fn subnet_of(v: Value, bits: int) -> Option<Value> {
     }
 }
 
-/// The `subnet()` function: `bits` from 0 to 32.
+/// The `subnet()` function: `bits` from 0 to 32, as the query writes it.
 pub open spec fn subnet_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
-    match (named_value(q, args, "field"@), written_int(literal_of(q, args, "bits"@))) {
+    match (named_value(q, args, "field"@), written_int(written_of(args, "bits"@))) {
         (Some(v), Some(bits)) => if 0 <= bits <= 32 {
             subnet_of(v, bits)
         } else {
