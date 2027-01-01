@@ -923,6 +923,7 @@ impl Columns {
             if flow::ways::columns(ways).contains(column@) {
                 let k = choose|k: int| 0 <= k < ways.len() && flow::ways::columns(ways)[k] == column@;
                 assert(ways[k] == self.sorted@[k].says());
+                self.sorted@[k].lemma_says_column();
             }
         }
         false
