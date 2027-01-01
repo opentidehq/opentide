@@ -9,9 +9,12 @@ use opentide_semantics::meaning::{World, table as gives_table};
 use opentide_semantics::module as means;
 use opentide_semantics::value::{Text, Value};
 use opentide_semantics::words::Word as _;
+use opentide_semantics::written::lemma_decimal;
 use vstd::prelude::*;
 
-use super::flows::{Hunting, Knows, carries, flow_of, flows, hunted, plain, replies, ways_of};
+use super::flows::{
+    Hunting, Knows, carries, flow_of, flows, hunted, nth_name, plain, replies, ways_of,
+};
 use super::meaning::{Flow, Hunted, boxed};
 use super::whole::{box_after, from_box};
 use crate::form::{Argument, Boxed, Value as _};
@@ -22,6 +25,24 @@ use crate::told::plans::{Ground, Names, ground};
 use crate::words::BoxRows;
 
 verus! {
+
+// ---- Names
+/// A name with `::` and a number is not that of the module's last plan.
+pub proof fn lemma_not_main(what: Text, index: nat)
+    ensures
+        nth_name(what + "::"@, index) != "main"@,
+{
+    reveal_strlit("::");
+    reveal_strlit("main");
+    lemma_decimal(index);
+    let name = nth_name(what + "::"@, index);
+    assert(name[what.len() as int] == ':');
+    assert(name.len() >= what.len() + 3);
+    if name == "main"@ {
+        assert("main"@[0] != ':');
+        assert("main"@[1] != ':');
+    }
+}
 
 // ---- Boxes
 /// Whether an argument of a box is a text, which every run can say.

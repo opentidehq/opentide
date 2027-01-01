@@ -69,7 +69,7 @@ use whole::{
     read_start, sole, then_stage,
 };
 #[cfg(verus_keep_ghost)]
-use named_told::{is_constant, lemma_box_over, lemma_box_source};
+use named_told::{is_constant, lemma_box_over, lemma_box_source, lemma_not_main};
 use order::{carried_keys, has};
 
 /// The rows a query with no `limit` and no `group` gives.
@@ -568,7 +568,9 @@ impl<'q> Making<'_, 'q> {
     }
 
     /// A plan under a name of its own, which is evaluated once.
-    #[verus_verify(external_body)] // TEMP
+    // It ends: each turn tries another name, and the session has finitely many, far fewer than
+    // `usize::MAX`. That bound on a `Vec` is not in vstd.
+    #[verifier::exec_allows_no_decreases_clause]
     #[verus_spec(r =>
         ensures
             *final(final(self).session) == *final(old(self).session),
@@ -582,10 +584,18 @@ impl<'q> Making<'_, 'q> {
     )]
     pub(super) fn shared(&mut self, what: &str, plan: Plan) -> Plan {
         let mut index: usize = 1;
-        let mut name = format!("{what}::{index}");
+        let mut name = part(what, index);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                *self == *old(self),
+                name@ == nth_name(what@ + "::"@, index as nat),
+        ))]
         while self.session.has_plan(&name) {
             index = index.saturating_add(1);
-            name = format!("{what}::{index}");
+            name = part(what, index);
+        }
+        proof! {
+            lemma_not_main(what@, index as nat);
         }
         self.session.plan(&name, plan, true)
     }
@@ -893,6 +903,14 @@ impl<'q> Making<'_, 'q> {
             }
         }
     }
+}
+
+/// The name of a plan that a hunt shares: what it is of, and a number.
+// unproved(library): how a number is written is the standard library's
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r@ == nth_name(what@ + "::"@, index as nat))]
+fn part(what: &str, index: usize) -> String {
+    format!("{what}::{index}")
 }
 
 /// A command that is not lowered after all: the plan before it, the name of its
