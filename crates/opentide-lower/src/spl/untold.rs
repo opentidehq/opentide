@@ -70,8 +70,18 @@ fn shown_only(name: &str) -> bool {
     )
 }
 
+/// Whether a stage is a box of which something is said (`boxed::is_boxed`).
+fn is_boxed(of: &Stage) -> bool {
+    matches!(of.does, Does::Macro(_))
+        || matches!(of.does, Does::Unread)
+            && matches!(of.name.as_str(), "transaction" | "timechart")
+}
+
 /// What is known of the order after a stage (`laid::order_next`).
 fn order_next(before: u8, of: &Stage) -> u8 {
+    if is_boxed(of) {
+        return 0;
+    }
     let turned = u8::from(before >= 2);
     match &of.does {
         Does::Head(_) if of.name != "head" => turned,
@@ -87,6 +97,9 @@ fn order_next(before: u8, of: &Stage) -> u8 {
 
 /// Whether a stage is told of a table of whose order this is known (`laid::runs_at`).
 fn runs_at(kind: u8, of: &Stage) -> bool {
+    if is_boxed(of) {
+        return true;
+    }
     match &of.does {
         Does::Head(_) => kind >= 2 || kind == 1 && of.name == "head",
         Does::Unread => kind >= 2 || shown_only(&of.name),
@@ -199,6 +212,7 @@ fn kept_out(search: &str) -> Option<Vec<String>> {
             kind = 0;
         }
         Does::Inputlookup(Some(_)) | Does::Macro(_) => kind = 0,
+        Does::Unread if is_boxed(&of.stages[0]) => kind = 0,
         _ => all.push(format!("begins with: {}", of.stages[0].name)),
     }
     let between = of.stages.len().saturating_sub(1).max(1);
@@ -298,7 +312,7 @@ fn the_corpus() {
             _ => text,
         })
         .collect();
-    at_least(47, &all);
+    at_least(49, &all);
 }
 
 /// Detection rules that are in use, most of which begin with `tstats`. One is of the theorem:

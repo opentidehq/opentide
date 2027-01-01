@@ -80,10 +80,9 @@ proof fn check_some_run_with_a_box(m: Module, whole: Whole, of: Pipeline)
         a.call.holds,
         (w.env.boxes)(a)->Gives_0,
     ) by {}
-    assert forall|a: Ask, b: Ask| #![trigger (w.env.boxes)(a), (w.env.boxes)(b)] must_agree(
-        a,
-        b,
-    ) implies (w.env.boxes)(a) == (w.env.boxes)(b) by {}
+    assert forall|a: Ask, b: Ask|
+        #![trigger (w.env.boxes)(a), (w.env.boxes)(b)]
+        must_agree(a, b) implies (w.env.boxes)(a) == (w.env.boxes)(b) by {}
     assert(admits(m, w.env));
     assert(listed(Value::Missing) == seq![Value::Missing]);
     assert(super::meaning::values::known::answers_as_splunk(w.env));

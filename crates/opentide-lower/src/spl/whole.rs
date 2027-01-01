@@ -21,7 +21,8 @@
 //! Of one that begins with `inputlookup`, it is said where [`super::filed`]'s `told_file` names
 //! the stage, for a run whose file is within reach (`file_in_reach`).
 //!
-//! A macro that nobody gave, as a stage, is a box ([`super::boxed`]): **of the box itself nothing
+//! A macro that nobody gave, `transaction` and `timechart`, as a stage, are a box
+//! ([`super::boxed`]): **of the box itself nothing
 //! is said**. Any table may follow it, and what is said is of the stages before and after it, for a
 //! run in which each box answers with rows of fields (`boxes_answer`). No column and no order is
 //! known after it, and a refused window is not said of a search with one.
@@ -63,7 +64,9 @@ use super::beside_alike::rows_alike;
 #[cfg(verus_keep_ghost)]
 use super::beside_seen::{in_places, untied};
 #[cfg(verus_keep_ghost)]
-use super::boxed::{boxed_so, boxes_answer, boxes_told, lemma_boxes_elsewhere};
+use super::boxed::{
+    boxed_name, boxed_so, boxes_answer, boxes_told, is_boxed, lemma_boxes_elsewhere,
+};
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
@@ -142,6 +145,7 @@ pub(in crate::spl) open spec fn told_at(of: Pipeline, i: int) -> bool {
             Does::Tstats(tstats) => told_tstats(stage, tstats),
             Does::Makeresults(_) => told_made(stage),
             Does::Macro(_) => true,
+            Does::Unread => boxed_name(stage.name@),
             Does::Inputlookup(Some(asks)) => told_file(stage, asks),
             _ => false,
         }
@@ -374,7 +378,7 @@ pub(in crate::spl) open spec fn ready(g: Ground, whole: Whole, of: Pipeline) -> 
 
 /// Whether a stage of a search is a box.
 pub(in crate::spl) open spec fn has_box(of: Pipeline) -> bool {
-    exists|i: int| 0 <= i < of.stages@.len() && (#[trigger] of.stages@[i]).does is Macro
+    exists|i: int| 0 <= i < of.stages@.len() && is_boxed(#[trigger] of.stages@[i])
 }
 
 /// Whether the runs of which the proof of a lowering says something are those.
@@ -746,7 +750,7 @@ proof fn lemma_first_made(was: Lowering, of: Pipeline, me: Lowering, table: Tabl
 proof fn lemma_first_boxed(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     requires
         of.stages@.len() > 0,
-        of.stages@[0].does is Macro,
+        is_boxed(of.stages@[0]),
         clean(me) ==> boxed_so(was, me, table, of.stages@[0]),
     ensures
         walked(was, of, 1, me, table),
@@ -895,7 +899,7 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
             of.stages@[0],
             asks,
         )),
-        clean(me) ==> (of.stages@[0].does is Macro ==> boxed_so(was, me, table, of.stages@[0])),
+        clean(me) ==> (is_boxed(of.stages@[0]) ==> boxed_so(was, me, table, of.stages@[0])),
     ensures
         walked(was, of, 1, me, table),
 {
@@ -904,7 +908,7 @@ proof fn lemma_first(was: Lowering, of: Pipeline, me: Lowering, table: Table)
     hide(made_so);
     hide(filed_so);
     hide(boxed_so);
-    if of.stages@[0].does is Macro {
+    if is_boxed(of.stages@[0]) {
         lemma_first_boxed(was, of, me, table);
         return;
     }
@@ -1096,7 +1100,7 @@ proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
         assert((whole.runs)(g));
         lemma_one_reached(g, whole, of, n, f);
     }
-    if stage.does is Macro {
+    if is_boxed(stage) {
         assert(has_box(of));
         assert(boxes_told(whole)) by {
             assert forall|g: Ground| #[trigger] (whole.runs)(g) implies boxes_answer(g, whole) by {
@@ -1730,7 +1734,7 @@ impl Lowering<'_> {
                 tstats,
             )),
             i == 0 ==> made_so(*old(self), *final(self), r.table, *stage),
-            i == 0 ==> (stage.does is Macro ==> boxed_so(*old(self), *final(self), r.table, *stage)),
+            i == 0 ==> (is_boxed(*stage) ==> boxed_so(*old(self), *final(self), r.table, *stage)),
             i == 0 ==> (stage.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *stage, asks)),
             i > 0 ==> stage_said(*old(self), table, *final(self), r.table, *stage, false)
                 || !told_stage(cols_of(table), *stage),

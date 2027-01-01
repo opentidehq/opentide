@@ -19,7 +19,7 @@ use super::beside_seen::is_beside_stage;
 #[cfg(verus_keep_ghost)]
 use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
-use super::boxed::box_cols;
+use super::boxed::{box_cols, boxed_name};
 #[cfg(verus_keep_ghost)]
 use super::charted::chart_by;
 #[cfg(verus_keep_ghost)]
@@ -144,6 +144,11 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
         Does::Makemv(makemv) => set_layout(cols, makemv.field->0@, any_text()),
         Does::Mvexpand(Some(name)) => spread_cols(cols, name@),
         Does::Macro(_) => box_cols(),
+        Does::Unread => if boxed_name(of.name@) {
+            box_cols()
+        } else {
+            cols
+        },
         Does::Convert(words) => {
             let all = conversions(words@)->0;
             converted_layout(cols, all, all.len())
@@ -203,7 +208,9 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
         } else {
             turned_kind(before)
         },
-        Does::Unread => if shown_only(of.name@) {
+        Does::Unread => if boxed_name(of.name@) {
+            0
+        } else if shown_only(of.name@) {
             before
         } else {
             turned_kind(before)
@@ -230,7 +237,7 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
 pub(in crate::spl) open spec fn runs_at(kind: nat, of: Stage) -> bool {
     match of.does {
         Does::Head(_) => kind >= 1 && (of.name@ == "head"@ || kind >= 2),
-        Does::Unread => shown_only(of.name@) || kind >= 2,
+        Does::Unread => shown_only(of.name@) || kind >= 2 || boxed_name(of.name@),
         Does::Dedup(dedup) => dedup.keys@.len() == 0 ==> kind >= 1,
         Does::Mvexpand(_) => kind >= 1,
         Does::Counts(counts) => kind >= 1 || of.name@ != "streamstats"@ && forall|j: int|
@@ -356,6 +363,7 @@ pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: T
 /// `tstats`.
 pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
     match of.does {
+        Does::Unread => box_cols(),
         Does::Makeresults(_) => made_cols(),
         Does::Inputlookup(_) => file_cols(),
         Does::Macro(_) => box_cols(),
@@ -373,7 +381,8 @@ pub(in crate::spl) open spec fn cols_first(of: Stage) -> Layout {
 pub(in crate::spl) open spec fn order_first(of: Stage) -> nat {
     if of.does is Tstats {
         1
-    } else if of.does is Makeresults || of.does is Inputlookup || of.does is Macro {
+    } else if of.does is Makeresults || of.does is Inputlookup || of.does is Macro
+        || of.does is Unread {
         0
     } else {
         2

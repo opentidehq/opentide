@@ -42,17 +42,19 @@ use super::meaning::Layout;
 use super::meaning::stages::{Flow, command, nothing};
 use super::plain::Called;
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Stage};
+use super::plain::Does;
+use super::plain::Stage;
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said};
 use super::table::Table;
-use crate::form::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Argument, Boxed, Plan, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{box_node_says, lemma_box_says, plans_say};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads, each, says_plan};
+use crate::profile::{Lowers, Profile};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground, has_plans, table_of};
 #[cfg(verus_keep_ghost)]
@@ -62,6 +64,17 @@ use crate::words::BoxRows;
 verus! {
 
 // ---- What is said
+/// The commands of a box of which this is said, beside the macros: their rows are any
+/// (`commands.toml`).
+pub(in crate::spl) open spec fn boxed_name(name: Seq<char>) -> bool {
+    name == "transaction"@ || name == "timechart"@
+}
+
+/// Whether a stage is a box of which this is said.
+pub(in crate::spl) open spec fn is_boxed(of: Stage) -> bool {
+    of.does is Macro || of.does is Unread && boxed_name(of.name@)
+}
+
 /// The columns after a box: none is known.
 pub(in crate::spl) open spec fn box_cols() -> Layout {
     Layout {
@@ -135,8 +148,7 @@ pub(in crate::spl) open spec fn is_box_over(p: means::Plan, over: Seq<formal::Js
         &&& call.holds is None
         &&& inputs.len() == over.len()
         &&& forall|i: int| 0 <= i < over.len() ==> says_plan(over[i], #[trigger] inputs[i])
-        &&& forall|i: int|
-            0 <= i < call.args.len() ==> never_stops(#[trigger] call.args[i])
+        &&& forall|i: int| 0 <= i < call.args.len() ==> never_stops(#[trigger] call.args[i])
     }
 }
 
@@ -157,11 +169,7 @@ proof fn lemma_box_gives(w: World, p: means::Plan, at: Scope, over: Seq<formal::
         is_box_over(p, over),
         over.len() <= 1,
         boxes_answer_here(w),
-        over.len() == 1 ==> gives_table(
-            w,
-            p->Opaque_inputs[0],
-            at.part(0),
-        ) is Ok,
+        over.len() == 1 ==> gives_table(w, p->Opaque_inputs[0], at.part(0)) is Ok,
     ensures
         gives_table(w, p, at) matches Ok(rows) && exists|a: Ask|
             a.call.holds is None && (#[trigger] (w.env.boxes)(a) matches Reply::Gives(v)
@@ -227,7 +235,11 @@ pub(in crate::spl) open spec fn boxes(to: Table, over: Seq<formal::Json>) -> boo
 }
 
 /// The rows that a box gives are a table of those columns, whatever they are.
-proof fn lemma_box_rows(g: Ground, whole: Whole, to: Table, rows: Seq<opentide_semantics::env::Tuple>,
+proof fn lemma_box_rows(
+    g: Ground,
+    whole: Whole,
+    to: Table,
+    rows: Seq<opentide_semantics::env::Tuple>,
     may: spec_fn(Ground, Flow) -> bool,
     values: spec_fn(Ground, Record) -> Seq<Value>,
     a: Ask,
@@ -259,7 +271,11 @@ proof fn lemma_box_rows(g: Ground, whole: Whole, to: Table, rows: Seq<opentide_s
 }
 
 /// The table of a box that begins a search.
-pub(in crate::spl) proof fn lemma_box_first(me: Lowering, to: Table, may: spec_fn(Ground, Flow) -> bool)
+pub(in crate::spl) proof fn lemma_box_first(
+    me: Lowering,
+    to: Table,
+    may: spec_fn(Ground, Flow) -> bool,
+)
     requires
         me.elements() == Map::<Seq<char>, Seq<char>>::empty(),
         boxes_told(me.whole()),
@@ -378,8 +394,13 @@ pub(in crate::spl) proof fn lemma_box_after(
 }
 
 /// What the first stage promises where it is one.
-pub(in crate::spl) open spec fn boxed_so(was: Lowering, me: Lowering, to: Table, of: Stage) -> bool {
-    of.does is Macro ==> {
+pub(in crate::spl) open spec fn boxed_so(
+    was: Lowering,
+    me: Lowering,
+    to: Table,
+    of: Stage,
+) -> bool {
+    is_boxed(of) ==> {
         &&& goes_on(me, was)
         &&& cols_of(to) == box_cols() && to.order is Unknown
         &&& was.elements() == Map::<Seq<char>, Seq<char>>::empty() && boxes_told(was.whole())
@@ -396,11 +417,18 @@ pub(in crate::spl) proof fn lemma_macro_stage(
     first: bool,
 )
     requires
-        of.does is Macro,
+        is_boxed(of),
         goes_on(was, was),
         cols_of(to) == box_cols(),
         to.order is Unknown,
-        boxes(to, if first { Seq::empty() } else { seq![from.plan.formal()] }),
+        boxes(
+            to,
+            if first {
+                Seq::empty()
+            } else {
+                seq![from.plan.formal()]
+            },
+        ),
     ensures
         stage_said(was, from, was, to, of, first),
         first ==> boxed_so(was, was, to, of),
@@ -443,11 +471,26 @@ proof fn lemma_boxed(
     after: Flow,
 )
     requires
-        of.does is Macro,
+        is_boxed(of),
     ensures
         command(s, of, first, before, after),
 {
     reveal(command);
+    reveal_strlit("transaction");
+    reveal_strlit("timechart");
+    reveal_strlit("reverse");
+    reveal_strlit("fieldformat");
+    reveal_strlit("highlight");
+    reveal_strlit("hilite");
+    reveal_strlit("iconify");
+    reveal_strlit("localop");
+    reveal_strlit("noop");
+    reveal_strlit("redistribute");
+    reveal_strlit("require");
+    reveal_strlit("rtorder");
+    assert("transaction"@[0] != "fieldformat"@[0]);
+    assert("timechart"@[0] != "iconify"@[0]);
+    assert(super::meaning::stages::is_box(of));
 }
 
 } // verus!
@@ -460,20 +503,33 @@ proof fn lemma_boxed(
         boxes(r, if first { Seq::empty() } else { seq![table.plan.formal()] }),
 )]
 pub(super) fn of_macro(called: &Called, table: Table, first: bool) -> Table {
-    proof_decl! { let ghost under = table.plan; }
     let of = macro_box(called, Vec::new());
-    proof_decl! { let ghost said = of; }
     proof! {
-        assert forall|i: int| 0 <= i < said.args@.len() implies is_plain_text(
-            #[trigger] said.args@[i],
+        assert forall|i: int| 0 <= i < of.args@.len() implies is_plain_text(
+            #[trigger] of.args@[i],
         ) by {
             let given = called.given->0;
-            assert(said.args@[i] == said.args@.last());
-            let t = term_of(said.args@[i]);
+            assert(of.args@[i] == of.args@.last());
+            let t = term_of(of.args@[i]);
             assert forall|w: World, at: Scope| #[trigger] worth(w, t, at, Value::Str(given@)) by {}
             assert(one_text(t, given@));
         }
     }
+    over_table(of, table, first)
+}
+
+/// A box of any rows over the rows before it, or at the start.
+#[verus_verify]
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < of.args@.len() ==> is_plain_text(#[trigger] of.args@[i]),
+    ensures
+        cols_of(r) == box_cols() && r.order is Unknown,
+        boxes(r, if first { Seq::empty() } else { seq![table.plan.formal()] }),
+)]
+fn over_table(of: Boxed, table: Table, first: bool) -> Table {
+    proof_decl! { let ghost under = table.plan; }
+    proof_decl! { let ghost said = of; }
     let inputs = if first { Vec::new() } else { vec![table.plan] };
     proof_decl! { let ghost over = inputs@; }
     let r = Table::unknown(Plan::boxed(of, inputs, BoxRows::Any));
@@ -513,8 +569,7 @@ proof fn lemma_macro_plan(
         ),
         over.len() == want.len(),
         forall|i: int| 0 <= i < over.len() ==> (#[trigger] over[i]).formal() == want[i],
-        forall|i: int|
-            0 <= i < of.args@.len() ==> is_plain_text(#[trigger] of.args@[i]),
+        forall|i: int| 0 <= i < of.args@.len() ==> is_plain_text(#[trigger] of.args@[i]),
     ensures
         is_box_over(p, want),
 {
@@ -537,7 +592,7 @@ proof fn lemma_macro_plan(
             assert(crate::made::argument_says(of.args@[i], call.args[i]));
             assert(is_plain_text(of.args@[i]));
             let t = term_of(of.args@[i]);
-            let s = choose|s: Seq<char>| #[trigger] one_text(t, s);
+            let s = choose|s: Seq<char>| #[trigger] one_text(term_of(of.args@[i]), s);
             let x = call.args[i]->Term_1;
             assert forall|w: World, at: Scope| #[trigger] gives(w, x, at, Value::Str(s)) by {
                 assert(worth(w, t, at, Value::Str(s)));
@@ -551,15 +606,19 @@ proof fn lemma_macro_plan(
 pub(in crate::spl) open spec fn term_of(of: crate::form::Argument) -> crate::form::Term {
     match of {
         crate::form::Argument::Of(t) => t,
+        crate::form::Argument::Named(_, t) => t,
         _ => arbitrary(),
     }
 }
 
 /// An argument that is a term of one text.
 pub(in crate::spl) open spec fn is_plain_text(of: crate::form::Argument) -> bool {
-    of matches crate::form::Argument::Of(t) && crate::made::plainly(t.formal()) && exists|
-        s: Seq<char>,
-    | #[trigger] one_text(t, s)
+    &&& match of {
+        crate::form::Argument::Of(t) => crate::made::plainly(t.formal()),
+        crate::form::Argument::Named(_, _) => true,
+        _ => false,
+    }
+    &&& exists|s: Seq<char>| #[trigger] one_text(term_of(of), s)
 }
 
 /// Whether a term is this text wherever it is asked.
@@ -568,3 +627,68 @@ pub(in crate::spl) open spec fn one_text(t: crate::form::Term, s: Seq<char>) -> 
 }
 
 } // verus!
+
+/// The box of a command that is a box whatever it holds, over the rows before it.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        cols_of(r) == box_cols() && r.order is Unknown,
+        boxes(r, if first { Seq::empty() } else { seq![table.plan.formal()] }),
+)]
+pub(super) fn of_command(profile: &Profile, of: &Stage, table: Table, first: bool) -> Table {
+    let name = of.name.as_str();
+    let args = given_texts(of);
+    proof_decl! { let ghost texts = args@; }
+    let signature = match profile.row("command", name) {
+        Some(row) => match &row.lowers {
+            Lowers::Box(signature) => Some(signature),
+            _ => None,
+        },
+        None => None,
+    };
+    let made = match signature {
+        Some(signature) => signature.of(name, args),
+        None => Boxed::new(name, Why::Unsupported, args),
+    };
+    proof! { assert(made.args@ == texts); }
+    over_table(made, table, first)
+}
+
+/// What a command is given, each a text.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|i: int| 0 <= i < r@.len() ==> is_plain_text(#[trigger] r@[i]),
+)]
+fn given_texts(of: &Stage) -> Vec<Argument> {
+    let mut args: Vec<Argument> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.given@.len(),
+            forall|k: int| 0 <= k < args@.len() ==> is_plain_text(#[trigger] args@[k]),
+        decreases of.given@.len() - i,
+    ))]
+    while i < of.given.len() {
+        let (name, written) = &of.given[i];
+        let text = Term::text(written);
+        proof! {
+            assert forall|w: World, at: Scope| #[trigger] worth(w, text, at, Value::Str(written@)) by {
+                crate::told::lemma_text_worth(w, text, at, written@);
+            }
+            assert(one_text(text, written@));
+        }
+        proof_decl! { let ghost text_is = text; }
+        let one = match name {
+            Some(name) => Argument::Named(name.clone(), text),
+            None => Argument::Of(text),
+        };
+        proof! {
+            assert(term_of(one) == text_is);
+            assert(is_plain_text(one));
+        }
+        args.push(one);
+        i += 1;
+    }
+    args
+}

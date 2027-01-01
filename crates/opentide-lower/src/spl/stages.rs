@@ -6,7 +6,7 @@ use super::assigned::{
     evaluated, lemma_eval, lemma_evaluated_eased, lemma_evaluated_more, lemma_evaluated_none,
 };
 #[cfg(verus_keep_ghost)]
-use super::boxed::{boxed_so, lemma_macro_stage};
+use super::boxed::{boxed_so, is_boxed, lemma_macro_stage};
 use super::columns::Columns;
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
@@ -77,7 +77,7 @@ impl Lowering<'_> {
             first ==> (of.does matches Does::Tstats(tstats) ==> tallied_so(*old(self), *final(self), r.table, *of, tstats) && spanned_so(*old(self), *final(self), r.table, *of, tstats)),
             first ==> made_so(*old(self), *final(self), r.table, *of),
             first ==> (of.does matches Does::Inputlookup(Some(asks)) ==> filed_so(*old(self), *final(self), r.table, *of, asks)),
-            first ==> (of.does is Macro ==> boxed_so(*old(self), *final(self), r.table, *of)),
+            first ==> (is_boxed(*of) ==> boxed_so(*old(self), *final(self), r.table, *of)),
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         proof! {
@@ -109,6 +109,21 @@ impl Lowering<'_> {
                     Ok(table) => Ok(table),
                     Err(table) => super::turned::tailed(self.session.profile(), of, cut, table),
                 }
+            }
+            Does::Unread
+                if of.name.as_str() == "transaction" || of.name.as_str() == "timechart" =>
+            {
+                let from = table;
+                proof_decl! { let ghost (was, before) = (*self, from); }
+                let to = super::boxed::of_command(self.session.profile(), of, from, first);
+                proof! {
+                    lemma_goes_on_itself(was);
+                    lemma_macro_stage(was, before, to, *of, first);
+                }
+                return Made {
+                    table: to,
+                    left_out: None,
+                };
             }
             Does::Unread => match super::turned::unread(of, table) {
                 Ok(made) => return made,
