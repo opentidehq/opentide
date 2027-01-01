@@ -8,9 +8,11 @@ use opentide_core::ByteSpan;
 
 use super::calls::{self, Known};
 use super::convert::{self, text_of, whole_of};
+use super::parted;
 use super::scalar::{Expressed, Row, unlabelled};
 use super::texts;
-use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Says, Stands};
+use super::told_times::{self, Timed};
+use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Stands};
 use super::types::{Table, Type};
 use super::{Held, Ignored, Kql, rows};
 use crate::form::{Agg, Boxed, Predicate, Term, Why};
@@ -29,24 +31,6 @@ fn values_of(args: &[Argument]) -> Vec<&Expr> {
         i += 1;
     }
     values
-}
-
-/// What `tostring` is given, where an expression is one call of it with one
-/// value.
-fn written_as_text(of: &Expr) -> Option<&Expr> {
-    let Says::Call(call) = &of.says else {
-        return None;
-    };
-    if call.name.as_str() != "tostring" || call.args.len() != 1 {
-        return None;
-    }
-    if !matches!(call.stands, Stands::Nothing) {
-        return None;
-    }
-    match &call.args[0] {
-        Argument::Of(inner) => Some(inner),
-        _ => None,
-    }
 }
 
 /// The arguments that a row asks for as tests.
@@ -86,14 +70,6 @@ fn value(of: Option<Term>, ty: Type) -> Option<Expressed> {
 /// A text, `""` where the term has none.
 fn text(of: Option<Term>) -> Option<Expressed> {
     Some(Expressed::Value(texts::or_empty(of?), Type::Str))
-}
-
-/// What the arguments of a call are read as, for a row.
-enum Passed {
-    /// The call is its one argument.
-    Itself(Term, Type),
-    /// The arguments, with their types.
-    Args(Vec<Given>, Vec<Type>),
 }
 
 impl Kql<'_> {
@@ -139,12 +115,16 @@ impl Kql<'_> {
         match known {
             Known::To(to) => self.conversion(to, false, args, row),
             Known::ToDecimal => self.conversion(Type::Real, true, args, row),
-            Known::ParseJson => self.reparsed(args, row),
+            Known::ParseJson if args.len() == 1 => {
+                let (term, ty) = self.json_of(args[0], row);
+                Some(Expressed::Value(term, ty))
+            }
+            Known::ParseJson => None,
             Known::IsEmpty(negated) => self.emptiness(negated, args, row),
             Known::IsNull(negated) => self.nullness(negated, args, row),
             Known::Not => self.not(args, row),
-            Known::Now => self.now(args, row),
-            Known::Ago => self.ago(args, row),
+            Known::Now => self.timed(Timed::Now, name, args, row),
+            Known::Ago => self.timed(Timed::Ago, name, args, row),
             Known::IngestionTime => Self::arrived(args, row),
             Known::Case => self.case(args, row),
             Known::Iff => self.iff(args, row),
@@ -152,7 +132,7 @@ impl Kql<'_> {
             Known::ColumnIfExists => self.column_if_exists(args, row),
             // The rows of the profile say it, as for any function they have.
             Known::Round => None,
-            Known::Bin => self.bin(name, args, row),
+            Known::Bin => self.timed(Timed::Bin, name, args, row),
             Known::RowNumber | Known::Prev | Known::Next | Known::RowCumsum => {
                 self.windowed(known, args, row)
             }
@@ -194,17 +174,6 @@ impl Kql<'_> {
         Some(Expressed::Value(made, to))
     }
 
-    /// `parse_json(tostring(x))`: written for a value that may be a text, the way
-    /// through one changes nothing else.
-    fn reparsed(&mut self, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.len() != 1 {
-            return None;
-        }
-        let inner = written_as_text(args[0])?;
-        let (term, ty) = self.term(inner, row);
-        value(calls::reparsed(self.s.profile, term, ty), Type::Dyn)
-    }
-
     /// `isempty(x)` and `isnotempty(x)`.
     fn emptiness(&mut self, negated: bool, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
         if args.len() != 1 {
@@ -234,27 +203,25 @@ impl Kql<'_> {
         Some(Expressed::Test(Predicate::not(test)))
     }
 
-    /// `now()` and `now(offset)`.
-    fn now(&mut self, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.is_empty() {
-            return Some(Expressed::Value(Term::now(), Type::Time));
-        }
-        if args.len() != 1 {
+    /// `now()`, `now(offset)`, `ago(offset)`, `bin(x, w)` and `floor(x, w)`.
+    fn timed(
+        &mut self,
+        timed: Timed,
+        name: &str,
+        args: &[&Expr],
+        row: &mut Row<'_>,
+    ) -> Option<Expressed> {
+        let takes = match timed {
+            Timed::Now => args.len() < 2,
+            Timed::Ago => args.len() == 1,
+            _ => args.len() == 2,
+        };
+        if !takes {
             return None;
         }
-        let offset = self.typed(args[0], Type::Span, row);
-        let made = Term::call("add", vec![Term::now(), offset]);
-        Some(Expressed::Value(made, Type::Time))
-    }
-
-    /// `ago(offset)`.
-    fn ago(&mut self, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.len() != 1 {
-            return None;
-        }
-        let offset = self.typed(args[0], Type::Span, row);
-        let made = Term::call("subtract", vec![Term::now(), offset]);
-        Some(Expressed::Value(made, Type::Time))
+        let all = args.iter().map(|of| self.term(of, row)).collect();
+        let (made, ty) = told_times::called(self.s.profile, timed, name, all);
+        Some(Expressed::Value(made, ty))
     }
 
     /// `ingestion_time()`.
@@ -341,17 +308,6 @@ impl Kql<'_> {
         Some(Expressed::Value(made, ty))
     }
 
-    /// `bin(x, w)` and `floor(x, w)`.
-    fn bin(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
-        if args.len() != 2 {
-            return None;
-        }
-        let value = self.term(args[0], row);
-        let width = self.term(args[1], row);
-        let (made, ty) = calls::binned(self.s.profile, name, value, width);
-        Some(Expressed::Value(made, ty))
-    }
-
     /// The functions that read the rows before and after, where they may stand.
     fn windowed(&mut self, known: Known, args: &[&Expr], row: &mut Row<'_>) -> Option<Expressed> {
         row.windows.as_ref()?;
@@ -428,7 +384,7 @@ impl Kql<'_> {
             parts.push(self.typed(args[i], Type::Str, row));
             i += 1;
         }
-        let made = calls::delimited(&between, parts);
+        let made = parted::delimited(&between, parts);
         Some(Expressed::Value(made, Type::Str))
     }
 
@@ -470,7 +426,7 @@ impl Kql<'_> {
             return Some(Expressed::Value(parts, Type::Dyn));
         }
         let which = self.typed(args[2], Type::Long, row);
-        value(texts::split_part(parts, which), Type::Dyn)
+        value(parted::split_part(parts, which), Type::Dyn)
     }
 
     /// `replace_string(of, what, by)`.
@@ -674,12 +630,11 @@ impl Kql<'_> {
     // unproved(pending #5243)
     fn passed(
         &mut self,
-        name: &str,
         args: &[&Expr],
         takes: &[String],
         tests: &[usize],
         row: &mut Row<'_>,
-    ) -> Passed {
+    ) -> (Vec<Given>, Vec<Type>) {
         let mut passed = Vec::with_capacity(args.len());
         let mut types = Vec::with_capacity(args.len());
         let mut n = 0;
@@ -689,18 +644,13 @@ impl Kql<'_> {
                 types.push(Type::Bool);
             } else {
                 let (term, ty) = self.term(args[n], row);
-                // Only a text is read as JSON: a `dynamic` value stays what it
-                // is, a text in it too.
-                if calls::reads_json(name) && matches!(ty, Type::Dyn) && args.len() == 1 {
-                    return Passed::Itself(term, ty);
-                }
                 let to = calls::passed_as(takes, n, ty);
                 passed.push(rows::given(self.converted(term, ty, to)));
                 types.push(to);
             }
             n += 1;
         }
-        Passed::Args(passed, types)
+        (passed, types)
     }
 
     /// A call by the profile's row of the name, or a box.
@@ -713,10 +663,7 @@ impl Kql<'_> {
             None => &[],
         };
         let tests = tests_of(found);
-        let (passed, types) = match self.passed(name, args, takes, &tests, row) {
-            Passed::Itself(term, ty) => return Expressed::Value(term, ty),
-            Passed::Args(passed, types) => (passed, types),
-        };
+        let (passed, types) = self.passed(args, takes, &tests, row);
         let gives = calls::given_type(gives_of(found), &types, tests.len());
         let is_test = match found {
             Some(of) => matches!(of.lowers, Lowers::Test(_)),

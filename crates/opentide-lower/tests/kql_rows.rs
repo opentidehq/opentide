@@ -69,3 +69,203 @@ fn the_lets_that_a_box_names_are_counted_by_their_number_and_their_text() {
     assert!(!is_one_box(&named(2808)));
     assert!(is_one_box(&named(2809)));
 }
+
+/// How many of its rows a query keeps, where the query says it or a `let` does. Of any other
+/// count the stage is a box: Kusto takes `take -1` for no rows and `take 5000000000` for all,
+/// and neither is a count that a `keep` can have.
+#[test]
+fn a_count_that_the_query_writes_is_kept_and_any_other_is_a_box() {
+    for query in [
+        "T | take 2",
+        "T | limit 2",
+        "T | sample 2",
+        "let n = 2; T | take n",
+    ] {
+        let made = module(query);
+        assert!(
+            made.contains("\"node\":\"keep\"") && made.contains("\"n\":2"),
+            "{made}"
+        );
+    }
+    for query in [
+        "T | take 1 + 1",
+        "T | take -1",
+        "T | take 5000000000",
+        "T | top -1 by a",
+        "T | top 1 + 1 by a",
+    ] {
+        let made = module(query);
+        assert!(
+            made.contains("\"node\":\"box\"") && !made.contains("\"node\":\"keep\""),
+            "{made}"
+        );
+    }
+}
+
+/// `top` keeps the first rows by a column of its own, which goes again: nothing after it reads
+/// the order. Where the query does not say, a null is last down and first up.
+#[test]
+fn a_top_keeps_rows_by_a_key_that_goes_again() {
+    for (by, dir, missing) in [
+        ("a", "desc", "last"),
+        ("a asc", "asc", "first"),
+        ("a asc nulls last", "asc", "last"),
+        ("a nulls first", "desc", "first"),
+    ] {
+        let made = module(&format!("T | top 2 by {by}"));
+        let order = format!("\"dir\":\"{dir}\",\"missing\":\"{missing}\"");
+        assert!(made.contains(&order), "{by}: {made}");
+        assert!(made.contains("\"n\":2"), "{by}: {made}");
+        assert!(made.contains("\"drop\":[\"order::1\"]"), "{by}: {made}");
+    }
+    // A later stage that reads the order goes by the same key.
+    let made = module("T | top 2 by a | take 1");
+    let by_the_key = "\"order\":[{\"by\":{\"field\":\"order::1\"}";
+    assert_eq!(made.matches(by_the_key).count(), 2, "{made}");
+}
+
+/// A sort that nothing reads after it is no part of the module; a `take` reads it.
+#[test]
+fn a_sort_is_left_out_where_nothing_reads_it() {
+    assert!(!module("T | sort by a | where b == 1").contains("order::"));
+    assert!(module("T | sort by a | take 3").contains("order::1"));
+    assert!(module("T | sort by a | extend c = prev(a)").contains("order::1"));
+}
+
+/// The rows so far have a plan of their own where a later part reads their name.
+#[test]
+fn rows_with_a_name_that_is_read_are_a_plan_of_their_own() {
+    let made = module("T | as X | union X");
+    assert_eq!(
+        made.matches("{\"node\":\"ref\",\"plan\":\"as::X::1\"}")
+            .count(),
+        2,
+        "{made}"
+    );
+    assert!(!module("T | as X").contains("as::X"));
+}
+
+/// `distinct` is a group by the columns it lists, or by all where they are known.
+#[test]
+fn a_distinct_is_a_group_by_its_columns() {
+    let made = module("SigninLogs | distinct AppId, UserId");
+    let keys = "\"keys\":[[\"AppId\",{\"field\":\"AppId\"}],[\"UserId\",{\"field\":\"UserId\"}]],\"missing_key\":\"same\",\"aggs\":[]";
+    assert!(made.contains(keys), "{made}");
+    let made = module("SigninLogs | project AppId, UserId | distinct *");
+    assert!(made.contains(keys), "{made}");
+    assert!(module("T | distinct *").contains("\"box\":\"distinct\""));
+}
+
+/// `summarize` is a group by its keys, whose rows it counts. Without a key there is one row, also
+/// of no rows.
+#[test]
+fn a_summarize_is_a_group_by_its_keys() {
+    let made = module("SigninLogs | summarize count() by AppId, who = tolower(UserId)");
+    for part in ["\"keys\":[[\"AppId\",{\"field\":\"AppId\"", "[\"who\",{"] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+    assert!(made.contains("\"missing_key\":\"same\""), "{made}");
+    assert!(made.contains("\"name\":\"count_\""), "{made}");
+    assert!(!made.contains("on_empty"), "{made}");
+    let made = module("SigninLogs | summarize n = count()");
+    assert!(made.contains("\"name\":\"n\""), "{made}");
+    assert!(made.contains("\"on_empty\":\"row\""), "{made}");
+}
+
+/// `countif` counts the rows that its test is true of, and no other aggregate has the test.
+#[test]
+fn a_countif_counts_where_its_test_is_true() {
+    let made =
+        module("SigninLogs | summarize all = count(), bad = countif(AppId == 'a') by UserId");
+    let bad = made.find("\"name\":\"bad\"").expect("a column");
+    let (all, bad) = made.split_at(bad);
+    assert!(!all.contains("\"where\""), "{all}");
+    assert!(
+        bad.contains("\"agg\":\"count\"") && bad.contains("\"where\""),
+        "{bad}"
+    );
+    // Of more than its test it is a box, as Kusto refuses it.
+    assert!(module("T | summarize n = countif(a == 1, 2)").contains("\"box\""));
+}
+
+/// Each of these aggregates is one of the module's, with its test and its limit, and who says so.
+#[test]
+fn an_aggregate_has_its_value_its_test_and_its_limit() {
+    let aggs = |asked: &str| {
+        let made = module(&format!("SigninLogs | summarize x = {asked}"));
+        let (_, aggs) = made.split_once("\"aggs\":").expect("a group");
+        aggs.to_owned()
+    };
+    for (asked, parts) in [
+        (
+            "dcount(AppId)",
+            &["\"agg\":\"distinct\"", "\"typical\":0.8"][..],
+        ),
+        ("count_distinct(AppId)", &["\"agg\":\"distinct\""]),
+        (
+            "make_set_if(AppId, UserId == 'a', 5)",
+            &[
+                "\"agg\":\"set\"",
+                "\"max\":5,",
+                "\"where\":{\"test\":{\"field\":\"UserId\"",
+            ],
+        ),
+        (
+            "make_list(AppId)",
+            &[
+                "\"agg\":\"list\"",
+                "\"max\":{\"value\":1048576,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "makelist(AppId)",
+            &[
+                "\"agg\":\"list\"",
+                "\"max\":{\"value\":128,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "makeset(AppId)",
+            &[
+                "\"agg\":\"set\"",
+                "\"max\":{\"value\":128,\"from\":\"default\"}",
+            ],
+        ),
+        (
+            "sumif(DurationMs, UserId == 'a')",
+            &[
+                "\"agg\":\"sum\"",
+                "\"empty\":0",
+                "\"where\":{\"test\":{\"field\":\"UserId\"",
+            ],
+        ),
+        (
+            "max(TimeGenerated)",
+            &["\"agg\":\"max\"", "\"field\":\"TimeGenerated\""],
+        ),
+    ] {
+        let made = aggs(asked);
+        for part in parts {
+            assert!(made.contains(part), "{asked}: {part}: {made}");
+        }
+    }
+    assert!(!aggs("count_distinct(AppId)").contains("estimate"));
+}
+
+/// Of a key, the least of no text is the empty text, which the stage makes after its group. It reads the
+/// least from an aggregate of its own, last in the group, that no one sees.
+#[test]
+fn the_least_text_is_made_after_the_group() {
+    let made = module("SigninLogs | summarize x = min(AppId), n = count() by UserId");
+    let (n, hidden) = (
+        made.find("\"name\":\"n\""),
+        made.find("\"name\":\"agg::1\""),
+    );
+    assert!(n.is_some() && n < hidden, "{made}");
+    for part in [
+        "\"set\":[[\"x\",{\"call\":\"coalesce\",\"args\":[{\"field\":\"agg::1\"},{\"const\":\"\"}],\"at\":[27,37]}]]",
+        "\"drop\":[\"agg::1\"]",
+    ] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}

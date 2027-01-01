@@ -43,10 +43,12 @@ use crate::told::exact::{May, comes_to, may_be};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{
     argument_worth, lemma_bool_worth_any, lemma_boxed_worth_any, lemma_constant_worth_any,
-    lemma_wider_worth_any, unknown_box,
+    lemma_truth_may_be, lemma_wider_worth_any, unknown_box,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, as_value, comes, just, told_truth, told_value, worth_any};
+use crate::told::outcomes::{
+    Comes, as_truth, as_value, comes, just, lemma_truth_again, told_truth, told_value, worth_any,
+};
 
 verus! {
 
@@ -397,6 +399,50 @@ pub(super) fn computed(profile: &Profile, of: &str, name: &str, given: Vec<Given
     made_or(profile, of, name, given, false)
 }
 
+/// The test that a row of the profile says of arguments; of a row that says a value, or none,
+/// whether that value is true.
+#[verus_spec(r =>
+    requires
+        suits_box(given@),
+    ensures
+        forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, given@, args)
+                ==> may_be(w, r, at, told_truth(by_row(q, of@, name@, args))),
+)]
+#[expect(
+    clippy::collapsible_if,
+    reason = "Verus reads no let chains, and the row is needed after"
+)]
+pub(super) fn test_by(profile: &Profile, of: &str, name: &str, given: Vec<Given>) -> Predicate {
+    let row = row_of(profile, of, name, given.len());
+    proof_decl! { let ghost all = given@; }
+    if let (Some(row), true) = (row, all_kept(&given)) {
+        if let (Lowers::Test(_), Some(made)) = (&row.lowers, row.fill(&given)) {
+            let test = Predicate::from_json(made);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+                    q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                        implies may_be(w, test, at, told_truth(by_row(q, of@, name@, args))) by {
+                    lemma_filled_asked(q, w, at, test, *row, of@, name@, all, args);
+                }
+            }
+            return test;
+        }
+    }
+    let term = of_row_or(row, name, given, Why::Unsupported, true);
+    proof_decl! { let ghost made = term; }
+    let r = Predicate::truth(term);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                implies may_be(w, r, at, told_truth(by_row(q, of@, name@, args))) by {
+            lemma_by_row(q, w, at, made, row, of@, name@, all, args);
+            lemma_truth_may_be(w, r, made, at, by_row(q, of@, name@, args));
+        }
+    }
+    r
+}
+
 /// The term a row of the profile makes of arguments, for a name that the profile
 /// or the catalogue has.
 #[verus_spec(r =>
@@ -641,6 +687,47 @@ proof fn lemma_filled_test(r: Term, test: Predicate, row: Row, name: Text, given
             assert(term(w, x, here) == as_value(pred(w, *p, here)));
             assert(row_outcome(of.test, w, here, test.formal(), term(w, x, here)));
         }
+    }
+}
+
+/// A row that is a test, filled, comes to what the row says as one.
+proof fn lemma_filled_asked(
+    q: Asked,
+    w: World,
+    at: Scope,
+    test: Predicate,
+    row: Row,
+    kind: Text,
+    name: Text,
+    given: Seq<Given>,
+    args: Seq<Comes>,
+)
+    requires
+        is_row(Some(&row), row_for(q.rows, kind, name, given.len())),
+        all_own(given),
+        row.lowers matches Lowers::Test(t) && row_gives(t, None, given, test.formal()),
+        asks(q, w, at),
+        all_given(w, at, given, args),
+    ensures
+        may_be(w, test, at, told_truth(by_row(q, kind, name, args))),
+{
+    broadcast use lemma_truth_again;
+
+    let of = rowed(row.says());
+    let out = by_row(q, kind, name, args);
+    reveal(comes_to);
+    assert forall|p: means::Predicate, here: Scope| #[trigger]
+        says(test.formal(), p) && #[trigger] alike(here, at) implies told_truth(out)(
+        pred(w, p, here),
+    ) by {
+        lemma_elsewhere(q, w, at, here, given, args);
+        lemma_all_own(w, here, given, args);
+        assert(filled(q, of.template->0, of.absent, args, w, here, given, test.formal()));
+        let f = as_value(pred(w, p, here));
+        assert(row_outcome(of.test, w, here, test.formal(), f));
+        assert(expressed(q, of, args)(f));
+        assert(out(f));
+        assert(as_truth(f) == pred(w, p, here));
     }
 }
 

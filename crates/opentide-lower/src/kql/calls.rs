@@ -10,12 +10,13 @@
 #[cfg(verus_keep_ghost)]
 use opentide_core::duration::decimal_text;
 use opentide_mir::Kind as Is;
+use opentide_mir::duration as nanoseconds_of;
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Scope, Stop, taken as taken_of};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, both, each as each_of, taken as taken_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -40,30 +41,41 @@ use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::{Case, DateCount, DatePart, DateUnit, Word};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{
-    lemma_div_denominator, lemma_fundamental_div_mod_converse, lemma_mod_breakdown,
+    lemma_div_denominator, lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse,
+    lemma_mod_breakdown,
 };
 use vstd::prelude::*;
 
-use super::compared::settled;
-use super::convert::{
-    as_text, converted, is_plain_value, lowercased, negated_test, numbered, text_of, whole_of,
+#[cfg(verus_keep_ghost)]
+use super::chosen_values::{
+    cases_worth, chosen_type, denied_may, empty_may, first_of, is_texts, lemma_not_may_be,
+    null_may, said_args, said_at, said_cases, texts_unsettled,
 };
-use super::literal;
+use super::compared::settled;
+use super::convert::{converted, is_plain_value, lowercased, numbered, text_of, whole_of};
+#[cfg(verus_keep_ghost)]
+use super::frame::is_converted;
 #[cfg(verus_keep_ghost)]
 use super::meaning::calls::{
-    any_type, conversion_target, first_present, is_parse_json, of_weeks, taken,
+    any_type, binned_from, binned_type, conversion_target, empty_row, first_present, is_parse_json,
+    null_row, of_weeks, taken,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::times::{
-    date_of, day, moved, of_time, part_of, period_months, period_of, period_size,
+    apart, boundaries, date_of, day, difference, moved, of_time, part as part_of_time, part_of,
+    period_months, period_of, period_size, starts_a_bin,
 };
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{anything, asks, bind, converted as value_converted, of_all};
+use super::meaning::values::{
+    anything, asks, bind, by_row, converted as value_converted, of_all, year_one,
+};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, loose, number_type, type_named};
+use super::meaning::{Asked, loose, number_type, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
-use super::rows::no_constant;
-use super::rows::{given, made};
+use super::own::constant_in;
+#[cfg(verus_keep_ghost)]
+use super::rows::{all_given, lemma_call_is_no_constant, no_constant};
+use super::rows::{computed, given, made, test_by};
 use super::scalar::Expressed;
 #[cfg(verus_keep_ghost)]
 use super::texts::mapped_text;
@@ -88,14 +100,21 @@ use crate::form::{
 use crate::made::plainly;
 #[cfg(verus_keep_ghost)]
 use crate::made::{call_json, each as each_written, put_in, says_term};
-use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
+use crate::profile::{Given, Profile};
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::{May, may_be};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_each;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::drafts::{lemma_constant_worth_any, lemma_plain_worth_any};
+use crate::told::outcomes::drafts::{
+    lemma_choose_worth_any, lemma_constant_worth_any, lemma_plain_worth_any, lemma_wider_worth_any,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{
-    Comes, called, drawn, in_order, just, nothing_own, of_each, worth_any,
+    Comes, called, chosen as chosen_of, drawn, in_order, just, nothing_own, of_each, told_truth,
+    worth_any,
 };
 
 /// A function with a lowering of its own.
@@ -311,7 +330,7 @@ pub(super) open spec fn added(by: Comes, time: Comes, period: Text) -> Comes {
 }
 
 /// A name of a unit is written in lower case.
-proof fn lemma_lowered(of: Text)
+pub(super) proof fn lemma_lowered(of: Text)
     ensures
         counted_in(of) || period_size(of) is Some || period_months(of) is Some || part_word(
             of,
@@ -626,40 +645,161 @@ proof fn lemma_number(k: Value)
 {
 }
 
-/// What `datetime_diff` makes of two times in a unit: the first less the second,
-/// by the boundaries between them.
-pub(super) open spec fn difference(first: Comes, second_time: Comes, period: Text) -> Comes {
-    bind(
-        first,
-        |a: Value|
-            match one(a) {
-                Value::Time(a) => of_time(
-                    second_time,
-                    |b: int|
-                        {
-                            let unit = fold(Case::Ascii, period);
-                            match (period_of(unit, a), period_of(unit, b)) {
-                                (Some(x), Some(y)) => Some(Value::Int(x - y)),
-                                _ => None,
-                            }
-                        },
-                ),
-                Value::Missing => just(Value::Missing),
-                _ => anything(),
-            },
-    )
+/// Whether `bin` is said of a value of this type and a width that the query writes: a time
+/// or a span by a span above 0, and a number by a whole number above 0.
+pub(super) open spec fn has_bins(ty: Type, width: Type, c: Option<Value>) -> bool {
+    match c {
+        Some(Value::Duration(k)) => k > 0 && width == Type::Span && (ty == Type::Time || ty
+            == Type::Span),
+        Some(Value::Int(k)) => k > 0 && whole_type(width) && number_type(ty),
+        _ => false,
+    }
 }
 
-/// What `datetime_part` makes of a time.
-pub(super) open spec fn part(time: Comes, name: Text) -> Comes {
-    of_time(
-        time,
-        |at: int|
-            match part_of(name, at) {
-                Some(k) => Some(Value::Int(k)),
-                None => None,
-            },
-    )
+/// What KQL has of one.
+pub(super) open spec fn bins_of(q: Asked, ty: Type, a: Comes, b: Comes, width: Value) -> Comes {
+    if ty == Type::Time {
+        binned_from(q, "bin::datetime"@, a, b, width)
+    } else {
+        by_row(q, "function"@, "bin::other"@, seq![a, b])
+    }
+}
+
+/// Whether a term is this time, wherever it stands.
+spec fn is_time(x: Term, t: int) -> bool {
+    forall|w: World, at: Scope| #[trigger] worth_any(w, x, at, just(Value::Time(t)))
+}
+
+/// Whether a term is a time that starts a bin of this width.
+spec fn is_a_start(x: Term, width: Value) -> bool {
+    exists|at: int| starts_a_bin(at, width) && #[trigger] is_time(x, at)
+}
+
+/// How a width above 0 is written.
+proof fn lemma_a_width(width: Term)
+    requires
+        constant_in(width) matches Some(c) && match c {
+            Value::Duration(k) => k > 0,
+            Value::Int(k) => k > 0,
+            _ => false,
+        },
+    ensures
+        match get(width.formal(), "const"@) {
+            Some(formal::Json::Int(n)) => n > 0,
+            Some(formal::Json::Str(_)) => true,
+            _ => false,
+        },
+{
+    reveal(form::constant);
+}
+
+/// The start of a bin that is so far before the epoch is one counted from the year 1.
+proof fn lemma_a_start(k: int, past: int)
+    requires
+        k > 0,
+        past == 62_135_596_800_000_000_000int % k,
+    ensures
+        starts_a_bin(-past, Value::Duration(k)),
+{
+    let all = 62_135_596_800_000_000_000int;
+    assert(year_one() == -all);
+    lemma_fundamental_div_mod(all, k);
+    assert(all - past == (all / k) * k + 0) by (nonlinear_arith)
+        requires
+            all == k * (all / k) + all % k,
+            past == all % k,
+    ;
+    lemma_fundamental_div_mod_converse(all - past, k, all / k, 0);
+}
+
+/// What the row of a time's bins makes is what KQL has.
+proof fn lemma_binned_time(
+    rows: RowsSay,
+    v: (Term, Type),
+    width: (Term, Type),
+    start: Term,
+    all: Seq<Given>,
+    r: Term,
+)
+    requires
+        v.1 == Type::Time,
+        constant_in(width.0) matches Some(k) && is_a_start(start, k),
+        all.len() == 3,
+        all[0] == (Given { term: v.0, test: None }),
+        all[1] == (Given { term: width.0, test: None }),
+        all[2] == (Given { term: start, test: None }),
+        forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                ==> worth_any(w, r, at, by_row(q, "function"@, "bin::datetime"@, args)),
+    ensures
+        forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+            #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+            q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+                w,
+                width.0,
+                at,
+                b,
+            ) ==> worth_any(w, r, at, bins_of(q, v.1, a, b, constant_in(width.0)->0)),
+{
+    let k = constant_in(width.0)->0;
+    let first = choose|at: int| starts_a_bin(at, k) && #[trigger] is_time(start, at);
+    assert forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+        #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+            w,
+            width.0,
+            at,
+            b,
+        ) implies worth_any(w, r, at, bins_of(q, v.1, a, b, k)) by {
+        let args = seq![a, b, just(Value::Time(first))];
+        assert(worth_any(w, start, at, just(Value::Time(first))));
+        assert(all_given(w, at, all, args));
+        lemma_wider_worth_any(
+            w,
+            r,
+            at,
+            by_row(q, "function"@, "bin::datetime"@, args),
+            bins_of(q, v.1, a, b, k),
+        );
+    }
+}
+
+/// The same of what is no time.
+proof fn lemma_binned_other(
+    rows: RowsSay,
+    v: (Term, Type),
+    width: (Term, Type),
+    all: Seq<Given>,
+    r: Term,
+)
+    requires
+        v.1 != Type::Time,
+        all.len() == 2,
+        all[0] == (Given { term: v.0, test: None }),
+        all[1] == (Given { term: width.0, test: None }),
+        forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
+            q.rows == rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+                ==> worth_any(w, r, at, by_row(q, "function"@, "bin::other"@, args)),
+    ensures
+        forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+            #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+            q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+                w,
+                width.0,
+                at,
+                b,
+            ) ==> worth_any(w, r, at, bins_of(q, v.1, a, b, constant_in(width.0)->0)),
+{
+    assert forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+        #![trigger asks(q, w, at), worth_any(w, v.0, at, a), worth_any(w, width.0, at, b)]
+        q.rows == rows && asks(q, w, at) && worth_any(w, v.0, at, a) && worth_any(
+            w,
+            width.0,
+            at,
+            b,
+        ) implies worth_any(w, r, at, bins_of(q, v.1, a, b, constant_in(width.0)->0)) by {
+        assert(all_given(w, at, all, seq![a, b]));
+    }
 }
 
 /// Whether each time that may come is one that 64 bits of nanoseconds hold.
@@ -887,6 +1027,26 @@ proof fn lemma_boundaries(first: int, later: int, unit: Text)
     }
 }
 
+/// What `date_diff` gives of two values is what KQL has between them.
+proof fn lemma_apart(period: Text, to: Value, from: Value, out: Fate<Value>)
+    requires
+        lowered(period) != "week"@,
+        out matches Ok(got) && match one(to) {
+            Value::Time(later) => match one(from) {
+                Value::Time(first) => boundaries(period, later, first) == Some(got),
+                Value::Missing => got == Value::Missing,
+                _ => true,
+            },
+            Value::Missing => got == Value::Missing,
+            _ => true,
+        },
+    ensures
+        apart(period, to, from)(out),
+{
+    let b = just(from);
+    assert(b(Ok::<Value, Stop>(from)));
+}
+
 proof fn lemma_difference(
     w: World,
     x: Term,
@@ -907,7 +1067,6 @@ proof fn lemma_difference(
         worth_any(w, from, at, b),
         times_fit(a),
         times_fit(b),
-        forall|f: Fate<Value>| #[trigger] b(f) ==> f is Ok,
     ensures
         worth_any(w, x, at, difference(a, b, period)),
 {
@@ -924,13 +1083,11 @@ proof fn lemma_difference(
             };
         assert(parts[0](fates[0]) && parts[1](fates[1]));
         lemma_two(fates);
-        assert(b(fates[0]));
-        assert(a(fates[1]));
-        if let Ok(to_value) = fates[1] {
-            let from_value = fates[0]->Ok_0;
+        assert(super::meaning::values::pair(a, b, fates[1], fates[0]));
+        if let (Ok(from_value), Ok(to_value)) = (fates[0], fates[1]) {
             let values = seq![from_value, to_value];
             lemma_date_diffs(w.env, values, lowered(period));
-            assert(b(Ok::<Value, Stop>(from_value)));
+            lemma_apart(period, to_value, from_value, out);
         }
         assert(more(out));
     }
@@ -1073,11 +1230,11 @@ proof fn lemma_part(
         worth_any(w, of, at, time),
         times_fit(time),
     ensures
-        worth_any(w, x, at, self::part(time, name)),
+        worth_any(w, x, at, part_of_time(time, name)),
 {
     let f = date_part_of(part);
     let parts = seq![time];
-    let more = self::part(time, name);
+    let more = part_of_time(time, name);
     lemma_lowered(name);
     lemma_lowered(lower);
     // A name in another letter case is no part of KQL's.
@@ -1859,20 +2016,16 @@ pub(super) fn to_type(profile: &Profile, to: Type, decimal: bool, term: Term, fr
     converted(profile, term, from, to)
 }
 
-/// `parse_json(tostring(x))` of a value that may be a text; `None` for another.
-pub(super) fn reparsed(profile: &Profile, term: Term, ty: Type) -> Option<Term> {
-    if ty.is_loose() {
-        let args = vec![given(term)];
-        Some(made(profile, "conversion", "dynamic::reparsed", args))
-    } else {
-        None
-    }
-}
-
 /// `isempty(x)`, negated for `isnotempty(x)`.
-// unproved(pending #5243): the test is the row's term made a test by
-// `convert::negated_test`, which has no contract yet; proved with it, against
-// `meaning::calls::empty_row`, which this picks the row by.
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            #![trigger asks(q, w, at), worth_any(w, term, at, may)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, term, at, may)
+                ==> may_be(w, r, at, empty_may(q, may, ty, negated)),
+)]
 pub(super) fn is_empty(profile: &Profile, term: Term, ty: Type, negated: bool) -> Predicate {
     // A `guid` has no text that is empty: it is null or it is not.
     let row = match ty {
@@ -1880,62 +2033,271 @@ pub(super) fn is_empty(profile: &Profile, term: Term, ty: Type, negated: bool) -
         Type::Dyn | Type::Unknown => "isempty::dynamic",
         _ => "isempty::other",
     };
-    let test = made(profile, "conversion", row, vec![given(term)]);
-    negated_test(test, negated)
+    proof! { assert(row@ == empty_row(ty)); }
+    asked_of(profile, row, term, negated)
 }
 
 /// `isnull(x)`, negated for `isnotnull(x)`.
-// unproved(pending #5243): the test is made by `convert::negated_test` and, of a
-// string that is no plain value, `compared::settled`, neither with a contract
-// yet. Besides, this reads a `dynamic` by `isnull::dynamic`, as the measured
-// case of `isnull(d)` says, where `meaning::calls::null_row` has `isnull::other`.
+// unproved(pending #5243): of a string that is neither a column nor a constant, nothing is
+// said: `compared::settled` still reads it, and has no contract.
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        ty != Type::Str || get(term.formal(), "const"@) is Some ==> forall|q: Asked, w: World, at: Scope, may: Comes|
+            #![trigger asks(q, w, at), worth_any(w, term, at, may)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, term, at, may)
+                ==> may_be(w, r, at, null_may(q, may, ty, negated)),
+)]
 pub(super) fn is_null(profile: &Profile, term: Term, ty: Type, negated: bool) -> Predicate {
     let row = match ty {
-        // A string never is null, whatever it is.
-        Type::Str if is_plain_value(&term) => {
-            let test = made(profile, "conversion", "isnull::string", Vec::new());
-            return negated_test(test, negated);
-        }
+        Type::Str if is_plain_value(&term) => return never_null(profile, negated),
         Type::Str => return settled(profile, (term, ty), Vec::new(), negated),
         Type::Unknown => "isnull::unknown",
         Type::Dyn => "isnull::dynamic",
         _ => "isnull::other",
     };
-    let test = made(profile, "conversion", row, vec![given(term)]);
-    negated_test(test, negated)
+    proof! { assert(row@ == null_row(ty)); }
+    asked_of(profile, row, term, negated)
+}
+
+/// `isnull(s)` of a string, which never is null, whatever it is.
+#[verus_spec(r =>
+    ensures
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            #![trigger asks(q, w, at), null_may(q, may, Type::Str, negated)]
+            q.rows == profile.says().rows && asks(q, w, at) ==> may_be(w, r, at, null_may(q, may, Type::Str, negated)),
+)]
+pub(super) fn never_null(profile: &Profile, negated: bool) -> Predicate {
+    let nothing: Vec<Given> = Vec::new();
+    proof_decl! { let ghost all = nothing@; }
+    let test = test_by(profile, "conversion", "isnull::string", nothing);
+    proof! {
+        assert(all =~= Seq::empty());
+        assert forall|q: Asked, w: World, at: Scope| q.rows == profile.says().rows && #[trigger] asks(q, w, at)
+            implies may_be(w, test, at, told_truth(by_row(q, "conversion"@, "isnull::string"@, Seq::empty()))) by {
+            assert(all_given(w, at, all, Seq::<Comes>::empty()));
+        }
+    }
+    denied_if(test, negated)
+}
+
+/// A test that a row says of one value, negated where asked.
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            #![trigger asks(q, w, at), worth_any(w, term, at, may)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, term, at, may)
+                ==> may_be(w, r, at, denied_may(told_truth(by_row(q, "conversion"@, row@, seq![may])), negated)),
+)]
+fn asked_of(profile: &Profile, row: &str, term: Term, negated: bool) -> Predicate {
+    proof_decl! { let ghost was = term; }
+    let one = vec![given(term)];
+    proof_decl! { let ghost all = one@; }
+    let test = test_by(profile, "conversion", row, one);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, may: Comes|
+            #![trigger asks(q, w, at), worth_any(w, was, at, may)]
+            q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, was, at, may)
+                implies may_be(w, test, at, told_truth(by_row(q, "conversion"@, row@, seq![may]))) by {
+            assert(all_given(w, at, all, seq![may]));
+        }
+    }
+    denied_if(test, negated)
+}
+
+/// A test, or that it is not so.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, may: May|
+            #[trigger] may_be(w, test, at, may) ==> may_be(w, r, at, denied_may(may, negated)),
+)]
+fn denied_if(test: Predicate, negated: bool) -> Predicate {
+    if !negated {
+        return test;
+    }
+    proof_decl! { let ghost was = test; }
+    let r = Predicate::not(test);
+    proof! {
+        assert forall|w: World, at: Scope, may: May| #[trigger] may_be(w, was, at, may) implies may_be(w, r, at, denied_may(may, true)) by {
+            lemma_not_may_be(w, r, was, at, may);
+        }
+    }
+    r
 }
 
 /// The first value whose test is true, all of one type.
-// unproved(pending #5243): its type is the left fold of `Type::or` over the
-// values (`any_type`), where the meaning's `case_type` folds from the right: a
-// `case` of a text, a number and a `dynamic` is `dynamic` here and unknown there.
-// Beside a text and a `dynamic` it is a text whatever else it holds. What it
-// writes (`Term::choose` of tests that the walk gives) is told against
-// `case_from` once the walk states what a test is of a value.
+// unproved(pending #5243): its type is the left fold of `Type::or` over the values
+// (`any_type`), where the meaning's `case_type` folds from the right: a `case` of a text, a
+// number and a `dynamic`, which Kusto refuses, is a text here and unknown there. So
+// `chosen_values::fits_case` asks that they agree.
+#[verus_spec(r =>
+    requires
+        types@.len() == cases@.len() + 1,
+        forall|i: int| 0 <= i < cases@.len() ==> plainly((#[trigger] cases@[i]).1.formal()),
+        plainly(other.formal()),
+    ensures
+        plainly(r.0.formal()),
+        no_constant(r.0.formal()),
+        r.1 == chosen_type(types@),
+        forall|q: Asked, w: World, at: Scope, whens: Seq<May>, vals: Seq<Comes>|
+            #![trigger asks(q, w, at), cases_worth(w, at, cases@, other, whens, vals)]
+            q.rows == profile.says().rows && asks(q, w, at) && cases_worth(w, at, cases@, other, whens, vals)
+                && (is_texts(types@) ==> texts_unsettled(cases@, other, types@)) ==> worth_any(
+                w,
+                r.0,
+                at,
+                chosen_of(said_cases(q, whens, vals, types@), Some(said_at(q, vals, types@, whens.len() as int))),
+            ),
+)]
 pub(super) fn chosen(
     profile: &Profile,
     cases: Vec<(Predicate, Term)>,
     other: Term,
     types: &[Type],
 ) -> (Term, Type) {
+    proof_decl! { let ghost (all, last, rows) = (cases@, other, profile.says().rows); }
     // Beside a string, a dynamic value is its text.
     if has_type(types, Type::Str) && has_type(types, Type::Dyn) {
-        let mut texts = Vec::with_capacity(cases.len());
-        let mut n = 0;
+        let mut texts: Vec<(Predicate, Term)> = Vec::with_capacity(cases.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == all,
+                types@.len() == all.len() + 1,
+                rows == profile.says().rows,
+                forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).1.formal()),
+                texts@.len() == iter.index(),
+                forall|i: int| 0 <= i < texts@.len() ==> (#[trigger] texts@[i]).0 == all[i].0
+                    && is_text_of(rows, all[i].1, types@[i], texts@[i].1),
+        ))]
         for (when, then) in cases {
-            texts.push((when, text_of_dynamic(profile, then, types, n)));
-            n += 1;
+            proof! { assert((when, then) == all[iter.index() as int]); }
+            let number = texts.len();
+            texts.push((when, text_of_dynamic(profile, then, types, number)));
         }
-        let other = text_of_dynamic(profile, other, types, n);
-        (Term::choose(texts, Some(other)), Type::Str)
+        let number = texts.len();
+        let other = text_of_dynamic(profile, other, types, number);
+        proof_decl! { let ghost (made, end) = (texts@, other); }
+        let r = Term::choose(texts, Some(other));
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, whens: Seq<May>, vals: Seq<Comes>|
+                #![trigger asks(q, w, at), cases_worth(w, at, all, last, whens, vals)]
+                q.rows == rows && asks(q, w, at) && cases_worth(w, at, all, last, whens, vals)
+                    && texts_unsettled(all, last, types@) implies worth_any(
+                w,
+                r,
+                at,
+                chosen_of(said_cases(q, whens, vals, types@), Some(said_at(q, vals, types@, whens.len() as int))),
+            ) by {
+                lemma_texts_chosen(q, w, at, r, all, last, made, end, types@, whens, vals);
+            }
+        }
+        (r, Type::Str)
     } else {
         let ty = match Type::one_of(types) {
             Some(ty) => ty,
             None => Type::Dyn,
         };
-        (Term::choose(cases, Some(other)), ty)
+        let r = Term::choose(cases, Some(other));
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, whens: Seq<May>, vals: Seq<Comes>|
+                #![trigger asks(q, w, at), cases_worth(w, at, all, last, whens, vals)]
+                q.rows == rows && asks(q, w, at) && cases_worth(w, at, all, last, whens, vals) implies worth_any(
+                w,
+                r,
+                at,
+                chosen_of(said_cases(q, whens, vals, types@), Some(said_at(q, vals, types@, whens.len() as int))),
+            ) by {
+                lemma_choose_worth_any(
+                    w,
+                    r,
+                    all,
+                    Some(last),
+                    at,
+                    said_cases(q, whens, vals, types@),
+                    Some(said_at(q, vals, types@, whens.len() as int)),
+                );
+            }
+        }
+        (r, ty)
     }
 }
+
+verus! {
+
+/// Whether a term is what a value of this type is beside a text: a `dynamic` as its text.
+spec fn is_text_of(rows: RowsSay, of: Term, ty: Type, r: Term) -> bool {
+    if ty == Type::Dyn {
+        is_converted(rows, of, Type::Dyn, Type::Str, r)
+    } else {
+        r == of
+    }
+}
+
+/// A choice of texts comes to what its cases choose.
+proof fn lemma_texts_chosen(
+    q: Asked,
+    w: World,
+    at: Scope,
+    r: Term,
+    cases: Seq<(Predicate, Term)>,
+    other: Term,
+    made: Seq<(Predicate, Term)>,
+    end: Term,
+    types: Seq<Type>,
+    whens: Seq<May>,
+    vals: Seq<Comes>,
+)
+    requires
+        asks(q, w, at),
+        is_texts(types),
+        types.len() == cases.len() + 1,
+        cases_worth(w, at, cases, other, whens, vals),
+        texts_unsettled(cases, other, types),
+        made.len() == cases.len(),
+        forall|i: int|
+            0 <= i < made.len() ==> (#[trigger] made[i]).0 == cases[i].0 && is_text_of(
+                q.rows,
+                cases[i].1,
+                types[i],
+                made[i].1,
+            ),
+        is_text_of(q.rows, other, types[cases.len() as int], end),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Choose(ps, o)
+                && crate::made::cases_say(made, ps) && (o matches Some(y) && says_term(
+                end.formal(),
+                *y,
+            ))),
+    ensures
+        worth_any(
+            w,
+            r,
+            at,
+            chosen_of(
+                said_cases(q, whens, vals, types),
+                Some(said_at(q, vals, types, whens.len() as int)),
+            ),
+        ),
+{
+    let said = said_cases(q, whens, vals, types);
+    let last = said_at(q, vals, types, whens.len() as int);
+    assert forall|i: int| 0 <= i < made.len() implies may_be(
+        w,
+        (#[trigger] made[i]).0,
+        at,
+        said[i].0,
+    ) && worth_any(w, made[i].1, at, said[i].1) by {
+        assert(may_be(w, cases[i].0, at, whens[i]));
+        assert(worth_any(w, cases[i].1, at, vals[i]));
+    }
+    assert(worth_any(w, end, at, last));
+    lemma_choose_worth_any(w, r, made, Some(end), at, said, Some(last));
+}
+
+} // verus!
 
 /// Whether a type is among these.
 #[verus_spec(r =>
@@ -1960,6 +2322,14 @@ fn has_type(types: &[Type], of: Type) -> bool {
 }
 
 /// The value with a number as its text, where it is dynamic.
+#[verus_spec(r =>
+    requires
+        number < types@.len(),
+        plainly(of.formal()),
+    ensures
+        plainly(r.formal()),
+        is_text_of(profile.says().rows, of, types@[number as int], r),
+)]
 fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -> Term {
     if number < types.len() && matches!(types[number], Type::Dyn) {
         converted(profile, of, Type::Dyn, Type::Str)
@@ -1970,12 +2340,11 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
 
 /// `coalesce(a, b)`: an empty text is skipped too, of a string and of a dynamic
 /// value alike, and is what is left if all are.
-// unproved(pending #5243): of a choice of two or more values that may hold a
-// `dynamic` value or a column of no known type, which is written as `coalesce`
-// of all but the last, that skips texts of nothing, and the last; what that
-// gives is not shown (`coalesce_shape`). Where the type is a text, a `dynamic`
-// value or a column of no known type is first its text, as the meaning has it
-// (`taken`): `tostring` of null is "", and a text is never null.
+///
+/// A choice of two or more values of which one may be of several types is written as
+/// `coalesce` of all but the last, that skips texts of nothing, and the last. Where the type
+/// is a text, such a value is first its text, as the meaning has it (`taken`): `tostring` of
+/// null is "", and a text is never null.
 #[verus_spec(r =>
     requires
         terms@.len() == types@.len(),
@@ -1986,6 +2355,16 @@ fn text_of_dynamic(profile: &Profile, of: Term, types: &[Type], number: usize) -
         r matches Some((x, ty)) ==> {
             &&& ty == any_type(types@)
             &&& plainly(x.formal())
+            &&& no_constant(x.formal())
+            &&& is_mixed(types@, ty) && types@.len() >= 2 ==> forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
+                #![trigger asks(q, w, at), all_worth(w, terms@, at, may)]
+                q.rows == profile.says().rows && asks(q, w, at) && all_worth(w, terms@, at, may)
+                    && (ty == Type::Str ==> loose_unsettled(terms@, types@)) ==> worth_any(
+                    w,
+                    x,
+                    at,
+                    first_of(said_args(q, may, types@, ty)),
+                )
             &&& forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
                 #![trigger asks(q, w, at), all_worth(w, terms@, at, may)]
                 asks(q, w, at) && all_worth(w, terms@, at, may) && as_they_are(
@@ -2026,6 +2405,7 @@ pub(super) fn coalesced(
             assert(given =~= seq![skipping, nothing]);
             lemma_made_coalesce_empty(call_of_all, skipping, all);
             lemma_made_coalesce(x, given);
+            lemma_call_is_no_constant(x, "coalesce"@, each_written(given));
             reveal_strlit("");
             assert(""@ =~= Seq::<char>::empty());
             assert forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
@@ -2046,6 +2426,7 @@ pub(super) fn coalesced(
         let x = Term::call("coalesce", terms);
         proof! {
             lemma_made_coalesce(x, all);
+            lemma_call_is_no_constant(x, "coalesce"@, each_written(all));
             assert forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
                 #![trigger asks(q, w, at), all_worth(w, all, at, may)]
                 asks(q, w, at) && all_worth(w, all, at, may) && as_they_are(q, may, types@, ty)
@@ -2068,11 +2449,206 @@ pub(super) fn coalesced(
     };
     // Where all are empty or null, a dynamic value gives its last as it is. Each
     // is written once: a `coalesce` in a `coalesce` would else double at each.
+    proof_decl! { let ghost taken_as = terms@; }
     let mut first = terms;
     let last = first.pop()?;
-    let first = Term::call("coalesce", first).with("empty", true);
-    Some((Term::call("coalesce", vec![first, last]), ty))
+    proof_decl! { let ghost (init, end) = (first@, last); }
+    let named = Term::call("coalesce", first);
+    proof_decl! { let ghost call_of_all = named; }
+    let first = named.with("empty", true);
+    proof_decl! { let ghost skipping = first; }
+    let both = vec![first, last];
+    proof_decl! { let ghost given = both@; }
+    let x = Term::call("coalesce", both);
+    proof! {
+        assert(given =~= seq![skipping, end]);
+        assert(taken_as =~= init.push(end));
+        lemma_made_coalesce_empty(call_of_all, skipping, init);
+        lemma_made_coalesce(x, given);
+        lemma_call_is_no_constant(x, "coalesce"@, each_written(given));
+        assert forall|q: Asked, w: World, at: Scope, may: Seq<Comes>|
+            #![trigger asks(q, w, at), all_worth(w, all, at, may)]
+            q.rows == profile.says().rows && asks(q, w, at) && all_worth(w, all, at, may)
+                && (ty == Type::Str ==> loose_unsettled(all, types@)) implies worth_any(
+            w,
+            x,
+            at,
+            first_of(said_args(q, may, types@, ty)),
+        ) by {
+            let said = said_args(q, may, types@, ty);
+            assert forall|i: int| 0 <= i < taken_as.len() implies worth_any(w, #[trigger] taken_as[i], at, said[i]) by {
+                assert(worth_any(w, all[i], at, may[i]));
+            }
+            lemma_coalesce_last(w, x, skipping, init, end, at, said);
+        }
+    }
+    Some((x, ty))
 }
+
+verus! {
+
+/// Whether none of those that may be of several types is a constant.
+pub(super) open spec fn loose_unsettled(terms: Seq<Term>, types: Seq<Type>) -> bool {
+    forall|i: int|
+        0 <= i < terms.len() && loose(types[i]) ==> constant_in(#[trigger] terms[i]) is None
+}
+
+/// Whether a term is a value as a text, where it may be of several types.
+spec fn is_text_told(rows: RowsSay, of: Term, ty: Type, r: Term) -> bool {
+    if loose(ty) {
+        is_converted(rows, of, ty, Type::Str, r)
+    } else {
+        r == of
+    }
+}
+
+/// The first that is neither null nor "" of some values, or the last: what `coalesce` of all
+/// but the last keeps, or the last where it keeps none.
+proof fn lemma_first_or_last(values: Seq<Value>, last: Value)
+    ensures
+        first_present(values.push(last)) == (if kept_first(values, true) is Missing {
+            last
+        } else {
+            kept_first(values, true)
+        }),
+    decreases values.len(),
+{
+    let all = values.push(last);
+    if values.len() == 0 {
+        assert(values =~= Seq::<Value>::empty());
+        lemma_kept_of_none(true);
+    } else {
+        lemma_kept_step(values, true);
+        assert(all[0] == values[0]);
+        assert(all.drop_first() =~= values.drop_first().push(last));
+        lemma_first_or_last(values.drop_first(), last);
+    }
+}
+
+/// `coalesce` of two values is the first where it is there, else the second.
+proof fn lemma_one_or_other(a: Value, b: Value)
+    ensures
+        kept_first(seq![a, b], false) == (if a is Missing {
+            b
+        } else {
+            a
+        }),
+{
+    let both = seq![a, b];
+    lemma_kept_step(both, false);
+    assert(both.drop_first() =~= seq![b]);
+    lemma_kept_step(seq![b], false);
+    assert(seq![b].drop_first() =~= Seq::<Value>::empty());
+    lemma_kept_of_none(false);
+}
+
+/// The outcomes of some parts in order, by those of all but the last.
+proof fn lemma_in_order_push(fates: Seq<Fate<Value>>, last: Fate<Value>)
+    ensures
+        in_order(fates.push(last)) == (match both(in_order(fates), last) {
+            Err(stop) => Err::<Seq<Value>, Stop>(stop),
+            Ok((done, v)) => Ok(done.push(v)),
+        }),
+{
+    let all = fates.push(last);
+    let (f, g) = (|i: int| all[i], |i: int| fates[i]);
+    lemma_same_each(fates.len(), f, g);
+    assert(f(fates.len() as int) == last);
+}
+
+/// Of parts that are the same, the outcomes in order are.
+proof fn lemma_same_each(n: nat, f: spec_fn(int) -> Fate<Value>, g: spec_fn(int) -> Fate<Value>)
+    requires
+        forall|i: int| 0 <= i < n ==> #[trigger] f(i) == g(i),
+    ensures
+        each_of(n, f) == each_of(n, g),
+    decreases n,
+{
+    if n > 0 {
+        lemma_same_each((n - 1) as nat, f, g);
+        assert(f(n - 1) == g(n - 1));
+    }
+}
+
+/// `coalesce` of what skips texts of nothing and the last value comes to the first of all that
+/// is neither null nor "", else to the last as it is.
+proof fn lemma_coalesce_last(
+    w: World,
+    x: Term,
+    skipping: Term,
+    init: Seq<Term>,
+    last: Term,
+    at: Scope,
+    may: Seq<Comes>,
+)
+    requires
+        may.len() == init.len() + 1,
+        forall|i: int|
+            0 <= i < may.len() ==> worth_any(w, #[trigger] init.push(last)[i], at, may[i]),
+        made_call(skipping, coalescing(true), init),
+        made_call(x, coalescing(false), seq![skipping, last]),
+    ensures
+        worth_any(w, x, at, first_of(may)),
+{
+    let (first_f, next_f) = (coalescing(true), coalescing(false));
+    let before = may.drop_last();
+    let more = first_of(may);
+    let skipped = of_each(before, called(w.env, first_f, false));
+    assert forall|i: int| 0 <= i < init.len() implies worth_any(
+        w,
+        #[trigger] init[i],
+        at,
+        before[i],
+    ) by {
+        assert(init.push(last)[i] == init[i]);
+    }
+    lemma_comes_through(w, skipping, first_f, init, at, before, skipped);
+    assert(init.push(last)[init.len() as int] == last);
+    let parts = seq![skipped, may.last()];
+    let given = seq![skipping, last];
+    assert forall|out: Fate<Value>| #[trigger]
+        of_each(parts, called(w.env, next_f, false))(out) implies more(out) by {
+        let fates2 = choose|fates2: Seq<Fate<Value>>| #[trigger]
+            drawn(parts, fates2) && out == match in_order(fates2) {
+                Ok(values) => called(w.env, next_f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        lemma_two(fates2);
+        assert(parts[0](fates2[0]) && parts[1](fates2[1]));
+        let fates1 = choose|fates1: Seq<Fate<Value>>| #[trigger]
+            drawn(before, fates1) && fates2[0] == match in_order(fates1) {
+                Ok(values) => called(w.env, first_f, false)(values),
+                Err(stop) => Err(stop),
+            };
+        let fates = fates1.push(fates2[1]);
+        assert(drawn(may, fates)) by {
+            assert forall|i: int| 0 <= i < may.len() implies may[i](#[trigger] fates[i]) by {
+                if i < before.len() {
+                    assert(before[i](fates1[i]));
+                }
+            }
+        }
+        lemma_in_order_push(fates1, fates2[1]);
+        if let Ok(values) = in_order(fates1) {
+            lemma_coalesced_value(w.env, values, true);
+            let kept = kept_first(values, true);
+            if let Ok(end) = fates2[1] {
+                lemma_coalesced_value(w.env, seq![kept, end], false);
+                lemma_one_or_other(kept, end);
+                lemma_first_or_last(values, end);
+            }
+        }
+    }
+    assert forall|i: int| 0 <= i < given.len() implies worth_any(
+        w,
+        #[trigger] given[i],
+        at,
+        parts[i],
+    ) by {}
+    lemma_comes_through(w, x, next_f, given, at, parts, more);
+}
+
+} // verus!
 
 /// The terms, those that a `dynamic` value or a column of no known type may be
 /// as texts.
@@ -2082,7 +2658,8 @@ pub(super) fn coalesced(
         forall|i: int| 0 <= i < terms@.len() ==> plainly((#[trigger] terms@[i]).formal()),
     ensures
         r@.len() == terms@.len(),
-        forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal()),
+        forall|i: int| 0 <= i < r@.len() ==> plainly((#[trigger] r@[i]).formal())
+            && is_text_told(profile.says().rows, terms@[i], types@[i], r@[i]),
 )]
 fn texts_of(profile: &Profile, terms: Vec<Term>, types: &[Type]) -> Vec<Term> {
     let mut out: Vec<Term> = Vec::with_capacity(terms.len());
@@ -2093,7 +2670,8 @@ fn texts_of(profile: &Profile, terms: Vec<Term>, types: &[Type]) -> Vec<Term> {
             all.len() == types@.len(),
             forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).formal()),
             out@.len() == iter.index(),
-            forall|i: int| 0 <= i < out@.len() ==> plainly((#[trigger] out@[i]).formal()),
+            forall|i: int| 0 <= i < out@.len() ==> plainly((#[trigger] out@[i]).formal())
+                && is_text_told(profile.says().rows, all[i], types@[i], out@[i]),
     ))]
     for term in terms {
         proof! { assert(term == all[iter.index() as int]); }
@@ -2105,18 +2683,6 @@ fn texts_of(profile: &Profile, terms: Vec<Term>, types: &[Type]) -> Vec<Term> {
         }
     }
     out
-}
-
-/// `strcat_delim(by, a, b)`: the parts with the delimiter between each two.
-pub(super) fn delimited(between: &Term, parts: Vec<Term>) -> Term {
-    let mut all = Vec::new();
-    for part in parts {
-        if !all.is_empty() {
-            all.push(between.again());
-        }
-        all.push(part);
-    }
-    Term::call("concat", all)
 }
 
 /// The text of a value that nothing here writes as Kusto does, a box.
@@ -2133,7 +2699,7 @@ pub(super) fn untold_text(of: Term) -> Term {
     ensures
         plainly(r.formal()),
 )]
-fn not_lowered(name: &str, args: Vec<Term>) -> Term {
+pub(super) fn not_lowered(name: &str, args: Vec<Term>) -> Term {
     let mut of = Vec::with_capacity(args.len());
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -2145,31 +2711,54 @@ fn not_lowered(name: &str, args: Vec<Term>) -> Term {
     Term::boxed(Boxed::new(name, Why::Unsupported, of))
 }
 
-/// `bin(x, w)` and `floor(x, w)`.
-// unproved(pending #5243): the meaning counts from the year 1 as a time that no
-// module holds (`bin::datetime`'s origin), where this writes the start of the
-// bin before the epoch, which is the same bin only by a lemma on `bin` of an
-// origin moved by a multiple of the width, and the meaning's origin is not a
-// constant that any module term can write, so what it says of a time comes to
-// the box alone (the row's `filled` has no `given` for it); a `dynamic` value is
-// converted to the width's type here and read by `bin::unknown` there; a real
-// width below zero is a box here and, by `not_positive`, a row there.
+/// `bin(x, w)` and `floor(x, w)`. What is said of it is of values and widths that
+/// [`has_bins`] names. Of the others: a `dynamic` value is converted to the width's type
+/// here and read by `bin::unknown` in the meaning, and a real width below zero is a box here
+/// and a row there.
+#[verus_spec(r =>
+    requires
+        plainly(value.0.formal()),
+        plainly(width.0.formal()),
+    ensures
+        plainly(r.0.formal()),
+        has_bins(value.1, width.1, constant_in(width.0)) ==> {
+            &&& r.1 == binned_type(seq![value.1, width.1])
+            &&& no_constant(r.0.formal())
+            &&& forall|q: Asked, w: World, at: Scope, a: Comes, b: Comes|
+                #![trigger asks(q, w, at), worth_any(w, value.0, at, a), worth_any(w, width.0, at, b)]
+                q.rows == profile.says().rows && asks(q, w, at) && worth_any(w, value.0, at, a)
+                    && worth_any(w, width.0, at, b) ==> worth_any(
+                    w,
+                    r.0,
+                    at,
+                    bins_of(q, value.1, a, b, constant_in(width.0)->0),
+                )
+        },
+)]
 pub(super) fn binned(
     profile: &Profile,
     name: &str,
     value: (Term, Type),
     width: (Term, Type),
 ) -> (Term, Type) {
+    proof_decl! { let ghost (v, wide) = (value, width); }
     let (value, ty) = value;
     let (width, width_ty) = width;
+    proof! {
+        if has_bins(v.1, wide.1, constant_in(wide.0)) {
+            lemma_a_width(wide.0);
+        }
+    }
     let (value, ty) = if matches!(ty, Type::Dyn) {
         (converted(profile, value, ty, width_ty), width_ty)
     } else {
         (value, ty)
     };
-    // By a real width, the bin of a whole number is a real.
+    // By a real width, the bin of a whole number is a real, and of two `int`s a long.
     let ty = if ty.is_whole() && matches!(width_ty, Type::Real) {
         Type::Real
+    } else if ty.is_whole() && width_ty.is_whole() {
+        Type::Long
     } else {
         ty
     };
@@ -2178,6 +2767,7 @@ pub(super) fn binned(
     if matches!(width_ty, Type::Str | Type::Bool | Type::Time)
         || is_no_width(&width)
         || is_below_zero(&width)
+        || (matches!(ty, Type::Span) && is_length_below_zero(&width))
     {
         return (not_lowered(name, vec![value, width]), ty);
     }
@@ -2193,11 +2783,26 @@ pub(super) fn binned(
         } else {
             "bin::datetime"
         };
+        proof_decl! { let ghost start = origin; }
         let args = vec![given(value), given(width), given(origin)];
-        return (made(profile, "function", row, args), ty);
+        proof_decl! { let ghost all = args@; }
+        let r = computed(profile, "function", row, args);
+        proof! {
+            if has_bins(v.1, wide.1, constant_in(wide.0)) {
+                lemma_binned_time(profile.says().rows, v, wide, start, all, r);
+            }
+        }
+        return (r, ty);
     }
     let args = vec![given(value), given(width)];
-    (made(profile, "function", "bin::other", args), ty)
+    proof_decl! { let ghost all = args@; }
+    let r = computed(profile, "function", "bin::other", args);
+    proof! {
+        if has_bins(v.1, wide.1, constant_in(wide.0)) {
+            lemma_binned_other(profile.says().rows, v, wide, all, r);
+        }
+    }
+    (r, ty)
 }
 
 /// Whether a term is a constant number below zero. Of a whole number that 64
@@ -2265,25 +2870,91 @@ fn is_list_or_null(of: &Json) -> bool {
     matches!(of.kind, Is::List(_) | Is::Null)
 }
 
+/// Whether a term is a constant length of time below zero.
+#[verus_spec(r =>
+    ensures
+        r == (constant_in(*of) matches Some(Value::Duration(k)) && k < 0),
+)]
+fn is_length_below_zero(of: &Term) -> bool {
+    matches!(length_of(of), Some(k) if k < 0)
+}
+
+/// The length of time that a term writes, where it is one.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(k) => constant_in(*of) == Some(Value::Duration(k as int)),
+            None => !(constant_in(*of) matches Some(Value::Duration(_))),
+        },
+)]
+pub(super) fn length_of(of: &Term) -> Option<i64> {
+    proof! {
+        reveal(form::constant);
+        reveal_strlit("duration");
+        reveal_strlit("time");
+        reveal_strlit("ip");
+        reveal_strlit("real");
+    }
+    match of.as_constant() {
+        Some((value, Some(kind))) => match &value.kind {
+            Is::Str(text) if kind == "duration" => nanoseconds_of(text),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The start of one bin of a width that Kusto counts from the year 1, the one
 /// nearest before the epoch.
+#[verus_spec(r =>
+    ensures
+        r matches Some(x) ==> plainly(x.formal()),
+        constant_in(*width) matches Some(k) ==> (k is Duration && k->Duration_0 > 0) ==> (
+            r matches Some(x) && is_a_start(x, k)),
+)]
 fn first_bin(width: &Term) -> Option<Term> {
-    let (value, Some(kind)) = width.as_constant()? else {
-        return None;
-    };
-    if kind != "duration" {
+    proof_decl! { let ghost asked = constant_in(*width); }
+    let width = length_of(width)?;
+    if width == 0 || width == i64::MIN {
         return None;
     }
-    let width = literal::timespan_of(as_text(value)?)?;
-    let at = i64::try_from(-past_the_year_one(width)?).ok()?;
-    Some(Term::constant(Constant::Time(at)))
+    let past = past_the_year_one(if width < 0 { -width } else { width });
+    let at = Constant::Time(-past);
+    proof_decl! { let ghost written = at; }
+    let r = Term::constant(at);
+    proof! {
+        let (k, start) = (width as int, -past as int);
+        assert forall|w: World, at: Scope| #[trigger] worth_any(w, r, at, just(Value::Time(start))) by {
+            lemma_constant_worth_any(w, written, r, at);
+        }
+        assert(is_time(r, start));
+        if k > 0 {
+            lemma_a_start(k, past as int);
+            assert(asked == Some(Value::Duration(k)));
+            assert(starts_a_bin(start, asked->0) && is_time(r, start));
+            assert(is_a_start(r, asked->0));
+        }
+    }
+    Some(r)
 }
 
 /// How far the epoch is past the last start of a bin of a width.
-fn past_the_year_one(width: i64) -> Option<i128> {
-    /// From the start of the year 1 to the epoch.
-    const DAYS: i64 = 719_162;
-    (i128::from(DAYS) * 86_400_000_000_000).checked_rem(i128::from(width))
+#[verus_spec(r =>
+    requires
+        width > 0,
+    ensures
+        0 <= r < width,
+        r == 62_135_596_800_000_000_000int % (width as int),
+)]
+#[expect(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    reason = "it is above 0, and the rest is less than the width"
+)]
+const fn past_the_year_one(width: i64) -> i64 {
+    /// From the start of the year 1 to the epoch: 719,162 days.
+    const PAST: u128 = 62_135_596_800_000_000_000;
+    (PAST % (width as u128)) as i64
 }
 
 /// `column_ifexists(name, other)` of a table that may have the column or not.
@@ -2519,7 +3190,7 @@ pub(super) fn date_added(unit: &Term, number: Term, of: Term) -> Option<Term> {
     ensures
         r == counted_in(unit@),
 )]
-fn is_counted_in(unit: &str) -> bool {
+pub(super) fn is_counted_in(unit: &str) -> bool {
     unit == "year"
         || unit == "month"
         || unit == "week"
@@ -2552,11 +3223,12 @@ fn moved_to_monday(of: Term, weeks: bool) -> Term {
         plainly(to.formal()),
         plainly(from.formal()),
     ensures
-        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*unit) matches Some(p) && (
+        constant_text(*unit) matches Some(p) && counted_in(lowered(p)) ==> r is Some,
+        r matches Some(x) ==> plainly(x.formal()) && no_constant(x.formal()) && (constant_text(*unit) matches Some(p) && (
         lowered(p) != "week"@ ==> forall|w: World, at: Scope, a: Comes, b: Comes|
             #![trigger worth_any(w, to, at, a), worth_any(w, from, at, b)]
             worth_any(w, to, at, a) && worth_any(w, from, at, b) && times_fit(a) && times_fit(b)
-                && (forall|f: Fate<Value>| #[trigger] b(f) ==> f is Ok) ==> worth_any(
+                ==> worth_any(
                 w,
                 x,
                 at,
@@ -2586,6 +3258,8 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
         reveal_strlit("unit");
         reveal_strlit("count");
         reveal_strlit("row");
+        reveal_strlit("const");
+        lemma_call_is_no_constant(m0, "date_diff"@, each_written(args));
         let p = constant_text(written)->0;
         assert(args =~= seq![from_term, to_term]);
         if lowered(p) != "week"@ {
@@ -2595,7 +3269,6 @@ pub(super) fn date_difference(unit: &Term, to: Term, from: Term) -> Option<Term>
             assert forall|w: World, at: Scope, a: Comes, b: Comes|
                 #![trigger worth_any(w, a_term, at, a), worth_any(w, b_term, at, b)]
                 worth_any(w, a_term, at, a) && worth_any(w, b_term, at, b) && times_fit(a) && times_fit(b)
-                    && (forall|f: Fate<Value>| #[trigger] b(f) ==> f is Ok)
                     implies worth_any(w, of, at, difference(a, b, p)) by {
                 lemma_difference(w, of, b_term, a_term, at, a, b, p, unit_of(unit@));
             }
@@ -2637,6 +3310,7 @@ pub(super) fn difference_type(unit: &Term) -> Type {
 /// The part of a date that a module names, for one of Kusto's.
 #[verus_spec(r =>
     ensures
+        r is Some == part_word(part@) is Some,
         r matches Some(name) ==> part_word(part@) matches Some(word) && name@ == word.0
             && word.1 == part@,
 )]
@@ -2660,19 +3334,29 @@ fn part_named(part: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a module has a part of a date.
+#[verus_spec(r =>
+    ensures
+        r == part_word(part@) is Some,
+)]
+pub(super) fn has_part(part: &str) -> bool {
+    part_named(part).is_some()
+}
+
 /// `datetime_part(part, t)`. The part is read in any letter case, and the
 /// contract says what it comes to as `lowered(p)`.
 #[verus_spec(r =>
     requires
         plainly(of.formal()),
     ensures
-        r matches Some(x) ==> plainly(x.formal()) && (constant_text(*part) matches Some(p)
+        constant_text(*part) matches Some(p) && part_word(lowered(p)) is Some ==> r is Some,
+        r matches Some(x) ==> plainly(x.formal()) && no_constant(x.formal()) && (constant_text(*part) matches Some(p)
             && forall|w: World, at: Scope, time: Comes|
             times_fit(time) && #[trigger] worth_any(w, of, at, time) ==> worth_any(
                 w,
                 x,
                 at,
-                self::part(time, lowered(p)),
+                part_of_time(time, lowered(p)),
             )),
 )]
 pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
@@ -2689,6 +3373,8 @@ pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
     proof! {
         reveal_strlit("part");
         reveal_strlit("row");
+        reveal_strlit("const");
+        lemma_call_is_no_constant(m0, "date_part"@, each_written(args));
         let p = constant_text(written)->0;
         assert(args =~= seq![a]);
         lemma_made_date_part(m0, x, args, part@);
@@ -2697,7 +3383,7 @@ pub(super) fn date_part(part: &Term, of: Term) -> Option<Term> {
         lemma_lowered(unit);
         assert forall|w: World, at: Scope, time: Comes|
             times_fit(time) && #[trigger] worth_any(w, a, at, time)
-                implies worth_any(w, x, at, self::part(time, unit)) by {
+                implies worth_any(w, x, at, part_of_time(time, unit)) by {
             lemma_part(w, x, a, at, time, unit, unit, part_of_word(part@));
         }
     }

@@ -430,6 +430,17 @@ fn a_join_asked_for_more_or_fewer_rows_than_its_page_allows_is_a_box() {
     );
 }
 
+/// Where `match()` takes several rows of a key, the events it makes hold the same
+/// keys, so the box that gives them their rows may answer each differently.
+#[test]
+fn the_rows_match_takes_of_a_repeated_key_may_differ() {
+    let one = module("match(file=\"a.csv\", field=u, include=r)");
+    assert!(one.contains(r#""same_answer":"always""#), "{one}");
+    let several = module("match(file=\"a.csv\", field=u, include=r, nrows=2)");
+    assert!(several.contains(r#""box":"match row""#), "{several}");
+    assert!(!several.contains("same_answer"), "{several}");
+}
+
 /// A filter or a value that no page gives a meaning is a box of the event and of its
 /// own text, so it has one answer for an event and no value where it fails.
 #[test]
@@ -2309,10 +2320,28 @@ fn a_date_past_64_bits_of_nanoseconds_is_the_box_of_a_parsed_time() {
             lowered.contains("\"box\":\"parseTimestamp\""),
             "{format}: {lowered}"
         );
+        // The year's first and last month tell whether its dates fit.
         assert!(
-            lowered.contains("\"call\":\"modulo\""),
+            lowered.contains("\"format\":\"%Y%m\""),
             "{format}: {lowered}"
         );
+    }
+}
+
+#[test]
+fn a_parsed_time_with_a_zone_takes_a_year_as_a_number_is_held() {
+    // Only a number at the year's place can be a year past what a time holds.
+    for format in [
+        "yyyy-MM-dd HH:mm:ss",
+        "dd/MM/yyyy",
+        "HH:mm:ss dd.MM.yyyy",
+        "dd-MMM-yyyy",
+    ] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{format}\", field=t, timezone=\"Europe/Paris\")"
+        ));
+        assert!(lowered.contains("\"type_of\""), "{format}: {lowered}");
+        assert!(!lowered.contains("^-?[0-9]+$"), "{format}: {lowered}");
     }
 }
 

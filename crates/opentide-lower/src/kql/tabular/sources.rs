@@ -23,9 +23,10 @@ use crate::kql::meaning::tables::{Kept, all_kept, texts_kept};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::{
-    catalog_says, first_kept, hunts, knows, lemma_not_covered, lemma_one_text, lemma_own_column,
-    lemma_own_first, lemma_reads_events, lemma_source_placed, lemma_text_or_empty, lemma_workspace,
-    names_of_query, reads_events, reads_kept, sets_kept, walks_source,
+    catalog_says, first_kept, hunts, knows, lemma_begins, lemma_let_table, lemma_not_covered,
+    lemma_one_text, lemma_own_column, lemma_own_first, lemma_reads_events, lemma_source_placed,
+    lemma_table_named, lemma_text_or_empty, lemma_workspace, names_of_query, reads_events,
+    reads_kept, sets_kept, walks_let_table, walks_source, walks_tabular,
 };
 use crate::kql::tree::{
     Argument, Body, Call, Expr, Gives, Name, Of, Primary, Says, Search, Source, Stands, Tabular,
@@ -178,6 +179,34 @@ fn is_hunting(catalog: &CatalogRef) -> bool {
     catalog.profile == Dialect::Defender
 }
 
+/// What the plan of a `let` is called.
+// unproved(no-promise): which name a plan has is for a person; that no other has it is proved
+#[verus_verify(external_body)]
+fn let_name(name: &str) -> String {
+    format!("let::{name}")
+}
+
+/// What the plan of a `materialize` is called.
+// unproved(no-promise): which name a plan has is for a person; that no other has it is proved
+#[verus_verify(external_body)]
+fn once_name(number: usize) -> String {
+    format!("materialize::{number}")
+}
+
+/// What a `let` of a table became.
+// unproved(pending #5243): a table of a `let` that several places read
+#[verus_verify(external_body)]
+fn made_of_table(plan: String, table: &Table) -> Made {
+    Made {
+        plan,
+        columns: table.columns.clone(),
+        open: table.open,
+        order: table.order.clone(),
+        split: table.split.clone(),
+        copies: table.copies.clone(),
+    }
+}
+
 /// Whether a name is one that the query writes.
 // unproved(library): a set of the standard library
 #[verus_verify(external_body)]
@@ -194,7 +223,8 @@ impl Kql<'_> {
     /// A table, or what stands for one, in its place.
     #[verus_spec(r =>
         ensures
-            old(self).level < crate::kql::MOST_LEVELS ==> walks_source(*old(self), *final(self), r, *of),
+            walks_source(*old(self), *final(self), r, *of),
+        decreases *of, 4nat,
     )]
     pub(super) fn source(&mut self, of: &Source) -> Table {
         if self.level >= crate::kql::MOST_LEVELS {
@@ -218,6 +248,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             walks_source(*old(self), *final(self), r, *of),
+        decreases *of, 3nat,
     )]
     pub(super) fn primary(&mut self, of: &Source) -> Table {
         if let Some((name, columns)) = known_table(&self.catalog, of) {
@@ -226,8 +257,129 @@ impl Kql<'_> {
             proof! { lemma_workspace(*self, r, *of, name.text@, given); }
             return r;
         }
+        match &of.is {
+            Primary::Named(name) => {
+                if let Some(r) = self.table_of_let(name) {
+                    proof! { lemma_begins(*old(self), *self, r, *of); }
+                    return r;
+                }
+            }
+            Primary::Of(inner) => {
+                let r = self.tabular(inner);
+                proof! { lemma_begins(*old(self), *self, r, *of); }
+                return r;
+            }
+            Primary::Once(inner) => {
+                let r = self.made_once(inner, of.at);
+                proof! { lemma_begins(*old(self), *self, r, *of); }
+                return r;
+            }
+            _ => {}
+        }
         proof! { lemma_not_covered(*self, *of); }
         self.other_primary(of)
+    }
+
+    /// The table that a name stands for, where it is a `let` of one.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(r) => name.stands matches Stands::Let(one) && one.of matches Of::Table(value)
+                    && walks_let_table(*old(self), *final(self), r, value),
+                None => *final(self) == *old(self)
+                    && (name.stands matches Stands::Let(one) ==> !(one.of is Table)),
+            },
+        decreases *name, 8nat,
+    )]
+    fn table_of_let(&mut self, name: &Name) -> Option<Table> {
+        match &name.stands {
+            Stands::Let(one) => match &one.of {
+                Of::Table(value) => Some(self.made_table(one, value, name.at)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The table of a `let`: made at its first use, and read by its name after.
+    #[verus_spec(r =>
+        ensures
+            walks_let_table(*old(self), *final(self), r, *value),
+        decreases *value, 7nat,
+    )]
+    fn made_table(&mut self, one: &tree::Let, value: &Tabular, at: ByteSpan) -> Table {
+        self.uses(one.at);
+        if let Some(table) = self.made_already(one) {
+            return table;
+        }
+        if !self.may_expand() {
+            self.s.too_large(at);
+            return self.too_many(&one.name, at, Vec::new());
+        }
+        // What it stands for is in no expansion but those its `let` is in.
+        let kept = self.s.step_out(self.depth(one));
+        proof_decl! { let ghost begun = *self; }
+        let mut table = self.tabular(value);
+        proof_decl! { let ghost (mid, first) = (*self, table); }
+        self.s.step_in(kept);
+        let name = self.free_name(let_name(&one.name), at);
+        table.plan = self.s.plan(&name, table.plan, false);
+        proof! {
+            lemma_table_named(begun, mid, first, *self, table, name@, *value);
+            lemma_let_table(*old(self), begun, *self, *self, table, *value);
+        }
+        self.keep_made(one, name, &table);
+        table
+    }
+
+    /// `materialize`: its pipeline by a name, made once however many read it.
+    #[verus_spec(r =>
+        ensures
+            walks_tabular(*old(self), *final(self), r, *of),
+        decreases *of, 6nat,
+    )]
+    fn made_once(&mut self, of: &Tabular, at: ByteSpan) -> Table {
+        let mut table = self.tabular(of);
+        proof_decl! { let ghost (mid, first) = (*self, table); }
+        let number = self.number();
+        let name = self.free_name(once_name(number), at);
+        table.plan = self.s.plan(&name, table.plan, true);
+        table.split.clear();
+        proof! { lemma_table_named(*old(self), mid, first, *self, table, name@, *of); }
+        table
+    }
+
+    /// The table of a `let` that was made before; of none, where none was.
+    #[verus_spec(r =>
+        ensures
+            self.made@.len() == 0 ==> r is None,
+    )]
+    fn made_already(&self, one: &tree::Let) -> Option<Table> {
+        if self.made.is_empty() {
+            return None;
+        }
+        self.made_before(one)
+    }
+
+    /// A `let` of a table that another place reads after the first.
+    // unproved(pending #5243): a table of a `let` that several places read
+    #[verus_verify(external_body)]
+    fn made_before(&self, one: &tree::Let) -> Option<Table> {
+        let made = self.made_of(one)?;
+        let mut table = Table::new(Plan::named(&made.plan), made.columns.clone(), made.open);
+        table.order.clone_from(&made.order);
+        table.split.clone_from(&made.split);
+        table.copies.clone_from(&made.copies);
+        Some(table)
+    }
+
+    /// The table of a `let` is kept for the places that read it after this one.
+    #[verus_spec(
+        ensures
+            *final(self) == (Kql { made: final(self).made, ..*old(self) }),
+    )]
+    fn keep_made(&mut self, one: &tree::Let, plan: String, table: &Table) {
+        self.made.push((one.at.start, made_of_table(plan, table)));
     }
 
     /// The events of a table whose columns the catalogue knows.
@@ -308,6 +460,7 @@ impl Kql<'_> {
             Primary::Named(name) => self.table_named(&name.text, name.at, &name.stands),
             Primary::Elsewhere(name, table) => self.events(name, table),
             Primary::Of(inner) => self.tabular(inner),
+            Primary::Once(inner) => self.made_once(inner, at),
             Primary::Print(items) => self.printed(items),
             Primary::PrintsSeveral => {
                 let one = Table::new(one_row(), Vec::new(), false).sourced();
@@ -321,22 +474,34 @@ impl Kql<'_> {
                 Some(call) => self.table_call(call),
                 None => self.no_table("a call", of.at),
             },
-            Primary::Once(body) => {
-                let mut table = self.tabular(body);
-                let name = format!("materialize::{}", self.number());
-                table.plan = self.s.plan(&name, table.plan, true);
-                table.split.clear();
-                table
-            }
             Primary::Search(search) => self.search(search, at),
             Primary::Value(value) => self.value_table(value),
             Primary::Unread(name) => self.no_table(name, at),
         }
     }
 
+    /// What a name stands for, where too much is made already.
+    #[verus_spec(
+        ensures
+            final(self).s == old(self).s,
+            final(self).work >= old(self).work,
+    )]
+    fn too_many(&mut self, name: &str, at: ByteSpan, inputs: Vec<Plan>) -> Table {
+        // It is a function or a `let` of the query, or no name of one.
+        let mut of = self.called(at);
+        let mut definitions = self.definitions(name, usize::MAX);
+        of.append(&mut definitions);
+        let of = Boxed::new(name, Why::Unsupported, of);
+        let plan = Plan::boxed(of, inputs, BoxRows::Any).at(self.s.place(at), self.s.via());
+        Self::nowhere(plan)
+    }
+
     /// A table nobody can make of the query's text.
-    // unproved(no-promise): what a box says of itself is for a person
-    #[verus_verify(external_body)]
+    #[verus_spec(
+        ensures
+            final(self).s == old(self).s,
+            final(self).work >= old(self).work,
+    )]
     pub(super) fn no_table(&mut self, name: &str, at: ByteSpan) -> Table {
         let of = Boxed::new(name, Why::Unsupported, self.whole_text(at));
         let plan = Plan::boxed(of, Vec::new(), BoxRows::Any).at(self.s.place(at), self.s.via());
@@ -533,42 +698,6 @@ impl Kql<'_> {
         }
     }
 
-    /// The table of a `let`: made at its first use, and read by its name after.
-    fn made_table(&mut self, one: &tree::Let, value: &Tabular, at: ByteSpan) -> Table {
-        let name = one.name.as_str();
-        self.uses(one.at);
-        if let Some(made) = self.made_of(one) {
-            let mut table = Table::new(Plan::named(&made.plan), made.columns.clone(), made.open);
-            table.order.clone_from(&made.order);
-            table.split.clone_from(&made.split);
-            table.copies.clone_from(&made.copies);
-            return table;
-        }
-        if !self.may_expand() {
-            self.s.too_large(at);
-            return self.too_many(name, at, Vec::new());
-        }
-        // What it stands for is in no expansion but those its `let` is in.
-        let kept = self.s.step_out(self.depth(one));
-        let mut table = self.tabular(value);
-        self.s.step_in(kept);
-        let mut plan = format!("let::{name}");
-        if self.s.has_plan(&plan) {
-            plan = format!("let::{name}::{}", self.number());
-        }
-        table.plan = self.s.plan(&plan, table.plan, false);
-        let made = Made {
-            plan,
-            columns: table.columns.clone(),
-            open: table.open,
-            order: table.order.clone(),
-            split: table.split.clone(),
-            copies: table.copies.clone(),
-        };
-        self.made.push((one.at.start, made));
-        table
-    }
-
     /// A value where a table stands.
     fn not_a_table(name: &str, value: Term) -> Table {
         let of = Boxed::new(name, Why::Unsupported, vec![BoxArgument::Of(value)]);
@@ -581,15 +710,6 @@ impl Kql<'_> {
             return self.parser(name, Vec::new());
         }
         self.events(name, name)
-    }
-
-    fn too_many(&mut self, name: &str, at: ByteSpan, inputs: Vec<Plan>) -> Table {
-        // It is a function or a `let` of the query, or no name of one.
-        let mut of = self.called(at);
-        of.extend(self.definitions(name, usize::MAX));
-        let of = Boxed::new(name, Why::Unsupported, of);
-        let plan = Plan::boxed(of, inputs, BoxRows::Any).at(self.s.place(at), self.s.via());
-        Self::nowhere(plan)
     }
 
     /// The events of a table: `name` as the query writes it, `table` its own.

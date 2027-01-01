@@ -23,15 +23,28 @@ mod aggregate;
 mod arithmetic;
 mod calling;
 mod calls;
+mod choosing;
+#[cfg(verus_keep_ghost)]
+mod chosen_values;
 mod compared;
 mod convert;
 mod copies;
 #[cfg(verus_keep_ghost)]
+mod counted;
+#[cfg(verus_keep_ghost)]
+mod cut;
+#[cfg(verus_keep_ghost)]
+mod distinct;
+mod element;
+#[cfg(verus_keep_ghost)]
 mod extended;
+mod first;
 #[cfg(verus_keep_ghost)]
 mod found;
 #[cfg(verus_keep_ghost)]
 mod frame;
+#[cfg(verus_keep_ghost)]
+mod grouped;
 mod kinds;
 #[cfg(verus_keep_ghost)]
 mod listed;
@@ -47,14 +60,18 @@ mod narrowed;
 mod outline;
 mod own;
 mod parse;
+mod parted;
 #[cfg(verus_keep_ghost)]
 mod projected;
 mod read;
 #[cfg(verus_keep_ghost)]
 mod renamed;
+mod reparsed;
 mod rows;
 mod scalar;
 mod searched;
+#[cfg(verus_keep_ghost)]
+mod sorted;
 #[cfg(verus_keep_ghost)]
 mod sourced;
 #[cfg(verus_keep_ghost)]
@@ -62,8 +79,16 @@ mod staged;
 mod tabular;
 mod texts;
 mod told_calls;
+mod told_times;
+#[cfg(verus_keep_ghost)]
+mod topped;
 mod tree;
 mod types;
+#[cfg(verus_keep_ghost)]
+mod unordered;
+#[cfg(verus_keep_ghost)]
+mod worded;
+mod wording;
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -77,12 +102,16 @@ use opentide_mir::{Json, Kind as Is};
 
 use crate::form::{Argument as BoxArgument, Boxed, Plan, Term, Why, under};
 use crate::profile::{Profile, Wrong};
+#[cfg(verus_keep_ghost)]
+use crate::session::is_named;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, Dir, Place};
 use copies::Copies;
 use kinds::Kinds;
 #[cfg(verus_keep_ghost)]
-use sourced::{answers, lemma_answers};
+use sorted::order_is_read;
+#[cfg(verus_keep_ghost)]
+use sourced::{answers, lemma_answers, names_of_query};
 use tree::{Expr, Let};
 use types::{Columns, Table, Type};
 
@@ -223,8 +252,12 @@ fn fits(of: &Json) -> bool {
 }
 
 /// Whether a name of a query is of something that reads the order of the rows.
-// unproved(pending #5243): the order of rows
+// unproved(pending #5243): that no other function or stage reads it
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == order_is_read(names_of_query(*names)),
+)]
 fn reads_order(names: &BTreeSet<String>) -> bool {
     names.iter().any(|name| {
         matches!(name.as_str(), "take" | "limit" | "scan" | "prev" | "next")
@@ -314,8 +347,10 @@ impl<'q> Kql<'q> {
             r.s == s,
             r.catalog == catalog,
             r.names == names,
+            r.ordered == order_is_read(names_of_query(names)),
             r.level == 0,
             r.work == 0,
+            r.made@.len() == 0,
     )]
     fn new(s: Session<'q>, source: &'q str, catalog: CatalogRef, names: BTreeSet<String>) -> Self {
         Self {
@@ -403,13 +438,24 @@ impl<'q> Kql<'q> {
             final(self).level == old(self).level,
             final(self).catalog == old(self).catalog,
             final(self).names == old(self).names,
+            final(self).ordered == old(self).ordered,
+            old(self).made@.len() == 0 ==> final(self).made@.len() == 0,
     )]
     fn declare(&mut self, lets: &[Rc<Let>], depth: usize) {
         self.takes(work_of_lets(lets, &self.depths));
         bind_lets(lets, &mut self.lets, &mut self.bound);
-        forget_lets(lets, &mut self.made);
+        if !self.made.is_empty() {
+            forget_lets(lets, &mut self.made);
+        }
         set_depths(lets, depth, &mut self.depths);
     }
+}
+
+/// A name with a number after it.
+// unproved(no-promise): which name a plan has is for a person; that no other has it is proved
+#[verus_verify(external_body)]
+fn numbered(name: &str, number: usize) -> String {
+    format!("{name}::{number}")
 }
 
 /// The names of the query's parameters are bound.
@@ -446,7 +492,7 @@ fn bind_lets(lets: &[Rc<Let>], all: &mut Vec<(String, ByteSpan)>, bound: &mut BT
 }
 
 /// What some `let`s became before is not what they are now.
-// unproved(pending #5243): the tables of `let`s
+// unproved(pending #5243): a table of a `let` that several places read
 #[verus_verify(external_body)]
 fn forget_lets(lets: &[Rc<Let>], made: &mut Vec<(usize, Made)>) {
     for one in lets {
@@ -507,12 +553,6 @@ fn ignored_apart(
 }
 
 impl Kql<'_> {
-    fn depth(&self, of: &Let) -> usize {
-        let at = of.at.start;
-        let found = self.depths.iter().find(|(one, _)| *one == at);
-        found.map_or(0, |(_, depth)| *depth)
-    }
-
     fn made_of(&self, of: &Let) -> Option<&Made> {
         let at = of.at.start;
         let found = self.made.iter().find(|(one, _)| *one == at);
@@ -543,18 +583,7 @@ impl Kql<'_> {
     /// An answer does not depend on a value, whatever is in it: the expression,
     /// and the arguments and `let`s that its names stand for.
     fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
-        let mut others = Vec::new();
-        places_outside(value.draft(), of.outer, &mut others);
-        self.ignored.push(Ignored {
-            at: of.at,
-            outer: of.outer,
-            because,
-        });
-        self.ignored.extend(others.into_iter().map(|at| Ignored {
-            at,
-            outer: at,
-            because,
-        }));
+        leave_unread(&mut self.ignored, of, value, because);
     }
 
     /// Counts the columns of a table that are looked for, one after another,
@@ -563,20 +592,9 @@ impl Kql<'_> {
         self.takes(columns * found.max(columns).div_ceil(64));
     }
 
-    /// A number for a plan that has no name.
-    fn number(&mut self) -> usize {
-        self.plans += 1;
-        self.plans
-    }
-
     /// The text of a part.
     fn text(&self, at: ByteSpan) -> &str {
         self.source.get(at.start..at.end).unwrap_or_default()
-    }
-
-    /// A table with no columns known.
-    fn nowhere(plan: Plan) -> Table {
-        Table::new(plan, Vec::new(), true)
     }
 }
 
@@ -595,8 +613,7 @@ impl Kql<'_> {
     /// Says that a `let` is used.
     #[verus_spec(
         ensures
-            final(self).s == old(self).s,
-            final(self).work == old(self).work,
+            *final(self) == (Kql { used: final(self).used, ..*old(self) }),
     )]
     fn uses(&mut self, at: ByteSpan) {
         let one = vec![at];
@@ -606,12 +623,70 @@ impl Kql<'_> {
     /// Whether one more expansion fits.
     #[verus_spec(
         ensures
-            final(self).s == old(self).s,
-            final(self).work == old(self).work,
+            *final(self) == (Kql { calls: final(self).calls, ..*old(self) }),
     )]
     fn may_expand(&mut self) -> bool {
         self.calls = self.calls.saturating_add(1);
         has_room(self.calls, self.s.expansions())
+    }
+
+    /// In how many expansions a `let` stands.
+    // unproved(no-promise): what a part says of the expansions it is in is for a person
+    #[verus_verify(external_body)]
+    fn depth(&self, of: &Let) -> usize {
+        let at = of.at.start;
+        let found = self.depths.iter().find(|(one, _)| *one == at);
+        found.map_or(0, |(_, depth)| *depth)
+    }
+
+    /// A table with no columns known.
+    #[verus_spec]
+    fn nowhere(plan: Plan) -> Table {
+        Table::new(plan, Vec::new(), true)
+    }
+
+    /// A number for a plan that has no name.
+    #[verus_spec(
+        ensures
+            *final(self) == (Kql { plans: final(self).plans, ..*old(self) }),
+    )]
+    fn number(&mut self) -> usize {
+        self.plans = self.plans.saturating_add(1);
+        self.plans
+    }
+
+    /// Whether a plan of the module has this name already, or will have it.
+    #[verus_spec(r =>
+        ensures
+            r == (is_named(self.s.named(), name@) || name@ == "main"@),
+    )]
+    fn is_taken(&self, name: &str) -> bool {
+        self.s.has_plan(name) || name == "main"
+    }
+
+    /// A name for a plan: this one, or this one with a number where another plan has it.
+    /// Where that is taken too, which no query is known to do, the query is said to be too
+    /// large, since two plans of one name would be one.
+    #[verus_spec(r =>
+        ensures
+            *final(self) == (Kql { s: final(self).s, plans: final(self).plans, ..*old(self) }),
+            final(self).s.named() == old(self).s.named(),
+            final(self).s.follows() == old(self).s.follows(),
+            final(self).s.large().len() >= old(self).s.large().len(),
+            final(self).s.large().len() == old(self).s.large().len() ==> !is_named(
+                old(self).s.named(),
+                r@,
+            ) && r@ != "main"@,
+    )]
+    fn free_name(&mut self, name: String, at: ByteSpan) -> String {
+        if !self.is_taken(&name) {
+            return name;
+        }
+        let other = numbered(&name, self.number());
+        if self.is_taken(&other) {
+            self.s.too_large(at);
+        }
+        other
     }
 
     /// Counts the parts of what a name stands for.
@@ -814,6 +889,24 @@ fn places(of: &Json, into: &mut BTreeSet<(usize, usize)>) {
     }
 }
 
+/// A value that an answer does not depend on is among those that are not read.
+// unproved(no-promise): what is not read is for a person
+#[verus_verify(external_body)]
+fn leave_unread(ignored: &mut Vec<Ignored>, of: &Expr, value: &Term, because: &'static str) {
+    let mut others = Vec::new();
+    places_outside(value.draft(), of.outer, &mut others);
+    ignored.push(Ignored {
+        at: of.at,
+        outer: of.outer,
+        because,
+    });
+    ignored.extend(others.into_iter().map(|at| Ignored {
+        at,
+        outer: at,
+        because,
+    }));
+}
+
 /// The places in a value that are not inside this one, nor inside each other.
 fn places_outside(of: &Json, inside: ByteSpan, into: &mut Vec<ByteSpan>) {
     let within = match place_of(of) {
@@ -840,17 +933,60 @@ const fn has_room(calls: usize, expansions: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use super::convert::one_row;
+    use super::tree::{Expr, Says};
     use super::{
-        Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS, MOST_LEVELS,
-        MOST_WORK, Session, fits, has_room, lower, parts_in, profile, read,
+        ByteSpan, Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS,
+        MOST_LEVELS, MOST_WORK, Session, fits, has_room, leave_unread, lower, parts_in, profile,
+        read, reads_order,
     };
-    use crate::form::{int, list, object, text};
+    use crate::form::{Term, int, list, object, text};
+
+    #[test]
+    fn what_is_not_read_is_said_with_what_its_names_stand_for() {
+        let (at, outer) = (ByteSpan::new(21, 24), ByteSpan::new(20, 25));
+        let says = Says::Star;
+        let of = Expr { at, outer, says };
+        let mut ignored = Vec::new();
+        // Its own place, and that of a `let` its name stands for.
+        let part = Term::text("a").at(ByteSpan::new(22, 23), &[]);
+        let elsewhere = Term::text("b").at(ByteSpan::new(3, 6), &[]);
+        let value = Term::call("concat", vec![part, elsewhere]);
+        leave_unread(&mut ignored, &of, &value, "why");
+        let places: Vec<_> = ignored.iter().map(|one| (one.at, one.outer)).collect();
+        let named = ByteSpan::new(3, 6);
+        assert_eq!(places, vec![(at, outer), (named, named)]);
+        assert!(ignored.iter().all(|one| one.because == "why"));
+    }
 
     #[test]
     fn an_expansion_has_room_below_both_limits_only() {
         assert!(has_room(MOST_CALLS - 1, MOST_EXPANSIONS - 1));
         assert!(!has_room(MOST_CALLS, MOST_EXPANSIONS - 1));
         assert!(!has_room(MOST_CALLS - 1, MOST_EXPANSIONS));
+    }
+
+    #[test]
+    fn the_order_is_read_by_the_stages_and_functions_that_go_by_it() {
+        let reads = |name: &str| reads_order(&BTreeSet::from(["a".to_owned(), name.to_owned()]));
+        for name in [
+            "take",
+            "limit",
+            "scan",
+            "prev",
+            "next",
+            "row_number",
+            "make_list",
+        ] {
+            assert!(reads(name), "{name}");
+        }
+        for name in [
+            "where", "count", "distinct", "top", "sort", "previous", "row",
+        ] {
+            assert!(!reads(name), "{name}");
+        }
     }
 
     #[test]
@@ -884,6 +1020,28 @@ mod tests {
         kql.declare(&tree.own, 0);
         kql.tabular(&tree.body);
         kql.work
+    }
+
+    /// A plan's name is one that no other plan has: where it is taken it gets a number, and
+    /// where that is taken too the query is said to be too large.
+    #[test]
+    fn a_plan_has_a_name_of_its_own() {
+        let query = "T";
+        let mut session = Session::new(profile().unwrap(), query);
+        let names = ["let::a", "let::b", "let::b::2"];
+        for name in names {
+            session.plan(name, one_row(), false);
+        }
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
+        let mut kql = Kql::new(session, query, catalog, BTreeSet::new());
+        let at = ByteSpan::new(0, 1);
+        let mut free = |name: &str| kql.free_name(name.to_owned(), at);
+        assert_eq!(free("let::c"), "let::c");
+        assert_eq!(free("let::a"), "let::a::1");
+        assert_eq!(kql.s.take_large().len(), 0);
+        assert_eq!(kql.free_name("let::b".to_owned(), at), "let::b::2");
+        assert_eq!(kql.s.take_large().len(), 1);
+        assert_eq!(kql.free_name("main".to_owned(), at), "main::3");
     }
 
     /// Sixty names that each read the one before twice (#5492).
