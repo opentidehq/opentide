@@ -118,6 +118,8 @@ mod sourced;
 mod spread;
 #[cfg(verus_keep_ghost)]
 mod staged;
+#[cfg(verus_keep_ghost)]
+mod sure;
 mod tabular;
 #[cfg(verus_keep_ghost)]
 mod tagged;
