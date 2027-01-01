@@ -150,40 +150,20 @@ pub(super) open spec fn p_of(c: Call) -> int {
     }
 }
 
-/// What the module's aggregate gives of the values it takes, in whichever order: the value
-/// between the ranks around `p`.
-pub(super) open spec fn between(taken: Seq<Value>, p: int) -> Value {
-    let sums = opentide_semantics::aggregate::summed(taken);
-    if sums.len() == 0 {
-        Value::Missing
-    } else {
-        opentide_semantics::aggregate::percentile(
-            opentide_semantics::function::sorted(
-                sums,
-                |x: Value, y: Value|
-                    opentide_semantics::value::keys(
-                        opentide_semantics::value::key(x),
-                        opentide_semantics::value::key(y),
-                    ),
-            ),
-            Value::Int(p),
-            Method::Linear,
-        )
-    }
-}
-
-/// Whether the engine's answer for these values and this `p`, which the meaning asks for,
-/// is what the module gives of them taken in this order, and its estimate of that is it.
-pub(super) open spec fn answers_between(
+/// Whether the value between ranks of these values taken in this order, and an estimate of
+/// it, are what the meaning allows.
+pub(super) open spec fn estimate_allowed(
     t: Told,
     values: Seq<Value>,
     p: int,
     taken: Seq<Value>,
+    site: Site,
 ) -> bool {
-    let v = super::stages::percentile_of(t, values, Value::Int(p));
-    &&& between(taken, p) == v
-    &&& is_plain(v)
-    &&& forall|site: Site| #[trigger] (t.env.estimates)(site, v) == v
+    let exact = super::stages::between_ranks(taken, Value::Int(p));
+    let guess = (t.env.estimates)(site, exact);
+    &&& is_plain(exact) && is_flat(exact)
+    &&& is_plain(guess) && is_flat(guess)
+    &&& super::stages::is_percentile(t, values, Value::Int(p), guess)
 }
 
 /// The values that the aggregate of a field reads of some rows.
@@ -199,23 +179,22 @@ pub(super) open spec fn values_at(
 }
 
 /// What the proof asks of the engine where a `STATS` has a `MEDIAN` or a `PERCENTILE`: of
-/// any of the rows, its answer is the value between ranks of the module's `Method::Linear`.
-/// Elasticsearch's t-digest gives this for many sets of few values (the cases of
-/// `esql.json` hold it), and may differ: for many values, and for few in the last bits,
-/// as it interpolates in doubles (`PERCENTILE(d, 90)` of -2.25 and 7.0 is
-/// 6.075000000000001 there, 6.075 here). Of such rows the proof says nothing.
+/// any of the rows, the value between ranks of the module's `Method::Linear` is a number that
+/// is there or null, and an estimate of it is one the meaning allows, which the engine's own
+/// answer is.
 #[verifier::opaque]
-pub(super) open spec fn percentiles_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
-    forall|i: int, read: Seq<int>, taken: Seq<Value>|
+pub(super) open spec fn percentiles_told(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
+    forall|i: int, read: Seq<int>, taken: Seq<Value>, site: Site|
         0 <= i < of.gives@.len() && splits(call_in(of.gives@[i].value)) && reads_one(
             call_in(of.gives@[i].value),
         ) && (forall|k: int| 0 <= k < read.len() ==> 0 <= #[trigger] read[k] < rows.len())
             && taken.to_multiset() == values_at(t, cols, of, rows, i, read).to_multiset()
-            ==> #[trigger] answers_between(
+            ==> #[trigger] estimate_allowed(
             t,
             values_at(t, cols, of, rows, i, read),
             p_of(call_in(of.gives@[i].value)),
             taken,
+            site,
         )
 }
 
@@ -519,7 +498,7 @@ pub(super) open spec fn only_ok(
 /// of its mapping what [`orders_ok`] does.
 pub(super) open spec fn estimates_ok(t: Told, cols: Columns, of: Stats, rows: Table) -> bool {
     &&& orders_ok(t, cols, of)
-    &&& percentiles_ok(t, cols, of, rows)
+    &&& percentiles_told(t, cols, of, rows)
     &&& forall|i: int, read: Seq<int>, site: Site|
         #![trigger (t.env.estimates)(site, found_in(t, cols, of, rows, i, read))]
         0 <= i < of.gives@.len() && differs(call_in(of.gives@[i].value)) && reads_one(
@@ -1615,7 +1594,7 @@ proof fn lemma_agg_splits(
 )
     requires
         t.env == e,
-        percentiles_ok(t, cols, of, rows),
+        percentiles_told(t, cols, of, rows),
         0 <= i < of.gives@.len(),
         splits(call_in(of.gives@[i].value)),
         reads_one(call_in(of.gives@[i].value)),
@@ -1626,10 +1605,11 @@ proof fn lemma_agg_splits(
         values_at(t, cols, of, rows, i, read) == read_values(each),
         is_told(e, a, rows, read, value_of(t, cols, call_in(of.gives@[i].value)), v),
     ensures
-        v == super::stages::percentile_of(
+        super::stages::is_percentile(
             t,
             read_values(each),
             Value::Int(p_of(call_in(of.gives@[i].value))),
+            v,
         ),
         is_plain(v),
         is_flat(v),
@@ -1648,7 +1628,7 @@ proof fn lemma_agg_splits(
     let all = read_of(true, rows, read, value);
     let values = read_values(each);
     let p = p_of(c);
-    reveal(percentiles_ok);
+    reveal(percentiles_told);
     let any = choose|any: Value| #[trigger]
         is_exactly(e, a, rows, read, Some(value), any) && (v == any || (a.estimate is Some
             && exists|site: Site| v == #[trigger] (e.estimates)(site, any)));
@@ -1662,8 +1642,22 @@ proof fn lemma_agg_splits(
     assert(every =~= order.map_values(|i: int| read_of(a.each, rows, read, value)[i]));
     lemma_present_taken(all, order);
     assert(there.to_multiset() == values.to_multiset());
-    assert(answers_between(t, values_at(t, cols, of, rows, i, read), p, there));
-    assert(any == between(there, p));
+    let exact = super::stages::between_ranks(there, Value::Int(p));
+    assert(any == exact);
+    let site = if v == any {
+        arbitrary::<Site>()
+    } else {
+        choose|site: Site| v == #[trigger] (e.estimates)(site, any)
+    };
+    assert(estimate_allowed(t, values_at(t, cols, of, rows, i, read), p, there, site));
+    if v == any && values.len() == 0 {
+        assert(there =~= Seq::<Value>::empty()) by {
+            broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+            assert(there.len() == there.to_multiset().len());
+            assert(values.len() == values.to_multiset().len());
+        }
+    }
 }
 
 /// Of the values that a `VALUES` reads, those that are equal are written alike.
@@ -2152,7 +2146,7 @@ proof fn lemma_agg_call(
             return;
         }
         if splits(c) {
-            assert(percentiles_ok(t, cols, of, rows)) by {
+            assert(percentiles_told(t, cols, of, rows)) by {
                 reveal(estimates_ok);
             }
             assert(a.each);
