@@ -576,7 +576,7 @@ proof fn lemma_window_node(
 }
 
 /// A row with values beside it has under each other name what it had.
-proof fn lemma_said_row(row: Record, names: Seq<Text>, said: Seq<Value>)
+pub(in crate::spl) proof fn lemma_said_row(row: Record, names: Seq<Text>, said: Seq<Value>)
     requires
         is_plain_row(row),
         names.no_duplicates(),
