@@ -7,8 +7,16 @@
 use opentide_semantics::env::{Fate, Stop, each, is_order};
 use opentide_semantics::value::{Record, Text, Value};
 use vstd::prelude::*;
+use vstd::seq_lib::lemma_multiset_commutative;
+use vstd::set::Set;
 
 use super::super::cut::{keeps_so_many, lemma_written_count};
+use super::super::meaning::tables::joined::{
+    Kind, are_join_rows, are_joined, has_same_left, inner_rows, is_join_row, join_columns,
+    join_gives, join_of, join_rows, joined, keeps_one, key_value, kind_of, left_alone, matches,
+    one_of_each as one_of_each_key, paired, pairs_of, put_right, right_alone, right_kept,
+    same_left,
+};
 use super::super::meaning::tables::named::{
     gives_many, is_made, item_row, items_at, items_of, made_rows, refuses_items,
 };
@@ -19,10 +27,10 @@ use super::super::meaning::tables::shapes::item_types;
 use super::super::meaning::tables::{
     after, at_row, comes_before, count_of, deduplicated, distinct, distinct_of, has_same,
     in_keys_order, in_sorted_order, is_of_one, keyed, on_row, projected, same_in, sorted_of,
-    sorts_of, step, taken, ways_of,
+    sorts_of, source, step, taken, ways_of,
 };
 use super::super::meaning::{Asked, Tabled, found, value};
-use super::super::tree::{Does, Expr, Gives, Item, Says, Sort, Stage};
+use super::super::tree::{Does, Expr, Gives, Item, Join, Says, Sort, Stage};
 use super::super::types::Type;
 use super::{
     alone, blends, commutes, is_column, items_each, lemma_blends_itself, lemma_in_order,
@@ -30,8 +38,8 @@ use super::{
     lemma_then_along,
 };
 use crate::told::orders::{
-    as_often, lemma_same_has, lemma_same_len, lemma_same_turned, lemma_turned_back,
-    lemma_turned_same, lemma_turned_twice, turned,
+    as_often, lemma_run_turned, lemma_same_has, lemma_same_len, lemma_same_turned,
+    lemma_turned_back, lemma_turned_same, lemma_turned_twice, run_on, turned,
 };
 use crate::told::outcomes;
 
@@ -452,6 +460,674 @@ pub(super) proof fn lemma_top_along(q: Asked, has: Tabled, may: Tabled, s: Stage
     }
 }
 
+// ------------------------------------------------------------------ join and lookup
+/// Rows in turn are as `run_on` has them.
+proof fn lemma_flat_run<T>(of: Seq<Seq<T>>)
+    ensures
+        of.flatten() == run_on(of),
+    decreases of.len(),
+{
+    of.lemma_flatten_and_flatten_alt_are_equivalent();
+    lemma_flat_alt(of);
+}
+
+proof fn lemma_flat_alt<T>(of: Seq<Seq<T>>)
+    ensures
+        of.flatten_alt() == run_on(of),
+    decreases of.len(),
+{
+    reveal_with_fuel(Seq::flatten_alt, 2);
+    if of.len() > 0 {
+        lemma_flat_alt(of.drop_last());
+    }
+}
+
+/// Lists in another order give the same elements.
+proof fn lemma_flat_turned<T>(x: Seq<Seq<T>>, y: Seq<Seq<T>>)
+    requires
+        as_often(x, y),
+    ensures
+        as_often(x.flatten(), y.flatten()),
+{
+    lemma_flat_run(x);
+    lemma_flat_run(y);
+    lemma_run_turned(x, y);
+}
+
+/// What each of some rows gives, by what the row is, in another order of the rows.
+proof fn lemma_of_each_turned<T>(a: Seq<Record>, b: Seq<Record>, one: spec_fn(Record) -> Seq<T>)
+    requires
+        as_often(a, b),
+    ensures
+        as_often(
+            Seq::new(a.len(), |i: int| one(a[i])).flatten(),
+            Seq::new(b.len(), |i: int| one(b[i])).flatten(),
+        ),
+{
+    let x = Seq::new(a.len(), |i: int| one(a[i]));
+    let y = Seq::new(b.len(), |i: int| one(b[i]));
+    let p = lemma_same_turned(a, b);
+    lemma_same_len(a, b);
+    assert(y =~= turned(x, p)) by {
+        assert forall|i: int| 0 <= i < b.len() implies #[trigger] y[i] == turned(x, p)[i] by {
+            assert(0 <= p[i] < a.len());
+            assert(turned(a, p)[i] == a[p[i]]);
+        }
+    }
+    lemma_turned_same(x, p);
+    lemma_flat_turned(x, y);
+}
+
+/// A row, where a test keeps it.
+spec fn if_kept(keeps: spec_fn(Record) -> bool) -> spec_fn(Record) -> Seq<Record> {
+    |r: Record|
+        if keeps(r) {
+            seq![r]
+        } else {
+            Seq::empty()
+        }
+}
+
+proof fn lemma_filter_run(a: Seq<Record>, keeps: spec_fn(Record) -> bool)
+    ensures
+        a.filter(keeps) == run_on(Seq::new(a.len(), |i: int| if_kept(keeps)(a[i]))),
+    decreases a.len(),
+{
+    reveal_with_fuel(Seq::filter, 2);
+    let of = Seq::new(a.len(), |i: int| if_kept(keeps)(a[i]));
+    if a.len() > 0 {
+        lemma_filter_run(a.drop_last(), keeps);
+        assert(of.drop_last() =~= Seq::new(
+            a.drop_last().len(),
+            |i: int| if_kept(keeps)(a.drop_last()[i]),
+        ));
+        assert(a.filter(keeps) =~= run_on(of));
+    } else {
+        assert(a.filter(keeps) =~= run_on(of));
+    }
+}
+
+/// The rows of some that a test keeps are the same in whatever order they come.
+proof fn lemma_filter_turned(a: Seq<Record>, b: Seq<Record>, keeps: spec_fn(Record) -> bool)
+    requires
+        as_often(a, b),
+    ensures
+        as_often(a.filter(keeps), b.filter(keeps)),
+{
+    lemma_of_each_turned(a, b, if_kept(keeps));
+    lemma_flat_run(Seq::new(a.len(), |i: int| if_kept(keeps)(a[i])));
+    lemma_flat_run(Seq::new(b.len(), |i: int| if_kept(keeps)(b[i])));
+    lemma_filter_run(a, keeps);
+    lemma_filter_run(b, keeps);
+}
+
+/// Two tests that say the same of every row keep the same rows.
+proof fn lemma_same_kept(a: Seq<Record>, f: spec_fn(Record) -> bool, g: spec_fn(Record) -> bool)
+    requires
+        forall|r: Record| #[trigger] f(r) == g(r),
+    ensures
+        a.filter(f) == a.filter(g),
+{
+    assert(f =~= g);
+}
+
+/// The right rows that match a left one, each beside it.
+spec fn beside_one(
+    t: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    rs: Seq<Record>,
+) -> spec_fn(Record) -> Seq<Record> {
+    |l: Record|
+        rs.filter(|r: Record| matches(t, u, pairs, l, r)).map_values(
+            |r: Record| paired(t, u, pairs, looks_up, Some(l), Some(r)),
+        )
+}
+
+proof fn lemma_inner_of_each(
+    t: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    ls: Seq<Record>,
+    rs: Seq<Record>,
+)
+    ensures
+        inner_rows(t, u, pairs, looks_up, ls, rs) == Seq::new(
+            ls.len(),
+            |i: int| beside_one(t, u, pairs, looks_up, rs)(ls[i]),
+        ).flatten(),
+{
+    let want = Seq::new(
+        ls.len(),
+        |i: int|
+            rs.filter(|r: Record| matches(t, u, pairs, ls[i], r)).map_values(
+                |r: Record| paired(t, u, pairs, looks_up, Some(ls[i]), Some(r)),
+            ),
+    );
+    assert(want =~= Seq::new(ls.len(), |i: int| beside_one(t, u, pairs, looks_up, rs)(ls[i])));
+}
+
+/// The pairs of rows that match are the same of left rows in another order.
+proof fn lemma_inner_turned(
+    t: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    rs: Seq<Record>,
+)
+    requires
+        as_often(a, b),
+    ensures
+        as_often(
+            inner_rows(t, u, pairs, looks_up, a, rs),
+            inner_rows(t, u, pairs, looks_up, b, rs),
+        ),
+{
+    lemma_of_each_turned(a, b, beside_one(t, u, pairs, looks_up, rs));
+    lemma_inner_of_each(t, u, pairs, looks_up, a, rs);
+    lemma_inner_of_each(t, u, pairs, looks_up, b, rs);
+}
+
+/// So are the left rows that match some right one, or none.
+proof fn lemma_left_turned(
+    t: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    rs: Seq<Record>,
+    matched: bool,
+)
+    requires
+        as_often(a, b),
+    ensures
+        as_often(left_alone(t, u, pairs, a, rs, matched), left_alone(t, u, pairs, b, rs, matched)),
+{
+    let keeps = |l: Record|
+        (exists|j: int| 0 <= j < rs.len() && matches(t, u, pairs, l, #[trigger] rs[j])) == matched;
+    assert(left_alone(t, u, pairs, a, rs, matched) == a.filter(keeps));
+    assert(left_alone(t, u, pairs, b, rs, matched) == b.filter(keeps));
+    lemma_filter_turned(a, b, keeps);
+}
+
+/// The right rows that match some left one, or none, are just the same.
+proof fn lemma_right_same(
+    t: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    rs: Seq<Record>,
+    matched: bool,
+)
+    requires
+        as_often(a, b),
+    ensures
+        right_alone(t, u, pairs, a, rs, matched) == right_alone(t, u, pairs, b, rs, matched),
+{
+    let of_a = |r: Record|
+        (exists|i: int| 0 <= i < a.len() && matches(t, u, pairs, #[trigger] a[i], r)) == matched;
+    let of_b = |r: Record|
+        (exists|i: int| 0 <= i < b.len() && matches(t, u, pairs, #[trigger] b[i], r)) == matched;
+    assert forall|r: Record| #[trigger] of_a(r) == of_b(r) by {
+        if exists|i: int| 0 <= i < a.len() && matches(t, u, pairs, #[trigger] a[i], r) {
+            let i = choose|i: int| 0 <= i < a.len() && matches(t, u, pairs, #[trigger] a[i], r);
+            assert(a.contains(a[i]));
+            lemma_same_has(a, b, a[i]);
+            let k = choose|k: int| 0 <= k < b.len() && b[k] == a[i];
+            assert(matches(t, u, pairs, b[k], r));
+        }
+        if exists|i: int| 0 <= i < b.len() && matches(t, u, pairs, #[trigger] b[i], r) {
+            let i = choose|i: int| 0 <= i < b.len() && matches(t, u, pairs, #[trigger] b[i], r);
+            assert(b.contains(b[i]));
+            lemma_same_has(b, a, b[i]);
+            let k = choose|k: int| 0 <= k < a.len() && a[k] == b[i];
+            assert(matches(t, u, pairs, a[k], r));
+        }
+    }
+    lemma_same_kept(rs, of_a, of_b);
+    assert(right_alone(t, u, pairs, a, rs, matched) == rs.filter(of_a));
+    assert(right_alone(t, u, pairs, b, rs, matched) == rs.filter(of_b));
+}
+
+/// A `join` of left rows in another order gives what it gives of them as they were, in some
+/// order. What `innerunique` keeps of the left it may keep of either.
+proof fn lemma_gives_turned(
+    t: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    rs: Seq<Record>,
+    out: Seq<Record>,
+) -> (made: Seq<Record>)
+    requires
+        as_often(a, b),
+        join_gives(t, u, pairs, looks_up, kind, b, rs, out),
+    ensures
+        join_gives(t, u, pairs, looks_up, kind, a, rs, made),
+        as_often(made, out),
+{
+    let pad = |l: Record| paired(t, u, pairs, looks_up, Some(l), None);
+    let unpaired = |r: Record| paired(t, u, pairs, looks_up, None, Some(r));
+    let inner = inner_rows(t, u, pairs, looks_up, a, rs);
+    let was = inner_rows(t, u, pairs, looks_up, b, rs);
+    lemma_inner_turned(t, u, pairs, looks_up, a, b, rs);
+    lemma_left_turned(t, u, pairs, a, b, rs, false);
+    lemma_left_turned(t, u, pairs, a, b, rs, true);
+    lemma_right_same(t, u, pairs, a, b, rs, false);
+    lemma_right_same(t, u, pairs, a, b, rs, true);
+    let (x, y) = (left_alone(t, u, pairs, a, rs, false), left_alone(t, u, pairs, b, rs, false));
+    let p = lemma_same_turned(x, y);
+    lemma_same_len(x, y);
+    let (pad_a, pad_b) = (x.map_values(pad), y.map_values(pad));
+    assert(pad_b =~= turned(pad_a, p)) by {
+        assert forall|i: int| 0 <= i < y.len() implies #[trigger] pad_b[i] == turned(
+            pad_a,
+            p,
+        )[i] by {
+            assert(0 <= p[i] < x.len());
+            assert(turned(x, p)[i] == x[p[i]]);
+        }
+    }
+    lemma_turned_same(pad_a, p);
+    let right = right_alone(t, u, pairs, a, rs, false).map_values(unpaired);
+    lemma_multiset_commutative(inner, pad_a);
+    lemma_multiset_commutative(was, pad_b);
+    lemma_multiset_commutative(inner, right);
+    lemma_multiset_commutative(was, right);
+    lemma_multiset_commutative(inner + pad_a, right);
+    lemma_multiset_commutative(was + pad_b, right);
+    match kind {
+        Kind::InnerUnique => {
+            let kept = choose|kept: Seq<Record>| #[trigger]
+                one_of_each_key(t, pairs, b, kept) && out == inner_rows(
+                    t,
+                    u,
+                    pairs,
+                    looks_up,
+                    kept,
+                    rs,
+                );
+            assert forall|i: int| 0 <= i < kept.len() implies a.contains(#[trigger] kept[i]) by {
+                assert(b.contains(kept[i]));
+                lemma_same_has(b, a, kept[i]);
+            }
+            assert forall|j: int| 0 <= j < a.len() implies has_same_left(
+                t,
+                pairs,
+                kept,
+                #[trigger] a[j],
+            ) by {
+                assert(a.contains(a[j]));
+                lemma_same_has(a, b, a[j]);
+                let k = choose|k: int| 0 <= k < b.len() && b[k] == a[j];
+                assert(has_same_left(t, pairs, kept, b[k]));
+            }
+            assert(one_of_each_key(t, pairs, a, kept));
+            out
+        },
+        Kind::Inner => inner,
+        Kind::LeftOuter => inner + pad_a,
+        Kind::RightOuter => inner + right,
+        Kind::FullOuter => inner + pad_a + right,
+        Kind::LeftSemi => left_alone(t, u, pairs, a, rs, true),
+        Kind::LeftAnti => x,
+        Kind::RightSemi => right_alone(t, u, pairs, a, rs, true),
+        Kind::RightAnti => right_alone(t, u, pairs, a, rs, false),
+    }
+}
+
+/// The same with the rows as KQL has them.
+proof fn lemma_joined_turned(
+    names: Set<Text>,
+    t: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+    a: Seq<Record>,
+    b: Seq<Record>,
+    rs: Seq<Record>,
+    out: Seq<Record>,
+) -> (made: Seq<Record>)
+    requires
+        as_often(a, b),
+        are_joined(names, t, u, pairs, looks_up, kind, b, rs, out),
+    ensures
+        are_joined(names, t, u, pairs, looks_up, kind, a, rs, made),
+        as_often(made, out),
+{
+    if keeps_one(kind) {
+        lemma_gives_turned(t, u, pairs, looks_up, kind, a, b, rs, out)
+    } else {
+        let columns = join_columns(t, u, pairs, looks_up, kind);
+        let was = choose|was: Seq<Record>| #[trigger]
+            join_gives(t, u, pairs, looks_up, kind, b, rs, was) && are_join_rows(
+                names,
+                columns,
+                was,
+                out,
+            );
+        let is = lemma_gives_turned(t, u, pairs, looks_up, kind, a, b, rs, was);
+        lemma_same_len(is, was);
+        let p = lemma_same_turned(was, is);
+        let made = turned(out, p);
+        assert forall|i: int| 0 <= i < made.len() implies is_join_row(
+            names,
+            columns,
+            is[i],
+            #[trigger] made[i],
+        ) by {
+            assert(0 <= p[i] < was.len());
+            assert(turned(was, p)[i] == was[p[i]]);
+            assert(is_join_row(names, columns, was[p[i]], out[p[i]]));
+        }
+        assert(are_join_rows(names, columns, is, made));
+        lemma_turned_same(out, p);
+        made
+    }
+}
+
+/// The rows of a `join` are the same to tables that differ in their rows alone.
+proof fn lemma_joined_same(
+    names: Set<Text>,
+    t: Tabled,
+    v: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+    ls: Seq<Record>,
+    rs: Seq<Record>,
+    out: Seq<Record>,
+)
+    requires
+        t == (Tabled { may: t.may, ..v }),
+        are_joined(names, t, u, pairs, looks_up, kind, ls, rs, out),
+    ensures
+        are_joined(names, v, u, pairs, looks_up, kind, ls, rs, out),
+{
+    assert forall|made: Seq<Record>| #[trigger]
+        join_gives(t, u, pairs, looks_up, kind, ls, rs, made) implies join_gives(
+        v,
+        u,
+        pairs,
+        looks_up,
+        kind,
+        ls,
+        rs,
+        made,
+    ) by {
+        lemma_gives_same(t, v, u, pairs, looks_up, kind, ls, rs, made);
+    }
+    assert(join_columns(t, u, pairs, looks_up, kind) == join_columns(v, u, pairs, looks_up, kind));
+    if !keeps_one(kind) {
+        let made = choose|made: Seq<Record>| #[trigger]
+            join_gives(t, u, pairs, looks_up, kind, ls, rs, made) && are_join_rows(
+                names,
+                join_columns(t, u, pairs, looks_up, kind),
+                made,
+                out,
+            );
+        assert(join_gives(v, u, pairs, looks_up, kind, ls, rs, made));
+    }
+}
+
+proof fn lemma_gives_same(
+    t: Tabled,
+    v: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+    ls: Seq<Record>,
+    rs: Seq<Record>,
+    out: Seq<Record>,
+)
+    requires
+        t == (Tabled { may: t.may, ..v }),
+        join_gives(t, u, pairs, looks_up, kind, ls, rs, out),
+    ensures
+        join_gives(v, u, pairs, looks_up, kind, ls, rs, out),
+{
+    assert forall|l: Record, r: Record| #[trigger]
+        matches(t, u, pairs, l, r) == matches(v, u, pairs, l, r) by {
+        assert forall|name: Text| #[trigger] key_value(t, l, name) == key_value(v, l, name) by {}
+    }
+    assert forall|l: Option<Record>, r: Option<Record>| #[trigger]
+        paired(t, u, pairs, looks_up, l, r) == paired(v, u, pairs, looks_up, l, r) by {
+        if r is Some {
+            let kept = right_kept(u, pairs, looks_up);
+            let into = match l {
+                Some(l) => l,
+                None => Seq::empty(),
+            };
+            assert forall|from: Record| #[trigger]
+                put_right(t, u, kept, from, r->0, kept.len()) == put_right(
+                    v,
+                    u,
+                    kept,
+                    from,
+                    r->0,
+                    kept.len(),
+                ) by {
+                lemma_put_same(t, v, u, kept, from, r->0, kept.len());
+            }
+        }
+    }
+    assert forall|l: Record| #[trigger]
+        beside_one(t, u, pairs, looks_up, rs)(l) == beside_one(v, u, pairs, looks_up, rs)(l) by {
+        let f = |r: Record| matches(t, u, pairs, l, r);
+        let g = |r: Record| matches(v, u, pairs, l, r);
+        lemma_same_kept(rs, f, g);
+        assert((|r: Record| paired(t, u, pairs, looks_up, Some(l), Some(r))) =~= (|r: Record|
+            paired(v, u, pairs, looks_up, Some(l), Some(r))));
+    }
+    assert forall|some: Seq<Record>| #[trigger]
+        inner_rows(t, u, pairs, looks_up, some, rs) == inner_rows(
+            v,
+            u,
+            pairs,
+            looks_up,
+            some,
+            rs,
+        ) by {
+        lemma_inner_of_each(t, u, pairs, looks_up, some, rs);
+        lemma_inner_of_each(v, u, pairs, looks_up, some, rs);
+        assert(Seq::new(some.len(), |i: int| beside_one(t, u, pairs, looks_up, rs)(some[i]))
+            =~= Seq::new(some.len(), |i: int| beside_one(v, u, pairs, looks_up, rs)(some[i])));
+    }
+    assert forall|matched: bool| #[trigger]
+        left_alone(t, u, pairs, ls, rs, matched) == left_alone(v, u, pairs, ls, rs, matched) by {
+        let f = |l: Record|
+            (exists|j: int| 0 <= j < rs.len() && matches(t, u, pairs, l, #[trigger] rs[j]))
+                == matched;
+        let g = |l: Record|
+            (exists|j: int| 0 <= j < rs.len() && matches(v, u, pairs, l, #[trigger] rs[j]))
+                == matched;
+        assert forall|l: Record| #[trigger] f(l) == g(l) by {
+            assert forall|j: int| 0 <= j < rs.len() implies matches(
+                t,
+                u,
+                pairs,
+                l,
+                #[trigger] rs[j],
+            ) == matches(v, u, pairs, l, rs[j]) by {}
+        }
+        lemma_same_kept(ls, f, g);
+    }
+    assert forall|matched: bool| #[trigger]
+        right_alone(t, u, pairs, ls, rs, matched) == right_alone(v, u, pairs, ls, rs, matched) by {
+        let f = |r: Record|
+            (exists|i: int| 0 <= i < ls.len() && matches(t, u, pairs, #[trigger] ls[i], r))
+                == matched;
+        let g = |r: Record|
+            (exists|i: int| 0 <= i < ls.len() && matches(v, u, pairs, #[trigger] ls[i], r))
+                == matched;
+        assert forall|r: Record| #[trigger] f(r) == g(r) by {
+            assert forall|i: int| 0 <= i < ls.len() implies matches(
+                t,
+                u,
+                pairs,
+                #[trigger] ls[i],
+                r,
+            ) == matches(v, u, pairs, ls[i], r) by {}
+        }
+        lemma_same_kept(rs, f, g);
+    }
+    let pad = |l: Record| paired(t, u, pairs, looks_up, Some(l), None);
+    let pad_v = |l: Record| paired(v, u, pairs, looks_up, Some(l), None);
+    assert(pad =~= pad_v);
+    let unpaired = |r: Record| paired(t, u, pairs, looks_up, None, Some(r));
+    let unpaired_v = |r: Record| paired(v, u, pairs, looks_up, None, Some(r));
+    assert(unpaired =~= unpaired_v);
+    assert forall|kept: Seq<Record>| #[trigger]
+        one_of_each_key(t, pairs, ls, kept) == one_of_each_key(v, pairs, ls, kept) by {
+        assert forall|a: Record, b: Record| #[trigger]
+            same_left(t, pairs, a, b) == same_left(v, pairs, a, b) by {
+            assert forall|name: Text| #[trigger]
+                key_value(t, a, name) == key_value(v, a, name) by {}
+            assert forall|name: Text| #[trigger]
+                key_value(t, b, name) == key_value(v, b, name) by {}
+        }
+        assert forall|l: Record| #[trigger]
+            has_same_left(t, pairs, kept, l) == has_same_left(v, pairs, kept, l) by {}
+    }
+}
+
+proof fn lemma_put_same(
+    t: Tabled,
+    v: Tabled,
+    u: Tabled,
+    kept: Seq<(Text, Type)>,
+    into: Record,
+    r: Record,
+    n: nat,
+)
+    requires
+        t.stored == v.stored,
+        t.columns == v.columns,
+    ensures
+        put_right(t, u, kept, into, r, n) == put_right(v, u, kept, into, r, n),
+    decreases n,
+{
+    if 0 < n <= kept.len() {
+        lemma_put_same(t, v, u, kept, into, r, (n - 1) as nat);
+    }
+}
+
+/// The rows of a `join` go along with those of its left side.
+proof fn lemma_rows_along(
+    names: Set<Text>,
+    has: Tabled,
+    may: Tabled,
+    u: Tabled,
+    pairs: Seq<(Text, Text)>,
+    looks_up: bool,
+    kind: Kind,
+)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+    ensures
+        blends(
+            join_rows(names, has, u, pairs, looks_up, kind),
+            join_rows(names, may, u, pairs, looks_up, kind),
+        ),
+{
+    let made = join_rows(names, may, u, pairs, looks_up, kind);
+    assert forall|f: Fate<Seq<Record>>| #[trigger]
+        join_rows(names, has, u, pairs, looks_up, kind)(f) implies in_any_order(made)(f) by {
+        let (a, b) = choose|a: Fate<Seq<Record>>, b: Fate<Seq<Record>>| #[trigger]
+            join_of(names, has, u, pairs, looks_up, kind, a, b, f);
+        assert(in_any_order(may.may)(a));
+        match a {
+            Err(stop) => {
+                lemma_stop_orders(may.may, stop);
+                assert(join_of(names, may, u, pairs, looks_up, kind, a, b, f));
+                assert(made(f));
+                lemma_stop_orders(made, stop);
+            },
+            Ok(ls) => {
+                let first = lemma_of_some_order(may.may, ls);
+                let was = Ok::<Seq<Record>, Stop>(first);
+                match b {
+                    Err(stop) => {
+                        assert(join_of(names, may, u, pairs, looks_up, kind, was, b, f));
+                        assert(made(f));
+                        lemma_stop_orders(made, stop);
+                    },
+                    Ok(rs) => {
+                        let out = f->Ok_0;
+                        lemma_joined_same(names, has, may, u, pairs, looks_up, kind, ls, rs, out);
+                        let is = lemma_joined_turned(
+                            names,
+                            may,
+                            u,
+                            pairs,
+                            looks_up,
+                            kind,
+                            first,
+                            ls,
+                            rs,
+                            out,
+                        );
+                        let g = Ok::<Seq<Record>, Stop>(is);
+                        assert(join_of(names, may, u, pairs, looks_up, kind, was, b, g));
+                        assert(made(g));
+                        lemma_some_order(made, is, out);
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// What `join` is, said alone: to read all the stages there are is what costs.
+proof fn lemma_join_step(q: Asked, t: Tabled, s: Stage)
+    requires
+        s.is is Join,
+    ensures
+        step(q, t, s) == joined(q, t, s),
+{
+}
+
+/// `join` and `lookup` go along.
+pub(super) proof fn lemma_join_along(q: Asked, has: Tabled, may: Tabled, s: Stage)
+    requires
+        has == (Tabled { may: has.may, ..may }),
+        blends(has.may, may.may),
+        s.is is Join,
+    ensures
+        blends(step(q, has, s).may, step(q, may, s).may),
+        step(q, has, s).given == step(q, may, s).given,
+        step(q, has, s).untold == step(q, may, s).untold,
+{
+    lemma_join_step(q, has, s);
+    lemma_join_step(q, may, s);
+    lemma_blends_itself(refused());
+    assert(after(q, has) == after(q, may));
+    if let Does::Join(j) = s.is {
+        if let (Some(r), Some(on), Some(kind)) = (j.right, j.on, kind_of(j)) {
+            if let Some(pairs) = pairs_of(on@) {
+                let u = source(after(q, has), r);
+                lemma_rows_along(q.names, has, may, u, pairs, j.looks_up, kind);
+                lemma_any_along(
+                    join_rows(q.names, has, u, pairs, j.looks_up, kind),
+                    join_rows(q.names, may, u, pairs, j.looks_up, kind),
+                );
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ examples
 /// A column comes to a value: it stops nothing.
 proof fn lemma_name_gives(here: Asked, e: Expr)
@@ -501,6 +1177,15 @@ proof fn check_a_top_commutes(q: Asked, t: Tabled, s: Stage, n: Expr, by: Sort, 
         s.is == Does::Top(Some(n), Some(by)),
         by.by == Some(e),
         e.says matches Says::Name(name) && found(t.columns, name.text@) == Some(Type::Long),
+    ensures
+        commutes(q, t, s),
+{
+}
+
+/// `join` and `lookup` of the sorted table do, whatever they are joined to.
+proof fn check_a_join_commutes(q: Asked, t: Tabled, s: Stage, j: Join)
+    requires
+        s.is == Does::Join(j),
     ensures
         commutes(q, t, s),
 {

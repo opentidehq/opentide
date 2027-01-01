@@ -149,6 +149,9 @@ pub(in crate::kql) open spec fn commutes(q: Asked, t: Tabled, s: Stage) -> bool 
         // It sorts the rows anew: the first of them in the order of its key, whatever order
         // they had, and of rows tied any.
         Does::Top(_, by) => by matches Some(by) && by.by matches Some(e) && is_column(t, e),
+        // The rows that `join` or `lookup` gives have no order, and which rows match, and
+        // which of the left `innerunique` may keep, asks nothing of the order of the left.
+        Does::Join(_) => true,
         _ => false,
     }
 }
@@ -1181,6 +1184,7 @@ pub(in crate::kql) proof fn lemma_along(q: Asked, has: Tabled, may: Tabled, s: S
         Does::Sort(_) => lemma_sort_along(q, has, may, s),
         Does::Distinct(..) => after::lemma_distinct_along(q, has, may, s),
         Does::Top(..) => after::lemma_top_along(q, has, may, s),
+        Does::Join(_) => after::lemma_join_along(q, has, may, s),
         _ => {},
     }
 }
