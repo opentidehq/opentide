@@ -25,6 +25,7 @@ mod pending;
 mod tables;
 mod ungrouped;
 mod unmatched;
+mod usual_words;
 
 use super::super::given::in_backticks;
 use opentide_core::ByteSpan;

@@ -8,13 +8,17 @@
 //! column adds none. Every other form, a name that the query gives a table of its own, and
 //! rows in an order of their own, are left to `join_entry`.
 
+#[cfg(verus_keep_ghost)]
+use super::super::super::stages::read::columns::switch;
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 use opentide_cql::reading::Call;
 use vstd::prelude::*;
 
-use super::super::super::steps::written::{each_once, given, names_written, text_written};
+use super::super::super::steps::written::{
+    each_once, given, names_written, switched, text_written,
+};
 use super::super::super::{Flow, Lowerer};
 use crate::form::{Plan, Term};
 use crate::placed;
@@ -390,7 +394,7 @@ proof fn lemma_lookup(
 
 /// The parameters of the calls of this form.
 spec fn matched_parameters() -> Seq<Text> {
-    seq!["file"@, "field"@, "column"@, "include"@]
+    seq!["file"@, "field"@, "column"@, "include"@, "mode"@, "ignoreCase"@, "strict"@]
 }
 
 /// Where no argument is of a parameter, it has none.
@@ -444,6 +448,8 @@ proof fn lemma_says_matched(
         none.len() == 0,
         file.len() > 0,
         defined_table(query, file) is None,
+        super::usual_words::usual_words(args_of(call)),
+        switch(args_of(call), "strict"@, true) == Some(true),
     ensures
         join_means(
             query,
@@ -454,6 +460,7 @@ proof fn lemma_says_matched(
             after,
         ),
 {
+    reveal(super::usual_words::usual_words);
     let args = args_of(call);
     let four = matched_parameters();
     reveal_strlit("file");
@@ -481,7 +488,7 @@ proof fn lemma_says_matched(
     assert("match"@ != "selfJoinFilter"@) by {
         assert("match"@.len() != "selfJoinFilter"@.len());
     }
-    let others = seq!["table"@, "mode"@, "glob"@, "ignoreCase"@, "nrows"@, "strict"@, "asArray"@];
+    let others = seq!["table"@, "glob"@, "nrows"@, "asArray"@];
     assert forall|k: int| 0 <= k < others.len() implies argument(
         args,
         #[trigger] others[k],
@@ -497,9 +504,6 @@ proof fn lemma_says_matched(
     assert(argument(args, others[1]) is None);
     assert(argument(args, others[2]) is None);
     assert(argument(args, others[3]) is None);
-    assert(argument(args, others[4]) is None);
-    assert(argument(args, others[5]) is None);
-    assert(argument(args, others[6]) is None);
     let parameters = seq![
         "column"@,
         "field"@,
@@ -517,8 +521,9 @@ proof fn lemma_says_matched(
     ) by {
         assert(four.contains(args[k].0));
         let j = choose|j: int| 0 <= j < four.len() && four[j] == args[k].0;
-        assert(parameters[0] == four[2] && parameters[1] == four[1] && parameters[2] == four[0]
-            && parameters[6] == four[3]);
+        assert(parameters[2] == four[0] && parameters[1] == four[1] && parameters[0] == four[2]
+            && parameters[6] == four[3] && parameters[7] == four[4] && parameters[5] == four[5]
+            && parameters[9] == four[6]);
     }
     assert(of_parameters(args, parameters));
     assert(!none.contains("*"@));
@@ -603,14 +608,26 @@ impl Lowerer<'_> {
             let ghost (query, depth, before) = (self.query@, self.depth as nat, flow.cols.layout());
             let ghost (was, plans, start) = (flow.may(), self.plans(), *flow);
         }
-        let parameters = ["file", "field", "column", "include"];
+        let parameters = [
+            "file",
+            "field",
+            "column",
+            "include",
+            "mode",
+            "ignoreCase",
+            "strict",
+        ];
         if call.name.as_str() != "match"
             || call.stray
             || !each_once(call, &parameters)
+            || !super::usual_words::usual_words_written(call)
             || !flow.cols.sorted.is_empty()
         {
             return false;
         }
+        let Some(true) = switched(call, "strict", true) else {
+            return false;
+        };
         let Some(file_arg) = given(call, "file") else {
             return false;
         };
@@ -679,7 +696,7 @@ impl Lowerer<'_> {
             lemma_behind_closed(was, stage);
 
             // The stage is what the pages say of the call.
-            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@]);
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["file"@, "field"@, "column"@, "include"@, "mode"@, "ignoreCase"@, "strict"@]);
             assert(texts_of(fields@) =~= seq![field_]);
             assert(texts_of(columns@) =~= seq![column]);
             if argument(args_of(*call), "column"@) is None {
