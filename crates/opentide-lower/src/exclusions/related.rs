@@ -33,11 +33,6 @@ use crate::made::{
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::within;
 
-/// The names of keys, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a value is a node of this kind.

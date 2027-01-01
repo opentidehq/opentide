@@ -34,12 +34,6 @@ use super::super::stages::Event;
 #[cfg(verus_keep_ghost)]
 use super::{Events, May, all_alike, behind, each_by};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether `coalesce` passes over a value, as one that is not there or is no text.
@@ -113,7 +107,7 @@ pub proof fn lemma_first_filled(w: World, r: Term, args: Seq<Term>, values: Seq<
     ensures
         worth(w, r, at, first_filled(values)),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "call" "args" "empty" "lists" "field" "const"];
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "call" "args" "empty" "lists" "field" "const"];
     let list = each_term(args);
     let first = call_json("coalesce"@, list);
     lemma_calls("coalesce"@, list);

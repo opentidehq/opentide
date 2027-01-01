@@ -493,7 +493,7 @@ pub proof fn lemma_unmatched(
                 &&& forall|i: int| 0 <= i < params.len() ==> (#[trigger] params[i]).0 == param(i)
                 &&& keys_all(cond, columns)
                 &&& marks(w, *plan, cond, file)
-                &&& forall|here: Scope|
+                &&& forall|here: Scope| #[trigger]
                     within(here, at.part(0)) && good(here.row) ==> forall|i: int|
                         0 <= i < params.len() ==> #[trigger] gives(
                             w,

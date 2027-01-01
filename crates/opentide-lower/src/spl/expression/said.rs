@@ -1277,7 +1277,6 @@ proof fn lemma_compare_type(cols: Layout, of: Expr, sign: Sign, a: Expr, b: Expr
         told_condition(of),
 {
     reveal(told_condition);
-    reveal(told_type);
 }
 
 /// It takes a comparison only where it takes both sides.

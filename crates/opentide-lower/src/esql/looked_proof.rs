@@ -579,7 +579,8 @@ proof fn lemma_part_flat(row: Record, keep: spec_fn((Text, Value)) -> bool)
     ensures
         flat_row(row.filter(keep)),
 {
-    row.filter_lemma(keep);
+    broadcast use vstd::seq_lib::group_filter_ensures;
+
     assert forall|i: int| 0 <= i < row.filter(keep).len() implies flat(
         (#[trigger] row.filter(keep)[i]).1,
     ) by {

@@ -796,7 +796,7 @@ impl Placeholder {
         proof! {
             if kept_well(was) {
                 assert(self.by@ == was.by@.insert(input, by));
-                assert forall|i: usize| self.inputs@.contains(i) == (i == input || was.inputs@.contains(i)) by {
+                assert forall|i: usize| self.inputs@.contains(i) == (i == input || #[trigger] was.inputs@.contains(i)) by {
                     if was.inputs@.contains(i) {
                         let k = choose|k: int| 0 <= k < was.inputs@.len() && was.inputs@[k] == i;
                         assert(self.inputs@[k] == i);

@@ -36,12 +36,6 @@ use opentide_semantics::value::{Text, Value, one};
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The functions of the values of a field: `mvcount(a)`, `mvsort(a)`, `mvdedup(a)`,

@@ -76,12 +76,6 @@ use super::{field_or, zone_of};
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The greatest number that `formatTime()` takes for seconds.

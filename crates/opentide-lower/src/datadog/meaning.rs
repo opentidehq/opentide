@@ -6,6 +6,13 @@
 //! finds, the profile lists what it may be, and `picks` is the one it is.
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]

@@ -719,7 +719,7 @@ proof fn lemma_all_once(
     lemma_flat_once(some);
     lemma_left_alone(keys, rows, n);
     let from = alone + some.flatten();
-    assert forall|x: int| alone.contains(x) implies !some.flatten().contains(x) by {
+    assert forall|x: int| #[trigger] alone.contains(x) implies !some.flatten().contains(x) by {
         if some.flatten().contains(x) {
             let g = choose|g: int| 0 <= g < some.len() && (#[trigger] some[g]).contains(x);
             assert(some[g] == parts(key(g)));

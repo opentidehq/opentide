@@ -65,7 +65,7 @@ mod join;
 mod lists;
 mod narrowed;
 mod parse;
-mod parse_regex;
+pub(in crate::kql) mod parse_regex;
 mod parse_typed;
 pub(in crate::kql) mod picked;
 mod picks_beside;
@@ -489,7 +489,7 @@ impl Kql<'_> {
             }
             Does::Expand(expand) => {
                 let Some(pairs) = lists::lists_by_name(&table, expand) else {
-                    if computed::are_computed(&table, expand) {
+                    if computed::are_computed_apart(&table, expand) {
                         let r = self.computed(table, expand);
                         proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
                         return r;

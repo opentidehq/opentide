@@ -75,7 +75,7 @@ const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in t
 
 verus! {
 
-broadcast use super::fits::lemma_extends_refl, super::fits::lemma_extends_trans;
+broadcast use {super::fits::lemma_extends_refl, super::fits::lemma_extends_trans};
 
 } // verus!
 
@@ -705,7 +705,7 @@ impl Lower<'_> {
                     lemma_like_proved(*expr, *like);
                     assert(every == every_of(pats, regex, pats.len() as nat));
                     lemma_every_none(pats, regex, pats.len() as nat);
-                    let i = choose|i: int| 0 <= i < pats.len() && regex_all(pats[i]) is None;
+                    let i = choose|i: int| 0 <= i < pats.len() && regex_all(#[trigger] pats[i]) is None;
                     assert(meaning::text_literal(like.patterns@[i]) == Some(pats[i]));
                     assert(regex_all(meaning::text_literal(like.patterns@[i])->0) is Some);
                     assert(false);
@@ -1302,7 +1302,7 @@ fn any_text(pattern: &str) -> bool {
             let n = iter.index() as int;
             assert(pattern@.take(n + 1) =~= pattern@.take(n).push(c));
             lemma_stars_push(pattern@.take(n), c);
-            assert forall|i: int| 0 <= i < n implies pattern@.take(n)[i] == pattern@[i] by {}
+            assert forall|i: int| 0 <= i < n implies pattern@.take(n)[i] == #[trigger] pattern@[i] by {}
         }
     }
     stars && !pattern.is_empty()
