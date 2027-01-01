@@ -9,7 +9,7 @@ from typing import Any
 
 from values import NETWORKS, TIMES, WORDS, Gen
 
-DIALECTS = ["re2", "pcre", "java", "lucene", "rust", "oniguruma"]
+DIALECTS = ["re2", "pcre", "java", "lucene", "rust", "oniguruma", "kusto"]
 CASES = ["exact", "ascii", "simple", "full"]
 ZONES = [
     "UTC",
@@ -248,13 +248,13 @@ def pattern(g: Gen, dialect: str, groups: bool = False) -> str:
     # Oniguruma has no `s` among its flags: the reference refuses the pattern when it gets to it,
     # and the engine before, which makes a difference where nothing does.
     every = PATTERNS + NAMED * 3 if groups else PATTERNS + NAMED
-    # `[:alpha:]` is read in `re2`, `pcre` and `rust` alone, and the reference reads it in all.
+    # `[:alpha:]` is read in `re2`, `pcre`, `rust` and `kusto` alone, and the reference reads it in all.
     return g.pick(
         [
             p
             for p in every
             if (dialect != "oniguruma" or "(?s)" not in p)
-            and (dialect in ("re2", "pcre", "rust") or "[:" not in p)
+            and (dialect in ("re2", "pcre", "rust", "kusto") or "[:" not in p)
         ]
     )
 
@@ -269,7 +269,7 @@ def regex_options(g: Gen, dialect: str) -> dict:
         out["flags"] = (
             "s"
             if dialect == "lucene"
-            else g.pick(["s", "m", "sm"] + ([] if dialect == "re2" else ["x", "xs"]))
+            else g.pick(["s", "m", "sm"] + ([] if dialect in ("re2", "kusto") else ["x", "xs"]))
         )
     return out
 

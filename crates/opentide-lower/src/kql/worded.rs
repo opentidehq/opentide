@@ -29,7 +29,7 @@ use super::rows::no_constant;
 use super::scalar::{Expressed, Row};
 use super::texts::reads::{lemma_comes_all, texts};
 use super::texts::regexes::{plain_pattern, trim_name};
-use super::texts::{cut, mapped_text, re2_groups, short};
+use super::texts::{cut, mapped_text, reads_group, short};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
 use super::wording::{Worded, Wording};
@@ -202,7 +202,7 @@ pub(in crate::kql) open spec fn fits_word(
         Wording::Extract => {
             &&& texts(said[2])
             &&& text(0) matches Some(pattern) && (the_number(types[1], consts[1]) matches Some(n)
-                && 0 <= n <= re2_groups(pattern))
+                && 0 <= n && reads_group(pattern, n))
         },
     }
 }

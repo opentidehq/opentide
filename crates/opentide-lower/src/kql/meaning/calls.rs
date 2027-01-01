@@ -625,7 +625,7 @@ pub(in crate::kql) open spec fn replaced_pattern(s: Comes, pattern: Text, rewrit
         s,
         |s: Value|
             match regex_matches(
-                Dialect::Re2,
+                Dialect::Kusto,
                 pattern,
                 Seq::empty(),
                 Case::Exact,
@@ -647,7 +647,7 @@ pub(in crate::kql) open spec fn extracted(s: Comes, pattern: Text, group: nat) -
         s,
         |s: Value|
             match regex_matches(
-                Dialect::Re2,
+                Dialect::Kusto,
                 pattern,
                 Seq::empty(),
                 Case::Exact,
@@ -671,12 +671,12 @@ pub(in crate::kql) open spec fn extracted(s: Comes, pattern: Text, group: nat) -
 /// `extract_all(pattern, s)` of a pattern with one group: the group of each
 /// match, and null without one. Of more groups it is unsaid.
 pub(in crate::kql) open spec fn extracted_all(s: Comes, pattern: Text) -> Comes {
-    match read_pattern(Dialect::Re2, pattern, Seq::empty(), Case::Exact, Asks::Groups) {
+    match read_pattern(Dialect::Kusto, pattern, Seq::empty(), Case::Exact, Asks::Groups) {
         Some(read) if read.groups == 1 => bind(
             s,
             |s: Value|
                 match regex_matches(
-                    Dialect::Re2,
+                    Dialect::Kusto,
                     pattern,
                     Seq::empty(),
                     Case::Exact,
@@ -849,7 +849,7 @@ pub(in crate::kql) open spec fn at_path(text: Text, steps: Seq<Value>) -> Comes 
 /// Without one match of the pattern at the start, as measured.
 pub(in crate::kql) open spec fn without_start(pattern: Text, s: Text) -> Option<Text> {
     match regex_matches(
-        Dialect::Re2,
+        Dialect::Kusto,
         "^(?:"@ + pattern + ")"@,
         Seq::empty(),
         Case::Exact,
@@ -870,7 +870,7 @@ pub(in crate::kql) open spec fn without_start(pattern: Text, s: Text) -> Option<
 /// Without one match of the pattern at the end.
 pub(in crate::kql) open spec fn without_end(pattern: Text, s: Text) -> Option<Text> {
     match regex_matches(
-        Dialect::Re2,
+        Dialect::Kusto,
         "(?:"@ + pattern + ")$"@,
         Seq::empty(),
         Case::Exact,

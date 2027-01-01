@@ -32,6 +32,7 @@ fn sought(of: &Json) -> Sought<'_> {
             "java" => Dialect::Java,
             "rust" => Dialect::Rust,
             "oniguruma" => Dialect::Oniguruma,
+            "kusto" => Dialect::Kusto,
             "lucene" => Dialect::Lucene,
             other => panic!("no dialect {other}"),
         },
@@ -60,15 +61,17 @@ fn found(of: Sought<'_>, asks: Asks, text: &str) -> Result<Vec<Spans>, String> {
 fn a_pattern_matches_where_its_engine_says() {
     let cases = cases();
     let cases = cases["matches"].as_array().unwrap();
-    assert!(cases.len() >= 1163, "{} cases", cases.len());
+    assert!(cases.len() >= 1382, "{} cases", cases.len());
     let mut wrong: Vec<String> = Vec::new();
     for case in cases {
         let of = sought(case);
         let text = case["text"].as_str().unwrap();
         let whole = case["whole"].as_bool().unwrap_or(false);
         let want: Vec<Spans> = serde_json::from_value(case["matches"].clone()).unwrap();
-        // Of Oniguruma only the first match counts.
-        let first = matches!(of.dialect, Dialect::Oniguruma);
+        // Of Oniguruma only the first match counts, and of Kusto where a pattern
+        // can match nothing: the case says so.
+        let first =
+            matches!(of.dialect, Dialect::Oniguruma) || case["first"].as_bool().unwrap_or(false);
         let groups = match (whole, first) {
             (true, _) => Asks::Whole,
             (_, true) => Asks::First,

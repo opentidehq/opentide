@@ -536,6 +536,8 @@ pub enum Dialect {
     Rust,
     /// Oniguruma's.
     Oniguruma,
+    /// Those of KQL's engine, which are RE2's with Unicode's letters.
+    Kusto,
 }
 
 impl Word for Dialect {
@@ -547,6 +549,7 @@ impl Word for Dialect {
             Dialect::Lucene => Value::Str("lucene"@),
             Dialect::Rust => Value::Str("rust"@),
             Dialect::Oniguruma => Value::Str("oniguruma"@),
+            Dialect::Kusto => Value::Str("kusto"@),
         }
     }
 }

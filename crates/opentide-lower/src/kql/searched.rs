@@ -1142,7 +1142,7 @@ fn unflagged(of: &Term) -> Option<Term> {
     Some(Term::text(without_flag(text_of(of)?)?))
 }
 
-/// `matches regex`: RE2's grammar, anywhere in the text. A leading `(?i)` is
+/// `matches regex`: RE2's grammar as Kusto reads it, anywhere in the text. A leading `(?i)` is
 /// the letter case.
 // unproved(pending #5243): the pattern a module reads is a constant's, which
 // the contract of `without_flag` does not yet give.
@@ -1167,7 +1167,7 @@ fn pattern(
         case = Case::Simple;
         values = vec![rest];
     }
-    let op = Op::Regex(Choice::of(case), Dialect::Re2, "", Whole::Part);
+    let op = Op::Regex(Choice::of(case), Dialect::Kusto, "", Whole::Part);
     if whole_row {
         return in_row(tested.0, op, values, false).written(written);
     }

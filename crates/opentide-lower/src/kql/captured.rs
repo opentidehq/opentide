@@ -356,7 +356,7 @@ proof fn lemma_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Text) 
     let parts = p.parts@;
     lemma_captures(parts, s, p.relaxed);
     let all = opentide_semantics::text::regex_matches(
-        opentide_semantics::words::Dialect::Re2,
+        opentide_semantics::words::Dialect::Kusto,
         pattern_of(parts),
         Seq::empty(),
         opentide_semantics::words::Case::Exact,
