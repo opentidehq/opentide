@@ -11,8 +11,9 @@
 //! group of the meaning ([`lemma_grouped_more`]).
 //!
 //! What is asked of the query and of the lowering is in [`is_asked_apart`], of the world in
-//! [`is_given`]. Over the rows stand the steps that take the columns of the counts away, which
-//! `#b >= 0` has (`plans::are_steps`); what they leave is not said.
+//! [`is_given`]. Over the rows stands the step that takes the columns of the counts away, which
+//! `#b >= 0` has (`plans::are_steps`), and [`lemma_absent_returns`] is of what it leaves: the rows of
+//! the plan that is returned.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::algebra::seqs::{lemma_filter_has, lemma_filter_push};
@@ -71,7 +72,8 @@ use super::spans::{Lie, lemma_one_window};
 use super::started::{is_new, lemma_groups, lemma_starts, nothing_later, starts_plainly};
 use super::stood::{one_each, plain_lines};
 use super::together::all_inputs;
-use super::whole::{Made, Whole, is_made, is_plan_of, lemma_whole_groups, says_values};
+use super::uncounted::{lemma_counts_gone, names_bare};
+use super::whole::{Made, Whole, is_made, is_plan_of, lemma_whole_groups, of_count, says_values};
 use super::windowed::starts_some;
 use crate::form::{Aggregate, Term};
 use crate::made::says_plan;
@@ -1295,6 +1297,241 @@ pub(super) proof fn lemma_absent_gives<'a, 's, 'p>(
         lemma_rows_allowed(made.last, ctx, r.2, w, at, table(w, p, at)->Ok_0);
     }
     (r.0, r.1)
+}
+
+/// The plan that is returned gives them without the columns of the counts, where no variable of the
+/// groups has a name with a `$` before it (`uncounted::names_bare`).
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_absent_returns<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    window: Window,
+    w: World,
+    at: Scope,
+    p: means::Plan,
+) -> (r: (means::Plan, Scope))
+    requires
+        is_asked_apart(before, of, made, j, ctx, read, asked, window, w, at.part(0)),
+        of.counted.len() > 0,
+        names_bare(made.last),
+        plain_rule(ctx),
+        aggregates_alone(ctx.query),
+        first_is_free(ctx),
+        says_plan(j, p),
+    ensures
+        says_plan(of.from, r.0),
+        within(r.1, at),
+        table(w, r.0, r.1) is Ok ==> (table(w, p, at) matches Ok(out) && rows_allowed(
+            of.l,
+            ctx,
+            w,
+            at,
+            out,
+        )),
+{
+    hide(is_asked_apart);
+    hide(rows_allowed);
+    hide(plain_rule);
+    hide(first_is_free);
+    hide(aggregates_alone);
+    hide(are_steps);
+    hide(are_behind);
+    hide(names_bare);
+    let low = at.part(0);
+    lemma_asked_lines(before, of, made, j, ctx, read, asked, window, w, low);
+    assert(of.tail =~= Seq::empty());
+    let q = lemma_counts_gone(
+        made.last,
+        of.l,
+        of.then,
+        ctx,
+        j,
+        of.mid,
+        of.steps,
+        of.counted,
+        w,
+        at,
+        p,
+    );
+    lemma_absent_gives(before, of, made, j, ctx, read, asked, window, w, low, q)
+}
+
+/// What stands over the rows of such a query.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_absent_steps<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    query: Query,
+    read: Read<'p>,
+)
+    requires
+        is_plan_of(of, made, j, query),
+        has_joins(before, of, made, query, read),
+        btree_set_inv(&made.first.optional),
+        is_new(before),
+        starts_plainly(query),
+        ends_there(query),
+        window_of(query) matches Some(w) ==> !(w.kind is After) && !(w.kind is Before),
+        plain_lines(query),
+        ordinary_lines(query),
+        match_by(query).len() > 0,
+        match_by(query)[0].is is Variable,
+        are_lines(made.first, query.outcome@, true),
+        lines_covered(query.condition@),
+        absent_apart(made.last),
+    ensures
+        are_behind(j, of.mid, of.steps),
+        are_steps(of.then, of.steps, false, of.tail, of.counted),
+        of.tail.len() == 0,
+        of.l == (Lowering { counts: of.l.counts, ..made.last }),
+        of.l.counts@.len() == 0,
+        forall|k: int| 0 <= k < of.counted.len() ==> of_count((#[trigger] of.counted[k])@),
+{
+    hide(is_plan_of);
+    hide(has_joins);
+    hide(absent_apart);
+    hide(are_lines);
+    hide(lines_covered);
+    hide(ordinary_lines);
+    hide(plain_lines);
+    hide(starts_plainly);
+    hide(ends_there);
+    hide(is_new);
+    hide(are_steps);
+    hide(are_behind);
+    hide(super::whole::is_whole);
+    hide(is_up_apart);
+    hide(read_by);
+    hide(super::query::is_read);
+    hide(window_of);
+    hide(match_by);
+    hide(are_apart);
+    hide(proved_in);
+    assert(super::query::is_read(before, query, made.first, read) && made.grouped == read.grouped)
+        by {
+        reveal(has_joins);
+    }
+    lemma_groups(before, query, made.first, read);
+    let (steps, parts, lines, up) = lemma_apart_made(before, of, made, j, query, read);
+    assert(is_up_apart(of, up, made.last, read.events, query, made.window, made.grouped)) by {
+        reveal(are_apart);
+    }
+    lemma_up_apart(of, up, made.last, read.events, query, made.window, made.grouped);
+    assert(super::whole::is_whole(of, j, Some(made.keys), made.window, made.outcomes, made.filters))
+        by {
+        reveal(is_plan_of);
+    }
+    lemma_whole_over(of, j, made.keys, made.window, made.outcomes, made.filters);
+}
+
+/// What `whole::is_whole` says of the steps over a grouped plan.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_over(
+    of: Whole,
+    j: formal::Json,
+    keys: Seq<(String, crate::form::Term)>,
+    window: Option<Window>,
+    outcomes: super::query::Outcomes,
+    filters: Seq<(crate::form::Predicate, opentide_core::ByteSpan)>,
+)
+    requires
+        super::whole::is_whole(of, j, Some(keys), window, outcomes, filters),
+    ensures
+        are_behind(j, of.mid, of.steps),
+        are_steps(of.then, of.steps, false, of.tail, of.counted),
+        of.l.counts@.len() == 0,
+        forall|k: int| 0 <= k < of.counted.len() ==> of_count((#[trigger] of.counted[k])@),
+{
+    hide(are_steps);
+    hide(are_behind);
+    hide(super::plans::are_gathered);
+}
+
+/// What `apart::is_up_apart` says of the steps of `after` and of the lowering that is left.
+#[verifier::spinoff_prover]
+proof fn lemma_up_apart(
+    of: Whole,
+    up: UpApart,
+    l: Lowering,
+    events: super::query::Events,
+    query: Query,
+    window: Option<Window>,
+    grouped: bool,
+)
+    requires
+        is_up_apart(of, up, l, events, query, window, grouped),
+    ensures
+        of.tail.len() == 0,
+        of.l == (Lowering { counts: of.l.counts, ..l }),
+{
+    hide(says_values);
+    hide(super::joins::is_order);
+    hide(super::apart::are_chains);
+    hide(super::joins::stand_apart);
+    hide(super::joins::joined_apart_as);
+    hide(super::plans::only_filters);
+    hide(super::having::keeps_matched);
+}
+
+/// The same of a rule as [`is_asked_apart`] has it.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(100)]
+proof fn lemma_asked_lines<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    window: Window,
+    w: World,
+    at: Scope,
+)
+    requires
+        is_asked_apart(before, of, made, j, ctx, read, asked, window, w, at),
+    ensures
+        are_behind(j, of.mid, of.steps),
+        are_steps(of.then, of.steps, false, of.tail, of.counted),
+        of.tail.len() == 0,
+        of.l == (Lowering { counts: of.l.counts, ..made.last }),
+        of.l.counts@.len() == 0,
+        forall|k: int| 0 <= k < of.counted.len() ==> of_count((#[trigger] of.counted[k])@),
+{
+    hide(is_plan_of);
+    hide(has_joins);
+    hide(names_all);
+    hide(absent_apart);
+    hide(are_lines);
+    hide(lines_covered);
+    hide(ordinary_lines);
+    hide(plain_lines);
+    hide(starts_plainly);
+    hide(ends_there);
+    hide(is_new);
+    hide(groups_read);
+    hide(spans_of);
+    hide(says_values);
+    hide(finds_matched);
+    hide(is_matched);
+    hide(window_of);
+    hide(match_by);
+    hide(are_apart);
+    hide(is_given);
+    hide(denies_none);
+    hide(has_own);
+    hide(btree_set_inv);
+    hide(are_steps);
+    hide(are_behind);
+    lemma_absent_steps(before, of, made, j, ctx.query, read);
 }
 
 } // verus!

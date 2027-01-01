@@ -91,7 +91,7 @@ use super::variables::column_named;
 #[cfg(verus_keep_ghost)]
 use super::whole::{
     Joining, Whole, asks_a_value, is_beside, is_joined_up, is_whole, joins_plainly, of_a_column,
-    says_values, taken_by,
+    of_count, says_values, taken_by,
 };
 use super::{Ctx, Lowering};
 use crate::form::{
@@ -970,6 +970,12 @@ impl Lowering<'_, '_> {
             }
         }
         let (counted, counts) = self.taken_counts();
+        proof! {
+            reveal_strlit("$count.");
+            assert forall|k: int| 0 <= k < counted@.len() implies of_count((#[trigger] counted@[k])@) by {
+                assert(counted@[k]@[0] == "$count."@[0]);
+            }
+        }
         let group_at = self.session.place(match group_at {
             Some(at) => at,
             None => parts.at,

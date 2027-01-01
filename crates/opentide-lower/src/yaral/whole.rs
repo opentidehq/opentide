@@ -136,7 +136,14 @@ pub(super) open spec fn is_whole(
         of.counted,
     )
     &&& keys is None ==> of.counted.len() == 0
+    &&& of.l.counts@.len() == 0
+    &&& forall|k: int| 0 <= k < of.counted.len() ==> of_count((#[trigger] of.counted[k])@)
     &&& are_behind(j, of.mid, of.steps)
+}
+
+/// Whether a column is that of the count of a `#` variable, by the `$` before its name.
+pub(super) open spec fn of_count(name: Text) -> bool {
+    name.len() > 0 && name[0] == '$'
 }
 
 /// Whether the box for the windows without events stands beside the groups only where the window

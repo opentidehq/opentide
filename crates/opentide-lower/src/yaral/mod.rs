@@ -187,6 +187,8 @@ mod together;
 mod totals;
 mod trims;
 #[cfg(verus_keep_ghost)]
+mod uncounted;
+#[cfg(verus_keep_ghost)]
 mod unnested;
 mod variables;
 #[cfg(verus_keep_ghost)]
