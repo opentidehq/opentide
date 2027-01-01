@@ -103,10 +103,12 @@ mod time;
 #[cfg(verus_keep_ghost)]
 mod times;
 mod turned;
+mod unioned;
 mod window;
 #[cfg(verus_keep_ghost)]
 mod windowed;
 mod words;
+mod woven;
 
 use std::sync::LazyLock;
 
@@ -618,7 +620,16 @@ impl Lowering<'_> {
         let timed = std::mem::take(&mut self.timed);
         let mut table = Table::nothing();
         for (i, stage) in of.stages.iter().enumerate() {
-            let made = self.stage(stage, table, i == 0);
+            let made = match &stage.does {
+                // Splunk runs both as one search over the events, with no end to the rows.
+                plain::Does::Append(Some(more))
+                    if woven::streams_up_to(of, i) && woven::does_stream(stage) =>
+                {
+                    let inner = self.pipeline(more);
+                    unioned::union(vec![table, inner], true).into()
+                }
+                _ => self.stage(stage, table, i == 0),
+            };
             table = made.table;
             if let Some(why) = made.left_out {
                 self.session.leave_out(stage.at.span, why);

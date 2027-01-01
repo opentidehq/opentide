@@ -214,7 +214,7 @@ fn has_option(of: &Stage, name: &str) -> bool {
 
 /// Whether a stage may stand in a search of `multisearch`.
 #[verus_spec(r => ensures r == streams(*of))]
-fn may_stream(of: &Stage) -> bool {
+pub(super) fn may_stream(of: &Stage) -> bool {
     match &of.does {
         Does::Search(_)
         | Does::Where(_)
@@ -305,6 +305,7 @@ pub(super) fn are_keys(names: &[String]) -> bool {
     ensures
         match r {
             Ok(to) => is_mix(cols_of(a), cols_of(b), cols_of(to)) && to.order is Unknown
+                && is_node(to.plan.formal(), "union"@, seq![("inputs"@, each(seq![a.plan, b.plan]))])
                 && forall|me: Lowering, x: spec_fn(Ground, Flow) -> bool, y: spec_fn(Ground, Flow) -> bool|
                     #![trigger flows(me, a, x), flows(me, b, y)]
                     flows(me, a, x) && flows(me, b, y) ==> flows(me, to, one_behind(x, y)),
@@ -413,7 +414,7 @@ pub(in crate::spl) proof fn lemma_append(
 // ---- One row
 /// A row of one of the two tables is a row of both, with the same fields.
 #[verifier::spinoff_prover]
-proof fn lemma_in_both(
+pub(in crate::spl) proof fn lemma_in_both(
     g: Ground,
     of: Whole,
     a: Layout,
@@ -507,7 +508,7 @@ proof fn lemma_in_both(
 
 /// What is said of the columns holds of all rows.
 #[verifier::spinoff_prover]
-proof fn lemma_mixed(g: Ground, of: Whole, a: Layout, b: Layout, after: Flow)
+pub(in crate::spl) proof fn lemma_mixed(g: Ground, of: Whole, a: Layout, b: Layout, after: Flow)
     requires
         is_mix(a, b, after.cols),
         a.elements == Map::<Text, Text>::empty(),
@@ -557,12 +558,12 @@ proof fn lemma_mixed(g: Ground, of: Whole, a: Layout, b: Layout, after: Flow)
 
 // ---- The tables
 /// The order that is the first's, and behind it the second's.
-spec fn order_behind(n: int, first: Seq<int>, then: Seq<int>) -> Seq<int> {
+pub(in crate::spl) open spec fn order_behind(n: int, first: Seq<int>, then: Seq<int>) -> Seq<int> {
     first + then.map_values(|i: int| i + n)
 }
 
 /// It is an order, and gives the rows of the first and behind them those of the second.
-proof fn lemma_order_behind(a: Tuples, b: Tuples, first: Seq<int>, then: Seq<int>)
+pub(in crate::spl) proof fn lemma_order_behind(a: Tuples, b: Tuples, first: Seq<int>, then: Seq<int>)
     requires
         is_order(first, a.len()),
         is_order(then, b.len()),
@@ -595,7 +596,7 @@ proof fn lemma_order_behind(a: Tuples, b: Tuples, first: Seq<int>, then: Seq<int
 }
 
 /// The plan of both gives the rows of the first and those of the second.
-proof fn lemma_union_node(j: formal::Json, a: formal::Json, b: formal::Json, p: means::Plan)
+pub(in crate::spl) proof fn lemma_union_node(j: formal::Json, a: formal::Json, b: formal::Json, p: means::Plan)
     requires
         is_node(j, "union"@, seq![("inputs"@, formal::Json::List(seq![a, b]))]),
         says_plan(j, p),

@@ -1842,3 +1842,48 @@ fn spl_boxes_what_brings_no_rows() {
         assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
     }
 }
+
+/// A command that orders or changes rows is kept whole with thousands of keys or fields, and an
+/// order that is turned round again and again does not grow without end.
+#[test]
+fn spl_keeps_an_order_of_many_keys() {
+    let all = |one: &dyn Fn(usize) -> String, between: &str| {
+        (0..1_000).map(one).collect::<Vec<_>>().join(between)
+    };
+    for command in [
+        format!("sort 0 {}", all(&|i| format!("num(a{i})"), " ")),
+        format!("dedup {}", all(&|i| format!("a{i}"), " ")),
+        format!("convert {}", all(&|i| format!("ctime(a{i})"), " ")),
+        all(&|i| format!("makemv delim=\",\" a{i}"), " | "),
+        all(&|i| format!("nomv a{i}"), " | "),
+        format!("{} | head 5", all(&|_| "reverse".to_owned(), " | ")),
+    ] {
+        let lowered = lower("spl", &format!("index=main | {command}"));
+        assert!(
+            lowered.as_drafted && lowered.large.is_empty(),
+            "{command:.20}: {:?}",
+            lowered.gave_up
+        );
+        let module = lowered.module.write();
+        assert!(module.len() < 4_000_000, "{command:.20}: {}", module.len());
+    }
+}
+
+/// Splunk runs an `append` of streamed events as one search, and counts all of 60,000 events of its
+/// subsearch. In every other search it takes the first 50,000 rows.
+#[test]
+fn spl_takes_every_event_of_a_streamed_append() {
+    for (query, cut) in [
+        ("index=a | append [search index=b] | stats count", false),
+        (
+            "index=a | eval x=1 | append [search index=b | append [search index=c]]",
+            false,
+        ),
+        ("index=a | append [search index=b | head 5]", true),
+        ("index=a | sort 0 h | append [search index=b]", true),
+        ("index=a | stats count | append [search index=b]", true),
+    ] {
+        let module = lower("spl", query).module.write();
+        assert_eq!(module.contains("50000"), cut, "{query}: {module}");
+    }
+}
