@@ -41,7 +41,7 @@ use super::fields::Zero;
 #[cfg(verus_keep_ghost)]
 use super::fits::grows;
 #[cfg(verus_keep_ghost)]
-use super::fits::{input_of, read_typing};
+use super::fits::{input_of, located, read_typing};
 use super::given::{Side, Step, both, readers_of, steps_of};
 #[cfg(verus_keep_ghost)]
 use super::given::{lemma_used, side_right, some_reads, step_right, used_told};
@@ -93,11 +93,13 @@ impl Lowering<'_, '_> {
                 steps@.len() as int,
             ),
             absent_found(*final(self), parts.condition@),
+            old(self).placeholders.entries().len() == 0 ==> zeros_known(*final(self), sides@),
     )]
     fn give(&mut self, parts: &Query, sides: &[Side], steps: &[Step]) {
         proof_decl! { let ghost none = self.placeholders.entries().len() == 0; }
         self.mark(sides, steps);
         proof_decl! { let ghost first = self.placeholders.entries(); }
+        proof_decl! { let ghost marked = *self; }
         self.kinds_of(sides);
         proof_decl! { let ghost second = self.placeholders.entries(); }
         proof! {
@@ -125,6 +127,10 @@ impl Lowering<'_, '_> {
             }
             lemma_marks_over(second, third, self.placeholders.entries());
             lemma_absent_kept(asked, *self, parts.condition@);
+            if none {
+                lemma_zeros_known(marked, *self, sides@, first, second, third,
+                    self.placeholders.entries());
+            }
         }
     }
 
@@ -163,6 +169,9 @@ impl Lowering<'_, '_> {
                 steps@,
                 steps@.len() as int,
             ),
+            old(self).placeholders.entries().len() == 0 ==> unzeroed(
+                final(self).placeholders.entries(),
+            ),
     )]
     fn mark(&mut self, sides: &[Side], steps: &[Step]) {
         let mut k = 0;
@@ -181,6 +190,9 @@ impl Lowering<'_, '_> {
                     sides@,
                     steps@,
                     k as int,
+                ),
+                old(self).placeholders.entries().len() == 0 ==> unzeroed(
+                    self.placeholders.entries(),
                 ),
             decreases steps@.len() - k,
         ))]
@@ -202,6 +214,10 @@ impl Lowering<'_, '_> {
                 found.give(step.input, side.condition);
                 proof! {
                     if old(self).placeholders.entries().len() == 0 {
+                        assert(unzeroed(mid));
+                        assert(unzeroed(self.placeholders.entries()));
+                    }
+                    if old(self).placeholders.entries().len() == 0 {
                         lemma_room(had, mid, side.name@, n as int, sides@, steps@, k as int);
                         lemma_one_mark(mid, self.placeholders.entries(), n as int, sides@, steps@, k as int);
                         lemma_one_had(had, mid, self.placeholders.entries(), n as int, step.input, self.inputs@.len() as int);
@@ -217,6 +233,7 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
             same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
+            same_zeros(old(self).placeholders.entries(), final(self).placeholders.entries()),
     )]
     fn there_first(&mut self) {
         let many = self.placeholders.all().len();
@@ -227,6 +244,7 @@ impl Lowering<'_, '_> {
                 many == self.placeholders.entries().len(),
                 *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
                 same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
+                same_zeros(old(self).placeholders.entries(), self.placeholders.entries()),
             decreases many - n,
         ))]
         while n < many {
@@ -245,6 +263,7 @@ impl Lowering<'_, '_> {
         ensures
             *final(self) == (Lowering { placeholders: final(self).placeholders, ..*old(self) }),
             same_marks(old(self).placeholders.entries(), final(self).placeholders.entries()),
+            same_zeros(old(self).placeholders.entries(), final(self).placeholders.entries()),
     )]
     fn set_apart(&mut self, names: &[String]) {
         let mut n = 0;
@@ -253,6 +272,7 @@ impl Lowering<'_, '_> {
                 n <= names@.len(),
                 *self == (Lowering { placeholders: self.placeholders, ..*old(self) }),
                 same_marks(old(self).placeholders.entries(), self.placeholders.entries()),
+                same_zeros(old(self).placeholders.entries(), self.placeholders.entries()),
             decreases names@.len() - n,
         ))]
         while n < names.len() {
@@ -278,8 +298,25 @@ impl Lowering<'_, '_> {
                 old(self).placeholders.entries(),
                 final(self).placeholders.entries(),
             ),
+            all_fields(sides@) ==> same_made(
+                old(self).placeholders.entries(),
+                final(self).placeholders.entries(),
+            ),
+            all_fields(sides@) && named_once(old(self).placeholders.entries()) ==> zeroed(
+                *old(self),
+                sides@,
+                final(self).placeholders.entries(),
+                Seq::new(sides@.len(), |n: int| false),
+            ),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::while_let_loop,
+            reason = "the proof reads the flags before one is taken"
+        )
+    )]
     fn kinds_of(&mut self, sides: &[Side]) {
         let readers = readers_of(sides);
         // A side is looked at again once what it reads holds something else, so
@@ -295,11 +332,25 @@ impl Lowering<'_, '_> {
                     old(self).placeholders.entries(),
                     self.placeholders.entries(),
                 ),
+                open@.len() == sides@.len(),
+                all_fields(sides@) ==> same_made(
+                    old(self).placeholders.entries(),
+                    self.placeholders.entries(),
+                ),
+                all_fields(sides@) && named_once(old(self).placeholders.entries()) ==> zeroed(
+                    *old(self),
+                    sides@,
+                    self.placeholders.entries(),
+                    open@,
+                ),
+            ensures
+                forall|i: int| 0 <= i < open@.len() ==> !#[trigger] open@[i],
         ))]
-        while let Some(n) = first_open(&mut open) {
-            if n >= sides.len() {
+        loop {
+            proof_decl! { let ghost looked = open@; }
+            let Some(n) = first_open(&mut open) else {
                 break;
-            }
+            };
             let side = &sides[n];
             let field = matches!(side.other.is, Kind::Field(_));
             let copied = bare_variable(side.other);
@@ -319,8 +370,16 @@ impl Lowering<'_, '_> {
                 }
             };
             let Some(at) = self.placeholders.find(side.name.as_str()) else {
+                proof! {
+                    if all_fields(sides@) && named_once(old(self).placeholders.entries()) {
+                        assert(open@ =~= looked.update(n as int, false));
+                    }
+                }
                 continue;
             };
+            proof! {
+                assert(located_side(*old(self), sides@[n as int]) ==> zero is Some);
+            }
             proof_decl! { let ghost (had, given) = (self.placeholders.entries(), zero); }
             proof! {
                 if all_fields(sides@) {
@@ -337,11 +396,18 @@ impl Lowering<'_, '_> {
                 if all_fields(sides@) {
                     lemma_one_zero(*old(self), sides@, old(self).placeholders.entries(), had,
                         self.placeholders.entries(), at as int, sides@[n as int].name@, given);
+                    if named_once(old(self).placeholders.entries()) {
+                        lemma_one_zeroed(*old(self), sides@, old(self).placeholders.entries(), had,
+                            self.placeholders.entries(), looked, n as int, at as int, given);
+                    }
                 }
             }
             if changes {
                 open_again(&mut open, readers.get(side.name.as_str()));
             }
+        }
+        proof! {
+            assert(open@ =~= Seq::new(sides@.len(), |n: int| false));
         }
     }
 
@@ -760,6 +826,8 @@ impl Placeholder {
             kept_well(r),
             r.by@ == Map::<usize, usize>::empty(),
             r.inputs@.len() == 0,
+            r.zero is None,
+            !r.made,
     )]
     fn none() -> Self {
         proof! {
@@ -782,6 +850,8 @@ impl Placeholder {
         ensures
             kept_well(*old(self)) ==> kept_well(*final(self)) && final(self).by@ == old(self).by@.insert(input, by),
             final(self).inputs@ == old(self).inputs@.push(input),
+            final(self).zero == old(self).zero,
+            final(self).made == old(self).made,
     )]
     fn give(&mut self, input: usize, by: usize) {
         proof! {
@@ -894,6 +964,199 @@ proof fn lemma_one_zero(
     }
 }
 
+/// Whether each side assigns a field, and the query had no placeholder before: each placeholder
+/// is made by no function, its zero value is that of one of its fields, and it has one where a
+/// field of it is found.
+pub(super) open spec fn zeros_known(l: Lowering, sides: Seq<Side>) -> bool {
+    all_fields(sides) ==> forall|k: int|
+        #![trigger l.placeholders.entries()[k]]
+        0 <= k < l.placeholders.entries().len() ==> {
+            let (name, found) = l.placeholders.entries()[k];
+            &&& !found.made
+            &&& found.zero matches Some(z) ==> from_side(l, sides, name@, z)
+            &&& (exists|n: int|
+                0 <= n < sides.len() && (#[trigger] sides[n]).name@ == name@ && located_side(
+                    l,
+                    sides[n],
+                )) ==> found.zero is Some
+        }
+}
+
+/// Whether a side assigns a field that is found (`Lowering::locate`).
+pub(super) open spec fn located_side(l: Lowering, side: Side) -> bool {
+    side.other.is matches Kind::Field(path) && located(l, path) is Some
+}
+
+/// Whether no placeholder has a zero value or is made by a function.
+pub(super) open spec fn unzeroed(all: Seq<(String, Placeholder)>) -> bool {
+    forall|k: int| 0 <= k < all.len() ==> (#[trigger] all[k]).1.zero is None && !all[k].1.made
+}
+
+/// Whether each placeholder is made by a function in one list where it is in the other.
+pub(super) open spec fn same_made(
+    a: Seq<(String, Placeholder)>,
+    b: Seq<(String, Placeholder)>,
+) -> bool {
+    a.len() == b.len() && forall|k: int|
+        0 <= k < a.len() ==> (#[trigger] b[k]).1.made == a[k].1.made
+}
+
+/// Whether the zero values and what functions make are the same.
+pub(super) open spec fn same_zeros(
+    a: Seq<(String, Placeholder)>,
+    b: Seq<(String, Placeholder)>,
+) -> bool {
+    a.len() == b.len() && forall|k: int|
+        0 <= k < a.len() ==> (#[trigger] b[k]).1.made == a[k].1.made && b[k].1.zero == a[k].1.zero
+}
+
+/// Whether no two have one name.
+pub(super) open spec fn named_once(all: Seq<(String, Placeholder)>) -> bool {
+    forall|a: int, b: int|
+        0 <= a < b < all.len() ==> (#[trigger] all[a]).0@ != (#[trigger] all[b]).0@
+}
+
+/// Whether the variable of each side that has been looked at, and whose field is found, has a
+/// zero value.
+spec fn zeroed(
+    l: Lowering,
+    sides: Seq<Side>,
+    all: Seq<(String, Placeholder)>,
+    open: Seq<bool>,
+) -> bool {
+    forall|n: int, k: int|
+        #![trigger sides[n], all[k]]
+        0 <= n < sides.len() && 0 <= k < all.len() && !open[n] && all[k].0@ == sides[n].name@
+            && located_side(l, sides[n]) ==> all[k].1.zero is Some
+}
+
+/// One side is looked at, and its variable takes a zero value where there is one.
+proof fn lemma_one_zeroed(
+    l: Lowering,
+    sides: Seq<Side>,
+    was: Seq<(String, Placeholder)>,
+    had: Seq<(String, Placeholder)>,
+    is: Seq<(String, Placeholder)>,
+    open: Seq<bool>,
+    n: int,
+    at: int,
+    given: Option<Zero>,
+)
+    requires
+        zeros_from(l, sides, was, had),
+        named_once(was),
+        zeroed(l, sides, had, open),
+        open.len() == sides.len(),
+        0 <= n < sides.len(),
+        0 <= at < had.len(),
+        is.len() == had.len(),
+        forall|k: int| 0 <= k < is.len() && k != at ==> #[trigger] is[k] == had[k],
+        is[at].0 == had[at].0,
+        had[at].0@ == sides[n].name@,
+        had[at].1.zero is Some ==> is[at].1.zero is Some,
+        given is Some ==> is[at].1.zero is Some,
+        located_side(l, sides[n]) ==> given is Some,
+    ensures
+        zeroed(l, sides, is, open.update(n, false)),
+{
+    let now = open.update(n, false);
+    assert forall|m: int, k: int|
+        #![trigger sides[m], is[k]]
+        0 <= m < sides.len() && 0 <= k < is.len() && !now[m] && is[k].0@ == sides[m].name@
+            && located_side(l, sides[m]) implies is[k].1.zero is Some by {
+        assert(had[k].0 == was[k].0);
+        assert(had[at].0 == was[at].0);
+        assert(is[k].0 == had[k].0);
+        if m == n {
+            if k < at {
+                assert(was[k].0@ != was[at].0@);
+            } else if at < k {
+                assert(was[at].0@ != was[k].0@);
+            }
+        } else if k != at {
+            assert(had[k].1.zero is Some);
+        } else {
+            assert(had[at].1.zero is Some);
+        }
+    }
+}
+
+/// What `give` makes of the zero values: `kinds_of` gives them, and no step behind it changes
+/// them.
+proof fn lemma_zeros_known(
+    marked: Lowering,
+    is: Lowering,
+    sides: Seq<Side>,
+    first: Seq<(String, Placeholder)>,
+    second: Seq<(String, Placeholder)>,
+    third: Seq<(String, Placeholder)>,
+    last: Seq<(String, Placeholder)>,
+)
+    requires
+        marked.inputs == is.inputs,
+        last == is.placeholders.entries(),
+        unzeroed(first),
+        all_fields(sides) ==> zeros_from(marked, sides, first, second),
+        all_fields(sides) ==> same_made(first, second),
+        all_fields(sides) ==> zeroed(marked, sides, second, Seq::new(sides.len(), |n: int| false)),
+        same_marks(second, third),
+        same_zeros(second, third),
+        same_marks(third, last),
+        same_zeros(third, last),
+    ensures
+        zeros_known(is, sides),
+{
+    if all_fields(sides) {
+        assert forall|k: int| #![trigger last[k]] 0 <= k < last.len() implies {
+            let (name, found) = last[k];
+            &&& !found.made
+            &&& found.zero matches Some(z) ==> from_side(is, sides, name@, z)
+            &&& (exists|n: int|
+                0 <= n < sides.len() && (#[trigger] sides[n]).name@ == name@ && located_side(
+                    is,
+                    sides[n],
+                )) ==> found.zero is Some
+        } by {
+            assert(third[k].0 == second[k].0 && last[k].0 == third[k].0);
+            assert(second[k].0 == first[k].0);
+            assert(first[k].1.zero is None && !first[k].1.made);
+            let (name, found) = last[k];
+            if let Some(z) = found.zero {
+                assert(second[k].1.zero == found.zero);
+                assert(from_side(marked, sides, name@, z));
+                lemma_from_side(marked, is, sides, name@, z);
+            }
+            if exists|n: int|
+                0 <= n < sides.len() && (#[trigger] sides[n]).name@ == name@ && located_side(
+                    is,
+                    sides[n],
+                ) {
+                let n = choose|n: int|
+                    0 <= n < sides.len() && (#[trigger] sides[n]).name@ == name@ && located_side(
+                        is,
+                        sides[n],
+                    );
+                assert(located_side(marked, sides[n]));
+                assert(second[k].1.zero is Some);
+            }
+        }
+    }
+}
+
+/// A zero value is a side's by the inputs alone.
+proof fn lemma_from_side(a: Lowering, b: Lowering, sides: Seq<Side>, name: Text, zero: Zero)
+    requires
+        a.inputs == b.inputs,
+        from_side(a, sides, name, zero),
+    ensures
+        from_side(b, sides, name, zero),
+{
+    let n = choose|n: int|
+        0 <= n < sides.len() && (#[trigger] sides[n]).name@ == name && (
+        sides[n].other.is matches Kind::Field(path) && zero_typed(a, path, zero));
+    assert(sides[n].other.is matches Kind::Field(path) && zero_typed(b, path, zero));
+}
+
 } // verus!
 
 /// The type and the zero value of a variable with those of another definition, and whether that
@@ -928,46 +1191,79 @@ fn zero_of(found: &Placeholder) -> Option<Zero> {
 /// Every side, to look at.
 #[verus_spec(r =>
     ensures
-        btree_set_inv(&r),
-        forall|n: usize| #[trigger] r@.contains(n) <==> n < sides,
+        r@.len() == sides,
+        forall|n: int| 0 <= n < r@.len() ==> #[trigger] r@[n],
 )]
-fn all_open(sides: usize) -> BTreeSet<usize> {
-    proof! {
-        broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp;
-        assert(vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>()) by {
-            reveal(vstd::laws_cmp::obeys_cmp_ord);
-        }
-    }
-    let mut open = BTreeSet::new();
+fn all_open(sides: usize) -> Vec<bool> {
+    let mut open: Vec<bool> = Vec::new();
     let mut n = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= sides,
-            btree_set_inv(&open),
-            vstd::laws_cmp::obeys_cmp_concrete_eq::<usize>(),
-            forall|k: usize| #[trigger] open@.contains(k) <==> k < n,
+            open@.len() == n,
+            forall|k: int| 0 <= k < n ==> #[trigger] open@[k],
         decreases sides - n,
     ))]
     while n < sides {
-        proof! { broadcast use vstd::std_specs::btree::group_btree_axioms, vstd::laws_cmp::group_laws_cmp; }
-        open.insert(n);
+        open.push(true);
         n += 1;
     }
     open
 }
 
 /// Takes the first side to look at.
-// unproved(library): `BTreeSet::pop_first` has no specification in Verus's standard library
-#[verus_verify(external_body)]
-fn first_open(open: &mut BTreeSet<usize>) -> Option<usize> {
-    open.pop_first()
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => n < old(open)@.len() && old(open)@[n as int]
+                && final(open)@ == old(open)@.update(n as int, false),
+            None => final(open)@ == old(open)@ && forall|i: int|
+                0 <= i < old(open)@.len() ==> !#[trigger] old(open)@[i],
+        },
+)]
+fn first_open(open: &mut [bool]) -> Option<usize> {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= open@.len(),
+            open@ == old(open)@,
+            forall|i: int| 0 <= i < n ==> !#[trigger] open@[i],
+        decreases open@.len() - n,
+    ))]
+    while n < open.len() {
+        if open[n] {
+            open[n] = false;
+            return Some(n);
+        }
+        n += 1;
+    }
+    None
 }
 
 /// Looks at some sides again.
-// unproved(pending #5246): it claims nothing
-#[verus_verify(external_body)]
-fn open_again(open: &mut BTreeSet<usize>, readers: Option<&Vec<usize>>) {
-    open.extend(readers.into_iter().flatten());
+#[verus_spec(
+    ensures
+        final(open)@.len() == old(open)@.len(),
+        forall|i: int| 0 <= i < old(open)@.len() && old(open)@[i] ==> #[trigger] final(open)@[i],
+)]
+fn open_again(open: &mut [bool], readers: Option<&Vec<usize>>) {
+    if let Some(of) = readers {
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= of@.len(),
+                open@.len() == old(open)@.len(),
+                forall|i: int| 0 <= i < old(open)@.len() && old(open)@[i] ==> #[trigger] open@[i],
+            decreases of@.len() - n,
+        ))]
+        while n < of.len() {
+            let reader = of[n];
+            if reader < open.len() {
+                open[reader] = true;
+            }
+            n += 1;
+        }
+    }
 }
 
 /// The inputs that have to have an event, and then the others, each in their order.
