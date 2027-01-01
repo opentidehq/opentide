@@ -553,9 +553,7 @@ impl Lower<'_> {
     /// An `INLINE STATS` of which no key is a list: a row is in one group.
     ///
     /// Where the meaning says that each key is single: the rows of `inline_command`, each with
-    /// what its groups give, in the order of the `SORT` before. Trusted until it is proved.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    /// what its groups give, in the order of the `SORT` before.
     #[verus_spec(r =>
         ensures
             old(self).aggs is None && !old(self).env.series && single_keys(
@@ -598,6 +596,25 @@ impl Lower<'_> {
         stats: &Stats,
         at: ByteSpan,
     ) -> Option<Plan> {
+        if self.env.series || self.aggs.is_some() || !self.is_one_node(stats) {
+            return self.window_otherwise(plan, stats, at);
+        }
+        self.one_window(plan, stats, at)
+    }
+
+    /// An `INLINE STATS` that is not one node over the rows as they are: an aggregate of it
+    /// names a computed key, or a name is taken twice. Nothing is claimed of what it gives.
+    /// No query that `window_ready` is said of comes here.
+    // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).text@ == old(self).text@,
+            extends(*old(self), *final(self)),
+            old(self).aggs is None ==> final(self).aggs is None,
+            final(self).carried == old(self).carried,
+    )]
+    fn window_otherwise(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
         let of = self.grouped(stats)?;
         if of.aggs.is_empty() {
             return None;
