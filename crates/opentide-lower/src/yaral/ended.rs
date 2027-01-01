@@ -4,8 +4,9 @@
 //! What is proved ([`lemma_end_told`]): that, of the rows of a group that the function reads.
 //! Which of two rows with the same value to sort by gives its value is open in the pages, and
 //! any may. The aggregate that the lowering makes of the function (`Lowering::aggregate_of`) is
-//! read as that one ([`lemma_end_read`]). Nothing is said where a row has no value to sort by, which
-//! the module puts behind the others, so that its value is given only where no row has one.
+//! read as that one ([`lemma_end_read`]). Nothing is said where a row's value to sort by stays
+//! missing, as that of a whole time does, which the module puts behind the others, so that its
+//! value is given only where no row has one. The pages sort by an integer, and an absent one is 0.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::algebra::seqs::lemma_filter_map;

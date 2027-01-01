@@ -1,15 +1,15 @@
 #### `opentide-lower`
 - **A YARA-L query is lowered as Google's pages say in these cases** ([#5246](https://github.com/opentidehq/opentide/issues/5246)).
   - An entity of the graph is bounded only by the ends of `metadata.interval` that it has, from its start and before its end. `yaral:interval_edges` is no open value any more.
-  - An aggregate of an argument that reads several events that may be absent leaves out a row only where all of them are.
+  - An aggregate leaves out a row whose events are all absent only where its argument has no value with their fields missing, under the open value `yaral:absent_values`. One that reads data tables alone has no such test: a missing argument is left out as it is, and the default of a `coalesce` counts.
   - A `group` in a sliding window has no `$pivot` key, only the bounds of the window.
-  - The `group` of a query with `match` has `missing_key` of `drop`. That of a rule without `match`, by the ids of its events, keeps `same`.
+  - Below the `group` of a query whose events may be absent stands a filter that the events of each thing of `match` are there. An event that is there without the field is in the group of the missing value.
   - The join of two variables of events, or of detections, tests that they are two, under the open value `yaral:same_event`.
   - The rows of `detection.` are in each hop window that their `time_window` overlaps, and in the other windows by the open value `yaral:detection_windows`.
   - `window.median` and `window.range` give floats, of whole numbers too: `2.0`, where they gave `2`.
-  - The order of `window.last` has a missing value first, so it is not the last.
+  - The order of `window.last` has a value that stays missing first, so it is not the last. An absent integer is 0 there, as before.
   - `earliest` and `latest` read their `min` or `max` through a `bin` of a microsecond, under the open value `yaral:microsecond_round`.
-  - The columns behind `select` and `unselect` have `metadata.enrichment_state` in a search of single events, and `metadata.entity_type` and `metadata.interval.start_time` in one of entities.
+  - The columns behind `select` and `unselect` have `metadata.enrichment_state` in a search of single events, and `metadata.entity_type` and `metadata.interval.start_time` in one of entities. Those behind `select` have them too where the one event or entity is joined to data tables.
   - `arrays.min` and `arrays.max` give floats, of whole numbers too: `2.0`, where they gave `2`.
   - A grouped field beside a regular expression or a reference list is the tests of its fields, where it was a box.
   - The number of a variable of a data table is that of its rows, where it was a box.

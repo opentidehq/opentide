@@ -12541,13 +12541,13 @@
  },
  {
   "name": "a value of two absent events counts when one is there",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $u = $c.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count(strings.concat($b.principal.hostname, $c.principal.hostname))\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $u = $c.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count($b.target.port + $c.target.port)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
   "covers": [
    "operator::event absent",
    "operator::placeholder"
   ],
   "says": "hand",
-  "source": "By hand: where a count of the values of an event that is not there is 0, a value made of two events is one as long as one of them is there, and the `$c` that is not has its zero value.",
+  "source": "By hand: where a count of the values of an event that is not there is 0, a sum of two events is a value as long as one of them is there, and the `$c` that is not has its zero value. The pages conflict on null or zero there.",
   "events": [
    {
     "fields": {
@@ -12559,7 +12559,7 @@
     "fields": {
      "metadata.event_type": "B",
      "principal.user.userid": "u",
-     "principal.hostname": "h"
+     "target.port": 5
     }
    }
   ],
@@ -12580,7 +12580,7 @@
  },
  {
   "name": "a value of a variable of an absent event is not counted",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $c.principal.user.userid\n    $h = $c.principal.hostname\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count(strings.concat($h, \"x\"))\n  condition:\n    $a and #c >= 0\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $c.principal.user.userid\n    $h = $c.principal.hostname\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count($h)\n  condition:\n    $a and #c >= 0\n}",
   "covers": [
    "operator::event absent",
    "operator::placeholder"
@@ -17028,12 +17028,12 @@
  },
  {
   "name": "a value of two events counts where one of them is there",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $h = $c.principal.hostname\n  match:\n    $h by 5m\n  outcome:\n    $n = count(strings.concat($b.target.hostname, $c.target.hostname))\n    $one = count($c.target.hostname)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $h = $a.principal.hostname\n    $h = $b.principal.hostname\n    $h = $c.principal.hostname\n  match:\n    $h by 5m\n  outcome:\n    $n = count($b.target.port + $c.target.port)\n    $one = count($c.target.port)\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
   "covers": [
    "operator::event absent"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; whether a row without any event of the argument counts is open (absent_values)",
+  "says": "hand",
+  "source": "By hand: whether a row without any event of the argument counts is open (absent_values), as the pages conflict on null or zero there; a row with one of the two events has a value.",
   "events": [
    {
     "fields": {
@@ -17045,7 +17045,7 @@
     "fields": {
      "metadata.event_type": "B",
      "principal.hostname": "x",
-     "target.hostname": "t"
+     "target.port": 5
     }
    },
    {
@@ -17557,7 +17557,7 @@
   "quiet": true
  },
  {
-  "name": "a row without a value to sort by is not the last",
+  "name": "a row whose value to sort by stays missing is not the last",
   "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $first = window.first($e.metadata.collected_timestamp, $e.principal.hostname)\n    $last = window.last($e.metadata.collected_timestamp, $e.principal.hostname)\n  condition:\n    $e\n}",
   "covers": [
    "function::window.first",
@@ -17961,6 +17961,581 @@
   "rows": [
    {
     "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a data table without a match is replaced by the defaults of an outcome",
+  "query": "rule r {\n  events:\n    $e.principal.hostname != \"\"\n    $hostname = $e.principal.hostname\n    $hostname = %corporate_asset_directory.hostname\n  match:\n    $hostname by 1h\n  outcome:\n    $country = array_distinct(strings.coalesce(%corporate_asset_directory.country_code, \"UNKNOWN\"))\n    $asset_tier = array_distinct(strings.coalesce(%corporate_asset_directory.asset_tier, \"UNMANAGED\"))\n    $risk_score = max(if(%corporate_asset_directory.risk_score > 0, %corporate_asset_directory.risk_score, 0))\n  condition:\n    $e and #corporate_asset_directory >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/outer-joins",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "CH02-SRV"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "ES01-W10"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "unmanaged-byod-09"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "corporate_asset_directory": [
+     {
+      "hostname": "CH02-SRV",
+      "country_code": "CH",
+      "asset_tier": "TIER_1_CRITICAL",
+      "risk_score": 80
+     },
+     {
+      "hostname": "ES01-W10",
+      "country_code": "ES",
+      "asset_tier": "TIER_3_WORKSTATION",
+      "risk_score": 20
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "hostname": "CH02-SRV",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "country": "CH",
+    "asset_tier": "TIER_1_CRITICAL",
+    "risk_score": 80
+   },
+   {
+    "hostname": "ES01-W10",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "country": "ES",
+    "asset_tier": "TIER_3_WORKSTATION",
+    "risk_score": 20
+   },
+   {
+    "hostname": "unmanaged-byod-09",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "country": "UNKNOWN",
+    "asset_tier": "UNMANAGED",
+    "risk_score": 0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a default of an absent event's field counts",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $b.metadata.event_type = \"B\"\n  match:\n    $u by 1h\n  outcome:\n    $n = count(strings.coalesce($b.principal.hostname, \"none\"))\n    $m = count($b.principal.hostname)\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event absent"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/outer-joins",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "rows": [
+   {
+    "u": "u",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z",
+    "n": 1,
+    "m": 0
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection is the pivot of a window after its own",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $h = $e.principal.hostname\n    $d.detection.detection.rule_name = $h\n  match:\n    $h over 10m before $d\n  condition:\n    $e and $d\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/composite-detection-rules; the window ends at the time of the detection, also where the detection's own time window is over before it starts",
+  "events": [
+   {
+    "time": "2026-01-01T01:25:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "R"
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "R",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:30:00Z",
+     "time_window.end_time": "2026-01-01T01:10:00Z"
+    },
+    "time": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:detection_windows": 0
+   }
+  },
+  "rows": [
+   {
+    "h": "R",
+    "window_start": "2026-01-01T01:20:00Z",
+    "window_end": "2026-01-01T01:30:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "the far end of a window before the pivot is not in it",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $a.principal.hostname = $h\n    $b.principal.hostname = $h\n  match:\n    $h over 10m before $a\n  condition:\n    $a and $b\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the window ends at the pivot's time; whether its start is in it is open (window_edges), and is not here",
+  "events": [
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "near"
+    }
+   },
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "near"
+    }
+   },
+   {
+    "time": "2026-01-01T00:40:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "far"
+    }
+   },
+   {
+    "time": "2026-01-01T00:30:00Z",
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "far"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:window_edges": 1
+   }
+  },
+  "rows": [
+   {
+    "h": "near",
+    "window_start": "2026-01-01T00:10:00Z",
+    "window_end": "2026-01-01T00:20:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a detection that starts at the pivot is in the window before it",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $h = $e.principal.hostname\n    $d.detection.detection.rule_name = $h\n  match:\n    $h over 10m before $e\n  condition:\n    $e and $d\n}",
+  "covers": [
+   "window::before"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic; the window ends at the pivot's time; whether its start is in it is open (window_edges), and is not here",
+  "events": [
+   {
+    "time": "2026-01-01T00:20:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "near"
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "near",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:20:00Z",
+     "time_window.end_time": "2026-01-01T00:40:00Z"
+    },
+    "time": "2026-01-01T00:45:00Z"
+   },
+   {
+    "time": "2026-01-01T00:40:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "far"
+    }
+   },
+   {
+    "source": "detection",
+    "fields": {
+     "detection": [
+      {
+       "rule_name": "far",
+       "variables": []
+      }
+     ],
+     "time_window.start_time": "2026-01-01T00:20:00Z",
+     "time_window.end_time": "2026-01-01T00:30:00Z"
+    },
+    "time": "2026-01-01T00:45:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:window_edges": 1,
+    "yaral:detection_windows": 0,
+    "yaral:detection_edges": 0
+   }
+  },
+  "rows": [
+   {
+    "h": "near",
+    "window_start": "2026-01-01T00:10:00Z",
+    "window_end": "2026-01-01T00:20:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an entity whose interval is in seconds and nanoseconds",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $ip = $e.principal.ip\n    $g.graph.metadata.entity_type = \"ASSET\"\n    $g.graph.entity.hostname = \"ftp01\"\n    $g.graph.entity.ip = $ip\n  match:\n    $ip by 1h\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::event exists"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/reference/rest/Shared.Types/Interval; a time as JSON may be a message of `seconds` and `nanos`",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.2"
+     ]
+    }
+   },
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.3"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": {
+       "seconds": 1767225600
+      },
+      "metadata.interval.end_time": {
+       "seconds": 1767226200,
+       "nanos": 1
+      },
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.1"
+      ]
+     },
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": {
+       "seconds": 1767225600
+      },
+      "metadata.interval.end_time": {
+       "seconds": 1767226200
+      },
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.2"
+      ]
+     },
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": {
+       "seconds": 1767226200,
+       "nanos": 1
+      },
+      "metadata.interval.end_time": {
+       "seconds": 1767226500
+      },
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.3"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "ip": "10.0.0.1",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a field of match that an event lacks is a group of its own",
+  "query": "metadata.event_type = \"A\"\nmatch:\n  principal.hostname\noutcome:\n  $n = count(metadata.id)",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; a match variable needs an event, and this one is there; its field stays missing",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "",
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an entity without a type is a group",
+  "query": "$e.metadata.event_type = \"A\"\n$e.principal.hostname = $h\n$g.graph.entity.hostname = $h\nmatch:\n  $g.graph.metadata.entity_type\noutcome:\n  $n = count_distinct($e.metadata.id)",
+  "covers": [
+   "section::match"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax; a match variable needs an event, and this one is there; its field stays missing",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select keeps the enrichment state of an event beside a data table",
+  "query": "$e.principal.hostname = %t.host\nselect:\n  $e.principal.port",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.enrichment_state": "ENRICHED"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "team": "x"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "principal.port": 1,
+    "metadata.enrichment_state": "ENRICHED"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select keeps the type of an entity and the start of its interval",
+  "query": "graph.entity.hostname = \"h\"\nselect:\n  graph.entity.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "entity.port": 1,
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2026-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "entity.ip": [
+     "1",
+     "2"
+    ],
+    "metadata.entity_type": "ASSET",
+    "metadata.interval.start_time": "2026-01-01T00:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event without the seconds to sort by sorts as 0",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $u = $e.principal.user.userid\n  match:\n    $u by 1h\n  outcome:\n    $first = window.first($e.metadata.collected_timestamp.seconds, $e.principal.hostname)\n    $last = window.last($e.metadata.collected_timestamp.seconds, $e.principal.hostname)\n  condition:\n    $e\n}",
+  "covers": [
+   "function::window.first",
+   "function::window.last"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions; what is sorted by is an integer, of which an absent one is 0",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "none"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "x",
+     "metadata.collected_timestamp": "2026-01-01T00:01:00Z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u",
+     "principal.hostname": "y",
+     "metadata.collected_timestamp": "2026-01-01T00:02:00Z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "u",
+    "first": "none",
+    "last": "y",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "one entity is that of two variables, also where one event is not",
+  "query": "$e.metadata.event_type = \"A\"\n$e.principal.hostname = $h\n$e.principal.ip = $ip\n$g.graph.entity.hostname = $h\n$i.graph.entity.ip = $ip\nmatch:\n  $h\noutcome:\n  $n = count_distinct($e.metadata.id)",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the page that counts the combinations of events for two variables is not about entities.",
+  "events": [
+   {
+    "time": "2026-01-01T00:10:00Z",
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "x",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "x",
+      "entity.ip": [
+       "1"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "h": "x",
+    "n": 1
    }
   ],
   "quiet": true

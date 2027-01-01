@@ -138,13 +138,15 @@ pub(super) fn beside_pivot(
     let test = |one: &Term, op: Op, other: &Term| {
         Predicate::test(one.again(), op, vec![other.again()], Truth::False).at(at, &[])
     };
-    let until = Predicate::open(why, test(first, Op::Le, &high), test(first, Op::Lt, &high));
-    Predicate::all(vec![
-        test(first, Op::Le, last),
-        test(last, Op::Ge, &low),
-        until.at(at, &[]),
-    ])
-    .at(at, &[])
+    // The pivot's own time is in its window; whether the other end is, is open.
+    let (near, far) = if after {
+        let far = Predicate::open(why, test(first, Op::Le, &high), test(first, Op::Lt, &high));
+        (test(last, Op::Ge, &low), far)
+    } else {
+        let far = Predicate::open(why, test(last, Op::Ge, &low), test(last, Op::Gt, &low));
+        (test(first, Op::Le, &high), far)
+    };
+    Predicate::all(vec![test(first, Op::Le, last), near, far.at(at, &[])]).at(at, &[])
 }
 
 /// A time of a detection's record: one value, or its seconds and nanoseconds.
@@ -152,16 +154,19 @@ pub(super) fn beside_pivot(
 #[verus_verify(external_body)]
 fn instant(name: &str, at: ByteSpan) -> Term {
     let field = |name: &str| Term::field(name, None).at(at, &[]);
-    let whole = as_a(field(name), Kind::Time, None).at(at, &[]);
-    let nanos = as_a(
-        field(&format!("{name}.nanos")),
-        Kind::Duration,
-        Some(Duration(1)),
-    )
-    .at(at, &[]);
+    let (seconds, nanos) = (format!("{name}.seconds"), format!("{name}.nanos"));
+    instant_of(field(name), field(&seconds), field(&nanos), at)
+}
+
+/// A time that is one value, or else its seconds and nanoseconds. Nothing where it is neither.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+pub(super) fn instant_of(whole: Term, seconds: Term, nanos: Term, at: ByteSpan) -> Term {
+    let whole = as_a(whole, Kind::Time, None).at(at, &[]);
+    let nanos = as_a(nanos, Kind::Duration, Some(Duration(1))).at(at, &[]);
     let none = Term::constant(Constant::Duration(Duration(0))).at(at, &[]);
     let nanos = Term::call("coalesce", vec![nanos, none]).at(at, &[]);
-    let seconds = moment(field(&format!("{name}.seconds"))).at(at, &[]);
+    let seconds = moment(seconds).at(at, &[]);
     let parts = Term::call("add", vec![seconds, nanos]).at(at, &[]);
     Term::call("coalesce", vec![whole, parts]).at(at, &[])
 }

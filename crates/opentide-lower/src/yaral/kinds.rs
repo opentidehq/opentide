@@ -44,7 +44,7 @@ use super::parts::{lemma_value_below, values_of};
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Json, Term, copy, under};
+use crate::form::{Choice, Constant, Json, Term, copy, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, lemma_dressed_term, open_json, says_term, term_opens};
 #[cfg(verus_keep_ghost)]
@@ -509,6 +509,51 @@ pub(super) fn put_case(of: Json, case: &Json) -> Json {
         other => other,
     };
     Json { at, kind }
+}
+
+/// Whether a term is an event's own id or time, or the seconds of it, with the zero value that it
+/// has where there is no event. Those of its other fields are in a `map`.
+// unproved(pending #5246)
+#[verus_verify(external)]
+fn is_own_or_zero(of: &Json) -> bool {
+    let called = |of: &Json| matches!(under(of, "call").map(|c| &c.kind), Some(Kind::Str(s)) if s == "coalesce");
+    let first = |of: &Json| match under(of, "args").map(|args| &args.kind) {
+        Some(Kind::List(args)) => args.first().map(copy),
+        _ => None,
+    };
+    if !called(of) || under(of, "empty").is_some() {
+        return false;
+    }
+    let mut inner = first(of);
+    while let Some(one) = inner {
+        if let Some(name) = under(&one, "field") {
+            return matches!(&name.kind, Kind::Str(s) if s.ends_with("$id") || s.ends_with("$time"));
+        }
+        if called(&one) {
+            return false;
+        }
+        inner = first(&one);
+    }
+    false
+}
+
+/// A term with nothing in each field that it reads.
+// unproved(pending #5246)
+#[verus_verify(external)]
+pub(super) fn without_fields(of: &Json) -> Json {
+    let kind = match &of.kind {
+        Kind::Object(_) if under(of, "field").is_some() || is_own_or_zero(of) => {
+            return copy(Term::constant(Constant::Missing).draft());
+        }
+        Kind::Object(members) => Kind::Object(
+            (members.iter())
+                .map(|(key, value)| (key.clone(), without_fields(value)))
+                .collect(),
+        ),
+        Kind::List(items) => Kind::List(items.iter().map(without_fields).collect()),
+        _ => return copy(of),
+    };
+    Json { at: of.at, kind }
 }
 
 #[verus_verify]

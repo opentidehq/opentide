@@ -45,7 +45,7 @@ use super::copies::{
     Copy, copies_from, copies_of, group_copies, groups_read, unnested, unnested_of,
 };
 #[cfg(verus_keep_ghost)]
-use super::data::{Data, Source, time_in};
+use super::data::{Data, Source};
 #[cfg(verus_keep_ghost)]
 use super::groups::passes_zero;
 #[cfg(verus_keep_ghost)]
@@ -302,9 +302,10 @@ pub open spec fn lines_hold(ctx: Ctx, m: Member) -> bool {
         }
 }
 
-/// When an entity's interval starts or ends: `metadata.interval.start_time` and `end_time`.
+/// When an entity's interval starts or ends: `metadata.interval.start_time` and `end_time`, each a
+/// time, or a message of `seconds` and `nanos` as a detection's may be.
 pub open spec fn interval_end(entity: Record, end: Text) -> Option<int> {
-    time_in(looked(Value::Map(entity), "metadata.interval."@ + end))
+    super::groups::instant_of(looked(Value::Map(entity), "metadata.interval."@ + end))
 }
 
 /// Whether an entity applies at a time: "a Timestamp start (inclusive) and a Timestamp end
@@ -464,18 +465,16 @@ pub open spec fn picks_of(vars: Seq<Text>, of: spec_fn(Text) -> Seq<Bound>, lack
     }
 }
 
-/// Whether two variables of some picks have one event: one row of one source that is no data
-/// table and no stage.
+/// Whether two variables of some picks have one event: one row of the events, or of the
+/// detections. What the pages count are combinations of events (`same_event`), so two variables of
+/// the entity graph may have one entity.
 pub open spec fn one_event(ctx: Ctx, picks: Picks, a: Text, b: Text) -> bool {
     &&& a != b
     &&& picks.contains_key(a)
     &&& picks.contains_key(b)
     &&& picks[a].row == picks[b].row
     &&& source_of(ctx, a) == source_of(ctx, b)
-    &&& (source_of(ctx, a) is Events || source_of(ctx, a) is Graph || source_of(
-        ctx,
-        a,
-    ) is Detections)
+    &&& (source_of(ctx, a) is Events || source_of(ctx, a) is Detections)
 }
 
 /// Whether some picks may stand: where `same_event` takes its second candidate, no event is the
