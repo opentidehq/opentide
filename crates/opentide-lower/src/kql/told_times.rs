@@ -139,6 +139,17 @@ pub(in crate::kql) open spec fn timed_by(name: Text, args: Seq<Argument>) -> Opt
     }
 }
 
+/// A function of times is none that makes texts or reads JSON.
+pub(in crate::kql) proof fn lemma_timed_apart(name: Text, args: Seq<Argument>)
+    ensures
+        timed_by(name, args) is Some ==> super::worded::word_named(name, args.len()) is None
+            && !super::meaning::calls::is_parse_json(name),
+{
+    names!["now" "ago" "bin" "floor" "datetime_diff" "datetime_part" "datepart" "strcat"
+        "strcat_delim" "split" "substring" "replace_string" "replace_regex" "replace" "trim"
+        "trim_start" "trim_end" "extract" "parse_json" "parsejson" "todynamic"];
+}
+
 /// Whether a function takes so many arguments.
 pub(in crate::kql) open spec fn takes(timed: Timed, n: nat) -> bool {
     match timed {

@@ -239,7 +239,7 @@ impl Kql<'_> {
         &mut self,
         table: Table,
         of: &Expand,
-        stages: &[Stage],
+        stages: &Vec<Stage>,
         written: &[Name],
         at: ByteSpan,
     ) -> Table {

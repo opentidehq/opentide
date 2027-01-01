@@ -22,10 +22,9 @@
 //!
 //! # Known differences
 //!
-//! - A `union` whose tables give one name two types: KQL names each column by
-//!   its type ("`a_long`, `a_string`", a name that is taken with a number), and
-//!   no page gives the whole rule. Here each such column may have any name of
-//!   its own, and the table is open ([`joined::unioned`]).
+//! - Two `union`s with no stage between them are one to Kusto, which then names a
+//!   column of several types by the names before both. Here the second has the
+//!   names that the first gave ([`joined::unioned`]).
 //! - `materialize` and `as`: "the rows … can be referenced multiple times
 //!   without recalculation". Here each reference asks the pipeline again, so two
 //!   may read other rows where the engine picks them (`sample`, `take` of no

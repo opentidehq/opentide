@@ -17,22 +17,29 @@ use crate::kql::frame::known;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::joined::texts_among;
+#[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::rows::has_column;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::{Kept, all_kept, texts_kept};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::sourced::{
-    catalog_says, first_kept, hunts, knows, lemma_begins, lemma_let_table, lemma_not_covered,
-    lemma_one_text, lemma_own_column, lemma_own_first, lemma_reads_events, lemma_source_placed,
-    lemma_table_named, lemma_text_or_empty, lemma_workspace, names_of_query, reads_events,
-    reads_kept, sets_kept, walks_let_table, walks_source, walks_tabular,
+    catalog_says, first_kept, hunts, is_again, is_made_of, knows, lemma_begins, lemma_let_table,
+    lemma_not_covered, lemma_one_text, lemma_own_column, lemma_own_first, lemma_read_again,
+    lemma_reads_events, lemma_source_placed, lemma_table_named, lemma_text_or_empty,
+    lemma_workspace, names_of_query, reads_events, reads_kept, reads_made, sets_kept,
+    walks_let_table, walks_source, walks_tabular,
 };
 use crate::kql::tree::{
     Argument, Body, Call, Expr, Gives, Name, Of, Primary, Says, Search, Source, Stands, Tabular,
 };
 use crate::kql::types::{Columns, Table, Type};
+#[cfg(verus_keep_ghost)]
+use crate::kql::united::{lemma_union_source, puts_texts};
 use crate::kql::{Held, Kql, Made, tree};
+#[cfg(verus_keep_ghost)]
+use crate::session::refers;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, worth};
 use crate::words::BoxRows;
@@ -193,17 +200,55 @@ fn once_name(number: usize) -> String {
     format!("materialize::{number}")
 }
 
+/// The same columns again.
+#[verus_spec(r =>
+    ensures
+        known(r@) == known(columns@),
+)]
+fn copied(columns: &[(String, Type)]) -> Columns {
+    let mut out: Columns = Vec::with_capacity(columns.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            known(out@) =~= known(columns@).take(i as int),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        proof_decl! { let ghost was = out@; }
+        out.push((columns[i].0.clone(), columns[i].1));
+        proof! {
+            assert(known(out@) =~= known(was).push(known(columns@)[i as int]));
+        }
+        i += 1;
+    }
+    proof! { assert(known(out@) =~= known(columns@)); }
+    out
+}
+
 /// What a `let` of a table became.
-// unproved(pending #5243): a table of a `let` that several places read
-#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        is_made_of(r, plan@, *table),
+)]
 fn made_of_table(plan: String, table: &Table) -> Made {
+    let order = if table.order.is_empty() {
+        Vec::new()
+    } else {
+        table.order.clone()
+    };
+    let split = if table.split.is_empty() {
+        Vec::new()
+    } else {
+        table.split.clone()
+    };
     Made {
         plan,
-        columns: table.columns.clone(),
+        columns: copied(&table.columns),
         open: table.open,
-        order: table.order.clone(),
-        split: table.split.clone(),
-        copies: table.copies.clone(),
+        order,
+        split,
+        copies: table.copies.again(),
     }
 }
 
@@ -214,7 +259,7 @@ fn made_of_table(plan: String, table: &Table) -> Made {
     ensures
         r == names_of_query(*names).contains(name@),
 )]
-fn writes(names: &BTreeSet<String>, name: &str) -> bool {
+pub(super) fn writes(names: &BTreeSet<String>, name: &str) -> bool {
     names.contains(name)
 }
 
@@ -274,6 +319,11 @@ impl Kql<'_> {
                 proof! { lemma_begins(*old(self), *self, r, *of); }
                 return r;
             }
+            Primary::Union(union) => {
+                let r = self.union(union, None, of.at);
+                proof! { lemma_union_source(*old(self), *self, r, *of); }
+                return r;
+            }
             _ => {}
         }
         proof! { lemma_not_covered(*self, *of); }
@@ -285,7 +335,7 @@ impl Kql<'_> {
         ensures
             match r {
                 Some(r) => name.stands matches Stands::Let(one) && one.of matches Of::Table(value)
-                    && walks_let_table(*old(self), *final(self), r, value),
+                    && walks_let_table(*old(self), *final(self), r, *one, value),
                 None => *final(self) == *old(self)
                     && (name.stands matches Stands::Let(one) ==> !(one.of is Table)),
             },
@@ -304,12 +354,13 @@ impl Kql<'_> {
     /// The table of a `let`: made at its first use, and read by its name after.
     #[verus_spec(r =>
         ensures
-            walks_let_table(*old(self), *final(self), r, *value),
+            walks_let_table(*old(self), *final(self), r, *one, *value),
         decreases *value, 7nat,
     )]
     fn made_table(&mut self, one: &tree::Let, value: &Tabular, at: ByteSpan) -> Table {
         self.uses(one.at);
         if let Some(table) = self.made_already(one) {
+            proof! { lemma_read_again(*old(self), *self, table, *one, *value); }
             return table;
         }
         if !self.may_expand() {
@@ -326,9 +377,15 @@ impl Kql<'_> {
         table.plan = self.s.plan(&name, table.plan, false);
         proof! {
             lemma_table_named(begun, mid, first, *self, table, name@, *value);
-            lemma_let_table(*old(self), begun, *self, *self, table, *value);
         }
+        proof_decl! { let ghost done = *self; }
         self.keep_made(one, name, &table);
+        proof! {
+            lemma_let_table(
+                *old(self), begun, mid, first, done, *self, table, name@, *one, *value,
+                self.made@.last(),
+            );
+        }
         table
     }
 
@@ -349,34 +406,54 @@ impl Kql<'_> {
         table
     }
 
-    /// The table of a `let` that was made before; of none, where none was.
+    /// The table of a `let` that was made before, by the name of its plan.
     #[verus_spec(r =>
         ensures
-            self.made@.len() == 0 ==> r is None,
+            r matches Some(r) ==> is_again(self.made@, *one, r),
     )]
     fn made_already(&self, one: &tree::Let) -> Option<Table> {
-        if self.made.is_empty() {
-            return None;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.made@.len(),
+            decreases self.made@.len() - i,
+        ))]
+        while i < self.made.len() {
+            let (at, made) = &self.made[i];
+            if *at == one.at.start {
+                let mut table =
+                    Table::new(Plan::named(&made.plan), copied(&made.columns), made.open);
+                if !made.order.is_empty() {
+                    let order = made.order.clone();
+                    table.order = order;
+                }
+                if !made.split.is_empty() {
+                    let split = made.split.clone();
+                    table.split = split;
+                }
+                table.copies = made.copies.again();
+                proof! {
+                    let one_made = self.made@[i as int];
+                    assert(one_made.0 == one.at.start);
+                    assert(refers(table.plan.formal(), one_made.1.plan@));
+                    assert(is_made_of(one_made.1, one_made.1.plan@, table));
+                    assert(reads_made(one_made.1, table));
+                }
+                return Some(table);
+            }
+            i += 1;
         }
-        self.made_before(one)
-    }
-
-    /// A `let` of a table that another place reads after the first.
-    // unproved(pending #5243): a table of a `let` that several places read
-    #[verus_verify(external_body)]
-    fn made_before(&self, one: &tree::Let) -> Option<Table> {
-        let made = self.made_of(one)?;
-        let mut table = Table::new(Plan::named(&made.plan), made.columns.clone(), made.open);
-        table.order.clone_from(&made.order);
-        table.split.clone_from(&made.split);
-        table.copies.clone_from(&made.copies);
-        Some(table)
+        None
     }
 
     /// The table of a `let` is kept for the places that read it after this one.
     #[verus_spec(
         ensures
             *final(self) == (Kql { made: final(self).made, ..*old(self) }),
+            final(self).made@.len() == old(self).made@.len() + 1,
+            final(self).made@ == old(self).made@.push(final(self).made@.last()),
+            final(self).made@.last().0 == one.at.start,
+            is_made_of(final(self).made@.last().1, plan@, *table),
     )]
     fn keep_made(&mut self, one: &tree::Let, plan: String, table: &Table) {
         self.made.push((one.at.start, made_of_table(plan, table)));
@@ -388,6 +465,7 @@ impl Kql<'_> {
             r.columns == columns,
             !r.open,
             r.order@.len() == 0,
+            r.split@.len() == 0,
             r.copies.keeps_none(),
             forall|q: Asked| #[trigger] knows(*self, q) ==> reads_events(
                 r.plan.formal(),
@@ -451,8 +529,56 @@ impl Kql<'_> {
 
 #[verus_verify]
 impl Kql<'_> {
+    /// The same table, each text the query names being `""` where there is none.
+    #[verus_spec(r =>
+        ensures
+            r == (Table { plan: r.plan, ..table }),
+            puts_texts(
+                self.names,
+                table.plan.formal(),
+                known(table.columns@),
+                r.plan.formal(),
+            ),
+    )]
+    pub(super) fn never_missing(&self, table: Table) -> Table {
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= table.columns@.len(),
+                sets_kept(
+                    set@,
+                    texts_among(names_of_query(self.names), known(table.columns@), i as nat),
+                ),
+            decreases table.columns@.len() - i,
+        ))]
+        while i < table.columns.len() {
+            let column = &table.columns[i];
+            proof_decl! { let ghost before = set@; }
+            if column.1.is(Type::Str) && writes(&self.names, &column.0) {
+                set.push((column.0.clone(), text_or_empty(&column.0)));
+            }
+            proof! {
+                assert(known(table.columns@)[i as int] == (column.0@, column.1));
+                if set@ != before {
+                    assert(set@.drop_last() =~= before);
+                    assert forall|k: int| 0 <= k < before.len() implies set@[k] == before[k] by {
+                        assert(set@.drop_last()[k] == before[k]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        if set.is_empty() {
+            table
+        } else {
+            let plan = table.plan.map(set);
+            Table { plan, ..table }
+        }
+    }
+
     /// Every other table that a pipeline begins with.
-    // unproved(pending #5243): tables of `let`s and calls, `union`, `datatable`, `search`
+    // unproved(pending #5243): tables of `let`s and calls, `datatable`, `search`
     #[verus_verify(external_body)]
     fn other_primary(&mut self, of: &Source) -> Table {
         let at = of.at;
@@ -757,21 +883,6 @@ impl Kql<'_> {
         let plan = Plan::source(&[name.to_owned()]);
         let plan = if set.is_empty() { plan } else { plan.map(set) };
         Table::new(plan, columns, true).sourced()
-    }
-
-    /// The same table, each text the query names being `""` where there is none.
-    pub(super) fn never_missing(&self, table: Table) -> Table {
-        let set: Vec<(String, Term)> = table
-            .columns
-            .iter()
-            .filter(|(name, ty)| *ty == Type::Str && self.names.contains(name))
-            .map(|(name, _)| (name.clone(), text_or_empty(name)))
-            .collect();
-        if set.is_empty() {
-            table
-        } else {
-            table.with(|plan| plan.map(set))
-        }
     }
 
     /// The rows of an ASIM parser, a function of the workspace: nobody's text

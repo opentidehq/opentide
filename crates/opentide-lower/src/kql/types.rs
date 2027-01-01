@@ -13,7 +13,9 @@ use super::meaning::tables::rows::set_column;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::type_name;
 #[cfg(verus_keep_ghost)]
-use super::meaning::{calls::any_type, either_type, loose, number_type, type_named, whole_type};
+use super::meaning::{
+    calls::any_type, either_type, found, loose, number_type, type_named, whole_type,
+};
 use crate::form::{Choice, Order, Plan, Term};
 use crate::words::{Dir, Place};
 
@@ -219,6 +221,7 @@ impl Table {
             r.columns == columns,
             r.open == open,
             r.order@.len() == 0,
+            r.split@.len() == 0,
             r.copies.keeps_none(),
     )]
     pub(super) fn new(plan: Plan, columns: Columns, open: bool) -> Self {
@@ -308,18 +311,35 @@ impl Table {
     }
 }
 
+/// The type of the column of a name, the first of several.
+#[verus_spec(r =>
+    ensures
+        r == found(known(columns@), name@),
+)]
+pub(super) fn type_in(columns: &[(String, Type)], name: &str) -> Option<Type> {
+    let mut i = 0;
+    proof! { assert(known(columns@).skip(0) =~= known(columns@)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            found(known(columns@), name@) == found(known(columns@).skip(i as int), name@),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        if columns[i].0.as_str() == name {
+            return Some(columns[i].1);
+        }
+        proof! { assert(known(columns@).skip(i as int).drop_first() =~= known(columns@).skip(i + 1)); }
+        i += 1;
+    }
+    None
+}
+
 impl Table {
     /// The name a column had before a `union` named it by its type.
     pub(super) fn before<'n>(&'n self, name: &'n str) -> &'n str {
         let found = self.split.iter().find(|(now, _)| now == name);
         found.map_or(name, |(_, before)| before)
-    }
-
-    pub(super) fn find(&self, name: &str) -> Option<Type> {
-        self.columns
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, ty)| *ty)
     }
 
     /// Its columns by the names before.
@@ -343,6 +363,15 @@ impl Table {
 
 #[verus_verify]
 impl Table {
+    /// The type of the column of a name.
+    #[verus_spec(r =>
+        ensures
+            r == found(known(self.columns@), name@),
+    )]
+    pub(super) fn find(&self, name: &str) -> Option<Type> {
+        type_in(&self.columns, name)
+    }
+
     /// The order of its rows.
     #[verus_spec(r =>
         ensures

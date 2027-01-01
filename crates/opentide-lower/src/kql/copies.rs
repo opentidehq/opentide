@@ -93,6 +93,29 @@ impl Copies {
         }
     }
 
+    /// The same again, for another place that reads the table.
+    #[verus_spec(r =>
+        ensures
+            r.keeps_none() == self.keeps_none(),
+    )]
+    pub(super) fn again(&self) -> Self {
+        let kept = if self.kept.is_empty() {
+            Vec::new()
+        } else {
+            self.kept.clone()
+        };
+        Self {
+            of: self.of.clone(),
+            kept,
+            wanted: match &self.wanted {
+                Some(of) => Some(Rc::clone(of)),
+                None => None,
+            },
+            lists: self.lists,
+            others: self.others.clone(),
+        }
+    }
+
     /// Says which columns the stages from here on make rows of.
     #[verus_spec(
         ensures
@@ -236,6 +259,10 @@ impl Copies {
     }
 
     /// Says whether a column has its lists.
+    #[verus_spec(
+        ensures
+            old(self).keeps_none() ==> final(self).keeps_none(),
+    )]
     pub(super) fn says(&mut self, name: &str, has_list: bool) {
         say(self.lists, &mut self.others, name, has_list);
     }
@@ -266,6 +293,8 @@ impl Copies {
 }
 
 /// Says whether a column has its lists, where the others have them or not.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
 fn say(lists: bool, others: &mut BTreeSet<String>, name: &str, has_list: bool) {
     if lists == has_list {
         others.remove(name);

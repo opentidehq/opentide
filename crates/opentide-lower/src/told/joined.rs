@@ -114,8 +114,67 @@ pub open spec fn without_pair(
     )
 }
 
-/// Each left row with each right row that is a pair with it, left row by left row.
-spec fn all_pairs(
+/// Whether some row of the left table is a pair with a row of these key values.
+pub open spec fn has_left(
+    missing: MissingKey,
+    values: Seq<Value>,
+    left: Table,
+    left_values: spec_fn(Record) -> Seq<Value>,
+) -> bool {
+    exists|i: int|
+        0 <= i < left.len() && is_pair(missing, #[trigger] left_values(left[i].row), values)
+}
+
+/// The right rows that have no pair and are not left out, each column under the name that
+/// `names` gives it: those that a `right` and a `full` join give after the pairs.
+pub open spec fn right_without(
+    missing: MissingKey,
+    left: Table,
+    right: Table,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+    names: Map<Text, Text>,
+) -> Table {
+    kept(
+        right,
+        |row: Record|
+            !is_out(missing, right_values(row)) && !has_left(
+                missing,
+                right_values(row),
+                left,
+                left_values,
+            ),
+    ).map_values(|r: Tuple| Tuple { row: renamed(r.row, names), behind: r.behind })
+}
+
+/// What a join that gives the columns of both sides gives, by its kind: the pairs, and after
+/// them the rows that have none of the sides it keeps.
+pub open spec fn beside_by(
+    kind: JoinKind,
+    missing: MissingKey,
+    left: Table,
+    right: Table,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+    names: Map<Text, Text>,
+    clash: Clash,
+) -> Table {
+    let pairs = all_pairs(missing, left, right, left_values, right_values, names, clash);
+    let without = without_pair(missing, left, right, left_values, right_values);
+    let alone = right_without(missing, left, right, left_values, right_values, names);
+    match kind {
+        JoinKind::Inner => pairs,
+        JoinKind::Left => pairs + without,
+        JoinKind::Right => pairs + alone,
+        JoinKind::Full => pairs + without + alone,
+        JoinKind::Semi => with_pair(missing, left, right, left_values, right_values),
+        JoinKind::Anti => without,
+    }
+}
+
+/// Each left row with each right row that is a pair with it, left row by left row, the right
+/// one's columns under the names that `names` gives them.
+pub open spec fn all_pairs(
     missing: MissingKey,
     left: Table,
     right: Table,
@@ -276,7 +335,7 @@ proof fn lemma_all_or_none(row: Record, passes: spec_fn((Text, Value)) -> bool, 
 
 // ---- The keys of a row
 /// A list of one value is that value, as a key too.
-proof fn lemma_one_is_key(v: Value)
+pub proof fn lemma_one_is_key(v: Value)
     ensures
         key(one(v)) == key(v),
         key(v) is Missing <==> one(v) is Missing,
@@ -580,6 +639,12 @@ proof fn lemma_matches(
                 b,
                 |row: Record| is_pair(missing, left_values(a[i].row), right_values(row)),
             ),
+        forall|i: int, j: int|
+            0 <= i < a.len() && 0 <= j < b.len() ==> #[trigger] matches[i].contains(j) == is_pair(
+                missing,
+                left_values(a[i].row),
+                right_values(b[j].row),
+            ),
         ({
             let condition: Option<Says> = None;
             each(
@@ -680,6 +745,17 @@ proof fn lemma_matches(
         }
         lemma_numbers(b, passes, holds);
     }
+    assert forall|i: int, j: int|
+        0 <= i < a.len() && 0 <= j < b.len() implies #[trigger] want[i].contains(j) == is_pair(
+        missing,
+        left_values(a[i].row),
+        right_values(b[j].row),
+    ) by {
+        let passes = |j: int| share(left_keys[i], right_keys[j]);
+        lemma_share(missing, left_values(a[i].row), right_values(b[j].row));
+        all_rows(b).filter_lemma(passes);
+        assert(all_rows(b)[j] == j);
+    }
     want
 }
 
@@ -699,7 +775,6 @@ proof fn lemma_join_node(
     right_values: spec_fn(Record) -> Seq<Value>,
 )
     requires
-        kind is Inner || kind is Left || kind is Semi || kind is Anti,
         left_by.list is Whole,
         right_by.list is Whole,
         left_by.missing == missing,
@@ -716,21 +791,7 @@ proof fn lemma_join_node(
             ) == Ok::<Seq<Value>, Stop>(right_values(b[i].row)),
     ensures
         nodes::join(kind, a, b, left_by, right_by, None, names, clash, at) == Ok::<Table, Stop>(
-            match kind {
-                JoinKind::Inner => all_pairs(
-                    missing,
-                    a,
-                    b,
-                    left_values,
-                    right_values,
-                    names,
-                    clash,
-                ),
-                JoinKind::Left => all_pairs(missing, a, b, left_values, right_values, names, clash)
-                    + without_pair(missing, a, b, left_values, right_values),
-                JoinKind::Semi => with_pair(missing, a, b, left_values, right_values),
-                _ => without_pair(missing, a, b, left_values, right_values),
-            },
+            beside_by(kind, missing, a, b, left_values, right_values, names, clash),
         ),
 {
     reveal(nodes::join);
@@ -816,6 +877,86 @@ proof fn lemma_join_node(
     }
     lemma_numbers(a, some, has);
     lemma_numbers(a, none, has_not);
+    lemma_right_alone(a, b, right_keys, matches, missing, left_values, right_values, names);
+    let alone = all_rows(b).filter(
+        |j: int|
+            right_keys[j].len() > 0 && !exists|i: int|
+                0 <= i < a.len() && (#[trigger] matches[i]).contains(j),
+    ).map_values(|j: int| Tuple { row: other(j), ..b[j] });
+    assert(alone =~= right_without(missing, a, b, left_values, right_values, names));
+    assert(pairs.flatten() == all_pairs(missing, a, b, left_values, right_values, names, clash));
+}
+
+/// The right rows that no left row matches are those that have no pair.
+proof fn lemma_right_alone(
+    a: Table,
+    b: Table,
+    right_keys: Seq<Seq<RowKey>>,
+    matches: Seq<Seq<int>>,
+    missing: MissingKey,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+    names: Map<Text, Text>,
+)
+    requires
+        matches.len() == a.len(),
+        right_keys == Seq::new(b.len(), |i: int| one_key(missing, right_values(b[i].row))),
+        forall|i: int, j: int|
+            0 <= i < a.len() && 0 <= j < b.len() ==> #[trigger] matches[i].contains(j) == is_pair(
+                missing,
+                left_values(a[i].row),
+                right_values(b[j].row),
+            ),
+    ensures
+        all_rows(b).filter(
+            |j: int|
+                right_keys[j].len() > 0 && !exists|i: int|
+                    0 <= i < a.len() && (#[trigger] matches[i]).contains(j),
+        ).map_values(|j: int| Tuple { row: renamed(b[j].row, names), ..b[j] }) == right_without(
+            missing,
+            a,
+            b,
+            left_values,
+            right_values,
+            names,
+        ),
+{
+    let alone = |j: int|
+        right_keys[j].len() > 0 && !exists|i: int|
+            0 <= i < a.len() && (#[trigger] matches[i]).contains(j);
+    let holds = |row: Record|
+        !is_out(missing, right_values(row)) && !has_left(
+            missing,
+            right_values(row),
+            a,
+            left_values,
+        );
+    assert forall|j: int| 0 <= j < b.len() implies #[trigger] alone(j) == holds(b[j].row) by {
+        assert(right_keys[j] == one_key(missing, right_values(b[j].row)));
+        if exists|i: int| 0 <= i < a.len() && (#[trigger] matches[i]).contains(j) {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] matches[i]).contains(j);
+            assert(is_pair(missing, left_values(a[i].row), right_values(b[j].row)));
+        }
+        if has_left(missing, right_values(b[j].row), a, left_values) {
+            let i = choose|i: int|
+                0 <= i < a.len() && is_pair(
+                    missing,
+                    #[trigger] left_values(a[i].row),
+                    right_values(b[j].row),
+                );
+            assert(matches[i].contains(j));
+        }
+    }
+    lemma_numbers(b, alone, holds);
+    let numbers = all_rows(b).filter(alone);
+    let rows = kept(b, holds);
+    assert(those(b, numbers) == rows);
+    assert(numbers.len() == rows.len());
+    assert forall|k: int| 0 <= k < rows.len() implies #[trigger] rows[k] == b[numbers[k]] by {
+        assert(those(b, numbers)[k] == b[numbers[k]]);
+    }
+    assert(numbers.map_values(|j: int| Tuple { row: renamed(b[j].row, names), ..b[j] })
+        =~= right_without(missing, a, b, left_values, right_values, names));
 }
 
 /// The values of the key terms of one side of a join, on each row of that side.
@@ -889,8 +1030,8 @@ pub open spec fn missing_is(
 }
 
 /// The table of a join that the lowering writes, from the two tables it reads:
-/// what `lemma_join_exists` and `lemma_join_pairs` say of each kind.
-proof fn lemma_join_tables(
+/// the pairs with the right side's columns under their new names, and the rows that have none.
+pub proof fn lemma_join_tables(
     w: World,
     p: means::Plan,
     at: Scope,
@@ -902,7 +1043,6 @@ proof fn lemma_join_tables(
 )
     requires
         p matches means::Plan::Join { kind, on, missing: written, list, condition, .. } && {
-            &&& kind is Inner || kind is Left || kind is Semi || kind is Anti
             &&& condition is None
             &&& taken(w.env, list) is Whole
             &&& missing_is(w, written, missing)
@@ -932,28 +1072,16 @@ proof fn lemma_join_tables(
             == match both(table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
             Err(stop) => Err(stop),
             Ok((a, b)) => Ok::<Table, Stop>(
-                match kind {
-                    JoinKind::Inner => all_pairs(
-                        missing,
-                        a,
-                        b,
-                        left_values,
-                        right_values,
-                        names,
-                        taken(w.env, clash),
-                    ),
-                    JoinKind::Left => all_pairs(
-                        missing,
-                        a,
-                        b,
-                        left_values,
-                        right_values,
-                        names,
-                        taken(w.env, clash),
-                    ) + without_pair(missing, a, b, left_values, right_values),
-                    JoinKind::Semi => with_pair(missing, a, b, left_values, right_values),
-                    _ => without_pair(missing, a, b, left_values, right_values),
-                },
+                beside_by(
+                    kind,
+                    missing,
+                    a,
+                    b,
+                    left_values,
+                    right_values,
+                    names,
+                    taken(w.env, clash),
+                ),
             ),
         },
 {

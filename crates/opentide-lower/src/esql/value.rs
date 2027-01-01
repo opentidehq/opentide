@@ -126,9 +126,14 @@ impl Ty {
     }
 
     /// The type a mapping gives a field.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    #[verus_spec(r =>
+        ensures
+            r == meaning::mapping_type(type_name@),
+    )]
     pub fn mapped(type_name: &str) -> Self {
+        proof! {
+            reveal(meaning::mapping_type);
+        }
         let is = type_name;
         if is == "boolean" {
             Self::Bool

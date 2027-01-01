@@ -21,7 +21,8 @@ pub struct Pin {
     /// The crates it proves, and the ones it does not.
     pub crates: Crates,
     /// The crates whose proof is split in parts, each of them a job of CI ([`crate::parts`]):
-    /// for each crate, the top-level modules of every part but the last, which proves the rest.
+    /// for each crate, the modules of every part but the last, which proves the rest. An entry
+    /// names a top-level module, or one inside it (`esql::dates`).
     #[serde(default)]
     pub parts: BTreeMap<String, Vec<Vec<String>>>,
     /// The proof question of each function.

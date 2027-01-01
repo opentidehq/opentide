@@ -273,13 +273,14 @@ pub(in crate::kql) open spec fn reparsed(q: Asked, x: Comes) -> Comes {
 /// `parse_json`: of a text the row's, its strings read as KQL reads JSON
 /// ([`either_revived`]); of a `dynamic` itself, also where it is a string. As
 /// measured, `"x"` is the text "x", "" and `null` are null, and `{a:1}` and
-/// `[1,` stay texts. Of a key that a text names twice the last is read over
-/// rows (`print` of constants reads the first, and its `tostring` has both):
-/// the row says which. A column of no known type may be a string, which is
+/// `[1,` stay texts. A column of no known type may be a string, which is
 /// parsed.
 ///
-/// Known difference (#5624): a `dynamic` string that the query writes may also
-/// be parsed.
+/// Known differences (#5624): a `dynamic` string that the query writes may also
+/// be parsed. A text that names a key twice stays a text, where KQL reads the
+/// last over rows (`print` of constants reads the first, and its `tostring` has
+/// both); so does one of a number past the greatest double, which KQL reads as
+/// an infinity.
 pub(in crate::kql) open spec fn parsed(q: Asked, a: Comes, from: Type, written: bool) -> Comes {
     if from == Type::Str {
         either_revived(by_row(q, "function"@, "parse_json"@, seq![a]))
@@ -414,6 +415,55 @@ pub(in crate::kql) open spec fn first_present(values: Seq<Value>) -> Value
 /// The texts of some values joined with a separator.
 pub(in crate::kql) open spec fn joined_values(values: Seq<Value>, by: Text) -> Value {
     Value::Str(joined(values.map_values(|v: Value| text_of(v)), by))
+}
+
+/// What the values of a call come to as texts.
+pub(in crate::kql) open spec fn as_texts(
+    q: Asked,
+    args: Seq<Comes>,
+    types: Seq<Type>,
+    consts: Seq<Option<Value>>,
+) -> Seq<Comes> {
+    Seq::new(
+        args.len(),
+        |i: int|
+            as_written(converted(q, args[i], types[i], Type::Str), types[i], Type::Str, consts[i]),
+    )
+}
+
+/// Texts one after another.
+pub(in crate::kql) open spec fn joined_all(texts: Seq<Comes>) -> Comes {
+    of_all(texts, joining())
+}
+
+/// What makes one text of some with the first of them between each two of the others.
+pub(in crate::kql) open spec fn delimiting() -> spec_fn(Seq<Value>) -> Value {
+    |v: Seq<Value>| joined_values(v.drop_first(), text_of(v[0]))
+}
+
+/// What makes one text of some.
+pub(in crate::kql) open spec fn joining() -> spec_fn(Seq<Value>) -> Value {
+    |v: Seq<Value>| joined_values(v, Seq::empty())
+}
+
+/// What `replace_string` makes of a text, the text looked for and the one in its place: an
+/// empty text is in none.
+pub(in crate::kql) open spec fn swapped_of(v: Seq<Value>) -> Value {
+    if text_of(v[1]).len() == 0 {
+        Value::Str(text_of(v[0]))
+    } else {
+        Value::Str(swapped(text_of(v[0]), text_of(v[1]), text_of(v[2]), Case::Exact, false))
+    }
+}
+
+/// `replace_string`.
+pub(in crate::kql) open spec fn swapped_all(texts: Seq<Comes>) -> Comes {
+    of_all(texts, swapping())
+}
+
+/// What makes [`swapped_of`] of some.
+pub(in crate::kql) open spec fn swapping() -> spec_fn(Seq<Value>) -> Value {
+    |v: Seq<Value>| swapped_of(v)
 }
 
 // ------------------------------------------------------------------ parts of texts
@@ -1132,7 +1182,7 @@ pub(in crate::kql) open spec fn builtin(
     let text = |i: int|
         as_written(converted(q, args[i], types[i], Type::Str), types[i], Type::Str, consts[i]);
     let time = |i: int| converted(q, args[i], types[i], Type::Time);
-    let texts = Seq::new(n, |i: int| text(i));
+    let texts = as_texts(q, args, types, consts);
     if conversion_target(name) is Some {
         if n == 1 {
             as_written(to_call(q, name, args[0], types[0], to), types[0], to, consts[0])
@@ -1167,9 +1217,9 @@ pub(in crate::kql) open spec fn builtin(
             |v: Seq<Value>| first_present(v),
         )
     } else if name == "strcat"@ && n >= 1 {
-        of_all(texts, |v: Seq<Value>| joined_values(v, Seq::empty()))
+        joined_all(texts)
     } else if name == "strcat_delim"@ && n >= 2 {
-        of_all(texts, |v: Seq<Value>| joined_values(v.drop_first(), text_of(v[0])))
+        of_all(texts, delimiting())
     } else if name == "now"@ && n == 0 {
         just(Value::Time(q.now))
     } else if name == "now"@ && n == 1 {
@@ -1232,21 +1282,17 @@ pub(in crate::kql) open spec fn builtin(
     } else if name == "split"@ && (n == 2 || n == 3) {
         split_text(text(0), text(1), args)
     } else if name == "replace_string"@ && n == 3 {
-        of_all(
-            texts,
-            |v: Seq<Value>|
-                if text_of(v[1]).len() == 0 {
-                    Value::Str(text_of(v[0]))
-                } else {
-                    Value::Str(
-                        swapped(text_of(v[0]), text_of(v[1]), text_of(v[2]), Case::Exact, false),
-                    )
-                },
-        )
+        swapped_all(texts)
     } else if (name == "replace_regex"@ || name == "replace"@) && n == 3 {
-        match (consts[1], consts[2]) {
+        // As measured, `replace("b", "-", s)` has the text last, `replace_regex(s, "b", "-")` first.
+        let (of, what, new) = if name == "replace"@ {
+            (2int, 0int, 1int)
+        } else {
+            (0int, 1int, 2int)
+        };
+        match (consts[what], consts[new]) {
             (Some(Value::Str(pattern)), Some(Value::Str(rewrite))) => {
-                let replaced = replaced_pattern(text(0), pattern, rewrite);
+                let replaced = replaced_pattern(text(of), pattern, rewrite);
                 if odd_rewrite(rewrite) {
                     either(replaced, text_box(q, name, args))
                 } else {

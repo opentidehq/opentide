@@ -44,6 +44,7 @@ use super::stages::{
 use super::turned_proof::{
     lemma_gives_sorted, pair_keyed, row_keyed, rows_good, sort_step, turns_as, way_of,
 };
+use super::unsorted_proof::events_alike;
 use super::value::{Ty, Val, doubled};
 use crate::form::{Term, Value as _};
 use crate::made::nodes::is_node;
@@ -156,6 +157,54 @@ pub(super) open spec fn sort_good(t: Told, cols: Columns, of: Seq<SortKey>) -> s
         tidy_row(cols, row) && singles_hold(asked(t, cols, row)) && keys_row_ok(t, cols, of, row)
 }
 
+/// What is asked of a key on a row: [`key_row_ok`] but for what the columns of an earlier
+/// `SORT` could change, of which the event meets the text of a `KQL` or a `QSTR` alone is
+/// left ([`events_alike`]).
+pub(super) open spec fn key_row_given(t: Told, cols: Columns, k: SortKey, row: Record) -> bool {
+    let q = asked(t, cols, row);
+    &&& covered(q, false, k.by)
+    &&& steady(q, plain(), k.by)
+    &&& events_alike(q, asked(t, cols, unsorted(row)), k.by)
+    &&& key_value_ok(
+        t.env,
+        type_of(cols, k.by),
+        mapping_id(q, k.by),
+        key_value(t, cols, k, row),
+        k.is_descending,
+    )
+}
+
+/// The same of each key.
+pub(super) open spec fn keys_row_given(
+    t: Told,
+    cols: Columns,
+    of: Seq<SortKey>,
+    row: Record,
+) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> key_row_given(t, cols, #[trigger] of[i], row)
+}
+
+/// The keys read nothing of the columns of an earlier `SORT`.
+pub(super) proof fn lemma_keys_given(t: Told, cols: Columns, of: Seq<SortKey>, row: Record)
+    requires
+        apart(cols),
+        tidy_row(cols, row),
+        forall|i: int| 0 <= i < of.len() ==> proved((#[trigger] of[i]).by),
+        keys_row_given(t, cols, of, row),
+    ensures
+        keys_row_ok(t, cols, of, row),
+{
+    hide(covered);
+    hide(steady);
+    hide(value);
+    hide(proved);
+    hide(key_value_ok);
+    assert forall|i: int| 0 <= i < of.len() implies key_row_ok(t, cols, #[trigger] of[i], row) by {
+        assert(key_row_given(t, cols, of[i], row));
+        super::unsorted_proof::lemma_same_value(t, cols, of[i].by, row);
+    }
+}
+
 /// Whether the keys agree on the rows that a plan, written as `j`, gives wherever it is
 /// read.
 #[verifier::opaque]
@@ -163,7 +212,7 @@ pub(super) open spec fn covers_sort(j: Json, h: How, cols: Columns, of: Seq<Sort
     forall|p: means::Plan, w: World, at: Scope|
         #![trigger table(w, p, at)]
         says_plan(j, p) && is_read(h, w) ==> (table(w, p, at) matches Ok(rows) ==> forall|i: int|
-            0 <= i < rows.len() ==> keys_row_ok(h.t, cols, of, (#[trigger] rows[i]).row))
+            0 <= i < rows.len() ==> keys_row_given(h.t, cols, of, (#[trigger] rows[i]).row))
 }
 
 // What the columns hold -----------------------------------------------------------------

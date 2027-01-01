@@ -317,7 +317,7 @@ pub(super) proof fn lemma_flat_reads(row: Record, name: Text)
 }
 
 /// What a filter by the names of a row leaves.
-proof fn lemma_filter_names(row: Record, f: spec_fn((Text, Value)) -> bool)
+pub(super) proof fn lemma_filter_names(row: Record, f: spec_fn((Text, Value)) -> bool)
     requires
         flat_row(row),
     ensures
@@ -443,7 +443,7 @@ pub(super) open spec fn names_member(j: Json, key: Text, of: Seq<String>) -> boo
 }
 
 /// The names in a list of texts, where all are names: an empty text is none.
-proof fn lemma_texts_in(of: Seq<String>)
+pub(super) proof fn lemma_texts_in(of: Seq<String>)
     ensures
         form::names(each(of)) is Some ==> form::names(each(of)) == Some(texts_in(of)),
 {
