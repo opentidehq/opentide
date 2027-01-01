@@ -735,7 +735,7 @@ pub(super) fn looked(
     let beside = to.plan.apply(params, rows, true);
     proof_decl! { let ghost mid = beside; }
     let r = Table {
-        plan: beside.moving(set, drop),
+        plan: beside.replace(set, drop),
         columns: to.columns,
         closed: to.closed,
         clock: to.clock,
