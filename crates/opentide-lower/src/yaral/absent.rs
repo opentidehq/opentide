@@ -52,13 +52,29 @@ impl Conjunct<'_> {
     }
 }
 
+verus! {
+
+/// What `Lowering::meets` answers of two inputs; nothing is said of it.
+pub(super) uninterp spec fn meets_said(
+    l: Lowering,
+    events: Events,
+    one: usize,
+    other: usize,
+) -> bool;
+
+} // verus!
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// Whether a condition says something of both inputs: a variable that both
     /// have by conditions of their own, a key of their join, or a condition that
     /// needs one and the other.
-    // unproved(pending #5246): it claims nothing: `shared` gives iterator adapters over `Named` and `BTreeMap`
+    // unproved(pending #5246): its answer is only named: `shared` gives iterator adapters over `Named` and `BTreeMap`
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == meets_said(*self, *events, one, other),
+    )]
     pub(super) fn meets(&self, events: &Events, one: usize, other: usize) -> bool {
         self.shared(one, other).next().is_some()
             || events.pairs.iter().any(|pair| {

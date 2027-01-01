@@ -28,6 +28,8 @@ use super::fits::{grows, has_own, placeholder_input, proved_in, read_term};
 #[cfg(verus_keep_ghost)]
 use super::joins::events_at;
 #[cfg(verus_keep_ghost)]
+use super::joins::{may_time, stage_blocks};
+#[cfg(verus_keep_ghost)]
 use super::keyed::{are_ids, keys_covered, lemma_placeholder_worth, names_part, names_parts};
 #[cfg(verus_keep_ghost)]
 use super::lines::{
@@ -60,6 +62,10 @@ use crate::form::Value as _;
 use crate::form::{Agg, Aggregate, Argument, Boxed, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed_term, says_term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 
 verus! {
 
@@ -313,6 +319,10 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             timed_unsplit(*self) ==> r,
+            r ==> exists|i: int| #[trigger] may_time(*self, i),
+            r ==> forall|i: int|
+                0 <= i < self.inputs@.len() ==> (stage_blocks(*self, #[trigger] self.inputs@[i])
+                    matches Some(blocks) ==> splits_none(blocks, number, kind)),
     )]
     fn keeps_windows(&self, number: Option<i64>, kind: Option<&WindowKind>) -> bool {
         let mut timed = false;
@@ -321,6 +331,7 @@ impl Lowering<'_, '_> {
             invariant
                 n <= self.inputs@.len(),
                 forall|k: int| 0 <= k < n && #[trigger] events_at(*self, k) ==> timed,
+                timed ==> exists|i: int| #[trigger] may_time(*self, i),
             decreases self.inputs@.len() - n,
         ))]
         while n < self.inputs.len() {
@@ -335,6 +346,9 @@ impl Lowering<'_, '_> {
             invariant
                 n <= self.inputs@.len(),
                 no_stage(*self) ==> !split,
+                !split ==> forall|i: int|
+                    0 <= i < n ==> (stage_blocks(*self, #[trigger] self.inputs@[i])
+                        matches Some(blocks) ==> splits_none(blocks, number, kind)),
             decreases self.inputs@.len() - n,
         ))]
         while n < self.inputs.len() {
@@ -352,6 +366,7 @@ impl Lowering<'_, '_> {
     /// Whether a window puts the rows of a stage with these blocks in several of its own.
     #[verus_spec(r =>
         ensures
+            !r ==> splits_none(blocks, number, kind),
             (blocks matches Blocks::Apart(block) ==> block > 0) && (number matches Some(n) ==> n >= 0)
                 ==> r == !(inside_blocks(blocks, number) && (kind matches Some(k) && *k is Tumbling)),
     )]
@@ -384,6 +399,9 @@ impl Lowering<'_, '_> {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
+                x matches means::Term::Opaque(call) && call.name == "yaral.window"@
+                    && call.args.len() == 1 && call.reads is Outside && call.repeats is Never),
     )]
     fn boxed_window(&self, at: ByteSpan) -> Term {
         let of = Boxed::new(
@@ -391,7 +409,17 @@ impl Lowering<'_, '_> {
             Why::Unsupported,
             vec![Argument::Of(Term::text(self.session.written(at)))],
         );
-        Term::boxed(of).at(self.session.place(at), self.session.via())
+        let made = Term::boxed(of);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+                x matches means::Term::Opaque(call) && call.name == "yaral.window"@
+                    && call.args.len() == 1 && call.reads is Outside && call.repeats is Never) by {
+                lemma_dressed_term(r.formal(), bare.formal(), x);
+            }
+        }
+        r
     }
 
     /// Whether a query without `match` still makes groups: an outcome aggregates,
@@ -466,6 +494,17 @@ pub(super) open spec fn inside_blocks(blocks: Blocks, number: Option<i64>) -> bo
         block as int) == 0,
         _ => false,
     }
+}
+
+/// Whether a window puts each block of a stage inside one of its own: said of blocks and a window of
+/// a number of seconds that is not below 0.
+pub(super) open spec fn splits_none(
+    blocks: Blocks,
+    number: Option<i64>,
+    kind: Option<&WindowKind>,
+) -> bool {
+    (blocks matches Blocks::Apart(block) ==> block > 0) && (number matches Some(n) ==> n >= 0)
+        ==> inside_blocks(blocks, number) && (kind matches Some(k) && *k is Tumbling)
 }
 
 /// Whether an expression names a variable of `outcome`.

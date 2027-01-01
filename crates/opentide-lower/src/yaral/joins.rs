@@ -21,6 +21,8 @@ use vstd::std_specs::btree::{btree_map_inv, btree_set_inv};
 
 use super::absent::Chain;
 #[cfg(verus_keep_ghost)]
+use super::absent::meets_said;
+#[cfg(verus_keep_ghost)]
 use super::absent_all::left_spine;
 use super::carried::carried;
 #[cfg(verus_keep_ghost)]
@@ -298,6 +300,7 @@ impl Lowering<'_, '_> {
         ensures
             r is Some <==> (input.source matches Source::Stage(name) && self.stages.at(name@) matches Some(stage)
                 && stage.window is Some),
+            r == stage_blocks(*self, *input),
     )]
     pub(super) fn stage_window(&self, input: &Input) -> Option<Blocks> {
         match &input.source {
@@ -981,21 +984,43 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an entity shares something with an event that has to be there.
-    /// What `meets` says of the two is not proved, so only a yes is read.
+    /// What `meets` says of the two is not proved, so it is named (`meets_said`).
     #[verus_spec(r =>
         ensures
             btree_set_inv(&self.optional) && r ==> exists|i: int|
                 0 <= i < self.inputs@.len() && #[trigger] may_time(*self, i)
-                    && !self.optional@.contains(i as usize),
+                    && !self.optional@.contains(i as usize) && meets_said(
+                    *self,
+                    *events,
+                    graph,
+                    i as usize,
+                ),
+            btree_set_inv(&self.optional) && !r ==> forall|i: int| #[trigger]
+                events_at(*self, i) && !self.optional@.contains(i as usize) ==> !meets_said(
+                    *self,
+                    *events,
+                    graph,
+                    i as usize,
+                ),
     )]
     fn meets_another(&self, events: &Events, graph: usize) -> bool {
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= self.inputs@.len(),
+                btree_set_inv(&self.optional) ==> forall|k: int|
+                    0 <= k < i && #[trigger] events_at(*self, k) && !self.optional@.contains(
+                        k as usize,
+                    ) ==> !meets_said(*self, *events, graph, k as usize),
             decreases self.inputs@.len() - i,
         ))]
         while i < self.inputs.len() {
+            proof! {
+                broadcast use
+                    vstd::std_specs::btree::group_btree_axioms,
+                    vstd::laws_cmp::group_laws_cmp,
+                ;
+            }
             if self.has_time(i) && !self.optional.contains(&i) && self.meets(events, graph, i) {
                 proof! {
                     assert(may_time(*self, i as int));
@@ -1780,6 +1805,17 @@ pub(super) open spec fn pivot_of(kind: WindowKind) -> Option<usize> {
     match kind {
         WindowKind::After(p) => Some(p),
         WindowKind::Before(p) => Some(p),
+        _ => None,
+    }
+}
+
+/// The blocks of the window of the stage that an input reads.
+pub(super) open spec fn stage_blocks(l: Lowering, input: Input) -> Option<Blocks> {
+    match input.source {
+        Source::Stage(name) => match l.stages.at(name@) {
+            Some(stage) => stage.window,
+            None => None,
+        },
         _ => None,
     }
 }
