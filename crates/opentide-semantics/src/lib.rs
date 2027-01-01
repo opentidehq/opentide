@@ -57,6 +57,7 @@ pub mod json;
 pub mod kept;
 pub mod kept_columns;
 pub mod keys;
+pub mod lazy;
 pub mod lineage;
 pub mod lucene;
 pub mod meaning;

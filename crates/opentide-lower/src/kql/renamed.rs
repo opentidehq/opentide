@@ -600,7 +600,7 @@ proof fn lemma_mapped_row(
 }
 
 /// Values that are all there are what they come to.
-proof fn lemma_all_there(vs: Seq<Fate<Value>>, values: Seq<Value>)
+pub(in crate::kql) proof fn lemma_all_there(vs: Seq<Fate<Value>>, values: Seq<Value>)
     requires
         vs.len() == values.len(),
         forall|i: int| 0 <= i < vs.len() ==> #[trigger] vs[i] == Ok::<Value, Stop>(values[i]),
