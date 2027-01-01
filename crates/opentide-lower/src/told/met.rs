@@ -22,8 +22,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::joined::{
-    is_pair, lemma_no_names, lemma_numbers, lemma_passed_numbers, lemma_share, lemma_side,
-    lemma_side_reads, missing_is, one_key,
+    is_pair, lemma_no_names, lemma_numbers, lemma_passed_numbers, lemma_share, lemma_side_keys,
+    lemma_side_reads, missing_is, one_key, read_keys,
 };
 #[cfg(verus_keep_ghost)]
 use super::rows::within;
@@ -296,6 +296,260 @@ proof fn lemma_inner_pairs(
     assert(f =~= g);
 }
 
+/// The same where a list as a key may be no value, and a left row without a key may stand
+/// alone: the rows of an inner or a left join, where the terms of its keys have these values on the rows of each
+/// side and its condition holds of two rows as `holds` says: each left row with each right row
+/// whose keys are equal to its own and of which the condition holds, and for a left join each
+/// left row that has none.
+///
+/// Of a condition it is asked only on rows that are in the two tables (`good_left`,
+/// `good_right`).
+pub proof fn lemma_join_keys(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    missing: MissingKey,
+    lists: ListKey,
+    left_values: spec_fn(Record) -> Seq<Value>,
+    right_values: spec_fn(Record) -> Seq<Value>,
+    holds: spec_fn(Record, Record) -> bool,
+    good_left: spec_fn(Record) -> bool,
+    good_right: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Join { kind, on, missing: written, list, condition, names, .. } && {
+            &&& kind is Inner || (kind is Left && !(missing is Drop))
+            &&& names == Map::<Text, Text>::empty()
+            &&& taken(w.env, list) == lists && (lists is Whole || lists is Missing)
+            &&& missing_is(w, written, missing)
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good_left(here.row) && 0 <= k < on.len() ==> #[trigger] gives(
+                    w,
+                    on[k].0,
+                    here,
+                    left_values(here.row)[k],
+                )
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good_right(here.row) && 0 <= k < on.len() ==> #[trigger] gives(
+                    w,
+                    on[k].1,
+                    here,
+                    right_values(here.row)[k],
+                )
+            &&& forall|row: Record| (#[trigger] left_values(row)).len() == on.len()
+            &&& forall|row: Record| (#[trigger] right_values(row)).len() == on.len()
+            &&& forall|a: Record, b: Record|
+                good_left(a) && good_right(b) ==> #[trigger] tells_between(
+                    w,
+                    condition,
+                    at,
+                    a,
+                    b,
+                    holds(a, b),
+                )
+        },
+        table(w, *p->Join_left, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good_left(#[trigger] rows[i].row),
+        table(w, *p->Join_right, at.part(1)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good_right(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Join { kind, left, right, clash, .. } && table(w, p, at)
+            == match both(table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
+            Err(stop) => Err(stop),
+            Ok((a, b)) => Ok::<Table, Stop>(
+                met_as(
+                    kind,
+                    a,
+                    b,
+                    |l: Record, r: Record|
+                        is_pair(
+                            missing,
+                            read_keys(lists, left_values(l)),
+                            read_keys(lists, right_values(r)),
+                        ) && holds(l, r),
+                    taken(w.env, clash),
+                ),
+            ),
+        },
+{
+    join_is(w, p, at);
+    if let means::Plan::Join {
+        kind,
+        left,
+        right,
+        on,
+        missing: written,
+        list,
+        condition,
+        names,
+        clash,
+        ..
+    } = p {
+        if let (Ok(a), Ok(b)) = (table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
+            let left_by = side_of(w, on, written, list, true);
+            let right_by = side_of(w, on, written, list, false);
+            assert(left_by.missing == missing && right_by.missing == missing) by {
+                reveal(opentide_semantics::meaning::missing_key);
+            }
+            let own = at.part(9);
+            let firsts = on.map_values(|pair: (means::Term, means::Term)| pair.0);
+            let seconds = on.map_values(|pair: (means::Term, means::Term)| pair.1);
+            assert forall|here: Scope, k: int|
+                within(here, at) && good_left(here.row) && 0 <= k
+                    < firsts.len() implies #[trigger] gives(
+                w,
+                firsts[k],
+                here,
+                left_values(here.row)[k],
+            ) by {
+                assert(gives(w, on[k].0, here, left_values(here.row)[k]));
+            }
+            assert forall|here: Scope, k: int|
+                within(here, at) && good_right(here.row) && 0 <= k
+                    < seconds.len() implies #[trigger] gives(
+                w,
+                seconds[k],
+                here,
+                right_values(here.row)[k],
+            ) by {
+                assert(gives(w, on[k].1, here, right_values(here.row)[k]));
+            }
+            lemma_side_reads(w, left_by, firsts, a, at, own.part(0), left_values, good_left);
+            lemma_side_reads(w, right_by, seconds, b, at, own.part(1), right_values, good_right);
+            lemma_side_keys(left_by, a, own.part(0), left_values);
+            lemma_side_keys(right_by, b, own.part(1), right_values);
+            let way = taken(w.env, clash);
+            let meets = |l: Record, r: Record|
+                is_pair(
+                    missing,
+                    read_keys(lists, left_values(l)),
+                    read_keys(lists, right_values(r)),
+                ) && holds(l, r);
+            let left_keys = Seq::new(
+                a.len(),
+                |i: int| one_key(missing, read_keys(lists, left_values(a[i].row))),
+            );
+            let right_keys = Seq::new(
+                b.len(),
+                |i: int| one_key(missing, read_keys(lists, right_values(b[i].row))),
+            );
+            let test = opentide_semantics::meaning::says(w, condition);
+            reveal(opentide_semantics::meaning::says);
+            let row_of = |i: int|
+                each_row(
+                    b.len(),
+                    |j: int|
+                        if !share(left_keys[i], right_keys[j]) {
+                            Ok(Seq::empty())
+                        } else {
+                            match test {
+                                None => Ok(seq![j]),
+                                Some(says) => match says(
+                                    own.part(2).part(i as nat).on(j as nat, Seq::empty()).beside(
+                                        "left"@,
+                                        a[i].row,
+                                    ).beside("right"@, b[j].row),
+                                ) {
+                                    Ok(Truth::True) => Ok(seq![j]),
+                                    Ok(_) => Ok(Seq::empty()),
+                                    Err(stop) => Err(stop),
+                                },
+                            }
+                        },
+                );
+            assert forall|i: int| 0 <= i < a.len() implies (#[trigger] row_of(i) matches Ok(of)
+                && those(b, of) == kept(b, |row: Record| meets(a[i].row, row))) by {
+                let one = a[i].row;
+                let here = own.part(2).part(i as nat);
+                let some = |row: Record| meets(one, row);
+                assert forall|j: int| 0 <= j < b.len() implies {
+                    let there = here.on(j as nat, Seq::empty()).beside("left"@, one).beside(
+                        "right"@,
+                        #[trigger] b[j].row,
+                    );
+                    &&& some(b[j].row) == (share(left_keys[i], right_keys[j]) && match test {
+                        Some(says) => says(there) == Ok::<Truth, Stop>(Truth::True),
+                        None => true,
+                    })
+                    &&& test matches Some(says) ==> says(there) is Ok
+                } by {
+                    let two = b[j].row;
+                    lemma_share(
+                        missing,
+                        read_keys(lists, left_values(one)),
+                        read_keys(lists, right_values(two)),
+                    );
+                    let there = here.on(j as nat, Seq::empty()).beside("left"@, one).beside(
+                        "right"@,
+                        two,
+                    );
+                    assert(tells_between(w, condition, at, one, two, holds(one, two)));
+                    if let Some(p) = condition {
+                        reveal(tells);
+                        assert(alike(there, between(at, one, two)));
+                    }
+                }
+                assert forall|j: int|
+                    0 <= j < b.len() && share(left_keys[i], #[trigger] right_keys[j]) implies (
+                test matches Some(says) ==> says(
+                    here.on(j as nat, Seq::empty()).beside("left"@, one).beside("right"@, b[j].row),
+                ) is Ok) by {
+                    assert(b[j].row == b[j].row);
+                }
+                let of = lemma_met_by(one, b, left_keys[i], right_keys, test, here, some);
+            }
+            lemma_each(a.len(), row_of);
+            let matches = each(a.len(), row_of)->Ok_0;
+            let pairs = Seq::new(
+                a.len(),
+                |i: int|
+                    matches[i].map_values(
+                        |j: int|
+                            Tuple {
+                                row: paired(a[i].row, renamed(b[j].row, names), way),
+                                behind: a[i].behind.union(b[j].behind),
+                            },
+                    ),
+            );
+            let want = Seq::new(
+                a.len(),
+                |i: int|
+                    kept(b, |row: Record| meets(a[i].row, row)).map_values(
+                        |r: Tuple| as_one(a[i], r, way),
+                    ),
+            );
+            assert forall|i: int| 0 <= i < a.len() implies #[trigger] pairs[i] == want[i] by {
+                let of = kept(b, |row: Record| meets(a[i].row, row));
+                assert(row_of(i) == Ok::<Seq<int>, Stop>(matches[i]));
+                assert(those(b, matches[i]) == of);
+                assert(of.len() == matches[i].len());
+                assert forall|k: int| 0 <= k < of.len() implies #[trigger] pairs[i][k]
+                    == want[i][k] by {
+                    assert(of[k] == b[matches[i][k]]);
+                    lemma_no_names(of[k].row);
+                }
+                assert(pairs[i] =~= want[i]);
+            }
+            assert(pairs =~= want);
+            assert(each(a.len(), row_of) == Ok::<Seq<Seq<int>>, Stop>(matches));
+            lemma_inner_pairs(kind, a, b, left_by, right_by, test, names, way, own, matches);
+            if kind is Left {
+                let none = |one: Record| kept(b, |row: Record| meets(one, row)).len() == 0;
+                let passes = |i: int|
+                    matches[i].len() == 0 && side_keys(left_by, a, own.part(0))->Ok_0[i].len() > 0;
+                assert forall|i: int| 0 <= i < a.len() implies #[trigger] passes(i) == none(
+                    a[i].row,
+                ) by {
+                    assert(row_of(i) == Ok::<Seq<int>, Stop>(matches[i]));
+                    assert(those(b, matches[i]).len() == matches[i].len());
+                    assert(left_keys[i].len() == 1);
+                }
+                lemma_numbers(a, passes, none);
+            }
+        }
+    }
+}
+
 /// The rows of an inner or a left join, where the terms of its keys have these values on the rows of each
 /// side and its condition holds of two rows as `holds` says: each left row with each right row
 /// whose keys are equal to its own and of which the condition holds, and for a left join each
@@ -366,168 +620,30 @@ pub proof fn lemma_join_met(
             ),
         },
 {
-    join_is(w, p, at);
-    if let means::Plan::Join {
-        kind,
-        left,
-        right,
-        on,
-        missing: written,
-        list,
-        condition,
-        names,
-        clash,
-        ..
-    } = p {
-        if let (Ok(a), Ok(b)) = (table(w, *left, at.part(0)), table(w, *right, at.part(1))) {
-            let left_by = side_of(w, on, written, list, true);
-            let right_by = side_of(w, on, written, list, false);
-            assert(left_by.missing == missing && right_by.missing == missing) by {
-                reveal(opentide_semantics::meaning::missing_key);
-            }
-            let own = at.part(9);
-            let firsts = on.map_values(|pair: (means::Term, means::Term)| pair.0);
-            let seconds = on.map_values(|pair: (means::Term, means::Term)| pair.1);
-            assert forall|here: Scope, k: int|
-                within(here, at) && good_left(here.row) && 0 <= k
-                    < firsts.len() implies #[trigger] gives(
-                w,
-                firsts[k],
-                here,
-                left_values(here.row)[k],
-            ) by {
-                assert(gives(w, on[k].0, here, left_values(here.row)[k]));
-            }
-            assert forall|here: Scope, k: int|
-                within(here, at) && good_right(here.row) && 0 <= k
-                    < seconds.len() implies #[trigger] gives(
-                w,
-                seconds[k],
-                here,
-                right_values(here.row)[k],
-            ) by {
-                assert(gives(w, on[k].1, here, right_values(here.row)[k]));
-            }
-            lemma_side_reads(w, left_by, firsts, a, at, own.part(0), left_values, good_left);
-            lemma_side_reads(w, right_by, seconds, b, at, own.part(1), right_values, good_right);
-            lemma_side(left_by, a, own.part(0), left_values);
-            lemma_side(right_by, b, own.part(1), right_values);
-            let way = taken(w.env, clash);
-            let meets = |l: Record, r: Record|
-                is_pair(missing, left_values(l), right_values(r)) && holds(l, r);
-            let left_keys = Seq::new(a.len(), |i: int| one_key(missing, left_values(a[i].row)));
-            let right_keys = Seq::new(b.len(), |i: int| one_key(missing, right_values(b[i].row)));
-            let test = opentide_semantics::meaning::says(w, condition);
-            reveal(opentide_semantics::meaning::says);
-            let row_of = |i: int|
-                each_row(
-                    b.len(),
-                    |j: int|
-                        if !share(left_keys[i], right_keys[j]) {
-                            Ok(Seq::empty())
-                        } else {
-                            match test {
-                                None => Ok(seq![j]),
-                                Some(says) => match says(
-                                    own.part(2).part(i as nat).on(j as nat, Seq::empty()).beside(
-                                        "left"@,
-                                        a[i].row,
-                                    ).beside("right"@, b[j].row),
-                                ) {
-                                    Ok(Truth::True) => Ok(seq![j]),
-                                    Ok(_) => Ok(Seq::empty()),
-                                    Err(stop) => Err(stop),
-                                },
-                            }
-                        },
-                );
-            assert forall|i: int| 0 <= i < a.len() implies (#[trigger] row_of(i) matches Ok(of)
-                && those(b, of) == kept(b, |row: Record| meets(a[i].row, row))) by {
-                let one = a[i].row;
-                let here = own.part(2).part(i as nat);
-                let some = |row: Record| meets(one, row);
-                assert forall|j: int| 0 <= j < b.len() implies {
-                    let there = here.on(j as nat, Seq::empty()).beside("left"@, one).beside(
-                        "right"@,
-                        #[trigger] b[j].row,
-                    );
-                    &&& some(b[j].row) == (share(left_keys[i], right_keys[j]) && match test {
-                        Some(says) => says(there) == Ok::<Truth, Stop>(Truth::True),
-                        None => true,
-                    })
-                    &&& test matches Some(says) ==> says(there) is Ok
-                } by {
-                    let two = b[j].row;
-                    lemma_share(missing, left_values(one), right_values(two));
-                    let there = here.on(j as nat, Seq::empty()).beside("left"@, one).beside(
-                        "right"@,
-                        two,
-                    );
-                    assert(tells_between(w, condition, at, one, two, holds(one, two)));
-                    if let Some(p) = condition {
-                        reveal(tells);
-                        assert(alike(there, between(at, one, two)));
-                    }
-                }
-                assert forall|j: int|
-                    0 <= j < b.len() && share(left_keys[i], #[trigger] right_keys[j]) implies (
-                test matches Some(says) ==> says(
-                    here.on(j as nat, Seq::empty()).beside("left"@, one).beside("right"@, b[j].row),
-                ) is Ok) by {
-                    assert(b[j].row == b[j].row);
-                }
-                let of = lemma_met_by(one, b, left_keys[i], right_keys, test, here, some);
-            }
-            lemma_each(a.len(), row_of);
-            let matches = each(a.len(), row_of)->Ok_0;
-            let pairs = Seq::new(
-                a.len(),
-                |i: int|
-                    matches[i].map_values(
-                        |j: int|
-                            Tuple {
-                                row: paired(a[i].row, renamed(b[j].row, names), way),
-                                behind: a[i].behind.union(b[j].behind),
-                            },
-                    ),
-            );
-            let want = Seq::new(
-                a.len(),
-                |i: int|
-                    kept(b, |row: Record| meets(a[i].row, row)).map_values(
-                        |r: Tuple| as_one(a[i], r, way),
-                    ),
-            );
-            assert forall|i: int| 0 <= i < a.len() implies #[trigger] pairs[i] == want[i] by {
-                let of = kept(b, |row: Record| meets(a[i].row, row));
-                assert(row_of(i) == Ok::<Seq<int>, Stop>(matches[i]));
-                assert(those(b, matches[i]) == of);
-                assert(of.len() == matches[i].len());
-                assert forall|k: int| 0 <= k < of.len() implies #[trigger] pairs[i][k]
-                    == want[i][k] by {
-                    assert(of[k] == b[matches[i][k]]);
-                    lemma_no_names(of[k].row);
-                }
-                assert(pairs[i] =~= want[i]);
-            }
-            assert(pairs =~= want);
-            assert(each(a.len(), row_of) == Ok::<Seq<Seq<int>>, Stop>(matches));
-            lemma_inner_pairs(kind, a, b, left_by, right_by, test, names, way, own, matches);
-            if kind is Left {
-                let none = |one: Record| kept(b, |row: Record| meets(one, row)).len() == 0;
-                let passes = |i: int|
-                    matches[i].len() == 0 && side_keys(left_by, a, own.part(0))->Ok_0[i].len() > 0;
-                assert forall|i: int| 0 <= i < a.len() implies #[trigger] passes(i) == none(
-                    a[i].row,
-                ) by {
-                    assert(row_of(i) == Ok::<Seq<int>, Stop>(matches[i]));
-                    assert(those(b, matches[i]).len() == matches[i].len());
-                    assert(left_keys[i].len() == 1);
-                }
-                lemma_numbers(a, passes, none);
-            }
-        }
+    lemma_join_keys(
+        w,
+        p,
+        at,
+        missing,
+        ListKey::Whole,
+        left_values,
+        right_values,
+        holds,
+        good_left,
+        good_right,
+    );
+    assert forall|values: Seq<Value>| #[trigger] read_keys(ListKey::Whole, values) == values by {
+        assert(read_keys(ListKey::Whole, values) =~= values);
     }
+    let whole = |l: Record, r: Record|
+        is_pair(missing, left_values(l), right_values(r)) && holds(l, r);
+    let listed = |l: Record, r: Record|
+        is_pair(
+            missing,
+            read_keys(ListKey::Whole, left_values(l)),
+            read_keys(ListKey::Whole, right_values(r)),
+        ) && holds(l, r);
+    assert(listed =~= whole);
 }
 
 } // verus!
