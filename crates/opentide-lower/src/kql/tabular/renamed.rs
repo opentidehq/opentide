@@ -236,7 +236,7 @@ pub(super) fn renamed(table: Table, pairs: &[(String, String)]) -> Table {
     let set = given(pairs);
     let drop = gone(pairs);
     let mut copies = table.copies;
-    let made = copies.made(&set);
+    let made = copies.renamed(&set, &table.columns);
     let held = copies.these_go(made, &drop);
     Table {
         plan: table.plan.replace(set, but_held(drop, &held)),

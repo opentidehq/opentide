@@ -179,7 +179,7 @@ impl Kql<'_> {
         if args.len() != 1 {
             return None;
         }
-        let (term, ty) = self.term(args[0], row);
+        let (term, ty) = self.compared(args[0], row);
         let made = calls::to_type(self.s.profile, to, decimal, term, ty);
         Some(Expressed::Value(made, to))
     }
@@ -189,11 +189,7 @@ impl Kql<'_> {
         if args.len() != 1 {
             return None;
         }
-        let (term, ty) = if row.find_dyn(args[0]) {
-            self.stored(args[0], row, false)
-        } else {
-            self.term(args[0], row)
-        };
+        let (term, ty) = self.compared(args[0], row);
         let test = calls::is_empty(self.s.profile, term, ty, negated);
         Some(Expressed::Test(test))
     }
@@ -667,7 +663,7 @@ impl Kql<'_> {
                 let (term, ty) = if reads_stored(name, n) {
                     self.stored(args[n], row, !looks(name, n))
                 } else {
-                    self.term(args[n], row)
+                    self.compared(args[n], row)
                 };
                 let to = calls::passed_as(takes, n, ty);
                 passed.push(rows::given(self.converted(term, ty, to)));

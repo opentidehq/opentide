@@ -730,7 +730,7 @@ impl Kql<'_> {
         );
         drop.retain(|old| !set.iter().any(|(new, _)| new == old));
         let mut table = table;
-        let made = table.copies.made(&set);
+        let made = table.copies.renamed(&set, &table.columns);
         let held = (table.copies).after(made, |name| !drop.iter().any(|old| old == name));
         drop.retain(|old| !held.contains(old));
         let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));
