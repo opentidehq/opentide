@@ -325,7 +325,7 @@ pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, 
 }
 
 /// What the row of the `group` holds under its columns.
-proof fn lemma_grouped_columns(all: Seq<Text>, values: Seq<Value>)
+pub(in crate::cql) proof fn lemma_grouped_columns(all: Seq<Text>, values: Seq<Value>)
     requires
         all.no_duplicates(),
         values.len() == all.len(),

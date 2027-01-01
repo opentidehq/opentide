@@ -319,6 +319,7 @@ impl Lowerer<'_> {
                 == sets_in(gathered(), reading.columns)),
             !r ==> *final(flow) == *old(flow),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in super::super) fn latest_step(&self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let Some(fields) = latest_fields(call) else {
             return false;

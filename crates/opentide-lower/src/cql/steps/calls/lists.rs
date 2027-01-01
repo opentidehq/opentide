@@ -100,7 +100,7 @@ use super::super::folds::count_written;
 use super::super::folds::written_of;
 use super::super::folds::{count_asked, extreme_asked, grouped_columns, mean_asked};
 use super::super::written::{each_once, given, items_in, names_written};
-use super::collects::collected_at;
+use super::collects::{collected_at, one_collected};
 use super::latest::events_by_time;
 #[cfg(verus_keep_ghost)]
 use crate::cql::lemma_plans_vendors;
@@ -1208,6 +1208,7 @@ impl Lowerer<'_> {
             !r ==> *final(flow) == *old(flow),
     )]
     #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    #[expect(clippy::collapsible_if, reason = "Verus reads no chain of `let`s")]
     fn list_step(&mut self, items: &[Arg], flow: &mut Flow, at: ByteSpan) -> bool {
         if self.depth >= DEPTH {
             return false;
@@ -1218,14 +1219,28 @@ impl Lowerer<'_> {
         if latest_among(columns.as_slice()) && !events_by_time(&flow.cols) {
             return false;
         }
-        // `collect()` needs the `map` over the group, which this stage does not make yet.
-        if collected_at(columns.as_slice()).is_some() {
+        if !one_collected(columns.as_slice()) {
             return false;
         }
+        let collected = collected_at(columns.as_slice());
         if !self.counts_texts(columns.as_slice(), &flow.cols, at) {
             return false;
         }
         let counts = counts_among(columns.as_slice());
+        // One `collect()` stands beside no count: its `map`s are proved without that of the
+        // counts. Its texts are listed under a name that no query writes.
+        let scratch = if collected.is_some() {
+            if counts {
+                return false;
+            }
+            let scratch = self.name("values");
+            if scratch.is_empty() || named_already(columns.as_slice(), scratch.as_str()) {
+                return false;
+            }
+            scratch
+        } else {
+            String::new()
+        };
         // The count of all rows stands under a name that no query writes.
         let rows = if counts {
             let rows = self.name("rows");
@@ -1252,7 +1267,7 @@ impl Lowerer<'_> {
             lemma_latest_names(cols_g, items@, self.depth as nat, columns@);
         }
         proof_with! { Ghost(s) }
-        let mut aggs = self.column_aggregates(columns.as_slice(), "", &flow.cols);
+        let mut aggs = self.column_aggregates(columns.as_slice(), scratch.as_str(), &flow.cols);
         proof_decl! { let ghost functions = aggs@; }
         if counts {
             let column = stored(rows.as_str());
@@ -1344,6 +1359,7 @@ impl Lowerer<'_> {
             let ghost mut again_g = placed_g;
             let ghost mut dropped_g = placed_g;
             let ghost mut gone_g: Seq<String> = Seq::empty();
+            let ghost mut set_c: Seq<(String, Term)> = Seq::empty();
         }
         if counts {
             let input = std::mem::replace(&mut flow.plan, Plan::named(""));
@@ -1356,6 +1372,24 @@ impl Lowerer<'_> {
             let dropped = again.without(gone);
             proof! { dropped_g = dropped.formal(); }
             flow.plan = placed::plan(&self.s, dropped, at);
+        }
+        if let Some(c) = collected {
+            if let Function::Collected(_, separator) = &columns[c].of {
+                let term = self.together_term(scratch.as_str(), separator.as_str(), at);
+                let column = stored(columns[c].name.as_str());
+                let made = vec![(column, term)];
+                proof! { set_c = made@; }
+                let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+                let mapped = input.map(made);
+                proof! { mapped_g = mapped.formal(); }
+                let again = placed::plan(&self.s, mapped, at);
+                proof! { again_g = again.formal(); }
+                let gone = vec![stored(scratch.as_str())];
+                proof! { gone_g = gone@; }
+                let dropped = again.without(gone);
+                proof! { dropped_g = dropped.formal(); }
+                flow.plan = placed::plan(&self.s, dropped, at);
+            }
         }
         self.closes(&flow.cols);
         let mut cols = grouped_columns();
@@ -1461,6 +1495,88 @@ impl Lowerer<'_> {
                     worths,
                     rows@,
                     counted_at,
+                );
+                lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
+            } else if let Some(c) = collected {
+                let c = c as int;
+                let under_names = names.update(c, scratch@);
+                let under_said = said.update(c, grouped_said(columns@[c]));
+                let under_cols = columns_named(under_names);
+                let (field, separator) = super::collects::collected_parts(columns@[c].of);
+                assert(columns@[c].of is Collected);
+                assert(worths[c] == worth_of(columns@[c]));
+                assert(names[c] == columns@[c].name@);
+                assert(names[c] == field);
+                assert(!names.contains(scratch@));
+                assert(under_names.no_duplicates()) by {
+                    assert forall|i: int, j: int|
+                        0 <= i < under_names.len() && 0 <= j < under_names.len() && i != j
+                            implies under_names[i] != under_names[j] by {
+                        if i == c {
+                            assert(names.contains(names[j]));
+                        } else if j == c {
+                            assert(names.contains(names[i]));
+                        }
+                    }
+                }
+                assert forall|i: int| 0 <= i < under_names.len() implies (#[trigger] under_names[i]).len() > 0 by {
+                    if i != c {
+                        assert(names[i].len() > 0);
+                    }
+                }
+                assert forall|k: int| 0 <= k < listed.len() implies flow::folds::says_of(
+                    plans,
+                    s,
+                    #[trigger] listed[k],
+                    under_cols[k],
+                    under_said[k],
+                ) by {
+                    assert(listed[k] == functions[k].formal());
+                    assert(under_cols[k] == column_of(under_names[k]));
+                    assert(under_names[k] == grouped_as(columns@[k], scratch@));
+                    if k == c {
+                        super::collects_all::lemma_of_from_in(
+                            plans,
+                            s,
+                            listed[k],
+                            under_cols[k],
+                            under_said[k],
+                        );
+                    } else {
+                        assert(!(columns@[k].of is Collected));
+                        assert(under_said[k] == said_by(worth_of(columns@[k])));
+                    }
+                }
+                lemma_list_node_folded(node, under, listed, on, plans, s, was.said@, under_names, under_said);
+                assert forall|i: int| 0 <= i < names.len() && i != c implies !((#[trigger] worths[i]) is Count) by {
+                    assert(!(columns@[i].of is Count));
+                }
+                assert forall|i: int| 0 <= i < names.len() && i != c implies #[trigger] under_said[i] == said_by(worths[i]) by {
+                    assert(said[i] == said_by(worths[i]));
+                }
+                assert(gone_g.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+                super::collects_all::lemma_collected_list_flows(
+                    node,
+                    placed_g,
+                    mapped_g,
+                    again_g,
+                    dropped_g,
+                    set_c,
+                    gone_g,
+                    plans,
+                    s,
+                    was.said@,
+                    t,
+                    of,
+                    names,
+                    under_names,
+                    under_said,
+                    worths,
+                    c,
+                    scratch@,
+                    field,
+                    separator,
+                    COLLECTED_MOST as nat,
                 );
                 lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
             } else {
@@ -1614,6 +1730,65 @@ proof fn lemma_extremes_shown(
             }
         }
     }
+}
+
+/// A `group` of all rows with these aggregates has one row with what each says.
+proof fn lemma_list_node_folded(
+    node: formal::Json,
+    under: formal::Json,
+    listed: Seq<formal::Json>,
+    on: formal::Json,
+    plans: crate::told::plans::Names,
+    s: flow::Shape,
+    may: flow::May,
+    names: Seq<Text>,
+    said: Seq<Said>,
+)
+    requires
+        crate::made::nodes::is_node(
+            node,
+            "group"@,
+            seq![
+                ("input"@, under),
+                ("keys"@, formal::Json::List(Seq::empty())),
+                ("aggs"@, formal::Json::List(listed)),
+                ("on_empty"@, on),
+            ],
+        ),
+        flow::flows(under, plans, s, may),
+        names.len() == listed.len(),
+        said.len() == listed.len(),
+        forall|k: int|
+            0 <= k < listed.len() ==> flow::folds::says_of(
+                plans,
+                s,
+                #[trigger] listed[k],
+                columns_named(names)[k],
+                said[k],
+            ),
+        forall|e: Env| #[trigger] picks::<OnEmpty>(on, e, on_none(true)),
+    ensures
+        flow::folds::folded(
+            node,
+            plans,
+            s,
+            may,
+            |e: Env| true,
+            grouped_row(columns_named(names), said),
+        ),
+{
+    lemma_group_folds(
+        node,
+        under,
+        plans,
+        s,
+        may,
+        listed,
+        on,
+        |e: Env| true,
+        columns_named(names),
+        said,
+    );
 }
 
 /// A `group` whose one row has the least or the greatest of each function is a flow of
