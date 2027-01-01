@@ -12,7 +12,9 @@ use opentide_semantics::function::present;
 use opentide_semantics::json::Json;
 use opentide_semantics::keys::{Group, as_keys};
 use opentide_semantics::module as means;
-use opentide_semantics::value::{Record, Text, Value, in_order, listed, one, over, value_at};
+use opentide_semantics::value::{
+    Order, Record, Text, Value, in_order, listed, one, over, texts, value_at, with,
+};
 use vstd::prelude::*;
 
 use super::columns_proof::{
@@ -162,6 +164,7 @@ pub(super) proof fn lemma_window_row(
             groups[r.0],
             Seq::new(of.gives@.len(), |n: int| one(r.1[place[n]])),
         ),
+        forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() ==> flat(r.1[place[n]]),
 {
     hide(stats_ready);
     hide(estimates_ok);
@@ -216,6 +219,14 @@ pub(super) proof fn lemma_window_row(
         members,
         key_row,
         #[trigger] got[n],
+    ) by {
+        let m = place[n];
+        assert(is_of_field(t, cols, of, aggs, reads, onlys, n, m));
+        assert(is_told(e, aggs[m], rows, counted(rows, group.rows, onlys[m]), reads[m], said[m]));
+        lemma_field_is(t, cols, of, rows, e, aggs[m], n, group.rows, key_row, said[m]);
+    }
+    assert forall|n: int| #![trigger place[n]] 0 <= n < of.gives@.len() implies flat(
+        said[place[n]],
     ) by {
         let m = place[n];
         assert(is_of_field(t, cols, of, aggs, reads, onlys, n, m));
@@ -587,6 +598,63 @@ proof fn lemma_window_apart(cols: Columns, after: Columns, named: Seq<Text>)
     }
 }
 
+/// A column of a row with one more is that one, or one it had.
+proof fn lemma_with_from(r: Record, name: Text, v: Value, at: int)
+    requires
+        0 <= at < with(r, name, v).len(),
+    ensures
+        with(r, name, v)[at].0 == name || r.contains(with(r, name, v)[at]),
+    decreases r.len(),
+{
+    let made = with(r, name, v);
+    if r.len() > 0 {
+        let less = r.drop_last();
+        if at < made.len() - 1 {
+            match texts(r.last().0, name) {
+                Order::Before => {
+                    assert(made[at] == r[at]);
+                },
+                Order::Tied => {
+                    assert(made[at] == r[at]);
+                },
+                Order::After => {
+                    assert(made[at] == with(less, name, v)[at]);
+                    lemma_with_from(less, name, v, at);
+                    if less.contains(made[at]) {
+                        let i = choose|i: int| 0 <= i < less.len() && less[i] == made[at];
+                        assert(r[i] == made[at]);
+                    }
+                },
+            }
+        } else if texts(r.last().0, name) is After {
+            assert(made[at] == r[r.len() - 1]);
+        }
+    }
+}
+
+/// A column of a row that others are put on, under none of their names, is one it had.
+proof fn lemma_over_keeps(r: Record, added: Record, at: int)
+    requires
+        0 <= at < over(r, added).len(),
+        forall|k: int| 0 <= k < added.len() ==> (#[trigger] added[k]).0 != over(r, added)[at].0,
+    ensures
+        r.contains(over(r, added)[at]),
+    decreases added.len(),
+{
+    let made = over(r, added);
+    if added.len() > 0 {
+        let less = added.drop_last();
+        let below = over(r, less);
+        assert(added[added.len() - 1] == added.last());
+        lemma_with_from(below, added.last().0, added.last().1, at);
+        let i = choose|i: int| 0 <= i < below.len() && below[i] == made[at];
+        assert forall|k: int| 0 <= k < less.len() implies (#[trigger] less[k]).0 != below[i].0 by {
+            assert(less[k] == added[k]);
+        }
+        lemma_over_keeps(r, less, i);
+    }
+}
+
 /// The row the window and its `map` leave is tidy where the row that came in was, and what is
 /// set is flat.
 #[verifier::spinoff_prover]
@@ -613,7 +681,6 @@ pub(super) proof fn lemma_window_tidy(
         forall|j: int|
             0 <= j < set.len() ==> exists|k: int|
                 0 <= k < named.len() && doubled(#[trigger] named[k]) == (#[trigger] set[j]).0,
-        forall|k: int| 0 <= k < said.len() ==> flat(#[trigger] said[k]),
         forall|j: int| 0 <= j < vals.len() ==> flat(#[trigger] vals[j]),
         drop.like.len() == 0,
         forall|i: int| 0 <= i < more.len() ==> drop.names.contains(#[trigger] more[i]),
@@ -636,20 +703,20 @@ pub(super) proof fn lemma_window_tidy(
     let mapped = set_on(beside, set, None, drop, vals);
     let names = Seq::new(set.len(), |j: int| set[j].0);
     assert(flat_row(mapped)) by {
-        assert forall|k: int| 0 <= k < added.len() implies flat((#[trigger] added[k]).1) by {
-            assert(flat(said[k]));
-        }
-        lemma_over_flat(r, added);
         let gone = |name: Text| drop.names.contains(name);
         lemma_staying_dropped(beside, drop);
         let left = less(beside, gone);
         let stays = |c: (Text, Value)| !gone(c.0);
         assert(left == beside.filter(stays));
+        // What stays of the row beside the aggregates is the row's own, as they are dropped.
         assert forall|i: int| 0 <= i < left.len() implies flat((#[trigger] left[i]).1) by {
             assert(beside.filter(stays).contains(left[i]));
             beside.lemma_filter_contains_rev(stays, left[i]);
+            beside.lemma_filter_pred(stays, i);
+            let name = left[i].0;
+            assert(!gone(name));
             let at = choose|at: int| 0 <= at < beside.len() && beside[at] == left[i];
-            assert(flat(beside[at].1));
+            lemma_over_keeps(r, added, at);
         }
         let sets = Seq::new(set.len(), |k: int| (set[k].0, vals[k]));
         assert forall|k: int| 0 <= k < sets.len() implies flat((#[trigger] sets[k]).1) by {
