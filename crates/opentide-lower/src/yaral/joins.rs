@@ -911,12 +911,24 @@ impl Lowering<'_, '_> {
         let at = self.place_of_input(graph);
         let ctx = Ctx::Where { right };
         let time = self.named(event, "$time", ctx).at(at, &[]);
-        let start = self
-            .named(graph, "metadata.interval.start_time", ctx)
-            .at(at, &[]);
-        let end = self
-            .named(graph, "metadata.interval.end_time", ctx)
-            .at(at, &[]);
+        let start = super::overlapped::instant_of(
+            self.named(graph, "metadata.interval.start_time", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.start_time.seconds", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.start_time.nanos", ctx)
+                .at(at, &[]),
+            at,
+        );
+        let end = super::overlapped::instant_of(
+            self.named(graph, "metadata.interval.end_time", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.end_time.seconds", ctx)
+                .at(at, &[]),
+            self.named(graph, "metadata.interval.end_time.nanos", ctx)
+                .at(at, &[]),
+            at,
+        );
         in_interval(&time, &start, &end, at)
     }
 

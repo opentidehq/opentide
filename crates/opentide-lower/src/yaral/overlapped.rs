@@ -154,16 +154,19 @@ pub(super) fn beside_pivot(
 #[verus_verify(external_body)]
 fn instant(name: &str, at: ByteSpan) -> Term {
     let field = |name: &str| Term::field(name, None).at(at, &[]);
-    let whole = as_a(field(name), Kind::Time, None).at(at, &[]);
-    let nanos = as_a(
-        field(&format!("{name}.nanos")),
-        Kind::Duration,
-        Some(Duration(1)),
-    )
-    .at(at, &[]);
+    let (seconds, nanos) = (format!("{name}.seconds"), format!("{name}.nanos"));
+    instant_of(field(name), field(&seconds), field(&nanos), at)
+}
+
+/// A time that is one value, or else its seconds and nanoseconds. Nothing where it is neither.
+// unproved(pending #5246): it claims nothing
+#[verus_verify(external_body)]
+pub(super) fn instant_of(whole: Term, seconds: Term, nanos: Term, at: ByteSpan) -> Term {
+    let whole = as_a(whole, Kind::Time, None).at(at, &[]);
+    let nanos = as_a(nanos, Kind::Duration, Some(Duration(1))).at(at, &[]);
     let none = Term::constant(Constant::Duration(Duration(0))).at(at, &[]);
     let nanos = Term::call("coalesce", vec![nanos, none]).at(at, &[]);
-    let seconds = moment(field(&format!("{name}.seconds"))).at(at, &[]);
+    let seconds = moment(seconds).at(at, &[]);
     let parts = Term::call("add", vec![seconds, nanos]).at(at, &[]);
     Term::call("coalesce", vec![whole, parts]).at(at, &[])
 }

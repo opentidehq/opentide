@@ -45,7 +45,7 @@ use super::copies::{
     Copy, copies_from, copies_of, group_copies, groups_read, unnested, unnested_of,
 };
 #[cfg(verus_keep_ghost)]
-use super::data::{Data, Source, time_in};
+use super::data::{Data, Source};
 #[cfg(verus_keep_ghost)]
 use super::groups::passes_zero;
 #[cfg(verus_keep_ghost)]
@@ -302,9 +302,10 @@ pub open spec fn lines_hold(ctx: Ctx, m: Member) -> bool {
         }
 }
 
-/// When an entity's interval starts or ends: `metadata.interval.start_time` and `end_time`.
+/// When an entity's interval starts or ends: `metadata.interval.start_time` and `end_time`, each a
+/// time, or a message of `seconds` and `nanos` as a detection's may be.
 pub open spec fn interval_end(entity: Record, end: Text) -> Option<int> {
-    time_in(looked(Value::Map(entity), "metadata.interval."@ + end))
+    super::groups::instant_of(looked(Value::Map(entity), "metadata.interval."@ + end))
 }
 
 /// Whether an entity applies at a time: "a Timestamp start (inclusive) and a Timestamp end
