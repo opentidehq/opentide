@@ -102,8 +102,7 @@ proof fn lemma_backwards(on: On, of: Search)
     ensures
         terms::window_fails(on, of, false),
         answers_bound(on, of, false),
-        forall|i: int|
-            0 <= i < of.times@.len() ==> reachable(on, (#[trigger] of.times@[i]).value@),
+        forall|i: int| 0 <= i < of.times@.len() ==> reachable(on, (#[trigger] of.times@[i]).value@),
 {
     hide(terms::moment);
     hide(reachable);
