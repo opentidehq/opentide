@@ -673,7 +673,7 @@ pub(super) proof fn lemma_forked_eased(
     ensures
         r == *env,
 )]
-fn env_again(env: &Env) -> Env {
+pub(super) fn env_again(env: &Env) -> Env {
     env.clone()
 }
 

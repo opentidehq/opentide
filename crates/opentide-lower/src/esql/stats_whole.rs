@@ -11,7 +11,8 @@
 //! [`covers_stats`] asks for. Any other is [`Lower::stats_otherwise`]'s, of which nothing is
 //! claimed.
 #[cfg(verus_keep_ghost)]
-mod wide;
+pub(super) mod wide;
+mod window;
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -832,7 +833,7 @@ pub(super) open spec fn parts_made(
 
 /// A key of the node is worth that of the query.
 #[verifier::spinoff_prover]
-proof fn lemma_key_reads(
+pub(super) proof fn lemma_key_reads(
     before: Lower<'_>,
     one: (String, Term),
     lists: bool,
@@ -897,7 +898,7 @@ proof fn lemma_key_reads(
 }
 
 /// What the rows are asked for, for one key.
-proof fn lemma_rows_key(t: Told, cols: meaning::Columns, of: Stats, rows: Table, k: int)
+pub(super) proof fn lemma_rows_key(t: Told, cols: meaning::Columns, of: Stats, rows: Table, k: int)
     requires
         rows_ok(t, cols, of, rows),
         0 <= k < of.by@.len(),
@@ -1066,7 +1067,7 @@ proof fn lemma_is_node(
 }
 
 /// A field that is proved is one of these rows'.
-proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>, i: int)
+pub(super) proof fn lemma_ready_of(t: Told, cols: meaning::Columns, of: Stats, l: Lower<'_>, i: int)
     requires
         stats_ready(t, cols, of),
         l.aggs matches Some(a) && cols_of(a.env) == cols,
@@ -1722,6 +1723,7 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
+            !env.series,
             forall|k: int| 0 <= k < by@.len() ==> !((#[trigger] by@[k]).name is Parameter),
         ensures
             keeps(*old(self), *final(self)),
@@ -1731,17 +1733,18 @@ impl Lower<'_> {
             !r.env.series,
             old(self).aggs is None && keys_proved(cols_of(old(self).env), by@) ==> forall|t: Told|
                 t.text == old(self).text@ ==> cols_of(r.env) == #[trigger] key_columns(
-                    t, cols_of(old(self).env), by@, true, closed(Map::empty()),
+                    t, cols_of(old(self).env), by@, true, cols_of(env),
                 ),
     )]
-    fn keys_of(&mut self, by: &[Field]) -> Keyed {
+    fn keys_of(&mut self, by: &[Field], env: Env) -> Keyed {
         proof_decl! {
             let ghost start = *self;
             let ghost cols = cols_of(start.env);
+            let ghost first = env;
         }
         let mut keys: Vec<(String, Term)> = Vec::new();
         let mut lists = false;
-        let mut env = no_columns();
+        let mut env = env;
         let mut k = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -1756,7 +1759,7 @@ impl Lower<'_> {
                     0 <= n < k ==> key_made(start, #[trigger] keys@[n], lists, by@[n]),
                 start.aggs is None && keys_proved(cols, by@) ==> forall|t: Told| t.text == start.text@
                     ==> cols_of(env) == #[trigger] key_columns(
-                        t, cols, by@.take(k as int), true, closed(Map::empty()),
+                        t, cols, by@.take(k as int), true, cols_of(first),
                     ),
             ensures
                 k == by@.len(),
@@ -1808,15 +1811,15 @@ impl Lower<'_> {
                 }
                 assert forall|t: Told| start.aggs is None && keys_proved(cols, by@) && t.text == start.text@
                     implies cols_of(env) == #[trigger] key_columns(
-                    t, cols, by@.take(k + 1), true, closed(Map::empty()),
+                    t, cols, by@.take(k + 1), true, cols_of(first),
                 ) by {
                     let less = by@.take(k as int);
                     assert(by@.take(k + 1).drop_last() =~= less);
                     assert(by@.take(k + 1).last() == f);
-                    assert(cols_of(env_of) == key_columns(t, cols, less, true, closed(Map::empty())));
+                    assert(cols_of(env_of) == key_columns(t, cols, less, true, cols_of(first)));
                     assert(title(t, f) == Some(label));
                     assert(read.ty == type_of(cols, f.value));
-                    assert(cols_of(env).known =~= key_columns(t, cols, by@.take(k + 1), true, closed(Map::empty())).known);
+                    assert(cols_of(env).known =~= key_columns(t, cols, by@.take(k + 1), true, cols_of(first)).known);
                 }
             }
             k += 1;
@@ -2234,7 +2237,7 @@ impl Lower<'_> {
             let ghost start = *self;
             let ghost input = plan.formal();
         }
-        let keys = self.keys_of(&stats.by);
+        let keys = self.keys_of(&stats.by, no_columns());
         proof_decl! { let ghost read = keys; }
         let mut env = no_columns();
         std::mem::swap(&mut self.env, &mut env);
