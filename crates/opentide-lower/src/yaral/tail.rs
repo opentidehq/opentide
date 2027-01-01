@@ -6,7 +6,7 @@
 //!
 //! Verus: pending #5246
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -538,13 +538,37 @@ impl Lowering<'_, '_> {
 
     /// Whether `select` has a column twice: one it writes twice, or one path of
     /// two events, which would have one name.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+    #[verus_spec(r =>
+        ensures
+            *final(self) == *old(self),
+            !r ==> exists|columns: Seq<Seq<char>>|
+                #[trigger] columns.no_duplicates() && columns.len() == of@.len() && forall|k: int|
+                    0 <= k < of@.len() ==> names_column(
+                        *old(self),
+                        of@[k],
+                        #[trigger] columns[k],
+                    ),
+    )]
     pub(super) fn selects_twice(&mut self, of: &[Part], grouped: bool) -> bool {
-        let mut columns = BTreeSet::new();
-        let mut owners: BTreeMap<String, Option<&str>> = BTreeMap::new();
-        for e in of {
+        let mut columns: Vec<String> = Vec::new();
+        let mut owners: Vec<(String, Option<&str>)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of@.len(),
+                *self == *old(self),
+                columns@.len() == i,
+                forall|k: int| 0 <= k < i ==> names_column(*old(self), of@[k], (#[trigger] columns@[k])@),
+                forall|k: int, m: int| 0 <= k < m < i ==> (#[trigger] columns@[k])@ != (#[trigger] columns@[m])@,
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            let e = &of[i];
             let written = self.column_name(e);
-            let shown = match self.container(e).filter(|_| !grouped) {
+            let path = if grouped { None } else { self.container(e) };
+            let shown = match path {
                 Some((_, path)) => fields::written(&path.steps),
                 None => written.clone(),
             };
@@ -553,8 +577,39 @@ impl Lowering<'_, '_> {
                 Kind::Field(path) => Some(path.of.as_str()),
                 _ => None,
             };
-            if !columns.insert(written) || *owners.entry(shown).or_insert(owner) != owner {
+            if has_name(&columns, written.as_str()) || another_owns(&mut owners, shown, owner) {
                 return true;
+            }
+            proof_decl! { let ghost had = columns@; }
+            columns.push(written);
+            proof! {
+                assert forall|k: int| 0 <= k < i + 1 implies names_column(*old(self), of@[k], (#[trigger] columns@[k])@) by {
+                    if k < i {
+                        assert(columns@[k] == had[k]);
+                    }
+                }
+                assert forall|k: int, m: int| 0 <= k < m < i + 1 implies (#[trigger] columns@[k])@ != (#[trigger] columns@[m])@ by {
+                    assert(columns@[k] == had[k]);
+                    if m < i {
+                        assert(columns@[m] == had[m]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof! {
+            let views = columns@.map_values(|n: String| n@);
+            assert(views.no_duplicates()) by {
+                assert forall|k: int, m: int| 0 <= k < views.len() && 0 <= m < views.len() && k != m implies views[k] != views[m] by {
+                    if k < m {
+                        assert(columns@[k]@ != columns@[m]@);
+                    } else {
+                        assert(columns@[m]@ != columns@[k]@);
+                    }
+                }
+            }
+            assert forall|k: int| 0 <= k < of@.len() implies names_column(*old(self), of@[k], #[trigger] views[k]) by {
+                assert(views[k] == columns@[k]@);
             }
         }
         false
@@ -1253,15 +1308,83 @@ impl Lowering<'_, '_> {
     }
 
     /// Says of each `order` that nothing cuts that it is left out.
-    // unproved(pending #5246)
-    #[verus_verify(external_body)]
+    #[verus_verify]
+    #[verus_spec(
+        ensures
+            final(self).inputs == old(self).inputs,
+            final(self).session.cuts() == old(self).session.cuts(),
+            final(self).session.source() == old(self).session.source(),
+            final(self).session.named() == old(self).session.named(),
+    )]
     fn unsorted(&mut self, parts: &Query) {
-        for section in &parts.order {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.order@.len(),
+                self.inputs == old(self).inputs,
+                self.session.cuts() == old(self).session.cuts(),
+                self.session.source() == old(self).session.source(),
+                self.session.named() == old(self).session.named(),
+            decreases parts.order@.len() - i,
+        ))]
+        while i < parts.order.len() {
+            let section = &parts.order[i];
             self.session.stage(section.at);
             self.session
                 .leave_out(section.at, "a sort that nothing cuts changes no row");
+            i += 1;
         }
     }
+}
+
+/// Whether a list has a name.
+#[verus_spec(r =>
+    ensures
+        r == exists|k: int| 0 <= k < names@.len() && (#[trigger] names@[k])@ == name@,
+)]
+fn has_name(names: &[String], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] names@[k])@ != name@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a name is shown of another owner than this one already. Where it is of none, it is
+/// of this one from now.
+#[verus_spec]
+fn another_owns<'a>(
+    owners: &mut Vec<(String, Option<&'a str>)>,
+    shown: String,
+    owner: Option<&'a str>,
+) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= owners@.len(),
+        decreases owners@.len() - i,
+    ))]
+    while i < owners.len() {
+        if owners[i].0.as_str() == shown.as_str() {
+            return match (owners[i].1, owner) {
+                (Some(had), Some(of)) => had != of,
+                (None, None) => false,
+                _ => true,
+            };
+        }
+        i += 1;
+    }
+    owners.push((shown, owner));
+    false
 }
 
 /// The text of what is no field, as a column's name.
