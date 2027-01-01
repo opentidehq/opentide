@@ -1,5 +1,5 @@
 //! What is said of a table of groups is said of some: `told_stats` has a `stats`, and
-//! `told_eventstats` an `eventstats` over fields that the events may have. A definition
+//! `told_besides` an `eventstats` and a `streamstats` over fields that the events may have. A definition
 //! there that is emptied fails this.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -10,7 +10,13 @@ use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
 use super::counted::{is_plain_item, told_stats};
 #[cfg(verus_keep_ghost)]
-use super::counted_said::told_groups;
+use super::counted_hours::times_stand;
+#[cfg(verus_keep_ghost)]
+use super::counted_percents::{lemma_percents, percents};
+#[cfg(verus_keep_ghost)]
+use super::counted_said::{keyed_groups, told_groups};
+#[cfg(verus_keep_ghost)]
+use super::counted_shares::lemma_two_shares;
 #[cfg(verus_keep_ghost)]
 use super::counted_tests::is_told_test;
 #[cfg(verus_keep_ghost)]
@@ -37,6 +43,8 @@ use super::staged::{runs_for, told_stage};
 use super::table::Running;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, fold, leading};
 #[cfg(verus_keep_ghost)]
@@ -108,7 +116,7 @@ proof fn lemma_items(items: Seq<Item>)
 
 /// Its groups are said, where `h` holds no times.
 #[verifier::spinoff_prover]
-proof fn lemma_told_groups(cols: Layout, all: Seq<Asked>)
+proof fn lemma_keyed_groups(cols: Layout, all: Seq<Asked>)
     requires
         all.len() == 2,
         all[0].name == "count"@ && all[0].function is Count && all[0].of is Rows,
@@ -116,7 +124,7 @@ proof fn lemma_told_groups(cols: Layout, all: Seq<Asked>)
         !cols.known.contains_key("h"@),
         cols.elements == Map::<Text, Text>::empty(),
     ensures
-        told_groups(cols, seq!["h"@], all),
+        keyed_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
     hide(known);
@@ -145,12 +153,12 @@ proof fn check_stats(cols: Layout, of: Stage, items: Seq<Item>)
     ensures
         told_stage(cols, of),
 {
-    hide(told_groups);
+    hide(keyed_groups);
     hide(said_again);
     hide(is_plain_item);
     reveal(told_stats);
     lemma_items(items);
-    lemma_told_groups(cols, all_asked(items));
+    lemma_keyed_groups(cols, all_asked(items));
 }
 
 /// What `count` asks.
@@ -201,7 +209,83 @@ pub(in crate::spl) proof fn check_count(cols: Layout, of: Stage, items: Seq<Item
     assert(by[0] == "x"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
     assert(!said_again(all, 0));
-    assert(told_groups(cols, by, all));
+    assert(keyed_groups(cols, by, all));
+}
+
+/// `stats count by _time` and `stats count by _time, h` of a table whose `_time` is a time, as it
+/// is after `bin _time span=1h`.
+#[verifier::spinoff_prover]
+proof fn check_hours(cols: Layout, of: Stage, items: Seq<Item>, by: Seq<Text>)
+    requires
+        by == seq!["_time"@] || by == seq!["_time"@, "h"@],
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(names) && texts_of(names@) == by),
+        items.len() == 1,
+        is_count(items[0]),
+        known_of(cols, "_time"@).kind is Time,
+    ensures
+        told_stage(cols, of),
+        super::counted_said::has_clock(cols, by),
+{
+    hide(known);
+    hide(known_of);
+    hide(is_plain_item);
+    hide(is_count);
+    hide(super::meaning::stages::statistics::asked);
+    letters();
+    reveal(told_stats);
+    lemma_its_count(items);
+    let all = all_asked(items);
+    assert(names_of(all) =~= seq!["count"@]);
+    assert(by[0] == "_time"@);
+    assert("_time"@[0] == '_' && "h"@[0] == 'h');
+    assert(by.no_duplicates());
+    assert(!said_again(all, 0));
+    assert(!by.contains("count"@)) by {
+        if by.contains("count"@) {
+            let i = choose|i: int| 0 <= i < by.len() && by[i] == "count"@;
+            assert("count"@[0] == 'c') by {
+                reveal_strlit("count");
+            }
+        }
+    }
+    assert(keyed_groups(cols, by, all));
+}
+
+/// Rows of one hour are in reach of it.
+proof fn check_one_hour(
+    s: super::meaning::stages::Searched,
+    cols: Layout,
+    rows: Seq<Record>,
+    hour: Value,
+)
+    requires
+        forall|i: int|
+            0 <= i < rows.len() ==> super::meaning::stages::rows::field_of(
+                s,
+                cols,
+                #[trigger] rows[i],
+                "_time"@,
+            ) == hour,
+    ensures
+        times_stand(s, cols, seq!["_time"@], rows),
+{
+    if hour is Time {
+        super::counted_clock::lemma_same_text(super::meaning::terms::text_of(hour)->0);
+    }
+    assert forall|a: int, i: int|
+        0 <= a < rows.len() && 0 <= i < 1 implies #[trigger] super::counted_hours::key_at(
+        s,
+        cols,
+        seq!["_time"@],
+        rows,
+        a,
+        i,
+    ) == hour by {
+        assert(rows[a] == rows[a]);
+    }
 }
 
 /// The two may stand beside the events, which may have a `count` and a `b`.
@@ -220,7 +304,7 @@ proof fn lemma_told_beside(cols: Layout, all: Seq<Asked>)
     letters();
     reveal_strlit("count");
     let by = seq!["h"@];
-    lemma_told_groups(cols, all);
+    lemma_keyed_groups(cols, all);
     assert forall|j: int| 0 <= j < all.len() implies super::beside_rows::is_written(
         cols,
         by,
@@ -254,10 +338,123 @@ proof fn check_eventstats(cols: Layout, of: Stage, items: Seq<Item>)
     hide(super::beside_rows::told_beside);
     hide(said_again);
     hide(is_plain_item);
-    reveal(super::beside_rows::told_eventstats);
+    reveal(super::beside_rows::told_besides);
     lemma_items(items);
-    lemma_told_groups(cols, all_asked(items));
+    lemma_keyed_groups(cols, all_asked(items));
     lemma_told_beside(cols, all_asked(items));
+}
+
+/// `streamstats count, values(a) as b by h` of events, in a known order, with `current=f` too.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn check_streamstats(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
+    requires
+        of.name@ == "streamstats"@,
+        of.options@.len() == 0 || of.options@.len() == 1 && of.options@[0].name@ == "current"@
+            && !of.options@[0].joins && of.options@[0].value@ == "f"@,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_count(items[0]),
+        is_values(items[1]),
+        cols.known == Map::<Text, super::table::Column>::empty(),
+        cols.elements == Map::<Text, Text>::empty(),
+        !cols.closed,
+        order is By,
+    ensures
+        told_stage(cols, of),
+        runs_for(order, of),
+        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(
+            of.options@.len() == 0,
+            0,
+        ),
+{
+    hide(super::beside_rows::told_beside);
+    hide(said_again);
+    hide(is_plain_item);
+    reveal(super::beside_rows::told_besides);
+    reveal_strlit("eventstats");
+    reveal_strlit("streamstats");
+    reveal_strlit("t");
+    reveal_strlit("true");
+    reveal_strlit("1");
+    reveal_strlit("f");
+    reveal_strlit("allnum");
+    reveal_strlit("current");
+    reveal_strlit("global");
+    reveal_strlit("window");
+    assert(super::beside_seen::stream_options()[1] == "current"@);
+    if of.options@.len() == 1 {
+        assert(of.options@[0].name@ == "current"@);
+        assert(option(of, "current"@) == Some("f"@));
+    }
+    assert(option(of, "allnum"@) is None);
+    assert(option(of, "global"@) is None);
+    assert(option(of, "window"@) is None);
+    lemma_items(items);
+    lemma_keyed_groups(cols, all_asked(items));
+    lemma_told_beside(cols, all_asked(items));
+}
+
+/// `streamstats window=2 count` is said of too: the last rows of the table, of any key.
+#[verifier::spinoff_prover]
+proof fn check_window(of: Stage)
+    requires
+        of.name@ == "streamstats"@,
+        of.options@.len() == 1 && of.options@[0].name@ == "window"@ && !of.options@[0].joins
+            && of.options@[0].value@ == "2"@,
+    ensures
+        super::beside_seen::is_beside_stage(of),
+        super::beside_seen::seen_of(of) == super::beside_seen::Seen::UpTo(true, 2),
+        super::beside_seen::is_short(super::beside_seen::seen_of(of)),
+{
+    reveal_strlit("eventstats");
+    reveal_strlit("streamstats");
+    reveal_strlit("allnum");
+    reveal_strlit("current");
+    reveal_strlit("global");
+    reveal_strlit("window");
+    reveal_strlit("2");
+    assert(super::beside_seen::stream_options()[3] == "window"@);
+    assert(of.options@[0].name@ == "window"@);
+    assert(option(of, "window"@) == Some("2"@));
+    assert("window"@[0] != "global"@[0]);
+    assert(option(of, "allnum"@) is None);
+    assert(option(of, "global"@) is None);
+    assert(option(of, "current"@) is None);
+    let t = "2"@;
+    assert(t =~= seq!['2']);
+    reveal_with_fuel(digits_value, 3);
+    reveal_with_fuel(leading, 3);
+    assert(t.skip(1) =~= Seq::empty());
+    assert(t.drop_last() =~= Seq::empty());
+    assert(leading(t) == 1 && digits_value(t) == 2);
+}
+
+/// Two rows that differ in a field have one order, where the table is the one that is allowed.
+#[verifier::spinoff_prover]
+proof fn check_untied(cols: Layout, rows: Seq<Record>, name: Text)
+    requires
+        rows.len() == 2,
+        super::pins::is_read(name),
+        super::cells::cell(rows[0], name) != super::cells::cell(rows[1], name),
+    ensures
+        super::beside_seen::untied(cols, |g: Ground, f: Flow| f == Flow { rows, cols }),
+{
+    let may = |g: Ground, f: Flow| f == Flow { rows, cols };
+    assert forall|g: Ground, a: Flow, b: Flow, o: Seq<int>|
+        #![trigger may(g, a), may(g, b), is_order(o, a.rows.len())]
+        may(g, a) && may(g, b) && a.cols == cols && b.cols == cols && is_order(o, a.rows.len())
+            && super::beside_alike::rows_alike(
+            b.rows,
+            super::beside_seen::in_places(a.rows, o),
+        ) implies forall|i: int| 0 <= i < o.len() ==> #[trigger] o[i] == i by {
+        assert(super::pins::row_alike(b.rows[0], super::beside_seen::in_places(a.rows, o)[0]));
+        assert(o[0] != o[1]);
+        assert(0 <= o[0] < 2 && 0 <= o[1] < 2);
+    }
 }
 
 /// `min(_time)`, `sum(b)` or `avg(b)`, with a name of its own.
@@ -308,7 +505,7 @@ proof fn lemma_three_groups(cols: Layout, all: Seq<Asked>)
         cols.clock is Own,
         cols.elements == Map::<Text, Text>::empty(),
     ensures
-        told_groups(cols, seq!["h"@], all),
+        keyed_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1) && !said_again(all, 2),
 {
     hide(known);
@@ -342,7 +539,7 @@ proof fn check_numbers(cols: Layout, of: Stage, items: Seq<Item>)
     ensures
         told_stage(cols, of),
 {
-    hide(told_groups);
+    hide(keyed_groups);
     hide(said_again);
     hide(is_plain_item);
     reveal(told_stats);
@@ -369,7 +566,7 @@ proof fn check_spread(cols: Layout, of: Stage, items: Seq<Item>)
     ensures
         told_stage(cols, of),
 {
-    hide(told_groups);
+    hide(keyed_groups);
     hide(said_again);
     hide(is_plain_item);
     reveal(told_stats);
@@ -409,6 +606,83 @@ proof fn lemma_spread_groups(cols: Layout, all: Seq<Asked>)
         !cols.known.contains_key("b"@),
         cols.elements == Map::<Text, Text>::empty(),
     ensures
+        keyed_groups(cols, seq!["h"@], all),
+        !said_again(all, 0) && !said_again(all, 1),
+{
+    hide(known);
+    letters();
+    let by = seq!["h"@];
+    assert(names_of(all) =~= seq!["c"@, "d"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(!(known_of(cols, "b"@).kind is Time));
+}
+
+/// `perc95` and `p50` are percentiles of whole numbers of percent.
+#[verifier::spinoff_prover]
+proof fn lemma_percent_words()
+    ensures
+        percents("perc95"@) == Some(95int),
+        percents("p50"@) == Some(50int),
+        function("perc95"@) is Some && function("perc95"@)->0 is Percentile,
+        function("p50"@) is Some && function("p50"@)->0 is Percentile,
+        function("perc95"@) != function("p50"@),
+{
+    hide(function);
+    reveal_strlit("perc95");
+    reveal_strlit("p50");
+    assert("perc95"@.skip(4) =~= seq!['9', '5']);
+    assert("p50"@.skip(1) =~= seq!['5', '0']);
+    lemma_percents("perc95"@);
+    lemma_percents("p50"@);
+    lemma_two_shares(95, 50);
+}
+
+/// `stats perc95(b) as c, p50(b) as d by h`.
+#[verifier::spinoff_prover]
+proof fn check_shares(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 2,
+        is_of(items[0], "perc95"@, "b"@, "c"@),
+        is_of(items[1], "p50"@, "b"@, "d"@),
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(told_groups);
+    hide(said_again);
+    hide(function);
+    hide(percents);
+    reveal(told_stats);
+    letters();
+    lemma_percent_words();
+    let all = all_asked(items);
+    assert(all[0].name == "c"@ && all[0].of == Of::Field("b"@) && all[0].function is Percentile);
+    assert(all[1].name == "d"@ && all[1].of == Of::Field("b"@) && all[1].function is Percentile);
+    assert(is_plain_item(items[0]) && is_plain_item(items[1]));
+    lemma_share_groups(cols, all);
+}
+
+/// Its groups are said, where `h` and `b` hold no times.
+#[verifier::spinoff_prover]
+proof fn lemma_share_groups(cols: Layout, all: Seq<Asked>)
+    requires
+        all.len() == 2,
+        all[0].name == "c"@ && all[0].function is Percentile && all[0].of == Of::Field("b"@),
+        all[1].name == "d"@ && all[1].function is Percentile && all[1].of == Of::Field("b"@),
+        all[0].function != all[1].function,
+        !cols.known.contains_key("h"@),
+        !cols.known.contains_key("b"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
         told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
@@ -440,7 +714,7 @@ proof fn check_ends(cols: Layout, of: Stage, items: Seq<Item>)
     ensures
         told_stage(cols, of),
 {
-    hide(told_groups);
+    hide(keyed_groups);
     hide(said_again);
     hide(is_plain_item);
     reveal(told_stats);
@@ -480,7 +754,7 @@ proof fn lemma_end_groups(cols: Layout, all: Seq<Asked>)
         cols.clock is Own,
         cols.elements == Map::<Text, Text>::empty(),
     ensures
-        told_groups(cols, seq!["h"@], all),
+        keyed_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
     hide(known);
@@ -533,7 +807,7 @@ proof fn check_turns(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
     assert(names_of(all) =~= seq!["c"@, "d"@]);
     assert(by[0] == "h"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
-    assert(told_groups(cols, by, all));
+    assert(keyed_groups(cols, by, all));
     assert(!said_again(all, 0) && !said_again(all, 1));
     assert(is_plain_item(items[0]) && is_plain_item(items[1]));
     assert(super::counted_turns::by_turn(all[0].function));
@@ -569,7 +843,7 @@ proof fn check_turn_alone(cols: Layout, of: Stage, items: Seq<Item>, order: Runn
     assert(all[1].name == "d"@ && all[1].function is Last && all[1].of == Of::Field("b"@));
     assert(names_of(all) =~= seq!["count"@, "d"@]);
     assert(super::counted_said::counts_always(all[0].function));
-    assert(told_groups(cols, by, all));
+    assert(keyed_groups(cols, by, all));
     assert(!said_again(all, 0) && !said_again(all, 1));
     assert(is_plain_item(items[0]) && is_plain_item(items[1]));
 }
@@ -606,7 +880,7 @@ proof fn check_list(cols: Layout, of: Stage, items: Seq<Item>, order: Running)
     assert(by[0] == "h"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
     assert(super::counted_lists::is_listed(cols, all[0]));
-    assert(told_groups(cols, by, all));
+    assert(keyed_groups(cols, by, all));
     assert(!said_again(all, 0));
     assert(is_plain_item(items[0]));
     assert(super::counted_turns::by_order(all[0].function));
@@ -704,7 +978,7 @@ proof fn check_condition(cols: Layout, of: Stage, items: Seq<Item>, c: Expr)
     assert(names_of(all) =~= seq!["c"@]);
     assert(by[0] == "h"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
-    assert(told_groups(cols, by, all));
+    assert(keyed_groups(cols, by, all));
 }
 
 /// `bin _time span=1h`, and `bin _time span=1d as a`.
@@ -739,7 +1013,7 @@ proof fn check_bin(cols: Layout, of: Stage, words: Seq<Word>, by: Text)
 }
 
 /// `1h` is an hour and `1d` a day.
-proof fn lemma_one_run(by: Text)
+pub(in crate::spl) proof fn lemma_one_run(by: Text)
     requires
         by == seq!['1', 'h'] || by == seq!['1', 'd'],
     ensures

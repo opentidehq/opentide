@@ -20,9 +20,10 @@ use super::counted_rows::{
     lemma_same_members, rows_in_turn,
 };
 use super::counted_said::{
-    asks_told, columns_of, grouped_cols, is_out, is_told, key_column, key_texts, lemma_after_place,
-    lemma_group_cells, lemma_key_texts, lemma_known_cell, lemma_out_row, lemma_same_texts,
-    lemma_texts_add, most_values, rows_at, texts_found, told_groups, well,
+    asks_told, columns_of, grouped_cols, is_out, is_said, is_told, key_column, key_texts,
+    keyed_groups, lemma_after_place, lemma_group_cells, lemma_key_texts, lemma_known_cell,
+    lemma_out_row, lemma_same_texts, lemma_texts_add, most_values, rows_at, texts_found,
+    told_groups, well,
 };
 use super::counted_sums::is_ready;
 use super::counted_turns::{by_order, by_turn, end_told, lemma_end_of_group};
@@ -391,7 +392,7 @@ pub(in crate::spl) proof fn lemma_turned_row(
     row: Record,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         is_texts(by.len())(g.values),
         aggs.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == column_of(asks[j].name),
@@ -498,7 +499,7 @@ pub(in crate::spl) proof fn lemma_row_of_group(
     row: Record,
 ) -> (said: Seq<Value>)
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         is_texts(by.len())(g.values),
         aggs.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == column_of(asks[j].name),
@@ -731,7 +732,7 @@ proof fn lemma_has_all(
     of: Seq<Record>,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         is_row_of_group(s, cols, by, asks, table, g, row, said),
         is_texts(by.len())(g.values),
@@ -769,7 +770,8 @@ proof fn lemma_has_all(
         if by_order(asks[j].function) {
             reveal(gives_of);
         } else {
-            assert(is_told(cols, asks[j]));
+            assert(is_said(cols, asks[j]));
+            assert(super::counted_gives::is_unordered(asks[j].function));
             lemma_gives_bag(s, cols, rows_at(table, g.rows), of, asks[j], one(said[j]));
         }
     }
@@ -902,7 +904,7 @@ proof fn lemma_holds_known(
     of: Seq<Record>,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, to),
         are_out(s, cols, by, asks, table, groups, rows),
         forall|g: int, j: int|
@@ -917,7 +919,7 @@ proof fn lemma_holds_known(
         holds_known(to, of),
 {
     hide(texts_found);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     reveal(holds_known);
     assert forall|i: int, name: Text|
@@ -979,7 +981,7 @@ proof fn lemma_honest_of(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, after: F
 proof fn lemma_layout(cols: Layout, by: Seq<Text>, asks: Seq<Asked>, after: Flow)
     requires
         cols.elements == Map::<Text, Text>::empty(),
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after.cols),
         holds_known(after.cols, after.rows),
     ensures
@@ -1056,7 +1058,7 @@ proof fn lemma_of_key(
     g: int,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         before.to_multiset() == rows_in_turn(table).to_multiset(),
         rows_textual(s, cols, by, table, values),
@@ -1070,7 +1072,7 @@ proof fn lemma_of_key(
 {
     hide(members);
     hide(grouped_cols);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(rows_textual);
     hide(groups_so);
     hide(has_all);
@@ -1124,7 +1126,7 @@ pub(in crate::spl) proof fn lemma_grouped(
 )
     requires
         cols.elements == Map::<Text, Text>::empty(),
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after.cols),
         few_texts(s, cols, asks, before),
         all_ready(s, cols, by, asks, before),
@@ -1152,7 +1154,7 @@ pub(in crate::spl) proof fn lemma_grouped(
     hide(members);
     hide(held_in);
     hide(grouped_cols);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(rows_textual);
     hide(groups_so);
     hide(is_row_of_group);
@@ -1362,7 +1364,7 @@ proof fn lemma_layout_of(
 )
     requires
         cols.elements == Map::<Text, Text>::empty(),
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after.cols),
         few_texts(s, cols, asks, before),
         before.to_multiset() == rows_in_turn(table).to_multiset(),
@@ -1376,7 +1378,7 @@ proof fn lemma_layout_of(
         asks_honest(cols, asks, after),
 {
     hide(grouped_cols);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(groups_so);
     hide(is_row_of_group);
     hide(groups_layout);
@@ -1559,7 +1561,7 @@ proof fn lemma_some_shown(
     said: Seq<Value>,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         by.len() == 0,
         is_row_of_group(s, cols, by, asks, table, g, row, said),
     ensures

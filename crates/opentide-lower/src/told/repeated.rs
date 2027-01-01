@@ -1048,7 +1048,7 @@ proof fn lemma_by_one(order: Seq<By>, a: Key, b: Key)
 
 /// The values in the order they are read: the same ones, and in order where that is by them.
 #[verifier::spinoff_prover]
-proof fn lemma_values_read(
+pub(crate) proof fn lemma_values_read(
     w: World,
     a: means::Aggregate,
     table: Table,

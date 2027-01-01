@@ -9,6 +9,7 @@ use super::cut::count_written;
 #[cfg(verus_keep_ghost)]
 use super::lists::_VERUS_VERIFIED_number_name;
 use super::lists::{casts_of, number_name, spread};
+use super::sources::same_names;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
@@ -404,6 +405,7 @@ fn over_columns(of: &Expand) -> Expand {
         lists,
         limit,
         copied: false,
+        shown: same_names(&of.shown),
     }
 }
 
@@ -544,6 +546,8 @@ impl Kql<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use opentide_core::ByteSpan;
 
     use super::{are_computed_apart, as_hidden, whole_value};
@@ -590,6 +594,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            shown: BTreeSet::new(),
         }
     }
 
