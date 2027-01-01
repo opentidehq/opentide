@@ -386,6 +386,7 @@ pub(super) proof fn lemma_union_typed(cols: meaning::Columns, of: Expr, c: Call)
 
 /// The different values of the two lists that are there are what `meaning`
 /// gives, where the two read them alike.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_union_value(a: Value, b: Value)
     requires
         agrees_union(a, b),
