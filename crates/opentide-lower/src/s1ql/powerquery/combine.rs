@@ -34,7 +34,7 @@ use super::lookup_read_told::{
     answers_texts, choose_first, lemma_called_worth, lemma_chosen_worth, lemma_cidr_predicate,
     lemma_dressed_worth, lemma_exact_reads, lemma_get_comes, lemma_glob_reads, lemma_int_comes,
     lemma_made_whole, lemma_open_text, lemma_passed_read, lemma_plain_functions, lemma_split_comes,
-    lemma_text_cast, lemma_truth_one, lemma_whole_predicate, loose_run, op_reads, text_asked,
+    lemma_truth_one, lemma_whole_predicate, loose_run, op_reads, text_asked,
 };
 #[cfg(verus_keep_ghost)]
 use super::lookup_told::{
