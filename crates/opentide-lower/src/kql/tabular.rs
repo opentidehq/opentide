@@ -14,11 +14,15 @@ use super::distinct::lemma_distinct;
 #[cfg(verus_keep_ghost)]
 use super::frame::known;
 #[cfg(verus_keep_ghost)]
+use super::matched::lemma_join_stage;
+#[cfg(verus_keep_ghost)]
 use super::narrowed::lemma_narrowed;
 #[cfg(verus_keep_ghost)]
 use super::renamed::lemma_renamed;
 #[cfg(verus_keep_ghost)]
 use super::sourced::{lemma_pipeline, walks_tabular};
+#[cfg(verus_keep_ghost)]
+use super::spread::lemma_spread;
 #[cfg(verus_keep_ghost)]
 use super::staged::{
     lemma_begun, lemma_eased, lemma_ended, lemma_items_stage, lemma_one_more, lemma_open,
@@ -26,12 +30,15 @@ use super::staged::{
 };
 use super::tree::{Does, Keeps, Stage, Tabular};
 use super::types::{Table, Type};
+#[cfg(verus_keep_ghost)]
+use super::united::lemma_union_stage;
 use super::{Kql, copies};
 use crate::form::{Term, under};
 use crate::words::BoxRows;
 
 mod added;
 pub(in crate::kql) mod asks;
+mod beside;
 mod chosen;
 mod columns;
 mod cut;
@@ -39,6 +46,7 @@ mod distinct;
 mod expand;
 mod grouped;
 mod join;
+mod lists;
 mod narrowed;
 mod parse;
 mod renamed;
@@ -99,8 +107,10 @@ impl Kql<'_> {
         ensures
             walks_stages(ordered, *old(self), table, *final(self), r, of@),
             final(self).s.large().len() >= old(self).s.large().len(),
+        decreases *of, 9nat,
     )]
-    pub(super) fn stages(&mut self, of: &[Stage], table: Table, ordered: bool) -> Table {
+    #[expect(clippy::ptr_arg, reason = "a proof that the walk ends reads the `Vec`")]
+    pub(super) fn stages(&mut self, of: &Vec<Stage>, table: Table, ordered: bool) -> Table {
         let wanted = copies::wanted(of);
         let mut made = table;
         let mut i = 0;
@@ -146,6 +156,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             wanted is None ==> walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+        decreases *of, 8nat,
     )]
     fn one_stage(
         &mut self,
@@ -196,6 +207,7 @@ impl Kql<'_> {
     #[verus_spec(r =>
         ensures
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+        decreases *of, 7nat,
     )]
     pub(super) fn stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
@@ -281,7 +293,7 @@ impl Kql<'_> {
         }
     }
 
-    /// A stage that counts, cuts or orders rows.
+    /// A stage that counts, cuts or orders rows, or has those of other tables too.
     #[verus_spec(r =>
         requires
             !(of.is is Extend),
@@ -294,6 +306,11 @@ impl Kql<'_> {
             !(of.is is Render),
         ensures
             walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+        decreases *of, 6nat,
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each stage, half of them its proof"
     )]
     fn rows_stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
         proof_decl! { let ghost was = table; }
@@ -349,6 +366,36 @@ impl Kql<'_> {
                 proof! { lemma_walked(ordered, *old(self), was, *self, r, *of); }
                 r
             }
+            Does::Union(union) => {
+                let r = self.union(union, Some(table), at);
+                proof! {
+                    lemma_union_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Join(join) => {
+                let r = self.joined(table, join, at);
+                proof! {
+                    lemma_join_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Expand(expand) => {
+                let Some(pairs) = lists::lists_by_name(&table, expand) else {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                };
+                let then = lists::casts_of(self.s.followed(), expand, &pairs);
+                let r = lists::spread(table, expand, pairs, then);
+                proof! {
+                    lemma_spread(*self, was, r, *expand, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
             Does::Sort(_) if !ordered => {
                 self.s.leave_out(at, NO_ORDER);
                 proof! {
@@ -378,7 +425,7 @@ impl Kql<'_> {
     }
 
     /// Every stage that is not proved yet.
-    // unproved(pending #5243): the stages that aggregate or join, and what is not covered of the rest
+    // unproved(pending #5243): the stages that aggregate or spread, and what is not covered of the rest
     #[verus_verify(external_body)]
     fn other_stage(&mut self, of: &Stage, table: Table) -> Table {
         let at = of.at;

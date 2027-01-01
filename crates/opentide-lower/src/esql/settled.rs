@@ -64,7 +64,7 @@ pub(super) open spec fn settles(of: Term, r: Term, alone: bool) -> bool {
 }
 
 /// What the first of such a list is.
-spec fn first_in(v: Value) -> Value {
+pub(super) open spec fn first_in(v: Value) -> Value {
     if v matches Value::List(items) && items.len() > 0 {
         v->List_0[0]
     } else {
@@ -162,7 +162,7 @@ proof fn lemma_choose_either(
 }
 
 /// What a column holds of such a list, by how many values it has.
-proof fn lemma_held_of(v: Value)
+pub(super) proof fn lemma_held_of(v: Value)
     requires
         plain_items(v),
     ensures

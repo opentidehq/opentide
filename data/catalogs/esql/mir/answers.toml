@@ -360,6 +360,20 @@ source = "Elasticsearch 9.5.6 (`Round.java`, `Ceil.java`, `Floor.java`): ROUND o
 
 [[row]]
 of = "operator"
+names = ["to_long_date"]
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "cast", "args": [{"element": "v"}], "to": "string"}, "op": "regex", "values": [{"const": "[^.]*([.][0-9]{1,3})?Z"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "int", "unit": "1ms", "fraction": "floor"}]], "else": {"box": "TO_LONG", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "Elasticsearch 9.5.6: TO_LONG of a column of dates counts the milliseconds since 1970; a time with more digits than those is of a date_nanos, whose nanoseconds are a box"
+
+[[row]]
+of = "operator"
+names = ["to_double_date"]
+term = '{"call": "list_map", "args": [{"arg": 0}], "as": "v", "do": {"choose": [[{"test": {"call": "cast", "args": [{"element": "v"}], "to": "string"}, "op": "regex", "values": [{"const": "[^.]*([.][0-9]{1,3})?Z"}], "dialect": "re2", "span": "whole", "case": "exact", "missing": false}, {"call": "cast", "args": [{"element": "v"}], "to": "real", "unit": "1ms"}]], "else": {"box": "TO_DOUBLE", "args": [{"element": "v"}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}}'
+status = "measured"
+source = "Elasticsearch 9.5.6: TO_DOUBLE of a column of dates counts the milliseconds since 1970; a time with more digits than those is of a date_nanos, whose nanoseconds are a box"
+
+[[row]]
+of = "operator"
 names = ["round_double"]
 term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"call": "round", "args": [{"arg": 0}], "half": "away"}], "to": "real"}, {"call": "add", "args": [{"arg": 0}, {"const": 0}]}]}'
 status = "measured"

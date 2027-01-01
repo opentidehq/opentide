@@ -152,6 +152,10 @@ pub(super) ghost struct Asked {
     /// The columns of each table that the catalogue publishes, with their
     /// types; none of a table it does not know, or knows only in part.
     pub(super) catalog: spec_fn(Text) -> Option<Seq<(Text, Type)>>,
+    /// Of a table that the catalogue does not know in full, the columns it does
+    /// have for it: none for a table nobody published. `None` of a name that is
+    /// no one table: a parser's, or one with `*`.
+    pub(super) listed: spec_fn(Text) -> Option<Seq<(Text, Type)>>,
     /// The columns of an event that are the module's own, by their names in
     /// KQL ("fields": `TimeGenerated`, or `Timestamp` in advanced hunting, is
     /// `$time`, `Type` is `$source`).
@@ -159,6 +163,10 @@ pub(super) ghost struct Asked {
     /// The names that the query, or who reads its rows, writes. What a column
     /// of another name holds nobody can tell.
     pub(super) names: vstd::set::Set<Text>,
+    /// The same names, one after the other.
+    pub(super) spelled: Seq<Text>,
+    /// The table that each `let` of one stands for, by where the query writes it.
+    pub(super) lets: Map<int, Tabular>,
 }
 
 /// One row of a side of a `join`, with what is known of its columns.

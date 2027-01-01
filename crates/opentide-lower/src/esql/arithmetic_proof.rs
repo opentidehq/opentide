@@ -3303,6 +3303,7 @@ proof fn lemma_over_types(
 
 /// The same of one step of a chain.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(30)]
 proof fn lemma_over_chain(
     l: Lower<'_>,
     left: Val,
@@ -3325,6 +3326,7 @@ proof fn lemma_over_chain(
     ensures
         gives_chain(l, r, e, m + 1, stands),
 {
+    hide(quotient_claim);
     if l.aggs is None && typed(cols_of(l.env), e) {
         lemma_over_types(l, left, rv, e, m, next, stands);
     }

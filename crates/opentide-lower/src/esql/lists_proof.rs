@@ -50,12 +50,15 @@ use super::fits::{
     agrees_furthest, agrees_list_functions, agrees_list_types, agrees_slice, agrees_sort,
     agrees_union, calls, cols_of, column_in, const_of, covered, deduplicated, fits, fits_64,
     fixed_order, gives_call, gives_each, gives_expr, has_code, int_of, keeps, mapping_of,
-    meaning_boxes, opened_order, shaped, steady, text_of, typed, whole_literal, written_only,
+    meaning_boxes, opened_order, plain_values, shaped, steady, text_of, typed, whole_literal,
+    written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
 use super::once::{held_as, lemma_held, once_name, premises};
+#[cfg(verus_keep_ghost)]
+use super::settled::{lemma_held_of, plain_items, settles};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
     function_names, lemma_argument, lemma_call_value, lemma_choose_one, lemma_two_to,
@@ -383,6 +386,7 @@ pub(super) proof fn lemma_union_typed(cols: meaning::Columns, of: Expr, c: Call)
 
 /// The different values of the two lists that are there are what `meaning`
 /// gives, where the two read them alike.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_union_value(a: Value, b: Value)
     requires
         agrees_union(a, b),
@@ -390,7 +394,8 @@ pub(super) proof fn lemma_union_value(a: Value, b: Value)
         ({
             let all = present(seq![a, b].map_values(|v: Value| listed(v)).flatten());
             &&& fits_64(different(all).len() as int)
-            &&& nothing_if_empty(different(all)) == meaning::union_of(a, b)
+            &&& plain_items(Value::List(different(all)))
+            &&& meaning::held(Value::List(different(all))) == meaning::union_of(a, b)
         }),
 {
     let pred = |v: Value| !(v is Missing);
@@ -426,17 +431,10 @@ pub(super) proof fn lemma_union_value(a: Value, b: Value)
     }
     assert(all =~= kept);
     let d = different(kept);
-    if there(a) || there(b) {
-        // The one that is there leaves a value at least, and not one only.
-        assert(kept.len() > 0);
-        lemma_different_len(kept);
-        assert(d.len() != 1);
-        assert(meaning::held(Value::List(d)) == Value::List(d)) by {
-            assert(opentide_semantics::value::one(Value::List(d)) == Value::List(d));
-        }
-    } else {
-        assert(d.len() == 0);
-    }
+    assert(plain_values(kept));
+    lemma_different_in(kept);
+    assert(plain_values(d));
+    lemma_held_of(Value::List(d));
 }
 
 /// What is there has a value to keep.
@@ -486,6 +484,93 @@ pub(super) proof fn lemma_different_len(items: Seq<Value>)
     }
 }
 
+/// Each of the different ones of some is one of them.
+proof fn lemma_different_in(items: Seq<Value>)
+    requires
+        plain_values(items),
+    ensures
+        plain_values(different(items)),
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        let rest = items.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies !((#[trigger] rest[i]) is List) && !(
+        rest[i] is Missing) by {
+            assert(rest[i] == items[i]);
+        }
+        lemma_different_in(rest);
+        assert(!(items[items.len() - 1] is List) && !(items[items.len() - 1] is Missing));
+    }
+}
+
+/// What is put in its place is one value more.
+proof fn lemma_placed_in(items: Seq<Value>, x: Value, by: spec_fn(Value, Value) -> Order)
+    requires
+        plain_values(items),
+        !(x is List) && !(x is Missing),
+    ensures
+        placed(items, x, by).len() == items.len() + 1,
+        plain_values(placed(items, x, by)),
+    decreases items.len(),
+{
+    if items.len() > 0 && by(items.last(), x) is After {
+        let rest = items.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies !((#[trigger] rest[i]) is List) && !(
+        rest[i] is Missing) by {
+            assert(rest[i] == items[i]);
+        }
+        assert(!(items[items.len() - 1] is List) && !(items[items.len() - 1] is Missing));
+        lemma_placed_in(rest, x, by);
+    }
+}
+
+/// As many values are sorted as there are, and they stay what they are.
+proof fn lemma_sorted_in(items: Seq<Value>, by: spec_fn(Value, Value) -> Order)
+    requires
+        plain_values(items),
+    ensures
+        sorted(items, by).len() == items.len(),
+        plain_values(sorted(items, by)),
+        items.len() == 1 ==> sorted(items, by) =~= items,
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        let rest = items.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies !((#[trigger] rest[i]) is List) && !(
+        rest[i] is Missing) by {
+            assert(rest[i] == items[i]);
+        }
+        assert(!(items[items.len() - 1] is List) && !(items[items.len() - 1] is Missing));
+        lemma_sorted_in(rest, by);
+        lemma_placed_in(sorted(rest, by), items.last(), by);
+    }
+}
+
+/// What a column holds of the values of a list, in order: those of one value are that value.
+proof fn lemma_sorted_held(v: Value)
+    requires
+        v is Missing || there(v),
+        there(v) ==> plain_values(listed(v)) && fits_64(listed(v).len() as int),
+    ensures
+        ({
+            let by = |a: Value, b: Value| keys(key(a), key(b));
+            let all = Value::List(sorted(listed(v), by));
+            &&& there(v) ==> plain_items(all)
+            &&& there(v) ==> (v matches Value::List(items) ==> all == Value::List(
+                sorted(items, by),
+            ))
+            &&& there(v) && !(v is List) ==> meaning::held(all) == v
+            &&& meaning::held(Value::Missing) is Missing
+        }),
+{
+    lemma_held_of(Value::Missing);
+    if there(v) {
+        let by = |a: Value, b: Value| keys(key(a), key(b));
+        lemma_sorted_in(listed(v), by);
+        lemma_held_of(Value::List(sorted(listed(v), by)));
+    }
+}
+
 /// What the lowering writes of an `MV_UNION`.
 pub(super) struct United {
     pub given: Seq<Val>,
@@ -504,7 +589,7 @@ pub(super) open spec fn united(t: United) -> bool {
         0 <= i < t.now.len() ==> (#[trigger] t.parts[i]).formal() == t.now[i].term.formal()
     &&& made_call(t.all, means::Function::ListConcat, t.parts)
     &&& made_call(t.distinct, means::Function::ListDistinct, seq![t.all])
-    &&& kept_if_some(t.distinct, t.body)
+    &&& settles(t.distinct, t.body, false)
 }
 
 /// `MV_UNION` gives what `meaning` does.
@@ -877,8 +962,7 @@ proof fn lemma_first_kept<T>(items: Seq<T>, keep: spec_fn(T) -> bool)
     assert(head.filter(keep) =~= head);
 }
 
-/// A slice between two places from the start is what `meaning` gives, where it
-/// is not one value alone.
+/// What a column holds of a slice between two places from the start is what `meaning` gives.
 pub(super) proof fn lemma_slice_value(v: Value, start: int, end: int, count: int)
     requires
         0 <= start <= end,
@@ -892,20 +976,27 @@ pub(super) proof fn lemma_slice_value(v: Value, start: int, end: int, count: int
             let from = meaning::between_ends(start, n);
             let to = meaning::between_ends(end + 1, n);
             let made = slice(items, start, Some(count));
-            &&& fits_64(made.len() as int)
-            &&& nothing_if_empty(made) == if from >= to {
+            &&& plain_items(Value::List(made))
+            &&& meaning::held(Value::List(made)) == if from >= to {
                 Value::Missing
+            } else if to - from == 1 {
+                items[from]
             } else {
                 Value::List(items.subrange(from, to))
             }
-            &&& to - from != 1
         }),
 {
     let items = listed(v);
     let n = items.len() as int;
     let from = meaning::between_ends(start, n);
     let to = meaning::between_ends(end + 1, n);
-    assert(slice(items, start, Some(count)) =~= items.subrange(from, to));
+    let made = slice(items, start, Some(count));
+    assert(made =~= items.subrange(from, to));
+    assert forall|i: int| 0 <= i < made.len() implies !((#[trigger] made[i]) is List) && !(
+    made[i] is Missing) by {
+        assert(made[i] == items[from + i]);
+    }
+    lemma_held_of(Value::List(made));
 }
 
 /// What the lowering writes of an `MV_SLICE`.
@@ -944,7 +1035,7 @@ pub(super) open spec fn sliced(
     &&& forall|w: World, at: Scope| #[trigger]
         worth(w, t.length, at, Value::Int(count_of_places(t.start, t.end)))
     &&& made_call(t.sliced, means::Function::Slice, seq![t.now.term, t.first, t.length])
-    &&& kept_if_some(t.sliced, t.body)
+    &&& settles(t.sliced, t.body, false)
 }
 
 /// How many places there are from one to another, as far as they are counted.
@@ -1038,10 +1129,10 @@ proof fn lemma_slice_body(w: World, t: Sliced<'_>, here: Scope, v: Value, got: V
         forall|w: World, at: Scope| #[trigger]
             worth(w, t.length, at, Value::Int(count_of_places(t.start, t.end))),
         made_call(t.sliced, means::Function::Slice, seq![t.now.term, t.first, t.length]),
-        kept_if_some(t.sliced, t.body),
+        settles(t.sliced, t.body, false),
         there(v) ==> ({
             let made = slice(listed(v), t.start, Some(count_of_places(t.start, t.end)));
-            fits_64(made.len() as int) && got == nothing_if_empty(made)
+            plain_items(Value::List(made)) && got == meaning::held(Value::List(made))
         }),
         !there(v) ==> got == Value::Missing,
     ensures
@@ -1072,6 +1163,8 @@ proof fn lemma_slice_body(w: World, t: Sliced<'_>, here: Scope, v: Value, got: V
     if !(v is Missing) {
         assert(!there(v) ==> slice(listed(v), t.start, Some(count)) =~= Seq::empty());
     }
+    assert(plain_items(made));
+    lemma_held_of(made);
 }
 
 /// [`lemma_mv_slice`] where the call is asked.
@@ -1246,8 +1339,8 @@ pub(super) proof fn lemma_sort_meant(q: Asked, of: Expr, c: Call)
                 meaning::call_box(q, c, args)
             } else {
                 match v {
-                    Value::List(items) => Value::List(
-                        sorted(items, |a: Value, b: Value| keys(key(a), key(b))),
+                    Value::List(items) => meaning::held(
+                        Value::List(sorted(items, |a: Value, b: Value| keys(key(a), key(b)))),
                     ),
                     v => v,
                 }
@@ -1319,6 +1412,7 @@ pub(super) struct Ordered {
     pub now: Val,
     pub held: Seq<(String, Term)>,
     pub sorted: Term,
+    pub own: Term,
     pub boxed: Term,
     pub why: Option<Unknown>,
     pub body: Term,
@@ -1342,7 +1436,7 @@ pub(super) open spec fn ordered(
     &&& taken.len() == 1 && taken[0].formal() == t.now.term.formal()
     &&& asked.len() == 1 && asked[0].formal() == t.now.term.formal()
     &&& made_call(t.sorted, means::Function::ListSort, taken)
-    &&& plainly(t.sorted.formal()) && const_of(t.sorted) is None && column_in(t.sorted) is None
+    &&& settles(t.sorted, t.own, t.now.one)
     &&& plainly(t.boxed.formal()) && const_of(t.boxed) is None && column_in(t.boxed) is None
     &&& forall|x: means::Term| #[trigger]
         says_term(t.boxed.formal(), x) ==> asks(x, "MV_SORT"@, asked)
@@ -1354,7 +1448,7 @@ pub(super) open spec fn ordered(
                 says_term(t.body.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
                     of,
                     why,
-                    t.sorted.formal(),
+                    t.own.formal(),
                     t.boxed.formal(),
                 ))
         },
@@ -1363,7 +1457,7 @@ pub(super) open spec fn ordered(
             &&& t.body == if t.now.ty is Ip || t.now.ty is Version {
                 t.boxed
             } else {
-                t.sorted
+                t.own
             }
         },
     }
@@ -1498,16 +1592,17 @@ proof fn lemma_mv_sort_at(
         assert(worth(w, seq![t.now][0].term, here, seq![v][0]));
         assert(worth(w, taken[0], here, v));
         assert(worth(w, asked[0], here, v));
-        let own = if v is Missing {
+        let all = if v is Missing {
             Value::Missing
         } else {
             Value::List(sorted(listed(v), |a: Value, b: Value| keys(key(a), key(b))))
         };
+        let own = meaning::held(all);
         assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
             call(w.env, means::Function::ListSort, listed_values, false, inner) == Ok::<
                 Value,
                 Stop,
-            >(own) by {
+            >(all) by {
             lemma_sort_call(w.env, v, inner);
         }
         assert forall|i: int| 0 <= i < taken.len() implies worth(
@@ -1516,7 +1611,10 @@ proof fn lemma_mv_sort_at(
             here,
             listed_values[i],
         ) by {}
-        lemma_call_worth(w, t.sorted, means::Function::ListSort, taken, here, listed_values, own);
+        lemma_call_worth(w, t.sorted, means::Function::ListSort, taken, here, listed_values, all);
+        lemma_sorted_held(v);
+        assert(t.now.one ==> !(own is List));
+        assert(worth(w, t.own, here, own));
         let other = answer(w.env, "MV_SORT"@, listed_values);
         assert forall|x: means::Term| #[trigger] says_term(t.boxed.formal(), x) implies gives(
             w,
@@ -1544,7 +1642,7 @@ proof fn lemma_mv_sort_at(
         }
         if let Some(why) = t.why {
             assert(why.name() == meaning::mapping_id(q, c.args@[0]));
-            lemma_open_worth(w, t.body, why, t.sorted, t.boxed, here, got);
+            lemma_open_worth(w, t.body, why, t.own, t.boxed, here, got);
         }
     }
     assert forall|i: int| 0 <= i < seq![t.list].len() implies plainly(

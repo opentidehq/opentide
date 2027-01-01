@@ -643,6 +643,7 @@ pub(in crate::kql) open spec fn is_distinct(
     &&& !to.open
     &&& to.order@.len() == 0
     &&& to.copies.keeps_none()
+    &&& from.split@.len() == 0 ==> to.split@.len() == 0
     &&& exists|keys: Seq<(String, Term)>| #[trigger]
         keys_are(keys, columns) && is_node(
             to.plan.formal(),
@@ -702,7 +703,7 @@ proof fn lemma_out_fits(q: Asked, t: Tabled, star: bool, of: Seq<Item>, u: Table
 }
 
 /// A column by its name gives what the row has there.
-proof fn lemma_field_here(w: World, name: Text, at: Scope)
+pub(in crate::kql) proof fn lemma_field_here(w: World, name: Text, at: Scope)
     ensures
         term_gives(w, means_as::Term::Field(name, None), at, one(column(Value::Map(at.row), name))),
 {
