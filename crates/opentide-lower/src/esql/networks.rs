@@ -7,9 +7,9 @@
 //! a network of IPv6 that has addresses of IPv4 (`::/0`, `::ffff:0:0/96`), every address but
 //! those of IPv4.
 
-use opentide_esql::reading::Expr;
 #[cfg(verus_keep_ghost)]
-use opentide_esql::reading::{Call, Says};
+use opentide_esql::reading::Call;
+use opentide_esql::reading::{Expr, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -120,7 +120,8 @@ pub(super) open spec fn agrees_networks(q: Asked, of: Expr) -> bool {
             t,
             vs,
         )
-        &&& answer(q.env, meaning::upper(c.name@), vs) == meaning::value(q, of)
+        &&& !meaning::computes_network(c.args@) ==> answer(q.env, meaning::upper(c.name@), vs)
+            == meaning::value(q, of)
     })
 }
 
@@ -132,7 +133,7 @@ pub(super) open spec fn agrees_network_types(cols: meaning::Columns, of: Expr) -
         0 <= i < c.args@.len() ==> !(meaning::type_of(cols, #[trigger] c.args@[i]) is Null))
 }
 
-/// What the meaning makes of the call.
+/// What the meaning makes of the call, with networks that the query writes.
 #[verifier::spinoff_prover]
 proof fn lemma_networks_meant(q: Asked, of: Expr, c: Call)
     requires
@@ -140,6 +141,7 @@ proof fn lemma_networks_meant(q: Asked, of: Expr, c: Call)
         c.kind is Scalar,
         asks_networks(c.name@, c.args@.len()),
         plain_function(c.name@),
+        !meaning::computes_network(c.args@),
     ensures
         meaning::value(q, of) == meaning::as_value(
             row_truth(
@@ -149,6 +151,26 @@ proof fn lemma_networks_meant(q: Asked, of: Expr, c: Call)
                 meaning::row_of("function"@, c.name@),
                 meaning::values_to(q, of, c.args@.len()),
             ),
+        ),
+{
+    lemma_cidr();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+}
+
+/// What the meaning makes of the call with a network that the query computes.
+#[verifier::spinoff_prover]
+proof fn lemma_networks_asked(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.kind is Scalar,
+        asks_networks(c.name@, c.args@.len()),
+        meaning::computes_network(c.args@),
+    ensures
+        meaning::value(q, of) == answer(
+            q.env,
+            meaning::upper(c.name@),
+            meaning::values_to(q, of, c.args@.len()),
         ),
 {
     lemma_cidr();
@@ -309,6 +331,7 @@ proof fn lemma_networks(
     requires
         asks_networks("cidr_match"@, args.len()),
         plain_function("cidr_match"@),
+        !meaning::computes_network(args),
         gives_each(l, given, args, stands),
         forall|i: int| 0 <= i < args.len() ==> !written_only(#[trigger] args[i]),
         forall|w: World, at: Scope, vs: Seq<Value>| #[trigger]
@@ -464,6 +487,13 @@ pub(super) proof fn lemma_networks_box(
                 reveal_with_fuel(everywhere, 1);
             }
             reveal(agrees_networks);
+            if meaning::computes_network(args) {
+                let c = match of.says {
+                    Says::Call(c) => c,
+                    _ => arbitrary(),
+                };
+                lemma_networks_asked(q, of, c);
+            }
         }
         if l.aggs is None && typed(cols, of) {
             reveal_with_fuel(meaning::type_of, 1);
@@ -604,11 +634,12 @@ fn blocks(own: String) -> Vec<Val> {
 impl Lower<'_> {
     /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
     /// network leaves the answer unknown. `None` for a network that only the engine
-    /// reads, `fe80::1%eth0`.
+    /// reads, `fe80::1%eth0`, which [`Lower::reads_networks`] has told.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
             asks_networks("cidr_match"@, args@.len()),
+            !meaning::computes_network(args@),
         ensures
             keeps(*old(self), *final(self)),
             all_proved(args@) && (forall|i: int| 0 <= i < args@.len() ==> !written_only(#[trigger] args@[i])) ==> (r matches Some(v) ==> gives_scalars(
@@ -640,6 +671,7 @@ impl Lower<'_> {
                 values@.len() == args@.len(),
                 values@ == all,
                 asks_networks("cidr_match"@, args@.len()),
+                !meaning::computes_network(args@),
                 keeps(*old(self), *self),
                 ready ==> gives_each(*old(self), all, args@, stands),
                 ready ==> forall|k: int| 0 <= k < args@.len() ==> !written_only(#[trigger] args@[k]),
@@ -720,21 +752,32 @@ impl Lower<'_> {
         Some(r)
     }
 
-    /// Whether a module reads each network that the query writes. It is told before the arguments
-    /// are lowered, as [`Lower::writes_enough`] is.
-    #[verus_verify]
+    /// Whether the query writes each network, and a module reads it. Of one that is computed no
+    /// module knows the addresses of IPv6 that it has for its addresses of IPv4. It is told
+    /// before the arguments are lowered, as [`Lower::writes_enough`] is.
+    #[verus_spec(r =>
+        requires
+            args@.len() > 0,
+        ensures
+            r ==> !meaning::computes_network(args@),
+    )]
     pub(super) fn reads_networks(&self, args: &[Expr]) -> bool {
         let mut i = 1;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                1 <= i,
+                1 <= i <= args@.len(),
+                forall|k: int| 1 <= k < i ==> !meaning::computed_network(#[trigger] args@[k]),
             decreases args@.len() - i,
         ))]
         while i < args.len() {
-            if let Some(text) = self.string(&args[i]) {
-                if !addressed(&as_own(&text)) {
-                    return false;
-                }
+            let read = match &args[i].says {
+                Says::Text(Some(text)) => addressed(&as_own(text.as_str())),
+                Says::Text(None) | Says::Null => true,
+                Says::List(items) => items.len() != 1,
+                _ => false,
+            };
+            if !read {
+                return false;
             }
             i += 1;
         }

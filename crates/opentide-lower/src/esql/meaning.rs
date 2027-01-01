@@ -83,10 +83,6 @@
 //!   letter, which is right of each other `STATS`. Measured on 9.5.6: `STATS c = COUNT(*)
 //!   WHERE TO_LOWER(s) LIKE "k*"` does not count the Kelvin sign: for the Kelvin sign and
 //!   the long s.
-//! - A network of `CIDR_MATCH` that the query computes, of IPv6 and around addresses of
-//!   IPv4, or of IPv4 beside an event that writes `::ffff:10.0.0.1`: the engine finds the
-//!   address, and this file, which reads what is written, does not. Measured on 9.5.6:
-//!   `CIDR_MATCH(a, CONCAT("::/0", ""))` holds of `10.0.0.1`.
 //! - A column that an `EVAL` gave a constant stands for the constant
 //!   (`PropagateEvalFoldables.java`), and only one of type `null` is seen to be
 //!   one: for a null, under a `NOT`. (`EVAL f = false | WHERE TO_LOWER(s) IN
@@ -2500,6 +2496,24 @@ pub open spec fn log(q: Asked, c: Call, args: Seq<Value>) -> Value {
     }
 }
 
+/// Whether an argument of `CIDR_MATCH` is a network that the query computes or reads. A list of
+/// several is none: the function gives null for it.
+pub open spec fn computed_network(of: Expr) -> bool {
+    match of.says {
+        Says::Null | Says::Text(_) => false,
+        Says::List(items) => items@.len() == 1,
+        _ => true,
+    }
+}
+
+/// Whether `CIDR_MATCH` has such a network, and then the engine is asked. An address of IPv4 and
+/// the one of IPv6 that it maps to are one to it, and so are their networks: `CIDR_MATCH(a,
+/// CONCAT("::/0", ""))` holds of `10.0.0.1`, and with `EVAL w = "10.0.0.0/8"`, `CIDR_MATCH(a, w)`
+/// of `::ffff:10.1.2.3`.
+pub open spec fn computes_network(args: Seq<Expr>) -> bool {
+    exists|i: int| 1 <= i < args.len() && computed_network(#[trigger] args[i])
+}
+
 /// The functions that round: `CEIL`, `FLOOR` and `ROUND`.
 pub open spec fn rounds(name: Text) -> bool {
     name == "ceil"@ || name == "floor"@ || name == "round"@
@@ -3331,7 +3345,11 @@ pub open spec fn called(
         // Each value is in the type of the call, as those of a `CASE` are.
         case_value(call_of(name, types), of_row(q, "function"@, name, args))
     } else if has_row(name) {
-        of_row(q, row_with(name, t).0, row_with(name, t).1, args)
+        if name == "cidr_match"@ && computes_network(c.args@) {
+            call_box(q, c, args)
+        } else {
+            of_row(q, row_with(name, t).0, row_with(name, t).1, args)
+        }
     } else if name == "log"@ {
         log(q, c, args)
     } else if name == "greatest"@ || name == "least"@ {
