@@ -312,7 +312,7 @@ pub(in crate::kql) proof fn lemma_as_list(a: Text, b: Text)
 }
 
 /// Two records in order that have the same under each name are one.
-proof fn lemma_same_cells(a: Record, b: Record)
+pub(in crate::kql) proof fn lemma_same_cells(a: Record, b: Record)
     requires
         in_order(a),
         in_order(b),
@@ -1029,7 +1029,7 @@ proof fn lemma_rows_come(n: nat, f: spec_fn(int) -> Fate<Seq<Record>>)
 }
 
 /// Where each of some rows stops as another does, all of them do.
-proof fn lemma_same_stop(
+pub(in crate::kql) proof fn lemma_same_stop(
     n: nat,
     f: spec_fn(int) -> Fate<Seq<Record>>,
     g: spec_fn(int) -> Fate<Seq<Record>>,
@@ -1055,7 +1055,11 @@ proof fn lemma_same_stop(
 }
 
 /// Whether a row was left out, or gives the one that has its place among the others.
-spec fn comes_as(f: spec_fn(int) -> Fate<Seq<Record>>, all: Seq<Record>, i: int) -> bool {
+pub(in crate::kql) open spec fn comes_as(
+    f: spec_fn(int) -> Fate<Seq<Record>>,
+    all: Seq<Record>,
+    i: int,
+) -> bool {
     ||| f(i) == Err::<Seq<Record>, Stop>(Stop::Row)
     ||| 0 <= came(f, i) < all.len() && f(i) == Ok::<Seq<Record>, Stop>(seq![all[came(f, i)]])
 }
@@ -1079,7 +1083,11 @@ proof fn lemma_comes_still(
 }
 
 /// Rows that each give one or are left out: which each gives.
-proof fn lemma_came(n: nat, f: spec_fn(int) -> Fate<Seq<Record>>, all: Seq<Record>)
+pub(in crate::kql) proof fn lemma_came(
+    n: nat,
+    f: spec_fn(int) -> Fate<Seq<Record>>,
+    all: Seq<Record>,
+)
     requires
         each_row(n, f) == Ok::<Seq<Record>, Stop>(all),
         forall|i: int| 0 <= i < n ==> ((#[trigger] f(i)) matches Ok(rows) ==> rows.len() == 1),
@@ -1108,7 +1116,7 @@ proof fn lemma_came(n: nat, f: spec_fn(int) -> Fate<Seq<Record>>, all: Seq<Recor
 }
 
 /// What is made of each of those: made of the rows before, a row that was left out stays so.
-proof fn lemma_through(
+pub(in crate::kql) proof fn lemma_through(
     gone: Seq<Text>,
     n: nat,
     f: spec_fn(int) -> Fate<Seq<Record>>,
@@ -1165,12 +1173,12 @@ proof fn lemma_joined(gone: Seq<Text>, n: nat, g: spec_fn(int) -> Fate<Seq<Recor
 }
 
 /// How many rows came before one.
-spec fn came(f: spec_fn(int) -> Fate<Seq<Record>>, i: int) -> int {
+pub(in crate::kql) open spec fn came(f: spec_fn(int) -> Fate<Seq<Record>>, i: int) -> int {
     each_row(i as nat, f)->Ok_0.len() as int
 }
 
 /// What is made of each row where one may be left out first.
-spec fn through(
+pub(in crate::kql) open spec fn through(
     gone: Seq<Text>,
     f: spec_fn(int) -> Fate<Seq<Record>>,
     g: spec_fn(int) -> Fate<Seq<Record>>,

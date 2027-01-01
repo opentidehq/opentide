@@ -24,13 +24,15 @@ use super::joined::numbered;
 use super::named::{fresh, name_by};
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    Rows, boxed, exactly, has_column, refused_table, row_by_row, set_column, set_value, then,
-    with_rows,
+    Rows, as_read, boxed, exactly, has_column, refused_table, row_by_row, set_column, set_value,
+    then, with_rows,
 };
 #[cfg(verus_keep_ghost)]
-use super::shapes::set_columns;
+use super::shapes::{set_columns, shape_step};
 #[cfg(verus_keep_ghost)]
 use super::{after, count_of, on_row, step};
+#[cfg(verus_keep_ghost)]
+use crate::told::applied::less;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, in_order, just};
 #[cfg(verus_keep_ghost)]
@@ -400,13 +402,22 @@ pub(in crate::kql) open spec fn expanded(q: Asked, before: Tabled, s: Stage) -> 
     }
 }
 
-/// The table after the first `n` stages of an `mv-apply`'s pipeline.
+/// The table after the first `n` stages of an `mv-apply`'s pipeline: as of any pipeline, the
+/// rows that [`step`] allows with the columns that [`shape_step`] says. The columns say what
+/// [`merged`] takes of a row, so a column that an `extend` adds has to be among them.
 pub(in crate::kql) open spec fn applied_stages(q: Asked, start: Tabled, s: Stage, n: nat) -> Tabled
     decreases s, 1nat, n,
 {
     match s.is {
         Does::Apply(_, stages, _) => if 0 < n <= stages@.len() {
-            step(q, applied_stages(q, start, s, (n - 1) as nat), stages@[n - 1])
+            let before = applied_stages(q, start, s, (n - 1) as nat);
+            let shape = shape_step(q, before, stages@[n - 1]);
+            Tabled {
+                columns: shape.columns,
+                open: shape.open,
+                stored: shape.stored,
+                ..step(q, before, stages@[n - 1])
+            }
         } else {
             start
         },
@@ -476,6 +487,15 @@ pub(in crate::kql) open spec fn put_columns(
     }
 }
 
+/// Whether a row's column is where one of an `mv-apply`'s lists is kept.
+pub(in crate::kql) open spec fn list_key(before: Tabled, x: Expand) -> spec_fn(Text) -> bool {
+    |key: Text|
+        exists|k: int|
+            0 <= k < x.lists@.len() && (list_name(before, (#[trigger] x.lists@[k]).0) matches Some(
+                name,
+            ) && kept_as(before.stored, name) == key)
+}
+
 /// A row of an `mv-apply`: the row it was applied to, without its lists, with
 /// what its pipeline gave; a null that the pipeline gives is one, also where
 /// the row has a column of the name, as measured (`project i=int(null)`).
@@ -486,14 +506,7 @@ pub(in crate::kql) open spec fn merged(
     row: Record,
     made: Record,
 ) -> Record {
-    let kept = row.filter(
-        |c: (Text, Value)|
-            !(exists|k: int|
-                0 <= k < x.lists@.len() && (list_name(
-                    before,
-                    (#[trigger] x.lists@[k]).0,
-                ) matches Some(name) && kept_as(before.stored, name) == c.0)),
-    );
+    let kept = less(row, list_key(before, x));
     put_columns(
         before,
         sub,
@@ -506,6 +519,17 @@ pub(in crate::kql) open spec fn merged(
         made,
         sub.columns.len(),
     )
+}
+
+/// The rows that an `mv-apply` gives of those that its pipeline made of one row.
+pub(in crate::kql) open spec fn given_back(
+    before: Tabled,
+    x: Expand,
+    made_of: Tabled,
+    row: Record,
+    made: Seq<Record>,
+) -> Seq<Record> {
+    made.map_values(|m: Record| merged(before, x, made_of, row, m))
 }
 
 /// Whether `g` is what an `mv-apply` makes of one row: of the rows it
@@ -532,7 +556,7 @@ pub(in crate::kql) open spec fn applies(
                     &&& g == match h {
                         Err(stop) => Err::<Seq<Record>, Stop>(stop),
                         Ok(made) => Ok::<Seq<Record>, Stop>(
-                            made.map_values(|m: Record| merged(before, x, made_of, row, m)),
+                            given_back(before, x, made_of, row, made),
                         ),
                     }
                 },
@@ -553,7 +577,13 @@ pub(in crate::kql) open spec fn apply_at(
 {
     |i: int, g: Fate<Seq<Record>>|
         exists|sub: Fate<Seq<Record>>, h: Fate<Seq<Record>>| #[trigger]
-            applies(q, t, s, rows[i], sub, h, g)
+            outcomes(sub, h) && applies(q, t, s, rows[i], sub, h, g)
+}
+
+/// Any two outcomes: what [`apply_at`] is asked by. A call of the recursion that it is part of
+/// is no such mark, for a proof outside the recursion can't name that call.
+pub(in crate::kql) open spec fn outcomes(sub: Fate<Seq<Record>>, h: Fate<Seq<Record>>) -> bool {
+    true
 }
 
 /// What `mv-apply` makes of rows, row by row.
@@ -576,7 +606,9 @@ pub(in crate::kql) open spec fn applied(q: Asked, before: Tabled, s: Stage) -> T
             Tabled {
                 columns: applied_columns(before, x, shape),
                 open: before.open || shape.open,
-                may: then(before.may, apply_rows(q, before, s)),
+                // A column that a row lacks and one it has as missing are one to KQL, so the
+                // rows are as it reads them.
+                may: as_read(before.stored, then(before.may, apply_rows(q, before, s))),
                 ..before
             }
         } else {

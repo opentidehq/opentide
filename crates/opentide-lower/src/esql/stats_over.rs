@@ -327,12 +327,14 @@ impl Lower<'_> {
                     name: Title::Name(asked.name.clone()),
                     value: alone,
                     only,
+                    is_filter: field.is_filter,
                 });
                 after.push(Field {
                     at: field.at,
                     name: Title::Name(asked.name),
                     value: to,
                     only: None,
+                    is_filter: false,
                 });
                 proof! {
                     let t = super::stats_over_proof::told_of(self.text@);

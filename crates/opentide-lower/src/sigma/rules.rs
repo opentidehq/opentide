@@ -17,9 +17,13 @@ use super::book::{
     without_a_rule,
 };
 use super::correlation;
+#[cfg(verus_keep_ghost)]
+use super::detection::detections;
 use super::detection::{self, Added};
 #[cfg(verus_keep_ghost)]
 use super::detection::{bare, is_file};
+#[cfg(verus_keep_ghost)]
+use super::holds_no_rule;
 #[cfg(verus_keep_ghost)]
 use super::names::files_of;
 use super::names::{Names, filters, nones};
@@ -221,11 +225,13 @@ pub(super) open spec fn goes_on(
 ///
 /// # Errors
 ///
-/// When it has no rule, or its text is too long.
+/// When it has no rule, or [`Refused::Long`] where there is no module of it.
 #[verus_spec(r =>
     requires
         s.named().len() == 0,
     ensures
+        r matches Err(why) ==> why is Empty || why is Long,
+        r matches Err(why) ==> why is Empty ==> holds_no_rule(own),
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> if is_alone(own.documents@) {
             it.module@.plans.dom().contains("main"@) && is_file(
                 it.module@.plans["main"@],
@@ -243,15 +249,39 @@ pub(super) fn file(
     own: File,
     others: Vec<(&str, File)>,
 ) -> Result<Lowered, Refused> {
+    proof_decl! { let ghost given = own; }
     if detection::alone(&own.documents) {
         let mut s = s;
         let filters = filters(&own, &others);
         let all = each_of(&own.documents);
         tell_all(&mut s, left_out(&own.documents, &all, &filters));
-        return detection::rules(s, dialect, &own.documents, &filters);
+        let r = detection::rules(s, dialect, &own.documents, &filters);
+        proof! {
+            if r is Err && r->Err_0 is Empty {
+                broadcast use vstd::seq_lib::group_filter_ensures;
+                assert forall|i: int| 0 <= i < given.documents@.len() implies (
+                #[trigger] given.documents@[i]).action is None && given.documents@[i].what is Filter by {
+                    if given.documents@[i].what is Detection {
+                        assert(detections(given.documents@).contains(given.documents@[i]));
+                    }
+                }
+            }
+        }
+        return r;
     }
     let once = once::files(own, others);
-    book(s, dialect, &once.own, &once.others, &once.left)
+    let r = book(s, dialect, &once.own, &once.others, &once.left);
+    proof! {
+        if r is Err && r->Err_0 is Empty {
+            let all = all_documents(once.own, files_of(once.others@));
+            assert forall|i: int| 0 <= i < given.documents@.len() implies (
+            #[trigger] given.documents@[i]).action is None && given.documents@[i].what is Filter by {
+                assert(all[i] == once.own.documents@[i]);
+                assert(!is_own_rule(all, once.own.documents@.len(), i));
+            }
+        }
+    }
+    r
 }
 
 /// The module of a file with a correlation, where each names a rule once. `left` is the places that
@@ -260,6 +290,14 @@ pub(super) fn file(
     requires
         s.named().len() == 0,
     ensures
+        r matches Err(why) ==> why is Empty || why is Long,
+        // `Empty` where no document of the file is a rule that is lowered by itself.
+        r matches Err(why) ==> why is Empty ==> forall|n: int|
+            !#[trigger] is_own_rule(
+                all_documents(*own, files_of(others@)),
+                own.documents@.len(),
+                n,
+            ),
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> is_book(
             it.module@,
             dialect,
@@ -300,6 +338,22 @@ fn book(
         let ghost had = s.named();
     }
     let Some(main) = detection::joined(plans) else {
+        proof! {
+            assert(found.len() == 0);
+            assert forall|n: int|
+                !#[trigger] is_own_rule(
+                    all_documents(*own, files_of(others@)),
+                    own.documents@.len(),
+                    n,
+                ) by {
+                if is_own_rule(docs, own.documents@.len(), n) {
+                    let path = choose|path: Seq<int>| #[trigger]
+                        is_path(docs, path) && path.len() > 0 && found.contains(path[0])
+                            && path.last() == n;
+                    assert(found.contains(path[0]));
+                }
+            }
+        }
         return Err(Refused::Empty);
     };
     tell_all(&mut s, rules.left_out(&own.documents, left));

@@ -1515,7 +1515,7 @@ proof fn lemma_only(
 
 /// A plain aggregate over some rows says what [`is_said`] asks of those that it
 /// reads.
-proof fn lemma_aggregate(
+pub(super) proof fn lemma_aggregate(
     w: World,
     a: means::Aggregate,
     table: Table,

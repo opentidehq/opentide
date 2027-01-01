@@ -25,6 +25,7 @@ use opentide_semantics::value::{Record, Text, Value, column, in_order, one};
 use vstd::prelude::*;
 
 use super::Kql;
+use super::applied_plan::{covers_applied, reads_beyond_row};
 use super::captured::{covers_parse, walks_parse};
 use super::computed::{are_computed, covers_computed};
 use super::counted::covers_count;
@@ -49,6 +50,7 @@ use super::meaning::values::asks;
 use super::meaning::values::type_name;
 use super::meaning::{Asked, Tabled, found, kept_as, outside, test};
 use super::narrowed::covers_fewer;
+use super::picked::beside::{can_pick_beside, covers_beside, picks_beside};
 use super::picked::{covers_picked, picked_by, picks_rows, shown_of};
 use super::projected::{covers_project, walks_project};
 use super::renamed::{covers_rename, lemma_refused, renames};
@@ -56,6 +58,7 @@ use super::scalar::Row;
 use super::sorted::{can_sort, order_is_read};
 use super::sourced::{knows, lemma_knows_on};
 use super::spread::{are_lists, covers_expand};
+use super::starred::is_told_row;
 use super::tabular::picked::can_pick;
 use super::topped::covers_top;
 use super::tree::{Does, Expr, Item, Stage};
@@ -745,9 +748,15 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             t,
             keys@,
             aggs@,
-        ),
+        ) || covers_beside(q, t, keys@, aggs@),
         Does::Where(Some(e)) => covers_where(q, t, e),
-        Does::Search(exact, Some(e)) => super::found_alone::covers_searched(q, t, exact, e),
+        Does::Search(exact, Some(e), called) => super::found_alone::covers_searched(
+            q,
+            t,
+            exact,
+            e,
+            called,
+        ),
         Does::Extend(items) => covers_extend(q, t, items@),
         Does::Project(items) => covers_project(q, t, items@),
         Does::Fewer(keep, of) => covers_fewer(t, of@, keep),
@@ -767,6 +776,10 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
             let y = placed(t, x);
             covers_expand(q, t, y) || covers_computed(q, t, y)
         },
+        Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
+            q.names,
+            stages@,
+        ),
         _ => false,
     }
 }
@@ -1008,7 +1021,8 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
     match of.is {
         Does::Extend(items) => !all_new(items@),
         Does::Project(items) => !all_own(items@),
-        Does::Search(_, Some(asks)) => !(text_alone(asks) matches Some(s) && lone_word(s)),
+        Does::Search(_, Some(asks), called) => !(text_alone(asks) matches Some(s) && lone_word(s))
+            || called is Unsaid || !is_told_row(known(from.columns@), from.open),
         Does::Fewer(_, of) => by_pattern(of@),
         Does::Rename(pairs) => !renames(from.columns@, pairs@),
         Does::Sort(_) => ordered,
@@ -1022,7 +1036,13 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
             items@,
         ),
         Does::Summarize(aggs, keys) => !tells_groups(keys@, aggs@) && !(picks_rows(keys@, aggs@)
-            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@))),
+            && can_pick(from.open, known(from.columns@), picked_by(keys@, aggs@), shown_of(aggs@)))
+            && !(picks_beside(keys@, aggs@) && can_pick_beside(
+            from.open,
+            known(from.columns@),
+            keys@,
+            aggs@,
+        )),
         Does::Expand(x) => !are_lists(known(from.columns@), x) && !are_computed(
             known(from.columns@),
             x,
@@ -1035,7 +1055,8 @@ pub(in crate::kql) open spec fn is_open(ordered: bool, from: Table, of: Stage) -
         | Does::Parse(_)
         | Does::Union(_)
         | Does::Join(_)
-        | Does::Take(..) => false,
+        | Does::Take(..)
+        | Does::Apply(..) => false,
         _ => true,
     }
 }
@@ -1105,6 +1126,7 @@ pub(in crate::kql) proof fn lemma_same_rows(k: Kql, table: Table, after: Kql, of
 }
 
 /// A stage's plan with its place, or a reference to it, gives what the plan does.
+#[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_eased(
     ordered: bool,
     k: Kql,
@@ -1141,6 +1163,10 @@ pub(in crate::kql) proof fn lemma_eased(
     ensures
         walks_stage_by(ordered, k, given, after, to, of),
 {
+    hide(covers_stage);
+    hide(after_stage);
+    hide(carries);
+    hide(stands);
     reveal(walks_stage_by);
     assert forall|q: Asked, w: World, t: Tabled|
         #![trigger at_work(k, given, q, t), sees(q, w)]
@@ -1148,42 +1174,96 @@ pub(in crate::kql) proof fn lemma_eased(
             q.names,
         ) implies carries(k, given, after, to, q, t, after_stage(q, t, of)) by {
         assert(at_work(k, before, q, t));
-        let u = after_stage(q, t, of);
-        assert(carries(k, before, done, bare, q, t, u));
-        if done.work < super::MOST_WORK && done.s.large().len() == k.s.large().len() {
-            assert(at_work(done, bare, q, u));
-            assert(extends(done.s.named(), after.s.named()));
-            lemma_knows_on(done, after, q);
-            if after.s.named() != done.s.named() {
-                assert(after.s.named().last().0 != "main"@);
-                assert forall|i: int| 0 <= i < after.s.named().len() implies (
-                #[trigger] after.s.named()[i]).0 != "main"@ by {
-                    if i < done.s.named().len() {
-                        assert(after.s.named()[i] == done.s.named()[i]);
-                    }
-                }
-                assert forall|i: int, j: int| 0 <= i < j < after.s.named().len() implies (
-                #[trigger] after.s.named()[i]).0 != (#[trigger] after.s.named()[j]).0 by {
+        lemma_eased_at(
+            k,
+            given,
+            before,
+            done,
+            bare,
+            placed,
+            after,
+            to,
+            q,
+            t,
+            after_stage(q, t, of),
+        );
+    }
+}
+
+/// The same at one table.
+pub(in crate::kql) proof fn lemma_eased_at(
+    k: Kql,
+    given: Table,
+    before: Table,
+    done: Kql,
+    bare: Table,
+    placed: Plan,
+    after: Kql,
+    to: Table,
+    q: Asked,
+    t: Tabled,
+    u: Tabled,
+)
+    requires
+        given.copies.keeps_none() ==> before.plan == given.plan && before.columns == given.columns
+            && before.open == given.open && before.copies.keeps_none() && before.order
+            == given.order && before.split == given.split,
+        at_work(k, given, q, t),
+        carries(k, before, done, bare, q, t, u),
+        dressed(placed.formal(), bare.plan.formal()),
+        to.columns == bare.columns,
+        to.open == bare.open,
+        to.copies == bare.copies,
+        to.order == bare.order,
+        typed_split(bare.split@) ==> typed_split(to.split@),
+        done.s.follows() == after.s.follows(),
+        after.s.large().len() >= done.s.large().len(),
+        after.work >= done.work,
+        reads_alike(done, after),
+        to.plan == placed && after.s.named() == done.s.named() || exists|name: Text|
+            !is_named(done.s.named(), name) && name != "main"@ && after.s.named()
+                == done.s.named().push((name, placed.formal())) && #[trigger] refers(
+                to.plan.formal(),
+                name,
+            ),
+    ensures
+        carries(k, given, after, to, q, t, u),
+{
+    assert(at_work(k, before, q, t));
+    assert(carries(k, before, done, bare, q, t, u));
+    if done.work < super::MOST_WORK && done.s.large().len() == k.s.large().len() {
+        assert(at_work(done, bare, q, u));
+        assert(extends(done.s.named(), after.s.named()));
+        lemma_knows_on(done, after, q);
+        if after.s.named() != done.s.named() {
+            assert(after.s.named().last().0 != "main"@);
+            assert forall|i: int| 0 <= i < after.s.named().len() implies (
+            #[trigger] after.s.named()[i]).0 != "main"@ by {
+                if i < done.s.named().len() {
                     assert(after.s.named()[i] == done.s.named()[i]);
-                    if j < done.s.named().len() {
-                        assert(after.s.named()[j] == done.s.named()[j]);
-                    }
+                }
+            }
+            assert forall|i: int, j: int| 0 <= i < j < after.s.named().len() implies (
+            #[trigger] after.s.named()[i]).0 != (#[trigger] after.s.named()[j]).0 by {
+                assert(after.s.named()[i] == done.s.named()[i]);
+                if j < done.s.named().len() {
+                    assert(after.s.named()[j] == done.s.named()[j]);
                 }
             }
         }
-        if had_room(k, after) && stands(k, given, q, t) {
-            assert(had_room(k, done));
-            assert(stands(done, bare, q, u));
-            lemma_placed_plan(placed.formal(), bare.plan.formal(), done.s.named(), q, u);
-            if !(to.plan == placed && after.s.named() == done.s.named()) {
-                let name = choose|name: Text|
-                    !is_named(done.s.named(), name) && name != "main"@ && after.s.named()
-                        == done.s.named().push((name, placed.formal())) && #[trigger] refers(
-                        to.plan.formal(),
-                        name,
-                    );
-                lemma_named_plan(to.plan.formal(), placed.formal(), name, done.s.named(), q, u);
-            }
+    }
+    if had_room(k, after) && stands(k, given, q, t) {
+        assert(had_room(k, done));
+        assert(stands(done, bare, q, u));
+        lemma_placed_plan(placed.formal(), bare.plan.formal(), done.s.named(), q, u);
+        if !(to.plan == placed && after.s.named() == done.s.named()) {
+            let name = choose|name: Text|
+                !is_named(done.s.named(), name) && name != "main"@ && after.s.named()
+                    == done.s.named().push((name, placed.formal())) && #[trigger] refers(
+                    to.plan.formal(),
+                    name,
+                );
+            lemma_named_plan(to.plan.formal(), placed.formal(), name, done.s.named(), q, u);
         }
     }
 }
@@ -1319,7 +1399,7 @@ pub(in crate::kql) proof fn lemma_past_room(
 pub(in crate::kql) open spec fn makes_lists(of: Does) -> bool {
     match of {
         Does::Expand(x) => x.copied,
-        Does::Apply(..) => true,
+        Does::Apply(x, ..) => x.copied,
         _ => false,
     }
 }

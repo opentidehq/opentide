@@ -22,6 +22,19 @@
 #[cfg(verus_keep_ghost)]
 mod abreast;
 mod aggregate;
+#[cfg(verus_keep_ghost)]
+mod applied_last;
+#[cfg(verus_keep_ghost)]
+mod applied_list;
+#[cfg(verus_keep_ghost)]
+mod applied_plan;
+#[cfg(verus_keep_ghost)]
+mod applied_rows;
+#[cfg(verus_keep_ghost)]
+mod applied_sparse;
+mod applied_term;
+#[cfg(verus_keep_ghost)]
+mod applied_where;
 mod arithmetic;
 #[cfg(verus_keep_ghost)]
 mod beside;

@@ -375,6 +375,11 @@ proof fn lemma_covered_call(q: Asked, of: Source, e: Expr, c: Call, t: Tabular)
         !sorts(t.stages@),
         source(q, of) == (Tabled { given: q.given, ..tabled(in_body(q, c), t) }),
 {
+    // What a pipeline covers and gives is the same word on both sides: it is not opened here.
+    hide(covers_tabular);
+    hide(tabled);
+    hide(sorts);
+    hide(same_columns);
     assert(covers_table_call(q, e));
     assert(source(q, of) == tables::called_table(q, e));
 }

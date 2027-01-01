@@ -4,6 +4,10 @@
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::applied_plan::{lemma_beyond_open, lemma_chosen_none, lemma_chosen_stage, walks_chosen};
+#[cfg(verus_keep_ghost)]
+use super::applied_where::is_added;
 use super::convert::as_text;
 #[cfg(verus_keep_ghost)]
 use super::counted::lemma_counted;
@@ -17,6 +21,8 @@ use super::frame::{known, walks_terms};
 use super::matched::lemma_join_stage;
 #[cfg(verus_keep_ghost)]
 use super::narrowed::lemma_narrowed;
+#[cfg(verus_keep_ghost)]
+use super::picked::beside::{Walked, is_walked_beside, lemma_beside};
 #[cfg(verus_keep_ghost)]
 use super::picked::lemma_picked;
 #[cfg(verus_keep_ghost)]
@@ -49,6 +55,7 @@ use lists::_VERUS_VERIFIED_number_name;
 mod added;
 pub(in crate::kql) mod after;
 mod alone;
+mod applied;
 pub(in crate::kql) mod asks;
 mod beside;
 mod chosen;
@@ -65,6 +72,7 @@ mod parse;
 mod parse_regex;
 mod parse_typed;
 pub(in crate::kql) mod picked;
+mod picks_beside;
 mod printed;
 mod renamed;
 mod sources;
@@ -86,6 +94,7 @@ pub(super) struct Item {
 }
 
 /// The column of a `search` that says which table a row is of.
+#[verus_verify]
 pub(super) const TABLE: &str = "$table";
 
 /// The column of the row that a term is, if it is one.
@@ -218,6 +227,48 @@ impl Kql<'_> {
             }
         }
         r
+    }
+
+    /// A `where` or an `extend` of `mv-apply`'s pipeline, as a stage of a query: no stage of
+    /// these comes back here, so the walk of `mv-apply` needs no measure to end.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            unused_variables,
+            reason = "the proof's word for what is said of the walk"
+        )
+    )]
+    #[verus_spec(r =>
+        requires
+            is_added(*of),
+        ensures
+            walks_stage_by(ordered, *old(self), table, *final(self), r, *of),
+    )]
+    pub(super) fn added_stage(&mut self, of: &Stage, table: Table, ordered: bool) -> Table {
+        proof_decl! { let ghost was = table; }
+        match &of.is {
+            Does::Where(predicate) => {
+                let r = self.filtered(table, predicate.as_ref());
+                proof! {
+                    lemma_where_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            Does::Extend(items) if added::are_new(items) => {
+                let r = self.added(table, items);
+                proof! {
+                    lemma_items_stage(*old(self), was, *self, r, *of);
+                    lemma_walked(ordered, *old(self), was, *self, r, *of);
+                }
+                r
+            }
+            _ => {
+                let r = self.other_stage(of, table);
+                proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
+                r
+            }
+        }
     }
 
     /// A stage.
@@ -388,6 +439,16 @@ impl Kql<'_> {
                         }
                         return r;
                     }
+                    if picks_beside::is_picked_beside(&table, keys, aggs) {
+                        let r = self.picks_beside_rows(table, keys, aggs, of);
+                        proof! {
+                            let walked = choose|walked: Walked|
+                                #[trigger] is_walked_beside(*old(self), was, *self, r, keys@, aggs@, walked);
+                            lemma_beside(*old(self), was, *self, *of, walked, r);
+                            lemma_walked(ordered, *old(self), was, *self, r, *of);
+                        }
+                        return r;
+                    }
                     let r = self.other_stage(of, table);
                     proof! { lemma_open(ordered, *old(self), was, *self, r, *of); }
                     return r;
@@ -471,8 +532,8 @@ impl Kql<'_> {
                 }
                 table
             }
-            Does::Search(exact, asks) => {
-                self.search_stage(of, table, *exact, asks.as_ref(), ordered)
+            Does::Search(exact, asks, called) => {
+                self.search_stage(of, table, *exact, asks.as_ref(), called, ordered)
             }
             Does::As(name, number) => {
                 let r = self.named_as(at, name, *number, table);
@@ -485,6 +546,31 @@ impl Kql<'_> {
                     }
                 }
                 r
+            }
+            Does::Apply(lists, stages, _) => {
+                if applied::reads_beyond(&self.names, stages) {
+                    let r = self.other_stage(of, table);
+                    proof! { lemma_beyond_open(ordered, *old(self), was, *self, r, *of); }
+                    return r;
+                }
+                let read = self.ordered;
+                match self.applied_chosen(table, lists, stages, at, read) {
+                    Ok(r) => {
+                        proof! {
+                            assert(walks_chosen(read, *old(self), was, *self, Ok(r), *of));
+                            lemma_chosen_stage(ordered, *old(self), was, *self, Ok(r), r, *of);
+                        }
+                        r
+                    }
+                    Err(table) => {
+                        let r = self.other_stage(of, table);
+                        proof! {
+                            assert(walks_chosen(read, *old(self), was, *old(self), Err(was), *of));
+                            lemma_chosen_none(ordered, *old(self), was, was, *self, r, *of);
+                        }
+                        r
+                    }
+                }
             }
             _ => {
                 let r = self.other_stage(of, table);
@@ -541,10 +627,9 @@ impl Kql<'_> {
                 }
                 self.never_missing(table)
             }
-            Does::Search(exact, predicate) => match predicate {
-                Some(predicate) => self.searched(table, predicate, *exact),
-                None => table,
-            },
+            Does::Search(exact, predicate, called) => {
+                self.any_search_stage(table, predicate.as_ref(), *exact, called, at)
+            }
             Does::Invoke(call) => self.invoked(table, call, at),
             Does::Unread(name, keeps) => {
                 let rows = match keeps {

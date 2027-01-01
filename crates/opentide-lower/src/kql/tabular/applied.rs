@@ -1,0 +1,621 @@
+//! `mv-apply` of one plain column of lists (#5243): the expansions that are proved. What the
+//! proof is said of is in `kql::spread` and `kql::applied_plan`.
+//!
+//! Verus: pending #5243
+
+use opentide_core::ByteSpan;
+use std::collections::BTreeSet;
+use vstd::prelude::*;
+
+use super::columns::reads_all;
+#[cfg(verus_keep_ghost)]
+use crate::kql::applied_plan::{
+    holds_star, names_read_around, reads_beyond_row, stage_reads_beyond,
+};
+#[cfg(verus_keep_ghost)]
+use crate::kql::sourced::names_of_query;
+
+use super::computed::{as_hidden, column_as};
+use super::lists::{casts_of, lists_by_name, spread};
+use crate::esql::value::stored;
+use crate::form::Term;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::kql::Kql;
+#[cfg(verus_keep_ghost)]
+use crate::kql::MOST_WORK;
+#[cfg(verus_keep_ghost)]
+use crate::kql::applied_last::lemma_applied_column_walk;
+#[cfg(verus_keep_ghost)]
+use crate::kql::applied_plan::{
+    covers_applied, covers_applied_in_place, covers_applied_list, lemma_applied_at,
+    lemma_applied_tables, lemma_expands_alike, lemma_stages_ended, walks_chosen,
+};
+#[cfg(verus_keep_ghost)]
+use crate::kql::applied_plan::{is_applied_by, is_applied_column};
+use crate::kql::applied_term::listed_column;
+#[cfg(verus_keep_ghost)]
+use crate::kql::applied_where::{adds_only, is_added};
+#[cfg(verus_keep_ghost)]
+use crate::kql::beside::lemma_found_has;
+#[cfg(verus_keep_ghost)]
+use crate::kql::cast::{are_casts, casts_in};
+#[cfg(verus_keep_ghost)]
+use crate::kql::computed::{all_hidden, as_list, hides_as, lemma_as_list};
+#[cfg(verus_keep_ghost)]
+use crate::kql::frame::known;
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::expanded::{applied, expanded};
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::{Asked, Tabled};
+#[cfg(verus_keep_ghost)]
+use crate::kql::sorted::order_is_read;
+#[cfg(verus_keep_ghost)]
+use crate::kql::spread::{are_lists, are_pairs, lemma_spread, list_of, makes, name_of};
+#[cfg(verus_keep_ghost)]
+use crate::kql::staged::{at_work, carries, lemma_eased_at, sees};
+#[cfg(verus_keep_ghost)]
+use crate::kql::staged::{
+    lemma_eased, lemma_no_stage, lemma_one_more, lemma_walked, so_far, walks_first, walks_stage,
+    walks_stages,
+};
+use crate::kql::tree::Stands;
+use crate::kql::tree::{Does, Expand, Expr, Gives, Item, Says, Stage};
+use crate::kql::types::{Table, Type};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_term;
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed_term};
+#[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+
+/// The column's list is set in a column of its own, as the computed lists are, the expansion
+/// reads that, and it goes again.
+#[verus_verify]
+#[verus_spec(r =>
+    requires
+        of.lists@.len() == 1,
+        of.lists@[0].0.gives is Unnamed,
+        of.lists@[0].1 is None,
+        of.index is None,
+        of.limit is None,
+        list_of(of.lists@[0].0) == Some(name@),
+        forall|x: means::Term| #[trigger] says_term(read.formal(), x) ==> x == means::Term::Field(
+            name@,
+            None,
+        ),
+    ensures
+        forall|rows: RowsSay| table.copies.keeps_none() && table.order@.len() == 0
+            ==> #[trigger] is_applied_column(table, r, *of, name@, rows),
+)]
+pub(super) fn applied_column(table: Table, of: &Expand, name: &str, read: Term) -> Table {
+    proof_decl! { let ghost was = table; }
+    let item = &of.lists[0].0;
+    let lists = vec![(column_as(item, name, &as_hidden(name)), None)];
+    let over = Expand {
+        as_arrays: of.as_arrays,
+        index: None,
+        lists,
+        limit: None,
+        copied: of.copied,
+    };
+    let set = vec![(as_hidden(name), listed_column(read, name))];
+    let pairs = vec![(as_hidden(name), name.to_owned())];
+    let gone = vec![as_hidden(name)];
+    proof_decl! { let ghost (sets, names) = (set@, gone@); }
+    proof! {
+        lemma_as_list(name@, name@);
+        assert(name_of(of.lists@[0].0) == name@);
+        assert(hides_as(*of, 0) == as_list(name@));
+        assert(makes(pairs@[0], over.lists@[0].0));
+        assert(are_pairs(pairs@, over));
+    }
+    let plan = table.plan.map(set);
+    let table = Table { plan, ..table };
+    proof_decl! { let ghost first = table.plan.formal(); }
+    let table = spread(table, &over, pairs, Vec::new(), None);
+    proof_decl! { let ghost second = table.plan.formal(); }
+    let plan = table.plan.without(gone);
+    let r = Table { plan, ..table };
+    proof! {
+        assert forall|rows: RowsSay| was.copies.keeps_none() && was.order@.len() == 0
+            implies #[trigger] is_applied_column(was, r, *of, name@, rows) by {
+            reveal_with_fuel(casts_in, 2);
+            assert(are_casts(Seq::empty(), over, rows, 1));
+            assert(names.map_values(|n: String| n@) =~= all_hidden(*of));
+            assert(is_applied_by(was, r, *of, over, sets, names, first, second, name@, rows));
+        }
+    }
+    r
+}
+
+/// The pairs of the one list of an `mv-apply` that is expanded where it is, as `mv-expand`
+/// expands it: a `dynamic` column that has its lists, under its own name, with no number, no
+/// limit and no type.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(pairs) ==> are_lists(known(table.columns@), *of) && are_pairs(pairs@, *of),
+)]
+pub(super) fn direct_column(table: &Table, of: &Expand) -> Option<Vec<(String, String)>> {
+    if of.lists.len() != 1 || of.lists[0].1.is_some() {
+        return None;
+    }
+    let Gives::Unnamed(Expr {
+        says: Says::Name(one),
+        ..
+    }) = &of.lists[0].0.gives
+    else {
+        return None;
+    };
+    let name = one.text.as_str();
+    if of.index.is_none() && of.limit.is_none() && !table.open && has_as_it_came(table, name) {
+        lists_by_name(table, of)
+    } else {
+        None
+    }
+}
+
+/// Whether a column has its lists and is no copy, under the name that a module has.
+// unproved(pending #5243): the proof takes either answer, so nothing is said of it
+#[verus_verify(external_body)]
+fn has_as_it_came(table: &Table, name: &str) -> bool {
+    table.copies.has_list(name) && table.copies.source(name) == name && stored(name) == name
+}
+
+/// Whether any name of the query is of something that reads the rows around one.
+// unproved(pending #5243): a `BTreeSet<String>` has no view by its texts
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == names_read_around(names_of_query(*names)),
+)]
+fn any_reads_around(names: &BTreeSet<String>) -> bool {
+    names.iter().any(|name| reads_around(name))
+}
+
+/// Whether a condition holds a `*`.
+// unproved(pending #5243): the walk recurs over a `Vec`, whose end is not proved here
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == holds_star(*of),
+)]
+fn has_star(of: &Expr) -> bool {
+    reads_all(of)
+}
+
+/// Whether every item has one name of its own.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (forall|i: int| 0 <= i < items@.len() ==> (#[trigger] items@[i]).gives is Named),
+)]
+fn all_named(items: &[Item]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= items@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] items@[k]).gives is Named,
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        if !matches!(items[i].gives, Gives::Named(..)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether something of these stages reads the elements around one or every column: then the
+/// walk of one element at a time is not that of the stages.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == reads_beyond_row(names_of_query(*names), stages@),
+)]
+pub(in crate::kql) fn reads_beyond(names: &BTreeSet<String>, stages: &[Stage]) -> bool {
+    if any_reads_around(names) {
+        return true;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= stages@.len(),
+            !names_read_around(names_of_query(*names)),
+            forall|k: int| 0 <= k < i ==> !stage_reads_beyond(#[trigger] stages@[k]),
+        decreases stages@.len() - i,
+    ))]
+    while i < stages.len() {
+        let beyond = match &stages[i].is {
+            Does::Where(Some(of)) => has_star(of),
+            Does::Extend(items) => !all_named(items),
+            _ => false,
+        };
+        if beyond {
+            proof! { assert(stage_reads_beyond(stages@[i as int])); }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a name is that of something that reads the rows around one.
+pub(super) fn reads_around(name: &str) -> bool {
+    matches!(name, "prev" | "next") || name.starts_with("row_")
+}
+
+/// Whether the stages do no more than `where` and `extend`.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == adds_only(stages@),
+)]
+fn only_adds(stages: &[Stage]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= stages@.len(),
+            forall|k: int| 0 <= k < i ==> is_added(#[trigger] stages@[k]),
+        decreases stages@.len() - i,
+    ))]
+    while i < stages.len() {
+        if !matches!(stages[i].is, Does::Where(Some(_)) | Does::Extend(_)) {
+            proof! { assert(!is_added(stages@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The name of the one list of such an `mv-apply`, and where the query writes it: a
+/// `dynamic` column of a closed table by its name, which can be set in a column of its own.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some((name, _)) ==> of.lists@.len() == 1 && of.lists@[0].0.gives is Unnamed
+            && of.lists@[0].1 is None && of.index is None && of.limit is None && list_of(
+            of.lists@[0].0,
+        ) == Some(name@),
+        forall|q: Asked, t: Tabled|
+            #![trigger covers_applied_list(q, t, *of)]
+            covers_applied_list(q, t, *of) && t.columns == known(table.columns@) && t.open
+                == table.open && !t.open ==> r is Some,
+)]
+fn own_list<'a>(table: &Table, of: &'a Expand) -> Option<(&'a str, ByteSpan)> {
+    if of.lists.len() != 1 || of.lists[0].1.is_some() || of.index.is_some() || of.limit.is_some() {
+        return None;
+    }
+    if of.as_arrays || of.copied || table.open {
+        return None;
+    }
+    let Gives::Unnamed(e) = &of.lists[0].0.gives else {
+        return None;
+    };
+    let Says::Name(one) = &e.says else {
+        return None;
+    };
+    if !matches!(one.stands, Stands::Nothing) {
+        return None;
+    }
+    let name = one.text.as_str();
+    let is_dynamic = matches!(table.find(name), Some(Type::Dyn));
+    let module_name = stored(name);
+    let hidden = as_hidden(name);
+    let taken = table.find(&hidden).is_some();
+    proof! { lemma_found_has(known(table.columns@), as_list(name@)); }
+    if is_dynamic && same_text(&module_name, name) && !taken {
+        Some((name, e.at))
+    } else {
+        None
+    }
+}
+
+/// Whether two texts are one.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (a@ == b@),
+)]
+fn same_text(a: &String, b: &str) -> bool {
+    let b = b.to_owned();
+    *a == b
+}
+
+#[verus_verify]
+impl Kql<'_> {
+    /// That expansion, by the walk of `mv-expand`.
+    #[verus_spec(r =>
+        requires
+            are_lists(known(table.columns@), *of),
+            are_pairs(pairs@, *of),
+            of.limit is None,
+        ensures
+            forall|s: Stage| (s.is matches Does::Expand(x) && x == *of)
+                ==> #[trigger] walks_stage(*self, table, *self, r, s),
+    )]
+    pub(super) fn applied_in_place(
+        &self,
+        table: Table,
+        of: &Expand,
+        pairs: Vec<(String, String)>,
+    ) -> Table {
+        proof_decl! { let ghost was = table; }
+        let then = casts_of(self.s.followed(), of, &pairs);
+        let r = spread(table, of, pairs, then, None);
+        proof! {
+            assert forall|s: Stage| (s.is matches Does::Expand(x) && x == *of)
+                implies #[trigger] walks_stage(*self, was, *self, r, s) by {
+                lemma_spread(*self, was, r, *of, s);
+            }
+        }
+        r
+    }
+
+    /// The stages of an `mv-apply` that only add: each walked as a stage of a query is, with
+    /// its place, and no order at the end.
+    #[verus_spec(r =>
+        requires
+            adds_only(of@),
+        ensures
+            walks_stages(ordered, *old(self), table, *final(self), r, of@),
+            final(self).s.large().len() >= old(self).s.large().len(),
+    )]
+    pub(super) fn stages_in_place(&mut self, of: &[Stage], table: Table, ordered: bool) -> Table {
+        let mut made = table;
+        let mut i = 0;
+        proof! { lemma_no_stage(ordered, *self, made, of@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                adds_only(of@),
+                i <= of@.len(),
+                self.s.large().len() >= old(self).s.large().len(),
+                walks_first(ordered, *old(self), table, *self, made, of@, i as nat),
+            ensures
+                i == of@.len() || self.work >= MOST_WORK,
+            decreases of@.len() - i,
+        ))]
+        while i < of.len() {
+            // Nothing of such a module is kept, as in `stages`.
+            if self.is_too_much() {
+                break;
+            }
+            let at = self.s.place(of[i].at);
+            proof_decl! { let ghost (was, before) = (*self, made); }
+            // What was too large for a module stays so, whatever a stage does.
+            let large = self.s.take_large();
+            proof_decl! { let ghost clean = *self; }
+            proof! { assert(is_added(of@[i as int])); }
+            let next = self.added_stage(&of[i], made, ordered);
+            proof_decl! { let ghost (done, bare) = (*self, next); }
+            let placed = next.plan.at(at, self.s.via());
+            proof_decl! { let ghost set = placed; }
+            let plan = self.s.eased(placed);
+            made = Table { plan, ..next };
+            proof_decl! { let ghost eased = *self; }
+            self.s.again_large(large);
+            proof! {
+                lemma_eased(ordered, clean, before, before, done, bare, set, eased, made, of@[i as int]);
+                reveal(so_far);
+                lemma_one_more(
+                    ordered, *old(self), table, was, before, clean, eased, *self, made, of@, i as nat,
+                    false,
+                );
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost last = made; }
+        let r = Self::without_order(made);
+        proof! {
+            lemma_stages_ended(ordered, *old(self), table, *self, last, r, of@, i as nat);
+        }
+        r
+    }
+
+    /// `mv-apply` of one plain column of lists that only adds: the expansion in place where
+    /// the column has its lists as it came, from a column of its own where not, and the
+    /// stages. The table is given back where it is none.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the table is moved in, and moved back where it is none"
+    )]
+    #[verus_spec(r =>
+        ensures
+            r matches Err(left) ==> left == table && *final(self) == *old(self),
+            forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@ == stages@)
+                ==> #[trigger] walks_chosen(ordered, *old(self), table, *final(self), r, s),
+    )]
+    pub(super) fn applied_chosen(
+        &mut self,
+        table: Table,
+        of: &Expand,
+        stages: &[Stage],
+        at: ByteSpan,
+        ordered: bool,
+    ) -> Result<Table, Table> {
+        proof_decl! {
+            let ghost (k, from) = (*self, table);
+            let ghost expands = Stage { is: Does::Expand(*of), at };
+        }
+        let found = own_list(&table, of);
+        let adds = only_adds(stages);
+        let Some((name, written)) = (if adds { found } else { None }) else {
+            proof! {
+                assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
+                    == stages@) implies #[trigger] walks_chosen(ordered, k, from, k, Err(from), s) by {
+                    assert forall|q: Asked, t: Tabled| #[trigger] at_work(k, from, q, t) implies !covers_applied(
+                        q,
+                        t,
+                        s,
+                    ) by {
+                        reveal(covers_applied_in_place);
+                    }
+                }
+            }
+            return Err(table);
+        };
+        let bare = match direct_column(&table, of) {
+            Some(pairs) => {
+                let bare = self.applied_in_place(table, of, pairs);
+                proof! { assert(walks_stage(k, from, k, bare, expands)); }
+                bare
+            }
+            None => {
+                let field = Term::field(name, None);
+                proof_decl! { let ghost plain = field.formal(); }
+                let read = field.at(self.s.place(written), self.s.via());
+                proof! {
+                    assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies x
+                        == means::Term::Field(name@, None) by {
+                        lemma_dressed_term(read.formal(), plain, x);
+                    }
+                }
+                let bare = applied_column(table, of, name, read);
+                proof! { lemma_applied_column_walk(k, from, bare, expands, *of); }
+                bare
+            }
+        };
+        proof_decl! { let ghost was = bare; }
+        let plan = bare.plan.at(self.s.place(at), self.s.via());
+        proof_decl! { let ghost set = plan; }
+        let mid = Table { plan, ..bare };
+        let r = self.stages_in_place(stages, mid, ordered);
+        proof! {
+            assert forall|s: Stage| (s.is matches Does::Apply(x, then, _) && x == *of && then@
+                == stages@) implies #[trigger] walks_chosen(ordered, k, from, *self, Ok(r), s) by {
+                assert forall|q: Asked, w: World, t: Tabled|
+                    #![trigger at_work(k, from, q, t), sees(q, w)]
+                    at_work(k, from, q, t) && sees(q, w) && covers_applied(q, t, s) && ordered
+                        == order_is_read(q.names) implies carries(
+                    k,
+                    from,
+                    *self,
+                    r,
+                    q,
+                    t,
+                    applied(q, t, s),
+                ) by {
+                    let u = expanded(q, t, s);
+                    lemma_applied_tables(q, t, *of, stages@, s, expands);
+                    assert(expanded(q, t, expands) == u) by {
+                        reveal(covers_applied_in_place);
+                        lemma_expands_alike(q, t, *of, s, expands);
+                    }
+                    assert(carries(k, from, k, was, q, t, u));
+                    lemma_eased_at(k, from, from, k, was, set, k, mid, q, t, u);
+                    lemma_applied_at(ordered, k, from, mid, *self, r, *of, stages@, s, expands, q, w, t);
+                }
+                reveal(covers_applied_in_place);
+            }
+        }
+        Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_core::ByteSpan;
+
+    use std::collections::BTreeSet;
+
+    use super::{any_reads_around, direct_column, has_star};
+    use crate::form::Plan;
+    use crate::kql::copies::Copies;
+    use crate::kql::tree::{Expand, Expr, Gives, Item, Name, Says, Stands};
+    use crate::kql::types::{Table, Type};
+
+    /// `mv-apply` of the column of this name, with a number for each element or without one.
+    fn of(name: &str, index: Option<&str>) -> Expand {
+        let at = ByteSpan::new(0, 0);
+        let name = Name {
+            text: name.to_owned(),
+            at,
+            stands: Stands::Nothing,
+        };
+        let says = Says::Name(name);
+        let expr = Expr {
+            at,
+            outer: at,
+            says,
+        };
+        let item = Item {
+            at,
+            gives: Gives::Unnamed(expr),
+        };
+        Expand {
+            as_arrays: false,
+            index: index.map(str::to_owned),
+            lists: vec![(item, None)],
+            limit: None,
+            copied: false,
+        }
+    }
+
+    /// A column that is as the source has it is expanded where it is. One that has no list, a
+    /// numbered expansion and one of a table that may have other columns are not.
+    #[test]
+    fn a_column_as_it_came_is_expanded_where_it_is() {
+        let table = |open| {
+            let columns = vec![("d".to_owned(), Type::Dyn)];
+            let plan = Plan::reference("T", vec!["d".to_owned()]);
+            let mut table = Table::new(plan, columns, open);
+            table.copies = Copies::of_source();
+            table
+        };
+        let pairs = direct_column(&table(false), &of("d", None)).expect("the column as it is");
+        assert_eq!(pairs, [("d".to_owned(), "d".to_owned())]);
+        assert!(direct_column(&table(false), &of("d", Some("i"))).is_none());
+        assert!(direct_column(&table(true), &of("d", None)).is_none());
+        let mut set = table(false);
+        set.set("d", Type::Dyn);
+        assert!(direct_column(&set, &of("d", None)).is_none());
+    }
+
+    /// `prev`, `next` and the functions of `row_`, but a column of such a name as well.
+    #[test]
+    fn a_name_that_may_read_the_rows_around_is_found() {
+        let read = |names: &[&str]| {
+            let names: BTreeSet<String> = names.iter().map(|&one| one.to_owned()).collect();
+            any_reads_around(&names)
+        };
+        for name in ["prev", "next", "row_number", "row_id"] {
+            assert!(read(&["T", name]), "{name}");
+        }
+        assert!(!read(&["T", "l", "row", "previous"]));
+        assert!(!read(&[]));
+    }
+
+    /// A `*` is found wherever a condition may hold one.
+    #[test]
+    fn a_star_is_found_in_a_condition() {
+        let at = ByteSpan::new(0, 0);
+        let expr = |says| Expr {
+            at,
+            outer: at,
+            says,
+        };
+        let name = |text: &str| {
+            expr(Says::Name(Name {
+                text: text.to_owned(),
+                at,
+                stands: Stands::Nothing,
+            }))
+        };
+        let has = |left| {
+            let (left, right) = (Box::new(left), Box::new(name("a")));
+            expr(Says::Compare("has".to_owned(), left, right))
+        };
+        assert!(!has_star(&has(name("l"))));
+        assert!(has_star(&has(expr(Says::Star))));
+        let both = vec![name("b"), has(expr(Says::Star))];
+        assert!(has_star(&expr(Says::Any(both))));
+        assert!(!has_star(&expr(Says::All(vec![name("b"), has(name("l"))]))));
+    }
+}

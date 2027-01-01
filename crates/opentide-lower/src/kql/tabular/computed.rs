@@ -196,7 +196,7 @@ pub(super) fn are_computed(table: &Table, of: &Expand) -> bool {
     ensures
         r@ == as_list(name@),
 )]
-fn as_hidden(name: &str) -> String {
+pub(super) fn as_hidden(name: &str) -> String {
     format!("list::{name}")
 }
 
@@ -207,7 +207,7 @@ fn as_hidden(name: &str) -> String {
         name_of(r) == name@,
         list_of(r) == Some(column@),
 )]
-fn column_as(of: &Item, name: &str, column: &str) -> Item {
+pub(super) fn column_as(of: &Item, name: &str, column: &str) -> Item {
     let says = Says::Name(Name {
         text: column.to_owned(),
         at: of.at,

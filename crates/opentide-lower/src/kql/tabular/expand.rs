@@ -2,17 +2,89 @@
 //!
 //! Verus: pending #5243
 
+use super::applied::{applied_column, reads_around};
 use super::columns::{list_of, reads_all};
+use super::computed::as_hidden;
 use super::field_of;
 use super::lists::{element_as, number_name};
+use crate::esql::value::stored;
 use crate::form::{Constant, Plan, Predicate, Term};
+use crate::kql::applied_term::listed_column;
 use crate::kql::convert::{elements_of, is_exact, whole_list, whole_of};
+use crate::kql::copies::Copies;
 use crate::kql::scalar::Row;
-use crate::kql::tree::{Does, Expand, Gives, Name, Stage, Stands};
+#[cfg(verus_keep_ghost)]
+use crate::kql::spread::list_of as written_list;
+use crate::kql::tree::{Does, Expand, Expr, Gives, Name, Says, Stage, Stands};
 use crate::kql::types::{Columns, Table, Type};
 use crate::kql::{Kql, tree};
 use crate::words::{BoxRows, DropKeep, Maps};
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
+
+/// The column's name, where the stage has one list, which is a column by its name, with no type.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(name) ==> of.lists@.len() == 1 && of.lists@[0].0.gives is Unnamed
+            && of.lists@[0].1 is None && written_list(of.lists@[0].0) == Some(name@),
+)]
+fn plain_list(of: &Expand) -> Option<&str> {
+    if of.lists.len() != 1 || of.lists[0].1.is_some() {
+        return None;
+    }
+    match &of.lists[0].0.gives {
+        Gives::Unnamed(Expr {
+            says: Says::Name(one),
+            ..
+        }) if matches!(one.stands, Stands::Nothing) => Some(one.text.as_str()),
+        _ => None,
+    }
+}
+
+/// What a hidden column is set to for a stage of this name to expand.
+fn list_term(stage: &str, term: Term) -> Term {
+    if stage == "mv-expand" || is_exact(term.draft()) {
+        term
+    } else if let Some(name) = field_of(&term).map(str::to_owned) {
+        listed_column(term, &name)
+    } else {
+        whole_list(elements_of(term))
+    }
+}
+
+/// The name of a hidden list of `mv-apply`: no column of the query's is written over by it, or
+/// dropped with it.
+fn free_hidden(table: &Table, set: &[(String, Term)], name: &str) -> String {
+    let mut hidden = as_hidden(name);
+    while table.find(&hidden).is_some() || set.iter().any(|(had, _)| *had == hidden) {
+        hidden = as_hidden(&hidden);
+    }
+    hidden
+}
+
+/// The one column of a stage that [`applied_column`] expands: of a closed table, under its
+/// own name and as itself, with no number, no limit and no copy that has its list.
+fn lone_column<'a>(
+    of: &'a Expand,
+    table: &Table,
+    copies: &Copies,
+    made: &str,
+    term: &Term,
+) -> Option<&'a str> {
+    if of.index.is_some() || of.limit.is_some() || of.as_arrays || table.open {
+        return None;
+    }
+    plain_list(of).filter(|&name| {
+        table.find(name).is_some()
+            // Its list is set in a column of this name, which the table must not have.
+            && table.find(&as_hidden(name)).is_none()
+            && !copies.has_list(name)
+            && stored(name) == name
+            && made == name
+            && field_of(term) == Some(name)
+    })
+}
 
 impl Kql<'_> {
     /// `mv-expand`.
@@ -56,6 +128,18 @@ impl Kql<'_> {
         for (item, to) in &of.lists {
             read.push((self.items([item], &mut Row::of(&table)).pop(), *to));
         }
+        // One plain column of lists of a closed table: the expansion that is proved.
+        if stage == "mv-apply"
+            && let Some((Some(made), _)) = read.first()
+            && let Some(name) = lone_column(of, &table, &copies, &made.name, &made.term)
+        {
+            table.copies = copies;
+            if let Some((Some(made), _)) = read.into_iter().next() {
+                let table = applied_column(table, of, name, made.term);
+                return (table, Some(vec![name.to_owned()]));
+            }
+            return (self.unlowered(stage, at, table, BoxRows::Any), None);
+        }
         for (n, (made, to)) in read.into_iter().enumerate() {
             let Some(made) = made else { continue };
             if stage == "mv-apply" && names.contains(&made.name) {
@@ -73,12 +157,14 @@ impl Kql<'_> {
             let from = if let Some(column) = column {
                 copies.source(column).to_owned()
             } else {
-                let hidden = format!("list::{}", n + 1);
-                let list = if stage == "mv-expand" || is_exact(made.term.draft()) {
-                    made.term
+                // `mv-apply` names it after its column, as the computed lists do: two lists
+                // of one name are a box above, so the name is its own.
+                let hidden = if stage == "mv-apply" {
+                    free_hidden(&table, &set, &made.name)
                 } else {
-                    whole_list(elements_of(made.term))
+                    format!("list::{}", n + 1)
                 };
+                let list = list_term(stage, made.term);
                 set.push((hidden.clone(), list));
                 gone.push(hidden.clone());
                 hidden
@@ -141,9 +227,7 @@ impl Kql<'_> {
     // unproved(pending #5243)
     fn is_row_by_row(&self, table: &Table, of: &Expand, stages: &[Stage]) -> bool {
         // These read the elements around one.
-        let around =
-            |name: &String| matches!(name.as_str(), "prev" | "next") || name.starts_with("row_");
-        if self.names.iter().any(around) {
+        if self.names.iter().any(|name| reads_around(name)) {
             return false;
         }
         // The columns that the pipeline makes. A `project` leaves them out, and
@@ -202,6 +286,12 @@ impl Kql<'_> {
         stages: &[Stage],
         at: ByteSpan,
     ) -> Table {
+        // Where nothing but `where` and `extend` works on one plain column, the walk is the
+        // proved one.
+        let table = match self.applied_chosen(table, of, stages, at, self.ordered) {
+            Ok(made) => return made,
+            Err(table) => table,
+        };
         let (mut table, names) = self.elements(table, of, "mv-apply", at);
         let Some(mut own) = names else { return table };
         table.plan = table.plan.at(self.s.place(at), self.s.via());
