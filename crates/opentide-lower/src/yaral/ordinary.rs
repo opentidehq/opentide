@@ -30,8 +30,12 @@
 //! ([`lemma_events_made`]), as for a rule of two events that share an address
 //! ([`lemma_login_rule`]).
 //!
+//! Also a line that compares a field of one event with a regular expression, and `or` and `not`
+//! of such comparisons ([`super::lone`]); of those, [`lemma_lines_ready`] does not give that the
+//! lowering reads them.
+//!
 //! Left out: a line that compares the fields of two events, or orders them; one that names a
-//! placeholder and is no definition; regular expressions; and functions.
+//! placeholder and is no definition; and functions.
 //!
 //! Ghost only.
 
@@ -110,8 +114,16 @@ use crate::told::{true_when, worth};
 verus! {
 
 // ---- The lines of an ordinary query
-/// The field that a line compares with a literal, which is no regular expression, by `=` or `!=`.
+/// The field of the one event that a line asks about, where it compares a field of it with a
+/// literal or a regular expression by `=` or `!=`, or is `or` or `not` of such
+/// ([`super::lone`]).
 pub(super) open spec fn compared(part: Part) -> Option<Path> {
+    super::lone::field_of(part)
+}
+
+/// The field that a line compares with a literal, which is no regular expression, by `=` or `!=`:
+/// the lines that [`lemma_lines_ready`] knows the lowering to read.
+pub(super) open spec fn literal_compared(part: Part) -> Option<Path> {
     match part.is {
         Kind::Compare(a, sign, b, _) => match a.is {
             Kind::Field(path) if of_event(path) && plain_literal(*b) && !(b.is is Regex) && (
@@ -122,9 +134,52 @@ pub(super) open spec fn compared(part: Part) -> Option<Path> {
     }
 }
 
-/// Whether each line assigns a placeholder from one field or compares one with a literal.
+/// Whether each line assigns a placeholder from one field or asks about one event alone.
 pub(super) open spec fn ordinary_lines(query: Query) -> bool {
     forall|i: int| #[trigger] is_test(query, i) ==> compared(line_at(query, i)) is Some
+}
+
+/// Whether each line that is no definition compares one field with a literal.
+pub(super) open spec fn literal_lines(query: Query) -> bool {
+    forall|i: int| #[trigger] is_test(query, i) ==> literal_compared(line_at(query, i)) is Some
+}
+
+/// Such a line is one of the wider kind.
+pub(super) proof fn lemma_literal_own(part: Part, path: Path)
+    requires
+        literal_compared(part) == Some(path),
+    ensures
+        compared(part) == Some(path),
+{
+    use super::parts::{children, preorders_under};
+
+    lemma_line_covered(part);
+    if let Kind::Compare(a, _, b, _) = part.is {
+        assert(children(*a) =~= Seq::empty());
+        assert(children(*b) =~= Seq::empty());
+        assert(children(part) =~= seq![*a, *b]);
+        super::parts::lemma_child_below(part, 0);
+        super::parts::lemma_child_below(part, 1);
+        assert(preorder(*a) =~= seq![*a]);
+        assert(preorder(*b) =~= seq![*b]);
+        assert(preorders_under(part, 0) =~= Seq::empty());
+        assert(preorders_under(part, 1) =~= seq![*a]);
+        assert(preorders_under(part, 2) =~= seq![*a, *b]);
+        assert(preorder(part) =~= seq![part, *a, *b]);
+        assert(super::lone::reads_only(*a, path.of@));
+        assert(super::lone::reads_only(*b, path.of@));
+        assert(super::lone::reads_only(part, path.of@));
+        assert(preorder(part)[1].is == Kind::Field(path));
+        assert(super::meaning::stages::reads::uses(*a, false).len() == 1);
+        assert(super::lone::own_line(part, path));
+        assert forall|other: Path| super::lone::own_line(part, other) implies other == path by {
+            let k = choose|k: int|
+                0 <= k < preorder(part).len() && (#[trigger] preorder(part)[k]).is == Kind::Field(
+                    other,
+                );
+            assert(k == 1);
+        }
+    }
 }
 
 /// Whether `match` asks for no zero value of a placeholder.
@@ -132,7 +187,7 @@ pub(super) open spec fn no_zeros(ctx: Ctx) -> bool {
     forall|y: Text| !#[trigger] asks_zero(ctx, y)
 }
 
-/// What a line that compares a field with a literal says is of the event of its variable alone.
+/// What a line about one event says is of the event of its variable alone.
 #[verifier::spinoff_prover]
 proof fn lemma_compared_own(ctx: Ctx, p: Picks, h: Held, r: Picks, g: Held, part: Part, path: Path)
     requires
@@ -147,29 +202,9 @@ proof fn lemma_compared_own(ctx: Ctx, p: Picks, h: Held, r: Picks, g: Held, part
             0,
         ),
 {
-    use super::meaning::{atom, eaches_of, grouped_side, leaf, tested, typing, value_in};
-
-    let q = asked_at(ctx, p, Map::empty(), h);
-    let u = asked_at(ctx, r, Map::empty(), g);
-    super::handing::lemma_seen_own(ctx, variables(ctx.query), p, r, path.of@);
-    assert(seen(q, path.of@) == seen(u, path.of@));
-    assert(field_value(q, path) == field_value(u, path));
-    assert(path_type(q, path) == path_type(u, path));
-    if let Kind::Compare(a, sign, b, nocase) = part.is {
-        assert(eaches_of(part) =~= Seq::empty());
-        assert(grouped_side(q, *a) is None && grouped_side(q, *b) is None);
-        assert(grouped_side(u, *a) is None && grouped_side(u, *b) is None);
-        lemma_field_worth(q, *a, path, 1);
-        lemma_field_worth(u, *a, path, 1);
-        assert(value_in(q, *a, 1, None) == value_in(u, *a, 1, None));
-        assert(value_in(q, *b, 1, None) == leaf(q, *b, 1, None));
-        assert(value_in(u, *b, 1, None) == leaf(u, *b, 1, None));
-        assert(value_in(q, *b, 1, None) == value_in(u, *b, 1, None));
-        assert(typing(q, *a) == typing(u, *a));
-        assert(typing(q, *b) == typing(u, *b));
-        assert(tested(q, part, 0) == atom(q, part, 0, None));
-        assert(tested(u, part, 0) == atom(u, part, 0, None));
-    }
+    hide(holds);
+    assert(super::lone::own_line(part, path));
+    super::lone::lemma_own_holds(ctx, p, h, r, g, part, path.of@, 0);
 }
 
 // ---- What is asked of one event
@@ -658,35 +693,12 @@ proof fn lemma_below(m: Made, query: Query, i: int, c: int)
     lemma_same_variable(m, path.of@);
     lemma_input_named(m.was, path.of@);
     let n = input_of(m.was, path.of@)->Some_0 as usize;
-    if let Kind::Compare(a, sign, b, nocase) = part.is {
-        lemma_first_side(part, *a);
-        let k = choose|k: int| 0 <= k < preorder(part).len() && preorder(part)[k] == *a;
-        assert(super::given::reads_input(m.is, preorder(part)[k], n));
-        assert(super::given::some_reads(m.is, preorder(part), n));
-    }
+    assert(super::lone::own_line(part, path));
+    let k = choose|k: int|
+        0 <= k < preorder(part).len() && (#[trigger] preorder(part)[k]).is == Kind::Field(path);
+    assert(super::given::reads_input(m.is, preorder(part)[k], n));
+    assert(super::given::some_reads(m.is, preorder(part), n));
     assert(on == seq![n]);
-}
-
-/// The left side of a comparison is a part of it.
-proof fn lemma_first_side(part: Part, a: Part)
-    requires
-        part.is matches Kind::Compare(b, _, _, _) && *b == a,
-    ensures
-        exists|k: int| 0 <= k < preorder(part).len() && preorder(part)[k] == a,
-{
-    use super::parts::{children, lemma_child_below, preorders_under};
-
-    let all = children(part);
-    assert(all.len() == 2 && all[0] == a);
-    lemma_child_below(part, 0);
-    lemma_child_below(part, 1);
-    assert(preorders_under(part, 0) =~= Seq::empty());
-    assert(preorders_under(part, 1) =~= preorders_under(part, 0) + preorder(all[0]));
-    assert(preorders_under(part, 1) =~= preorder(a));
-    assert(preorders_under(part, 2) =~= preorders_under(part, 1) + preorder(all[1]));
-    assert(preorder(part) == seq![part] + preorders_under(part, 2));
-    assert(preorder(a) == seq![a] + preorders_under(a, children(a).len()));
-    assert(preorder(part)[1] == a);
 }
 
 /// A variable is the same input before and after `definitions`.
@@ -2108,7 +2120,7 @@ proof fn lemma_known(l: Lowering, i: int, q: Asked, a: Part, b: Part, path: Path
 #[verifier::spinoff_prover]
 proof fn lemma_sides_known(l: Lowering, i: int, q: Asked, part: Part, path: Path)
     requires
-        compared(part) == Some(path),
+        literal_compared(part) == Some(path),
         path_read(l, i, q, path),
         part.is matches Kind::Compare(_, _, _, nocase) && !nocase,
         !l.search,
@@ -2142,7 +2154,7 @@ proof fn lemma_sides_known(l: Lowering, i: int, q: Asked, part: Part, path: Path
 #[verifier::spinoff_prover]
 proof fn lemma_compared_ready(l: Lowering, i: int, q: Asked, part: Part, path: Path)
     requires
-        compared(part) == Some(path),
+        literal_compared(part) == Some(path),
         path_read(l, i, q, path),
         part.is matches Kind::Compare(_, _, _, nocase) && !nocase,
         !l.search,
@@ -2291,6 +2303,7 @@ proof fn lemma_filter_read(m: Made, ctx: Ctx, i: int, r: Reads, t: Tuple, b: Bou
         made_right(m, ctx.query),
         plain_lines(ctx.query),
         ordinary_lines(ctx.query),
+        literal_lines(ctx.query),
         finds_inputs(m.was, ctx.query),
         assigned_once(ctx.query),
         0 <= i < m.was.inputs@.len(),
@@ -2328,7 +2341,8 @@ proof fn lemma_filter_read(m: Made, ctx: Ctx, i: int, r: Reads, t: Tuple, b: Bou
     assert(is_line(ctx.query, e));
     assert(defined(line_at(ctx.query, e)) is None);
     let q = own_ask(ctx, v, b, cols, cols.len() as int);
-    let path = compared(line_at(ctx.query, e))->Some_0;
+    let path = literal_compared(line_at(ctx.query, e))->Some_0;
+    lemma_literal_own(line_at(ctx.query, e), path);
     assert(path_read(m.l, i, q, path));
     lemma_compared_ready(m.l, i, q, line_at(ctx.query, e), path);
 }
@@ -2342,6 +2356,7 @@ pub(super) proof fn lemma_lines_ready(m: Made, ctx: Ctx, i: int, r: Reads)
         made_right(m, ctx.query),
         plain_lines(ctx.query),
         ordinary_lines(ctx.query),
+        literal_lines(ctx.query),
         finds_inputs(m.was, ctx.query),
         0 <= i < m.was.inputs@.len(),
         assigned_once(ctx.query),
@@ -2352,6 +2367,7 @@ pub(super) proof fn lemma_lines_ready(m: Made, ctx: Ctx, i: int, r: Reads)
     hide(made_right);
     hide(plain_lines);
     hide(ordinary_lines);
+    hide(literal_lines);
     hide(finds_inputs);
     hide(assigned_once);
     hide(paths_read);
@@ -2388,10 +2404,21 @@ pub(super) proof fn lemma_lines_ready(m: Made, ctx: Ctx, i: int, r: Reads)
 }
 
 // ---- What `Lowering::events` gives
+/// A line about one event is of a kind that is proved.
+proof fn lemma_compared_covered(part: Part)
+    requires
+        compared(part) is Some,
+    ensures
+        covered_truth(part, 0),
+        line_covered(part),
+{
+    assert(super::lone::own_line(part, compared(part)->Some_0));
+}
+
 /// An ordinary line is of a kind that is proved.
 proof fn lemma_line_covered(part: Part)
     requires
-        compared(part) is Some || defined(part) is Some,
+        literal_compared(part) is Some || defined(part) is Some,
     ensures
         covered_truth(part, 0),
         line_covered(part),
@@ -2421,32 +2448,23 @@ proof fn lemma_reads_one(l: Lowering, part: Part)
     ensures
         reads_one(l, part),
 {
-    use super::parts::{children, preorders_under};
-
-    if let Kind::Compare(a, _, b, _) = part.is {
-        let all = preorder(part);
-        lemma_first_side(part, *a);
-        assert(children(*a) =~= Seq::empty());
-        assert(children(*b) =~= Seq::empty());
-        assert(children(part) =~= seq![*a, *b]);
-        super::parts::lemma_child_below(part, 0);
-        super::parts::lemma_child_below(part, 1);
-        assert(preorder(*a) =~= seq![*a]);
-        assert(preorder(*b) =~= seq![*b]);
-        assert(preorders_under(part, 0) =~= Seq::empty());
-        assert(preorders_under(part, 1) =~= seq![*a]);
-        assert(preorders_under(part, 2) =~= seq![*a, *b]);
-        assert(all =~= seq![part, *a, *b]);
-        assert(names_in(all).len() == 0) by {
-            reveal_with_fuel(names_in, 4);
-            assert(all.drop_last() =~= seq![part, *a]);
-            assert(all.drop_last().drop_last() =~= seq![part]);
-            assert(all.drop_last().drop_last().drop_last() =~= Seq::empty());
-        }
-        let path = compared(part)->Some_0;
-        let n = input_of(l, path.of@)->Some_0 as usize;
-        assert(super::given::reads_input(l, all[1], n));
-        assert(super::given::some_reads(l, all, n));
+    let path = compared(part)->Some_0;
+    let all = preorder(part);
+    assert(super::lone::own_line(part, path));
+    super::lone::lemma_nodes_read(part, path.of@);
+    assert forall|k: int| 0 <= k < all.len() implies !((#[trigger] all[k]).is is Variable) && !(
+    all[k].is is Word) by {
+        assert(super::lone::node_reads(all[k], path.of@));
+    }
+    super::lone::lemma_no_names(all);
+    let n = input_of(l, path.of@)->Some_0 as usize;
+    let k = choose|k: int| 0 <= k < all.len() && (#[trigger] all[k]).is == Kind::Field(path);
+    assert(super::given::reads_input(l, all[k], n));
+    assert(super::given::some_reads(l, all, n));
+    assert forall|i: usize| #[trigger] super::given::some_reads(l, all, i) implies i == n by {
+        let j = choose|j: int|
+            0 <= j < all.len() && super::given::reads_input(l, #[trigger] all[j], i);
+        assert(super::lone::node_reads(all[j], path.of@));
     }
 }
 
@@ -2518,7 +2536,11 @@ pub(super) proof fn lemma_events_made(
         if defined(*lines[n]) is None {
             assert(is_test(query, at[n]));
         }
-        lemma_line_covered(*lines[n]);
+        if defined(*lines[n]) is None {
+            lemma_compared_covered(*lines[n]);
+        } else {
+            lemma_line_covered(*lines[n]);
+        }
     }
     assert(steps_covered(marked, lines, sides, steps)) by {
         assert forall|k: int| 0 <= k < steps.len() implies covered(
@@ -2631,6 +2653,7 @@ pub(super) proof fn lemma_login_rule(
     ensures
         plain_lines(query),
         ordinary_lines(query),
+        literal_lines(query),
         assigned_once(query),
         exists|m: Made| #[trigger]
             made_right(m, query) && m.l == is && m.now == r && m.last == last && finds_inputs(
@@ -2639,10 +2662,11 @@ pub(super) proof fn lemma_login_rule(
             ),
 {
     super::stood::lemma_ordinary(l, query, a, b, line_at(query, 2), ip);
-    assert(compared(line_at(query, 2)) == Some(c));
+    assert(literal_compared(line_at(query, 2)) == Some(c));
+    lemma_literal_own(line_at(query, 2), c);
     assert forall|i: int| #[trigger] is_test(query, i) implies compared(line_at(query, i)) == Some(
         c,
-    ) by {
+    ) && literal_compared(line_at(query, i)) is Some by {
         assert(i == 2);
     }
     assert(finds_inputs(l, query));
