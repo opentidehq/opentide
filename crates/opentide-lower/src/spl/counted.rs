@@ -107,6 +107,8 @@ use super::plain::Does;
 use super::plain::{At, Counts, Expr, Item, Reads, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said, told_stage};
+#[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element};
 use super::table::{Clock, Column, Kind, Running, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -2302,7 +2304,20 @@ spec fn is_grouped(
     keys: Seq<Term>,
     terms: Seq<Source>,
 ) -> bool {
-    let (cols, by, asks) = (cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@));
+    grouped_as(me, from, to, texts_of(counts.by->0@), all_asked(counts.items@), keys, terms)
+}
+
+/// Whether a table is that of these groups of another.
+pub(in crate::spl) open spec fn grouped_as(
+    me: Lowering,
+    from: Table,
+    to: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    keys: Seq<Term>,
+    terms: Seq<Source>,
+) -> bool {
+    let cols = cols_of(from);
     &&& grouped_cols(cols, by, asks, cols_of(to))
     &&& runs_by(to.order, by)
     &&& keys.len() == by.len()
@@ -2505,6 +2520,18 @@ proof fn lemma_stats(
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
+    if told_stats(cols, of, counts) && cut_free(me, was) && was.elements() == Map::<
+        Text,
+        Text,
+    >::empty() {
+        reveal(is_grouped);
+        super::laid::lemma_stats_layout(
+            cols,
+            texts_of(counts.by->0@),
+            all_asked(counts.items@),
+            cols_of(to),
+        );
+    }
     if told_stage(cols, of) && super::staged::runs_for(from.order, of) && cut_free(me, was) {
         assert(told_stats(cols, of, counts)) by {
             reveal(super::beside_rows::told_eventstats);
@@ -2609,7 +2636,10 @@ proof fn lemma_groups_said(
         match r {
             Ok(to) => {
                 &&& of.does == Does::Counts(*counts) ==> forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first)
+                &&& of.name@ == "stats"@
                 &&& told_stats(cols_of(table), *of, *counts) ==> groups_said(*old(me), table, *final(me), to, *counts)
+                &&& told_stats(cols_of(table), *of, *counts) && has_no_element(*old(me)) && cut_free(*final(me), *old(me))
+                    ==> carries(*old(me), table, *final(me), to)
             },
             Err(from) => from == table && !told_stats(cols_of(table), *of, *counts) && *final(me) == *old(me),
         },
@@ -2639,8 +2669,13 @@ pub(super) fn counted(
     }
     proof_decl! { let ghost (was, from) = (*me, table); }
     let tests = tests(me, &asks, &table);
-    let to = grouped(me, of, counts, names, &asks, &tests, table);
+    let to = grouped(me, names, &asks, &tests, table);
     proof! {
+        reveal(is_grouped);
+        if told_stats(cols_of(from), *of, *counts) && me.elements() == Map::<Text, Text>::empty() && cut_free(*me, was) {
+            let (keys, terms) = choose|keys: Seq<Term>, terms: Seq<Source>| #[trigger] grouped_as(*me, from, to, texts_of(names@), asked_all(asks@), keys, terms);
+            assert(is_grouped(*me, from, to, *counts, keys, terms));
+        }
         let (keys, terms) = choose|keys: Seq<Term>, terms: Seq<Source>| told_stats(cols_of(from), *of, *counts) && me.elements() == Map::<Text, Text>::empty()
                 && cut_free(*me, was) ==> #[trigger] is_grouped(*me, from, to, *counts, keys, terms);
         if of.does == Does::Counts(*counts) {
@@ -2650,6 +2685,11 @@ pub(super) fn counted(
         }
         if told_stats(cols_of(from), *of, *counts) {
             lemma_groups_said(was, *me, from, to, *of, *counts, keys, terms);
+            super::flows::lemma_goes_on_same(*me, was);
+            if has_no_element(was) && cut_free(*me, was) {
+                reveal(is_grouped);
+                super::stopped::lemma_carries_over(was, from, *me, to);
+            }
         }
     }
     Ok(to)
@@ -2658,21 +2698,13 @@ pub(super) fn counted(
 /// The table of the groups.
 #[verus_spec(r =>
     requires
-        counts.by matches Some(by) && by@ == names@,
-        asked_all(asks@) == all_asked(counts.items@),
         tests@.len() == asks@.len(),
         are_fit(asks@),
     ensures
-        told_stats(cols_of(table), *of, *counts) && me.elements() == Map::<Text, Text>::empty() && all_tested(*me, table, all_asked(counts.items@), tests@) ==> exists|keys: Seq<Term>, terms: Seq<Source>| #[trigger] is_grouped(*me, table, r, *counts, keys, terms),
+        told_groups(cols_of(table), texts_of(names@), asked_all(asks@)) && me.elements() == Map::<Text, Text>::empty() && all_tested(*me, table, asked_all(asks@), tests@) ==> exists|keys: Seq<Term>, terms: Seq<Source>| #[trigger] grouped_as(*me, table, r, texts_of(names@), asked_all(asks@), keys, terms),
 )]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    expect(unused_variables, reason = "the proof names them")
-)]
-fn grouped(
+pub(super) fn grouped(
     me: &Lowering,
-    of: &Stage,
-    counts: &Counts,
     names: &[String],
     asks: &[Ask],
     tests: &[Option<Predicate>],
@@ -2719,8 +2751,7 @@ fn grouped(
     }
     let r = Table::of(plan, columns, order);
     proof! {
-        if told_stats(cols_of(from), *of, *counts) && me.elements() == Map::<Text, Text>::empty() && all_tested(*me, from, all, tests@) {
-            reveal(told_stats);
+        if told_groups(cols_of(from), by, all) && me.elements() == Map::<Text, Text>::empty() && all_tested(*me, from, all, tests@) {
             assert forall|k: int| 0 <= k < by.len() implies reads_texts(*me, from, #[trigger] by[k], read[k])
                 && held[k].0@ == column_of(by[k]) && (!lists ==> !known_of(cols_of(from), by[k]).list) by {
                 assert(by[k] == names@[k]@);
@@ -2734,8 +2765,7 @@ fn grouped(
                     assert(made[j] == made[j]);
                 }
             }
-            reveal(is_grouped);
-            assert(is_grouped(*me, from, r, *counts, read, terms));
+            assert(grouped_as(*me, from, r, by, all, read, terms));
         }
     }
     r

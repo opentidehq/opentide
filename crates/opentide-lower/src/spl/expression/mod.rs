@@ -21,7 +21,7 @@ pub(in crate::spl) mod choose;
 mod chosen_said;
 mod conditions;
 mod connected;
-mod covers;
+pub(in crate::spl) mod covers;
 #[cfg(verus_keep_ghost)]
 mod covers_lists;
 mod covers_numbers;

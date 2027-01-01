@@ -64,6 +64,8 @@ use super::ranked_said::{counts_all, is_counted, lemma_ranking, picks};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, stage_said};
 #[cfg(verus_keep_ghost)]
+use super::stopped::{carries, has_no_element};
+#[cfg(verus_keep_ghost)]
 use super::table::reads;
 use super::table::{Running, Table, own, read_column};
 use super::time::{characters, lowered};
@@ -1314,7 +1316,9 @@ fn counting(asks: &Asks, at: &At) -> Counts {
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first),
+            Ok(to) => (forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first))
+                && (of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@) && has_no_element(*old(me))
+                    && cut_free(*final(me), *old(me)) ==> carries(*old(me), table, *final(me), to)),
             Err(from) => from == table && !(of.does matches Does::Top(words) && told_top(cols_of(table), *of, words@)) && *final(me) == *old(me),
         },
 )]
@@ -1399,6 +1403,15 @@ pub(super) fn topped(me: &mut Lowering, of: &Stage, table: Table) -> Result<Tabl
     };
     proof! {
         letters!["top" "rare"];
+        if told_top(cols_of(from), *of, words@) && has_no_element(was) && cut_free(*me, was) {
+            lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);
+            super::flows::lemma_goes_on_itself(*me);
+            if to.plan == groups.plan {
+                super::stopped::lemma_carries_placed(*me, groups, to);
+            } else {
+                super::stopped::lemma_carries_over(*me, groups, *me, to);
+            }
+        }
         assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
             if told_top(cols_of(from), *of, words@) {
                 lemma_counts_told(cols_of(from), *of, words@, stats, counts, "count"@);

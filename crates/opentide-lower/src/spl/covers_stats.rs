@@ -48,7 +48,7 @@ use vstd::prelude::*;
 verus! {
 
 /// `count`.
-spec fn is_count(item: Item) -> bool {
+pub(in crate::spl) open spec fn is_count(item: Item) -> bool {
     &&& item.same is Some
     &&& item.asks matches Some(a) && a.function@ == "count"@ && a.of is None && a.alias is None
 }
@@ -149,6 +149,57 @@ proof fn check_stats(cols: Layout, of: Stage, items: Seq<Item>)
     reveal(told_stats);
     lemma_items(items);
     lemma_told_groups(cols, all_asked(items));
+}
+
+/// What `count` asks.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_its_count(items: Seq<Item>)
+    requires
+        items.len() == 1,
+        is_count(items[0]),
+    ensures
+        is_plain_item(items[0]),
+        all_asked(items)[0].name == "count"@,
+        all_asked(items)[0].function is Count,
+        all_asked(items)[0].of is Rows,
+{
+    letters();
+    super::counted::lemma_words();
+}
+
+/// `stats count by h`, where `h` holds no times.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn check_count(cols: Layout, of: Stage, items: Seq<Item>)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 1,
+        is_count(items[0]),
+        !cols.known.contains_key("h"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+        all_asked(items).len() == 1 && all_asked(items)[0].function is Count && all_asked(
+            items,
+        )[0].of is Rows,
+{
+    hide(known);
+    hide(is_plain_item);
+    hide(is_count);
+    hide(super::meaning::stages::statistics::asked);
+    letters();
+    reveal(told_stats);
+    lemma_its_count(items);
+    let (by, all) = (seq!["h"@], all_asked(items));
+    assert(names_of(all) =~= seq!["count"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(!said_again(all, 0));
+    assert(told_groups(cols, by, all));
 }
 
 /// The two may stand beside the events, which may have a `count` and a `b`.

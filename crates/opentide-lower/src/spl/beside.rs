@@ -78,6 +78,8 @@ use super::plain::{Counts, Stage};
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said, told_stage};
 #[cfg(verus_keep_ghost)]
+use super::stopped::carries;
+#[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::{Column, Kind, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
@@ -680,6 +682,31 @@ spec fn is_stepped(me: Lowering, from: Table, to: Table, counts: Counts, by: Ste
     }
 }
 
+/// The steps stop where the table that they begin with does.
+proof fn lemma_steps_stop(
+    was: Lowering,
+    from: Table,
+    me: Lowering,
+    to: Table,
+    counts: Counts,
+    by: Steps,
+)
+    requires
+        super::flows::goes_on(me, was),
+        is_stepped(me, from, to, counts, by),
+    ensures
+        carries(was, from, me, to),
+{
+    reveal(is_stepped);
+    super::flows::lemma_goes_on_itself(me);
+    super::stopped::lemma_carries_through(was, from, by.pin, me, by.mid);
+    if by.back is None {
+        super::stopped::lemma_carries_placed(me, by.mid, to);
+    } else {
+        super::stopped::lemma_carries_over(me, by.mid, me, to);
+    }
+}
+
 /// What the table after says of one table before.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(100)]
@@ -785,6 +812,9 @@ proof fn lemma_beside(
     lemma_aside_goes_on(me, was);
     lemma_goes_on_same(me, was);
     let (whole, cols) = (me.whole(), cols_of(from));
+    assert("stats"@ != "eventstats"@) by {
+        letters!["stats" "eventstats"];
+    }
     if told_stage(cols, of) && cut_free(me, was) {
         assert(told_eventstats(cols, of, counts)) by {
             reveal(told_stats);
@@ -856,7 +886,11 @@ proof fn lemma_pinned_so(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(to) => of.does == Does::Counts(*counts) ==> forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first),
+            Ok(to) => {
+                &&& of.does == Does::Counts(*counts) ==> forall|first: bool| #[trigger] stage_said(*old(me), table, *final(me), to, *of, first)
+                &&& of.does == Does::Counts(*counts) && told_eventstats(cols_of(table), *of, *counts) && cut_free(*final(me), *old(me))
+                    ==> carries(*old(me), table, *final(me), to)
+            },
             Err(from) => from == table && !told_eventstats(cols_of(table), *of, *counts) && *final(me) == *old(me),
         },
 )]
@@ -937,6 +971,10 @@ pub(super) fn beside(
             }
             assert forall|first: bool| #[trigger] stage_said(was, from, *me, to, *of, first) by {
                 lemma_beside(was, *me, from, to, *of, first, *counts, steps);
+            }
+            if told_eventstats(cols_of(from), *of, *counts) && cut_free(*me, was) {
+                assert(stage_said(was, from, *me, to, *of, false));
+                lemma_steps_stop(was, from, *me, to, *counts, steps);
             }
         }
     }

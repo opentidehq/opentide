@@ -46,7 +46,7 @@ use super::table::{Running, Table};
 use super::words::{lemma_spelled_within, spelled, within as cuts_within};
 use crate::form::{Predicate, Term, Value as Formal};
 use crate::made::{dressed, lemma_dressed_plan, says, says_plan};
-use crate::session::refers;
+use crate::session::{is_named, refers};
 use crate::told::arranged::{arranged, lemma_kept_in_order, lemma_order_of_kept};
 use crate::told::plans::{
     Ground, Names, ground, has_most, has_plans, lemma_more_names, lemma_named_table,
@@ -83,7 +83,8 @@ pub(in crate::spl) closed spec fn names(me: Lowering) -> Names {
     Names {
         plans: me.session.named(),
         once: me.session.alone(),
-        given: |g: Ground| spl && as_splunk(g) && spelled(me.session.cuts(), g.own),
+        given: |g: Ground|
+            spl && as_splunk(g) && spelled(me.session.cuts(), g.own) && (me.whole().runs)(g),
     }
 }
 
@@ -95,14 +96,37 @@ pub(in crate::spl) proof fn lemma_declared(me: Lowering, w: World)
         admits(w.module, w.env),
         spelled(me.session.cuts(), ground(w).own),
         as_splunk(ground(w)),
+        (me.whole().runs)(ground(w)),
+        me.speaks_spl(),
 {
     assert((names(me).given)(ground(w)));
+}
+
+/// A module that has the plans of a lowering, spells its tokenizers, and is asked of a run of
+/// Splunk's of which something is said.
+pub(in crate::spl) proof fn lemma_has_plans(me: Lowering, w: World)
+    requires
+        admits(w.module, w.env),
+        me.speaks_spl(),
+        as_splunk(ground(w)),
+        spelled(me.session.cuts(), ground(w).own),
+        (me.whole().runs)(ground(w)),
+        w.left >= me.session.named().len(),
+        forall|i: int|
+            0 <= i < me.session.named().len() ==> {
+                let one = #[trigger] me.session.named()[i];
+                w.module.plans.contains_key(one.0) && says_plan(one.1, w.module.plans[one.0])
+            },
+    ensures
+        has_plans(w, names(me)),
+{
 }
 
 /// More tokenizers and more plans take no less for granted.
 pub(in crate::spl) proof fn lemma_grown_names(me: Lowering, of: Lowering)
     requires
         me.spoken() == of.spoken(),
+        me.whole() == of.whole(),
         cuts_within(of.session.cuts(), me.session.cuts()),
         me.session.named().len() >= of.session.named().len(),
         forall|i: int|
@@ -136,6 +160,30 @@ pub(in crate::spl) proof fn lemma_asks_of(w: World, of: Whole)
 {
 }
 
+/// Whether each plan has a name of its own, and none that of the last.
+pub(in crate::spl) open spec fn apart(named: Seq<(Text, formal::Json)>) -> bool {
+    &&& !is_named(named, "main"@)
+    &&& forall|i: int, j: int|
+        0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0
+}
+
+/// A plan with a name that no other has leaves them so.
+proof fn lemma_apart_named(was: Seq<(Text, formal::Json)>, name: Text, plan: formal::Json)
+    requires
+        apart(was),
+        !is_named(was, name),
+        name != "main"@,
+    ensures
+        apart(was.push((name, plan))),
+{
+    let now = was.push((name, plan));
+    assert forall|i: int| 0 <= i < was.len() implies #[trigger] now[i] == was[i] by {}
+    if is_named(now, "main"@) {
+        let i = choose|i: int| 0 <= i < now.len() && (#[trigger] now[i]).0 == "main"@;
+        assert(was[i].0 == "main"@);
+    }
+}
+
 // ---- A lowering that goes on
 /// Whether a lowering goes on from another: it is asked the same, and has what that has: the
 /// plans with a name, and the parts that it has cut or guessed. More may have come to them.
@@ -145,11 +193,25 @@ pub(in crate::spl) closed spec fn goes_on(me: Lowering, of: Lowering) -> bool {
     &&& me.negated == of.negated
     &&& me.spoken() == of.spoken()
     &&& has_most(names(me), names(of))
+    &&& apart(of.session.named()) ==> apart(me.session.named())
     &&& me.cut_parts().len() >= of.cut_parts().len()
     &&& forall|i: int|
         0 <= i < of.cut_parts().len() ==> me.cut_parts()[i] == #[trigger] of.cut_parts()[i]
     &&& me.guesses().len() >= of.guesses().len()
     &&& forall|i: int| 0 <= i < of.guesses().len() ==> me.guesses()[i] == #[trigger] of.guesses()[i]
+}
+
+/// The plans with a name stay where they are.
+pub(in crate::spl) proof fn lemma_more_named(me: Lowering, of: Lowering)
+    requires
+        goes_on(me, of),
+    ensures
+        me.session.named().len() >= of.session.named().len(),
+        forall|i: int|
+            0 <= i < of.session.named().len() ==> #[trigger] of.session.named()[i]
+                == me.session.named()[i],
+{
+    assert(names(of).plans == of.session.named() && names(me).plans == me.session.named());
 }
 
 /// The same of a condition's part, which may turn the flags, and cuts and guesses nothing.
@@ -241,7 +303,28 @@ pub(in crate::spl) proof fn lemma_goes_on_same(me: Lowering, of: Lowering)
     ensures
         me.whole() == of.whole(),
         me.elements() == of.elements(),
+        me.negated == of.negated,
+        me.spoken() == of.spoken(),
+        apart(of.session.named()) ==> apart(me.session.named()),
 {
+}
+
+/// A module that is asked of a lowering that goes on is asked of the one before.
+pub(in crate::spl) proof fn lemma_asked_before(me: Lowering, of: Lowering, w: World)
+    requires
+        goes_on(me, of),
+        has_plans(w, names(me)),
+    ensures
+        has_plans(w, names(of)),
+{
+    let (more, less) = (names(me), names(of));
+    assert((more.given)(ground(w)));
+    assert forall|i: int| 0 <= i < less.plans.len() implies {
+        let one = #[trigger] less.plans[i];
+        w.module.plans.contains_key(one.0) && says_plan(one.1, w.module.plans[one.0])
+    } by {
+        assert(less.plans[i] == more.plans[i]);
+    }
 }
 
 /// What an expression leaves of a lowering goes on.
@@ -737,8 +820,11 @@ pub(in crate::spl) proof fn lemma_eased(was: Lowering, from: Table, me: Lowering
         me == (Lowering { session: me.session, ..was }),
         to == (Table { plan: to.plan, ..from }),
         to.plan == from.plan && me.session.named() == was.session.named() || exists|name: Text|
-            me.session.named() == was.session.named().push((name, from.plan.formal()))
-                && #[trigger] refers(to.plan.formal(), name),
+            !is_named(was.session.named(), name) && name != "main"@ && me.session.named()
+                == was.session.named().push((name, from.plan.formal())) && #[trigger] refers(
+                to.plan.formal(),
+                name,
+            ),
         me.session.speaks() == was.session.speaks(),
         me.session.alone() == was.session.alone(),
         me.session.large() == was.session.large(),
@@ -750,6 +836,17 @@ pub(in crate::spl) proof fn lemma_eased(was: Lowering, from: Table, me: Lowering
             flows(was, from, may) ==> flows(me, to, may),
 {
     lemma_grown_names(me, was);
+    assert(apart(was.session.named()) ==> apart(me.session.named())) by {
+        if apart(was.session.named()) && me.session.named() != was.session.named() {
+            let name = choose|name: Text|
+                !is_named(was.session.named(), name) && name != "main"@ && me.session.named()
+                    == was.session.named().push((name, from.plan.formal())) && #[trigger] refers(
+                    to.plan.formal(),
+                    name,
+                );
+            lemma_apart_named(was.session.named(), name, from.plan.formal());
+        }
+    }
     assert(goes_on(me, was)) by {}
     assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
         flows(was, from, may) implies flows(me, to, may) by {
@@ -757,8 +854,11 @@ pub(in crate::spl) proof fn lemma_eased(was: Lowering, from: Table, me: Lowering
             lemma_placed_flow(was, from, me, to, may);
         } else {
             let name = choose|name: Text|
-                me.session.named() == was.session.named().push((name, from.plan.formal()))
-                    && #[trigger] refers(to.plan.formal(), name);
+                !is_named(was.session.named(), name) && name != "main"@ && me.session.named()
+                    == was.session.named().push((name, from.plan.formal())) && #[trigger] refers(
+                    to.plan.formal(),
+                    name,
+                );
             lemma_named_flow(was, from, me, to, name, may);
         }
     }

@@ -57,8 +57,10 @@ use super::flows::{
 use super::headed::{runs_known, told_cut};
 use super::held::Whole;
 use super::kept::told_columns;
+use super::laid::laid;
 use super::looked_said::{lookup_in_reach, told_lookup};
 use super::meaning::Layout;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{rename_items, same_rows, where_refused};
 use super::meaning::stages::statistics::all_asked;
 use super::meaning::stages::{Flow, Searched, command, on_row, shown_only};
@@ -221,6 +223,7 @@ pub(in crate::spl) open spec fn stage_said(
     told_stage(cols_of(from), of) && runs_for(from.order, of) && stands(of, first)
         && writes_the_zone(was, of) ==> {
         &&& goes_on(me, was)
+        &&& cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() ==> laid(from, to, of)
         &&& cut_free(me, was) ==> forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) && reached(was.whole(), cols_of(from), of, may) ==> flows(
                 me,
