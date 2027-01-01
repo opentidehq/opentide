@@ -207,8 +207,8 @@ proof fn lemma_end_names<'a, 's, 'p>(
     ensures
         names_read(end, query),
 {
-    let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, query, read);
     hide(are_tied);
+    let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, query, read);
     lemma_tied_grown(of, made, query, steps, parts, lines, join);
     assert(end == (Lowering { session: end.session, ..of.l }));
     lemma_names_stay(made.first, end, query);
@@ -241,6 +241,7 @@ proof fn lemma_left<'a, 's, 'p>(
         made.grouped,
         of.tail.len() == 0,
 {
+    hide(are_tied);
     let query = ctx.query;
     assert(end == (Lowering { session: end.session, ..of.l }));
     assert(!says_values(of.l, query)) by {
@@ -256,7 +257,6 @@ proof fn lemma_left<'a, 's, 'p>(
     assert(is_read(before, query, made.first, read));
     lemma_groups(before, query, made.first, read);
     let (steps, parts, lines, join) = lemma_query_made(before, of, made, j, query, read);
-    hide(are_tied);
     lemma_tied_grown(of, made, query, steps, parts, lines, join);
     assert(end.inputs == join.l.inputs && end.placeholders == join.l.placeholders);
     assert(reads_as(made.last, end)) by {
