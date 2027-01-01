@@ -18,6 +18,10 @@ use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
 #[cfg(verus_keep_ghost)]
+use super::joined_said::{
+    Back, list_joined, listed_under, lists, may_list, renamed_back, written_under,
+};
+#[cfg(verus_keep_ghost)]
 use super::meaning::On;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{self, unslashed};
@@ -36,7 +40,7 @@ use super::plain::{
 };
 #[cfg(verus_keep_ghost)]
 use super::spelled;
-use super::time::characters;
+use super::time::{characters, lowered};
 use super::whole::Seen;
 use super::words::piece;
 use crate::seal::Connective;
@@ -316,10 +320,28 @@ fn pipeline(of: &Node, places: &Places<'_>) -> Pipeline {
 /// something else than a line feed, which is how a list of the events, of `eval`, of `rex` and of
 /// `spath` is put together: `values` and `list` join by a blank or by `delim=`, `makemv` by its
 /// delimiter. The stages are read backwards, the name as it was called before each `rename`.
-// unproved(pending #5244)
+#[verus_spec(r =>
+    ensures
+        r == list_joined(stages@, stages@.len() as int, name@),
+    decreases stages@,
+)]
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
 fn joined_before(stages: &[Stage], name: &str) -> bool {
     let mut name = name.to_owned();
-    for stage in stages.iter().rev() {
+    proof_decl! { let ghost asked = name@; }
+    let mut n = stages.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= stages@.len(),
+            list_joined(stages@, stages@.len() as int, asked) == list_joined(stages@, n as int, name@),
+        decreases n,
+    ))]
+    while n > 0 {
+        n -= 1;
+        let stage = &stages[n];
+        proof! {
+            reveal_with_fuel(list_joined, 2);
+        }
         match &stage.does {
             Does::Counts(counts) => {
                 if lists_into(&counts.items, &name) {
@@ -327,50 +349,75 @@ fn joined_before(stages: &[Stage], name: &str) -> bool {
                 }
                 // `stats` and `chart` keep nothing else that they do not make: a field after
                 // `by` has one value in each row.
-                if matches!(stage.name.as_str(), "stats" | "chart") {
+                let command = stage.name.as_str();
+                if command == "stats" || command == "chart" {
                     return false;
                 }
             }
             Does::Tstats(tstats) => return lists_into(&tstats.items, &name),
-            Does::Makemv(makemv) if makemv.field.as_deref() == Some(name.as_str()) => return true,
-            Does::Rename(Some(pairs)) => {
-                for (old, new) in pairs.iter().rev() {
-                    if new.contains('*') {
-                        // Which field is moved there is not worked out.
-                        if glob_matches(new, &name) {
-                            return true;
-                        }
-                    } else if *new == name {
-                        name.clone_from(old);
-                    } else if *old == name {
-                        return false;
+            Does::Makemv(makemv) =>
+            {
+                #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+                if let Some(field) = &makemv.field {
+                    if field.as_str() == name.as_str() {
+                        return true;
                     }
                 }
             }
-            Does::Eval(Some(parts)) if parts.iter().any(|p| p.name == name) => return false,
-            Does::Mvexpand(Some(field)) | Does::Nomv(Some(field)) if *field == name => {
-                return false;
+            Does::Rename(Some(pairs)) => {
+                if let Some(found) = renamed_from(pairs, &mut name) {
+                    return found;
+                }
             }
-            Does::Append(Some(sub)) | Does::Join(Some(sub), ..)
-                if joined_before(&sub.stages, &name) =>
-            {
-                return true;
+            Does::Eval(Some(parts)) => {
+                if is_set(parts, &name) {
+                    return false;
+                }
             }
-            Does::Multisearch(Some(parts))
-                if parts
-                    .iter()
-                    .flatten()
-                    .any(|sub| joined_before(&sub.stages, &name)) =>
-            {
-                return true;
+            Does::Mvexpand(Some(field)) | Does::Nomv(Some(field)) => {
+                if field.as_str() == name.as_str() {
+                    return false;
+                }
+            }
+            Does::Append(Some(sub)) | Does::Join(Some(sub), ..) => {
+                if joined_before(&sub.stages, &name) {
+                    return true;
+                }
+            }
+            Does::Multisearch(Some(parts)) => {
+                let mut k = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        k <= parts@.len(),
+                        n < stages@.len(),
+                        stage == stages@[n as int],
+                        stage.does matches Does::Multisearch(Some(l)) && l == *parts,
+                        forall|i: int| 0 <= i < k ==> !(#[trigger] parts@[i] matches Some(sub)
+                            && list_joined(sub.stages@, sub.stages@.len() as int, name@)),
+                    decreases parts@.len() - k,
+                ))]
+                while k < parts.len() {
+                    #[expect(
+                        clippy::collapsible_if,
+                        reason = "Verus takes no `let` in a condition"
+                    )]
+                    if let Some(sub) = &parts[k] {
+                        if joined_before(&sub.stages, &name) {
+                            return true;
+                        }
+                    }
+                    k += 1;
+                }
             }
             // Of these only the words are read.
-            Does::Unread if stage.name == "transaction" => return true,
-            Does::Unread
-                if stage.name == "mvcombine"
-                    && stage.given.iter().any(|(_, word)| *word == name) =>
-            {
-                return true;
+            Does::Unread => {
+                let command = stage.name.as_str();
+                if command == "transaction" {
+                    return true;
+                }
+                if command == "mvcombine" && is_given(&stage.given, &name) {
+                    return true;
+                }
             }
             _ => {}
         }
@@ -378,32 +425,184 @@ fn joined_before(stages: &[Stage], name: &str) -> bool {
     false
 }
 
+/// A name followed backwards through a `rename`: what it answers, or none where the name, as
+/// it is then called, is to be followed on.
+#[verus_spec(r =>
+    ensures
+        match renamed_back(pairs@, pairs@.len() as int, old(name)@) {
+            Back::Listed => r == Some(true),
+            Back::Not => r == Some(false),
+            Back::Before(before) => r is None && final(name)@ == before,
+        },
+)]
+#[cfg_attr(verus_keep_ghost, verifier::loop_isolation(false))]
+fn renamed_from(pairs: &[(String, String)], name: &mut String) -> Option<bool> {
+    proof_decl! { let ghost after = name@; }
+    let mut k = pairs.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= pairs@.len(),
+            renamed_back(pairs@, pairs@.len() as int, after)
+                == renamed_back(pairs@, k as int, name@),
+        decreases k,
+    ))]
+    while k > 0 {
+        k -= 1;
+        let (old, new) = &pairs[k];
+        if has_star(new) {
+            // Which field is moved there is not worked out.
+            if glob_matches(new, name) {
+                return Some(true);
+            }
+        } else if new.as_str() == name.as_str() {
+            #[cfg_attr(
+                not(verus_keep_ghost),
+                expect(clippy::assigning_clones, reason = "`clone_from` has no contract")
+            )]
+            {
+                *name = old.clone();
+            }
+        } else if old.as_str() == name.as_str() {
+            return Some(false);
+        }
+    }
+    None
+}
+
+/// Whether one of these sets the field.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < parts@.len() && (#[trigger] parts@[i]).name@ == name@,
+)]
+fn is_set(parts: &[Assigned], name: &str) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= parts@.len(),
+            forall|i: int| 0 <= i < k ==> (#[trigger] parts@[i]).name@ != name@,
+        decreases parts@.len() - k,
+    ))]
+    while k < parts.len() {
+        if parts[k].name.as_str() == name {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Whether the field is one of the words a stage is given.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < given@.len() && (#[trigger] given@[i]).1@ == name@,
+)]
+fn is_given(given: &[(Option<String>, String)], name: &str) -> bool {
+    let mut k = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= given@.len(),
+            forall|i: int| 0 <= i < k ==> (#[trigger] given@[i]).1@ != name@,
+        decreases given@.len() - k,
+    ))]
+    while k < given.len() {
+        if given[k].1.as_str() == name {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Whether a text has a `*`.
+#[verus_spec(r => ensures r == of@.contains('*'))]
+fn has_star(of: &str) -> bool {
+    let all = characters(of);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == of@,
+            forall|k: int| 0 <= k < i ==> #[trigger] all@[k] != '*',
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        if all[i] == '*' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a function, in any letter case, is `values` or `list`.
+#[verus_spec(r => ensures r == lists(function@))]
+fn is_listing(function: &str) -> bool {
+    let all = characters(function);
+    let small_ones = lowered(&all, 0, all.len());
+    proof! { assert(all@.subrange(0, all@.len() as int) =~= all@); }
+    let word = small_ones.as_str();
+    word == "values" || word == "list"
+}
+
 /// Whether `values` or `list` of these items writes `name`, or may: one of a pattern with `*`
 /// writes whatever it finds.
-// unproved(pending #5244)
+#[verus_spec(r => ensures r == listed_under(items@, name@))]
 fn lists_into(items: &[Item], name: &str) -> bool {
-    let lists =
-        |function: &str| matches!(function.to_ascii_lowercase().as_str(), "values" | "list");
-    items.iter().any(|item| {
-        let Some(asks) = &item.asks else {
-            // No shape of an aggregate, such as `values(*) as *`: it may write any field.
-            return item
-                .same
-                .as_ref()
-                .is_some_and(|(function, _)| lists(function));
-        };
-        if !lists(&asks.function) {
-            return false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= items@.len(),
+            forall|k: int| 0 <= k < i ==> !may_list(#[trigger] items@[k], name@),
+        decreases items@.len() - i,
+    ))]
+    while i < items.len() {
+        if writes_into(&items[i], name) {
+            return true;
         }
-        let of = match &asks.of {
-            Some(Reads::Name(_, of)) => of.as_str(),
-            Some(Reads::Call { text, .. }) => text,
-            _ => return true,
+        i += 1;
+    }
+    false
+}
+
+/// [`lists_into`] of one item.
+#[verus_spec(r => ensures r == may_list(*item, name@))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(
+        clippy::single_char_add_str,
+        reason = "a text is added, which has a contract"
+    )
+)]
+fn writes_into(item: &Item, name: &str) -> bool {
+    let Some(asks) = &item.asks else {
+        // No shape of an aggregate, such as `values(*) as *`: it may write any field.
+        return match &item.same {
+            Some((function, _)) => is_listing(function),
+            None => false,
         };
-        let written = asks.alias.clone();
-        let written = written.unwrap_or_else(|| format!("{}({of})", asks.function));
-        of.contains('*') || written == name
-    })
+    };
+    if !is_listing(&asks.function) {
+        return false;
+    }
+    let of = match &asks.of {
+        Some(Reads::Name(_, of)) => of.as_str(),
+        Some(Reads::Call { text, .. }) => text.as_str(),
+        _ => return true,
+    };
+    if has_star(of) {
+        return true;
+    }
+    match &asks.alias {
+        Some(alias) => alias.as_str() == name,
+        None => {
+            let mut made = asks.function.clone();
+            made.push_str("(");
+            made.push_str(of);
+            made.push_str(")");
+            proof! { assert(made@ =~= written_under(asks.function@, asks.alias, of@)); }
+            made.as_str() == name
+        }
+    }
 }
 
 // unproved(library): it walks the parser's tree

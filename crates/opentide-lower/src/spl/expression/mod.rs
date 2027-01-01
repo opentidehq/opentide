@@ -3,7 +3,6 @@
 //! Splunk's fields hold texts, and what a comparison compares is said by how
 //! its sides are written: a number asks for numbers, a quoted text for texts,
 //! and two fields are numbers when both read as one.
-
 pub(in crate::spl) mod addresses;
 mod among;
 #[cfg(verus_keep_ghost)]
@@ -153,6 +152,14 @@ use sums::Check;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::string::{StringSliceAdditionalSpecFns, str_slice_in_bounds};
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::{
+    decode_utf8, encode_utf8_decode_utf8, encode_utf8_valid_utf8,
+    is_char_boundary_iff_not_is_continuation_byte, is_char_boundary_start_end_of_seq,
+    valid_utf8_split,
+};
 
 #[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
@@ -486,7 +493,6 @@ pub(in crate::spl) proof fn lemma_cut_free_chain(a: Lowering, b: Lowering, c: Lo
 }
 
 } // verus!
-
 /// The types that a value may have when the search runs: those of
 /// [`Ty`](super::meaning::values::Ty) but a condition's, which is [`Made::Test`].
 #[verus_verify]
@@ -516,7 +522,6 @@ pub(in crate::spl) open spec fn types_of(kind: Kind) -> Types {
 }
 
 } // verus!
-
 #[verus_verify]
 impl Types {
     /// A field's.
@@ -811,7 +816,6 @@ proof fn lemma_literal_worth(w: World, of: Term, at: Scope)
 }
 
 } // verus!
-
 impl From<Val> for Made {
     fn from(of: Val) -> Self {
         Self::Value(of)
@@ -938,7 +942,6 @@ spec fn most(n: nat) -> usize {
 }
 
 } // verus!
-
 /// Whether a draft nests deeper than an expression may.
 #[verus_spec(r => ensures r == (depth(*of) > DEEP))]
 fn is_too_deep(of: &Json) -> bool {
@@ -1157,15 +1160,77 @@ impl Lowering<'_> {
     }
 }
 
+#[verus_verify]
 impl Lowering<'_> {
-    /// A part as the text that was read writes it, parentheses and all.
-    // unproved(pending #5244)
+    /// A part as the text that was read writes it, parentheses and all: what stands between
+    /// its two places, without white space around it; empty where they are no places of it.
+    #[verus_spec(r =>
+        ensures
+            r@ == trimmed(between(self.read, of.read.0, of.read.1)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(
+            clippy::needless_as_bytes,
+            reason = "only the bytes' length has a bound that is proved"
+        )
+    )]
     fn written(&self, of: &Expr) -> &str {
-        let written = self.read.get(of.read.0..of.read.1);
-        written.unwrap_or_default().trim()
+        let (from, to) = of.read;
+        let read = self.read;
+        proof! { encode_utf8_valid_utf8(read@); }
+        let written = if from <= to
+            && to <= read.as_bytes().len()
+            && read.is_char_boundary(from)
+            && read.is_char_boundary(to)
+        {
+            let head = read.split_at(to).0;
+            proof! {
+                let bytes = read.spec_bytes();
+                valid_utf8_split(bytes, to as int);
+                let front = bytes.subrange(0, to as int);
+                assert(head.spec_bytes() =~= front);
+                if 0 < from < to {
+                    is_char_boundary_iff_not_is_continuation_byte(bytes, from as int);
+                    is_char_boundary_iff_not_is_continuation_byte(front, from as int);
+                }
+                is_char_boundary_start_end_of_seq(front);
+            }
+            let written = head.split_at(from).1;
+            proof! {
+                assert(written.spec_bytes() =~= read.spec_bytes().subrange(from as int, to as int));
+                encode_utf8_decode_utf8(written@);
+            }
+            proof! {
+                assert(str_slice_in_bounds(&(from..to), read));
+                assert(written@ == between(read, from, to));
+            }
+            written
+        } else {
+            proof! {
+                reveal_strlit("");
+                assert(!str_slice_in_bounds(&(from..to), read));
+                assert(between(read, from, to) =~= ""@);
+            }
+            ""
+        };
+        written.trim()
     }
 }
 
+verus! {
+
+/// The characters of the bytes of `read` from one place to another, where both are places
+/// between characters and in order; else none.
+spec fn between(read: &str, from: usize, to: usize) -> Seq<char> {
+    if str_slice_in_bounds(&(from..to), read) {
+        decode_utf8(read.spec_bytes().subrange(from as int, to as int))
+    } else {
+        Seq::empty()
+    }
+}
+
+} // verus!
 /// What a box gives: one value or several, of which nothing is known.
 #[verus_spec(r =>
     ensures
@@ -1719,7 +1784,6 @@ pub(in crate::spl) open spec fn written_as(r: Val, text: Seq<char>) -> bool {
 }
 
 } // verus!
-
 /// [`constant`] of a text as it is.
 #[verus_spec(r =>
     ensures
@@ -1754,41 +1818,207 @@ fn written(of: &str) -> Val {
     }
 }
 
+verus! {
+
+/// What an expression reads, from left to right as it is written: its names but `true` and
+/// `false`, its fields in quotes, its numbers and texts. A function's name is none.
+spec fn read_in(of: Expr) -> Seq<(int, Seq<char>)>
+    decreases of, 1nat, 0nat,
+{
+    match of.says {
+        Says::All(all) => read_list(of, all@.len() as int),
+        Says::Any(all) => read_list(of, all@.len() as int),
+        Says::Call(_, all) => read_list(of, all@.len() as int),
+        Says::Xor(a, b) => read_in(*a) + read_in(*b),
+        Says::Compare(_, _, a, b) => read_in(*a) + read_in(*b),
+        Says::Like(a, b) => read_in(*a) + read_in(*b),
+        Says::Not(a) => read_in(*a),
+        Says::Minus(a) => read_in(*a),
+        Says::Plus(a) => read_in(*a),
+        Says::AmongMacro(a, _) => read_in(*a),
+        Says::Among(tested, values) => read_in(*tested) + read_list(of, values@.len() as int),
+        Says::Chain(first, rest) => read_in(*first) + read_list(of, rest@.len() as int),
+        Says::Name(name) => if name@ == "true"@ || name@ == "false"@ || name@ == "TRUE"@ || name@
+            == "FALSE"@ {
+            Seq::empty()
+        } else {
+            seq![(0int, name@)]
+        },
+        Says::Field(name) => seq![(1int, name@)],
+        Says::Number(written) => seq![(2int, written@)],
+        Says::Text(written) => seq![(2int, written@)],
+        Says::Macro(_) => Seq::empty(),
+        Says::Unread(_, reads) => reads@.map_values(|x: Read| said_read(x)),
+    }
+}
+
+/// What the first `n` expressions of an expression's list read.
+spec fn read_list(of: Expr, n: int) -> Seq<(int, Seq<char>)>
+    decreases of, 0nat, n,
+{
+    match of.says {
+        Says::All(all) => if 0 < n <= all@.len() {
+            read_list(of, n - 1) + read_in(all@[n - 1])
+        } else {
+            Seq::empty()
+        },
+        Says::Any(all) => if 0 < n <= all@.len() {
+            read_list(of, n - 1) + read_in(all@[n - 1])
+        } else {
+            Seq::empty()
+        },
+        Says::Call(_, all) => if 0 < n <= all@.len() {
+            read_list(of, n - 1) + read_in(all@[n - 1])
+        } else {
+            Seq::empty()
+        },
+        Says::Among(_, values) => if 0 < n <= values@.len() {
+            read_list(of, n - 1) + read_in(values@[n - 1])
+        } else {
+            Seq::empty()
+        },
+        Says::Chain(_, rest) => if 0 < n <= rest@.len() {
+            read_list(of, n - 1) + read_in(rest@[n - 1].1)
+        } else {
+            Seq::empty()
+        },
+        _ => Seq::empty(),
+    }
+}
+
+} // verus!
 /// The names and literals of an expression, in the order they are written. A
 /// function's own name is none, and nor are `true` and `false`.
-// unproved(pending #5244)
+#[verus_spec(r => ensures r@.map_values(|x: Read| said_read(x)) == read_in(*of))]
 fn reads(of: &Expr) -> Vec<Read> {
     let mut found = Vec::new();
-    let mut todo = vec![of];
-    while let Some(one) = todo.pop() {
-        match &one.says {
-            Says::All(all) | Says::Any(all) | Says::Call(_, all) => todo.extend(all.iter().rev()),
-            Says::Xor(a, b) | Says::Compare(_, _, a, b) | Says::Like(a, b) => {
-                todo.extend([&**b, &**a]);
+    read_into(of, &mut found);
+    proof! { assert(found@.map_values(|x: Read| said_read(x)) =~= read_in(*of)); }
+    found
+}
+
+/// [`reads`] behind what is found. The calls are as deep as the expression, which the
+/// parser bounds and which was built by calls as deep.
+#[verus_spec(
+    ensures
+        final(found)@.map_values(|x: Read| said_read(x))
+            == old(found)@.map_values(|x: Read| said_read(x)) + read_in(*of),
+    decreases *of,
+)]
+fn read_into(of: &Expr, found: &mut Vec<Read>) {
+    proof_decl! {
+        let ghost said = |x: Read| said_read(x);
+        let ghost start = found@.map_values(said);
+    }
+    match &of.says {
+        Says::All(all) | Says::Any(all) | Says::Call(_, all) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    said == (|x: Read| said_read(x)),
+                    (of.says matches Says::All(l) && l == *all) || (of.says matches Says::Any(l) && l == *all)
+                        || (of.says matches Says::Call(_, l) && l == *all),
+                    found@.map_values(said) == start + read_list(*of, i as int),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                read_into(&all[i], found);
+                i += 1;
+                proof! { assert(found@.map_values(said) =~= start + read_list(*of, i as int)); }
             }
-            Says::Not(a) | Says::Minus(a) | Says::Plus(a) | Says::AmongMacro(a, _) => todo.push(a),
-            Says::Among(tested, values) => {
-                todo.extend(values.iter().rev());
-                todo.push(tested);
+        }
+        Says::Among(tested, values) => {
+            read_into(tested, found);
+            proof_decl! { let ghost after = found@.map_values(said); }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= values@.len(),
+                    said == (|x: Read| said_read(x)),
+                    of.says matches Says::Among(_, l) && l == *values,
+                    found@.map_values(said) == after + read_list(*of, i as int),
+                decreases values@.len() - i,
+            ))]
+            while i < values.len() {
+                read_into(&values[i], found);
+                i += 1;
+                proof! { assert(found@.map_values(said) =~= after + read_list(*of, i as int)); }
             }
-            Says::Chain(first, rest) => {
-                todo.extend(rest.iter().rev().map(|(_, side)| side));
-                todo.push(first);
+        }
+        Says::Chain(first, rest) => {
+            read_into(first, found);
+            proof_decl! { let ghost after = found@.map_values(said); }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= rest@.len(),
+                    said == (|x: Read| said_read(x)),
+                    of.says matches Says::Chain(_, l) && l == *rest,
+                    found@.map_values(said) == after + read_list(*of, i as int),
+                decreases rest@.len() - i,
+            ))]
+            while i < rest.len() {
+                read_into(&rest[i].1, found);
+                i += 1;
+                proof! { assert(found@.map_values(said) =~= after + read_list(*of, i as int)); }
             }
-            Says::Name(name) => {
-                if !matches!(name.as_str(), "true" | "false" | "TRUE" | "FALSE") {
-                    found.push(Read::Name(name.clone()));
-                }
+        }
+        Says::Xor(a, b) | Says::Compare(_, _, a, b) | Says::Like(a, b) => {
+            read_into(a, found);
+            read_into(b, found);
+        }
+        Says::Not(a) | Says::Minus(a) | Says::Plus(a) | Says::AmongMacro(a, _) => {
+            read_into(a, found);
+        }
+        Says::Name(name) => {
+            let name_of = name.as_str();
+            if !(name_of == "true" || name_of == "false" || name_of == "TRUE" || name_of == "FALSE")
+            {
+                found.push(Read::Name(name.clone()));
             }
-            Says::Field(name) => found.push(Read::Field(name.clone())),
-            Says::Number(written) | Says::Text(written) => {
-                found.push(Read::Text(written.clone()));
-            }
-            Says::Macro(_) => {}
-            Says::Unread(_, reads) => found.extend(reads.iter().map(again)),
+        }
+        Says::Field(name) => found.push(Read::Field(name.clone())),
+        Says::Number(written) | Says::Text(written) => found.push(Read::Text(written.clone())),
+        Says::Macro(_) => {}
+        Says::Unread(_, reads) => again_into(reads, found),
+    }
+    proof! { assert(found@.map_values(said) =~= start + read_in(*of)); }
+}
+
+/// What each of `reads` says, behind what is found.
+#[verus_spec(
+    ensures
+        final(found)@.map_values(|x: Read| said_read(x))
+            == old(found)@.map_values(|x: Read| said_read(x)) + reads@.map_values(|x: Read| said_read(x)),
+)]
+fn again_into(reads: &[Read], found: &mut Vec<Read>) {
+    proof_decl! {
+        let ghost said = |x: Read| said_read(x);
+        let ghost start = found@.map_values(said);
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= reads@.len(),
+            said == (|x: Read| said_read(x)),
+            found@.map_values(said) == start + reads@.take(i as int).map_values(said),
+        decreases reads@.len() - i,
+    ))]
+    while i < reads.len() {
+        proof_decl! { let ghost before = found@; }
+        found.push(again(&reads[i]));
+        proof! {
+            assert(found@.map_values(said) =~= before.map_values(said).push(said_read(reads@[i as int])));
+            assert(reads@.take(i + 1).map_values(said)
+                =~= reads@.take(i as int).map_values(said).push(said_read(reads@[i as int])));
+        }
+        i += 1;
+        proof! {
+            assert(found@.map_values(said) =~= start + reads@.take(i as int).map_values(said));
         }
     }
-    found
+    proof! { assert(reads@.take(reads@.len() as int) =~= reads@); }
 }
 
 #[verus_spec(r => ensures said_read(r) == said_read(*of))]
