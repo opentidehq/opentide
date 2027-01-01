@@ -510,6 +510,7 @@ proof fn lemma_aggregated_distinct(
     }
     // What the engine estimates for a count is a number.
     assert(crate::cql::seen::estimates_counts(w.env));
+    reveal(crate::cql::seen::estimates_counts);
     let site = own.site;
     let given = (w.env.estimates)(site, n);
     assert(given is Int || given is Real);
