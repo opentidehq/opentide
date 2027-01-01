@@ -1,7 +1,6 @@
 //! What a query names: values by name, and names alone. Both give what they
 //! hold in the names' order, which is the order of their characters.
 use std::cmp::Ordering;
-use std::slice::Iter;
 
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -297,16 +296,6 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
     /// Every name with its value, in the names' order.
     #[verus_spec(r =>
         ensures
-            r.remaining() == self.entries().as_ref(),
-            r.decrease() is Some,
-    )]
-    pub(super) fn iter(&self) -> Iter<'_, (String, V)> {
-        self.all.as_slice().iter()
-    }
-
-    /// The same, as a list.
-    #[verus_spec(r =>
-        ensures
             r@ == self.entries(),
     )]
     pub(super) fn all(&self) -> &[(String, V)] {
@@ -441,25 +430,6 @@ pub closed spec fn entries(self) -> Seq<String> {
             }
         }
         out
-    }
-
-    /// Whether it has no name.
-    #[verus_spec(r =>
-        ensures
-            r == (self.entries().len() == 0),
-    )]
-    pub(super) fn is_empty(&self) -> bool {
-        self.all.is_empty()
-    }
-
-    /// Every name, in their order.
-    #[verus_spec(r =>
-        ensures
-            r.remaining() == self.entries().as_ref(),
-            r.decrease() is Some,
-    )]
-    pub(super) fn iter(&self) -> Iter<'_, String> {
-        self.all.as_slice().iter()
     }
 }
 
@@ -700,7 +670,7 @@ mod tests {
             as_map.insert(name.to_owned(), n);
             assert_eq!(made.get(name), Some(&n));
         }
-        let entries: Vec<_> = made.iter().cloned().collect();
+        let entries: Vec<_> = made.all().to_vec();
         assert_eq!(entries, as_map.into_iter().collect::<Vec<_>>());
         *made.or_default("a".to_owned()) += 1;
         assert_eq!(made.get("a"), Some(&8));
@@ -712,13 +682,13 @@ mod tests {
     fn names_are_a_set_in_its_order() {
         let mut made = Names::default();
         let mut as_set = BTreeSet::new();
-        assert!(made.is_empty());
+        assert!(made.listed().is_empty());
         for name in ALL {
             assert_eq!(made.contains(name), as_set.contains(name));
             made.insert(name.to_owned());
             as_set.insert(name.to_owned());
         }
-        let entries: Vec<_> = made.iter().cloned().collect();
+        let entries: Vec<_> = made.listed();
         assert_eq!(entries, as_set.into_iter().collect::<Vec<_>>());
     }
 

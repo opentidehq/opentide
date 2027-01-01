@@ -2,7 +2,6 @@
 //! a comparison of it ignores.
 //!
 //! Verus: proved in #5246, but for what a pattern finds ([`pattern_cased`])
-use crate::texts::behind_flag;
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
 #[cfg(verus_keep_ghost)]

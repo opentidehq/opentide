@@ -6,6 +6,7 @@
 //!
 //! Verus: proved in #5246
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::{text::ascii_lower, text::fold, words::Case};
@@ -2767,6 +2768,7 @@ pub(super) open spec fn named_apart(l: Lowering, of: Seq<Part>) -> bool {
 }
 
 /// What one part of `unselect` of events lists.
+#[cfg(verus_keep_ghost)]
 pub(super) ghost enum Left {
     /// A whole field of an input, by its written path.
     Whole(int, Text),

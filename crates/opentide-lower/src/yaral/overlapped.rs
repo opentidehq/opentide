@@ -457,14 +457,8 @@ fn grid_starts(
     proof! {
         assert(0 < nanos(seconds as int) <= i64::MAX ==> size.0 == nanos(seconds as int));
     }
-    let meets = meeting(
-        &param("from", at),
-        &param("to", at),
-        &start,
-        &end,
-        seconds,
-        at,
-    );
+    proof_with!(Ghost(seconds as int));
+    let meets = meeting(&param("from", at), &param("to", at), &start, &end, at);
     proof_decl! { let ghost (begin, finish) = (start, end); }
     proof_decl! { let ghost test = meets; }
     let filled = Plan::values(Vec::new(), Vec::new())
@@ -534,20 +528,21 @@ fn param(name: &str, at: ByteSpan) -> Term {
 /// Whether a window from `start` to before `end` meets what is from `from` to `to`.
 #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 #[verus_spec(r =>
+    with
+        Ghost(seconds): Ghost<int>,
     requires
         reads(*start, means::Term::Field("$ws"@, None)),
         forall|x: means::Term| #[trigger] says_term(from.formal(), x) ==> x == means::Term::Param("from"@),
         forall|x: means::Term| #[trigger] says_term(to.formal(), x) ==> x == means::Term::Param("to"@),
-        0 < nanos(seconds as int) <= i64::MAX ==> moved(*end, *start, true, nanos(seconds as int)),
+        0 < nanos(seconds) <= i64::MAX ==> moved(*end, *start, true, nanos(seconds)),
     ensures
-        says_meets(r, nanos(seconds as int)),
+        says_meets(r, nanos(seconds)),
 )]
 fn meeting(
     from: &Term,
     to: &Term,
     start: &Term,
     end: &Term,
-    seconds: i64,
     at: ByteSpan,
 ) -> Predicate {
     proof_with!(Ghost(Sign::Le));
@@ -563,7 +558,7 @@ fn meeting(
     let r = bare.at(at, &[]);
     proof! {
         assert(of =~= seq![ordered, begun, open]);
-        let size = nanos(seconds as int);
+        let size = nanos(seconds);
         assert forall|w: World, s: Scope, g: int, a: int, b: int|
             #![trigger start_row(w, s, g, a, b)]
             start_row(w, s, g, a, b) && 0 < size <= i64::MAX && fits(g + size) implies true_when(
