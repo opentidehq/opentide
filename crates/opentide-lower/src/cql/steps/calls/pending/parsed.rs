@@ -88,8 +88,8 @@ impl Lowerer<'_> {
     }
 
     /// `kvParse()`: whether it is lowered; if not, the flow is as it was. With the
-    /// defaults, `as=` or `prefix=`, `field=` and `override=` it is proved
-    /// ([`Lowerer::kv_step`]).
+    /// defaults, left out or written out, `as=` or `prefix=`, `field=` and `override=`
+    /// it is proved ([`Lowerer::kv_step`]).
     #[verus_spec(r =>
         requires
             crate::cql::steps::pending_holds(),
