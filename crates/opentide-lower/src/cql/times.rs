@@ -643,6 +643,11 @@ impl Lowerer<'_> {
                 } else {
                     (value, pattern::translated(&format)?, None)
                 };
+                // A day of no month is no date, and no page says what Java's reader makes of it.
+                let has = |letters: &[&str]| letters.iter().any(|l| format.contains(l));
+                if has(&["%d", "%-d"]) && !has(&["%m", "%-m", "%b", "%B"]) {
+                    return None;
+                }
                 return self.dated_millis(call, cols, text, &format, zone, fits);
             }
         };

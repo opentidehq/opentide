@@ -1013,7 +1013,12 @@ pub open spec fn counted_by(
 }
 
 /// No more groups than kinds of key that the events have.
-pub(super) proof fn lemma_few_kinds(read: Events, fields: Seq<Text>, groups: Seq<Seq<int>>, kinds: Seq<Event>)
+pub(super) proof fn lemma_few_kinds(
+    read: Events,
+    fields: Seq<Text>,
+    groups: Seq<Seq<int>>,
+    kinds: Seq<Event>,
+)
     requires
         forall|i: int|
             0 <= i < groups.len() ==> (#[trigger] groups[i]).len() > 0 && 0 <= groups[i][0]
@@ -1187,7 +1192,13 @@ pub open spec fn keys_held(
 }
 
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_keys_held(g: Ground, s: Shape, fields: Seq<Text>, rows: Table, groups: Seq<Group>)
+pub(super) proof fn lemma_keys_held(
+    g: Ground,
+    s: Shape,
+    fields: Seq<Text>,
+    rows: Table,
+    groups: Seq<Group>,
+)
     requires
         can_group(fields),
         is_grouped(rows, text_keys(g, s, fields), groups),

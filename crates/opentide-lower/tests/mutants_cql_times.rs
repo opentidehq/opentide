@@ -188,6 +188,8 @@ fn a_format_of_java_needs_a_month_by_name_and_a_year() {
         // A single `d` right before digits, a `T` that is not quoted, no month, no year.
         "MMM dyyyy",
         "MMM ddTHH yyyy",
+        "d yyyy",
+        "yyyy d",
         "MMM dd",
     ] {
         assert!(boxed(&module(&query(format)), "parseTimestamp"), "{format}");
