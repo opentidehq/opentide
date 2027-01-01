@@ -9,7 +9,9 @@
 //! Also the steps to it from what `zero_filters` put on the inputs (`plans::zeros_put`): each
 //! filter behind those that an input had is a placeholder's ([`lemma_filter_is_zeros`]), a
 //! placeholder with a zero value to compare with has one ([`lemma_zeros_filtered`]), and it is true
-//! just where the row's value is no zero value ([`lemma_put_zero_true`]).
+//! just where the row's value is no zero value ([`lemma_put_zero_true`]). It reads the column of
+//! that placeholder and of no other ([`zero_name`]), so each names its own
+//! ([`lemma_filter_names`]) and each such placeholder is named ([`lemma_zero_is_named`]).
 //!
 //! It is not so of every placeholder, and there `ordinary::zeros_right` does not hold:
 //! - Of an enum whose first listed value is a real one the lowering leaves only a missing value
@@ -539,6 +541,68 @@ pub(super) proof fn lemma_zero_named(
     assert(a == b);
     assert(name =~= a.subrange("$ph."@.len() as int, a.len() as int));
     assert(other =~= b.subrange("$ph."@.len() as int, b.len() as int));
+}
+
+/// So each filter behind those that an input had names its placeholder, which is one of `match`
+/// whose filter it is.
+pub(super) proof fn lemma_filter_names(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    k: int,
+    g: int,
+)
+    requires
+        zeros_put(l, query, was, is),
+        0 <= k < was.filters@.len() <= usize::MAX,
+        was.filters@[k]@.len() <= g < is.filters@[k]@.len(),
+    ensures
+        l.keys.has(zero_name(is.filters@[k]@[g])),
+        has_zero_filter(l, zero_name(is.filters@[k]@[g])),
+        l.placeholders.at(zero_name(is.filters@[k]@[g]))->Some_0.inputs@.contains(k as usize),
+{
+    lemma_filter_is_zeros(l, query, was, is, k, g);
+    let said = is.filters@[k]@[g];
+    let (name, filter) = choose|name: Text, filter: (Vec<usize>, Predicate)|
+        #![trigger is_zero_filter(l, name, filter)]
+        l.keys.has(name) && is_zero_filter(l, name, filter) && filter.0@.contains(k as usize)
+            && said.formal() == filter.1.formal();
+    lemma_zero_named(l, name, filter, said);
+}
+
+/// And each placeholder that has a zero value to compare with is named by one of them.
+pub(super) proof fn lemma_zero_is_named(
+    l: Lowering,
+    query: Query,
+    was: Events,
+    is: Events,
+    name: Text,
+)
+    requires
+        zeros_put(l, query, was, is),
+        query.matched@.len() > 0,
+        !l.search,
+        !zeros_kept(query),
+        l.keys.has(name),
+        has_zero_filter(l, name),
+        l.placeholders.at(name)->Some_0.inputs@.len() > 0,
+        forall|k: usize| #[trigger]
+            l.placeholders.at(name)->Some_0.inputs@.contains(k) ==> k < was.filters@.len(),
+    ensures
+        exists|k: int, g: int|
+            #![trigger is.filters@[k]@[g]]
+            0 <= k < was.filters@.len() && was.filters@[k]@.len() <= g < is.filters@[k]@.len()
+                && zero_name(is.filters@[k]@[g]) == name,
+{
+    lemma_zeros_filtered(l, query, was, is, name);
+    let (k, g, filter) = choose|k: usize, g: int, filter: (Vec<usize>, Predicate)|
+        #![trigger is.filters@[k as int]@[g], is_zero_filter(l, name, filter)]
+        l.placeholders.at(name)->Some_0.inputs@.contains(k) && was.filters@[k as int]@.len() <= g
+            < is.filters@[k as int]@.len() && is_zero_filter(l, name, filter)
+            && is.filters@[k as int]@[g].formal() == filter.1.formal();
+    lemma_zero_named(l, name, filter, is.filters@[k as int]@[g]);
+    assert(zero_name(is.filters@[k as int]@[g]) == name);
 }
 
 } // verus!

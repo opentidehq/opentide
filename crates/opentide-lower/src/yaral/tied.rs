@@ -42,6 +42,7 @@ use super::stood::{is_joined, line_at, one_each, plain_lines};
 use super::whole::{
     Joining, Made, Whole, is_joined_up, is_made, is_plan_of, joins_plainly, linked_as, says_values,
 };
+use super::plans::zeros_put;
 use super::{Ctx, Lowering};
 use crate::told::true_when;
 use opentide_semantics::env::Scope;
@@ -126,6 +127,7 @@ pub(super) open spec fn are_tied(
     &&& made_right(lines, query)
     &&& finds_inputs(lines.was, query)
     &&& lines.last == join.last
+    &&& zeros_put(made.last, query, lines.now, lines.last)
     &&& join.l.placeholders == lines.mid.placeholders
     &&& linked_as(join.l, lines.last, made.window, join.chain, join.links)
     &&& spine(of.from, join.links, join.links.len() as int)
