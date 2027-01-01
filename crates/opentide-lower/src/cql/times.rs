@@ -684,10 +684,9 @@ impl Lowerer<'_> {
     /// text passes `fits`.
     ///
     /// `parse_time` gives no value for a date outside 64 bits of nanoseconds, as for a
-    /// text that is none of the format, and the first is the vendor's (the meaning's
-    /// `custom_time`). So the text is read again with its year moved by whole spans of
-    /// 400 years, which have the same days, into 1800 to 2199: where only that reads,
-    /// the call is its box. `None` where the year stands at no fixed place.
+    /// text that is none of the format, and the first is the vendor's. So is any text
+    /// read as none whose year is outside 1678 to 2261, or stands at no fixed place
+    /// (the meaning's `far_year`).
     fn dated_millis(
         &mut self,
         call: &Call,
@@ -698,56 +697,47 @@ impl Lowerer<'_> {
         fits: Option<Predicate>,
     ) -> Option<(Term, Ty)> {
         let at = call.at;
-        let year = year_at(format)?;
-        // The text that does not pass is none in either reading of it.
-        let text = match fits {
-            Some(fits) => self.at(Term::choose(vec![(fits, text)], None), at),
-            None => text,
+        let read = self.at(Term::call("cast", vec![text]).with("to", "string"), at);
+        let gated = match fits {
+            Some(fits) => self.at(Term::choose(vec![(fits, read.again())], None), at),
+            None => read.again(),
         };
-        let part = |of: &Self, term: Term, start: Term, count: Option<Term>| {
-            let mut args = vec![term, start];
-            args.extend(count);
-            of.at(Term::call("substring", args).with("unit", "char"), at)
-        };
-        // Where the year starts and where what follows it does.
-        let (start, rest) = match year {
-            YearAt::Start(before) => (self.whole(before, at), self.whole(before + 4, at)),
-            YearAt::End(after) => {
-                let length = Term::call("length", vec![text.again()]).with("unit", "char");
-                let length = self.at(length, at);
-                let start = self.two("subtract", length, self.whole(after + 4, at), at);
-                let four = self.whole(4, at);
-                let rest = self.two("add", start.again(), four, at);
-                (start, rest)
-            }
-        };
-        let four_letters = self.whole(4, at);
-        let digits = part(self, text.again(), start.again(), Some(four_letters));
-        let four = self.found(digits.again(), "^[0-9]{4}$", at);
-        let number = self.at(Term::call("cast", vec![digits]).with("to", "int"), at);
-        // 1800 is 200 more than a whole number of spans.
-        let number = self.two("add", number, self.whole(200, at), at);
-        let spans = Term::call("modulo", vec![number, self.whole(400, at)]);
-        let number = self.at(spans.with("result", "floor"), at);
-        let number = self.two("add", self.whole(1800, at), number, at);
-        let moved = self.at(Term::call("cast", vec![number]).with("to", "string"), at);
-        let zero = self.whole(0, at);
-        let head = part(self, text.again(), zero, Some(start));
-        let tail = part(self, text.again(), rest, None);
-        let moved = self.at(crate::called::concat(vec![head, moved, tail]), at);
-        let parsed = |of: &Self, text: Term| {
+        let parsed = |of: &Self, text: Term, format: &str, zone: &str| {
             let time = Term::call("parse_time", vec![text])
                 .with("format", format)
                 .with("zone", zone);
             of.at(time, at)
         };
-        let moved = Term::choose(vec![(four, parsed(self, moved))], None);
-        let moved = self.at(moved, at);
-        let time = parsed(self, text);
-        let read = self.at(Predicate::present(time.again()), at);
-        let unread = self.at(Predicate::not(read), at);
-        let other = self.at(Predicate::present(moved), at);
-        let beyond = self.at(Predicate::all(vec![unread, other]), at);
+        let time = parsed(self, gated, format, zone);
+        let some = self.at(Predicate::present(time.again()), at);
+        let mut beyond = vec![
+            self.at(Predicate::not(some), at),
+            self.at(Predicate::present(read.again()), at),
+        ];
+        if let Some(year) = year_at(format) {
+            let start = match year {
+                YearAt::Start(before) => self.whole(before, at),
+                YearAt::End(after) => {
+                    let length = Term::call("length", vec![read.again()]).with("unit", "char");
+                    let length = self.at(length, at);
+                    self.two("subtract", length, self.whole(after + 4, at), at)
+                }
+            };
+            let args = vec![read, start, self.whole(4, at)];
+            let digits = self.at(Term::call("substring", args).with("unit", "char"), at);
+            beyond.push(self.found(digits.again(), "^-?[0-9]+$", at));
+            let january = parsed(self, digits.again(), "%Y", "UTC");
+            let month = self.at(Term::text("12"), at);
+            let twelfth = self.at(crate::called::concat(vec![digits, month]), at);
+            let december = parsed(self, twelfth, "%Y%m", "UTC");
+            let near = vec![
+                self.at(Predicate::present(january), at),
+                self.at(Predicate::present(december), at),
+            ];
+            let near = self.at(Predicate::all(near), at);
+            beyond.push(self.at(Predicate::not(near), at));
+        }
+        let beyond = self.at(Predicate::all(beyond), at);
         let mut of = self.signature_box(call, Why::Unsupported, cols);
         of.reads = Some(Depends::Args);
         of.same_answer = Some(Repeats::Always);
