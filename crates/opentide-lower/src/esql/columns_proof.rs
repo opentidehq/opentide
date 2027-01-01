@@ -138,8 +138,8 @@ pub(super) open spec fn no_other(cols: Columns, row: Record) -> bool {
 
 /// What is asked of the rows that a plan gives, wherever it is read: what Elasticsearch's
 /// tables are. It is a premise on the plan. `KEEP`, `DROP`, `RENAME`, `WHERE` and `EVAL` are
-/// proved to keep it (`chained_proof`). That the first table has it, and a `STATS`, no proof
-/// shows yet: it is left for the proof of a whole query (#5242).
+/// proved to keep it (`chained_proof`), and what a `STATS` gives has it whatever came before
+/// (`stats_proof::tidied`).
 #[verifier::opaque]
 pub(super) open spec fn tidy(j: Json, h: How, cols: Columns) -> bool {
     &&& apart(cols)
@@ -209,7 +209,7 @@ pub(super) proof fn lemma_one_one(v: Value)
 }
 
 /// One value of a value that a column holds is one that a column holds.
-proof fn lemma_one_flat(v: Value)
+pub(super) proof fn lemma_one_flat(v: Value)
     requires
         flat(v),
     ensures

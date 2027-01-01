@@ -512,7 +512,7 @@ proof fn check_reach(join: Join, a: Meant, b: Meant)
 }
 
 /// An expression that computes nothing asks nothing of the numbers.
-proof fn check_no_reach(on: meaning::On, of: Expr)
+pub(in crate::spl) proof fn check_no_reach(on: meaning::On, of: Expr)
     requires
         of.says is Field || of.says is Text || of.says is Number || of.says is Name,
     ensures
@@ -525,7 +525,7 @@ proof fn check_no_reach(on: meaning::On, of: Expr)
 /// time, so the theorem is not of no environment.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
-proof fn check_some_environment(m: Module)
+pub(in crate::spl) proof fn check_some_environment(m: Module)
     ensures
         exists|e: Env| admits(m, e) && #[trigger] answers_as_splunk(e) && answers_no_span(e),
 {

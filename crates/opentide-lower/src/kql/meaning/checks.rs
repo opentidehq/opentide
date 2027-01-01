@@ -51,7 +51,7 @@ use opentide_semantics::env::{Fate, Stop, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::Json;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{Operation, bin, cast};
+use opentide_semantics::number::{Operation, bin, cast, is_finite};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::said;
 #[cfg(verus_keep_ghost)]
@@ -3062,6 +3062,7 @@ proof fn lemma_number_with_a_point(q: Asked, name: Text, text: Text, n: Value, x
         read(q, name, Type::Real) == just(x),
         read(q, name, Type::Long) == just(x),
         !(x is Missing),
+        x matches Value::Real(r) ==> is_finite(r),
         key(x) == key(n),
     ensures
         ({

@@ -59,6 +59,8 @@ use super::super::stages::read::boxes::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
+use super::boxes_said::{lemma_answer_read, lemma_says_alike};
+#[cfg(verus_keep_ghost)]
 use super::columns::{can_set, lemma_columns_apart, lemma_own_columns, set_in};
 #[cfg(verus_keep_ghost)]
 use super::layouts::{lemma_seen, seems, seen, sets_in};
@@ -396,12 +398,21 @@ pub open spec fn picked(rows: Table, stay: spec_fn(int) -> bool) -> Table {
 
 /// A part of the rows is a part of the events. An order they may stand in is what is
 /// left of one that all may stand in.
-proof fn lemma_part_sits(g: Ground, s: Shape, may: May, rows: Table, stay: spec_fn(int) -> bool)
+proof fn lemma_part_sits(
+    g: Ground,
+    s: Shape,
+    may: May,
+    rows: Table,
+    stay: spec_fn(int) -> bool,
+    gone: spec_fn(Ground, Event) -> bool,
+)
     requires
         sits(g, s, may, rows),
         an_order(s.by),
+        forall|i: int|
+            0 <= i < rows.len() && !stay(i) ==> gone(g, #[trigger] events(g, s, rows)[i]),
     ensures
-        sits(g, s, behind(may, a_part()), picked(rows, stay)),
+        sits(g, s, behind(may, a_part(gone)), picked(rows, stay)),
 {
     let out = picked(rows, stay);
     let n = rows.len();
@@ -475,7 +486,7 @@ proof fn lemma_part_sits(g: Ground, s: Shape, may: May, rows: Table, stay: spec_
     }
     assert forall|order: Seq<int>| #[trigger] in_turn(g, s.by, out, order) implies behind(
         may,
-        a_part(),
+        a_part(gone),
     )(g, arranged(few, order)) by {
         let a = order.map_values(|k: int| places[k]);
         assert forall|i: int| 0 <= i < a.len() implies p(#[trigger] a[i]) && 0 <= order[i] < m by {}
@@ -554,34 +565,52 @@ proof fn lemma_part_sits(g: Ground, s: Shape, may: May, rows: Table, stay: spec_
                 assert(after[i] == few[order[i]]);
             }
         }
-        assert(part_of(before, after));
-        assert(may(g, before) && a_part()(g, before, after) && all_alike(after, after));
+        assert forall|k: int| 0 <= k < before.len() && !found.contains(k) implies gone(
+            g,
+            #[trigger] before[k],
+        ) by {
+            assert(count[k] == k);
+            if here(k) {
+                count.lemma_filter_contains(here, k);
+            }
+            assert(whole.contains(whole[k]));
+            assert(0 <= whole[k] < n);
+            assert(!stay(whole[k]));
+            assert(before[k] == all[whole[k]]);
+        }
+        assert(part_of(g, gone, before, after));
+        assert(may(g, before) && a_part(gone)(g, before, after) && all_alike(after, after));
     }
 }
 
 /// A part of the events, and then each of them changed, is a part of them changed.
-proof fn lemma_part_then_each(may: May, does: Does, g: Ground, after: Events)
+proof fn lemma_part_then_each(
+    may: May,
+    does: Does,
+    gone: spec_fn(Ground, Event) -> bool,
+    g: Ground,
+    after: Events,
+)
     requires
-        behind(behind(may, a_part()), each_by(does))(g, after),
+        behind(behind(may, a_part(gone)), each_by(does))(g, after),
         forall|x: Event, z: Event, y: Event|
             alike(z, x) && #[trigger] does(g, x, y) ==> #[trigger] does(g, z, y),
+        forall|x: Event, z: Event| alike(z, x) && #[trigger] gone(g, x) ==> #[trigger] gone(g, z),
     ensures
-        behind(may, some_by(does))(g, after),
+        behind(may, some_by(does, gone))(g, after),
 {
     let (middle, made) = choose|middle: Events, made: Events| #[trigger]
-        behind(may, a_part())(g, middle) && #[trigger] each_by(does)(g, middle, made) && all_alike(
-            made,
-            after,
-        );
+        behind(may, a_part(gone))(g, middle) && #[trigger] each_by(does)(g, middle, made)
+            && all_alike(made, after);
     let (before, some) = choose|before: Events, some: Events| #[trigger]
-        may(g, before) && #[trigger] a_part()(g, before, some) && all_alike(some, middle);
+        may(g, before) && #[trigger] a_part(gone)(g, before, some) && all_alike(some, middle);
     let each_of = |x: Event, y: Event| does(g, x, y);
     assert forall|i: int| 0 <= i < some.len() implies each_of(some[i], #[trigger] made[i]) by {
         assert(alike(some[i], middle[i]));
         assert(each_of(middle[i], made[i]));
     }
-    assert(part_of(before, some));
-    assert(some_by(does)(g, before, made));
+    assert(part_of(g, gone, before, some));
+    assert(some_by(does, gone)(g, before, made));
 }
 
 // ---- Rows that a box answers
@@ -883,10 +912,17 @@ pub open spec fn answered_as(
     s: Shape,
     t: Shape,
     fields: Option<Set<Text>>,
+    v: Value,
     row: Record,
     new: Record,
 ) -> bool {
     &&& fit(g, t, new)
+    &&& written_from(
+        v,
+        fields,
+        event_of(g, s.query, s.cols, row),
+        event_of(g, t.query, t.cols, new),
+    )
     &&& but_for(event_of(g, s.query, s.cols, row), event_of(g, t.query, t.cols, new), fields)
     &&& forall|c: Text| own(c) ==> #[trigger] value_at(new, c) == value_at(row, c)
 }
@@ -980,25 +1016,6 @@ spec fn all_at_once(v: Value, found: Table, sets: Option<Seq<Text>>) -> Table {
                 behind: opentide_semantics::env::behind(seq![found].flatten()),
             },
     )
-}
-
-/// What some columns of a row of LogScale's leave of it is a row of LogScale's.
-proof fn lemma_a_row_filter(r: Record, p: spec_fn((Text, Value)) -> bool)
-    requires
-        a_row(r),
-    ensures
-        a_row(r.filter(p)),
-{
-    let f = r.filter(p);
-    assert forall|i: int| 0 <= i < f.len() implies !own((#[trigger] f[i]).0) && one_string(
-        f[i].1,
-    ) by {
-        r.lemma_filter_pred(p, i);
-        assert(f.contains(f[i]));
-        r.lemma_filter_contains_rev(p, f[i]);
-        let k = choose|k: int| 0 <= k < r.len() && r[k] == f[i];
-        assert(!own(r[k].0) && one_string(r[k].1));
-    }
 }
 
 /// The one table of a box of one input.
@@ -1118,16 +1135,35 @@ proof fn lemma_answered_each(
     reveal(reply);
 }
 
-/// Rows that a box answers all at once are any events at all.
-proof fn lemma_sits_any(g: Ground, s: Shape, t: Shape, may: May, rows: Table, out: Table)
+/// Rows that a box answers all at once are the rows of its answer.
+proof fn lemma_sits_any(
+    g: Ground,
+    s: Shape,
+    t: Shape,
+    may: May,
+    rows: Table,
+    out: Table,
+    name: Text,
+    v: Value,
+)
     requires
         sits(g, s, may, rows),
         forall|a: Record, b: Record| #[trigger] (t.by)(g, a, b),
         forall|i: int| 0 <= i < out.len() ==> fit(g, t, (#[trigger] out[i]).row),
+        answered_by(g, name, v),
+        out.len() == present_rows(v).len(),
+        forall|i: int|
+            0 <= i < out.len() ==> all_from(
+                present_rows(v)[i],
+                None,
+                #[trigger] events(g, t, out)[i],
+            ),
     ensures
-        sits(g, t, behind(may, any_events()), out),
+        sits(g, t, behind(may, left_open(name, BoxRows::Any, None)), out),
 {
+    reveal(left_open);
     let made = events(g, t, out);
+    let stage = left_open(name, BoxRows::Any, None);
     let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
     let before = arranged(events(g, s, rows), was);
     assert(may(g, before));
@@ -1147,20 +1183,29 @@ proof fn lemma_sits_any(g: Ground, s: Shape, t: Shape, may: May, rows: Table, ou
     }
     assert forall|order: Seq<int>| #[trigger] in_turn(g, t.by, out, order) implies behind(
         may,
-        any_events(),
+        stage,
     )(g, arranged(made, order)) by {
         let after = arranged(made, order);
-        assert(may(g, before) && any_events()(g, before, after) && all_alike(after, after));
+        assert(is_order(order, present_rows(v).len()));
+        assert forall|i: int| 0 <= i < after.len() implies all_from(
+            present_rows(v)[order[i]],
+            None,
+            #[trigger] after[i],
+        ) by {
+            assert(0 <= order[i] < out.len());
+            assert(after[i] == made[order[i]]);
+        }
+        assert(from_all(name, None)(g, before, after));
+        assert(may(g, before) && stage(g, before, after) && all_alike(after, after));
     }
 }
 
-/// A box that answers all at once: any events at all may be behind it.
+/// A box that answers all at once: the rows of its answer are behind it.
 pub proof fn lemma_box_any(
     j: formal::Json,
     input: formal::Json,
     names: Names,
     of: Boxed,
-    sets: Option<Seq<Text>>,
     s: Shape,
     t: Shape,
     may: May,
@@ -1168,24 +1213,28 @@ pub proof fn lemma_box_any(
     requires
         flows(input, names, s, may),
         forall|p: means::Plan| #[trigger]
-            says_plan(j, p) ==> reads_box(p, of, input, BoxRows::Any, sets),
+            says_plan(j, p) ==> reads_box(p, of, input, BoxRows::Any, None),
         never_stop(names, of.args@),
         forall|g: Ground| #[trigger] (names.given)(g) ==> vendors(g),
         forall|g: Ground, a: Record, b: Record| #[trigger] (t.by)(g, a, b),
         forall|g: Ground, row: Record| a_row(row) ==> #[trigger] fit(g, t, row),
+        t.cols.changed,
+        forall|name: Text| #[trigger]
+            t.cols.lists.contains(column_of(name)) ==> name.len() > 0 && name.last() == ']',
     ensures
-        flows(j, names, t, behind(may, any_events())),
+        flows(j, names, t, behind(may, left_open(of.name@, BoxRows::Any, None))),
 {
     reveal(table_of);
+    let stage = left_open(of.name@, BoxRows::Any, None);
     assert forall|w: World, p: means::Plan, at: Scope|
         has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
         w,
         p,
         at,
-    ) matches Ok(rows) && sits(ground(w), t, behind(may, any_events()), rows)) by {
+    ) matches Ok(rows) && sits(ground(w), t, behind(may, stage), rows)) by {
         let g = ground(w);
         assert(vendors(g));
-        assert(reads_box(p, of, input, BoxRows::Any, sets));
+        assert(reads_box(p, of, input, BoxRows::Any, None));
         if let means::Plan::Opaque { call, inputs, rows: kind, sets: named } = p {
             assert(table(w, inputs[0], at.part(0)) matches Ok(found) && sits(g, s, may, found));
             let found = table(w, inputs[0], at.part(0))->Ok_0;
@@ -1202,10 +1251,13 @@ pub proof fn lemma_box_any(
             let v = (g.env.boxes)(ask)->Gives_0;
             assert(call.holds is None);
             assert(answers_rows(v));
-            lemma_answered_all(w, call, found, named, own_at, v);
+            assert((g.env.boxes)(ask) == Reply::Gives(v));
+            assert(answered_by(g, of.name@, v));
+            lemma_answered_all(w, call, found, None, own_at, v);
             let out = table(w, p, at)->Ok_0;
-            assert(out =~= all_at_once(v, found, named));
-            assert forall|i: int| 0 <= i < out.len() implies fit(g, t, (#[trigger] out[i]).row) by {
+            assert(out =~= all_at_once(v, found, None));
+            assert forall|i: int| 0 <= i < out.len() implies fit(g, t, (#[trigger] out[i]).row)
+                && all_from(present_rows(v)[i], None, event_of(g, t.query, t.cols, out[i].row)) by {
                 let is = |r: Value| one(r) is Map;
                 let r = present_rows(v)[i];
                 listed(v).lemma_filter_pred(is, i);
@@ -1214,18 +1266,18 @@ pub proof fn lemma_box_any(
                 let k = choose|k: int| 0 <= k < listed(v).len() && listed(v)[k] == r;
                 assert(one(listed(v)[k]) is Map);
                 assert(a_row(columns_of(r)));
-                match named {
-                    Some(of) => {
-                        lemma_a_row_filter(
-                            columns_of(r),
-                            |c: (Text, Value)| of.contains(c.0) || some_row_has(seq![found], c.0),
-                        );
-                    },
-                    None => {},
-                }
-                assert(out[i].row == kept_of_answer(r, named, seq![found]));
+                assert(out[i].row == kept_of_answer(r, None, seq![found]));
+                assert(fit(g, t, columns_of(r)));
+                lemma_answer_read(g, t.query, t.cols, r);
             }
-            lemma_sits_any(g, s, t, may, found, out);
+            assert forall|i: int| 0 <= i < out.len() implies all_from(
+                present_rows(v)[i],
+                None,
+                #[trigger] events(g, t, out)[i],
+            ) by {
+                assert(fit(g, t, out[i].row));
+            }
+            lemma_sits_any(g, s, t, may, found, out, of.name@, v);
         }
     }
 }
@@ -1261,19 +1313,26 @@ pub proof fn lemma_box_rows(
                 s,
                 t,
                 fields,
+                v,
                 row,
                 over(row, added(v, sets)),
             ),
     ensures
-        flows(j, names, t, behind(may, left_open(kind, fields))),
+        flows(j, names, t, behind(may, left_open(of.name@, kind, fields))),
 {
     reveal(table_of);
+    reveal(left_open);
     assert forall|w: World, p: means::Plan, at: Scope|
         has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
         w,
         p,
         at,
-    ) matches Ok(rows) && sits(ground(w), t, behind(may, left_open(kind, fields)), rows)) by {
+    ) matches Ok(rows) && sits(
+        ground(w),
+        t,
+        behind(may, left_open(of.name@, kind, fields)),
+        rows,
+    )) by {
         let g = ground(w);
         assert(vendors(g));
         assert(reads_box(p, of, input, kind, sets));
@@ -1310,14 +1369,8 @@ pub proof fn lemma_box_rows(
             assert(w.env == g.env);
             lemma_box_table(w, p, at, found);
             lemma_answered_each(w, call, found, kind, sets, own_at, out, stay);
-            assert forall|i: int| 0 <= i < n implies answered_as(
-                g,
-                s,
-                t,
-                fields,
-                found[i].row,
-                #[trigger] out[i].row,
-            ) by {
+            assert forall|i: int| 0 <= i < n implies answered_by(g, of.name@, #[trigger] said(i))
+                && answered_as(g, s, t, fields, said(i), found[i].row, out[i].row) by {
                 reveal(reply);
                 let here = own_at.on(i as nat, found[i].row);
                 let ask = Ask {
@@ -1328,40 +1381,57 @@ pub proof fn lemma_box_rows(
                 };
                 assert((g.env.boxes)(ask) is Gives);
                 assert(call.holds is None);
+                assert((g.env.boxes)(ask) == Reply::Gives(said(i)));
                 assert(answers_rows(said(i)));
                 assert(fit(g, s, found[i].row));
             }
             lemma_places(n, stay);
             let places = Seq::new(n, |i: int| i).filter(stay);
-            let does = changed(fields);
+            let does = if kind is Some {
+                kept_says(of.name@, fields)
+            } else {
+                row_says(of.name@, fields)
+            };
+            let gone = may_go(of.name@);
             let from = picked(found, stay);
             let to = picked(out, stay);
             assert(from =~= places.map_values(|i: int| found[i]));
             assert(to =~= places.map_values(|i: int| out[i]));
             let before_each = if kind is Some {
-                behind(may, a_part())
+                behind(may, a_part(gone))
             } else {
                 may
             };
             assert(sits(g, s, before_each, from)) by {
                 if kind is Some {
-                    lemma_part_sits(g, s, may, found, stay);
+                    assert forall|i: int| 0 <= i < found.len() && !stay(i) implies gone(
+                        g,
+                        #[trigger] events(g, s, found)[i],
+                    ) by {
+                        assert(said(i) is Missing);
+                        assert(answered_by(g, of.name@, said(i)));
+                    }
+                    lemma_part_sits(g, s, may, found, stay, gone);
                 } else {
                     assert forall|i: int| 0 <= i < n implies #[trigger] stay(i) by {}
                     assert(from =~= found);
                 }
             }
+            let told = |k: int| said(places[k]);
             assert forall|k: int| 0 <= k < from.len() implies answered_as(
                 g,
                 s,
                 t,
                 fields,
+                #[trigger] told(k),
                 from[k].row,
-                #[trigger] to[k].row,
-            ) by {
+                to[k].row,
+            ) && answered_by(g, of.name@, told(k)) && (kind is Some ==> !(told(k) is Missing)) by {
                 assert(0 <= places[k] < n);
                 assert(from[k] == found[places[k]]);
                 assert(to[k] == out[places[k]]);
+                assert(stay(places[k]));
+                assert(answered_by(g, of.name@, said(places[k])));
             }
             assert forall|i: int| 0 <= i < from.len() implies {
                 &&& fit(g, t, (#[trigger] to[i]).row)
@@ -1372,17 +1442,20 @@ pub proof fn lemma_box_rows(
                     event_of(g, t.query, t.cols, to[i].row),
                 )
             } by {
-                assert(answered_as(g, s, t, fields, from[i].row, to[i].row));
+                assert(answered_as(g, s, t, fields, told(i), from[i].row, to[i].row));
+                let was = event_of(g, s.query, s.cols, from[i].row);
                 let is = event_of(g, t.query, t.cols, to[i].row);
-                assert(does(g, event_of(g, s.query, s.cols, from[i].row), is) && alike(is, is));
+                assert(answered_by(g, of.name@, told(i)));
+                assert(written_from(told(i), fields, was, is));
+                assert(does(g, was, is) && alike(is, is));
             }
             assert forall|i: int, k: int| 0 <= i < from.len() && 0 <= k < from.len() implies (t.by)(
                 g,
                 (#[trigger] to[i]).row,
                 (#[trigger] to[k]).row,
             ) == (s.by)(g, from[i].row, from[k].row) by {
-                assert(answered_as(g, s, t, fields, from[i].row, to[i].row));
-                assert(answered_as(g, s, t, fields, from[k].row, to[k].row));
+                assert(answered_as(g, s, t, fields, told(i), from[i].row, to[i].row));
+                assert(answered_as(g, s, t, fields, told(k), from[k].row, to[k].row));
                 assert forall|c: Text| #[trigger] keys.contains(c) implies value_at(to[i].row, c)
                     == value_at(from[i].row, c) && value_at(to[k].row, c) == value_at(
                     from[k].row,
@@ -1397,7 +1470,7 @@ pub proof fn lemma_box_rows(
                 assert forall|after: Events| #[trigger]
                     behind(before_each, each_by(does))(g, after) implies behind(
                     may,
-                    left_open(kind, fields),
+                    left_open(of.name@, kind, fields),
                 )(g, after) by {
                     assert forall|x: Event, z: Event, y: Event|
                         alike(z, x) && #[trigger] does(g, x, y) implies #[trigger] does(
@@ -1405,23 +1478,15 @@ pub proof fn lemma_box_rows(
                         z,
                         y,
                     ) by {
-                        if fields is Some {
-                            assert forall|name: Text|
-                                name.len() > 0 && !fields->0.contains(name) implies #[trigger] y(
-                                name,
-                            ) == z(name) by {
-                                assert(y(name) == x(name));
-                                assert(z(name) == x(name));
-                            }
-                        }
+                        lemma_says_alike(g, of.name@, fields, x, z, y);
                     }
-                    lemma_part_then_each(may, does, g, after);
+                    lemma_part_then_each(may, does, gone, g, after);
                 }
                 lemma_sits_less(
                     g,
                     t,
                     behind(before_each, each_by(does)),
-                    behind(may, left_open(kind, fields)),
+                    behind(may, left_open(of.name@, kind, fields)),
                     to,
                 );
             }

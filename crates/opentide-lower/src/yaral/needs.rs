@@ -422,6 +422,60 @@ pub(super) proof fn lemma_matched_rows(
     (needs, q, here, all)
 }
 
+/// What `match` needs does not depend on the counts of a lowering.
+pub(super) proof fn lemma_needs_counts(
+    a: Lowering,
+    b: Lowering,
+    query: Query,
+    needs: Seq<BTreeSet<usize>>,
+)
+    requires
+        a == (Lowering { counts: a.counts, ..b }),
+        are_needs(a, query, needs),
+    ensures
+        are_needs(b, query, needs),
+{
+    assert forall|part: Part, of: Set<usize>| #[trigger] is_need(a, part, of) implies is_need(
+        b,
+        part,
+        of,
+    ) by {
+        let all = preorder(part);
+        let names = names_in(all);
+        if exists|i: usize| #[trigger] some_reads(a, all, i) && of == set![i] {
+            let i = choose|i: usize| #[trigger] some_reads(a, all, i) && of == set![i];
+            assert(some_reads(b, all, i));
+        } else {
+            let n = choose|n: int| 0 <= n < names.len() && is_held(a, #[trigger] names[n], of);
+            assert(is_held(b, names[n], of));
+        }
+    }
+    assert forall|part: Part, of: Set<usize>| #[trigger] is_need(b, part, of) implies is_need(
+        a,
+        part,
+        of,
+    ) by {
+        let all = preorder(part);
+        let names = names_in(all);
+        if exists|i: usize| #[trigger] some_reads(b, all, i) && of == set![i] {
+            let i = choose|i: usize| #[trigger] some_reads(b, all, i) && of == set![i];
+            assert(some_reads(a, all, i));
+        } else {
+            let n = choose|n: int| 0 <= n < names.len() && is_held(b, #[trigger] names[n], of);
+            assert(is_held(a, names[n], of));
+        }
+    }
+    assert(all_matched(b, query, needs)) by {
+        assert forall|n: int| 0 <= n < needs.len() implies btree_set_inv(#[trigger] &needs[n])
+            && exists|i: int, k: int| #[trigger]
+            is_matched(query, i, k) && is_need(b, matched_at(query, i, k), needs[n]@) by {
+            let (i, k) = choose|i: int, k: int| #[trigger]
+                is_matched(query, i, k) && is_need(a, matched_at(query, i, k), needs[n]@);
+            assert(is_matched(query, i, k) && is_need(b, matched_at(query, i, k), needs[n]@));
+        }
+    }
+}
+
 /// Where the joined rows are the members of the pages, those that are kept for the `group` are the
 /// members that the pages group, one for each, as often: those with a value for each thing of
 /// `match` (`stages::groups::key_of`).

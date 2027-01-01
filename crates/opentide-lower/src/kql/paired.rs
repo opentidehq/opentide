@@ -760,6 +760,7 @@ spec fn one_text(name: Text) -> Tabled {
         may: |r: Fate<Seq<Record>>|
             r == Ok::<Seq<Record>, Stop>(seq![seq![(name, Value::Str("x"@))]]),
         given: Map::empty(),
+        untold: false,
     }
 }
 

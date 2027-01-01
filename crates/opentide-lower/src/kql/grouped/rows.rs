@@ -10,9 +10,9 @@ use vstd::prelude::*;
 
 use super::super::extended::item_value;
 use super::super::meaning::tables::grouped::{
-    aggregate_at, aggregates_of, gives_several, has_a_star, in_a_group, in_some_order, is_grouping,
-    keys_at, keys_of, of_as_many, one_of, rows_at, rows_of, same_keys, stop_of, summaries,
-    summary_of, summary_row, takes_whole,
+    aggregate_at, aggregates_of, gives_a_row, gives_several, gives_the_row, in_a_group,
+    in_some_order, is_grouping, keys_at, keys_of, of_as_many, one_of, rows_at, rows_of, same_keys,
+    stop_of, summaries, summary_of, summary_row,
 };
 use super::super::meaning::tables::{item_expr, on_row};
 use super::super::meaning::{Asked, Tabled, found, kept_as, value};
@@ -188,9 +188,9 @@ pub(super) proof fn lemma_takes_none_whole(keys: Seq<Item>, aggs: Seq<Item>)
     requires
         tells_groups(keys, aggs),
     ensures
-        !takes_whole(aggs),
+        !gives_the_row(aggs),
 {
-    assert forall|k: int| 0 <= k < aggs.len() implies !has_a_star(#[trigger] aggs[k]) by {
+    assert forall|k: int| 0 <= k < aggs.len() implies !gives_a_row(#[trigger] aggs[k]) by {
         assert(aggregate_name(aggs[k]) is Some);
         if let Some(e) = item_expr(aggs[k]) {
             if said(e) is Some {

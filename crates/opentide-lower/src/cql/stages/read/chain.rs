@@ -27,7 +27,7 @@ use super::super::super::meaning::{Layout, room};
 #[cfg(verus_keep_ghost)]
 use super::super::Events;
 #[cfg(verus_keep_ghost)]
-use super::boxes::any_events;
+use super::boxes::all_box;
 #[cfg(verus_keep_ghost)]
 use super::branches::{case_means, match_means};
 #[cfg(verus_keep_ghost)]
@@ -189,14 +189,14 @@ pub open spec fn step_says(
             after,
         ) || is_box(stage),
         // `field <=> other` belongs to `correlate()`; elsewhere it is nothing this reads.
-        opentide_cql::reading::Stage::Link(..) => stage == any_events(),
+        opentide_cql::reading::Stage::Link(..) => stage == all_box("link"@),
         opentide_cql::reading::Stage::Deep | opentide_cql::reading::Stage::Broken => stage
-            == any_events(),
+            == all_box("stage"@),
     }
 }
 
 /// A stage that is a filter: the events its condition holds of, with the fields of its
-/// named groups. Where a group names a part of an array, any events at all.
+/// named groups. Where a group names a part of an array, it is a box.
 pub open spec fn filter_means(
     query: Text,
     before: Layout,
@@ -208,7 +208,7 @@ pub open spec fn filter_means(
     if forall|i: int| 0 <= i < of.len() ==> writable(before, (#[trigger] of[i]).0) {
         stage == captured(filtered(query, before, filter, depth), query, before, of)
     } else {
-        stage == any_events()
+        stage == all_box("filter"@)
     }
 }
 
