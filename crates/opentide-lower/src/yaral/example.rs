@@ -30,11 +30,13 @@ use super::meaning::stages::events::{Ctx as Pages, source_of};
 use super::meaning::stages::groups::{spans_of, window_of};
 use super::meaning::stages::reads::{match_by, variables};
 use super::ordinary::ordinary_lines;
+use super::parts::{children, values_of};
 use super::query::{Read, has_joins};
-use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told};
+use super::read_vars::{all_plain, lists_plain};
+use super::rule_asked::{is_rule_of_two, lemma_rule_asked, names_told, said};
 use super::ruled::{is_asked, is_fed_so};
-use super::started::{asks_each, is_new, joins_two, names_plain, starts_plainly};
-use super::stood::{keeps_case, plain_lines};
+use super::started::{asks_each, is_new, joins_two, names_apart, names_plain, starts_plainly};
+use super::stood::{keeps_case, line_at, plain_lines};
 use super::whole::{Made, Whole, is_plan_of, says_values};
 use super::zero::zeros_listed;
 use crate::told::second;
@@ -188,6 +190,70 @@ spec fn is_left_asked<'a, 's, 'p>(
     &&& is_fed_so(of, made, ctx, asked, w, at)
 }
 
+/// A comparison of two such parts has no `in` with a list that reads something.
+proof fn lemma_sides_plain(part: Part)
+    requires
+        part.is matches Kind::Compare(a, _, b, _) && all_plain(*a) && all_plain(*b),
+    ensures
+        all_plain(part),
+{
+    if let Kind::Compare(a, _, b, _) = part.is {
+        assert(children(part) =~= seq![*a, *b]);
+    }
+}
+
+/// The rule has no list to look in and no `left join`.
+#[verifier::spinoff_prover]
+proof fn lemma_rule_lists(query: Query, a: Path, b: Path, login: Path, id: Path, ip: Text)
+    requires
+        is_rule_of_two(query, a, b, login, id, ip),
+    ensures
+        lists_plain(query),
+{
+    assert forall|i: int| 0 <= i < 3 implies all_plain(#[trigger] line_at(query, i)) by {
+        let part = line_at(query, i);
+        assert(i == 0 || i == 1 || i == 2);
+        if let Kind::Compare(l, _, r, _) = part.is {
+            assert(children(*l).len() == 0 && children(*r).len() == 0);
+            lemma_sides_plain(part);
+        }
+    }
+    assert forall|k: int| 0 <= k < 3 implies (#[trigger] query.events@[k]).says == Says::Part(
+        line_at(query, k),
+    ) by {}
+    let line = said(query.outcome@[0]);
+    if let Kind::Compare(l, _, r, _) = line.is {
+        assert(children(*l).len() == 0);
+        assert(all_plain(*l));
+        assert(r.is is Call);
+        if let Kind::Call(call) = r.is {
+            let args = call.args@;
+            let arg = args[0].value->Some_0;
+            assert(args.last() == args[0] && args.drop_last().len() == 0);
+            assert(children(*r) =~= seq![arg]) by {
+                reveal_with_fuel(values_of, 2);
+            }
+            assert(children(arg).len() == 0);
+            assert(all_plain(arg));
+            assert(all_plain(*r));
+        }
+        lemma_sides_plain(line);
+    }
+    let all = said(query.condition@[0]);
+    if let Kind::And(of) = all.is {
+        if let Kind::Compare(l, _, r, _) = of@[2].is {
+            assert(children(*l).len() == 0 && children(*r).len() == 0);
+        }
+        lemma_sides_plain(of@[2]);
+        assert(children(of@[0]).len() == 0 && children(of@[1]).len() == 0);
+        assert forall|i: int| 0 <= i < children(all).len() implies all_plain(
+            #[trigger] children(all)[i],
+        ) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+}
+
 /// What is asked of the query is so of the rule.
 #[verifier::spinoff_prover]
 proof fn lemma_lines_asked(
@@ -216,6 +282,8 @@ proof fn lemma_lines_asked(
         joins_two(query),
         asks_each(query),
         names_plain(query),
+        lists_plain(query),
+        names_apart(query),
         match_by(query).len() > 0,
         match_by(query)[0].is is Variable,
         are_lines(l, query.outcome@, true),
@@ -226,6 +294,7 @@ proof fn lemma_lines_asked(
 {
     assert(window_of(query) matches Some(w) && w.kind is Hop && w.seconds == Some(300i64));
     lemma_rule_asked(l, query, a, b, login, id, ip);
+    lemma_rule_lists(query, a, b, login, id, ip);
 }
 
 /// The rule meets what `ruled::lemma_rule_gives` asks of it but for what is left.

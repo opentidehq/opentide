@@ -27,12 +27,33 @@ pub(super) struct Since {
     stage: usize,
     /// The columns set after it.
     set: Names,
+    /// The array of a `split()`, whose elements may have fields that no one knows.
+    splits: Option<String>,
 }
 
 /// A stage adds all columns of a file, and those of `known` whatever it has.
 pub(super) fn open(all: &mut Vec<Since>, stage: usize, known: Names) {
     all.retain(|one| one.stage != stage);
-    all.push(Since { stage, set: known });
+    all.push(Since {
+        stage,
+        set: known,
+        splits: None,
+    });
+}
+
+/// A `split()` adds the fields of an object, which no module can name.
+pub(super) fn open_split(all: &mut Vec<Since>, stage: usize, array: &str) {
+    all.retain(|one| one.stage != stage);
+    all.push(Since {
+        stage,
+        set: Names::new(),
+        splits: Some(array.to_owned()),
+    });
+}
+
+/// Whether some stage adds columns of which the query reads only those it names.
+pub(super) fn parses(all: &[Since]) -> bool {
+    all.iter().any(|one| one.splits.is_none())
 }
 
 /// A later stage sets a column.
@@ -68,11 +89,33 @@ pub(super) struct Reads {
     whole: bool,
     /// Those that parse an object, where an element of an array has a path.
     objects: BTreeSet<usize>,
+    /// The stages of `split()`.
+    splits: BTreeSet<usize>,
+    /// Those of them after which something reads all columns of a row, or an element of the
+    /// array: an array in an array gives its rows such fields.
+    shown: BTreeSet<usize>,
 }
 
 impl Reads {
     /// The columns of each file, or none where some cannot be told.
     pub(super) fn files(self) -> Files {
+        let split: Vec<usize> = self
+            .splits
+            .iter()
+            .filter(|stage| self.closed.contains(stage) && !self.shown.contains(stage))
+            .copied()
+            .collect();
+        let mut files = self.of_files();
+        files.extend(split.into_iter().map(|stage| (stage, Vec::new())));
+        files
+    }
+
+    /// Whether no stage adds columns that are not known.
+    pub(super) fn known(&self) -> bool {
+        self.open.is_empty() && self.splits.is_empty()
+    }
+
+    fn of_files(self) -> Files {
         let known = !self.whole && self.open.keys().all(|stage| self.closed.contains(stage));
         // An element of an array of a file has no column of its own here.
         let plain = |name: &String| !name.contains('[');
@@ -106,6 +149,16 @@ impl Lowerer<'_> {
         self.wants(name, cols);
     }
 
+    /// Notes that columns keep their own value in a row for which a stage that sets them
+    /// has none, as one without a row in the file of a `match()`.
+    // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn may_keep(&self, names: &[String], cols: &Columns) {
+        for name in names {
+            self.wants(name, cols);
+        }
+    }
+
     /// Notes that the next rows have columns of their own.
     // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
     #[verus_verify(external_body)]
@@ -131,6 +184,18 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Whether all columns are shown of the rows that a `split()` makes, or read by a later
+    /// stage that is not told which it needs.
+    pub(super) fn shows_all(&self, stage: usize) -> bool {
+        match &self.files {
+            Some(files) => !files.contains_key(&stage),
+            None => {
+                self.reads.0.borrow_mut().splits.insert(stage);
+                false
+            }
+        }
+    }
+
     /// The stage parses an object: its columns may be elements of arrays.
     pub(super) fn parses_object(&self, stage: usize) {
         self.reads.0.borrow_mut().objects.insert(stage);
@@ -139,8 +204,16 @@ impl Lowerer<'_> {
     /// A column is read by its name.
     pub(super) fn wants(&self, name: &str, cols: &Columns) {
         for since in &cols.open {
-            if !since.set.contains(name) {
-                let mut reads = self.reads.0.borrow_mut();
+            if since.set.contains(name) {
+                continue;
+            }
+            let mut reads = self.reads.0.borrow_mut();
+            if let Some(array) = &since.splits {
+                let inside = name.strip_prefix(array.as_str());
+                if inside.is_some_and(|rest| rest.starts_with('[')) {
+                    reads.shown.insert(since.stage);
+                }
+            } else {
                 reads
                     .open
                     .entry(since.stage)
@@ -152,8 +225,9 @@ impl Lowerer<'_> {
 
     /// All columns of a row are read, or are in the result.
     pub(super) fn everything(&self, cols: &Columns) {
-        if !cols.open.is_empty() {
-            self.reads.0.borrow_mut().whole = true;
-        }
+        let mut reads = self.reads.0.borrow_mut();
+        reads.whole |= parses(&cols.open);
+        let split = cols.open.iter().filter(|one| one.splits.is_some());
+        reads.shown.extend(split.map(|one| one.stage));
     }
 }

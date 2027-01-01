@@ -323,7 +323,7 @@ fn called(call: &Call, of: &str) -> String {
         r is Some == aggregate_name(*of) is Some,
         r matches Some((name, asks)) ==> aggregate_name(*of) == Some(name@) && said(item_value(*of)) == Some(asks.said()),
 )]
-fn aggregate_of(of: &Item) -> Option<(String, Asks<'_>)> {
+pub(super) fn aggregate_of(of: &Item) -> Option<(String, Asks<'_>)> {
     match &of.gives {
         Gives::Named(name, Some(value)) => {
             let asks = asks_of(value)?;

@@ -1643,6 +1643,62 @@ pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
         }
 }
 
+/// Whether the lowering takes a part of an `AND` or `OR` for one that the engine drops before
+/// a row is read: the constant that gives the others back, and of an `OR` in a `WHERE` a null.
+pub(super) open spec fn seen_dropped(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    and: bool,
+    part: Expr,
+) -> bool {
+    seen_settled(text, cols, part, and) || (!and && choosing && seen_null(text, cols, part))
+}
+
+/// Beside a side that holds a list: the constants that the lowering sees among the sides are
+/// those that `meaning` has ([`meaning::listed_truth`], and [`meaning::filtered`] in a
+/// `WHERE`). It sees no call that reads no row, as in `b OR TO_BOOLEAN("false") OR n == 1`.
+/// No side is a list of one value, which would be that value to `as_truth` and a list to the
+/// module. And beside a side that may be a list, such a constant says what it is.
+#[verifier::opaque]
+pub(super) open spec fn agrees_listed(q: Asked, choosing: bool, of: Expr) -> bool {
+    let parts = parts_of(of);
+    let and = of.says is All;
+    &&& (of.says is All || of.says is Any) && meaning::lists_side(q, of) ==> {
+        &&& !meaning::row_free(of)
+        &&& forall|i: int|
+            (#[trigger] meaning::value_at(q, of, i)) is List ==> meaning::as_truth(
+                meaning::value_at(q, of, i),
+            ) is Unknown
+        &&& forall|i: int|
+            0 <= i < parts.len() ==> {
+                &&& seen_dropped(q.text, q.cols, choosing, and, #[trigger] parts[i])
+                    == if choosing {
+                    meaning::dropped_sides(q, of, parts.len())[i]
+                } else {
+                    meaning::constant_sides(q, of, parts.len())[i]
+                }
+                &&& seen_settled(q.text, q.cols, parts[i], !and) == if choosing {
+                    meaning::decided(q, parts[i], !and)
+                } else {
+                    meaning::simplified(q, parts[i], !and)
+                }
+            }
+    }
+    &&& (exists|i: int|
+        0 <= i < parts.len() && !super::expr_proof::is_condition(#[trigger] parts[i])) ==> forall|
+        i: int,
+        to: bool,
+    |
+        0 <= i < parts.len() && #[trigger] seen_settled(q.text, q.cols, parts[i], to) ==> if and {
+            meaning::holds(q, parts[i]) == meaning::said(to) && meaning::filtered(q, parts[i])
+                == meaning::said(to)
+        } else {
+            meaning::any_part(q, of, i) == meaning::said(to) && (!meaning::null_for_all(q, parts[i])
+                ==> meaning::filtered_any_part(q, of, i) == meaning::said(to))
+        }
+}
+
 /// Where rows are chosen: the lowering sees less than `meaning` of what is null
 /// or settled before a row is read, nothing of a call or a cast that reads no
 /// row. `WHERE NOT (TO_BOOLEAN(null) AND c == 1)` and
@@ -1913,6 +1969,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_compared(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
                 &&& agrees_before_rows(q, choosing, e)
+                &&& agrees_listed(q, choosing, e)
             },
     )
 }
