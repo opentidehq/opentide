@@ -122,7 +122,7 @@ mod math;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 #[cfg(verus_keep_ghost)]
-mod medians;
+pub(crate) mod medians;
 #[cfg(verus_keep_ghost)]
 mod members;
 mod named;
@@ -198,7 +198,7 @@ mod times;
 #[cfg(verus_keep_ghost)]
 mod together;
 #[cfg(verus_keep_ghost)]
-mod totals;
+pub(crate) mod totals;
 mod trims;
 #[cfg(verus_keep_ghost)]
 mod uncounted;
