@@ -4,7 +4,7 @@
 //! Each step is the node that `steps` says, and `limit`, `dedup` and the columns of groups are
 //! built as `page` and `shows` ask.
 //!
-//! Verus: pending #5246
+//! Verus: proved in #5246
 
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
@@ -387,6 +387,17 @@ pub(super) open spec fn option_said(options: Seq<Setting>, name: Text) -> Option
 
 verus! {
 
+/// No fewer than no options are unknown.
+proof fn lemma_unknown_some(options: Seq<Setting>)
+    ensures
+        unknown_options(options) >= 0,
+    decreases options.len(),
+{
+    if options.len() > 0 {
+        lemma_unknown_some(options.drop_last());
+    }
+}
+
 /// What an option that is said was written as by a setting of it.
 pub(super) proof fn lemma_option_written(options: Seq<Setting>, name: Text)
     requires
@@ -522,41 +533,144 @@ impl Lowering<'_, '_> {
     /// `dedup`, `order`, `limit`, `select`, `export` and the options, each with
     /// what it reads. The plan of the rows is made after this, so that they have
     /// the columns read here.
-    // unproved(pending #5246)
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            tail_gives(*old(self), *final(self), *parts, grouped, r@),
+    )]
     pub(super) fn tail(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
         let ctx = if grouped { Ctx::Grouped } else { Ctx::Above };
         let mut steps = Vec::new();
+        proof_decl! { let ghost first = *self; }
         self.deduped(parts, ctx, &mut steps);
         let deduplicated = steps.len();
+        proof_decl! { let ghost (kept, mid) = (steps@, *self); }
         let order = self.sorted(parts, ctx, &mut steps);
+        proof_decl! { let ghost ordered = steps@; }
         // Before `select`, which may leave out what is sent to a table.
-        for statement in &parts.export {
+        let mut i = 0;
+        proof! { assert(steps@.take(ordered.len() as int) =~= ordered); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.export@.len(),
+                steps@.len() == ordered.len() + i,
+                steps@.take(ordered.len() as int) == ordered,
+                forall|k: int| ordered.len() <= k < steps@.len() ==> (#[trigger] steps@[k]).0 is Export
+                    || steps@[k].0 is Write,
+            decreases parts.export@.len() - i,
+        ))]
+        while i < parts.export.len() {
+            let statement = &parts.export[i];
             self.session.stage(statement.at);
             let write = self.exported(statement, ctx);
+            proof_decl! { let ghost had = steps@; }
             steps.push((write, self.session.place(statement.at)));
+            proof! { assert(steps@.take(ordered.len() as int) =~= had.take(ordered.len() as int)); }
+            i += 1;
         }
+        proof_decl! { let ghost (sent, shown_from) = (steps@, self.staged); }
         self.columns(parts, ctx, &mut steps);
+        proof_decl! { let ghost shown = steps@; }
         self.options(parts, &mut steps);
+        proof_decl! {
+            let ghost all = steps@;
+            let ghost sorted_of = ordered.skip(kept.len() as int);
+            let ghost export_of = sent.skip(ordered.len() as int);
+            let ghost shown_of = shown.skip(sent.len() as int);
+            let ghost options_of = all.skip(shown.len() as int);
+            let ghost mut once_of: Seq<(After, ByteSpan)> = Seq::empty();
+            let ghost mut last = *self;
+        }
+        proof! {
+            assert(ordered =~= kept + sorted_of);
+            assert(sent =~= ordered + export_of);
+            assert(shown =~= sent + shown_of);
+            lemma_unknown_some(parts.options@);
+            assert(all.take(shown.len() as int) == shown);
+            assert forall|k: int| 0 <= k < shown.len() implies #[trigger] all[k] == shown[k] by {
+                assert(all.take(shown.len() as int)[k] == all[k]);
+            }
+            assert(all =~= shown + options_of);
+            let unknown = unknown_options(parts.options@);
+            assert forall|k: int| 0 <= k < unknown implies (#[trigger] options_of[k]).0 is Option by {
+                lemma_unknown_some(parts.options@);
+                assert(options_of[k] == all[shown.len() + k]);
+            }
+            lemma_unknown_some(parts.options@);
+            if option_said(parts.options@, "suppression_window"@) is Some {
+                assert(options_of.last() == all.last());
+            }
+            assert(shown_steps(shown_from, *parts, shown_of));
+            assert(all =~= kept + once_of + sorted_of + export_of + shown_of + options_of);
+            assert forall|k: int| 0 <= k < sorted_of.len() implies (#[trigger] sorted_of[k]).0 is Keep by {
+                assert(sorted_of[k] == ordered[kept.len() + k]);
+            }
+            assert forall|k: int| 0 <= k < export_of.len() implies (#[trigger] export_of[k]).0 is Export
+                || export_of[k].0 is Write by {
+                assert(export_of[k] == sent[ordered.len() + k]);
+            }
+        }
         // The page: the copies of an event are transient, and the event matches
         // as a whole. `dedup` reads the copies, and `limit` counts what is left
         // of them, each where the first sorts of those that `dedup` left.
-        if self.copies() {
+        let copies = self.copies();
+        proof_decl! { let ghost asked = *self; }
+        if copies {
             let place = self.session.place(parts.at);
-            let mut per: Vec<Term> = (0..self.inputs.len())
-                .map(|input| self.identity(input).at(place, &[]))
-                .collect();
+            let mut per: Vec<Term> = Vec::new();
+            let mut input = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    input <= self.inputs@.len(),
+                    per@.len() == input,
+                decreases self.inputs@.len() - input,
+            ))]
+            while input < self.inputs.len() {
+                per.push(self.identity(input).at(place, &[]));
+                input += 1;
+            }
+            proof_decl! { let ghost identities = per@.len(); }
             per.append(&mut self.shown_of_a_copy(parts, ctx, place));
+            proof_decl! { let ghost told = per@.len(); }
             let once = After::Keep(1, Keys::by(per, MissingKey::Same), order);
+            proof_decl! { let ghost made = (once, place); }
             steps.insert(deduplicated, (once, place));
+            proof! {
+                once_of = seq![made];
+                assert(steps@ =~= kept + once_of + sorted_of + export_of + shown_of + options_of);
+            }
         }
-        if ctx == Ctx::Above {
+        proof_decl! { let ghost raw = steps@; }
+        proof! {
+            last = *self;
+            assert(raw == kept + once_of + sorted_of + export_of + shown_of + options_of);
+        }
+        if matches!(ctx, Ctx::Above) {
             self.keep_joined(&mut steps);
+            proof_decl! { let ghost joined = steps@; }
             if parts.select.is_empty() {
                 let place = self.session.place(parts.at);
-                if let Some(own) = self.beside_tables() {
+                let own = self.beside_tables();
+                if let Some(own) = own {
                     self.shown_alone(own, place, &mut steps);
                 }
+                proof! { assert(alone_said(*self, own, place, joined, steps@)); }
             }
+            proof! {
+                assert(joined.len() == raw.len());
+                assert(forall|k: int| 0 <= k < raw.len() ==> joined_said(*self, raw[k], #[trigger] joined[k]));
+                assert(parts.select@.len() > 0 ==> steps@ == joined);
+                assert(parts.select@.len() == 0 ==> exists|own: Option<usize>, at: ByteSpan|
+                    #[trigger] alone_said(*self, own, at, joined, steps@));
+                assert(said_above(*self, *parts, raw, steps@));
+            }
+        }
+        proof! {
+            assert(ctx == ctx_of(grouped));
+            assert(in_sections(first, *parts, grouped, asked, copies, kept, once_of, sorted_of, export_of, shown_of, options_of));
+            let whole = kept + once_of + sorted_of + export_of + shown_of + options_of;
+            assert(whole == raw);
+            lemma_tail_gives(first, *self, *parts, grouped, asked, copies, kept, once_of, sorted_of, export_of, shown_of, options_of, steps@);
         }
         steps
     }
@@ -1792,6 +1906,9 @@ impl Lowering<'_, '_> {
     /// `dedup`: one row of each key, for each section of it.
     #[verus_spec(
         ensures
+            final(steps)@.len() >= old(steps)@.len(),
+            final(steps)@.take(old(steps)@.len() as int) == old(steps)@,
+            forall|k: int| old(steps)@.len() <= k < final(steps)@.len() ==> (#[trigger] final(steps)@[k]).0 is Keep,
             proved_in(*old(self)) && parts.dedup@.len() == 1 && parts.dedup@[0].of@.len() > 0
                 && list_covered(parts.dedup@[0].of@) && no_repeated_key(*old(self), ctx, parts.dedup@[0].of@) ==> {
                 &&& grows(*old(self), *final(self))
@@ -1815,9 +1932,13 @@ impl Lowering<'_, '_> {
                 && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@)
                 && no_repeated_key(*self, ctx, parts.dedup@[0].of@);
         }
+        proof! { assert(steps@.take(was.len() as int) =~= was); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= parts.dedup@.len(),
+                steps@.len() >= was.len(),
+                steps@.take(was.len() as int) == was,
+                forall|k: int| was.len() <= k < steps@.len() ==> (#[trigger] steps@[k]).0 is Keep,
                 proved == (proved_in(first) && parts.dedup@.len() == 1
                     && parts.dedup@[0].of@.len() > 0 && list_covered(parts.dedup@[0].of@)
                     && no_repeated_key(first, ctx, parts.dedup@[0].of@)),
@@ -1838,7 +1959,11 @@ impl Lowering<'_, '_> {
             proof_decl! { let ghost (before, terms) = (*self, per@); }
             self.session.stage(section.at);
             let per = Keys::by(per, MissingKey::Same);
+            proof_decl! { let ghost had = steps@; }
             steps.push((After::Keep(1, per, Order(Vec::new())), place));
+            proof! {
+                assert(steps@.take(was.len() as int) =~= had.take(was.len() as int));
+            }
             proof! {
                 if proved {
                     lemma_grows_aside(before, *self);
@@ -1962,6 +2087,9 @@ impl Lowering<'_, '_> {
                 )
             },
             parts.limit@.len() == 0 ==> r.0@.len() == 0 && final(steps)@ == old(steps)@,
+            final(steps)@.len() == old(steps)@.len() + parts.limit@.len(),
+            final(steps)@.take(old(steps)@.len() as int) == old(steps)@,
+            forall|k: int| old(steps)@.len() <= k < final(steps)@.len() ==> (#[trigger] final(steps)@[k]).0 is Keep,
     )]
     #[cfg_attr(
         not(verus_keep_ghost),
@@ -1971,6 +2099,7 @@ impl Lowering<'_, '_> {
         // Nothing is read for a sort that is left out: a repeated field read here is a row
         // for each of its values.
         if parts.limit.is_empty() {
+            proof! { assert(steps@.take(steps@.len() as int) =~= steps@); }
             if !parts.limit_unsaid {
                 self.unsorted(parts);
             }
@@ -2065,6 +2194,9 @@ impl Lowering<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= parts.limit@.len(),
+                steps@.len() == was.len() + n,
+                steps@.take(was.len() as int) == was,
+                forall|k: int| was.len() <= k < steps@.len() ==> (#[trigger] steps@[k]).0 is Keep,
                 proved == (proved_in(first) && order_covered(*parts)),
                 proved ==> grows(first, *self)
                     && is_the_order(first, *self, ctx, cut, sorts(*parts))
@@ -2084,6 +2216,7 @@ impl Lowering<'_, '_> {
             let place = self.session.place(section.at);
             steps.push((After::Keep(section.most, Keys::None, sort), place));
             sort = Order(Vec::new());
+            proof! { assert(steps@.take(was.len() as int) =~= steps_before.take(was.len() as int)); }
             proof! {
                 if proved {
                     lemma_grows_aside(before, *self);
@@ -2122,6 +2255,13 @@ impl Lowering<'_, '_> {
     /// `select` and `unselect`.
     #[verus_spec(
         ensures
+            shown_steps(
+                old(self).staged,
+                *parts,
+                final(steps)@.skip(old(steps)@.len() as int),
+            ),
+            final(steps)@.len() >= old(steps)@.len(),
+            final(steps)@.take(old(steps)@.len() as int) == old(steps)@,
             proved_in(*old(self)) && !old(self).staged && ctx is Grouped && one_list(*parts) ==> {
                 &&& grows(*old(self), *final(self))
                 &&& final(steps)@.len() == old(steps)@.len() + 1
@@ -2138,14 +2278,22 @@ impl Lowering<'_, '_> {
         self.staged_lists(&parts.select);
         self.staged_lists(&parts.unselect);
         if self.staged {
+            proof! {
+                assert(steps@.take(was.len() as int) =~= was);
+                assert(steps@.skip(was.len() as int) =~= Seq::empty());
+            }
             return;
         }
         proof_decl! { let ghost told = *self; }
         proof! { lemma_grows_aside(first, *self); }
         let mut i = 0;
+        proof! { assert(steps@.take(was.len() as int) =~= was); }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 i <= parts.select@.len(),
+                steps@.len() == was.len() + i,
+                steps@.take(was.len() as int) == was,
+                forall|k: int| was.len() <= k < steps@.len() ==> (#[trigger] steps@[k]).0 is Select,
                 told == (Lowering { session: told.session, ..first }),
                 grows(first, told),
                 proved == (proved_in(first) && !first.staged && ctx is Grouped && one_list(*parts)),
@@ -2171,7 +2319,9 @@ impl Lowering<'_, '_> {
                     }
                 }
             }
+            proof_decl! { let ghost had = steps@; }
             steps.push((After::Select(set), self.session.place(section.at)));
+            proof! { assert(steps@.take(was.len() as int) =~= had.take(was.len() as int)); }
             proof! {
                 if proved {
                     assert(steps@.take(was.len() as int) =~= was);
@@ -2183,6 +2333,13 @@ impl Lowering<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 n <= parts.unselect@.len(),
+                steps@.len() == was.len() + parts.select@.len() + n,
+                steps@.take(was.len() as int) == was,
+                forall|k: int| was.len() <= k < steps@.len() ==> if k < was.len() + parts.select@.len() {
+                    (#[trigger] steps@[k]).0 is Select
+                } else {
+                    steps@[k].0 is Unselect
+                },
                 told == (Lowering { session: told.session, ..first }),
                 grows(first, told),
                 proved == (proved_in(first) && !first.staged && ctx is Grouped && one_list(*parts)),
@@ -2195,13 +2352,25 @@ impl Lowering<'_, '_> {
         while n < parts.unselect.len() {
             let section = &parts.unselect[n];
             let names = self.left_out(&section.of, ctx);
+            proof_decl! { let ghost had = steps@; }
             steps.push((After::Unselect(names), self.session.place(section.at)));
+            proof! { assert(steps@.take(was.len() as int) =~= had.take(was.len() as int)); }
             proof! {
                 if proved {
                     assert(steps@.take(was.len() as int) =~= was);
                 }
             }
             n += 1;
+        }
+        proof! {
+            let added = steps@.skip(was.len() as int);
+            assert forall|k: int| 0 <= k < added.len() implies if k < parts.select@.len() {
+                (#[trigger] added[k]).0 is Select
+            } else {
+                added[k].0 is Unselect
+            } by {
+                assert(added[k] == steps@[was.len() + k]);
+            }
         }
     }
 
@@ -2986,6 +3155,184 @@ proof fn lemma_mandatory_names(l: Lowering, input: int, kept: Seq<&str>, gone: S
             assert(gone[1]@ == name);
         }
     }
+}
+
+/// Where the steps after the rows stand: on rows of groups or of single events.
+pub(super) open spec fn ctx_of(grouped: bool) -> Ctx {
+    if grouped {
+        Ctx::Grouped
+    } else {
+        Ctx::Above
+    }
+}
+
+/// The steps of `select` and `unselect`: none, as in a stage, or one for each section.
+pub(super) open spec fn shown_steps(staged: bool, parts: Query, shown: Seq<(After, ByteSpan)>) -> bool {
+    &&& shown.len() == if staged {
+        0int
+    } else {
+        (parts.select@.len() + parts.unselect@.len()) as int
+    }
+    &&& forall|k: int| 0 <= k < shown.len() ==> if k < parts.select@.len() {
+        (#[trigger] shown[k]).0 is Select
+    } else {
+        shown[k].0 is Unselect
+    }
+}
+
+/// Whether the steps after the rows of a query are, section by section, what it says: those
+/// of `dedup`; where there are copies, as `asked` was asked, one row of each combination of the
+/// inputs' rows and what is shown of them; one for each section of `limit`; one for each line
+/// of `export`; those of `select` and `unselect`; those of the options.
+#[verifier::prophetic]
+pub(super) open spec fn in_sections(
+    first: Lowering,
+    parts: Query,
+    grouped: bool,
+    asked: Lowering,
+    copies: bool,
+    dedup: Seq<(After, ByteSpan)>,
+    once: Seq<(After, ByteSpan)>,
+    sorted: Seq<(After, ByteSpan)>,
+    export: Seq<(After, ByteSpan)>,
+    shown: Seq<(After, ByteSpan)>,
+    options: Seq<(After, ByteSpan)>,
+) -> bool {
+    let ctx = ctx_of(grouped);
+    let unknown = unknown_options(parts.options@);
+    let held = option_said(parts.options@, "suppression_window"@) is Some;
+    &&& forall|k: int| 0 <= k < dedup.len() ==> (#[trigger] dedup[k]).0 is Keep
+    &&& proved_in(first) && parts.dedup@.len() == 1 && parts.dedup@[0].of@.len() > 0
+        && list_covered(parts.dedup@[0].of@) && no_repeated_key(first, ctx, parts.dedup@[0].of@)
+        ==> dedup.len() == 1 && exists|then: Lowering|
+        #[trigger] dedup_step(first, then, ctx, parts.dedup@[0].of@, dedup[0].0)
+    &&& copies == (asked.search && asked.rows && exists|i: int|
+        0 <= i < asked.inputs@.len() && #[trigger] asked.inputs@[i].unnests_some())
+    &&& call_ensures(Lowering::copies, (&asked,), copies)
+    &&& once.len() == if copies {
+        1int
+    } else {
+        0int
+    }
+    &&& copies ==> (once[0].0 matches After::Keep(n, per, order) && n == 1 && per.of().len()
+        >= asked.inputs@.len() && (parts.limit@.len() == 0 ==> order.0@.len() == 0))
+    &&& sorted.len() == parts.limit@.len()
+    &&& forall|k: int| 0 <= k < sorted.len() ==> (#[trigger] sorted[k]).0 is Keep
+    &&& export.len() == parts.export@.len()
+    &&& forall|k: int| 0 <= k < export.len() ==> (#[trigger] export[k]).0 is Export
+        || export[k].0 is Write
+    &&& exists|staged: bool| #[trigger] shown_steps(staged, parts, shown)
+    &&& options.len() == unknown + if held {
+        1int
+    } else {
+        0int
+    }
+    &&& forall|k: int| 0 <= k < unknown ==> (#[trigger] options[k]).0 is Option
+    &&& held ==> options.last().0 is Suppression
+}
+
+/// What `shown_alone` makes of the steps where a search of events beside tables has no
+/// `select`, as `beside_tables` says.
+#[verifier::prophetic]
+pub(super) open spec fn alone_said(
+    l: Lowering,
+    own: Option<usize>,
+    at: ByteSpan,
+    was: Seq<(After, ByteSpan)>,
+    is: Seq<(After, ByteSpan)>,
+) -> bool {
+    &&& call_ensures(Lowering::beside_tables, (&l,), own)
+    &&& match own {
+        Some(own) => shown_as_one(l, own as int, at, was, is),
+        None => is == was,
+    }
+}
+
+/// What the steps of the sections, `raw`, are above the join: each write says which columns
+/// a join made, and with no `select` a search beside tables shows its fields by one step.
+#[verifier::prophetic]
+pub(super) open spec fn said_above(
+    l: Lowering,
+    parts: Query,
+    raw: Seq<(After, ByteSpan)>,
+    r: Seq<(After, ByteSpan)>,
+) -> bool {
+    exists|joined: Seq<(After, ByteSpan)>|
+        #![trigger joined.len()]
+        {
+            &&& joined.len() == raw.len()
+            &&& forall|k: int| 0 <= k < raw.len() ==> joined_said(l, raw[k], #[trigger] joined[k])
+            &&& parts.select@.len() > 0 ==> r == joined
+            &&& parts.select@.len() == 0 ==> exists|own: Option<usize>, at: ByteSpan|
+                #[trigger] alone_said(l, own, at, joined, r)
+        }
+}
+
+/// What `tail` gives: the steps section by section ([`in_sections`]); above the join each
+/// write then says which columns a join made, and with no `select` the fields of a search beside
+/// tables are shown by one step.
+#[verifier::prophetic]
+pub(super) open spec fn tail_gives(
+    first: Lowering,
+    l: Lowering,
+    parts: Query,
+    grouped: bool,
+    r: Seq<(After, ByteSpan)>,
+) -> bool {
+    exists|
+        asked: Lowering,
+        copies: bool,
+        dedup: Seq<(After, ByteSpan)>,
+        once: Seq<(After, ByteSpan)>,
+        sorted: Seq<(After, ByteSpan)>,
+        export: Seq<(After, ByteSpan)>,
+        shown: Seq<(After, ByteSpan)>,
+        options: Seq<(After, ByteSpan)>,
+    |
+        #![trigger in_sections(first, parts, grouped, asked, copies, dedup, once, sorted, export, shown, options)]
+        {
+            let raw = dedup + once + sorted + export + shown + options;
+            &&& in_sections(first, parts, grouped, asked, copies, dedup, once, sorted, export, shown, options)
+            &&& grouped ==> r == raw
+            &&& !grouped ==> said_above(l, parts, raw, r)
+        }
+}
+
+/// The steps that are, section by section, what a query says are what `tail` gives.
+proof fn lemma_tail_gives(
+    first: Lowering,
+    l: Lowering,
+    parts: Query,
+    grouped: bool,
+    asked: Lowering,
+    copies: bool,
+    dedup: Seq<(After, ByteSpan)>,
+    once: Seq<(After, ByteSpan)>,
+    sorted: Seq<(After, ByteSpan)>,
+    export: Seq<(After, ByteSpan)>,
+    shown: Seq<(After, ByteSpan)>,
+    options: Seq<(After, ByteSpan)>,
+    r: Seq<(After, ByteSpan)>,
+)
+    requires
+        in_sections(
+            first,
+            parts,
+            grouped,
+            asked,
+            copies,
+            dedup,
+            once,
+            sorted,
+            export,
+            shown,
+            options,
+        ),
+        grouped ==> r == dedup + once + sorted + export + shown + options,
+        !grouped ==> said_above(l, parts, dedup + once + sorted + export + shown + options, r),
+    ensures
+        tail_gives(first, l, parts, grouped, r),
+{
 }
 
 /// A name behind a prefix that it starts with, or as it is.
