@@ -11,6 +11,10 @@ use super::counted::{is_plain_item, told_stats};
 #[cfg(verus_keep_ghost)]
 use super::counted_said::told_groups;
 #[cfg(verus_keep_ghost)]
+use super::counted_tests::is_told_test;
+#[cfg(verus_keep_ghost)]
+use super::expression::told_covered;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{option, options_in};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
@@ -19,9 +23,11 @@ use super::meaning::stages::statistics::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::terms::{Unit, nanos, unit};
 #[cfg(verus_keep_ghost)]
+use super::meaning::values::known;
+#[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, known_of};
 #[cfg(verus_keep_ghost)]
-use super::plain::{Does, Item, Reads, Stage, Word};
+use super::plain::{Does, Expr, Item, Reads, Stage, Word};
 #[cfg(verus_keep_ghost)]
 use super::staged::told_stage;
 #[cfg(verus_keep_ghost)]
@@ -104,6 +110,7 @@ proof fn lemma_told_groups(cols: Layout, all: Seq<Asked>)
         told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
+    hide(known);
     letters();
     let by = seq!["h"@];
     assert(names_of(all) =~= seq!["count"@, "b"@]);
@@ -188,6 +195,7 @@ proof fn lemma_three_groups(cols: Layout, all: Seq<Asked>)
         told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1) && !said_again(all, 2),
 {
+    hide(known);
     letters();
     let by = seq!["h"@];
     assert(names_of(all) =~= seq!["a"@, "c"@, "d"@]);
@@ -288,6 +296,7 @@ proof fn lemma_spread_groups(cols: Layout, all: Seq<Asked>)
         told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
+    hide(known);
     letters();
     let by = seq!["h"@];
     assert(names_of(all) =~= seq!["c"@, "d"@]);
@@ -358,11 +367,48 @@ proof fn lemma_end_groups(cols: Layout, all: Seq<Asked>)
         told_groups(cols, seq!["h"@], all),
         !said_again(all, 0) && !said_again(all, 1),
 {
+    hide(known);
     letters();
     let by = seq!["h"@];
     assert(names_of(all) =~= seq!["c"@, "d"@]);
     assert(by[0] == "h"@ && by.no_duplicates());
     assert(!(known_of(cols, by[0]).kind is Time));
+}
+
+/// `stats count(eval(c)) as c by h`, of a comparison that is proved.
+#[verifier::spinoff_prover]
+proof fn check_condition(cols: Layout, of: Stage, items: Seq<Item>, c: Expr)
+    requires
+        of.name@ == "stats"@,
+        of.options@.len() == 0,
+        of.does matches Does::Counts(counts) && counts.items@ == items && !counts.has_where
+            && counts.over@.len() == 0 && (counts.by matches Some(by) && texts_of(by@) == seq![
+            "h"@,
+        ]),
+        items.len() == 1,
+        items[0].same is Some,
+        items[0].asks matches Some(a) && a.function@ == "count"@ && (a.of matches Some(
+            Reads::Call { word, inner, .. },
+        ) && word@ == "eval"@ && inner == Some(c)) && (a.alias matches Some(name) && name@ == "c"@),
+        c.says is Compare,
+        told_covered(cols, c),
+        !cols.known.contains_key("h"@),
+        cols.elements == Map::<Text, Text>::empty(),
+    ensures
+        told_stage(cols, of),
+{
+    hide(function);
+    hide(known);
+    reveal(told_stats);
+    reveal(is_told_test);
+    letters();
+    super::counted::lemma_words();
+    let (by, all) = (seq!["h"@], all_asked(items));
+    assert(all[0].name == "c"@ && all[0].function is Count && all[0].of == Of::Says(c));
+    assert(names_of(all) =~= seq!["c"@]);
+    assert(by[0] == "h"@ && by.no_duplicates());
+    assert(!(known_of(cols, by[0]).kind is Time));
+    assert(told_groups(cols, by, all));
 }
 
 /// `bin _time span=1h`, and `bin _time span=1d as a`.

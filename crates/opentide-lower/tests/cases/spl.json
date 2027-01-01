@@ -10082,5 +10082,22 @@
       {"h": "a", "e": "x", "l": "10"},
       {"h": "b"}
     ]
+  },
+  {
+    "name": "stats: how many rows some conditions are true of",
+    "query": "index=main | stats count(eval(n>5)) as more, count(eval(NOT like(u,\"a%\"))) as others, count(eval(isnull(u) OR n=1)) as either, count by h",
+    "covers": ["command::search", "command::stats", "aggregate::count", "option::stats:by"],
+    "says": "hand",
+    "source": "rows by hand, from what `read_of` of the meaning says: a condition in `eval` gives 1 where it is true and nothing else",
+    "events": [
+      {"fields": {"index": "main", "i": "1", "h": "a", "n": "1", "u": "ab"}},
+      {"fields": {"index": "main", "i": "2", "h": "a", "n": "7", "u": "bc"}},
+      {"fields": {"index": "main", "i": "3", "h": "a", "n": "9"}},
+      {"fields": {"index": "main", "i": "4", "h": "b", "u": "ad"}}
+    ],
+    "rows": [
+      {"h": "a", "more": 2, "others": 2, "either": 2, "count": 3},
+      {"h": "b", "more": 0, "others": 0, "either": 0, "count": 1}
+    ]
   }
 ]

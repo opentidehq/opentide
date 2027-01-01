@@ -24,6 +24,7 @@ use super::counted_sums::{
     lemma_numbers_in, lemma_read, lemma_still, lemma_sum_bag, lemma_summed_are,
     lemma_summed_numbers,
 };
+use super::counted_tests::Source;
 use super::meaning::stages::statistics::{Asked, Function, numbers_in, same_number};
 use super::meaning::{Layout, column_of};
 use crate::form::Value as _;
@@ -206,7 +207,7 @@ pub(in crate::spl) proof fn lemma_spread_read(
         ),
         says_aggregate(j, a),
     ensures
-        is_ask(cols, ask, Some(t), a),
+        is_ask(cols, ask, Source::Of(t), a),
 {
     letters!["name" "agg" "of" "where" "elements" "order" "over" "one" "estimate"];
     let one = aggregate_json(column_of(ask.name), agg);
