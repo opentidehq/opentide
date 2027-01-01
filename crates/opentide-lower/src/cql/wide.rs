@@ -149,6 +149,16 @@ impl Lowerer<'_> {
         self.wants(name, cols);
     }
 
+    /// Notes that columns keep their own value in a row for which a stage that sets them
+    /// has none, as one without a row in the file of a `match()`.
+    // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn may_keep(&self, names: &[String], cols: &Columns) {
+        for name in names {
+            self.wants(name, cols);
+        }
+    }
+
     /// Notes that the next rows have columns of their own.
     // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
     #[verus_verify(external_body)]

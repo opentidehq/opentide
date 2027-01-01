@@ -385,7 +385,12 @@ impl Lowerer<'_> {
             });
             let rest = Term::choose(rest.collect(), Some(of(&left(ELEMENTS + 1))));
             let size = self.two("subtract", of(&left(0)), self.at(rest, at), at);
+            // An event without the array is kept as it is, and of its other fields such as
+            // `a[1].b` only the vendor can say the names.
+            let none = self.holds(of(&left(0)), Op::Eq(None), self.whole(0, at), at);
+            let some = self.holds(of(COUNT), Op::Gt, self.whole(0, at), at);
             let plain = Predicate::all(vec![
+                self.at(Predicate::some_of(vec![some, none]), at),
                 self.holds(of(STARTS), Op::Eq(None), of(COUNT), at),
                 self.holds(size, Op::Eq(None), of(COUNT), at),
             ]);

@@ -25121,5 +25121,75 @@
    {"fields": {"k": "2", "f": "{\"a\": [{\"b\": 1}, {\"b\": \"\"}, {\"b\": 1}]}"}}],
   "environment": {"open": {"cql:split_empty": 0}},
   "rows": [{"k": "1", "_index": 0}, {"k": "1", "_index": 1}, {"k": "1", "_index": 2}, {"k": "2", "_index": 0}]
+ },
+ {
+  "name": "split after parseJson keeps a list with an empty text in it",
+  "query": "parseJson(f, excludeEmpty=true) | split(a) | count()",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"f": "{\"a\": [{\"q\": 1}, [\"x\", \"\"]]}"}},
+   {"fields": {"f": "{\"a\": [[\"x\", \"\"]]}"}},
+   {"fields": {"f": "{\"a\": [[1, 2], [\"x\", \"\"], 3]}"}}],
+  "rows": [{"_count": 6}]
+ },
+ {
+  "name": "split after parseJson of a long text with discarded nulls",
+  "query": "parseJson(f, handleNull=discard, excludeEmpty=true) | split(a) | count()",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"f": "{\"a\": [{\"q\": 1}, {\"b\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}, {\"q\": 1}]}"}}],
+  "rows": [{"_count": 3}]
+ },
+ {
+  "name": "split after parseJson counts an empty array as it counts an empty object",
+  "query": "parseJson(f, handleNull=discard) | split(a) | count()",
+  "covers": ["function::parseJson", "function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"f": "{\"a\": [{\"q\": 1}, []]}"}},
+   {"fields": {"f": "{\"a\": [{\"q\": 1}, {}]}"}}],
+  "rows": [{"_count": 4}]
+ },
+ {
+  "name": "match that is not strict keeps a field that parseJson gave",
+  "query": "parseJson(f) | match(\"n.csv\", field=k, column=c, include=x, strict=false) | select([k, x])",
+  "covers": ["function::match", "function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [{"fields": {"k": "1", "f": "{\"x\":\"p\"}"}},
+   {"fields": {"k": "2", "f": "{\"x\":\"q\"}"}}],
+  "environment": {"references": {"n.csv": [{"c": "1", "x": "t"}]}},
+  "rows": [{"k": "1", "x": "t"}, {"k": "2", "x": "q"}]
+ },
+ {
+  "name": "a left join keeps a field that parseJson gave",
+  "query": "parseJson(f) | join({z=1}, field=k, include=x, mode=left) | select([k, x])",
+  "covers": ["function::join", "function::parseJson"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [{"fields": {"k": "2", "f": "{\"x\":\"q\"}"}}],
+  "rows": [{"k": "2", "x": "q"}]
+ },
+ {
+  "name": "match keeps a field that parseJson gave where the file has no value",
+  "query": "parseJson(f) | match(\"n.csv\", field=k, column=c, include=x) | select([k, x])",
+  "covers": ["function::match"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-match.html",
+  "events": [{"fields": {"k": "1", "f": "{\"x\":\"p\"}"}}],
+  "environment": {"references": {"n.csv": [{"c": "1"}]}},
+  "rows": [{"k": "1", "x": "p"}]
+ },
+ {
+  "name": "split asks for the fields of an event whose array begins later",
+  "query": "split(a)",
+  "covers": ["function::split"],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-split.html",
+  "events": [{"fields": {"k": "1", "a[1].b": "y"}}, {"fields": {"k": "2", "a[17]": "y"}}],
+  "environment": {"open": {"cql:split_empty": 0}, "boxes": {"split": {"else": "?"}}},
+  "rows": []
  }
 ]

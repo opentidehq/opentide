@@ -420,6 +420,14 @@ fn a_split_that_shows_all_columns_asks_for_the_fields_of_an_object() {
             ("split(a) | split(a) | count()", true),
             ("parseJson(f) | split(a) | select([\"a[1]\", _index])", true),
             ("split(a) | select([\"b[1]\", ab, _index])", false),
+            (
+                "split(a) | match(\"t.csv\", field=k, include=[\"a[1]\"], strict=false) | select([\"a[1]\"])",
+                true,
+            ),
+            (
+                "split(a) | join({x=1}, field=k, include=[\"a[1]\"], mode=left) | select([\"a[1]\"])",
+                true,
+            ),
             ("split(\"a[]\") | count()", true),
             ("split(a) | count()", false),
             ("split(a) | select([k, _index])", false),

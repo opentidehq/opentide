@@ -325,27 +325,36 @@ impl Lowerer<'_> {
     fn places(&self, array: Term, (null, no_empty): (&Null, bool), at: ByteSpan) -> Term {
         let text = |text: &str| self.at(Term::text(text), at);
         let element = || self.at(Term::element("item"), at);
-        let mut gaps = Vec::new();
-        if matches!(null, Null::Discard) {
-            let there = self.at(Predicate::present(element()), at);
-            gaps.push((self.at(Predicate::not(there), at), text("end")));
-        }
-        if no_empty {
-            let blank = Predicate::test(element(), Op::Eq(None), vec![text("")], Truth::False);
-            gaps.push((self.at(blank, at), text("end")));
-        }
-        // An object or an array writes no field where each of its leaves is such a one.
+        // What writes no field has such leaves alone: a null, an empty text, or an object or
+        // an array of them.
         let leaf = match (matches!(null, Null::Discard), no_empty) {
-            (true, true) => r#"(?:null|"")"#,
-            (true, false) => "null",
-            _ => r#""""#,
+            (true, true) => Some((r#"(?:null|"")"#, vec![text("null"), text("\"\"")])),
+            (true, false) => Some(("null", vec![text("null")])),
+            (false, true) => Some((r#""""#, vec![text("\"\"")])),
+            (false, false) => None,
         };
-        let cut = !gaps.is_empty();
-        if cut {
+        let cut = leaf.is_some();
+        let mut gaps = Vec::new();
+        if let Some((leaf, words)) = leaf {
+            let json = || self.at(Term::call("to_json", vec![element()]), at);
             let key = r#"[{,]?"(?:[^"\\]|\\.)*":"#;
             let pattern = format!(r"^(?:(?:[\[,]|{key})*{leaf}[\]}}]*)+$");
-            let json = self.at(Term::call("to_json", vec![element()]), at);
-            gaps.push((self.found(json, &pattern, at), text("end")));
+            let there = self.at(Predicate::present(json()), at);
+            let missing = self.at(Predicate::not(there), at);
+            gaps.push((
+                missing,
+                text(if matches!(null, Null::Discard) {
+                    "end"
+                } else {
+                    "on"
+                }),
+            ));
+            // Most elements have none of them, and are then read no further.
+            let contains = Op::Contains(Case::Exact.into());
+            let some = Predicate::test(json(), contains, words, Truth::False);
+            let none = self.at(Predicate::not(self.at(some, at)), at);
+            gaps.push((none, text("on")));
+            gaps.push((self.found(json(), &pattern, at), text("end")));
         }
         let place = if cut {
             self.at(Term::choose(gaps, Some(text("on"))), at)
