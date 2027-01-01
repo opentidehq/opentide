@@ -1909,7 +1909,9 @@ impl Lowerer<'_> {
             }
             Written::Not(call) => {
                 // "No page says what `!` makes of" a `regex()` that keeps every event.
-                if call.name.as_str() == "regex" {
+                if call.name.as_str() == "regex"
+                    && !matches!(switched(call, "strict", true), Some(true))
+                {
                     return None;
                 }
                 let inner = self.usual_call(call, cols)?;

@@ -95,6 +95,27 @@ proof fn lemma_key_closed(
     }
 }
 
+/// Two conditions that agree on each event keep the same ones.
+proof fn lemma_filter_alike(of: Events, one: spec_fn(Event) -> bool, other: spec_fn(Event) -> bool)
+    requires
+        forall|e: Event| of.contains(e) ==> #[trigger] one(e) == other(e),
+    ensures
+        of.filter(one) == of.filter(other),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let less = of.drop_last();
+        assert forall|e: Event| less.contains(e) implies #[trigger] one(e) == other(e) by {
+            let k = less.index_of(e);
+            assert(of[k] == e);
+        }
+        assert(of.contains(of.last()));
+        assert(one(of.last()) == other(of.last()));
+        lemma_filter_alike(less, one, other);
+    }
+}
+
 /// Which events have the key does not depend on the order that the events stand in.
 proof fn lemma_same_events(
     one_way: Events,
@@ -603,6 +624,16 @@ proof fn lemma_stage(
         assert(holds =~= passes);
     }
     assert(made == left);
+    let exact = |e: Event| joins::has_the_key(before, fields, tests, prefilter, e) != negated;
+    assert forall|e: Event| before.contains(e) implies #[trigger] exact(e) == holds(e) by {
+        if joins::has_the_key(before, fields, tests, prefilter, e) {
+            lemma_same_events(all, before, fields, tests, prefilter, e);
+        }
+        if joins::has_the_key(all, fields, tests, prefilter, e) {
+            lemma_same_events(before, all, fields, tests, prefilter, e);
+        }
+    }
+    lemma_filter_alike(before, exact, holds);
     assert(in_any_order(left, made)) by {
         let same = Seq::new(left.len(), |i: int| i);
         assert(is_order(same, left.len()));

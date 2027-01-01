@@ -216,7 +216,7 @@ impl Lowerer<'_> {
         // The negated call marks the keys that it finds, so that no column that keeps the
         // order of a sort may be one that a join writes.
         if call.stray
-            || self.depth >= DEPTH / 4
+            || self.depth >= DEPTH - 1
             || !each_once(call, &parameters)
             || (negated.is_some() && !order_apart(&flow.cols))
         {
@@ -269,7 +269,7 @@ impl Lowerer<'_> {
                 self.depth == old(self).depth,
                 had == old(self).plans(),
                 self.depth as nat == depth,
-                depth < DEPTH / 4,
+                depth + 1 < DEPTH,
                 self.plans() == had,
                 flow.cols.layout() == cols,
                 clauses@.len() == c,
