@@ -7,8 +7,8 @@
 //! With `summariesonly=t` the events are some of those, which the host alone says.
 //!
 //! Left out of what is said, by name ([`told_tstats`]): a macro among its parts; a `from` that is
-//! no model, and a model whose name has a `*` or a `-`, or is empty; `fillnull_value`, `span` and a key
-//! `_time`, `prestats` and `append`; a subsearch among its terms; an aggregate that `stats` is not
+//! no model, and a model whose name has a `*` or a `-`, or is empty; `span` and a key `_time`; an
+//! empty `fillnull_value`, and one beside an aggregate of a key; `prestats` and `append`; a subsearch among its terms; an aggregate that `stats` is not
 //! proved of, that `tstats` does not have, or that is said twice.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::algebra::seqs;
@@ -66,6 +66,8 @@ use super::counted_tests::{Source as Given, rows_reached};
 #[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
 #[cfg(verus_keep_ghost)]
+use super::filled::{are_filled_in, refill_row, refills};
+#[cfg(verus_keep_ghost)]
 use super::flows::{
     as_told, asks_of, cols_of, flow_in, flows, goes_on, grown, is_row, lemma_aside_goes_on,
     lemma_asked, lemma_asked_before, lemma_declared, lemma_flows_on, lemma_goes_on_after,
@@ -77,16 +79,17 @@ use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::{
     at as one_at, flag, option, option_flag, option_says, options_in, picks, same_row,
+    texts_written,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
-    How, all_asked, cells_of, grouped as grouped_rows, said_again, tstats_cells, tstats_command,
-    tstats_counts, tstats_has, tstats_reads,
+    How, Of, all_asked, cells_of, grouped as grouped_rows, said_again, tstats_cells,
+    tstats_command, tstats_counts, tstats_has, tstats_reads,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::{Flow, Searched, command, of_events, on_row};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{On, field, terms};
+use super::meaning::{Layout, On, field, terms};
 #[cfg(verus_keep_ghost)]
 use super::plain::Does;
 use super::plain::{Asked, Asks, Search, Source, Stage, Tstats};
@@ -96,6 +99,11 @@ use super::sorted::{keys_read, lemma_keys_read, read_at};
 #[cfg(verus_keep_ghost)]
 use super::table::Running;
 use super::table::Table;
+#[cfg(verus_keep_ghost)]
+use super::tallied_fill::{
+    fill_ready, lemma_fill_groups, lemma_fill_ready, lemma_filled_groups, lemma_keys_filled,
+    reads_no_key,
+};
 #[cfg(verus_keep_ghost)]
 use super::windowed::{
     answers_bound, fails, has_index, index_bounds, inside_values, lemma_filter_fails, noted,
@@ -156,12 +164,17 @@ pub(in crate::spl) open spec fn quiet(of: Stage) -> bool {
             "local"@,
             "include_reduced_buckets"@,
             "chunk_size"@,
+            "fillnull_value"@,
         ],
     )
     &&& forall|i: int|
-        0 <= i < of.options@.len() && (#[trigger] of.options@[i]).name@ != "chunk_size"@ ==> flag(
-            of.options@[i].value@,
-        ) is Some
+        0 <= i < of.options@.len() && (#[trigger] of.options@[i]).name@ != "chunk_size"@
+            && of.options@[i].name@ != "fillnull_value"@ ==> flag(of.options@[i].value@) is Some
+}
+
+/// The text of the keys that an event lacks, where one is written.
+pub(in crate::spl) open spec fn filling(of: Stage) -> Option<Text> {
+    option(of, "fillnull_value"@)
 }
 
 /// Whether something is said of a `tstats`. The stage alone decides it.
@@ -177,6 +190,7 @@ pub(in crate::spl) open spec fn told_tstats(of: Stage, tstats: Tstats) -> bool {
     &&& forall|i: int| 0 <= i < items.len() ==> !#[trigger] said_again(asks, i)
     &&& forall|i: int| 0 <= i < asks.len() ==> tstats_has(#[trigger] asks[i])
     &&& tstats.by matches Some(by) && told_groups(of_events(), texts_of(by@), asks)
+    &&& filling(of) matches Some(v) ==> v.len() > 0 && reads_no_key(texts_of(tstats.by->0@), asks)
 }
 
 /// Whether the window of a `tstats`, asked of a row, is within what it is proved for, as that of a
@@ -242,12 +256,10 @@ pub(in crate::spl) open spec fn tally_ready(
         0 <= i < g.run.events.len() ==> is_answered(g.env, event_row(#[trigger] g.run.events[i]))
     &&& forall|rows: Seq<Record>, places: Seq<int>| #[trigger]
         tstats_reads(s, tstats, some, rows, places) ==> few_texts(s, of_events(), asks, rows)
-            && all_ready(s, of_events(), texts_of(tstats.by->0@), asks, rows) && rows_reached(
-            s,
-            of_events(),
-            asks,
-            rows,
-        )
+            && rows_reached(s, of_events(), asks, rows) && match filling(of) {
+            None => all_ready(s, of_events(), texts_of(tstats.by->0@), asks, rows),
+            Some(v) => fill_ready(s, texts_of(tstats.by->0@), asks, rows, v),
+        }
 }
 
 /// The events that a `tstats` may count, as a table.
@@ -270,6 +282,40 @@ pub(in crate::spl) open spec fn reads_events(whole: Whole, of: Stage, tstats: Ts
         }
 }
 
+/// What is known of the columns of what is grouped: the keys are filled where that is asked.
+pub(in crate::spl) open spec fn keyed_cols(of: Stage, tstats: Tstats) -> Layout {
+    match filling(of) {
+        None => of_events(),
+        Some(_) => texts_written(of_events(), texts_of(tstats.by->0@), false),
+    }
+}
+
+/// The tables that are grouped.
+pub(in crate::spl) open spec fn keyed_events(whole: Whole, of: Stage, tstats: Tstats) -> spec_fn(
+    Ground,
+    Flow,
+) -> bool {
+    match filling(of) {
+        None => reads_events(whole, of, tstats),
+        Some(v) => refills(
+            of_events(),
+            texts_of(tstats.by->0@),
+            v,
+            reads_events(whole, of, tstats),
+        ),
+    }
+}
+
+/// What an event is grouped by.
+pub(in crate::spl) open spec fn keyed_cells(s: Searched, of: Stage, by: Seq<Text>) -> spec_fn(
+    Record,
+) -> Seq<Value> {
+    match filling(of) {
+        None => cells_of(s, of_events(), by),
+        Some(v) => tstats_cells(s, by, None, Some(v)),
+    }
+}
+
 /// The tables that a `tstats` may give, whatever stood before it: it reads none of that.
 pub(in crate::spl) open spec fn tallies(whole: Whole, of: Stage) -> spec_fn(Ground, Flow) -> bool {
     |g: Ground, f: Flow|
@@ -281,6 +327,16 @@ pub(in crate::spl) closed spec fn sets_out(me: Lowering) -> bool {
     &&& me.elements() == Map::<Text, Text>::empty()
     &&& !me.negated
     &&& !me.loose
+}
+
+/// No key of it is a time.
+pub(in crate::spl) proof fn lemma_no_clock_there(of: Stage, tstats: Tstats)
+    requires
+        told_tstats(of, tstats),
+    ensures
+        !super::counted_said::has_clock(of_events(), texts_of(tstats.by->0@)),
+{
+    reveal(told_tstats);
 }
 
 /// What a lowering is where it is as before the first stage.
@@ -385,7 +441,7 @@ proof fn lemma_named_one(name: Text, source: Text)
 }
 
 /// The row of an event has its time and its source.
-proof fn lemma_event_cells(v: Event)
+pub(in crate::spl) proof fn lemma_event_cells(v: Event)
     ensures
         one_at(event_row(v), "$time"@) == Value::Time(v.time),
         one_at(event_row(v), "$source"@) == Value::Str(v.source),
@@ -1270,6 +1326,21 @@ spec fn read_so(was: Lowering, me: Lowering, to: Table, of: Stage, tstats: Tstat
     )
 }
 
+/// What is said of the table that is grouped.
+spec fn keyed_so(was: Lowering, me: Lowering, to: Table, of: Stage, tstats: Tstats) -> bool {
+    &&& goes_on(me, was)
+    &&& me.whole() == was.whole()
+    &&& me.elements() == Map::<Text, Text>::empty()
+    &&& cols_of(to) == keyed_cols(of, tstats)
+    &&& to.order is By
+    &&& (forall|g: Ground| #[trigger]
+        (was.whole().runs)(g) ==> tally_ready(g, was.whole(), of, tstats)) ==> flows(
+        me,
+        to,
+        keyed_events(was.whole(), of, tstats),
+    )
+}
+
 /// What the lowering reads of the events.
 #[verifier::spinoff_prover]
 proof fn lemma_reads(
@@ -1393,6 +1464,42 @@ proof fn lemma_reads(
 }
 
 // ---- The groups
+/// The table that is grouped is that of the events, or those with their keys filled.
+#[verifier::spinoff_prover]
+proof fn lemma_keyed(was: Lowering, me: Lowering, read: Table, to: Table, of: Stage, tstats: Tstats)
+    requires
+        told_tstats(of, tstats),
+        read_so(was, me, read, of, tstats),
+        match filling(of) {
+            None => to == read,
+            Some(v) => are_filled_in(cols_of(read), texts_of(tstats.by->0@)) ==> {
+                &&& cols_of(to) == texts_written(cols_of(read), texts_of(tstats.by->0@), false)
+                &&& read.order is By ==> to.order is By
+                &&& forall|me: Lowering, may: spec_fn(Ground, Flow) -> bool|
+                    #![trigger flows(me, read, may)]
+                    flows(me, read, may) ==> flows(
+                        me,
+                        to,
+                        refills(cols_of(read), texts_of(tstats.by->0@), v, may),
+                    )
+            },
+        },
+    ensures
+        keyed_so(was, me, to, of, tstats),
+        told_groups(cols_of(to), texts_of(tstats.by->0@), all_asked(tstats.items@)),
+{
+    hide(tally_ready);
+    hide(reads_events);
+    hide(refills);
+    hide(told_groups);
+    hide(are_filled_in);
+    reveal(told_tstats);
+    lemma_keys_filled(texts_of(tstats.by->0@), all_asked(tstats.items@));
+    if filling(of) is Some {
+        lemma_filled_groups(texts_of(tstats.by->0@), all_asked(tstats.items@), cols_of(to));
+    }
+}
+
 /// The groups of the events that a `tstats` may count are what it may give.
 #[verifier::spinoff_prover]
 proof fn lemma_tstats_command(
@@ -1412,7 +1519,7 @@ proof fn lemma_tstats_command(
             s,
             of_events(),
             rows,
-            cells_of(s, of_events(), texts_of(tstats.by->0@)),
+            keyed_cells(s, of, texts_of(tstats.by->0@)),
             texts_of(tstats.by->0@),
             all_asked(tstats.items@),
             How { all: false, once: false, chart: false },
@@ -1446,6 +1553,7 @@ proof fn lemma_tstats_command(
         "local"@,
         "include_reduced_buckets"@,
         "chunk_size"@,
+        "fillnull_value"@,
     ];
     let names = seq![
         "summariesonly"@,
@@ -1460,18 +1568,19 @@ proof fn lemma_tstats_command(
         "chunk_size"@,
     ];
     assert forall|name: Text| few.contains(name) implies names.contains(name) && name != "prestats"@
-        && name != "append"@ && name != "fillnull_value"@ && name != "span"@ by {
+        && name != "append"@ && name != "span"@ by {
         let i = choose|i: int| 0 <= i < few.len() && few[i] == name;
         assert(names[0] == few[0] && names[6] == few[1] && names[7] == few[2] && names[8] == few[3]
-            && names[9] == few[4]);
+            && names[9] == few[4] && names[3] == few[5]);
         assert(names.contains(few[i]));
     }
     assert(options_in(of, names));
     assert(option(of, "prestats"@) is None && option(of, "append"@) is None);
-    assert(option(of, "span"@) is None && option(of, "fillnull_value"@) is None);
+    assert(option(of, "span"@) is None);
+    assert(filling(of) != Some(Seq::<char>::empty()));
     assert(option_flag(of, "summariesonly"@));
     let (a, b) = (tstats_cells(s, by, None, None), cells_of(s, cols, by));
-    assert(a =~= b) by {
+    assert(filling(of) is None ==> a =~= b) by {
         assert forall|row: Record| #[trigger] a(row) == b(row) by {
             assert forall|i: int| 0 <= i < by.len() implies by[i] != "_time"@ by {
                 assert(by.contains(by[i]));
@@ -1479,6 +1588,8 @@ proof fn lemma_tstats_command(
             assert(a(row) =~= b(row));
         }
     }
+    assert(filling(of) is None ==> a == b);
+    assert(keyed_cells(s, of, by) == tstats_cells(s, by, None, filling(of)));
     assert(tstats_command(s, of, tstats, true, before, after));
 }
 
@@ -1491,12 +1602,13 @@ proof fn lemma_ready(whole: Whole, of: Stage, tstats: Tstats)
     ensures
         all_few(
             whole,
-            of_events(),
+            keyed_cols(of, tstats),
             texts_of(tstats.by->0@),
             all_asked(tstats.items@),
-            reads_events(whole, of, tstats),
+            keyed_events(whole, of, tstats),
         ),
 {
+    hide(fill_ready);
     hide(few_texts);
     hide(all_ready);
     hide(rows_reached);
@@ -1511,21 +1623,22 @@ proof fn lemma_ready(whole: Whole, of: Stage, tstats: Tstats)
             assert(tstats_has(asks[j]));
         }
     }
-    assert(lists_settled(whole, of_events(), asks, may));
-    assert forall|g: Ground, f: Flow| #[trigger]
-        may(g, f) && f.cols == of_events() implies few_texts(
+    assert forall|g: Ground, f: Flow| #[trigger] may(g, f) implies few_texts(
         asks_of(g, whole),
         of_events(),
         asks,
         f.rows,
-    ) && all_ready(asks_of(g, whole), of_events(), by, asks, f.rows) && rows_reached(
-        asks_of(g, whole),
-        of_events(),
-        asks,
-        f.rows,
-    ) by {
+    ) && rows_reached(asks_of(g, whole), of_events(), asks, f.rows) && match filling(of) {
+        None => all_ready(asks_of(g, whole), of_events(), by, asks, f.rows),
+        Some(v) => fill_ready(asks_of(g, whole), by, asks, f.rows, v),
+    } by {
         assert(tally_ready(g, whole, of, tstats));
     }
+    if let Some(v) = filling(of) {
+        reveal(told_tstats);
+        lemma_fill_ready(whole, by, asks, v, may);
+    }
+    assert(lists_settled(whole, of_events(), asks, may));
 }
 
 /// The groups of a table are those that `stats` is proved of.
@@ -1568,10 +1681,10 @@ proof fn lemma_one_tally(whole: Whole, of: Stage, tstats: Tstats, g: Ground, f: 
         told_tstats(of, tstats),
         groups_of(
             whole,
-            of_events(),
+            keyed_cols(of, tstats),
             texts_of(tstats.by->0@),
             all_asked(tstats.items@),
-            reads_events(whole, of, tstats),
+            keyed_events(whole, of, tstats),
         )(g, f),
     ensures
         tallies(whole, of)(g, f),
@@ -1580,10 +1693,13 @@ proof fn lemma_one_tally(whole: Whole, of: Stage, tstats: Tstats, g: Ground, f: 
     hide(grouped_rows);
     hide(tstats_reads);
     hide(all_asked);
+    hide(refill_row);
+    hide(told_groups);
+    hide(tstats_has);
     hide(super::counted_flow::are_shaped);
-    let (s, cols) = (asks_of(g, whole), of_events());
+    let (s, cols) = (asks_of(g, whole), keyed_cols(of, tstats));
     let (by, asks) = (texts_of(tstats.by->0@), all_asked(tstats.items@));
-    let may = reads_events(whole, of, tstats);
+    let may = keyed_events(whole, of, tstats);
     let had = choose|had: Flow| #[trigger]
         may(g, had) && had.cols == cols && grouped_rows(
             s,
@@ -1595,10 +1711,50 @@ proof fn lemma_one_tally(whole: Whole, of: Stage, tstats: Tstats, g: Ground, f: 
             How { all: false, once: false, chart: false },
             f,
         );
+    let how = How { all: false, once: false, chart: false };
+    let first = match filling(of) {
+        None => had,
+        Some(v) => {
+            let events = reads_events(whole, of, tstats);
+            let was = choose|was: Flow| #[trigger]
+                events(g, was) && was.cols == of_events() && had.cols == cols && had.rows.len()
+                    == was.rows.len() && forall|i: int|
+                    0 <= i < had.rows.len() ==> refill_row(
+                        by,
+                        v,
+                        was.rows[i],
+                        #[trigger] had.rows[i],
+                    );
+            assert(told_groups(of_events(), by, asks) && reads_no_key(by, asks) && forall|j: int|
+                0 <= j < asks.len() ==> tstats_has(#[trigger] asks[j])) by {
+                reveal(told_tstats);
+            }
+            lemma_fill_groups(s, by, asks, v, was.rows, had.rows, f);
+            was
+        },
+    };
+    assert(grouped_rows(s, of_events(), first.rows, keyed_cells(s, of, by), by, asks, how, f));
     let places = choose|places: Seq<int>| #[trigger]
-        tstats_reads(s, tstats, option_says(of, "summariesonly"@), had.rows, places);
+        tstats_reads(s, tstats, option_says(of, "summariesonly"@), first.rows, places);
     assert forall|before: Flow| #[trigger] command(s, of, true, before, f) by {
-        lemma_tstats_command(s, of, tstats, before, had.rows, places, f);
+        lemma_tstats_command(s, of, tstats, before, first.rows, places, f);
+    }
+}
+
+/// What is said of the groups is said of the table that is grouped.
+#[verifier::spinoff_prover]
+proof fn lemma_keyed_told(of: Stage, tstats: Tstats)
+    requires
+        told_tstats(of, tstats),
+    ensures
+        told_groups(keyed_cols(of, tstats), texts_of(tstats.by->0@), all_asked(tstats.items@)),
+{
+    hide(told_groups);
+    hide(grouped_cols);
+    hide(tstats_has);
+    reveal(told_tstats);
+    if filling(of) is Some {
+        lemma_filled_groups(texts_of(tstats.by->0@), all_asked(tstats.items@), of_events());
     }
 }
 
@@ -1616,12 +1772,12 @@ proof fn lemma_tallies(
     requires
         of.does == Does::Tstats(tstats),
         told_tstats(of, tstats),
-        cols_of(from) == of_events(),
+        cols_of(from) == keyed_cols(of, tstats),
         from.order is By,
         grouped_as(me, from, to, texts_of(tstats.by->0@), all_asked(tstats.items@), keys, terms),
         forall|g: Ground| #[trigger]
             (me.whole().runs)(g) ==> tally_ready(g, me.whole(), of, tstats),
-        flows(me, from, reads_events(me.whole(), of, tstats)),
+        flows(me, from, keyed_events(me.whole(), of, tstats)),
     ensures
         flows(me, to, tallies(me.whole(), of)),
 {
@@ -1638,14 +1794,13 @@ proof fn lemma_tallies(
     hide(rows_in);
     hide(groups_of);
     hide(tallies);
-    hide(reads_events);
-    let (whole, cols) = (me.whole(), of_events());
+    hide(keyed_events);
+    hide(keyed_cols);
+    let (whole, cols) = (me.whole(), keyed_cols(of, tstats));
     let (by, asks) = (texts_of(tstats.by->0@), all_asked(tstats.items@));
-    let may = reads_events(whole, of, tstats);
+    let may = keyed_events(whole, of, tstats);
     lemma_ready(whole, of, tstats);
-    assert(told_groups(cols, by, asks)) by {
-        reveal(told_tstats);
-    }
+    lemma_keyed_told(of, tstats);
     lemma_grouped(me, from, to, by, asks, keys, terms, may);
     let (less, more) = (groups_of(whole, cols, by, asks, may), tallies(whole, of));
     assert forall|g: Ground, f: Flow| #[trigger]
@@ -1670,21 +1825,30 @@ proof fn lemma_noted_all(of: Search, had: Seq<(String, bool)>, now: Seq<(String,
 }
 
 /// The columns of the groups.
+#[verifier::spinoff_prover]
 proof fn lemma_its_columns(
     me: Lowering,
     from: Table,
     to: Table,
-    by: Seq<Text>,
-    asks: Seq<super::meaning::stages::statistics::Asked>,
+    of: Stage,
+    tstats: Tstats,
     keys: Seq<Term>,
     terms: Seq<Given>,
 )
     requires
-        grouped_as(me, from, to, by, asks, keys, terms),
+        told_tstats(of, tstats),
+        cols_of(from) == keyed_cols(of, tstats),
+        grouped_as(me, from, to, texts_of(tstats.by->0@), all_asked(tstats.items@), keys, terms),
     ensures
-        grouped_cols(cols_of(from), by, asks, cols_of(to)),
+        grouped_cols(of_events(), texts_of(tstats.by->0@), all_asked(tstats.items@), cols_of(to)),
         to.order is By,
 {
+    hide(grouped_cols);
+    hide(told_groups);
+    reveal(told_tstats);
+    if filling(of) is Some {
+        lemma_filled_groups(texts_of(tstats.by->0@), all_asked(tstats.items@), cols_of(to));
+    }
 }
 
 /// What the groups give, for a lowering that goes on from the one that read the events.
@@ -1704,22 +1868,22 @@ proof fn lemma_last_flow(
         told_tstats(of, tstats),
         goes_on(me, mid),
         me.whole() == mid.whole(),
-        cols_of(from) == of_events(),
+        cols_of(from) == keyed_cols(of, tstats),
         from.order is By,
         forall|g: Ground| #[trigger]
             (mid.whole().runs)(g) ==> tally_ready(g, mid.whole(), of, tstats),
-        flows(mid, from, reads_events(mid.whole(), of, tstats)),
+        flows(mid, from, keyed_events(mid.whole(), of, tstats)),
         grouped_as(me, from, to, texts_of(tstats.by->0@), all_asked(tstats.items@), keys, terms),
     ensures
         flows(me, to, tallies(mid.whole(), of)),
 {
     hide(tally_ready);
-    hide(reads_events);
+    hide(keyed_events);
     hide(tallies);
     hide(cols_of);
     hide(all_asked);
     hide(grouped_as);
-    lemma_flows_on(me, mid, from, reads_events(mid.whole(), of, tstats));
+    lemma_flows_on(me, mid, from, keyed_events(mid.whole(), of, tstats));
     lemma_tallies(me, from, to, of, tstats, keys, terms);
 }
 
@@ -1755,7 +1919,7 @@ proof fn lemma_last(
     requires
         of.does == Does::Tstats(tstats),
         told_tstats(of, tstats),
-        read_so(was, mid, from, of, tstats),
+        keyed_so(was, mid, from, of, tstats),
         me.stays_but_aside(mid),
         cut_free(me, mid) ==> exists|keys: Seq<Term>, terms: Seq<Given>| #[trigger]
             grouped_as(
@@ -1774,7 +1938,7 @@ proof fn lemma_last(
     hide(Lowering::whole);
     hide(Lowering::elements);
     hide(tally_ready);
-    hide(reads_events);
+    hide(keyed_events);
     hide(tallies);
     hide(cols_of);
     hide(grouped_as);
@@ -1793,15 +1957,7 @@ proof fn lemma_last(
                 keys,
                 terms,
             );
-        lemma_its_columns(
-            me,
-            from,
-            to,
-            texts_of(tstats.by->0@),
-            all_asked(tstats.items@),
-            keys,
-            terms,
-        );
+        lemma_its_columns(me, from, to, of, tstats, keys, terms);
         if forall|g: Ground| #[trigger] (whole.runs)(g) ==> tally_ready(g, whole, of, tstats) {
             lemma_last_flow(mid, me, from, to, of, tstats, keys, terms);
         }
@@ -1859,23 +2015,23 @@ fn summaries(of: &Stage) -> Option<bool> {
     let mut some = false;
     let mut i = 0;
     proof! {
-        letters!["summariesonly" "allow_old_summaries" "local" "include_reduced_buckets" "chunk_size"];
+        letters!["summariesonly" "allow_old_summaries" "local" "include_reduced_buckets" "chunk_size" "fillnull_value"];
     }
     proof_decl! {
-        let ghost few = seq!["summariesonly"@, "allow_old_summaries"@, "local"@, "include_reduced_buckets"@, "chunk_size"@];
+        let ghost few = seq!["summariesonly"@, "allow_old_summaries"@, "local"@, "include_reduced_buckets"@, "chunk_size"@, "fillnull_value"@];
     }
     proof! {
-        assert(few[0] == "summariesonly"@ && few[1] == "allow_old_summaries"@ && few[2] == "local"@ && few[3] == "include_reduced_buckets"@ && few[4] == "chunk_size"@);
+        assert(few[0] == "summariesonly"@ && few[1] == "allow_old_summaries"@ && few[2] == "local"@ && few[3] == "include_reduced_buckets"@ && few[4] == "chunk_size"@ && few[5] == "fillnull_value"@);
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= all@.len(),
             all@ == of.options@,
-            few == seq!["summariesonly"@, "allow_old_summaries"@, "local"@, "include_reduced_buckets"@, "chunk_size"@],
+            few == seq!["summariesonly"@, "allow_old_summaries"@, "local"@, "include_reduced_buckets"@, "chunk_size"@, "fillnull_value"@],
             forall|k: int| 0 <= k < i ==> {
                 let o = #[trigger] all@[k];
                 &&& !o.joins && few.contains(o.name@)
-                &&& o.name@ != "chunk_size"@ ==> flag(o.value@) is Some
+                &&& o.name@ != "chunk_size"@ && o.name@ != "fillnull_value"@ ==> flag(o.value@) is Some
                 &&& forall|j: int| 0 <= j < k ==> all@[j].name@ != o.name@
             },
             some == exists|k: int| 0 <= k < i && (#[trigger] all@[k]).name@ == "summariesonly"@ && flag(all@[k].value@) == Some(true),
@@ -1891,7 +2047,10 @@ fn summaries(of: &Stage) -> Option<bool> {
             || name == "allow_old_summaries"
             || name == "local"
             || name == "include_reduced_buckets";
-        if one.joins || !(known || name == "chunk_size") || (known && says.is_none()) {
+        if one.joins
+            || !(known || name == "chunk_size" || name == "fillnull_value")
+            || (known && says.is_none())
+        {
             return None;
         }
         let mut j = 0;
@@ -1920,7 +2079,7 @@ fn summaries(of: &Stage) -> Option<bool> {
             let o = #[trigger] of.options@[k];
             &&& !o.joins && few.contains(o.name@)
             &&& forall|j: int| 0 <= j < of.options@.len() && j != k ==> of.options@[j].name@ != o.name@
-            &&& o.name@ != "chunk_size"@ ==> flag(o.value@) is Some
+            &&& o.name@ != "chunk_size"@ && o.name@ != "fillnull_value"@ ==> flag(o.value@) is Some
         } by {
             assert(all@[k] == of.options@[k]);
             assert forall|j: int| 0 <= j < of.options@.len() && j != k implies of.options@[j].name@ != of.options@[k].name@ by {
@@ -1930,6 +2089,83 @@ fn summaries(of: &Stage) -> Option<bool> {
         assert(quiet(*of));
     }
     Some(some)
+}
+
+/// The text of the keys that an event lacks.
+#[verus_spec(r =>
+    requires
+        quiet(*of),
+    ensures
+        match r {
+            Some(v) => filling(*of) == Some(v@),
+            None => filling(*of) is None,
+        },
+)]
+fn filling_of(of: &Stage) -> Option<&str> {
+    let all = of.options.as_slice();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == of.options@,
+            quiet(*of),
+            forall|k: int| 0 <= k < i ==> (#[trigger] of.options@[k]).name@ != "fillnull_value"@,
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        proof! { assert(of.options@[i as int] == all@[i as int]); }
+        if all[i].name.as_str() == "fillnull_value" {
+            proof! {
+                let k = choose|k: int| 0 <= k < of.options@.len() && (#[trigger] of.options@[k]).name@ == "fillnull_value"@;
+                assert(k == i);
+            }
+            return Some(all[i].value.as_str());
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether no aggregate reads a key.
+#[verus_spec(r =>
+    ensures
+        r == reads_no_key(texts_of(names@), asked_all(asks@)),
+)]
+fn skips_keys(names: &[String], asks: &[Counting<'_>]) -> bool {
+    let mut i = 0;
+    proof_decl! { let ghost by = texts_of(names@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= asks@.len(),
+            by == texts_of(names@),
+            forall|k: int| 0 <= k < i ==> ((#[trigger] asked_all(asks@)[k]).of matches Of::Field(name) ==> !by.contains(name)),
+        decreases asks@.len() - i,
+    ))]
+    while i < asks.len() {
+        proof! { assert(asked_all(asks@)[i as int] == asks@[i as int].asked()); }
+        if let What::Field(_, name) = asks[i].of {
+            let mut j = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    j <= names@.len(),
+                    by == texts_of(names@),
+                    i < asks@.len(),
+                    asked_all(asks@)[i as int].of == Of::Field(name@),
+                    forall|k: int| 0 <= k < j ==> #[trigger] by[k] != name@,
+                decreases names@.len() - j,
+            ))]
+            while j < names.len() {
+                proof! { assert(by[j as int] == names@[j as int]@); }
+                if names[j].as_str() == name {
+                    proof! { assert(by.contains(name@)); }
+                    return false;
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    true
 }
 
 /// What an option's value says.
@@ -2119,12 +2355,31 @@ pub(super) fn tallied(me: &mut Lowering, of: &Stage, tstats: &Tstats) -> Option<
         assert(sources@[0]@ == source_of(*tstats));
         assert(sources@.map_values(|n: String| n@) =~= seq![source_of(*tstats)]);
     }
-    if !are_keys(names, &table) || !are_asks(&asks, names, &table, false) || !has_each(&asks) {
+    if !are_keys(names, &table, false) || !are_asks(&asks, names, &table, false) || !has_each(&asks)
+    {
+        return None;
+    }
+    let fill = filling_of(of);
+    let fits = match fill {
+        Some(text) => !super::time::characters(text).is_empty() && skips_keys(names, &asks),
+        None => true,
+    };
+    if !fits {
         return None;
     }
     proof_decl! { let ghost was = *me; }
     let table = events(me, of, tstats, search, some, table);
-    proof_decl! { let ghost (read, mid) = (table, *me); }
+    proof_decl! { let ghost (found, mid) = (table, *me); }
+    let table = match fill {
+        Some(text) => super::filled::refilled(names, text, table),
+        None => table,
+    };
+    proof_decl! { let ghost read = table; }
+    proof! {
+        if sets_out(was) && told_tstats(*of, *tstats) {
+            lemma_keyed(was, mid, found, read, *of, *tstats);
+        }
+    }
     let tests = tests(me, &asks, &table);
     let to = grouped(me, names, &asks, &tests, table);
     proof! {

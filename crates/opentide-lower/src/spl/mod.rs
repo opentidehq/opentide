@@ -40,11 +40,15 @@ mod compared;
 mod converted;
 mod counted;
 mod counted_amounts;
+#[cfg(verus_keep_ghost)]
+mod counted_clock;
 mod counted_ends;
 #[cfg(verus_keep_ghost)]
 mod counted_flow;
 #[cfg(verus_keep_ghost)]
 mod counted_gives;
+#[cfg(verus_keep_ghost)]
+mod counted_hours;
 mod counted_listing;
 #[cfg(verus_keep_ghost)]
 mod counted_lists;
@@ -159,6 +163,8 @@ mod statistics;
 mod stopped;
 mod table;
 mod tallied;
+#[cfg(verus_keep_ghost)]
+mod tallied_fill;
 mod time;
 #[cfg(verus_keep_ghost)]
 mod times;

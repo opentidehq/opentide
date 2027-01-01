@@ -1726,6 +1726,25 @@ fn spl_reads_a_span_as_splunk_does() {
     }
 }
 
+/// A key that is a time stays one, beside one that is its text. Not measured in Splunk.
+#[test]
+fn spl_groups_by_a_time_as_it_is() {
+    let queries = [
+        (
+            "index=a | bin _time span=1h | stats count by _time, h",
+            r#"["_time",{"field":"_time"}]"#,
+        ),
+        (
+            "index=a | stats count by h, _time",
+            r#"["_time",{"field":"$time"}]"#,
+        ),
+    ];
+    for (query, key) in queries {
+        let module = lower("spl", query).module.write();
+        assert!(module.contains(key), "{query}: {module}");
+    }
+}
+
 /// A command that names thousands of fields is kept whole, and none of it is a box.
 #[test]
 fn spl_keeps_a_command_of_many_fields() {

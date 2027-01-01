@@ -255,7 +255,7 @@ fn the_measured_cases() {
     let all: Vec<String> = (cases.iter())
         .filter_map(|case| case["query"].as_str().map(str::to_owned))
         .collect();
-    at_least(363, &all);
+    at_least(367, &all);
 }
 
 #[test]

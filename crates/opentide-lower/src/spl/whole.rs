@@ -66,7 +66,7 @@ use super::flows::{
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::laid::{
-    cols_at, laid_to, lemma_order_more, lemma_runs_for, lemma_stats_layout, order_at, order_kind,
+    cols_at, laid_to, lemma_grouped_layout, lemma_order_more, lemma_runs_for, order_at, order_kind,
     runs_at,
 };
 #[cfg(verus_keep_ghost)]
@@ -167,11 +167,15 @@ pub(in crate::spl) open spec fn first_within(g: Ground, whole: Whole, of: Stage)
     }
 }
 
-/// Whether the rows that each stage may give are within what the next is proved for.
+/// Whether the rows that each stage may give are within what the next is proved for, in the
+/// columns that the search says ([`cols_at`]).
 pub(in crate::spl) open spec fn later_within(g: Ground, whole: Whole, of: Pipeline) -> bool {
     let s = asks_of(g, whole);
     forall|n: nat, f: Flow| #[trigger]
-        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) ==> {
+        run(s, of, n, f) && 0 < n < of.stages@.len() && rows_in(g, whole, f) && f.cols == cols_at(
+            of,
+            n,
+        ) ==> {
             &&& forall|i: int|
                 0 <= i < f.rows.len() ==> in_reach(
                     s,
@@ -661,7 +665,8 @@ proof fn lemma_first_tallied(
         lemma_clean(me, was);
         lemma_runs_tallied(was, of, tstats);
         lemma_goes_on_same(me, was);
-        lemma_stats_layout(
+        super::tallied::lemma_no_clock_there(stage, tstats);
+        lemma_grouped_layout(
             of_events(),
             texts_of(tstats.by->0@),
             all_asked(tstats.items@),
@@ -816,8 +821,75 @@ proof fn lemma_untied_there(whole: Whole, cols: Layout, of: Pipeline, n: nat)
     }
 }
 
+/// One table that a stage is given is within what it is proved for.
+#[verifier::spinoff_prover]
+proof fn lemma_one_reached(g: Ground, whole: Whole, of: Pipeline, n: nat, f: Flow)
+    requires
+        ready(g, whole, of),
+        0 < n < of.stages@.len(),
+        after(whole, of, n)(g, f),
+        f.cols == cols_at(of, n),
+    ensures
+        table_in_reach(asks_of(g, whole), f.cols, of.stages@[n as int], f.rows),
+        forall|i: int|
+            0 <= i < f.rows.len() ==> in_reach(
+                asks_of(g, whole),
+                f.cols,
+                of.stages@[n as int],
+                #[trigger] f.rows[i],
+            ),
+{
+    hide(run);
+    hide(rows_in);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(cols_at);
+    hide(first_within);
+    hide(asks_of);
+    assert(run(asks_of(g, whole), of, n, f));
+}
+
+/// What a stage is given is within what it is proved for.
+#[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
+proof fn lemma_next_reached(whole: Whole, of: Pipeline, n: nat)
+    requires
+        0 < n < of.stages@.len(),
+        stands(of.stages@[n as int], false),
+        forall|g: Ground| #[trigger] (whole.runs)(g) ==> ready(g, whole, of),
+    ensures
+        reached(whole, cols_at(of, n), of.stages@[n as int], after(whole, of, n)),
+{
+    hide(run);
+    hide(rows_in);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(cols_at);
+    hide(ready);
+    hide(asks_of);
+    hide(all_asked);
+    hide(untied);
+    hide(lists_settled);
+    let (cols, stage, may) = (cols_at(of, n), of.stages@[n as int], after(whole, of, n));
+    assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies {
+        &&& table_in_reach(asks_of(g, whole), cols, stage, f.rows)
+        &&& forall|i: int|
+            0 <= i < f.rows.len() ==> in_reach(asks_of(g, whole), cols, stage, #[trigger] f.rows[i])
+    } by {
+        assert((whole.runs)(g));
+        lemma_one_reached(g, whole, of, n, f);
+    }
+    if let Does::Counts(counts) = stage.does {
+        lemma_lists_settled(whole, cols, of, n, counts);
+    }
+    if streams(stage) {
+        lemma_untied_there(whole, cols, of, n);
+    }
+}
+
 /// After one stage more.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(60)]
 proof fn lemma_next(
     was: Lowering,
     of: Pipeline,
@@ -840,6 +912,15 @@ proof fn lemma_next(
     ensures
         walked(was, of, n + 1, me, to),
 {
+    hide(runs_at);
+    hide(super::staged::runs_for);
+    hide(super::staged::told_stage);
+    hide(super::laid::order_next);
+    hide(reached);
+    hide(in_reach);
+    hide(table_in_reach);
+    hide(ready);
+    hide(run);
     reveal(walked);
     let whole = was.whole();
     let stage = of.stages@[n as int];
@@ -849,6 +930,9 @@ proof fn lemma_next(
             assert forall|i: int| 0 <= i < n implies #[trigger] told_at(of, i) by {}
         }
         assert(told_at(of, n as int));
+        assert(!(stage.does is Append)) by {
+            reveal(super::staged::told_stage);
+        }
         assert(laid_to(of, n));
         lemma_runs_for(order_at(of, n), from.order, stage);
         lemma_order_more(order_at(of, n), order_kind(from.order), stage);
@@ -864,27 +948,7 @@ proof fn lemma_next(
             let may = after(whole, of, n);
             assert(flows(mid, from, may));
             let cols = cols_of(from);
-            assert(reached(whole, cols, stage, may)) by {
-                assert forall|g: Ground, f: Flow| #[trigger] may(g, f) && f.cols == cols implies {
-                    &&& table_in_reach(asks_of(g, whole), cols, stage, f.rows)
-                    &&& forall|i: int|
-                        0 <= i < f.rows.len() ==> in_reach(
-                            asks_of(g, whole),
-                            cols,
-                            stage,
-                            #[trigger] f.rows[i],
-                        )
-                } by {
-                    assert(ready(g, whole, of));
-                    assert(run(asks_of(g, whole), of, n, f));
-                }
-                if let Does::Counts(counts) = stage.does {
-                    lemma_lists_settled(whole, cols, of, n, counts);
-                }
-                if streams(stage) {
-                    lemma_untied_there(whole, cols, of, n);
-                }
-            }
+            lemma_next_reached(whole, of, n);
             let next = given(whole, stage, false, may);
             assert(flows(me, to, next));
             let all = after(whole, of, n + 1);

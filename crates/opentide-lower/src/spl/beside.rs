@@ -1180,7 +1180,7 @@ pub(super) fn beside(
     let Some(asks) = read_all(&counts.items) else {
         return Err(table);
     };
-    if !are_keys(names, &table)
+    if !are_keys(names, &table, false)
         || !are_asks(&asks, names, &table, true)
         || !are_written(&asks, names, &table)
         || !may_slide(seen, names, &asks)

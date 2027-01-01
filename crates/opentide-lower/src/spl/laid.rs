@@ -21,7 +21,7 @@ use super::binned::into_of;
 #[cfg(verus_keep_ghost)]
 use super::columns::texts_of;
 #[cfg(verus_keep_ghost)]
-use super::counted_said::{ask_column, grouped_cols, key_column};
+use super::counted_said::{ask_column, clock_column, clocked_cols, grouped_cols, has_clock};
 #[cfg(verus_keep_ghost)]
 use super::counted_turns::by_order;
 #[cfg(verus_keep_ghost)]
@@ -88,7 +88,7 @@ pub(in crate::spl) open spec fn stats_layout(
         by.to_set().union(names_of(asks).to_set()),
         |n: Text|
             if by.contains(n) {
-                key_column(known_of(cols, n))
+                clock_column(known_of(cols, n))
             } else {
                 let j = choose|j: int| 0 <= j < asks.len() && (#[trigger] asks[j]).name == n;
                 ask_column(cols, asks[j])
@@ -273,7 +273,7 @@ pub(in crate::spl) proof fn lemma_stats_layout(
     after: Layout,
 )
     requires
-        grouped_cols(cols, by, asks, after),
+        clocked_cols(cols, by, asks, after),
     ensures
         after == stats_layout(cols, by, asks),
 {
@@ -282,7 +282,7 @@ pub(in crate::spl) proof fn lemma_stats_layout(
         == said.known[n] by {
         if by.contains(n) {
             let i = choose|i: int| 0 <= i < by.len() && by[i] == n;
-            assert(after.known[by[i]] == key_column(known_of(cols, by[i])));
+            assert(after.known[by[i]] == clock_column(known_of(cols, by[i])));
         } else {
             assert(names_of(asks).contains(n));
             let k = choose|k: int| 0 <= k < names_of(asks).len() && names_of(asks)[k] == n;
@@ -294,11 +294,37 @@ pub(in crate::spl) proof fn lemma_stats_layout(
     assert(after.known =~= said.known);
 }
 
+/// The same where no key is a time.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_grouped_layout(
+    cols: Layout,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    after: Layout,
+)
+    requires
+        grouped_cols(cols, by, asks, after),
+        !has_clock(cols, by),
+    ensures
+        after == stats_layout(cols, by, asks),
+{
+    hide(known_of);
+    hide(ask_column);
+    hide(stats_layout);
+    assert forall|i: int| 0 <= i < by.len() implies after.known[#[trigger] by[i]] == clock_column(
+        known_of(cols, by[i]),
+    ) by {
+        assert(!(known_of(cols, by[i]).kind is Time));
+    }
+    lemma_stats_layout(cols, by, asks, after);
+}
+
 /// The same of a `top` or a `rare`, whose count is written in no text.
 #[verifier::spinoff_prover]
 pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: Text, after: Layout)
     requires
         grouped_cols(cols, asks.by + asks.fields, seq![counts_all(asks, text)], after),
+        !has_clock(cols, asks.by + asks.fields),
     ensures
         after == stats_layout(cols, asks.by + asks.fields, seq![counts_all(asks, Seq::empty())]),
 {
@@ -309,7 +335,7 @@ pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: T
         assert(a[0].name == b[0].name);
         assert(after.known[a[0].name] == ask_column(cols, a[0]));
     }
-    lemma_stats_layout(cols, asks.by + asks.fields, b, after);
+    lemma_grouped_layout(cols, asks.by + asks.fields, b, after);
 }
 
 // ---- A whole search

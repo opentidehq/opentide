@@ -27,8 +27,8 @@ use super::counted_rows::{
 };
 use super::counted_said::{
     adds, asks_so, asks_told, columns_of, counts_always, grouped_cols, is_raw, is_said, is_timed,
-    is_told, key_texts, lemma_ask_told, lemma_out_row, may_read, may_read_one, most_values,
-    reads_amounts, reads_items, rows_at, texts_found, told_groups, well,
+    is_told, key_texts, keyed_groups, lemma_ask_told, lemma_out_row, may_read, may_read_one,
+    most_values, reads_amounts, reads_items, rows_at, texts_found, told_groups, well,
 };
 use super::counted_spreads::as_spread;
 use super::counted_table::{
@@ -459,7 +459,7 @@ pub(in crate::spl) open spec fn runs_by(order: Running, by: Seq<Text>) -> bool {
 }
 
 /// The keys of an order.
-spec fn run_keys(order: Running) -> Seq<(Term, bool)> {
+pub(in crate::spl) open spec fn run_keys(order: Running) -> Seq<(Term, bool)> {
     match order {
         Running::By(keys) => keys@,
         Running::Unknown => Seq::empty(),
@@ -468,7 +468,7 @@ spec fn run_keys(order: Running) -> Seq<(Term, bool)> {
 
 /// Its keys are known of each row.
 #[verifier::spinoff_prover]
-proof fn lemma_by_known(
+pub(in crate::spl) proof fn lemma_by_known(
     all: crate::told::plans::Names,
     order: Running,
     by: Seq<Text>,
@@ -1052,7 +1052,7 @@ proof fn lemma_list_so(
 /// What the node gives in one run. `found` has the rows in the order of the table, and those that
 /// tie as the node picks them, where an aggregate goes by it.
 #[verifier::spinoff_prover]
-proof fn lemma_group_node(
+pub(in crate::spl) proof fn lemma_keyed_node(
     me: Lowering,
     from: Table,
     by: Seq<Text>,
@@ -1065,6 +1065,9 @@ proof fn lemma_group_node(
     rows: Tuples,
     order: spec_fn(Ground, Record) -> Seq<Value>,
     found: Seq<int>,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+    fine: spec_fn(Seq<Value>) -> bool,
 )
     requires
         turns_known(from.order, asks),
@@ -1086,21 +1089,33 @@ proof fn lemma_group_node(
         ),
         has_plans(w, names(me)),
         me.elements() == Map::<Text, Text>::empty(),
-        told_groups(cols_of(from), by, asks),
+        keyed_groups(cols_of(from), by, asks),
         keys.len() == by.len(),
-        forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
+        forall|row: Record| (#[trigger] values(row)).len() == by.len(),
+        forall|here: Scope, k: int, x: means::Term|
+            within(here, at) && good(here.row) && 0 <= k < by.len() && #[trigger] says_term(
+                keys[k].formal(),
+                x,
+            ) ==> #[trigger] gives(w, x, here, values(here.row)[k]),
+        (forall|k: int| 0 <= k < by.len() ==> !known_of(cols_of(from), #[trigger] by[k]).list)
+            ==> forall|row: Record| #[trigger] good(row) ==> all_single(values(row)),
+        forall|row: Record, k: int|
+            #![trigger ways(values(row))[k]]
+            good(row) && 0 <= k < ways(values(row)).len() ==> fine(ways(values(row))[k]),
+        forall|k: Seq<Value>| #[trigger] fine(k) ==> k.len() == by.len(),
         asks_read(me, from, asks, terms),
         is_groups(from, by, asks, keys, terms, p),
         gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
             rows,
         ),
-        forall|i: int|
-            0 <= i < rows.len() ==> is_row(
-                ground(w),
-                me.whole(),
+        forall|i: int| 0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+        forall|row: Record| #[trigger]
+            good(row) ==> is_row(ground(w), me.whole(), cols_of(from), row) && row_reached(
+                asks_of(ground(w), me.whole()),
                 cols_of(from),
-                (#[trigger] rows[i]).row,
-            ) && row_reached(asks_of(ground(w), me.whole()), cols_of(from), asks, rows[i].row),
+                asks,
+                row,
+            ),
     ensures
         ({
             let s = asks_of(ground(w), me.whole());
@@ -1108,10 +1123,10 @@ proof fn lemma_group_node(
                 rows,
                 p->Group_names,
                 p->Group_aggs,
-                keys_read(s, cols_of(from), by),
+                values,
                 turned_told(s, cols_of(from), asks, found),
                 by.len() == 0,
-                is_texts(by.len()),
+                fine,
                 out,
             )
         }),
@@ -1124,16 +1139,11 @@ proof fn lemma_group_node(
     hide(row_reached);
     let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
     let s = asks_of(g, of);
-    let good = |row: Record| is_row(g, of, cols, row) && row_reached(s, cols, asks, row);
-    let values = keys_read(s, cols, by);
     let told = turned_told(s, cols, asks, found);
     let turn = group_turn(at);
-    let fine = is_texts(by.len());
     if let means::Plan::Group { input, names, keys: held, aggs, max_groups, past, on_empty } = p {
         assert forall|row: Record| #[trigger] good(row) implies taken(w.env, held.list) is Every
-            || all_single(values(row)) by {
-            lemma_keys_read(g, of, cols, by, row);
-        }
+            || all_single(values(row)) by {}
         assert forall|here: Scope, k: int|
             within(here, at) && good(here.row) && 0 <= k
                 < held.terms.len() implies #[trigger] gives(
@@ -1143,13 +1153,6 @@ proof fn lemma_group_node(
             values(here.row)[k],
         ) by {
             assert(says_term(keys[k].formal(), held.terms[k]));
-            assert(reads_texts(me, from, by[k], keys[k]));
-            lemma_key_gives(me, from, w, here, by, k, keys[k], held.terms[k]);
-        }
-        assert forall|row: Record, k: int|
-            #![trigger ways(values(row))[k]]
-            good(row) && 0 <= k < ways(values(row)).len() implies fine(ways(values(row))[k]) by {
-            lemma_keys_read(g, of, cols, by, row);
         }
         assert(each_told_at(w, aggs, at, good, rows, turn, told)) by {
             reveal(each_told_at);
@@ -1252,6 +1255,128 @@ proof fn lemma_group_node(
     }
 }
 
+/// The same where every key is read as its texts.
+#[verifier::spinoff_prover]
+proof fn lemma_group_node(
+    me: Lowering,
+    from: Table,
+    by: Seq<Text>,
+    asks: Seq<Asked>,
+    keys: Seq<Term>,
+    terms: Seq<Source>,
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    rows: Tuples,
+    order: spec_fn(Ground, Record) -> Seq<Value>,
+    found: Seq<int>,
+)
+    requires
+        turns_known(from.order, asks),
+        order_known(names(me), from.order, order),
+        from.order matches Running::By(keys) ==> in_turn(
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            opentide_semantics::env::picked(w.env, group_turn(at), rows.len()),
+            found,
+        ) && lists_so(
+            asks_of(ground(w), me.whole()),
+            cols_of(from),
+            asks,
+            rows,
+            ways_run(keys@),
+            |row: Record| order(ground(w), row),
+            found,
+        ),
+        has_plans(w, names(me)),
+        me.elements() == Map::<Text, Text>::empty(),
+        keyed_groups(cols_of(from), by, asks),
+        keys.len() == by.len(),
+        forall|k: int| 0 <= k < by.len() ==> reads_texts(me, from, #[trigger] by[k], keys[k]),
+        asks_read(me, from, asks, terms),
+        is_groups(from, by, asks, keys, terms, p),
+        gives_table(w, *p->Group_input, at.part(0)) == Ok::<Tuples, opentide_semantics::env::Stop>(
+            rows,
+        ),
+        forall|i: int|
+            0 <= i < rows.len() ==> is_row(
+                ground(w),
+                me.whole(),
+                cols_of(from),
+                (#[trigger] rows[i]).row,
+            ) && row_reached(asks_of(ground(w), me.whole()), cols_of(from), asks, rows[i].row),
+    ensures
+        ({
+            let s = asks_of(ground(w), me.whole());
+            gives_table(w, p, at) matches Ok(out) && is_group_table(
+                rows,
+                p->Group_names,
+                p->Group_aggs,
+                keys_read(s, cols_of(from), by),
+                turned_told(s, cols_of(from), asks, found),
+                by.len() == 0,
+                is_texts(by.len()),
+                out,
+            )
+        }),
+{
+    hide(is_row);
+    hide(keyed_groups);
+    hide(asks_read);
+    hide(turned_told);
+    hide(is_groups);
+    hide(row_reached);
+    hide(is_group_table);
+    hide(ways);
+    hide(all_single);
+    hide(is_texts);
+    hide(turns_known);
+    hide(reads_texts);
+    hide(cols_of);
+    let (g, of, cols) = (ground(w), me.whole(), cols_of(from));
+    let s = asks_of(g, of);
+    let good = |row: Record| is_row(g, of, cols, row) && row_reached(s, cols, asks, row);
+    let values = keys_read(s, cols, by);
+    assert(cols.elements == Map::<Text, Text>::empty()) by {
+        reveal(cols_of);
+    }
+    assert forall|here: Scope, k: int, x: means::Term|
+        within(here, at) && good(here.row) && 0 <= k < by.len() && #[trigger] says_term(
+            keys[k].formal(),
+            x,
+        ) implies #[trigger] gives(w, x, here, values(here.row)[k]) by {
+        assert(reads_texts(me, from, by[k], keys[k]));
+        lemma_key_gives(me, from, w, here, by, k, keys[k], x);
+    }
+    assert forall|row: Record| #[trigger] good(row) implies (forall|k: int|
+        0 <= k < ways(values(row)).len() ==> is_texts(by.len())(#[trigger] ways(values(row))[k]))
+        && ((forall|k: int| 0 <= k < by.len() ==> !known_of(cols, #[trigger] by[k]).list)
+        ==> all_single(values(row))) by {
+        lemma_keys_read(g, of, cols, by, row);
+    }
+    assert forall|k: Seq<Value>| #[trigger] is_texts(by.len())(k) implies k.len() == by.len() by {
+        reveal(is_texts);
+    }
+    lemma_keyed_node(
+        me,
+        from,
+        by,
+        asks,
+        keys,
+        terms,
+        w,
+        p,
+        at,
+        rows,
+        order,
+        found,
+        values,
+        good,
+        is_texts(by.len()),
+    );
+}
+
 /// The rows that it gives are those of the groups, and rows that an expression may be asked of.
 #[verifier::spinoff_prover]
 proof fn lemma_group_rows(
@@ -1268,7 +1393,7 @@ proof fn lemma_group_rows(
     out: Tuples,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         aggs.len() == asks.len(),
@@ -1294,7 +1419,7 @@ proof fn lemma_group_rows(
         forall|k: int| 0 <= k < out.len() ==> is_row(g, of, after, (#[trigger] out[k]).row),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(is_group_row);
     hide(is_row_of_group);
@@ -1662,7 +1787,7 @@ proof fn lemma_ordered_groups(
     new: spec_fn(Ground, Record) -> Seq<Value>,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         runs_by(order, by),
@@ -1692,7 +1817,7 @@ proof fn lemma_ordered_groups(
         ),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(groups_so);
     hide(few_texts);
@@ -1735,7 +1860,7 @@ proof fn lemma_ordered_groups(
 /// A table that is allowed in one order of the rows: where the order is known, in the one that has
 /// those that tie as the engine picks them at `turn`.
 #[verifier::spinoff_prover]
-proof fn lemma_a_turn(
+pub(in crate::spl) proof fn lemma_a_turn(
     w: World,
     turn: opentide_semantics::env::Site,
     of: Whole,
@@ -1771,7 +1896,7 @@ proof fn lemma_a_turn(
 
 /// The rows that tie in the order of the table have the same value of each listed field.
 #[verifier::spinoff_prover]
-proof fn lemma_lists(
+pub(in crate::spl) proof fn lemma_lists(
     g: Ground,
     of: Whole,
     cols: Layout,
@@ -1787,7 +1912,7 @@ proof fn lemma_lists(
         flowing(g, of, cols, order, values, may, rows),
         may_run(g, order, values, rows, found),
         lists_settled(of, cols, asks, may),
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         cols.elements == Map::<Text, Text>::empty(),
     ensures
         order matches Running::By(keys) ==> lists_so(
@@ -1857,7 +1982,7 @@ pub(in crate::spl) proof fn lemma_groups_flow(
         flows(me, to, groups_of(me.whole(), cols_of(from), by, asks, may)),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(few_texts);
     hide(all_ready);
@@ -1942,7 +2067,7 @@ proof fn lemma_turned_rows(
     found: Seq<int>,
 )
     requires
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         cols.elements == Map::<Text, Text>::empty(),
         aggs.len() == asks.len(),
         forall|j: int| 0 <= j < asks.len() ==> (#[trigger] aggs[j]).name == column_of(asks[j].name),
@@ -1980,7 +2105,7 @@ proof fn lemma_turned_rows(
         ),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(is_group_row);
     hide(turned_told);
     hide(super::counted_table::in_its_order);
@@ -2049,7 +2174,7 @@ proof fn lemma_turned_rows(
 
 /// The rows of the node are such a table's in every order that its keys allow.
 #[verifier::spinoff_prover]
-proof fn lemma_groups_flowing(
+pub(in crate::spl) proof fn lemma_groups_flowing(
     g: Ground,
     of: Whole,
     cols: Layout,
@@ -2069,7 +2194,7 @@ proof fn lemma_groups_flowing(
     requires
         is_order(found, rows.len()),
         may(g, flow_in(cols, rows, found)),
-        told_groups(cols, by, asks),
+        keyed_groups(cols, by, asks),
         grouped_cols(cols, by, asks, after),
         cols.elements == Map::<Text, Text>::empty(),
         aggs.len() == asks.len(),
@@ -2092,7 +2217,7 @@ proof fn lemma_groups_flowing(
         flowing(g, of, after, order, new, groups_of(of, cols, by, asks, may), out),
 {
     hide(is_row);
-    hide(told_groups);
+    hide(keyed_groups);
     hide(grouped_cols);
     hide(few_texts);
     hide(all_ready);
