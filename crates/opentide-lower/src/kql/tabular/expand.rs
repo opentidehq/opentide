@@ -192,6 +192,27 @@ impl Kql<'_> {
         self.elements(table, of, "mv-expand", at).0
     }
 
+    /// The columns of a table, and those of `names` that it has too: where not all of its columns
+    /// are known, what the query reads of the same rows before the stage gives the name, or in one
+    /// of its lists, shows that the table has the column ([`crate::kql::shown`]). A name with a
+    /// number after it shows nothing: the query may mean the column that this stage gives.
+    // unproved(pending #5243)
+    fn with_told<'n>(
+        &self,
+        table: &Table,
+        of: &Expand,
+        names: impl IntoIterator<Item = &'n String>,
+    ) -> Columns {
+        let mut columns = table.columns.clone();
+        for name in names {
+            let is_told = self.told.contains(name) && of.shown.contains(name);
+            if table.open && is_told && table.find(name).is_none() {
+                columns.push((name.clone(), Type::Dyn));
+            }
+        }
+        columns
+    }
+
     /// What each list of `mv-expand` or `mv-apply` reads of a row, under the name that it
     /// has after the stage ([`list_names`]), and the type that it asks for.
     // unproved(pending #5243)
@@ -211,14 +232,7 @@ impl Kql<'_> {
             });
             read.push((self.items([item], &mut Row::of(table)).pop(), *to));
         }
-        // Where not all of the table's columns are known, a name that the query reads before a
-        // list has it, or in a list, shows that the table has the column.
-        let mut columns = table.columns.clone();
-        for name in own.iter().flatten() {
-            if table.open && self.told.contains(name) && table.find(name).is_none() {
-                columns.push((name.clone(), Type::Dyn));
-            }
-        }
+        let columns = self.with_told(table, of, own.iter().flatten());
         let names = list_names(&columns, &own, of.index.as_ref(), rewrites);
         for ((made, _), name) in read.iter_mut().zip(names) {
             if let Some(made) = made {
@@ -325,7 +339,8 @@ impl Kql<'_> {
         said(&mut copies, &names, &kept);
         table.copies = copies;
         // The columns have the lists by now, as the number's name asks.
-        let number = number_name(&table.columns, &expand, index.as_ref());
+        let taken = self.with_told(&table, of, index.as_ref());
+        let number = number_name(&taken, &expand, index.as_ref());
         let place = number
             .clone()
             .or_else(|| (most.is_some() || !kept.is_empty()).then(|| "index::1".to_owned()));
@@ -547,7 +562,8 @@ impl Kql<'_> {
         }
         // Named beside the row's own columns and the lists, so that the pipeline
         // reads a column whose name the query gives the number under that name.
-        let number = number_name(&table.columns, &expand, index.as_ref());
+        let taken = self.with_told(&table, of, index.as_ref());
+        let number = number_name(&taken, &expand, index.as_ref());
         if let Some(number) = &number {
             rows.set(number, Type::Long);
         }
