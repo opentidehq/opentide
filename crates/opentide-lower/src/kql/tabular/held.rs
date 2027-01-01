@@ -17,14 +17,34 @@ use crate::kql::types::{Table, Type};
 use crate::words::Truth;
 use opentide_mir::Kind as Is;
 
-/// What the top of a plan is known by, wherever the plan is moved to: where the
-/// members of its node stand.
+/// How many nodes a plan has on the way down to its source, and what that source is: by
+/// them [`held`] tells what a stage has added to the plan that it was given. Asked only where
+/// a later stage makes rows of a list.
 // unproved(no-promise): only says where a walk may stop
 #[verus_verify(external_body)]
-pub(super) fn root(plan: &Plan) -> usize {
-    match &plan.draft().kind {
-        Is::Object(members) => members.as_ptr() as usize,
-        _ => 0,
+pub(super) fn root(plan: &Plan, wanted: &Wanted) -> (usize, String) {
+    if wanted.is_none() {
+        return (0, String::new());
+    }
+    let (mut at, mut depth) = (plan.draft(), 1);
+    while let Some(next) = under(at, "input").or_else(|| under(at, "left")) {
+        at = next;
+        depth += 1;
+    }
+    let parts = ["node", "name", "plan"].map(|key| under(at, key).and_then(as_text));
+    (depth, parts.map(Option::unwrap_or_default).join(" "))
+}
+
+/// How many nodes stand above the plan whose [`root`] was `had`; all of them where the stage
+/// put that plan under a name or gave it up.
+// unproved(no-promise): only says where a walk may stop
+#[verus_verify(external_body)]
+fn added(plan: &Plan, had: &(usize, String), wanted: &Wanted) -> usize {
+    let (depth, source) = root(plan, wanted);
+    if source == had.1 {
+        depth.checked_sub(had.0).unwrap_or(usize::MAX)
+    } else {
+        usize::MAX
     }
 }
 
@@ -35,10 +55,16 @@ pub(super) fn root(plan: &Plan) -> usize {
     ensures
         wanted is None ==> r == table,
 )]
-pub(super) fn where_wanted(table: Table, stage: &Does, wanted: &Wanted, had: usize) -> Table {
+pub(super) fn where_wanted(
+    table: Table,
+    stage: &Does,
+    wanted: &Wanted,
+    had: &(usize, String),
+) -> Table {
     match wanted {
-        Some(wanted) => {
-            let mut table = held(table, wanted, had);
+        Some(names) => {
+            let new = added(&table.plan, had, wanted);
+            let mut table = held(table, names, new);
             if let Does::Expand(of) | Does::Apply(of, ..) = stage {
                 elements_stand(&mut table, of);
             }
@@ -66,7 +92,7 @@ fn elements_stand(table: &mut Table, of: &Expand) {
 /// the stage was given, so a query's work grows in step with its stages.
 // unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
 #[verus_verify(external_body)]
-fn held(mut table: Table, wanted: &BTreeSet<String>, had: usize) -> Table {
+fn held(mut table: Table, wanted: &BTreeSet<String>, new: usize) -> Table {
     // A wanted name that is no column here may be one of a table of a `join`.
     let names: BTreeSet<String> = wanted
         .iter()
@@ -79,7 +105,7 @@ fn held(mut table: Table, wanted: &BTreeSet<String>, had: usize) -> Table {
     let mut made = BTreeSet::new();
     let none = Plan::from_json(boolean(false));
     let mut plan = std::mem::replace(&mut table.plan, none).into_draft();
-    hold(&mut plan, had, &names, &mut made);
+    hold(&mut plan, new, &names, &mut made);
     table.plan = Plan::from_json(plan);
     // A column that is a copy of another stays one while that other is there:
     // what reads it reads the other, which is wanted too and so stands as it
@@ -100,30 +126,32 @@ fn held(mut table: Table, wanted: &BTreeSet<String>, had: usize) -> Table {
 }
 
 /// Every place of a plan that sets one of these columns, and the names of those
-/// that are read otherwise now.
+/// that are read otherwise now: in the `new` nodes at its top, and in all that they have
+/// beside the plan that they stand on.
 // unproved(pending #5243): the walk of a plan, which only `held` calls
 #[verus_verify(external_body)]
-fn hold(plan: &mut Json, had: usize, names: &BTreeSet<String>, made: &mut BTreeSet<String>) {
+fn hold(plan: &mut Json, new: usize, names: &BTreeSet<String>, made: &mut BTreeSet<String>) {
     match &mut plan.kind {
-        Is::List(all) => all.iter_mut().for_each(|one| hold(one, had, names, made)),
-        Is::Object(members) if members.as_ptr() as usize != had => {
-            let groups = members
-                .iter()
-                .any(|(key, value)| key == "node" && as_text(value) == Some("group"));
+        Is::List(all) => all
+            .iter_mut()
+            .for_each(|one| hold(one, usize::MAX, names, made)),
+        Is::Object(members) if new > 0 => {
             let mut values = Vec::new();
             for (key, value) in members.iter_mut() {
                 match (key.as_str(), &mut value.kind) {
                     ("set", Is::List(pairs)) => hold_pairs(pairs, names, made),
-                    // A key of a group gives a list of one as its element too.
-                    ("keys", Is::List(pairs)) if groups => {
-                        values.extend(pairs.iter_mut().filter_map(|of| hold_key(of, names, made)));
-                    }
                     ("aggs", Is::List(aggs)) => {
                         values.extend(aggs.iter_mut().filter_map(|of| hold_agg(of, names, made)));
                     }
                     _ => {}
                 }
-                hold(value, had, names, made);
+                let below = matches!(key.as_str(), "input" | "left");
+                let new = if below {
+                    new.saturating_sub(1)
+                } else {
+                    usize::MAX
+                };
+                hold(value, new, names, made);
             }
             if !values.is_empty() {
                 take_out(plan, values);
@@ -150,32 +178,6 @@ fn hold_pairs(pairs: &mut [Json], names: &BTreeSet<String>, made: &mut BTreeSet<
             made.insert(name.to_owned());
         }
     }
-}
-
-/// A key of a group of these names, as a list of two, and the name of its column
-/// for [`take_out`].
-// unproved(pending #5243): the walk of a plan, which only `held` calls
-#[verus_verify(external_body)]
-fn hold_key(
-    pair: &mut Json,
-    names: &BTreeSet<String>,
-    made: &mut BTreeSet<String>,
-) -> Option<String> {
-    let Is::List(pair) = &mut pair.kind else {
-        return None;
-    };
-    let [name, term] = pair.as_mut_slice() else {
-        return None;
-    };
-    let name = as_text(name).filter(|name| names.contains(*name))?;
-    if is_two(term) {
-        return None;
-    }
-    as_held(term);
-    let value = std::mem::replace(term, boolean(false));
-    *term = two(value, false);
-    made.insert(name.to_owned());
-    Some(name.to_owned())
 }
 
 /// An aggregate of these names that gives a value it reads. `first` and `any`
@@ -216,8 +218,7 @@ fn hold_agg(
     }
 }
 
-/// The list of two that [`hold_agg`] gives `first` and `any`, and [`hold_key`] a
-/// key. `any` passes over
+/// The list of two that [`hold_agg`] gives `first` and `any`. `any` passes over
 /// a value that is missing, so there the list is missing too.
 // unproved(no-decision): it builds one term
 #[verus_verify(external_body)]

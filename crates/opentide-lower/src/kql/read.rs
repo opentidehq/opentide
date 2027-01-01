@@ -6,7 +6,7 @@
 //!
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use opentide_core::ByteSpan;
@@ -15,7 +15,7 @@ use opentide_kql::{Catalog, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_parse::ast::AstNode as _;
 use rowan::{NodeOrToken, WalkEvent};
 
-use super::copies::{list_for, listed_lets, mark_copied};
+use super::copies::{LetLists, list_for, listed_lets, mark_copied, read_by_table};
 use super::kinds::Kinds;
 use super::tree::{self, Body, Called, Does, Gives, Keeps, Of, Primary, Reach, Says, Sign, Stands};
 use super::types::Type;
@@ -43,7 +43,7 @@ pub(super) fn query(
         return Err(Refused::Empty);
     };
     outline::draw(session, &file);
-    let reader = |listed| Reader {
+    let reader = |listed: LetLists| Reader {
         source,
         catalog,
         reach: Reach::default(),
@@ -51,17 +51,18 @@ pub(super) fn query(
         numbers: 0,
         named: BTreeSet::new(),
         listed,
+        read: LetLists::new(),
         lets: tree::Lets::default(),
     };
-    let read = reader(BTreeMap::new()).file(&file, last)?;
+    let (query, read) = reader(LetLists::new()).file(&file, last)?;
     // A `let` is read before what reads it: where a list of it is read later, the
     // query is read again, and only then.
-    let listed = listed_lets(&read);
+    let listed = listed_lets(&query, read);
     if listed.is_empty() {
-        return Ok(read);
+        return Ok(query);
     }
-    drop(read);
-    reader(listed).file(&file, last)
+    drop(query);
+    Ok(reader(listed).file(&file, last)?.0)
 }
 
 /// The parser's tree of a query.
@@ -402,12 +403,19 @@ struct Reader<'q> {
     /// Those that an `as` gave.
     named: BTreeSet<usize>,
     /// What [`listed_lets`] says of each `let`.
-    listed: BTreeMap<usize, BTreeSet<String>>,
+    listed: LetLists,
+    /// What the tables read so far make rows of in each `let` that they read, also those in a
+    /// value, as in a `toscalar`.
+    read: LetLists,
     lets: tree::Lets,
 }
 
 impl Reader<'_> {
-    fn file(mut self, file: &ast::SourceFile, last: &ast::Query) -> Result<tree::Query, Refused> {
+    fn file(
+        mut self,
+        file: &ast::SourceFile,
+        last: &ast::Query,
+    ) -> Result<(tree::Query, LetLists), Refused> {
         let (mut own, mut parameters, mut before) = (Vec::new(), Vec::new(), Vec::new());
         for part in file.syntax().children() {
             if let Some(of) = ast::LetStatement::cast(part.clone()) {
@@ -421,7 +429,7 @@ impl Reader<'_> {
             }
         }
         let body = self.tabular(&last.body().ok_or(Refused::Empty)?);
-        Ok(tree::Query {
+        let query = tree::Query {
             body,
             own,
             parameters,
@@ -429,7 +437,8 @@ impl Reader<'_> {
             made: made_by_lists(file.syntax()),
             before,
             lets: self.lets,
-        })
+        };
+        Ok((query, self.read))
     }
 
     fn text(&self, node: &SyntaxNode) -> &str {
@@ -839,7 +848,7 @@ impl Reader<'_> {
 
     fn tabular(&mut self, of: &ast::TabularExpression) -> tree::Tabular {
         let at = span(of.syntax());
-        let source = match of.tabular_source() {
+        let mut source = match of.tabular_source() {
             Some(source) => self.source(&source),
             None => tree::Source {
                 at,
@@ -847,14 +856,16 @@ impl Reader<'_> {
             },
         };
         let mut stages = self.stages(of.tabular_operators());
-        mark_copied(&source, &mut stages);
+        mark_copied(&mut source, &mut stages);
         let called = called_by(&source, &mut stages);
-        tree::Tabular {
+        let table = tree::Tabular {
             at,
             source: Box::new(source),
             stages,
             called,
-        }
+        };
+        read_by_table(&table, BTreeSet::new(), &mut self.read);
+        table
     }
 
     fn source(&mut self, of: &ast::TabularSource) -> tree::Source {

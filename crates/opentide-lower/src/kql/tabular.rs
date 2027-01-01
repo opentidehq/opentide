@@ -217,7 +217,7 @@ impl Kql<'_> {
         }
         proof_decl! { let ghost (was, before) = (*self, table); }
         // What the stage adds is all that is read otherwise after it.
-        let had = held::root(&table.plan);
+        let had = held::root(&table.plan, wanted);
         let mut made = self.stage(of, table, ordered);
         proof_decl! { let ghost (done, bare) = (*self, made); }
         // A function that ends in a `union` leaves one at the end as well.
@@ -234,7 +234,7 @@ impl Kql<'_> {
             },
             &of.is,
             wanted,
-            had,
+            &had,
         );
         let plan = self.s.eased(held.plan);
         let r = Table { plan, ..held };
