@@ -440,6 +440,22 @@ impl Lowering<'_> {
                 let tables: Vec<Table> = parts.iter().flatten().map(|p| self.pipeline(p)).collect();
                 union(tables, true)
             }
+            // Only of a column of times, which is its seconds before the rows
+            // are opened: a row without the field then has an empty text there.
+            "mvexpand" => {
+                let Does::Mvexpand(Some(field)) = &of.does else {
+                    return Err(table);
+                };
+                let limited = super::headed::limit_of(of)
+                    .is_some_and(|n| n.is_none_or(|n| super::headed::count_of(n).is_some()));
+                let timed = matches!(table.column(field).kind, Kind::Time);
+                if !limited || !timed || field == "_time" || table.is_arrival(field) {
+                    return Err(table);
+                }
+                let seconds = super::counted::texts(&self.field(field, &table));
+                let table = put(table, field, seconds, Column::one(Kind::Text));
+                super::spread::spread(self, of, field, table)?
+            }
             "lookup" => self.lookup(of, table)?,
             "inputlookup" if first => self.inputlookup(of, table)?,
             "makeresults" if first => {

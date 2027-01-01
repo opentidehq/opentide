@@ -44,7 +44,7 @@ use super::spread_told::{
 };
 #[cfg(verus_keep_ghost)]
 use super::staged::{given, reached, stage_said};
-use super::table::{Clock, Column, Running, Table, own, read_column};
+use super::table::{Clock, Column, Kind, Running, Table, own, read_column};
 #[cfg(verus_keep_ghost)]
 use super::table::{keys_of, runs_by};
 #[cfg(verus_keep_ghost)]
@@ -94,6 +94,10 @@ pub(super) fn spread(
             Some(most) => most,
         },
     };
+    // A column of times is its seconds first (`coded_stage`).
+    if name != "_time" && !table.is_arrival(name) && matches!(table.column(name).kind, Kind::Time) {
+        return Err(table);
+    }
     proof_decl! { let ghost (was, from) = (*me, table); }
     let to = if name == "_time" && matches!(table.clock, Clock::Own) || table.is_arrival(name) {
         // The event's own time is one value.
@@ -152,7 +156,7 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
     let plan = if most > 0 { plan.filter(within) } else { plan };
     proof_decl! { let ghost d = plan.formal(); }
     // Measured: an empty text where other rows have the field, as rows known to have it do.
-    let empty = left(me, known);
+    let empty = left(me, &field, known);
     let read = read_column(&field);
     proof_decl! { let ghost (read_of, empty_of) = (read, empty); }
     let value = or_else(read, empty);
@@ -186,10 +190,10 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
                     lemma_early(w, here, test, place_of, last_of, most as nat);
                 }
                 assert forall|w: World, here: Scope| has_plans(w, names(*me)) && is_plain_row(here.row) implies
-                    #[trigger] worth(w, made, here, first_of(at(here.row, c), left_with(known)(ground(w)))) by {
+                    #[trigger] worth(w, made, here, first_of(at(here.row, c), left_with(c, known)(ground(w)))) by {
                     lemma_reads_itself(here.row, c);
                     assert(worth(w, read_of, here, at(here.row, c)));
-                    assert(worth(w, empty_of, here, left_with(known)(ground(w))));
+                    assert(worth(w, empty_of, here, left_with(c, known)(ground(w))));
                 }
                 assert(cols_of(to) =~= spread_cols(cols_of(from), name@));
                 lemma_spread(
@@ -205,9 +209,20 @@ fn opened(me: &Lowering<'_>, name: &str, most: u32, table: Table) -> Table {
 #[verus_spec(r =>
     ensures
         me.speaks_spl() ==> forall|w: World, here: Scope| #[trigger]
-            worth(w, r, here, left_with(known)(ground(w))),
+            worth(w, r, here, left_with(place@, known)(ground(w))),
 )]
-fn left(me: &Lowering<'_>, known: bool) -> Term {
+fn left(me: &Lowering<'_>, place: &str, known: bool) -> Term {
+    // `_time` has no empty text to hold.
+    if place == "_time" {
+        let none = Term::constant(Constant::Missing);
+        proof! {
+            assert forall|w: World, here: Scope| #[trigger]
+                worth(w, none, here, left_with(place@, known)(ground(w))) by {
+                lemma_constant_worth(w, Constant::Missing, none, here);
+            }
+        }
+        return none;
+    }
     let text = Term::text("");
     proof_decl! { let ghost empty = text; }
     proof! {
@@ -229,8 +244,8 @@ fn left(me: &Lowering<'_>, known: bool) -> Term {
             reveal_strlit("spl");
             reveal_strlit("spl:");
             assert(id =~= open_name("mvexpand"@));
-            assert forall|w: World, here: Scope| #[trigger] worth(w, r, here, left_with(known)(ground(w))) by {
-                let v = left_with(known)(ground(w));
+            assert forall|w: World, here: Scope| #[trigger] worth(w, r, here, left_with(place@, known)(ground(w))) by {
+                let v = left_with(place@, known)(ground(w));
                 lemma_constant_worth(w, Constant::Missing, nothing, here);
                 assert(worth(w, empty, here, Value::Str(Seq::empty())));
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, v) by {

@@ -10636,5 +10636,53 @@
       {"id": "2"},
       {"id": "4", "y": "c"}
     ]
+  },
+  {
+    "name": "mvexpand: a column of times has an empty text in a row without it",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval t=if(i=\"3\",null(),_time) | mvexpand t | where t=\"\" | table i",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "command::table", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "3"}
+    ]
+  },
+  {
+    "name": "mvexpand: the length of a time, and of the empty text",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval t=if(i=\"3\",null(),_time) | mvexpand t | eval l=len(t), e=if(t=\"\",1,0) | table i l e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "command::table", "eval::len"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "1", "l": 10, "e": 0},
+      {"i": "2", "l": 10, "e": 0},
+      {"i": "3", "l": 0, "e": 1}
+    ]
+  },
+  {
+    "name": "mvexpand: _time gets no empty text",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval _time=if(i=\"3\",null(),_time) | mvexpand _time | eval l=len(_time), n=if(isnull(_time),1,0), e=if(_time=\"\",1,0) | table i l n e",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "eval::split", "command::mvexpand", "eval::if", "command::table", "eval::len", "eval::isnull"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"i": "1", "l": 10, "n": 0, "e": 0},
+      {"i": "2", "l": 10, "n": 0, "e": 0},
+      {"i": "3", "n": 1, "e": 0}
+    ]
+  },
+  {
+    "name": "mvexpand: a row without _time has no value of it to count",
+    "query": "| makeresults | eval i=split(\"1,2,3\",\",\") | mvexpand i | eval _time=if(i=\"3\",null(),_time) | mvexpand _time | stats count(_time) as c, dc(_time) as d, count",
+    "covers": ["command::makeresults", "command::mvexpand", "command::stats", "aggregate::count", "aggregate::distinct_count"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [],
+    "rows": [
+      {"c": 2, "d": 1, "count": 3}
+    ]
   }
 ]

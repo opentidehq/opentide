@@ -2103,9 +2103,10 @@ pub(in crate::spl) open spec fn nomv_command(
 /// What a row without the field holds there after `mvexpand`: "no value … or an empty
 /// text where another row of the results has the field" (profile, `[[open]]
 /// mvexpand`), which the environment says: its second candidate is the empty text
-/// (case "mvexpand: a field in quotes").
-pub open spec fn expanded_missing(s: Searched) -> Value {
-    if (s.env.opened)(open_name("mvexpand"@)).nth == 1 {
+/// (case "mvexpand: a field in quotes"). `_time` never holds an empty text: Splunk: a row
+/// without it still has no value after.
+pub open spec fn expanded_missing(s: Searched, place: Text) -> Value {
+    if place != "_time"@ && (s.env.opened)(open_name("mvexpand"@)).nth == 1 {
         Value::Str(Seq::empty())
     } else {
         Value::Missing
@@ -2118,7 +2119,7 @@ pub open spec fn expanded_missing(s: Searched) -> Value {
 pub open spec fn expanded(s: Searched, place: Text, most: nat, row: Record) -> Seq<Record> {
     let v = at(row, place);
     if v is Missing {
-        seq![put(row, place, expanded_missing(s))]
+        seq![put(row, place, expanded_missing(s, place))]
     } else {
         let items = listed(v);
         let items = if most == 0 || items.len() <= most {
