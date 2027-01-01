@@ -31,8 +31,8 @@ use super::arrays;
 use super::arrays::list_of;
 #[cfg(verus_keep_ghost)]
 use super::boxes::{
-    box_value, lemma_box_value, lemma_grows_on, lemma_same_readable, lemma_simple_has_no_each,
-    readable, readable_one, simple,
+    asked, box_value, carry, lemma_box_value, lemma_grows_on, lemma_same_readable,
+    lemma_simple_has_no_each, readable, readable_one, simple,
 };
 use super::captures::replacement;
 #[cfg(verus_keep_ghost)]
@@ -100,7 +100,8 @@ use super::meaning::is_boolean;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     boxed_as, boxed_as_at, calculated, called, counted, depth_limit, each_list, eaches_of,
-    field_here, given, held, holds, leaf, literal_found, nested, tested, towers, value_in as meant,
+    field_here, given, held, holds, leaf, literal_found, nested, source_at, tested, told, towers,
+    value_in as meant,
 };
 use super::numbers::{logarithm, nearest, nearest_to};
 #[cfg(verus_keep_ghost)]
@@ -127,7 +128,7 @@ use crate::called::{all_worth, lemma_one_again};
 #[cfg(verus_keep_ghost)]
 use crate::fill::{Hole, expression_gives, has, number};
 use crate::form::{
-    Argument, Choice, Constant, Duration, Json, Predicate, Term, Unknown, Value, Why, copy, under,
+    Argument, Choice, Constant, Duration, Json, Predicate, Term, Unknown, Value, Why,
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed, plainly, says, says_term};
@@ -653,13 +654,36 @@ pub(super) open spec fn argument_told(q: Asked, call: Call, i: int, below: nat) 
     }
 }
 
-/// What is needed of one argument to say what it is told: it is no filter, its part is
-/// ready, and it has a value, as `list` leaves out what is missing.
+/// What is needed of a filter to say what it is told: its box is asked of all that the
+/// meaning tells it, and none of that is missing, as `list` leaves out what is.
+pub(super) open spec fn filter_ready(l: Lowering, ctx: Ctx, q: Asked, part: Part) -> bool {
+    &&& simple(part)
+    &&& readable(l, ctx, q, part, true)
+    &&& forall|i: int| 0 <= i < told(q, part).len() ==> !((#[trigger] told(q, part)[i]) is Missing)
+}
+
+/// A filter is as ready in a lowering that has grown.
+proof fn lemma_same_filter(was: Lowering, is: Lowering, ctx: Ctx, q: Asked, part: Part)
+    requires
+        grows(was, is),
+    ensures
+        filter_ready(is, ctx, q, part) == filter_ready(was, ctx, q, part),
+{
+    assert forall|k: int| 0 <= k < preorder(part).len() implies readable_one(is, ctx, q, #[trigger] preorder(part)[k])
+        == readable_one(was, ctx, q, preorder(part)[k]) by {
+        lemma_same_readable(was, is, ctx, q, preorder(part)[k]);
+    }
+}
+
+/// What is needed of one argument to say what it is told: a filter is ready
+/// ([`filter_ready`]), and another part is ready and has a value.
 pub(super) open spec fn argument_ready(l: Lowering, ctx: Ctx, q: Asked, of: Written, below: nat) -> bool {
     &&& argument_covered(of, below)
-    &&& !meaning_filter(of)
-    &&& of.value matches Some(part) ==> part.is is Word || expr_ready(l, ctx, q, part, below)
-        && !(argument_value(q, of, below) is Missing)
+    &&& of.value matches Some(part) ==> if meaning_filter(of) {
+        filter_ready(l, ctx, q, part)
+    } else {
+        part.is is Word || expr_ready(l, ctx, q, part, below) && !(argument_value(q, of, below) is Missing)
+    }
 }
 
 /// Whether a function's row tests a text in the letter case that a search's own setting may
@@ -4539,7 +4563,7 @@ impl Lowering<'_, '_> {
 
     /// The arguments of a function that only the vendor answers, one for each written one,
     /// each the list of its name, where it has one, and its value (`vendor_told`). A word is
-    /// its own text, and `*` a list of nothing. What a filter is told is not said: see
+    /// its own text, and `*` a list of nothing. A filter is told as a box of it is:
     /// [`Self::filter_told`].
     #[verus_spec(r =>
         requires
@@ -4706,7 +4730,11 @@ impl Lowering<'_, '_> {
                             let given = call.args@[k];
                             let held = argument_value(q, given, below);
                             let said = vendor_told_of(q, given, held);
-                            if given.value is Some && !(given.value->0.is is Word) {
+                            if given.value is Some && meaning_filter(given) {
+                                let of = given.value->0;
+                                lemma_same_filter(was, before, ctx, q, of);
+                                assert(worth(w, told_value, s, Has::List(super::meaning::told(q, of).push(Has::Str(source_at(q.query, of.at))))));
+                            } else if given.value is Some && !(given.value->0.is is Word) {
                                 let of = given.value->0;
                                 lemma_same_ready(was, before, ctx, q, of, below);
                                 assert(worth(w, told_value, s, held));
@@ -4741,32 +4769,85 @@ impl Lowering<'_, '_> {
 
     /// What a metrics function is told of a filter: what the filter reads, and its text,
     /// which are what a box of it is asked of. It tests each value of the metric, so
-    /// whether it holds of this event is not told.
-    // unproved(pending #5246): that the list is worth what the meaning tells of the filter.
-    // The box of a part says what the box is worth, and not what each argument of it is.
+    /// whether it holds of this event is not told. As `list` leaves out what is missing,
+    /// the meaning's list is said where nothing the filter reads is ([`filter_ready`]).
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
             grows(*old(self), *final(self)),
+            forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*final(self), ctx, q, w, s), told(q, *of)]
+                fits(*final(self), ctx, q, w, s) && filter_ready(*old(self), ctx, q, *of) ==> worth(
+                    w,
+                    r,
+                    s,
+                    Has::List(told(q, *of).push(Has::Str(source_at(q.query, of.at)))),
+                ),
     )]
     fn filter_told(&mut self, of: &Part, ctx: Ctx) -> Term {
-        let boxed = self.boxed_deep(of, ctx);
-        let mut told = Vec::new();
-        if let Some(args) = under(boxed.draft(), "args") {
-            if let opentide_mir::Kind::List(args) = &args.kind {
-                let mut i = 0;
-                #[cfg_attr(verus_keep_ghost, verus_spec(
-                    invariant
-                        i <= args@.len(),
-                    decreases args@.len() - i,
-                ))]
-                while i < args.len() {
-                    told.push(Term::from_json(copy(&args[i])));
-                    i += 1;
+        let (args, _, _) = self.part_args(of, ctx, true);
+        let mut items: Vec<Term> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= args@.len(),
+                forall|w: World, s: Scope, values: Seq<Has>|
+                    #[trigger] carry(w, args@, s, values) ==> all_worth(w, items@, s, values.take(i as int)),
+                items@.len() == i,
+            decreases args@.len() - i,
+        ))]
+        while i < args.len() {
+            proof_decl! { let ghost had = items@; }
+            let term = match &args[i] {
+                Argument::Of(term) => term.again(),
+                _ => Term::constant(Constant::Missing),
+            };
+            proof_decl! { let ghost taken = term; }
+            items.push(term);
+            proof! {
+                assert forall|w: World, s: Scope, values: Seq<Has>|
+                    #[trigger] carry(w, args@, s, values) implies all_worth(w, items@, s, values.take(i + 1)) by {
+                    assert(all_worth(w, had, s, values.take(i as int)));
+                    assert(args@[i as int] matches Argument::Of(t) && worth(w, t, s, values[i as int]));
+                    assert(worth(w, taken, s, values[i as int]));
+                    assert forall|k: int| 0 <= k < items@.len() implies worth(w, #[trigger] items@[k], s, values.take(i + 1)[k]) by {
+                        if k < i {
+                            assert(items@[k] == had[k]);
+                            assert(worth(w, had[k], s, values.take(i as int)[k]));
+                        }
+                    }
                 }
             }
+            i += 1;
         }
-        list_of(told).at(self.session.place(of.at), self.session.via())
+        proof_decl! { let ghost given = items@; }
+        let made = list_of(items);
+        proof_decl! { let ghost bare = made; }
+        let r = made.at(self.session.place(of.at), self.session.via());
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope|
+                #![trigger fits(*self, ctx, q, w, s), told(q, *of)]
+                fits(*self, ctx, q, w, s) && filter_ready(*old(self), ctx, q, *of) implies worth(
+                w,
+                r,
+                s,
+                Has::List(told(q, *of).push(Has::Str(source_at(q.query, of.at)))),
+            ) by {
+                let values = told(q, *of).push(Has::Str(source_at(q.query, of.at)));
+                assert(asked(q, *of, true) == told(q, *of));
+                assert(carry(w, args@, s, values));
+                assert(values.take(values.len() as int) =~= values);
+                assert(all_worth(w, given, s, values));
+                assert forall|k: int| 0 <= k < values.len() implies !((#[trigger] values[k]) is Missing) by {
+                    if k < values.len() - 1 {
+                        assert(values[k] == told(q, *of)[k]);
+                    }
+                }
+                assert(worth(w, bare, s, Has::List(values)));
+                lemma_placed_worth(w, r, bare, s, Has::List(values));
+            }
+        }
+        r
     }
 
     /// `re.regex` with a pattern that the query writes, where something says how it takes
@@ -4993,6 +5074,7 @@ pub(super) fn duration(seconds: i64) -> Duration {
 mod tests {
     use super::*;
     use crate::fill::fill;
+    use crate::form::{copy, under};
     use crate::told::filled::single::{has_lists, some_has_lists};
     use crate::told::filled::{is_tidy, is_tidy_test};
     use crate::yaral::profile;
