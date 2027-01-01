@@ -1,0 +1,1 @@
+- **ES|QL: `_ignored` is read as the list it is** ([#5961](https://github.com/opentidehq/opentide/issues/5961)): with `FROM … METADATA _ignored`, a document with two ignored fields met `_ignored == "a"` and `_ignored IN ("a", "b")` after a `LIMIT` and in an `EVAL`. Elasticsearch gives null there, and so does opentide now.

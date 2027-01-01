@@ -202,7 +202,8 @@ impl Lower<'_> {
                 _ => {
                     let of = Boxed::new(field, Why::Closed, vec![Argument::Row]);
                     set.push((stored(field), Term::boxed(of)));
-                    Column::made(field, Ty::Unknown, true)
+                    // A document has one of each, but for the names of its ignored fields.
+                    Column::made(field, Ty::Unknown, field != "_ignored")
                 }
             };
             env.columns.insert(field.clone(), column);

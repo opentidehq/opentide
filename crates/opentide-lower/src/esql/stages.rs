@@ -300,8 +300,9 @@ pub open spec fn metadata_columns(names: Seq<Text>) -> Map<Text, Column> {
                 } else {
                     Ty::Unknown
                 },
-                // `_ignored` holds a list (measured: `["a","b"]`).
-                single: n == "_id"@ || n == "_index"@,
+                // `_ignored` holds a list (measured: `["a","b"]`); `_version`, `_score`,
+                // `_index_mode` and `_source` are one value of each document.
+                single: n != "_ignored"@,
             },
     )
 }
