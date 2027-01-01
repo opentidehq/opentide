@@ -293,6 +293,9 @@ expand
 expand-entries
   reads events: every column, the whole row
   decides events: every column, the whole row
+expand-missing-beside-empty
+  reads events: every column, the whole row
+  decides events: every column, the whole row
 expand-parallel
   reads events: every column, the whole row
   decides events: every column, the whole row

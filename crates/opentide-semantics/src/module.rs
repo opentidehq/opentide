@@ -155,9 +155,9 @@ pub ghost enum Plan {
         columns: Seq<(Text, Text)>,
         /// The column of an element's place.
         index: Option<Text>,
-        /// What it does when every column is missing.
+        /// What it does when no column gives an element and one is missing.
         missing: Choice<DropKeep>,
-        /// What an empty list does.
+        /// What it does when no column gives an element and none is missing.
         empty: Choice<DropKeep>,
         /// What a map gives.
         maps: Choice<Maps>,

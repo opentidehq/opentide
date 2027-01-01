@@ -5,8 +5,8 @@
 //! one, with a column for the number of each element or none, and no more elements of each row
 //! than a limit that the query writes. None of them may be a copy of
 //! another column ([`super::copies::mark_copied`]): the lowering then reads the list of that
-//! one. Of several lists in one row, either none is null or not every other is empty
-//! ([`disagree`]).
+//! one. No element of a list that is asked as a type may itself be a list of one
+//! ([`no_list_of_one`]).
 //!
 //! Only ghost code: a normal build has none of it.
 //!
@@ -131,20 +131,6 @@ pub(in crate::kql) open spec fn held(x: Expand, row: Record, k: int) -> Value {
     column(Value::Map(row), doubled(list_of(x.lists@[k].0)->0))
 }
 
-/// Whether a list of a row is null and one that is not has nothing in it, and none has more.
-/// KQL makes one row of these, as it does where all are null. The lowering makes none
-/// (#5624).
-pub(in crate::kql) open spec fn disagree(x: Expand, row: Record) -> bool {
-    let n = x.lists@.len();
-    &&& exists|k: int| 0 <= k < n && #[trigger] held(x, row, k) is Missing
-    &&& exists|k: int| 0 <= k < n && !(#[trigger] held(x, row, k) is Missing)
-    &&& forall|k: int|
-        0 <= k < n ==> #[trigger] held(x, row, k) is Missing || elements(
-            held(x, row, k),
-            false,
-        ).len() == 0
-}
-
 /// Whether no element of a list that is asked as a type is itself a list of one. KQL asks such a
 /// list as the type, the lowering what is in it (#5624).
 pub(in crate::kql) open spec fn no_list_of_one(x: Expand, row: Record) -> bool {
@@ -174,7 +160,7 @@ pub(in crate::kql) open spec fn covers_expand(q: Asked, t: Tabled, x: Expand) ->
     &&& names_well(t, x)
     &&& forall|rows: Seq<Record>, i: int|
         (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i < rows.len()
-            ==> !disagree(x, #[trigger] rows[i]) && no_list_of_one(x, rows[i])
+            ==> no_list_of_one(x, #[trigger] rows[i])
     &&& texts_there(q, t, x)
     &&& hides(x) ==> none_hidden(t, x)
 }
@@ -558,7 +544,6 @@ proof fn lemma_as_many(x: Expand, t: Tuple)
     requires
         x.lists@.len() > 0,
         !x.as_arrays,
-        !disagree(x, t.row),
     ensures
         longest_meant(meant_lists(x, t.row), None) == count_all(t, opening(x)),
 {
@@ -579,37 +564,21 @@ proof fn lemma_as_many(x: Expand, t: Tuple)
             let d = choose|d: int| 0 <= d < a.len() && (#[trigger] a[d]).len() == m;
             assert(b[d].len() <= n);
         }
-    } else if node::all_missing(t, o) {
-        lemma_one_list(x, t, 0);
-        assert(cell(t, o.columns[0].0) is Missing);
-        assert(a[0].len() == 1);
+    } else if node::some_missing(t, o) {
+        let c = choose|c: int|
+            0 <= c < o.columns.len() && (#[trigger] cell(t, o.columns[c].0)) is Missing;
+        lemma_one_list(x, t, c);
+        assert(a[c].len() == 1);
         if m > 1 {
             let d = choose|d: int| 0 <= d < a.len() && (#[trigger] a[d]).len() == m;
             assert(b[d].len() == 0);
         }
     } else {
-        let c = choose|c: int|
-            0 <= c < o.columns.len() && !((#[trigger] cell(t, o.columns[c].0)) is Missing);
-        lemma_one_list(x, t, c);
-        assert(!(held(x, t.row, c) is Missing));
-        assert forall|k: int| 0 <= k < x.lists@.len() implies #[trigger] held(
-            x,
-            t.row,
-            k,
-        ) is Missing || elements(held(x, t.row, k), false).len() == 0 by {
-            lemma_one_list(x, t, k);
-            assert(b[k].len() == 0);
-            assert(a[k] == elements(held(x, t.row, k), false));
-        }
-        assert forall|k: int| 0 <= k < x.lists@.len() implies !(#[trigger] held(
-            x,
-            t.row,
-            k,
-        ) is Missing) by {}
         if m > 0 {
             let d = choose|d: int| 0 <= d < a.len() && (#[trigger] a[d]).len() == m;
-            assert(!(held(x, t.row, d) is Missing));
+            lemma_one_list(x, t, d);
             assert(b[d].len() == 0);
+            assert(cell(t, o.columns[d].0) is Missing);
         }
     }
 }
@@ -621,7 +590,6 @@ proof fn lemma_as_many_of(q: Asked, x: Expand, t: Tuple)
         x.lists@.len() > 0,
         !x.as_arrays,
         x.limit is Some ==> keeps_so_many(x.limit),
-        !disagree(x, t.row),
     ensures
         longest_meant(meant_lists(x, t.row), count_of(q, x.limit)) == count(t, opening(x)),
 {
@@ -987,7 +955,6 @@ proof fn lemma_one_row(
         are_lists(t.columns, x),
         names_well(t, x),
         texts_there(q, t, x),
-        !disagree(x, tuple.row),
         no_list_of_one(x, tuple.row),
         t.stored == Map::<Text, Text>::empty(),
         fits_row(q, t, tuple.row),
@@ -1226,7 +1193,7 @@ proof fn lemma_made_rows(
         let a = node::before(rows, o, i);
         let (f, h) = (|j: int| fates(a + j), from(g, a));
         assert(fits_row(q, t, before[i]));
-        assert(!disagree(x, before[i]) && no_list_of_one(x, before[i]));
+        assert(no_list_of_one(x, before[i]));
         assert forall|j: int| 0 <= j < count(rows[i], o) implies #[trigger] h(j) == cast_row(
             x,
             row_at(rows[i], o, j).row,
@@ -1959,8 +1926,8 @@ proof fn lemma_with_number(q: Asked, t: Tabled, x: Expand, h: String)
     lemma_same_lists(t.columns, x, y, x.lists@.len());
     assert forall|rows: Seq<Record>, i: int|
         (t.may)(Ok::<Seq<Record>, Stop>(rows)) && all_fit(q, t, rows) && 0 <= i
-            < rows.len() implies !disagree(y, #[trigger] rows[i]) && no_list_of_one(y, rows[i]) by {
-        assert(!disagree(x, rows[i]) && no_list_of_one(x, rows[i]));
+            < rows.len() implies no_list_of_one(y, #[trigger] rows[i]) by {
+        assert(no_list_of_one(x, rows[i]));
         lemma_same_held(x, y, rows[i]);
     }
     assert(texts_there(q, t, y)) by {
@@ -2026,7 +1993,6 @@ proof fn lemma_same_held(x: Expand, y: Expand, row: Record)
     requires
         x.lists == y.lists,
     ensures
-        disagree(x, row) == disagree(y, row),
         no_list_of_one(x, row) == no_list_of_one(y, row),
 {
     assert(forall|k: int|
