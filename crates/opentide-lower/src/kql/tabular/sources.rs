@@ -11,7 +11,12 @@ use super::{Item, TABLE};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument as BoxArgument, Boxed, Constant, Plan, Term, Why};
-use crate::kql::convert::{one_row, suffixed, text_of, unset, whole_of};
+use crate::kql::convert::{converted, one_row, suffixed, text_of, unset, whole_of};
+#[cfg(verus_keep_ghost)]
+use crate::kql::datatable::{
+    cells_of, is_written, lemma_a_cell_more, lemma_all_full, lemma_no_cells, lemma_no_more_apart,
+    lemma_one_more_apart, lemma_one_more_cell, lemma_place_next, lemma_written_any, place,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kql::frame::{goes_on, known};
 #[cfg(verus_keep_ghost)]
@@ -20,7 +25,8 @@ use crate::kql::meaning::Asked;
 use crate::kql::meaning::tables::rows::has_column;
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::tables::{
-    Kept, all_kept, clock_name, part_columns, texts_kept, with_suffixed, workspace_columns,
+    Kept, all_kept, clock_name, named_apart, part_columns, texts_kept, with_suffixed,
+    workspace_columns,
 };
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
@@ -37,12 +43,75 @@ use crate::kql::tree::{
 use crate::kql::types::{Columns, Table, Type};
 use crate::kql::{Held, Kql, Made, tree};
 #[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, worth};
 use crate::words::BoxRows;
 use opentide_core::ByteSpan;
 use opentide_kql::{CatalogRef, Dialect, catalog};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::{env::Scope, meaning::World, value::Value};
+
+/// Whether columns have a name each, and each another, and so many values fill whole rows:
+/// Kusto refuses any other `datatable`.
+#[expect(
+    clippy::manual_is_multiple_of,
+    reason = "Verus has no contract for `is_multiple_of`"
+)]
+#[verus_spec(r =>
+    ensures
+        r == (columns@.len() > 0 && values as int % columns@.len() as int == 0 && named_apart(columns@)),
+)]
+fn are_full(columns: &[(String, Type)], values: usize) -> bool {
+    if columns.is_empty() || values % columns.len() != 0 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            named_apart(columns@.take(i as int)),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        let name = columns[i].0.as_str();
+        if name.is_empty() || has_among(columns, i, name) {
+            proof! { lemma_no_more_apart(columns@, i as int); }
+            return false;
+        }
+        proof! { lemma_one_more_apart(columns@, i as int); }
+        i += 1;
+    }
+    proof! { assert(columns@.take(i as int) =~= columns@); }
+    true
+}
+
+/// The names of some columns, and the columns themselves for the table.
+#[verus_spec(r =>
+    ensures
+        r.0@.len() == columns@.len(),
+        forall|i: int| 0 <= i < r.0@.len() ==> (#[trigger] r.0@[i])@ == columns@[i].0@,
+        known(r.1@) == known(columns@),
+)]
+fn names_of(columns: &[(String, Type)]) -> (Vec<String>, Columns) {
+    let mut names: Vec<String> = Vec::with_capacity(columns.len());
+    let mut all: Columns = Vec::with_capacity(columns.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i == names@.len() == all@.len() <= columns@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] names@[j])@ == columns@[j].0@,
+            forall|j: int| 0 <= j < i ==> (#[trigger] all@[j]).0@ == columns@[j].0@ && all@[j].1 == columns@[j].1,
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        names.push(columns[i].0.clone());
+        all.push((columns[i].0.clone(), columns[i].1));
+        i += 1;
+    }
+    proof! { assert(known(all@) =~= known(columns@)); }
+    (names, all)
+}
 
 /// A text column, `""` where a row has none.
 #[verus_spec(r =>
@@ -381,10 +450,83 @@ impl Kql<'_> {
                 proof! { lemma_begins(*old(self), *self, r, *of); }
                 return r;
             }
+            // Of any other, Kusto refuses the table.
+            Primary::Written(columns, values) if are_full(columns, values.len()) => {
+                return self.written(columns, values);
+            }
             _ => {}
         }
         proof! { lemma_not_covered(*self, *of); }
         self.other_primary(of)
+    }
+
+    /// `datatable (…) […]`, its values in turn, so many to a row.
+    #[verus_spec(r =>
+        requires
+            columns@.len() > 0,
+            values@.len() % columns@.len() == 0,
+        ensures
+            forall|of: Source| is_written(of, columns@, values@) ==> #[trigger] walks_source(*old(self), *final(self), r, of),
+        decreases values@, 1nat,
+    )]
+    fn written(&mut self, columns: &[(String, Type)], values: &[Expr]) -> Table {
+        let mut row = Row::nothing();
+        proof_decl! { let ghost none = row; }
+        let made = self.values(values, &mut row);
+        proof_decl! { let ghost all = made@; }
+        let rows = self.cells(columns, made);
+        let (names, all_columns) = names_of(columns);
+        proof_decl! { let ghost (named, cells) = (names@, rows@); }
+        let r = Table::new(Plan::values(names, rows), all_columns, false).sourced();
+        proof! { lemma_written_any(*old(self), *self, none, row, r, named, columns@, values@, all, cells); }
+        r
+    }
+
+    /// The rows of some values, each converted to its column's type.
+    #[verus_spec(r =>
+        requires
+            columns@.len() > 0,
+            made@.len() % columns@.len() == 0,
+            forall|i: int| 0 <= i < made@.len() ==> plainly((#[trigger] made@[i]).0.formal()),
+        ensures
+            r@.len() == made@.len() / columns@.len(),
+            cells_of(*self, columns@, made@, r@, Seq::empty()),
+    )]
+    fn cells(&self, columns: &[(String, Type)], made: Vec<(Term, Type)>) -> Vec<Vec<Term>> {
+        let width = columns.len();
+        let mut rows: Vec<Vec<Term>> = Vec::with_capacity(made.len() / width);
+        let mut row: Vec<Term> = Vec::with_capacity(width);
+        proof_decl! { let ghost all = made@; }
+        proof! { lemma_no_cells(*self, columns@, all); assert(rows@ =~= Seq::empty() && row@ =~= Seq::empty()); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == all,
+                width == columns@.len() > 0,
+                row@.len() < width,
+                place(rows@.len() as int, row@.len() as int, width as int) == iter.index(),
+                forall|i: int| 0 <= i < all.len() ==> plainly((#[trigger] all[i]).0.formal()),
+                cells_of(*self, columns@, all, rows@, row@),
+        ))]
+        for (term, from) in made {
+            proof_decl! { let ghost (i, was, before) = (place(rows@.len() as int, row@.len() as int, width as int), row@, rows@); }
+            let cell = converted(self.s.followed(), term, from, columns[row.len()].1);
+            row.push(cell);
+            proof! {
+                lemma_a_cell_more(*self, columns@, all, before, was, cell);
+                lemma_place_next(before.len() as int, was.len() as int, width as int);
+            }
+            if row.len() == width {
+                proof! { lemma_one_more_cell(*self, columns@, all, before, row@, row); }
+                rows.push(row);
+                row = Vec::with_capacity(width);
+                proof! { assert(row@ =~= Seq::empty()); }
+            }
+        }
+        proof! {
+            lemma_all_full(rows@.len() as int, row@.len() as int, width as int, all.len() as int);
+            assert(row@ =~= Seq::empty());
+        }
+        rows
     }
 
     /// The table that a name stands for, where it is a `let` of one.
@@ -626,7 +768,7 @@ impl Kql<'_> {
 #[verus_verify]
 impl Kql<'_> {
     /// Every other table that a pipeline begins with.
-    // unproved(pending #5243): tables of `let`s and calls, `union`, `datatable`, `search`
+    // unproved(pending #5243): tables of calls, `union`, `print`, `search`
     #[verus_verify(external_body)]
     fn other_primary(&mut self, of: &Source) -> Table {
         let at = of.at;
@@ -641,7 +783,11 @@ impl Kql<'_> {
                 self.unlowered("print", at, one, BoxRows::Any)
             }
             Primary::Union(union) => self.union(union, None, at),
-            Primary::Written(columns, values) => self.written(columns, values, at),
+            // `primary` takes those of full rows; `datatable () []` is one too, of none.
+            Primary::Written(columns, values) if columns.is_empty() && values.is_empty() => {
+                Table::new(Plan::values(Vec::new(), Vec::new()), Vec::new(), false).sourced()
+            }
+            Primary::Written(..) => self.no_table("datatable", at),
             Primary::External(columns, files) => self.external(columns, files, at),
             Primary::Points(name, from, to, step) => self.points(name, [from, to, step], at),
             Primary::Call(of) | Primary::Qualified(of) => match of.call() {
@@ -1045,40 +1191,6 @@ impl Kql<'_> {
         self.s.leave();
         self.takes_all_of(table.plan.draft());
         table
-    }
-
-    /// `datatable (…) […]`.
-    pub(super) fn written(
-        &mut self,
-        columns: &[(String, Type)],
-        values: &[Expr],
-        at: ByteSpan,
-    ) -> Table {
-        // Kusto refuses a column that is declared twice, and one without a name.
-        if columns.iter().any(|(n, _)| n.is_empty())
-            || (columns.iter().enumerate())
-                .any(|(i, (n, _))| columns[..i].iter().any(|(c, _)| c == n))
-        {
-            return self.no_table("datatable", at);
-        }
-        // Rows are full ones, or Kusto refuses the table.
-        if !values.len().is_multiple_of(columns.len().max(1)) {
-            return self.no_table("datatable", at);
-        }
-        let rows = values
-            .chunks(columns.len().max(1))
-            .map(|row| {
-                row.iter()
-                    .zip(columns)
-                    .map(|(value, (_, ty))| {
-                        let (term, from) = self.term(value, &mut Row::nothing());
-                        self.converted(term, from, *ty)
-                    })
-                    .collect()
-            })
-            .collect();
-        let names = columns.iter().map(|(n, _)| n.clone()).collect();
-        Table::new(Plan::values(names, rows), columns.to_vec(), false).sourced()
     }
 
     /// `range x from a to b step c`, its points written out where they are few.

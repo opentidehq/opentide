@@ -34,6 +34,8 @@ mod counted;
 #[cfg(verus_keep_ghost)]
 mod cut;
 #[cfg(verus_keep_ghost)]
+mod datatable;
+#[cfg(verus_keep_ghost)]
 mod distinct;
 #[cfg(verus_keep_ghost)]
 mod extended;

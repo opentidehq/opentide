@@ -27,6 +27,7 @@ use opentide_semantics::words::Clock;
 use vstd::prelude::*;
 
 use super::Kql;
+use super::datatable::covers_written;
 use super::extended::all_own;
 use super::frame::{goes_on, had_room, known};
 use super::meaning::tables::named::items_of;
@@ -35,8 +36,8 @@ use super::meaning::tables::rows::{
 };
 use super::meaning::tables::shapes::{item_types, shape_step};
 use super::meaning::tables::{
-    self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_table, on_row, own_kept,
-    part_columns, source, staged, step, tabled, texts_kept, with_suffixed, workspace,
+    self, Kept, all_kept, as_kql_has, clock_name, kept_value, named_apart, named_table, on_row,
+    own_kept, part_columns, source, staged, step, tabled, texts_kept, with_suffixed, workspace,
     workspace_columns,
 };
 use super::meaning::{Asked, Tabled, found, kept_as, outside};
@@ -169,6 +170,7 @@ pub(in crate::kql) open spec fn covers_source(q: Asked, of: Source) -> bool
         },
         Primary::Of(inner) => !sorts(inner.stages@) && covers_tabular(q, inner),
         Primary::Once(inner) => !sorts(inner.stages@) && covers_tabular(q, inner),
+        Primary::Written(columns, values) => covers_written(q, columns@, values@),
         _ => false,
     }
 }
@@ -814,7 +816,7 @@ proof fn lemma_set_are_there(set: Record, name: Text)
 }
 
 /// The last of the columns set is what its name has.
-proof fn lemma_as_map_last(set: Record, name: Text)
+pub(in crate::kql) proof fn lemma_as_map_last(set: Record, name: Text)
     requires
         set.len() > 0,
     ensures
@@ -1128,6 +1130,8 @@ pub(in crate::kql) proof fn lemma_not_covered(k: Kql, of: Source)
             },
             Primary::Of(_) => false,
             Primary::Once(_) => false,
+            Primary::Written(columns, values) => columns@.len() == 0 || values@.len()
+                % columns@.len() != 0 || !named_apart(columns@),
             _ => true,
         },
     ensures

@@ -40,7 +40,7 @@ use super::super::tree::{
 #[cfg(verus_keep_ghost)]
 use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
-use super::values::{converted, real_of};
+use super::values::{as_written, converted, real_of};
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, Bound, Tabled, constant, found, kept, kept_as, outside, table_named, test, type_of,
@@ -509,6 +509,24 @@ pub(in crate::kql) open spec fn called_table(q: Asked, e: Expr) -> Tabled
     }
 }
 
+/// Whether columns have a name each, and each another.
+pub(in crate::kql) open spec fn named_apart(columns: Seq<(String, Type)>) -> bool {
+    &&& forall|i: int| 0 <= i < columns.len() ==> (#[trigger] columns[i]).0@.len() > 0
+    &&& forall|i: int, j: int|
+        0 <= i < j < columns.len() ==> (#[trigger] columns[i]).0@ != (#[trigger] columns[j]).0@
+}
+
+/// Whether Kusto takes so many values for the columns of a `datatable`: whole rows of them, or
+/// nothing at all.
+pub(in crate::kql) open spec fn fills_rows(columns: Seq<(String, Type)>, n: nat) -> bool {
+    &&& named_apart(columns)
+    &&& if columns.len() == 0 {
+        n == 0
+    } else {
+        n % columns.len() == 0
+    }
+}
+
 /// The rows of `datatable`: its values in turn, so many to a row, each of its
 /// column's type.
 pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
@@ -518,8 +536,10 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
         Primary::Written(columns, values) => {
             let width = columns@.len();
             let n = values@.len();
-            if width == 0 || n % width != 0 {
-                // Kusto refuses values that fill no whole row.
+            if !fills_rows(columns@, n) {
+                // Kusto refuses values that fill no whole row, a column without a name and
+                // two of one name. It also refuses a value that is no literal, which here
+                // comes to what it means.
                 refused_table(
                     Tabled {
                         columns: columns_of(columns@),
@@ -534,13 +554,15 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                     columns: columns_of(columns@),
                     open: false,
                     stored: Map::empty(),
-                    may: |f: Fate<Seq<Record>>|
-                        exists|cells: Seq<Fate<Value>>| #[trigger]
-                            cells_are(q, s, cells) && f == rows_of_cells(
-                                columns@,
-                                cells,
-                                (n / width) as nat,
-                            ),
+                    may: rows_from(
+                        columns@,
+                        written_cells(q, s),
+                        if width == 0 {
+                            0
+                        } else {
+                            n / width
+                        },
+                    ),
                     given: q.given,
                 }
             }
@@ -549,25 +571,47 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
     }
 }
 
-/// Whether these are outcomes of a `datatable`'s values, each converted to its
-/// column's type.
-pub(in crate::kql) open spec fn cells_are(q: Asked, s: Source, cells: Seq<Fate<Value>>) -> bool
+/// What each value of a `datatable` comes to, converted to its column's type; one that the
+/// query settles may be read as that type at once.
+pub(in crate::kql) open spec fn written_cells(q: Asked, s: Source) -> Seq<Comes>
     decreases s, 0nat, 1nat,
 {
     match s.is {
-        Primary::Written(columns, values) => {
-            &&& cells.len() == values@.len()
-            &&& columns@.len() > 0
-            &&& forall|i: int|
-                0 <= i < values@.len() ==> converted(
-                    outside(q),
-                    value(outside(q), values@[i]),
-                    type_of(outside(q), values@[i]),
-                    columns@[i % columns@.len() as int].1,
-                )(#[trigger] cells[i])
-        },
-        _ => false,
+        Primary::Written(columns, values) => Seq::new(
+            values@.len(),
+            |i: int|
+                if 0 <= i < values@.len() && columns@.len() > 0 {
+                    let ty = columns@[i % columns@.len() as int].1;
+                    let from = type_of(outside(q), values@[i]);
+                    as_written(
+                        converted(outside(q), value(outside(q), values@[i]), from, ty),
+                        from,
+                        ty,
+                        constant(outside(q), values@[i]),
+                    )
+                } else {
+                    |f: Fate<Value>| true
+                },
+        ),
+        _ => Seq::empty(),
     }
+}
+
+/// Whether each cell is an outcome that its value may have.
+pub(in crate::kql) open spec fn are_outcomes(may: Seq<Comes>, cells: Seq<Fate<Value>>) -> bool {
+    &&& cells.len() == may.len()
+    &&& forall|i: int| 0 <= i < may.len() ==> may[i](#[trigger] cells[i])
+}
+
+/// The tables of `n` rows that such cells may make.
+pub(in crate::kql) open spec fn rows_from(
+    columns: Seq<(String, Type)>,
+    may: Seq<Comes>,
+    n: nat,
+) -> Rows {
+    |f: Fate<Seq<Record>>|
+        exists|cells: Seq<Fate<Value>>| #[trigger]
+            are_outcomes(may, cells) && f == rows_of_cells(columns, cells, n)
 }
 
 /// The rows of some cells, so many to a row; the first stop stops them.
