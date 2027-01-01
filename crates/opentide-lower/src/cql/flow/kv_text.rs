@@ -43,7 +43,6 @@ use super::kv_reads::{
     lemma_unrepeated, meant, members, repetition, sound, spell, spelled,
 };
 #[cfg(verus_keep_ghost)]
-use super::kv_regex::angle_free;
 
 verus! {
 
@@ -2414,7 +2413,6 @@ pub proof fn lemma_reads(name: Text)
 pub proof fn lemma_finds(name: Text, s: Text, pairs: Seq<(Text, Text)>)
     requires
         kv_plain(s),
-        angle_free(s),
         a_key(name),
         kv_read(s, '=') == Some(pairs),
     ensures

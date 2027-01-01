@@ -1,6 +1,6 @@
 //! The test by which `kvParse()` takes a text (`strings.rs`, `Pairs::new` with the
 //! defaults) holds of every text that
-//! [`super::super::stages::parsed::kv_read`] reads and that has no `<` or `>`
+//! [`super::super::stages::parsed::kv_read`] reads
 //! ([`lemma_holds`]): `read_perl` reads [`pattern`] into a tree that has an outcome on
 //! the text.
 //!
@@ -39,8 +39,7 @@ use super::kv_reads::{
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_regex::{
-    angle_free, down, lemma_down_first, lemma_greedy, lemma_run_end, lemma_some, many, run_end,
-    taken,
+    down, lemma_down_first, lemma_greedy, lemma_run_end, lemma_some, many, run_end, taken,
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_text::{
@@ -479,7 +478,6 @@ proof fn lemma_after_part(s: Text, p: State, next: nat)
 proof fn lemma_to_end(s: Text, t: Seq<super::kv_found::Token>, i: int, later: bool, st: State)
     requires
         kv_plain(s),
-        angle_free(s),
         forall|k: int| 0 <= k < t.len() ==> good(s, #[trigger] t[k]),
         chain(s, value_classes().ends, t),
         0 <= i < t.len(),
@@ -537,7 +535,6 @@ proof fn lemma_to_end(s: Text, t: Seq<super::kv_found::Token>, i: int, later: bo
 proof fn lemma_outcome(s: Text, st: State, pairs: Seq<(Text, Text)>)
     requires
         kv_plain(s),
-        angle_free(s),
         kv_read(s, '=') == Some(pairs),
         st.at == 0,
     ensures
@@ -690,15 +687,18 @@ proof fn lemma_tree_bare()
 }
 
 /// `read_perl` reads the `text` test's expression, and it has an outcome on every text
-/// that the meaning reads and that has no `<` or `>`.
+/// that the meaning reads.
 pub proof fn lemma_holds(seen: bool)
     ensures
         read_perl(jv(), pattern(), given_flags(), seen) matches Some(p) && (forall|
             s: Text,
             st: State,
         |
-            kv_plain(s) && angle_free(s) && kv_read(s, '=') is Some && st.at == 0
-                ==> #[trigger] outcomes(p.tree, s, st).len() > 0),
+            kv_plain(s) && kv_read(s, '=') is Some && st.at == 0 ==> #[trigger] outcomes(
+                p.tree,
+                s,
+                st,
+            ).len() > 0),
 {
     hide(pattern);
     hide(tree);
@@ -716,8 +716,11 @@ pub proof fn lemma_holds(seen: bool)
     lemma_bare(Kept::None, met.names, tree());
     lemma_agreed();
     assert forall|s: Text, st: State|
-        kv_plain(s) && angle_free(s) && kv_read(s, '=') is Some && st.at
-            == 0 implies #[trigger] outcomes(tree(), s, st).len() > 0 by {
+        kv_plain(s) && kv_read(s, '=') is Some && st.at == 0 implies #[trigger] outcomes(
+        tree(),
+        s,
+        st,
+    ).len() > 0 by {
         lemma_outcome(s, st, kv_read(s, '=')->0);
     }
 }

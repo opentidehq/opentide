@@ -222,8 +222,10 @@ proof fn lemma_plain()
             let k = value_classes();
             &&& forall|c: char|
                 super::super::stages::parsed::kv_bare(c, '=')
-                    && !super::super::stages::parsed::other_space(c) && c != '<' && c != '>'
-                    ==> #[trigger] taken(k.plain, c)
+                    && !super::super::stages::parsed::other_space(c) ==> #[trigger] taken(
+                    k.plain,
+                    c,
+                )
             &&& !taken(k.plain, ' ') && !taken(k.plain, ',') && !taken(k.plain, '=')
             &&& !taken(k.plain, '"') && !taken(k.plain, '\'')
         }),
@@ -234,7 +236,7 @@ proof fn lemma_plain()
     assert forall|c: char|
         super::super::stages::parsed::kv_bare(c, '=') && !super::super::stages::parsed::other_space(
             c,
-        ) && c != '<' && c != '>' implies #[trigger] taken(k.plain, c) by {
+        ) implies #[trigger] taken(k.plain, c) by {
         lemma_class(all, true, true, c);
         assert(!all.contains(c));
         lemma_blank(c);

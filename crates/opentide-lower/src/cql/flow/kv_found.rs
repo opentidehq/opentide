@@ -1,6 +1,6 @@
 //! `kvParse()`'s expression for a key finds the value that the meaning reads
 //! ([`lemma_found`]): with the defaults, on a text that
-//! [`super::super::stages::parsed::kv_read`] reads and that has no `<` or `>`, the first
+//! [`super::super::stages::parsed::kv_read`] reads, the first
 //! outcome of the whole tree holds the value of the key's last pair, and there is none where the key has no pair.
 //!
 //! The tree is this file's and its neighbours'. [`super::kv_text::lemma_reads`] says that
@@ -27,8 +27,8 @@ use super::kv_part::{
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_regex::{
-    Class, Classes, angle_free, down, lemma_down_first, lemma_greedy, lemma_one, lemma_run,
-    lemma_run_end, lemma_some, lemma_value, many, one, row, run_end, taken, value,
+    Class, Classes, down, lemma_down_first, lemma_greedy, lemma_one, lemma_run, lemma_run_end,
+    lemma_some, lemma_value, many, one, row, run_end, taken, value,
 };
 #[cfg(verus_keep_ghost)]
 use super::kv_repeat::{body, dead, first, from, lemma_last, picked_at, place, tokens_of};
@@ -816,7 +816,6 @@ proof fn lemma_mine(
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         a_key(name),
         good(s, t),
         st.at == t.start,
@@ -976,7 +975,6 @@ proof fn lemma_picked(
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         a_key(name),
         st.groups.len() == 3,
         is_place(last, s, s.len() as int),
@@ -1100,7 +1098,6 @@ proof fn lemma_tokens_of(k: Classes, m: More, once: bool, s: Text, st: State, t:
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         forall|i: int| 0 <= i < t.len() ==> good(s, #[trigger] t[i]),
         chain(s, k.ends, t),
     ensures
@@ -1216,7 +1213,6 @@ pub proof fn lemma_found(
     requires
         fits_more(k, m),
         kv_plain(s),
-        angle_free(s),
         a_key(name),
         st.at == 0,
         st.groups.len() == 3,
