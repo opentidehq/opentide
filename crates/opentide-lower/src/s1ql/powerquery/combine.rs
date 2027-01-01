@@ -9,7 +9,7 @@ use super::super::meaning::case_of;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
     after_knows, commands, flows, gives_value, goes_on, has_all, hunting, is_plain, knows,
-    lemma_placed_flows, makes, names_of, neat, new_table,
+    lemma_placed_flows, makes, names_of, neat, neat_key, new_table,
 };
 #[cfg(verus_keep_ghost)]
 use super::flows::{carries, hunted, lemma_asked, plain};
@@ -61,7 +61,7 @@ use super::union_told::{
     all_plain, column_read, given_by, is_ranked, lemma_renamed, read_at, with_carried,
 };
 #[cfg(verus_keep_ghost)]
-use super::rows_told::key_count;
+use super::rows_told::{key_count, texts_of};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
     finds, from_box, from_events, from_query, from_start, grows, lemma_less, read_branches, read_hunt,
@@ -326,8 +326,7 @@ impl Making<'_, '_> {
 
     /// One query of a `join` or a `union`, giving its columns under the names they
     /// have after.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             read_hunt(of.hunt),
@@ -344,8 +343,7 @@ impl Making<'_, '_> {
 
     /// A query that a `join` takes the first match of: the columns of its order are
     /// beside its own.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
             read_hunt(of.hunt),
@@ -362,17 +360,41 @@ impl Making<'_, '_> {
             Keys::Columns(columns) => !columns.is_empty(),
             Keys::Grouped(keys) => !keys.is_empty(),
         };
+        proof_decl! { let ghost k = knows(known); }
         let plan = self.renamed(plan, &known, of, has_order, at);
+        proof_decl! { let ghost (made, plans, hunt) = (plan, names_of(*self), hunting(*self)); }
+        proof! {
+            if let Keys::Columns(columns) = &known.keys {
+                assert forall|n: int| 0 <= n < columns@.len() implies neat_key(
+                    (#[trigger] columns@[n]).0@, n) by {
+                    let keys = columns@.map_values(|x: (String, Dir)| (x.0@, x.1));
+                    assert(keys[n].0 == columns@[n].0@);
+                }
+            }
+        }
         known.keys = Keys::Columns(carried_keys(&known.keys));
-        let mut names = Vec::with_capacity(of.columns.len());
+        let mut names: Vec<String> = Vec::with_capacity(of.columns.len());
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= of.columns@.len(),
+                names@.len() == i,
+                forall|j: int| 0 <= j < i ==> (#[trigger] names@[j])@ == of.columns@[j].name@,
+            decreases of.columns@.len() - i,
+        ))]
         while i < of.columns.len() {
             names.push(of.columns[i].name.clone());
             i += 1;
         }
+        let order = self.order(&known, at);
+        proof! {
+            assert(texts_of(names@) =~= given_names(*of));
+            assert(knows(known) == with_carried(k));
+            assert(flows(made.formal(), plans, hunt, knows(known), given_by(*of, true)));
+        }
         Ranked {
             plan,
-            order: self.order(&known, at),
+            order,
             names: if has_order { Some(names) } else { None },
         }
     }
