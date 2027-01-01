@@ -72,12 +72,6 @@ use opentide_semantics::text::{is_exponent, is_number, leading, unsigned};
 use opentide_semantics::value::{Text, Value, key, listed, one, scaled, two_to};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The greatest number that a bit function takes.
 #[verus_verify]
 const MOST: i64 = 0x1F_FFFF_FFFF_FFFF;

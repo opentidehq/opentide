@@ -449,8 +449,9 @@ pub open spec fn vendors(g: Ground) -> bool {
 pub proof fn lemma_some_flow_is_met(m: Module)
     ensures
         exists|w: World|
-            w.module == m && admits(m, w.env) && vendors(ground(w)) && logged_fields(ground(w))
-                && text_files(ground(w)),
+            w.module == m && admits(m, w.env) && vendors(#[trigger] ground(w)) && logged_fields(
+                ground(w),
+            ) && text_files(ground(w)),
 {
     super::seen::lemma_answering(m);
     let e = super::seen::answering(m);

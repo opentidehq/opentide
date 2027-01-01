@@ -48,12 +48,6 @@ use super::super::texts::chosen_if;
 #[cfg(verus_keep_ghost)]
 use super::made::lemma_one_string;
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// What the module's decoding gives for a value: no value where there is no text, and where it

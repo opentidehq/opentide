@@ -33,7 +33,9 @@ verus! {
 /// An occurrence: its join key and the events (places in `log.events`) of the steps in
 /// order. `with runs=3` gives three events; a missing event gives none.
 pub ghost struct Occurrence {
+    /// The values of the join keys that its events share.
     pub key: Seq<Key>,
+    /// The places of its events in the log, in the order of the steps that have one.
     pub events: Seq<int>,
 }
 
@@ -304,7 +306,9 @@ pub open spec fn started(
 /// The unfinished sequence of each stage, and the finished ones in the order in which
 /// they ended.
 pub ghost struct Machine {
+    /// At each stage but the last, the events of the unfinished sequence there, if any.
     pub waiting: Seq<Option<Seq<int>>>,
+    /// The events of each finished sequence, in the order in which they ended.
     pub found: Seq<Seq<int>>,
 }
 

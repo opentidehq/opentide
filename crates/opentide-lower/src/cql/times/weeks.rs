@@ -48,12 +48,6 @@ use super::part_term;
 #[cfg(verus_keep_ghost)]
 use super::shown::timed_at;
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A comparison of two whole numbers.

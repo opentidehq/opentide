@@ -250,7 +250,7 @@ pub proof fn lemma_order_covers(order: Seq<int>, len: nat, x: int)
     order.unique_seq_to_set();
     let all = vstd::set_lib::set_int_range(0, len as int);
     vstd::set_lib::lemma_int_range(0, len as int);
-    assert forall|y: int| order.to_set().contains(y) implies all.contains(y) by {
+    assert forall|y: int| order.to_set().contains(y) implies #[trigger] all.contains(y) by {
         let k = choose|k: int| 0 <= k < order.len() && order[k] == y;
         assert(0 <= order[k] < len);
     }
@@ -619,7 +619,7 @@ pub proof fn lemma_extreme_said(
     }
     if plain_in(read, f) {
         assert forall|i: int| 0 <= i < n implies plain(
-            field(asked(g0, s.query, s.cols, rows[i].row), f),
+            field(asked(g0, s.query, s.cols, (#[trigger] rows[i]).row), f),
         ) by {
             lemma_order_covers(turn, n, i);
             let j = choose|j: int| 0 <= j < turn.len() && turn[j] == i;
@@ -646,7 +646,7 @@ pub proof fn lemma_extreme_said(
         lemma_extreme_by_keys(ys, zs, g);
         let mapped = read.map_values(|e: Event| number_of(e(f)));
         assert(mapped =~= through(turn, other)) by {
-            assert forall|j: int| 0 <= j < mapped.len() implies mapped[j] == through(
+            assert forall|j: int| 0 <= j < mapped.len() implies #[trigger] mapped[j] == through(
                 turn,
                 other,
             )[j] by {

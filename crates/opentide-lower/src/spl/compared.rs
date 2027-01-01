@@ -93,12 +93,6 @@ use opentide_semantics::written::lemma_decimal;
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 
-/// The names of keys and words, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// A value of a search, as Splunk reads it.
 #[verus_verify]
 pub enum Value {

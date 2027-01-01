@@ -8,6 +8,13 @@
 //! event, so the product of their rows is the one row of all the columns.
 //!
 //! Only ghost code: a normal build has none of it.
+#![cfg_attr(
+    verus_keep_ghost,
+    allow(
+        missing_docs,
+        reason = "Verus writes a method for each field of an enum, with no doc"
+    )
+)]
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]

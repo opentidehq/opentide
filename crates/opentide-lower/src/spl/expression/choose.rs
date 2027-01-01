@@ -61,12 +61,6 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 // ---- What is known of one of some values
 /// The type of one of two; `null()` counts for none.
 #[verus_spec(r => ensures r.says() == either(a.says(), b.says()))]

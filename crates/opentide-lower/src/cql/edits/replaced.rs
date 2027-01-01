@@ -69,12 +69,6 @@ use super::super::steps::given;
 use super::super::times::field_or;
 use super::super::{Columns, Lowerer};
 
-/// Says the letters of some words.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a call replaces by an expression.

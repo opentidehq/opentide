@@ -332,7 +332,7 @@ pub(super) open spec fn agrees_like(q: Asked, of: Expr) -> bool {
             meaning::pattern_texts(l)[0],
         )
         &&& plain_like(l) && meaning::is_casing(*l.of) ==> {
-            &&& forall|lower: bool|
+            &&& forall|lower: bool| #[trigger]
                 casing_of(*l.of, lower) ==> agrees_cased(
                     q,
                     *l.of,
@@ -944,7 +944,7 @@ pub(super) proof fn lemma_read_as(l: Like, pats: Seq<Text>)
 {
     assert(meaning::pattern_texts(l) =~= pats) by {
         assert forall|i: int| 0 <= i < pats.len() implies meaning::pattern_texts(l)[i]
-            == pats[i] by {
+            == #[trigger] pats[i] by {
             assert(l.patterns@.map_values(
                 |p: Expr|
                     match meaning::text_literal(p) {
@@ -1719,7 +1719,7 @@ proof fn lemma_uncased_tested_says(
     )) by {
         assert(meaning::text_literal(l.patterns@[i]) == Some(pats[i]));
     }
-    assert forall|i: int| 0 <= i < n implies l.is_regex ==> (regex_all(#[trigger] kept[i]) == Some(
+    assert forall|i: int| 0 <= i < n && l.is_regex implies (regex_all(#[trigger] kept[i]) == Some(
         true,
     ) ==> meaning::matches_all(kept[i], true)) && (regex_all(kept[i]) == Some(false)
         ==> meaning::pattern_read(kept[i], Case::Exact) && !meaning::matches_all(

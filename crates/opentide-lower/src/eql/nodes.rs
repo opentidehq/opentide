@@ -36,12 +36,6 @@ use opentide_semantics::words::{
 };
 use vstd::prelude::*;
 
-/// The names of the members of a node, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 #[cfg(verus_keep_ghost)]
 use super::Context;
 #[cfg(verus_keep_ghost)]
@@ -305,8 +299,7 @@ pub open spec fn is_turned(j: formal::Json, t: Turned) -> bool {
         None => get(j, "within"@) == Some(formal::Json::Null) && get(j, "edge"@) is None,
         Some(within) => {
             &&& get(j, "within"@) matches Some(v) && !(v is Null) && forall|c: means::Choice<int>|
-             #[trigger]
-                form::lasting(v) == Some(c) ==> is_span(c, within, t.language)
+                form::lasting(v) == Some(c) ==> #[trigger] is_span(c, within, t.language)
             &&& get(j, "edge"@) == Some(Edge::Stays.formal())
         },
     }
@@ -896,11 +889,11 @@ pub proof fn lemma_stated_span(j: formal::Json, within: Length, language: Text)
         nanos_said(within) matches Some(n) && j == formal::Json::Str(duration_text(n)),
     ensures
         !(j is Null),
-        forall|c: means::Choice<int>| #[trigger]
-            form::lasting(j) == Some(c) ==> is_span(c, within, language),
+        forall|c: means::Choice<int>|
+            form::lasting(j) == Some(c) ==> #[trigger] is_span(c, within, language),
 {
     let n = nanos_said(within)->0;
-    assert forall|c: means::Choice<int>| #[trigger] form::lasting(j) == Some(c) implies is_span(
+    assert forall|c: means::Choice<int>| form::lasting(j) == Some(c) implies #[trigger] is_span(
         c,
         within,
         language,
@@ -917,8 +910,8 @@ pub proof fn lemma_open_span(j: formal::Json, why: Unknown, within: Length, lang
         j == open_json(why, formal::Json::Str("any"@)),
     ensures
         !(j is Null),
-        forall|c: means::Choice<int>| #[trigger]
-            form::lasting(j) == Some(c) ==> is_span(c, within, language),
+        forall|c: means::Choice<int>|
+            form::lasting(j) == Some(c) ==> #[trigger] is_span(c, within, language),
 {
     letters!["from" "open" "id" "reason" "any" "example"];
     assert("open"@[0] == 'o' && "from"@[0] == 'f' && "id"@[0] == 'i' && "reason"@[0] == 'r');

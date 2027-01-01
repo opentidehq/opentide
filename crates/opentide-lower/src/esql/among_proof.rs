@@ -616,7 +616,7 @@ proof fn lemma_in_each(q: Asked, of: Expr, values: Seq<Expr>)
 {
     let n = values.len() as nat;
     meaning::lemma_values_to(q, of, n);
-    assert forall|i: int| 0 <= i < n implies meaning::values_to(q, of, n)[i] == in_each(
+    assert forall|i: int| 0 <= i < n implies meaning::values_to(q, of, n)[i] == #[trigger] in_each(
         q,
         values,
     )[i] by {

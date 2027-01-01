@@ -35,10 +35,6 @@ use crate::told::lemma_plain_gives;
 use crate::told::plans::lemma_node;
 use crate::told::rows::{directions, is_sorted, lemma_keep_sorted_on};
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// The columns a `SORT` put its keys in, first the one that counts most.

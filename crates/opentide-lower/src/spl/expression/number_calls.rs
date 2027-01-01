@@ -52,12 +52,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
-/// The names of functions, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// What a function of one number does.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]

@@ -46,10 +46,6 @@ use super::stats_whole::{covers_stats, quiet_keys};
 use super::value::{Ty, doubled};
 use crate::made::says_plan;
 
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 // What is split --------------------------------------------------------------------

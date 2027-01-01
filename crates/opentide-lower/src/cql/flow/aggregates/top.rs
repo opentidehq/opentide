@@ -155,9 +155,10 @@ pub proof fn lemma_top_ranked(
             assert(kept.contains(shown[i]));
             let j = choose|j: int| 0 <= j < kept.len() && kept[j] == shown[i];
             assert(above.to_set().subset_of(kept.to_set().remove(shown[i]))) by {
-                assert forall|g: int| above.to_set().contains(g) implies kept.to_set().remove(
-                    shown[i],
-                ).contains(g) by {
+                assert forall|g: int| #[trigger]
+                    above.to_set().contains(g) implies kept.to_set().remove(shown[i]).contains(
+                    g,
+                ) by {
                     let n = choose|n: int| 0 <= n < above.len() && above[n] == g;
                     all.lemma_filter_pred(over, n);
                     all.lemma_filter_contains_rev(over, g);
