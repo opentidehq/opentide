@@ -804,8 +804,8 @@ pub(in crate::kql) open spec fn covers_stage(q: Asked, t: Tabled, of: Stage) -> 
         Does::Parse(p) => covers_parse(q, t, p),
         Does::Serialize | Does::Reorder | Does::Render => true,
         Does::As(_, number) => number is None,
-        Does::Union(u) => t.given == q.given && covers_union(outside(q), Some(t), u),
-        Does::Join(j) => t.given == q.given && covers_join(outside(q), t, j),
+        Does::Union(u) => t.given == q.given && t.beside is None && covers_union(outside(q), Some(t), u),
+        Does::Join(j) => t.given == q.given && t.beside is None && covers_join(outside(q), t, j),
         Does::Expand(x) => covers_expand(q, t, x) || covers_computed(q, t, x),
         Does::Apply(_, stages, _) => covers_applied(q, t, of) && !reads_beyond_row(
             q.names,

@@ -235,6 +235,7 @@ proof fn lemma_cut_plan(
     requires
         s.columns == t.columns,
         s.stored == t.stored,
+        s.beside == t.beside,
         forall|stop: Stop| #[trigger]
             (t.may)(Err::<Seq<Record>, Stop>(stop)) ==> (s.may)(Err::<Seq<Record>, Stop>(stop)),
         forall|rows: Seq<Record>, order: Seq<int>|

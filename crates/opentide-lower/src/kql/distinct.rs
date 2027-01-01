@@ -844,6 +844,7 @@ spec fn allows(q: Asked, t: Tabled, star: bool, of: Seq<Item>, u: Tabled) -> boo
     &&& !u.open
     &&& u.stored == t.stored
     &&& u.given == t.given
+    &&& u.beside == t.beside
     &&& forall|stop: Stop| #[trigger] (t.may)(Err(stop)) ==> (u.may)(Err(stop))
     &&& forall|rows: Tuples, which: Seq<int>, out: Tuples| #[trigger]
         is_one_of_each(rows, names_of(columns), held(columns), which, out) && (t.may)(
@@ -1209,6 +1210,7 @@ proof fn lemma_distinct_plan(
     ensures
         gives(to.plan.formal(), named, q, u),
 {
+    reveal(allows);
     reveal(gives);
     let (j, r) = (from.plan.formal(), to.plan.formal());
     let columns = listed(t.columns, star, of);

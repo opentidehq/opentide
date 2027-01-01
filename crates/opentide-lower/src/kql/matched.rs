@@ -855,6 +855,8 @@ proof fn lemma_matched(
     requires
         keeps_one(kind),
         covers_sides(q, t, u, Some(pairs)),
+        t.beside is None,
+        u.beside is None,
         keys_say(keys, pairs, keeps_right(kind)),
         gives(left, named, q, t),
         gives(right, named, q, u),
