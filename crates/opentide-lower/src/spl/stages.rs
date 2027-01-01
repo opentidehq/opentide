@@ -74,6 +74,8 @@ impl Lowering<'_> {
             reveal_strlit("stats");
             reveal_strlit("eventstats");
             reveal_strlit("streamstats");
+            reveal_strlit("chart");
+            assert("chart"@[0] != "stats"@[0]);
         }
         let done = match &of.does {
             Does::Search(Some(search)) if !first => {
@@ -122,7 +124,15 @@ impl Lowering<'_> {
             }
             Does::Counts(counts) => match super::counted::counted(self, of, counts, table) {
                 Ok(table) => Ok(table),
-                Err(table) => super::beside::beside(self, of, counts, table),
+                // At the start of a search a `chart` has no row, which another stage makes.
+                Err(table) => match if first {
+                    Err(table)
+                } else {
+                    super::charted::charted(self, of, counts, table)
+                } {
+                    Ok(table) => Ok(table),
+                    Err(table) => super::beside::beside(self, of, counts, table),
+                },
             },
             Does::Bin(words) => super::binned::binned(self, of, words.as_slice(), table),
             Does::Inputlookup(Some(asks)) if first => super::filed::of_file(self, of, asks, table),

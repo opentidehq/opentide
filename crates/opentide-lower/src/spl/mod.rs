@@ -35,6 +35,9 @@ mod beside_table;
 mod binned;
 #[cfg(verus_keep_ghost)]
 mod cells;
+mod charted;
+#[cfg(verus_keep_ghost)]
+mod charted_order;
 mod columns;
 mod compared;
 mod converted;
@@ -74,12 +77,13 @@ mod covers_commands;
 #[cfg(verus_keep_ghost)]
 mod covers_joins;
 #[cfg(verus_keep_ghost)]
+mod covers_numbers;
+#[cfg(verus_keep_ghost)]
 mod covers_order;
 #[cfg(verus_keep_ghost)]
 mod covers_ranked;
 #[cfg(verus_keep_ghost)]
 mod covers_refused;
-#[cfg(verus_keep_ghost)]
 mod covers_stats;
 #[cfg(verus_keep_ghost)]
 mod covers_tallied;
