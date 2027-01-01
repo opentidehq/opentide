@@ -5,9 +5,10 @@
 //! What is proved ([`lemma_keys_joined`]): the first part of `found_groups::are_joined`, which is
 //! all of it that is not of the aggregates. That the keys are those of `match` is of the code
 //! (`started::keys_told`, [`lemma_keys_first`]), where no two things of `match` may have one name
-//! (`started::names_apart`). What stays a premise is of a joined row alone ([`reads_member`]): it
-//! fits what the pages ask of its events, which have a value of each thing of `match`, and the
-//! start of the window is under the column that the keys read it from.
+//! (`started::names_apart`). What stays a premise is of a joined row alone ([`reads_match`]): it
+//! fits what the pages ask of its events, and those have a value of each field or call that `match`
+//! lists itself. That they have one of each placeholder is proved by `yaral::match_held`, and that
+//! the ends of the window are under the columns that the keys read them from by `yaral::own_ends`.
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Scope, Table, Tuple};
@@ -27,6 +28,7 @@ use super::grouped::{Aim, bounds, keyed_in, one_kind, rows_fit};
 use super::grouping::{adds_bounds, are_keys, are_said, has_bounds, lemma_bounds_worth, names_of};
 use super::keyed::{lemma_keyed, names_parts};
 use super::lines::Steps;
+use super::match_held::{is_valued, lists_names};
 use super::meaning::stages::events::{Ctx as Pages, Member, asked_of, joined};
 use super::meaning::stages::groups::{
     Span, all_intervals, blocks, hop_edges, hop_origin, hop_step, hops, keeps, match_values, nanos,
@@ -96,13 +98,11 @@ pub(super) open spec fn values_of(
         }
 }
 
-/// Whether a row reads what the pages ask of its events, as far as the keys do: it fits them
-/// (`l` is the lowering that read `match`), they have one value of each thing of `match`, and the
-/// columns of the window have its ends (`last` is the lowering that gathers the rows).
-pub(super) open spec fn reads_member(
+/// Whether a row reads what the pages ask of its events, as far as the keys do, but for the window:
+/// it fits them (`l` is the lowering that read `match`), and they have one value of each thing of
+/// `match`, which is proved of placeholders (`match_held::lemma_valued`).
+pub(super) open spec fn reads_match(
     l: Lowering,
-    last: Lowering,
-    window: (int, WindowKind, int),
     ctx: Pages,
     w: World,
     here: Scope,
@@ -113,12 +113,46 @@ pub(super) open spec fn reads_member(
     &&& fits(l, Ctx::Above, asked_of(ctx, m), w, here)
     &&& forall|k: int|
         0 <= k < by.len() ==> ready(l, Ctx::Above, asked_of(ctx, m), #[trigger] by[k], 0)
-    &&& match_values(ctx, m) is Some
-    &&& !lacks(ones(key_values(ctx, span, m)))
+    &&& lists_names(ctx.query) || is_valued(ctx, span, m)
+}
+
+/// The same with the columns of the window, which have its ends (`last` is the lowering that
+/// gathers the rows).
+pub(super) open spec fn reads_member(
+    l: Lowering,
+    last: Lowering,
+    window: (int, WindowKind, int),
+    ctx: Pages,
+    w: World,
+    here: Scope,
+    span: Option<Span>,
+    m: Member,
+) -> bool {
+    &&& reads_match(l, ctx, w, here, span, m)
+    &&& is_valued(ctx, span, m)
     &&& span matches Some(sp) ==> has_bounds(last, window.0, window.1, window.2, w, here, sp)
 }
 
-/// Whether each joined row does.
+/// Whether each joined row reads what `match` lists.
+pub(super) open spec fn read_matches(
+    l: Lowering,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+) -> bool {
+    forall|here: Scope, span: Option<Span>, m: Member|
+        within(here, at) && #[trigger] is_of(ctx, own, here.row, span, m) ==> reads_match(
+            l,
+            ctx,
+            w,
+            here,
+            span,
+            m,
+        )
+}
+
+/// Whether each joined row reads that and the window.
 pub(super) open spec fn read_members(
     l: Lowering,
     last: Lowering,

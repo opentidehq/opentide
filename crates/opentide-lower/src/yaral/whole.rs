@@ -42,7 +42,7 @@ use super::found_groups::{are_found_of, are_joined, groups_ask, lemma_gathered_g
 use super::group_row::{comes_before, in_turn};
 use super::grouped::{Aim, is_by_events};
 use super::grouping::{are_keys, are_said, names_of};
-use super::joins::{all_there, events_sized, input_over, joined_as, pivot_of};
+use super::joins::{all_there, events_at, events_sized, input_over, joined_as, may_time, pivot_of};
 use super::kept_once::{
     are_kept_ids, events_stand, is_once, lemma_events_once, lemma_first_behind, lemma_ids_kept,
     reads_ids, those_met,
@@ -118,6 +118,7 @@ pub(super) open spec fn is_whole(
             == w.seconds,
         None => of.bounds is None,
     }
+    &&& of.bounds matches Some((first, _, _)) ==> reads_time(of.l, first)
     &&& of.beside ==> (window matches Some(w) && w.kind is Tumbling)
     &&& of.beside || are_gathered(
         of.l,
@@ -141,6 +142,11 @@ pub(super) open spec fn is_whole(
     &&& of.l.counts@.len() == 0
     &&& forall|k: int| 0 <= k < of.counted.len() ==> of_count((#[trigger] of.counted[k])@)
     &&& are_behind(j, of.mid, of.steps)
+}
+
+/// Whether an input is one with a time, where some input is of events (`Lowering::timed_first`).
+pub(super) open spec fn reads_time(l: Lowering, first: int) -> bool {
+    forall|i: int| 0 <= i < l.inputs@.len() && #[trigger] events_at(l, i) ==> may_time(l, first)
 }
 
 /// Whether a column is that of the count of a `#` variable, by the `$` before its name.

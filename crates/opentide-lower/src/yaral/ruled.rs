@@ -36,7 +36,12 @@
 //! for which the joined rows are tested (`whole::says_values`), that the filters of the zero values are the right ones
 //! (`ordinary::zeros_right`), and that the columns of the placeholders have a value on each row
 //! (`handing::has_values`). Of the world ([`is_fed`], [`is_grouped`]): what the source gives,
-//! how large it is, and the types of the fields.
+//! how large it is, the types of the fields, and that the end of each window is a time that fits
+//! ([`ends_fit`]).
+//!
+//! That the inputs of the joins are the variables of the query is proved (`yaral::read_vars`), where
+//! no `in` looks in a list that reads something (`read_vars::lists_plain`), and that each joined row
+//! has the ends of its window too (`yaral::own_ends`).
 //!
 //! What was one and is proved: no event is taken for one that may be absent where `condition` asks
 //! for one of each variable (`started::asks_each`, asked of the query), no box for windows without events stands beside the groups of a
@@ -50,6 +55,7 @@ use opentide_semantics::env::{Scope, Tuple};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
+use opentide_semantics::text::fits;
 use opentide_semantics::value::{Record, Text, Value};
 use opentide_yaral::reading::{Part, Query, Window as Matched};
 use vstd::prelude::*;
@@ -74,32 +80,36 @@ use super::fed::{
     Fed, feeds, input_right, lemma_source_stored, names_right, own_of_feds, source_right,
     source_stored,
 };
-use super::fits::proved_in;
-use super::group_row::{comes_before, in_turn};
+use super::fits::{grows, input_grows, proved_in};
+use super::group_row::{comes_before, in_turn, lemma_before_on, lemma_steps_before};
 use super::grouped::Aim;
-use super::grouping::{are_keys, are_said};
+use super::grouping::{are_keys, are_said, has_bounds};
 use super::handing::{has_values, is_put, lemma_given_apart, lemma_put_placed};
-use super::joint::named_apart;
+use super::joins::{events_at, may_time};
+use super::joint::{named_apart, rows_apart};
 use super::kept_once::are_kept_ids;
 use super::lines::{Steps, are_lines, columns_of, steps_through};
-use super::linked::{Chained, Said, all_told, given_apart, held_of, inputs_at, placed};
+use super::linked::{Chained, Said, all_told, given_apart, held_of, input_at, inputs_at, placed};
+use super::match_held::{is_valued, lemma_joined_from, lemma_valued, lists_names};
 use super::meaning::stages::conditions::may_lack;
 use super::meaning::stages::copies::groups_read;
 use super::meaning::stages::data::Source;
-use super::meaning::stages::events::{Ctx as Pages, Member, Picks};
-use super::meaning::stages::groups::{Group, Span, keeps, spans_of, window_of};
+use super::meaning::stages::events::{Ctx as Pages, Member, Picks, joined};
+use super::meaning::stages::groups::{Group, Span, keeps, spans, spans_of, window_of};
 use super::meaning::stages::reads::{match_by, variables};
 use super::members::{options_of, row_of_member};
 use super::ordinary::{
     Made as Lines, inputs_right, lines_ready, made_right, ordinary_lines, paned_else, rows_fit,
     zeros_right,
 };
+use super::own_ends::{lemma_joined_ends, lemma_lone_ends};
 use super::paired::{spine, vars_of};
 use super::plans::{are_behind, are_steps, has_copies};
 use super::query::{Read, Window, has_joins};
+use super::read_vars::{lemma_all_vars, lists_plain};
 use super::row_keys::{
-    is_of_some, lemma_group_reads, lemma_keys_first, lemma_windows_alike, read_members,
-    totals_read, values_of, windows_alike,
+    is_of, is_of_some, lemma_group_reads, lemma_keys_first, lemma_windows_alike, read_matches,
+    read_members, reads_match, reads_member, totals_read, values_of, windows_alike,
 };
 use super::single::{
     lemma_lone_events, lemma_lone_windows, lone_all_given, lone_all_own, lone_given, lone_in,
@@ -116,10 +126,12 @@ use super::tied::{
     are_chained, are_named, are_tied, fed_with, feds_made, lemma_feds_made, lemma_query_made,
     lemma_rows_read,
 };
-use super::whole::{Joining, Made, Whole, are_events_of, is_plan_of, joins_plainly, says_values};
+use super::whole::{
+    Joining, Made, Whole, are_events_of, is_plan_of, joins_plainly, reads_time, says_values,
+};
 use super::windowed::any_row;
 use super::zero::zeros_listed;
-use crate::form::Term;
+use crate::form::{Aggregate, Term};
 use crate::made::says_plan;
 use crate::told::rows::within;
 use opentide_core::ByteSpan;
@@ -223,7 +235,6 @@ pub(super) open spec fn lines_fed(
     &&& forall|a: int| 0 <= a < feds.len() ==> has_values(#[trigger] feds[a])
     &&& zeros_right(lines, ctx, join.chain, vars, feds, f.zeros)
     &&& inputs_stored(lines, join.l, ctx, keep, join.chain, vars, feds)
-    &&& vars.to_set() == variables(ctx.query).to_set()
 }
 
 /// Whether that is what the source gives for the one input of a query, whose events have a time.
@@ -275,7 +286,6 @@ pub(super) open spec fn is_fed_joined(
             vars,
             options_of(ctx, keeps(ctx, Some(sp))),
         ).contains(q) ==> all_given(ctx, q)
-    &&& vars.to_set() == variables(ctx.query).to_set()
     &&& inputs_stored(lines, join.l, ctx, any_row(), join.chain, vars, feds)
     &&& paned_else(join.l, join.chain, window, w, f.s, ctx, asked, f.lie, join.links, feds, f.panes)
     &&& f.x.held == held_of(join.l, feds)
@@ -300,9 +310,78 @@ pub(super) ghost struct Grouped {
     pub aims: Seq<Aim>,
 }
 
-/// Whether each joined row reads what the pages ask of its events (`row_keys::reads_member`), and the
+/// Whether the end of each window is a time that fits, as the code asks of it where it adds the
+/// length of a block to its start.
+pub(super) open spec fn ends_fit(ctx: Pages) -> bool {
+    forall|span: Option<Span>| #[trigger]
+        spans(ctx).contains(span) ==> (span matches Some(sp) ==> fits(sp.end))
+}
+
+/// Whether the aggregates read what they do (`row_keys::totals_read`) whichever keys the code made.
+pub(super) open spec fn totals_all(
+    steps: Steps,
+    of: Lowering,
+    last: Lowering,
+    bounds: Option<(int, super::query::WindowKind, int)>,
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    keys: Seq<(String, Term)>,
+    made: Seq<Aggregate>,
+    aims: Seq<Aim>,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+) -> bool {
+    forall|by: Seq<(String, Term)>| #[trigger]
+        are_keys(of, keys, bounds, by) && are_said(by) ==> totals_read(
+            steps,
+            last,
+            ctx,
+            m,
+            w,
+            at,
+            by,
+            made,
+            aims,
+            own,
+        )
+}
+
+/// Whether the whole `group` does (`entire::group_reads`).
+spec fn groups_all(
+    steps: Steps,
+    of: Lowering,
+    last: Lowering,
+    bounds: Option<(int, super::query::WindowKind, int)>,
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    keys: Seq<(String, Term)>,
+    made: Seq<Aggregate>,
+    aims: Seq<Aim>,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+) -> bool {
+    forall|by: Seq<(String, Term)>| #[trigger]
+        are_keys(of, keys, bounds, by) && are_said(by) ==> group_reads(
+            steps,
+            last,
+            ctx,
+            m,
+            w,
+            at,
+            by,
+            made,
+            aims,
+            own,
+            values_of(ctx, own),
+            is_of_some(ctx, own),
+        )
+}
+
+/// Whether each joined row reads what `match` asks of its events (`row_keys::reads_match`), and the
 /// aggregates read what the pages read of the events (`row_keys::totals_read`). That the keys do is
-/// then proved (`entire::group_reads`, [`lemma_grouped_so`]).
+/// then proved (`entire::group_reads`, [`lemma_by_keys`]).
 pub(super) open spec fn is_grouped(
     g: Grouped,
     f: Given,
@@ -317,33 +396,33 @@ pub(super) open spec fn is_grouped(
 ) -> bool {
     &&& in_turn(ctx.query.outcome@, g.m)
     &&& made.by || g.m == ctx.query.outcome@.len()
-    &&& read_members(
+    &&& read_matches(
         Lowering { rows: false, ..made.first },
-        of.l,
-        of.bounds->0,
         ctx,
         w,
         at,
         own_of(f, ctx, lines, join),
     )
-    &&& forall|by: Seq<(String, Term)>| #[trigger]
-        are_keys(of.l, made.keys, of.bounds, by) && are_said(by) ==> totals_read(
-            steps,
-            made.last,
-            ctx,
-            g.m,
-            w,
-            at,
-            by,
-            made.outcomes.aggregates@ + of.counts,
-            g.aims,
-            own_of(f, ctx, lines, join),
-        )
+    &&& ends_fit(ctx)
+    &&& totals_all(
+        steps,
+        of.l,
+        made.last,
+        of.bounds,
+        ctx,
+        g.m,
+        w,
+        at,
+        made.keys,
+        made.outcomes.aggregates@ + of.counts,
+        g.aims,
+        own_of(f, ctx, lines, join),
+    )
 }
 
-/// So the `group` reads what the pages read of the events.
+/// The keys of such a rule are those of its `match`.
 #[verifier::spinoff_prover]
-proof fn lemma_grouped_so<'a, 's, 'p>(
+proof fn lemma_asked_keys<'a, 's, 'p>(
     before: Lowering<'a, 's>,
     of: Whole<'a, 's>,
     made: Made<'a, 's>,
@@ -353,31 +432,60 @@ proof fn lemma_grouped_so<'a, 's, 'p>(
     asked: Matched,
     w: World,
     at: Scope,
-    steps: Steps<'a, 's>,
-    lines: Lines<'a, 's, 'p>,
-    join: Joining<'a, 's, 'p>,
-    f: Given,
-    g: Grouped,
 )
     requires
         is_asked(before, of, made, j, ctx, read, asked, w, at),
-        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
     ensures
-        forall|by: Seq<(String, Term)>| #[trigger]
-            are_keys(of.l, made.keys, of.bounds, by) && are_said(by) ==> group_reads(
-                steps,
-                made.last,
-                ctx,
-                g.m,
-                w,
-                at,
-                by,
-                made.outcomes.aggregates@ + of.counts,
-                g.aims,
-                own_of(f, ctx, lines, join),
-                values_of(ctx, own_of(f, ctx, lines, join)),
-                is_of_some(ctx, own_of(f, ctx, lines, join)),
-            ),
+        super::row_keys::keys_first(Lowering { rows: false, ..made.first }, ctx.query, made.keys),
+        0 < match_by(ctx.query).len() == made.keys.len(),
+        !made.first.search,
+        of.bounds matches Some((_, kind, _)) && (kind is Tumbling || kind is Hop),
+        window_of(ctx.query) matches Some(asked) && (asked.kind is Tumbling || asked.kind is Hop)
+            && asked.seconds is Some,
+        names_apart(ctx.query),
+        w.env == ctx.base.env,
+{
+    hide(is_fed_so);
+    hide(lists_plain);
+    hide(starts_plainly);
+    hide(ordinary_lines);
+    hide(reads_time);
+    hide(super::row_keys::keys_first);
+    lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);
+    lemma_groups(before, ctx.query, made.first, read);
+    lemma_keys_first(before, ctx.query, made.first, read);
+}
+
+/// The keys and the aggregates of a `group` read what they do whichever keys the code made.
+#[verifier::spinoff_prover]
+proof fn lemma_by_keys(
+    steps: Steps,
+    l: Lowering,
+    of: Lowering,
+    last: Lowering,
+    bounds: Option<(int, super::query::WindowKind, int)>,
+    ctx: Pages,
+    m: int,
+    w: World,
+    at: Scope,
+    keys: Seq<(String, Term)>,
+    made: Seq<Aggregate>,
+    aims: Seq<Aim>,
+    own: spec_fn(Option<Span>) -> spec_fn(Tuple, Member) -> bool,
+)
+    requires
+        super::row_keys::keys_first(l, ctx.query, keys),
+        !l.search,
+        0 < match_by(ctx.query).len() == keys.len(),
+        bounds matches Some((_, kind, _)) && (kind is Tumbling || kind is Hop),
+        window_of(ctx.query) is Some,
+        names_apart(ctx.query),
+        w.env == ctx.base.env,
+        read_members(l, of, bounds->0, ctx, w, at, own),
+        windows_alike(ctx),
+        totals_all(steps, of, last, bounds, ctx, m, w, at, keys, made, aims, own),
+    ensures
+        groups_all(steps, of, last, bounds, ctx, m, w, at, keys, made, aims, own),
 {
     hide(are_keys);
     hide(are_said);
@@ -385,48 +493,65 @@ proof fn lemma_grouped_so<'a, 's, 'p>(
     hide(group_reads);
     hide(read_members);
     hide(windows_alike);
-    hide(own_of);
-    hide(is_fed_so);
+    hide(names_apart);
+    hide(values_of);
+    hide(is_of_some);
     hide(super::row_keys::keys_first);
-    lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);
-    lemma_groups(before, ctx.query, made.first, read);
-    lemma_keys_first(before, ctx.query, made.first, read);
-    lemma_windows_alike(ctx);
-    let own = own_of(f, ctx, lines, join);
-    let l = Lowering { rows: false, ..made.first };
-    let all = made.outcomes.aggregates@ + of.counts;
     assert forall|by: Seq<(String, Term)>| #[trigger]
-        are_keys(of.l, made.keys, of.bounds, by) && are_said(by) implies group_reads(
+        are_keys(of, keys, bounds, by) && are_said(by) implies group_reads(
         steps,
-        made.last,
+        last,
         ctx,
-        g.m,
+        m,
         w,
         at,
         by,
-        all,
-        g.aims,
+        made,
+        aims,
         own,
         values_of(ctx, own),
         is_of_some(ctx, own),
     ) by {
-        lemma_group_reads(
+        assert(bounds == Some(bounds->0));
+        lemma_group_reads(steps, l, of, last, bounds->0, ctx, m, w, at, keys, by, made, aims, own);
+    }
+}
+
+/// What is asked of the aggregates.
+proof fn lemma_grouped_totals(
+    g: Grouped,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+    ensures
+        totals_all(
             steps,
-            l,
             of.l,
             made.last,
-            of.bounds->0,
+            of.bounds,
             ctx,
             g.m,
             w,
             at,
             made.keys,
-            by,
-            all,
+            made.outcomes.aggregates@ + of.counts,
             g.aims,
-            own,
-        );
-    }
+            own_of(f, ctx, lines, join),
+        ),
+{
+    hide(totals_all);
+    hide(own_of);
+    hide(read_matches);
+    hide(ends_fit);
 }
 
 /// Each input has a placeholder by a line of its own, as the lines of the query are.
@@ -594,6 +719,9 @@ proof fn lemma_lone_joined(
 )
     requires
         are_tied(of, made, ctx.query, steps, parts, lines, join),
+        starts_plainly(ctx.query),
+        joins_some(ctx.query),
+        lists_plain(ctx.query),
         join.links.len() == 1,
         lines_fed(f, ctx, keep, lines, join),
     ensures
@@ -610,6 +738,7 @@ proof fn lemma_lone_joined(
         of.from == join.links[0].plan,
 {
     lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_all_vars(ctx.query, lines, join);
     assert(feds_made(lines, ctx, join, f.given).len() == f.given.len());
     lemma_inputs_stored(
         lines,
@@ -641,6 +770,9 @@ proof fn lemma_joins_fed(
 )
     requires
         are_tied(of, made, ctx.query, steps, parts, lines, join),
+        starts_plainly(ctx.query),
+        joins_some(ctx.query),
+        lists_plain(ctx.query),
         plain_lines(ctx.query),
         names_plain(ctx.query),
         made.window == Some(window),
@@ -667,6 +799,7 @@ proof fn lemma_joins_fed(
         0 <= f.k < join.links.len() && f.panes[f.k] is Some,
 {
     lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_all_vars(ctx.query, lines, join);
     lemma_inputs_stored(
         lines,
         join.l,
@@ -754,6 +887,7 @@ pub(super) open spec fn is_asked<'a, 's, 'p>(
     &&& starts_plainly(ctx.query)
     &&& joins_some(ctx.query)
     &&& names_plain(ctx.query)
+    &&& lists_plain(ctx.query)
     &&& names_apart(ctx.query)
     &&& match_by(ctx.query).len() > 0
     &&& match_by(ctx.query)[0].is is Variable
@@ -953,6 +1087,674 @@ proof fn lemma_tied_read<'a, 's, 'p>(
 {
 }
 
+/// The inputs of the joins read what they did before `outcome`.
+#[verifier::spinoff_prover]
+proof fn lemma_sources_stay(first: Lowering, last: Lowering, then: Lowering)
+    requires
+        comes_before(first, last),
+        grows(last, then),
+    ensures
+        then.inputs@.len() == first.inputs@.len(),
+        forall|i: int|
+            0 <= i < first.inputs@.len() ==> (#[trigger] then.inputs@[i]).source
+                == first.inputs@[i].source,
+{
+    let mid = Lowering { defined: first.defined, ..last };
+    assert forall|i: int| 0 <= i < first.inputs@.len() implies (#[trigger] then.inputs@[i]).source
+        == first.inputs@[i].source by {
+        assert(input_grows(first.inputs@[i], mid.inputs@[i]));
+        assert(input_grows(last.inputs@[i], then.inputs@[i]));
+    }
+}
+
+/// So the input that the ends of a window are read of is one of events or detections, as some
+/// input is and none is of a stage.
+#[verifier::spinoff_prover]
+proof fn lemma_first_timed(first: Lowering, last: Lowering, then: Lowering, of: int)
+    requires
+        timed_unsplit(first),
+        comes_before(first, last),
+        grows(last, then),
+        reads_time(then, of),
+    ensures
+        events_at(then, of),
+{
+    hide(comes_before);
+    hide(grows);
+    lemma_sources_stay(first, last, then);
+    let any = choose|i: int| #[trigger] events_at(first, i);
+    assert(then.inputs@[any].source == first.inputs@[any].source);
+    assert(events_at(then, any));
+    assert(may_time(then, of));
+    assert(then.inputs@[of].source == first.inputs@[of].source);
+}
+
+/// What an ordinary rule with a window says of the input that its ends are read of.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_first<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    w: World,
+    at: Scope,
+)
+    requires
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
+    ensures
+        of.bounds matches Some((first, kind, seconds)) && reads_time(of.l, first) && kind == (
+        made.window->0).kind && seconds == (made.window->0).seconds,
+        (made.window->0).kind is Hop ==> asked.kind is Hop,
+        timed_unsplit(made.first),
+        starts_plainly(ctx.query),
+        joins_some(ctx.query),
+        lists_plain(ctx.query),
+{
+    hide(is_fed_so);
+    hide(lists_plain);
+    hide(starts_plainly);
+    hide(timed_unsplit);
+    hide(ordinary_lines);
+    hide(plain_query);
+    hide(reads_time);
+    lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);
+    lemma_groups(before, ctx.query, made.first, read);
+}
+
+/// What the lowering made of the lines says of it.
+#[verifier::spinoff_prover]
+proof fn lemma_tied_first(
+    of: Whole,
+    made: Made,
+    query: Query,
+    steps: Steps,
+    parts: Seq<Part>,
+    lines: Lines,
+    join: Joining,
+    first: int,
+) -> (k: int)
+    requires
+        are_tied(of, made, query, steps, parts, lines, join),
+        timed_unsplit(made.first),
+        reads_time(of.l, first),
+        joins_each(join),
+    ensures
+        of.l.inputs == join.l.inputs,
+        0 <= k < join.chain.len(),
+        join.chain[k].0 == first,
+        events_at(join.l, first),
+{
+    let n = query.outcome@.len() as int;
+    lemma_steps_before(steps, query.outcome@, made.by, made.grouped, 0, n);
+    lemma_before_on(made.first, steps.at[n], made.last);
+    assert(reads_time(join.l, first)) by {
+        assert forall|i: int|
+            0 <= i < join.l.inputs@.len() && #[trigger] events_at(join.l, i) implies may_time(
+            join.l,
+            first,
+        ) by {
+            assert(events_at(of.l, i));
+        }
+    }
+    lemma_first_timed(made.first, made.last, join.l, first);
+    assert(super::stood::is_joined(join.chain, first as usize));
+    choose|k: int| 0 <= k < join.chain.len() && (#[trigger] join.chain[k]).0 == first
+}
+
+/// Each joined row of a window has its ends in the columns that the group reads.
+#[verifier::spinoff_prover]
+proof fn lemma_joined_row_ends(
+    last: Lowering,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+    k: int,
+    here: Scope,
+    t: Tuple,
+    sp: Span,
+    m: Member,
+)
+    requires
+        window.kind is Hop ==> asked.kind is Hop,
+        last.inputs == join.l.inputs,
+        1 < join.links.len() == join.chain.len(),
+        join.l.inputs@.len() > 1,
+        0 <= k < join.chain.len(),
+        events_at(join.l, join.chain[k].0 as int),
+        is_fed_joined(f, ctx, w, asked, window, lines, join),
+        vars_of(join.links).no_duplicates(),
+        named_apart(inputs_at(join.l, join.chain)),
+        rows_apart(
+            inputs_at(join.l, join.chain),
+            all_panes(feds_made(lines, ctx, join, f.given), f.panes),
+        ),
+        spans_of(ctx, asked).contains(sp),
+        fits(sp.end),
+        own_of(f, ctx, lines, join)(Some(sp))(t, m),
+        t.row == here.row,
+    ensures
+        has_bounds(last, join.chain[k].0 as int, window.kind, window.seconds as int, w, here, sp),
+{
+    hide(inputs_stored);
+    hide(zeros_right);
+    hide(all_told);
+    hide(has_values);
+    hide(all_given);
+    hide(has_bounds);
+    hide(rows_apart);
+    hide(named_apart);
+    hide(given_apart);
+    hide(own_in);
+    let feds = feds_made(lines, ctx, join, f.given);
+    assert(feds[k].reads.input == input_at(join.l, join.chain, k));
+    lemma_joined_ends(
+        last,
+        join.l,
+        join.chain,
+        vars_of(join.links),
+        feds,
+        f.panes,
+        f.lie,
+        join.chain[k].0 as int,
+        window,
+        ctx,
+        asked,
+        w,
+        here,
+        t,
+        sp,
+        m,
+        k,
+    );
+}
+
+/// The same of a rule with one input.
+#[verifier::spinoff_prover]
+proof fn lemma_lone_row_ends(
+    last: Lowering,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+    first: int,
+    here: Scope,
+    t: Tuple,
+    sp: Span,
+    m: Member,
+)
+    requires
+        window.kind is Hop ==> asked.kind is Hop,
+        last.inputs@.len() == 1,
+        join.links.len() == 1,
+        is_fed_lone(f, ctx, w, asked, window, lines, join),
+        spans_of(ctx, asked).contains(sp),
+        fits(sp.end),
+        own_of(f, ctx, lines, join)(Some(sp))(t, m),
+        t.row == here.row,
+    ensures
+        has_bounds(last, first, window.kind, window.seconds as int, w, here, sp),
+{
+    hide(lines_fed);
+    hide(all_given);
+    hide(has_bounds);
+    hide(lone_in);
+    let feds = feds_made(lines, ctx, join, f.given);
+    lemma_lone_ends(
+        last,
+        vars_of(join.links),
+        feds[0],
+        f.lie,
+        first,
+        window,
+        ctx,
+        asked,
+        w,
+        here,
+        t,
+        sp,
+        m,
+    );
+}
+
+/// The events of each window are given what the lines read of them.
+#[verifier::spinoff_prover]
+proof fn lemma_window_given(
+    f: Given,
+    ctx: Pages,
+    w: World,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+    sp: Span,
+    q: Picks,
+)
+    requires
+        is_fed(f, ctx, w, asked, window, lines, join),
+        spans_of(ctx, asked).contains(sp),
+        all_picks(vars_of(join.links), options_of(ctx, keeps(ctx, Some(sp)))).contains(q),
+    ensures
+        all_given(ctx, q),
+{
+    hide(inputs_stored);
+    hide(lines_fed);
+    hide(zeros_right);
+    hide(all_told);
+    hide(has_values);
+    hide(all_given);
+    hide(paned_else);
+}
+
+/// So the events of a joined row have a value of each thing of `match`.
+#[verifier::spinoff_prover]
+proof fn lemma_row_valued(
+    f: Given,
+    ctx: Pages,
+    w: World,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+    sp: Span,
+    m: Member,
+)
+    requires
+        is_fed(f, ctx, w, asked, window, lines, join),
+        spans_of(ctx, asked).contains(sp),
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        plain_lines(ctx.query),
+        starts_plainly(ctx.query),
+        vars_of(join.links).no_duplicates(),
+        vars_of(join.links).to_set() == variables(ctx.query).to_set(),
+        joined(ctx, keeps(ctx, Some(sp))).contains(m),
+        lists_names(ctx.query) || is_valued(ctx, Some(sp), m),
+    ensures
+        is_valued(ctx, Some(sp), m),
+{
+    hide(is_fed);
+    hide(is_valued);
+    hide(all_given);
+    hide(plain_lines);
+    hide(starts_plainly);
+    lemma_joined_from(ctx, keeps(ctx, Some(sp)), vars_of(join.links), m);
+    lemma_window_given(f, ctx, w, asked, window, lines, join, sp, m.picks);
+    if lists_names(ctx.query) {
+        lemma_valued(ctx, Some(sp), m);
+    }
+}
+
+/// What tells the inputs of the joins and their rows apart.
+#[verifier::spinoff_prover]
+proof fn lemma_told_apart(
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        plain_lines(ctx.query),
+        names_plain(ctx.query),
+        made.window == Some(window),
+        is_fed_joined(f, ctx, w, asked, window, lines, join),
+        1 < join.links.len(),
+    ensures
+        vars_of(join.links).no_duplicates(),
+        named_apart(inputs_at(join.l, join.chain)),
+        rows_apart(
+            inputs_at(join.l, join.chain),
+            all_panes(feds_made(lines, ctx, join, f.given), f.panes),
+        ),
+        join.l.inputs@.len() > 1,
+{
+    hide(inputs_stored);
+    hide(zeros_right);
+    hide(paned_else);
+    hide(all_given);
+    lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_all_joined(ctx, lines, join, f.given);
+    super::by_window::lemma_told_shape(
+        join.l,
+        lines.last,
+        window,
+        join.chain,
+        w,
+        f.s,
+        f.x,
+        join.links,
+        all_panes(feds_made(lines, ctx, join, f.given), f.panes),
+    );
+}
+
+/// Each joined row of a window has its ends in the columns that the group reads, and its events a
+/// value of each thing of `match`.
+#[verifier::spinoff_prover]
+proof fn lemma_ends_read<'a, 's, 'p>(
+    before: Lowering<'a, 's>,
+    of: Whole<'a, 's>,
+    made: Made<'a, 's>,
+    j: formal::Json,
+    ctx: Pages,
+    read: Read<'p>,
+    asked: Matched,
+    w: World,
+    at: Scope,
+    steps: Steps<'a, 's>,
+    parts: Seq<Part>,
+    lines: Lines<'a, 's, 'p>,
+    join: Joining<'a, 's, 'p>,
+    f: Given,
+    g: Grouped,
+)
+    requires
+        is_asked(before, of, made, j, ctx, read, asked, w, at),
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+        is_fed(f, ctx, w, asked, made.window->0, lines, join),
+    ensures
+        read_members(
+            Lowering { rows: false, ..made.first },
+            of.l,
+            of.bounds->0,
+            ctx,
+            w,
+            at,
+            own_of(f, ctx, lines, join),
+        ),
+{
+    hide(reads_match);
+    hide(has_bounds);
+    hide(is_grouped);
+    hide(read_matches);
+    hide(read_members);
+    hide(is_fed);
+    hide(ends_fit);
+    hide(reads_member);
+    hide(is_of);
+    hide(reads_time);
+    hide(timed_unsplit);
+    hide(rows_apart);
+    hide(named_apart);
+    hide(is_valued);
+    hide(is_asked);
+    hide(are_tied);
+    hide(is_fed_joined);
+    hide(is_fed_lone);
+    hide(totals_read);
+    hide(starts_plainly);
+    hide(plain_query);
+    hide(ordinary_lines);
+    hide(lists_plain);
+    hide(own_of);
+    let window = made.window->0;
+    let own = own_of(f, ctx, lines, join);
+    lemma_asked_window(before, of, made, j, ctx, read, asked, w, at);
+    lemma_asked_first(before, of, made, j, ctx, read, asked, w, at);
+    lemma_asked_lines(before, of, made, j, ctx, read, asked, w, at);
+    assert(plain_lines(ctx.query)) by {
+        reveal(plain_query);
+    }
+    lemma_row_shape(of, made, steps, parts, ctx, lines, join);
+    let first = (of.bounds->0).0;
+    let k = lemma_tied_first(of, made, ctx.query, steps, parts, lines, join, first);
+    if join.links.len() > 1 {
+        assert(is_fed_joined(f, ctx, w, asked, window, lines, join)) by {
+            reveal(is_fed);
+        }
+        lemma_told_apart(of, made, steps, parts, f, ctx, w, asked, window, lines, join);
+    }
+    lemma_grouped_rows(g, f, ctx, w, at, of, made, steps, lines, join);
+    assert(of.bounds->0 == (first, window.kind, window.seconds as int));
+    lemma_rows_read_all(
+        Lowering { rows: false, ..made.first },
+        of.l,
+        f,
+        ctx,
+        w,
+        at,
+        asked,
+        window,
+        lines,
+        join,
+        first,
+        k,
+    );
+}
+
+/// Each joined row reads what [`lemma_row_reads`] says of one.
+#[verifier::spinoff_prover]
+proof fn lemma_rows_read_all(
+    l: Lowering,
+    last: Lowering,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+    first: int,
+    k: int,
+)
+    requires
+        read_matches(l, ctx, w, at, own_of(f, ctx, lines, join)),
+        ends_fit(ctx),
+        window_of(ctx.query) == Some(asked),
+        window.kind is Hop ==> asked.kind is Hop,
+        last.inputs == join.l.inputs,
+        0 < join.links.len() == join.chain.len(),
+        join.links.len() == 1 ==> last.inputs@.len() == 1,
+        0 <= k < join.chain.len(),
+        join.chain[k].0 == first,
+        events_at(join.l, first),
+        is_fed(f, ctx, w, asked, window, lines, join),
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        plain_lines(ctx.query),
+        starts_plainly(ctx.query),
+        vars_of(join.links).no_duplicates(),
+        vars_of(join.links).to_set() == variables(ctx.query).to_set(),
+        1 < join.links.len() ==> join.l.inputs@.len() > 1 && named_apart(
+            inputs_at(join.l, join.chain),
+        ) && rows_apart(
+            inputs_at(join.l, join.chain),
+            all_panes(feds_made(lines, ctx, join, f.given), f.panes),
+        ),
+    ensures
+        read_members(
+            l,
+            last,
+            (first, window.kind, window.seconds as int),
+            ctx,
+            w,
+            at,
+            own_of(f, ctx, lines, join),
+        ),
+{
+    hide(reads_match);
+    hide(reads_member);
+    hide(is_of);
+    hide(is_fed);
+    hide(ends_fit);
+    hide(own_of);
+    hide(rows_apart);
+    hide(named_apart);
+    hide(starts_plainly);
+    hide(plain_lines);
+    let own = own_of(f, ctx, lines, join);
+    assert forall|here: Scope, span: Option<Span>, m: Member|
+        within(here, at) && #[trigger] is_of(ctx, own, here.row, span, m) implies reads_member(
+        l,
+        last,
+        (first, window.kind, window.seconds as int),
+        ctx,
+        w,
+        here,
+        span,
+        m,
+    ) by {
+        assert(reads_match(l, ctx, w, here, span, m));
+        lemma_row_reads(l, last, f, ctx, w, asked, window, lines, join, first, k, here, span, m);
+    }
+}
+
+/// What is asked of the rows that the `group` reads.
+proof fn lemma_grouped_rows(
+    g: Grouped,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    at: Scope,
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        is_grouped(g, f, ctx, w, at, of, made, steps, lines, join),
+    ensures
+        read_matches(
+            Lowering { rows: false, ..made.first },
+            ctx,
+            w,
+            at,
+            own_of(f, ctx, lines, join),
+        ),
+        ends_fit(ctx),
+{
+    hide(totals_all);
+    hide(in_turn);
+    hide(own_of);
+    hide(read_matches);
+    hide(ends_fit);
+}
+
+/// One joined row of a window has its ends, and its events a value of each thing of `match`.
+#[verifier::spinoff_prover]
+proof fn lemma_row_reads(
+    l: Lowering,
+    last: Lowering,
+    f: Given,
+    ctx: Pages,
+    w: World,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+    first: int,
+    k: int,
+    here: Scope,
+    span: Option<Span>,
+    m: Member,
+)
+    requires
+        reads_match(l, ctx, w, here, span, m),
+        is_of(ctx, own_of(f, ctx, lines, join), here.row, span, m),
+        ends_fit(ctx),
+        window_of(ctx.query) == Some(asked),
+        window.kind is Hop ==> asked.kind is Hop,
+        last.inputs == join.l.inputs,
+        0 < join.links.len() == join.chain.len(),
+        join.links.len() == 1 ==> last.inputs@.len() == 1,
+        0 <= k < join.chain.len(),
+        join.chain[k].0 == first,
+        events_at(join.l, first),
+        is_fed(f, ctx, w, asked, window, lines, join),
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        plain_lines(ctx.query),
+        starts_plainly(ctx.query),
+        vars_of(join.links).no_duplicates(),
+        vars_of(join.links).to_set() == variables(ctx.query).to_set(),
+        1 < join.links.len() ==> join.l.inputs@.len() > 1 && named_apart(
+            inputs_at(join.l, join.chain),
+        ) && rows_apart(
+            inputs_at(join.l, join.chain),
+            all_panes(feds_made(lines, ctx, join, f.given), f.panes),
+        ),
+    ensures
+        reads_member(l, last, (first, window.kind, window.seconds as int), ctx, w, here, span, m),
+{
+    hide(reads_match);
+    hide(has_bounds);
+    hide(is_valued);
+    hide(is_fed_joined);
+    hide(is_fed_lone);
+    hide(starts_plainly);
+    hide(plain_lines);
+    hide(own_of);
+    hide(rows_apart);
+    hide(named_apart);
+    hide(joined);
+    hide(spans_of);
+    let own = own_of(f, ctx, lines, join);
+    let i = choose|i: int| 0 <= i < spans(ctx).len() && spans(ctx)[i] == span;
+    let sp = spans_of(ctx, asked)[i];
+    assert(span == Some(sp) && spans_of(ctx, asked).contains(sp));
+    let t = choose|t: Tuple| t.row == here.row && #[trigger] own(span)(t, m);
+    assert(lists_names(ctx.query) || is_valued(ctx, span, m)) by {
+        reveal(reads_match);
+    }
+    lemma_row_valued(f, ctx, w, asked, window, lines, join, sp, m);
+    if join.links.len() == 1 {
+        lemma_lone_row_ends(last, f, ctx, w, asked, window, lines, join, first, here, t, sp, m);
+    } else {
+        lemma_joined_row_ends(last, f, ctx, w, asked, window, lines, join, k, here, t, sp, m);
+    }
+}
+
+/// How many inputs the joins have, each once, and that they are of the variables of the query.
+#[verifier::spinoff_prover]
+proof fn lemma_row_shape(
+    of: Whole,
+    made: Made,
+    steps: Steps,
+    parts: Seq<Part>,
+    ctx: Pages,
+    lines: Lines,
+    join: Joining,
+)
+    requires
+        are_tied(of, made, ctx.query, steps, parts, lines, join),
+        starts_plainly(ctx.query),
+        joins_some(ctx.query),
+        lists_plain(ctx.query),
+    ensures
+        joins_each(join),
+        0 < join.links.len() == join.chain.len(),
+        join.links.len() == 1 ==> join.l.inputs@.len() == 1 && vars_of(join.links).no_duplicates(),
+        vars_of(join.links).to_set() == variables(ctx.query).to_set(),
+{
+    hide(lists_plain);
+    lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_all_vars(ctx.query, lines, join);
+}
+
+/// Whether each input is one of the joins.
+spec fn joins_each(join: Joining) -> bool {
+    forall|k: usize| k < join.l.inputs@.len() ==> #[trigger] super::stood::is_joined(join.chain, k)
+}
+
 /// The rows of an ordinary rule with a window are those of its meaning.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
@@ -1017,7 +1819,25 @@ pub(super) proof fn lemma_rule_rows<'a, 's, 'p>(
         lines,
         join,
     );
-    lemma_grouped_so(before, of, made, j, ctx, read, asked, w, at, steps, lines, join, f, g);
+    lemma_ends_read(before, of, made, j, ctx, read, asked, w, at, steps, parts, lines, join, f, g);
+    lemma_asked_keys(before, of, made, j, ctx, read, asked, w, at);
+    lemma_windows_alike(ctx);
+    lemma_grouped_totals(g, f, ctx, w, at, of, made, steps, lines, join);
+    lemma_by_keys(
+        steps,
+        Lowering { rows: false, ..made.first },
+        of.l,
+        made.last,
+        of.bounds,
+        ctx,
+        g.m,
+        w,
+        at,
+        made.keys,
+        made.outcomes.aggregates@ + of.counts,
+        g.aims,
+        own_of(f, ctx, lines, join),
+    );
     let own = own_of(f, ctx, lines, join);
     let (values, good) = (values_of(ctx, own), is_of_some(ctx, own));
     assert(super::joins::pivot_of(window.kind) is None);
@@ -1287,6 +2107,9 @@ proof fn lemma_joins_fed_all(
 )
     requires
         are_tied(of, made, ctx.query, steps, parts, lines, join),
+        starts_plainly(ctx.query),
+        joins_some(ctx.query),
+        lists_plain(ctx.query),
         plain_lines(ctx.query),
         names_plain(ctx.query),
         made.window is None,
@@ -1308,6 +2131,7 @@ proof fn lemma_joins_fed_all(
 {
     reveal(is_fed_all);
     lemma_tied_joins(of, made, ctx.query, steps, parts, lines, join);
+    lemma_all_vars(ctx.query, lines, join);
     lemma_inputs_stored(
         lines,
         join.l,
@@ -1368,6 +2192,7 @@ pub(super) open spec fn is_asked_all<'a, 's, 'p>(
     // The lowering, where its code is not proved.
     &&& joins_some(ctx.query)
     &&& names_plain(ctx.query)
+    &&& lists_plain(ctx.query)
     &&& !made.grouped
     &&& made.window is None
     &&& made.last.counts@.len() == 0
@@ -1590,6 +2415,9 @@ proof fn lemma_lone_detections<'a, 's, 'p>(
         plain_query(ctx),
         ordinary_lines(ctx.query),
         names_plain(ctx.query),
+        starts_plainly(ctx.query),
+        joins_some(ctx.query),
+        lists_plain(ctx.query),
         window_of(ctx.query) is None,
         in_turn(ctx.query.outcome@, 0),
         all_alone(ctx),
@@ -1656,6 +2484,9 @@ proof fn lemma_joined_detections<'a, 's, 'p>(
         plain_query(ctx),
         ordinary_lines(ctx.query),
         names_plain(ctx.query),
+        starts_plainly(ctx.query),
+        joins_some(ctx.query),
+        lists_plain(ctx.query),
         window_of(ctx.query) is None,
         in_turn(ctx.query.outcome@, 0),
         all_alone(ctx),
