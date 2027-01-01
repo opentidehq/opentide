@@ -311,7 +311,7 @@ pub(in crate::cql) proof fn lemma_shown_of_none(w: Worth, e: Env, read: Events, 
             assert(crate::cql::stages::read::aggregates::plain_in(read, f));
         },
         Worth::Latest(f) => {},
-        Worth::Count(_) => {},
+        Worth::Count(..) => {},
     }
 }
 
@@ -698,7 +698,9 @@ pub(in crate::cql) proof fn lemma_counted_list_flows(
             )) by {
                 if worths[i] is Count {
                     assert(said_by(worths[i])(g.env, read, mine[i]));
-                    assert(mine[i] is Int);
+                    assert(mine[i] is Int || mine[i] is Real) by {
+                        assert(said_by(worths[i])(g.env, read, mine[i]));
+                    }
                     reveal_with_fuel(one, 2);
                 }
             }
