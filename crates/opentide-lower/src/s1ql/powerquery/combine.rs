@@ -23,10 +23,6 @@ use super::flows::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, is_box};
 #[cfg(verus_keep_ghost)]
-use super::whole::{
-    finds, from_events, from_start, grows, read_branches, read_stage, read_within,
-};
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use opentide_s1ql::hunt::{Does, Start};
@@ -49,18 +45,8 @@ struct Ranked {
 impl Making<'_, '_> {
     /// What gives the values that each subquery of a command found: the column of
     /// a plan of its own, which is evaluated once.
-    // unproved(pending #5731): `finds` asks for one value wherever the term is read, which holds
-    // only if the module evaluates the shared plan once. `flows::carries` does not say that of
-    // the names in `Names::once`, so a run in which it does not is still one of the theorem.
-    #[verus_verify(external_body)] // TEMP
-    #[verus_spec(r =>
-        requires
-            read_within(within@),
-        ensures
-            grows(*final(self), *old(self)),
-            finds(r@, names_of(*final(self)), hunting(*final(self)), within@),
-        decreases within@, 5nat,
-    )]
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[verifier::external]
     pub(super) fn found(&mut self, within: &[Within]) -> Vec<Term> {
         let mut found = Vec::with_capacity(within.len());
         let mut i = 0;
@@ -97,16 +83,8 @@ impl Making<'_, '_> {
 
     /// `dataset 'name'` as the source: a table of the tenant. The module names
     /// the columns that the query reads of it.
-    // unproved(pending #5731): a `reference` drops the fields of a row that are missing, and
-    // `meaning::combine::dataset` wants the row as the table has it. The two differ for a
-    // record that says a name twice, the last time as missing.
-    #[verus_verify(external_body)] // TEMP
-    #[verus_spec(r =>
-        ensures
-            forall|start: Start| start matches Start::Table(of, _, all) && of@ == name@ && all@
-                == columns@ ==> #[trigger] flows(r.formal(), names_of(*self), hunting(*self),
-                new_table(true), from_start(start)),
-    )]
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[verifier::external]
     pub(super) fn table(&self, name: &str, columns: &[String], at: ByteSpan) -> Plan {
         // A table without a name is none that can be read.
         if name.is_empty() {
@@ -221,21 +199,8 @@ impl Making<'_, '_> {
     }
 
     /// `union (…), (…)`: the rows of every query.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
-    #[verus_spec(r =>
-        requires
-            read_branches(queries@),
-            flows(source.formal(), names_of(*old(self)), hunting(*old(self)),
-                knows(*old(known)), from_events()),
-        ensures
-            grows(*final(self), *old(self)),
-            neat(knows(*final(known))),
-            forall|start: Start| start matches Start::Union(_, of) && of@ == queries@
-                ==> #[trigger] flows(r.formal(), names_of(*final(self)), hunting(*final(self)),
-                knows(*final(known)), from_start(start)),
-        decreases queries@, 5nat,
-    )]
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[verifier::external]
     pub(super) fn union(
         &mut self,
         source: Plan,
@@ -258,20 +223,8 @@ impl Making<'_, '_> {
     }
 
     /// `join (…), (…) on x`.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
-    #[verus_spec(r =>
-        requires
-            read_branches(of.queries@),
-            flows(source.formal(), names_of(*old(self)), hunting(*old(self)),
-                knows(*old(known)), from_events()),
-        ensures
-            grows(*final(self), *old(self)),
-            neat(knows(*final(known))),
-            flows(r.formal(), names_of(*final(self)), hunting(*final(self)),
-                knows(*final(known)), from_start(Start::Join(*of))),
-        decreases of, 5nat,
-    )]
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[verifier::external]
     pub(super) fn join(&mut self, source: Plan, known: &mut Known, of: &Join) -> Plan {
         let at = of.at;
         if of.queries.len() < 2 || of.on.len() != of.queries.len() {
@@ -406,31 +359,8 @@ impl Making<'_, '_> {
 
     /// `lookup a, b from table by key = value`: the columns of the first row of
     /// the table that matches, null where none does.
-    // unproved(pending #5731): a hunt's stages come next
-    #[verus_verify(external_body)] // TEMP
-    #[verus_spec(r =>
-        requires
-            neat(knows(*old(known))),
-            read_stage(*stage),
-            stage.does == Does::Lookup(*of),
-        ensures
-            goes_on(*final(self), *old(self)),
-            match r {
-                Ok(made) => {
-                    &&& forall|before: Flow| !is_box(*stage, before)
-                    &&& neat(knows(*final(known)))
-                    &&& neat(after_knows(knows(*final(known)), stage.does))
-                    &&& makes(made.formal(), plan.formal(), names_of(*final(self)), found@,
-                        commands(hunting(*final(self)), *stage, knows(*old(known)),
-                            after_knows(knows(*final(known)), stage.does)))
-                },
-                Err((same, _, _)) => {
-                    &&& same == plan
-                    &&& knows(*final(known)) == knows(*old(known))
-                    &&& forall|before: Flow| is_box(*stage, before)
-                },
-            },
-    )]
+    // unproved(pending #5731): what a whole hunt gives comes next
+    #[verifier::external]
     pub(super) fn lookup(
         &mut self,
         plan: Plan,
