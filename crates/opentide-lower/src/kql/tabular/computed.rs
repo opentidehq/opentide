@@ -12,11 +12,11 @@ use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term};
+use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::applied_plan::is_whole_value;
 #[cfg(verus_keep_ghost)]
 use crate::kql::beside::lemma_found_has;
-use crate::kql::Kql;
 #[cfg(verus_keep_ghost)]
 use crate::kql::computed::{
     all_hidden, are_computed as meant_computed, as_list, hides_as, is_computed, lemma_as_list,
@@ -27,11 +27,11 @@ use crate::kql::computed_plan::{computed_values, is_listed, lemma_computed_stage
 #[cfg(verus_keep_ghost)]
 use crate::kql::cut::{keeps_so_many, written_count};
 #[cfg(verus_keep_ghost)]
-use crate::kql::meaning::tables::rows::has_column;
-#[cfg(verus_keep_ghost)]
 use crate::kql::frame::{known, lemma_one_more_term, walks_terms};
 #[cfg(verus_keep_ghost)]
 use crate::kql::meaning::found;
+#[cfg(verus_keep_ghost)]
+use crate::kql::meaning::tables::rows::has_column;
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::spread::{are_pairs, index_of, limit_of, list_of, makes, name_of};
@@ -527,11 +527,9 @@ impl Kql<'_> {
 mod tests {
     use opentide_core::ByteSpan;
 
-    use super::{as_hidden, whole_value};
+    use super::{are_computed_apart, as_hidden, whole_value};
     use crate::form::Plan;
-    use crate::kql::tree::{
-        Argument, Call, Expand, Expr, Gives, Item, Name, Reach, Says, Stands,
-    };
+    use crate::kql::tree::{Argument, Call, Expand, Expr, Gives, Item, Name, Reach, Says, Stands};
     use crate::kql::types::{Table, Type};
 
     fn expr(says: Says) -> Expr {
@@ -642,6 +640,14 @@ mod tests {
         let taken = [COLUMNS[0], COLUMNS[1], ("list::x", Type::Long)];
         assert!(!whole_value(&table(&taken, false), &of(member())));
         assert!(!whole_value(&table(&COLUMNS, true), &of(member())));
+    }
+
+    /// A column called as the one that a list would be set in keeps the list out of it.
+    #[test]
+    fn a_column_of_the_tables_is_not_set_over() {
+        assert!(are_computed_apart(&table(&COLUMNS, false), &of(member())));
+        let taken = [COLUMNS[0], ("list::x", Type::Long)];
+        assert!(!are_computed_apart(&table(&taken, false), &of(member())));
     }
 
     #[test]

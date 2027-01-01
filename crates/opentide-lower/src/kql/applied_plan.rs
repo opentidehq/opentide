@@ -21,14 +21,13 @@ use super::applied_where::{
     lemma_covered_apply, lemma_given_stays,
 };
 use super::computed::{
-    check_its_column_is_covered, check_its_names, covers_computed, holds_none, values_covered,
-    as_list, hidden_columns, hides_as, lemma_as_list, list_value, listed_table, reads_hidden,
+    as_list, check_its_column_is_covered, check_its_names, covers_computed, hidden_columns,
+    hides_as, holds_none, lemma_as_list, list_value, listed_table, reads_hidden, values_covered,
 };
 use super::computed_plan::{is_listed, lemma_listed_here};
 use super::extended::covers_extend;
 use super::extended::lemma_found_set;
 use super::frame::{covered as asks, had_room, holds as asks_a_bool};
-use super::meaning::{constant, type_of, written_here};
 use super::meaning::tables::at_row;
 use super::meaning::tables::expanded::{
     applied, expand_at, expand_of, expand_rows, expanded, expands, expansion, list_values,
@@ -42,6 +41,7 @@ use super::meaning::tables::on_row;
 use super::meaning::tables::rows::{has_column, set_column};
 use super::meaning::tables::shapes::{shape_applied, shape_step};
 use super::meaning::{Asked, Tabled, found, is_test, kept_as, plain, read};
+use super::meaning::{constant, type_of, written_here};
 use super::sorted::order_is_read;
 use super::sourced::lemma_map_read;
 use super::sourced::names_of_query;
@@ -51,8 +51,8 @@ use super::spread::{
 };
 use super::staged::{
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
-    covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, moves_on, runs, sees, stands,
-    walks_first, walks_stage_by, walks_stages, works,
+    covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, moves_on, runs, sees,
+    stands, walks_first, walks_stage_by, walks_stages, works,
 };
 use super::tree::{Argument, Does, Expand, Expr, Gives, Item, Says, Stage};
 use super::types::{Table, Type};
