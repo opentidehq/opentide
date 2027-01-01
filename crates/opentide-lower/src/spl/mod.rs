@@ -150,6 +150,8 @@ mod ranked_flow;
 mod ranked_said;
 mod ranked_share;
 #[cfg(verus_keep_ghost)]
+mod ranked_share_by;
+#[cfg(verus_keep_ghost)]
 mod ranked_share_said;
 mod read;
 #[cfg(verus_keep_ghost)]
