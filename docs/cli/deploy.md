@@ -92,7 +92,7 @@ A run reads only the rule files your commits changed, unless you pass `--all`, `
 
 | Flag | What it does |
 |------|--------------|
-| `--strategy` | Required, repeatable: `PREVIEW` or `RELEASE`. A status name such as `STAGING` is refused |
+| `--strategy` | Required, repeatable: `PREVIEW` or `RELEASE`. A status name such as `STAGING` is refused, and an empty value reads as no flag |
 | `--platform` | Deploy to one platform. Without it, every platform your workspace enables |
 | `--all` | Read every rule file, not only the changed ones |
 | `--uuid` | Read the rule with this `metadata.uuid` (repeatable, any letter case) |

@@ -68,7 +68,7 @@ A platform without a live check reports `supported: false`. See [Backtest](./bac
 | `--position <where>` | `search` (default) or `rule`: how to read a query file | offline |
 | `--queries <mode>` | Report rejected queries as `error` (default) or `warn` | offline |
 | `--strict` | Fail on warnings too | offline |
-| `--strategy <name>` | Only rules that a `PREVIEW` or `RELEASE` run deploys. Repeatable | live |
+| `--strategy <name>` | Only rules that a `PREVIEW` or `RELEASE` run deploys. Repeatable. An empty value is refused | live |
 | `--wide` | Ignore rule status, except `DISABLEMENT` and `DELETION` | live |
 | `--check-timeout <s>` | Seconds each query may wait on the tenant | live |
 
