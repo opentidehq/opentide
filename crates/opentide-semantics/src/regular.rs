@@ -3,9 +3,14 @@
 //! it takes. [`lemma_regular`] says that the definition of a pattern in `re2`
 //! reads the text so and matches so, which spares a proof about a written pattern
 //! both the reader and the order of matches.
+mod ends;
+mod reads;
+
 use vstd::prelude::*;
 
 use crate::pattern::alike;
+#[cfg(verus_keep_ghost)]
+use crate::pattern::fresh;
 use crate::text::{Asks, regex_matches};
 use crate::value::Text;
 use crate::words::{Case, Dialect};
@@ -69,7 +74,7 @@ pub open spec fn takes(of: Bit, case: Case, s: Text, from: int, to: int) -> bool
             &&& forall|k: int| from <= k < to ==> has(*one, case, #[trigger] s[k])
         },
         Bit::Either(rows) => exists|i: int|
-            0 <= i < rows.len() && #[trigger] take(rows[i], case, s, from, to),
+            0 <= i < rows.len() && take(#[trigger] rows[i], case, s, from, to),
         Bit::Maybe(row) => from == to || take(row, case, s, from, to),
         _ => to == from + 1 && has(of, case, s[from]),
     }
@@ -83,8 +88,14 @@ pub open spec fn take(of: Seq<Bit>, case: Case, s: Text, from: int, to: int) -> 
         0 <= from == to <= s.len()
     } else {
         exists|mid: int| #[trigger]
-            takes(of[0], case, s, from, mid) && take(of.skip(1), case, s, mid, to)
+            cut(mid) && takes(of[0], case, s, from, mid) && take(of.skip(1), case, s, mid, to)
     }
+}
+
+/// A place between two parts: what a proof names to say that [`take`] holds. A
+/// solver can't find the place by the recursive functions themselves.
+pub open spec fn cut(at: int) -> bool {
+    true
 }
 
 // How they are written.
@@ -225,7 +236,11 @@ pub proof fn lemma_regular(of: Seq<Bit>, case: Case, s: Text)
         (regex_matches(Dialect::Re2, row_text(of), "s"@, case, Asks::Whole, s)->0.len() > 0)
             == take(of, case, s, 0, s.len() as int),
 {
-    admit();
+    let text = row_text(of);
+    reads::lemma_read(of, case);
+    let tree = reads::row_tree(of, case);
+    ends::lemma_ends(of, case, s, fresh(0, 0));
+    reveal(regex_matches);
 }
 
 } // verus!
