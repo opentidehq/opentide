@@ -159,6 +159,23 @@ pub(in crate::kql) proof fn lemma_made_add(r: Term, args: Seq<Term>)
     }
 }
 
+/// A call of `subtract`.
+pub(in crate::kql) proof fn lemma_made_subtract(r: Term, args: Seq<Term>)
+    requires
+        r.formal() == call_json("subtract"@, each_written(args)),
+    ensures
+        made_call(r, means::Function::Subtract, args),
+{
+    each_reveal!();
+    lemma_calls("subtract"@, each_written(args));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == means::Function::Subtract
+        && crate::made::terms_say(each_written(args), xs)) by {
+        let deep = lemma_called(r.formal(), "subtract"@, each_written(args), x);
+        reveal(form::function_form);
+    }
+}
+
 /// A call of `multiply`.
 pub(in crate::kql) proof fn lemma_made_multiply(r: Term, args: Seq<Term>)
     requires

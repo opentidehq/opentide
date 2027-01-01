@@ -90,17 +90,23 @@ pub mod expanded;
 pub mod fields;
 pub mod filled;
 #[cfg(verus_keep_ghost)]
+pub mod firsts;
+#[cfg(verus_keep_ghost)]
 pub mod folded;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod joined;
 #[cfg(verus_keep_ghost)]
+pub mod keyed;
+#[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
 #[cfg(verus_keep_ghost)]
 pub mod met;
+#[cfg(verus_keep_ghost)]
+pub mod orders;
 #[cfg(verus_keep_ghost)]
 pub mod outcomes;
 #[cfg(verus_keep_ghost)]

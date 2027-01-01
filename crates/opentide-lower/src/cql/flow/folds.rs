@@ -271,7 +271,7 @@ pub proof fn lemma_group_folds(
 }
 
 /// What a `group` without keys is read as.
-proof fn lemma_group_node(
+pub proof fn lemma_group_node(
     j: formal::Json,
     input: formal::Json,
     aggs: Seq<formal::Json>,
