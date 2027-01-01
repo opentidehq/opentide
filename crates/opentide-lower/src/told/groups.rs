@@ -1429,7 +1429,7 @@ proof fn lemma_some_rows(members: Seq<int>, stays: spec_fn(int) -> bool, len: na
 }
 
 /// The rows of a group that a condition holds of, taken one by one.
-proof fn lemma_passed(
+pub(super) proof fn lemma_passed(
     f: spec_fn(int) -> Fate<Seq<int>>,
     members: Seq<int>,
     stays: spec_fn(int) -> bool,
@@ -1925,7 +1925,7 @@ pub(super) open spec fn group_step(
 }
 
 /// The values of a key under their names.
-pub(super) open spec fn key_columns(names: Seq<Text>, values: Seq<Value>) -> Record {
+pub open spec fn key_columns(names: Seq<Text>, values: Seq<Value>) -> Record {
     Seq::new(names.len(), |c: int| (names[c], with_ints(values[c])))
 }
 

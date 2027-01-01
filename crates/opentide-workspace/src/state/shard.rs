@@ -26,7 +26,7 @@ use opentide_core::duration::{decimal_text, is_digits, lemma_decimal_text};
 use opentide_core::ids::{canonical_of, lemma_canonical_idempotent};
 
 use super::{SCHEMA_ID, id_kind, stores_ids};
-use crate::fs::FileSystem;
+use crate::fs::{DirEntry, FileSystem};
 
 /// The root keys a shard's model reads; any other is kept as written.
 const ROOT_KEYS: [&str; 3] = ["object_uuid", "platforms", "schema"];
@@ -2391,9 +2391,12 @@ pub(crate) fn json_kind(value: &serde_json::Value) -> &'static str {
 /// The file names directly in *dir* that look like shards (`*.json`, any
 /// case).
 pub(crate) fn shard_entries(fs: &dyn FileSystem, dir: &Path) -> Vec<String> {
-    let Ok(entries) = fs.read_dir(dir) else {
-        return Vec::new();
-    };
+    fs.read_dir(dir).map(shard_names).unwrap_or_default()
+}
+
+/// The names of *entries* that look like shards (`*.json`, any case).
+// unproved(pending #5279): the names that end in `.json` in any case, each once, in order
+pub(crate) fn shard_names(entries: Vec<DirEntry>) -> Vec<String> {
     entries
         .into_iter()
         .filter_map(|entry| entry.file_name.into_string().ok())
@@ -2401,8 +2404,16 @@ pub(crate) fn shard_entries(fs: &dyn FileSystem, dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether nothing is at `path` any more: a file that did not read because
+/// another tenant of the run removed it since it was listed (#6018).
+// unproved(pending #5279): true only where nothing is there, never where it cannot be told
+pub(crate) fn gone(fs: &dyn FileSystem, path: &Path) -> bool {
+    matches!(fs.kind_if_present(path), Ok(None))
+}
+
 /// Refuses when `path`, which `dir`'s listing does not hold, may be there all
 /// the same: it cannot be read, or `dir` is there and cannot be listed.
+// unproved(pending #5279): `Ok` only where the folder lists or is not there
 pub(crate) fn surely_absent(
     fs: &dyn FileSystem,
     dir: &Path,
@@ -2413,10 +2424,9 @@ pub(crate) fn surely_absent(
     };
     fs.kind_if_present(path)
         .map_err(|error| refused(path, &error))?;
-    match fs.read_dir(dir) {
-        Err(error) if !matches!(fs.kind_if_present(dir), Ok(None)) => Err(refused(dir, &error)),
-        _ => Ok(()),
-    }
+    fs.read_dir_if_present(dir)
+        .map(|_| ())
+        .map_err(|error| refused(dir, &error))
 }
 
 /// The objects whose shard records an id for *platform* and *tenant*, by
@@ -2466,6 +2476,7 @@ impl Shard {
     /// # Errors
     ///
     /// The shard cannot be used ([`StateError::code`] says why).
+    // unproved(pending #5279): an empty shard only where the rule's file is not there
     pub fn load(
         fs: &dyn FileSystem,
         workspace: &Path,
@@ -2494,20 +2505,23 @@ impl Shard {
                 ),
             ));
         }
-        if !(entries.contains(&name) && fs.is_file(&path)) {
-            // Absent only when nothing is there: a shard that cannot be read
-            // is never "not deployed".
-            surely_absent(fs, &dir, &path)?;
-            return Ok(Self {
-                path,
-                object_uuid: canonical,
-                platforms: IndexMap::new(),
-                sysdig: serde_json::Map::new(),
-                extra: serde_json::Map::new(),
-                exists: false,
-            });
+        if entries.contains(&name) && fs.is_file(&path) {
+            let read = Self::from_file(fs, &path, Some(&canonical));
+            if read.is_ok() || !gone(fs, &path) {
+                return read;
+            }
         }
-        Self::from_file(fs, &path, Some(&canonical))
+        // Absent only when nothing is there: a shard that cannot be read
+        // is never "not deployed".
+        surely_absent(fs, &dir, &path)?;
+        Ok(Self {
+            path,
+            object_uuid: canonical,
+            platforms: IndexMap::new(),
+            sysdig: serde_json::Map::new(),
+            extra: serde_json::Map::new(),
+            exists: false,
+        })
     }
 
     /// Parses one shard file.

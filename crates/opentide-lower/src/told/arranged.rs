@@ -41,7 +41,7 @@ spec fn by_row(
 
 /// How keys stand is an order: it turns round, and what is not after what is not after a key is
 /// not after it.
-proof fn lemma_stands_order(by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>)
+pub proof fn lemma_stands_order(by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>)
     ensures
         stands(by, b, a, by.len()) == turned(stands(by, a, b, by.len())),
         !(stands(by, a, b, by.len()) is After) && !(stands(by, b, c, by.len()) is After) ==> !(

@@ -9,6 +9,7 @@
 //! Only ghost code: a normal build has none of it.
 //!
 //! Verus: pending #5243
+use super::staged::typed_split;
 use opentide_semantics::env::{Fate, Scope, Site, Stop, Table as Tuples, Tuple, as_map, each_row};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, table, term};
@@ -25,8 +26,8 @@ use super::frame::{
 };
 use super::meaning::tables::on_row;
 use super::meaning::tables::parsed::{
-    as_declared, has_match, is_match, parse_at, parse_rows, parses, piece_columns, read_nothing,
-    read_piece, sets_piece, sets_read, with_pieces,
+    as_declared, has_match, is_cut, is_match, parse_at, parse_rows, parses, piece_columns,
+    read_nothing, read_piece, sets_piece, sets_read, with_pieces,
 };
 use super::meaning::tables::rows::{picks, row_by_row, set_value, then};
 use super::meaning::tables::shapes::set_columns;
@@ -239,6 +240,7 @@ proof fn lemma_filled_means(
     t: Tabled,
     parts: Seq<Piece>,
     s: Text,
+    relaxed: bool,
     of: Option<Seq<Text>>,
     row: Record,
     n: nat,
@@ -257,7 +259,7 @@ proof fn lemma_filled_means(
                 s,
             ) == of[i],
     ensures
-        with_pieces(q, t, parts, row, of, n, filled(parts, s, row, n)),
+        with_pieces(q, t, parts, relaxed, row, of, n, filled(parts, s, row, n)),
         fits_row(
             q,
             Tabled { columns: piece_columns(t.columns, parts, n), ..t },
@@ -267,7 +269,7 @@ proof fn lemma_filled_means(
 {
     if n > 0 {
         let m = (n - 1) as nat;
-        lemma_filled_means(q, t, parts, s, of, row, m);
+        lemma_filled_means(q, t, parts, s, relaxed, of, row, m);
         let before = filled(parts, s, row, m);
         assert(super::patterned::is_plain(parts[m as int]));
         if let Piece::Column(name, read, declared) = parts[n - 1] {
@@ -288,9 +290,9 @@ proof fn lemma_filled_means(
                 Type::Str,
                 v,
             );
-            assert(with_pieces(q, t, parts, row, of, m, before));
+            assert(with_pieces(q, t, parts, relaxed, row, of, m, before));
             let got = match of {
-                Some(of) => read_piece(read, of[n - 1]),
+                Some(of) => read_piece(read, is_cut(parts, n - 1, relaxed), of[n - 1]),
                 None => read_nothing(read),
             };
             assert(got == v);
@@ -298,8 +300,8 @@ proof fn lemma_filled_means(
             let out = filled(parts, s, row, n);
             assert(out == set_value(t.stored, before, name@, v));
             assert(sets_read(q, t, read, declared, name@, got, before, out));
-            assert(sets_piece(q, t, parts, of, n, before, out));
-            assert(with_pieces(q, t, parts, row, of, n, out));
+            assert(sets_piece(q, t, parts, relaxed, of, n, before, out));
+            assert(with_pieces(q, t, parts, relaxed, row, of, n, out));
         }
     }
 }
@@ -346,6 +348,7 @@ proof fn lemma_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Text) 
             q,
             t,
             p.parts@,
+            p.relaxed,
             row,
             Some(r.1),
             p.parts@.len(),
@@ -365,7 +368,7 @@ proof fn lemma_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Text) 
     )->0;
     let (pre, of) = choose|pre: Text, of: Seq<Text>| #[trigger]
         is_match(s, parts, p.relaxed, pre, of) && holds_columns(parts, all[0].groups, of);
-    lemma_filled_means(q, t, parts, s, Some(of), row, parts.len());
+    lemma_filled_means(q, t, parts, s, p.relaxed, Some(of), row, parts.len());
     (pre, of)
 }
 
@@ -381,6 +384,7 @@ proof fn lemma_no_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Tex
             q,
             t,
             p.parts@,
+            p.relaxed,
             row,
             None,
             p.parts@.len(),
@@ -392,7 +396,7 @@ proof fn lemma_no_match_means(q: Asked, t: Tabled, p: Parse, row: Record, s: Tex
     assert forall|k: int| #[trigger] taken(parts, k, s) == Seq::<char>::empty() by {
         lemma_nothing_taken(parts, s, p.relaxed, k);
     }
-    lemma_filled_means(q, t, parts, s, None, row, parts.len());
+    lemma_filled_means(q, t, parts, s, p.relaxed, None, row, parts.len());
 }
 
 /// The table with the columns of a pattern.
@@ -440,6 +444,7 @@ proof fn lemma_parses_match(
             q,
             t,
             p.parts@,
+            p.relaxed,
             row,
             Some(of),
             p.parts@.len(),
@@ -459,6 +464,7 @@ proof fn lemma_parses_match(
         q,
         t,
         parts,
+        p.relaxed,
         row,
         Some(of),
         parts.len(),
@@ -1907,7 +1913,7 @@ pub(in crate::kql) open spec fn is_parsed(
     &&& to.open == from.open
     &&& to.order == from.order
     &&& to.copies.keeps_none()
-    &&& from.split@.len() == 0 ==> to.split@.len() == 0
+    &&& typed_split(from.split@) ==> typed_split(to.split@)
 }
 
 /// The columns of a pattern, one after the other, are those of its pieces.
