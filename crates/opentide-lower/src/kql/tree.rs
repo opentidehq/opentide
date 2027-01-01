@@ -723,6 +723,9 @@ pub(super) struct Expand {
     pub(super) limit: Option<Expr>,
     /// Whether a list may be a column that is a copy of another, whose own list is then read.
     pub(super) copied: bool,
+    /// The columns whose lists the stages after this one make rows of, by each name they
+    /// have on the way there: an element of such a name keeps its list.
+    pub(super) later: Vec<String>,
 }
 
 /// `parse` and `parse-where`.

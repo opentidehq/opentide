@@ -1232,6 +1232,7 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
+            later: Vec::new(),
         }
     }
 
@@ -1252,6 +1253,7 @@ impl Reader<'_> {
             lists: self.lists(of.mv_expand_items()),
             limit: of.limit().map(|n| self.expr(&n)),
             copied: true,
+            later: Vec::new(),
         };
         let names = self.mentioned(inner.syntax());
         let stages = self.stages(inner.tabular_operators());

@@ -291,6 +291,7 @@ fn over_columns(of: &Expand) -> Expand {
         lists,
         limit,
         copied: false,
+        later: Vec::new(),
     }
 }
 

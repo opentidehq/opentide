@@ -102,6 +102,7 @@ pub(super) fn applied_column(table: Table, of: &Expand, name: &str, read: Term) 
         lists,
         limit: None,
         copied: of.copied,
+        later: Vec::new(),
     };
     let set = vec![(as_hidden(name), listed_column(read, name))];
     let pairs = vec![(as_hidden(name), name.to_owned())];
@@ -555,6 +556,7 @@ mod tests {
             lists: vec![(item, None)],
             limit: None,
             copied: false,
+            later: Vec::new(),
         }
     }
 

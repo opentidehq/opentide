@@ -18,7 +18,7 @@ use super::convert::is_exact;
 use super::staged::{expands, lemma_expands};
 use super::tabular::field_of;
 use super::tree::{
-    Argument, Does, Expand, Expr, Gives, Item, Name, Of, Primary, Says, Source, Stage, Stands,
+    Argument, Does, Expand, Expr, Gives, Item, Name, Of, Primary, Says, Set, Source, Stage, Stands,
 };
 use super::types::{Table, Type};
 use crate::form::Term;
@@ -167,6 +167,18 @@ impl Copies {
             Some(of) => Some(Rc::clone(of)),
             None => None,
         };
+    }
+
+    /// Whether some stage makes rows of the list in a column of this name.
+    #[verus_spec(r =>
+        ensures
+            self.keeps_none() ==> !r,
+    )]
+    pub(super) fn wants(&self, name: &str) -> bool {
+        match &self.wanted {
+            Some(of) => holds(of, name),
+            None => false,
+        }
     }
 
     /// Takes the columns out that are in the rows for a copy: all of them, or those
@@ -349,6 +361,13 @@ impl Copies {
         self.kept.extend(held.iter().cloned());
         held
     }
+}
+
+/// Whether the set has this name.
+// unproved(pending #5243): a `BTreeSet<String>` has no view by its texts
+#[verus_verify(external_body)]
+fn holds(of: &BTreeSet<String>, name: &str) -> bool {
+    of.contains(name)
 }
 
 /// The copies, the flag and the other columns of [`Copies::beside`].
@@ -552,11 +571,21 @@ pub(super) fn wanted(stages: &[Stage]) -> Wanted {
 #[verus_verify(external_body)]
 fn wanted_by(stages: &[Stage]) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
+    want_back(stages, &mut found);
+    found
+}
+
+/// What some stages need, from the last to the first, by each name that it has on
+/// the way: a column whose value goes into a wanted one is wanted.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn want_back(stages: &[Stage], found: &mut BTreeSet<String>) {
     for stage in stages.iter().rev() {
         match &stage.is {
-            Does::Expand(of) | Does::Apply(of, ..) => {
-                let names = of.lists.iter().filter_map(|(item, _)| copied(item));
-                found.extend(names.map(str::to_owned));
+            Does::Expand(of) => want_lists(of, found),
+            Does::Apply(of, inner, _) => {
+                want_back(inner, found);
+                want_lists(of, found);
             }
             Does::Rename(pairs) => {
                 for (new, old) in pairs {
@@ -565,20 +594,118 @@ fn wanted_by(stages: &[Stage]) -> BTreeSet<String> {
                     }
                 }
             }
-            Does::Extend(items) | Does::Project(items) => {
-                for item in items {
-                    if let Gives::Named(name, _) = &item.gives
-                        && found.contains(name)
-                        && let Some(source) = copied(item)
-                    {
-                        found.insert(source.to_owned());
-                    }
-                }
+            Does::Extend(items) | Does::Project(items) | Does::Distinct(_, items) => {
+                want_values(items, found);
+            }
+            Does::Summarize(aggs, keys) => {
+                want_values(aggs, found);
+                want_values(keys, found);
+            }
+            // `l1` of a `join` is the right's `l`.
+            Does::Join(_) => {
+                let before: Vec<String> = found
+                    .iter()
+                    .filter_map(|name| of_right(name).map(str::to_owned))
+                    .collect();
+                found.extend(before);
             }
             _ => {}
         }
     }
-    found
+}
+
+/// The name before a `join` of a column that it numbered.
+fn of_right(name: &str) -> Option<&str> {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    (base.len() < name.len() && !base.is_empty()).then_some(base)
+}
+
+/// Every list of a `mv-expand` or `mv-apply` is wanted: the column it is, and what
+/// its value mentions.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn want_lists(of: &Expand, found: &mut BTreeSet<String>) {
+    for (item, _) in &of.lists {
+        if let Some(name) = copied(item) {
+            found.insert(name.to_owned());
+        }
+        if let Some(value) = value_of(item) {
+            mentioned(value, found);
+        }
+    }
+}
+
+/// What the values of wanted columns mention is wanted. An item without a name may
+/// give several columns, by the names of what it mentions.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn want_values(items: &[Item], found: &mut BTreeSet<String>) {
+    for item in items {
+        let Some(value) = value_of(item) else {
+            continue;
+        };
+        let mut read = BTreeSet::new();
+        mentioned(value, &mut read);
+        let wanted = match &item.gives {
+            Gives::Named(name, _) => found.contains(name),
+            _ => read.iter().any(|name| found.contains(name)),
+        };
+        if wanted {
+            found.append(&mut read);
+        }
+    }
+}
+
+/// The names that a value reads.
+// unproved(pending #5243): what `mv-expand` reads, and no stage that is covered
+#[verus_verify(external_body)]
+fn mentioned(of: &Expr, found: &mut BTreeSet<String>) {
+    match &of.says {
+        Says::Name(name) => {
+            found.insert(name.text.clone());
+        }
+        Says::Side(_, name) => {
+            found.insert(name.clone());
+        }
+        Says::All(each) | Says::Any(each) => {
+            for of in each {
+                mentioned(of, found);
+            }
+        }
+        Says::Compare(_, a, b) | Says::Index(a, b) => {
+            mentioned(a, found);
+            mentioned(b, found);
+        }
+        Says::Between(_, a, b, c) => {
+            mentioned(a, found);
+            mentioned(b, found);
+            mentioned(c, found);
+        }
+        Says::Chain(first, rest) => {
+            mentioned(first, found);
+            for (_, of) in rest {
+                mentioned(of, found);
+            }
+        }
+        Says::Among(_, a, set) => {
+            mentioned(a, found);
+            if let Set::Listed(each) = set {
+                for of in each {
+                    mentioned(of, found);
+                }
+            }
+        }
+        Says::Minus(a) | Says::Plus(a) | Says::Member(a, _) => mentioned(a, found),
+        Says::Not(call) | Says::Call(call) => {
+            for one in &call.args {
+                match one {
+                    Argument::Of(of) | Argument::Named(_, Some(of), _) => mentioned(of, found),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The column an item may be a copy of: `d`, or `todynamic(d)`.
@@ -589,7 +716,7 @@ fn copied(of: &Item) -> Option<&str> {
     named(of)
 }
 
-fn named(mut of: &Expr) -> Option<&str> {
+pub(super) fn named(mut of: &Expr) -> Option<&str> {
     loop {
         match &of.says {
             Says::Name(name) => return Some(&name.text),
@@ -608,11 +735,19 @@ fn named(mut of: &Expr) -> Option<&str> {
 pub(super) fn mark_copied(source: &Source, stages: &mut [Stage]) {
     for i in 0..stages.len() {
         let (before, rest) = stages.split_at_mut(i);
-        if let Some(Stage {
-            is: Does::Expand(of) | Does::Apply(of, ..),
-            ..
-        }) = rest.first_mut()
-        {
+        let Some((stage, after)) = rest.split_first_mut() else {
+            continue;
+        };
+        let mut later = BTreeSet::new();
+        if matches!(stage.is, Does::Expand(_) | Does::Apply(..)) {
+            want_back(after, &mut later);
+        }
+        // What the pipeline of a `mv-apply` makes of an element is read later too.
+        if let Does::Apply(_, inner, _) = &stage.is {
+            want_back(inner, &mut later);
+        }
+        if let Does::Expand(of) | Does::Apply(of, ..) = &mut stage.is {
+            of.later = later.into_iter().collect();
             let is_copy = |item: &Item| match value_of(item) {
                 Some(of) => reads_copy(source, before, of),
                 None => true,
@@ -667,7 +802,8 @@ fn may_copy(source: &Source, stages: &[Stage], name: &str) -> bool {
         }
 }
 
-/// Whether a stage may give a column of this name the value of another as it is.
+/// Whether a stage may give a column of this name the value of another as it is:
+/// of another column, of an element of a list, or of a column of another table.
 fn gives_copy(of: &Does, name: &str) -> bool {
     match of {
         Does::Where(_)
@@ -679,10 +815,15 @@ fn gives_copy(of: &Does, name: &str) -> bool {
         | Does::Top(..)
         | Does::Sort(_)
         | Does::Fewer(..)
-        | Does::As(..)
-        | Does::Union(_)
-        | Does::Join(_)
-        | Does::Expand(_) => false,
+        | Does::As(..) => false,
+        Does::Union(union) => union.legs.iter().any(|leg| table_gives(&leg.of, name)),
+        Does::Join(join) => join.right.as_ref().is_none_or(|right| {
+            table_gives(right, name) || of_right(name).is_some_and(|was| table_gives(right, was))
+        }),
+        Does::Expand(of) => gives_element(of, name),
+        Does::Apply(of, stages, _) => {
+            gives_element(of, name) || stages.iter().any(|stage| gives_copy(&stage.is, name))
+        }
         Does::Extend(items) | Does::Project(items) | Does::Distinct(_, items) => {
             items.iter().any(|item| match &item.gives {
                 Gives::Named(one, Some(of)) => one == name && may_be_a_column(of),
@@ -694,6 +835,21 @@ fn gives_copy(of: &Does, name: &str) -> bool {
         Does::Rename(pairs) => pairs.iter().any(|(new, _)| new == name),
         _ => true,
     }
+}
+
+/// Whether another table of a `join` or `union` may give a column of this name
+/// such a value.
+fn table_gives(of: &Source, name: &str) -> bool {
+    may_copy(of, &[], name)
+}
+
+/// Whether an element of these lists may have this name.
+fn gives_element(of: &Expand, name: &str) -> bool {
+    of.lists.iter().any(|(item, _)| match &item.gives {
+        Gives::Named(one, _) => one == name,
+        Gives::Unnamed(of) => named(of).is_none_or(|one| one == name),
+        Gives::Several(..) => true,
+    })
 }
 
 /// Whether a value may be no more than a column, by how it is written.
@@ -722,7 +878,12 @@ fn value_of(of: &Item) -> Option<&Expr> {
 
 #[cfg(test)]
 mod tests {
+    use opentide_kql::{Catalog, Dialect};
+
     use super::*;
+    use crate::kql::tree::Stage;
+    use crate::kql::{profile, read};
+    use crate::session::Session;
 
     fn text(of: &str) -> String {
         of.to_owned()
@@ -732,6 +893,75 @@ mod tests {
         let mut some = Copies::of_source();
         some.of = vec![(text("f"), text("d")), (text("g"), text("e"))];
         some
+    }
+
+    /// The stages of a query, marked as they are read.
+    fn stages(query: &str) -> Vec<Stage> {
+        let mut session = Session::new(profile().unwrap(), query);
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
+        let tree = read::query(&mut session, query, Dialect::Sentinel, &catalog).unwrap();
+        tree.body.stages
+    }
+
+    /// For each `mv-expand` and `mv-apply`: whether it reads a copy, and the columns
+    /// that later stages make rows of.
+    fn marks(query: &str) -> Vec<(bool, Vec<String>)> {
+        let of = stages(query);
+        let marked = of.iter().filter_map(|stage| match &stage.is {
+            Does::Expand(of) | Does::Apply(of, ..) => Some((of.copied, of.later.clone())),
+            _ => None,
+        });
+        marked.collect()
+    }
+
+    /// What a later stage makes rows of is wanted by each name it has on the way:
+    /// through any value, an aggregate and a key, and the number that a `join` adds.
+    #[test]
+    fn a_wanted_column_is_followed_through_any_value() {
+        for (query, names) in [
+            (
+                "T | extend x=iff(a, d, e) | mv-apply x on (where true)",
+                vec!["a", "d", "e", "x"],
+            ),
+            (
+                "T | summarize x=take_any(d) by k | mv-expand x",
+                vec!["d", "x"],
+            ),
+            ("T | distinct d | mv-expand d", vec!["d"]),
+            ("T | join (U) on k | mv-expand d1", vec!["d", "d1"]),
+            ("T | mv-apply d on (mv-expand e)", vec!["d", "e"]),
+        ] {
+            let found: Vec<String> = wanted_by(&stages(query)).into_iter().collect();
+            assert_eq!(found, names, "{query}");
+        }
+        assert_eq!(of_right("l12"), Some("l"));
+        assert_eq!((of_right("l"), of_right("1")), (None, None));
+    }
+
+    /// A list that an earlier stage made an element of, or that a joined table did,
+    /// is read as a copy, and the earlier stage knows who reads its elements.
+    #[test]
+    fn an_element_of_an_expansion_is_a_copy_for_a_later_one() {
+        let apply = "mv-apply d on (where true)";
+        let twice = marks(&format!("T | mv-expand d | {apply}"));
+        let d = || vec!["d".to_owned()];
+        assert_eq!(twice, [(false, d()), (true, vec![])]);
+        for before in [
+            "join (T | mv-expand d) on k",
+            "union (T | mv-apply d on (where true))",
+            "mv-apply d on (where true)",
+        ] {
+            let query = format!("T | {before} | {apply}");
+            assert!(marks(&query).last().unwrap().0, "{query}");
+        }
+        let plain = marks(&format!("T | mv-expand e | {apply}"));
+        assert!(plain.iter().all(|(copied, _)| !copied), "{plain:?}");
+    }
+
+    /// Where no stage is wanted, no name is.
+    #[test]
+    fn no_name_is_wanted_of_no_list() {
+        assert!(!Copies::of_source().wants("d"));
     }
 
     /// A column that is set anew has no list, is no copy, and has none.
