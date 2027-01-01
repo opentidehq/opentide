@@ -32,6 +32,8 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::columns_proof::tidy;
+#[cfg(verus_keep_ghost)]
 use super::evaluated_proof::{lemma_gives_dressed, lemma_gives_more, lemma_gives_named, plain};
 use super::expr::{Aggs, Column, Columns, Env, Lower, Rank, Stands, is_bare};
 #[cfg(verus_keep_ghost)]
@@ -55,6 +57,8 @@ use super::stats_made::{
 };
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::ends::{ends, gives_one, lemma_ends_apart};
+#[cfg(verus_keep_ghost)]
+use super::stats_proof::tidied::lemma_stats_tidy;
 #[cfg(verus_keep_ghost)]
 use super::stats_proof::{
     agg_proved, call_in, counts_rows, estimates_ok, field_ready, given_type, has_keys,
@@ -2200,6 +2204,10 @@ impl Lower<'_> {
                         cols_of(final(self).env),
                         false,
                         then(may, stats_step(h.t, *stats)),
+                    ) && tidy(
+                        r->Some_0.formal(),
+                        How { t: h.t, named: final(self).s.named() },
+                        cols_of(final(self).env),
                     ),
     )]
     pub(super) fn one_stats(&mut self, plan: Plan, stats: &Stats, at: ByteSpan) -> Option<Plan> {
@@ -2259,7 +2267,7 @@ impl Lower<'_> {
                     cols_of(self.env),
                     false,
                     then(may, stats_step(h.t, *stats)),
-                ) by {
+                ) && tidy(r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env)) by {
                     lemma_after(start, beside, *stats, read.env, self.env, h.t);
                     assert forall|i: int| 0 <= i < stats.gives@.len() implies made_ready(
                         beside, #[trigger] stats.gives@[i],
@@ -2270,6 +2278,9 @@ impl Lower<'_> {
                     wide::lemma_wide_whole(
                         start, beside, *stats, held, lists, made, outputs, input, next, r.formal(),
                         mid, self.s.named(), h, series, may,
+                    );
+                    lemma_stats_tidy(
+                        r.formal(), How { t: h.t, named: self.s.named() }, cols, *stats, may,
                     );
                 }
             }
@@ -2301,13 +2312,16 @@ impl Lower<'_> {
                 cols_of(self.env),
                 false,
                 then(may, stats_step(h.t, *stats)),
-            ) by {
+            ) && tidy(r.formal(), How { t: h.t, named: self.s.named() }, cols_of(self.env)) by {
                 lemma_parts(start, beside, *stats, held, read.lists, made, named, outputs, h.t);
                 lemma_after(start, beside, *stats, read.env, self.env, h.t);
                 assert(stats_node(node_of, next, held, read.lists, named));
                 lemma_whole(
                     start, beside, *stats, held, read.lists, named, input, next, node_of, r.formal(),
                     mid, self.s.named(), h, series, may,
+                );
+                lemma_stats_tidy(
+                    r.formal(), How { t: h.t, named: self.s.named() }, cols, *stats, may,
                 );
             }
         }

@@ -82,6 +82,8 @@ pub(super) open spec fn lists(
             texts_of(patterns),
             name,
         ))
+    &&& forall|name: Text| #[trigger]
+        texts_in(names).contains(name) == piece_texts(of).contains(seq![name])
     &&& forall|i: int| 0 <= i < patterns.len() ==> (#[trigger] patterns[i])@.len() > 1
     &&& forall|i: int|
         0 <= i < patterns.len() ==> piece_texts(of).contains(#[trigger] texts_of(patterns)[i])
@@ -301,7 +303,7 @@ pub(super) fn has_name(names: &[String], name: &str) -> bool {
     ensures
         texts_in(r@).to_set() == texts_in(names@).to_set(),
 )]
-fn in_order(mut names: Vec<String>) -> Vec<String> {
+pub(super) fn in_order(mut names: Vec<String>) -> Vec<String> {
     names.sort_unstable();
     names
 }
@@ -554,7 +556,7 @@ impl Lower<'_> {
             all_read(of@) && (old(self).env.open ==> says_all(of@)) ==> {
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series
-                &&& kept_as(cols_of(old(self).env), piece_texts(of@), cols_of(final(self).env))
+                &&& kept_pinned(cols_of(old(self).env), piece_texts(of@), cols_of(final(self).env))
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
                     gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
@@ -876,6 +878,7 @@ impl Lower<'_> {
             all_named(clauses@) && all_there(stages_clauses(clauses@)) ==> {
                 &&& final(self).carried == old(self).carried
                 &&& final(self).last_cut == old(self).last_cut && final(self).env.series == old(self).env.series
+                &&& renamed_pinned(stages_clauses(clauses@), cols_of(old(self).env), cols_of(final(self).env))
                 &&& forall|h: How, series: bool, by: Turns, may: spec_fn(Flow) -> bool|
                     #![trigger gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))]
                     gives(plan.formal(), h, cols_of(old(self).env), series, turned(by, may))
@@ -927,6 +930,10 @@ impl Lower<'_> {
                 self.carried == before.carried,
                 self.last_cut == before.last_cut && self.env.series == before.env.series,
                 all_there(all.take(n as int)) ==> moving(all.take(n as int), cols, now@, drop@, cols_of(self.env)),
+                names_now(now@).no_duplicates(),
+                names_now(now@).to_set() =~= now_names(all.take(n as int)),
+                cols_of(self.env).clock == (cols.clock && forall|k: int|
+                    0 <= k < n ==> (#[trigger] all[k]).0 != "@timestamp"@),
             decreases clauses@.len() - n,
         ))]
         while n < clauses.len() {
@@ -955,6 +962,8 @@ impl Lower<'_> {
                 proof! {
                     assert(all.take(n + 1) =~= all.take(n as int).push(all[n as int]));
                     assert(all[n as int] == (old@, new@));
+                    lemma_now_names(had, rest, mid, now@, old@, new@);
+                    assert(all.take(n + 1).drop_last() =~= all.take(n as int));
                     if all_there(all.take(n + 1)) {
                         lemma_there_before(all, n as int);
                         lemma_moving_one(
@@ -1036,6 +1045,7 @@ impl Lower<'_> {
                     lemma_in_set(texts_in(last), texts_in(some), s);
                 }
                 lemma_moved_say(all, cols, now@, drop@, held, given, moves, last, cols_of(self.env));
+                lemma_renamed_pinned(all, cols, now@, drop@, held, cols_of(self.env));
                 lemma_rename_node(all, cols, cols_of(self.env), input, base, r.formal(), given, moves, last);
             }
         }
@@ -1322,6 +1332,34 @@ proof fn lemma_lists_one(
     }
     if pieces.len() > 1 {
         assert(b[i].len() > 1);
+    }
+    assert(b =~= a.push(pieces));
+    assert forall|name: Text| #[trigger]
+        texts_in(names_after).contains(name) == b.contains(seq![name]) by {
+        assert(b.contains(seq![name]) == (a.contains(seq![name]) || pieces == seq![name])) by {
+            if a.contains(seq![name]) {
+                assert(b[a.index_of(seq![name])] == seq![name]);
+            }
+            assert(b[a.len() as int] == pieces);
+        }
+        assert(texts_in(names).contains(name) == a.contains(seq![name]));
+        if pieces.len() == 1 {
+            let (had, now) = (texts_in(names), texts_in(names_after));
+            assert(now =~= had.push(pieces[0]));
+            assert((pieces == seq![name]) == (pieces[0] == name)) by {
+                if pieces[0] == name {
+                    assert(pieces =~= seq![name]);
+                }
+            }
+            if had.contains(name) {
+                assert(now[had.index_of(name)] == name);
+            }
+            assert(now[had.len() as int] == pieces[0]);
+        } else {
+            assert(pieces != seq![name]) by {
+                assert(seq![name].len() == 1);
+            }
+        }
     }
 }
 
@@ -1794,6 +1832,57 @@ pub(super) open spec fn stays_named(
         == "@timestamp"@) && matched_by(texts_of(patterns), name)
 }
 
+/// The columns after a `KEEP`, all of them: [`kept_as`], and which names are known, what is
+/// open and whether they are of ECS.
+pub(super) open spec fn kept_pinned(
+    cols: meaning::Columns,
+    of: Seq<Seq<Text>>,
+    after: meaning::Columns,
+) -> bool {
+    &&& kept_as(cols, of, after)
+    &&& after.open == projected_columns(cols, of, true).open
+    &&& after.ecs == (after.open && cols.ecs)
+    &&& forall|name: Text| #[trigger]
+        after.known.contains_key(name) == (of.contains(seq![name]) || (cols.known.contains_key(name)
+            || cols.clock && name == "@timestamp"@) && matched_by(of, name))
+}
+
+/// The names that the clauses of a `RENAME` set, and that no later one takes away.
+pub(super) open spec fn now_names(of: Seq<(Text, Text)>) -> Set<Text>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Set::empty()
+    } else {
+        now_names(of.drop_last()).remove(of.last().0).insert(of.last().1)
+    }
+}
+
+/// The columns after a `RENAME`.
+pub(super) open spec fn renamed_pinned(
+    of: Seq<(Text, Text)>,
+    before: meaning::Columns,
+    after: meaning::Columns,
+) -> bool {
+    &&& after.open == before.open && after.ecs == before.ecs
+    &&& after.clock == (before.clock && forall|i: int|
+        0 <= i < of.len() ==> (#[trigger] of[i]).0 != "@timestamp"@)
+    &&& forall|name: Text| #[trigger]
+        after.known.contains_key(name) == (now_names(of).contains(name) || renamed_from(
+            of,
+            name,
+        ) is Some && before.known.contains_key(name))
+    &&& forall|name: Text| #[trigger]
+        after.known.contains_key(name) ==> after.known[name] == if now_names(of).contains(name) {
+            meaning::Column {
+                stored: doubled(name),
+                ..own_column(before, renamed_from(of, name)->0)
+            }
+        } else {
+            before.known[name]
+        }
+}
+
 /// Whether the names of the lowering's own that later stages read are those of a sort,
 /// and have all that this one put its keys in.
 pub(super) open spec fn carries(carried: Seq<Text>, by: Turns) -> bool {
@@ -1954,11 +2043,23 @@ proof fn lemma_named_kept(
         keeps_named(cols, all, set, keep, after.known),
         !after.clock,
         after.open == (cols.open && patterns.len() > 0),
-        after.open ==> after.ecs == cols.ecs,
+        after.ecs == (after.open && cols.ecs),
     ensures
-        kept_as(cols, piece_texts(of), after),
+        kept_pinned(cols, piece_texts(of), after),
 {
     let pieces = piece_texts(of);
+    assert forall|name: Text| #[trigger]
+        after.known.contains_key(name) == (pieces.contains(seq![name]) || (cols.known.contains_key(
+            name,
+        ) || cols.clock && name == "@timestamp"@) && matched_by(pieces, name)) by {
+        assert(matched_by(pieces, name) == (texts_in(names).contains(name) || matched_by(
+            texts_of(patterns),
+            name,
+        )));
+        assert(texts_in(all).contains(name) <==> stays_named(cols, names, patterns, name));
+        assert(after.known.contains_key(name) <==> texts_in(all).contains(name));
+        assert(texts_in(names).contains(name) == pieces.contains(seq![name]));
+    }
     assert forall|name: Text| #[trigger]
         matched_by(pieces, name) && known_to(cols, name) implies known_to(after, name) && (
     cols.known.contains_key(name) || cols.clock && name == "@timestamp"@
@@ -2735,6 +2836,105 @@ proof fn lemma_took(before: Seq<(String, Column)>, at: int, name: Text)
                     k - 1
                 }] == other);
             }
+        }
+    }
+}
+
+/// One clause more changes the names of `now` as [`now_names`] says.
+proof fn lemma_now_names(
+    had: Seq<(String, Column)>,
+    rest: Seq<(String, Column)>,
+    mid: Seq<(String, Column)>,
+    now: Seq<(String, Column)>,
+    old_name: Text,
+    new_name: Text,
+)
+    requires
+        names_now(had).no_duplicates(),
+        took_away(had, rest, old_name),
+        took_away(rest, mid, new_name),
+        now.len() == mid.len() + 1,
+        now.drop_last() =~= mid,
+        now.last().0@ == new_name,
+    ensures
+        names_now(now).no_duplicates(),
+        names_now(now).to_set() =~= names_now(had).to_set().remove(old_name).insert(new_name),
+{
+    let (a, b) = (names_now(mid), names_now(now));
+    assert(now =~= mid.push(now.last()));
+    assert(b =~= a.push(new_name));
+    assert(!a.contains(new_name));
+    assert forall|name: Text| #[trigger]
+        b.contains(name) <==> a.contains(name) || name == new_name by {
+        if a.contains(name) {
+            assert(b[a.index_of(name)] == name);
+        }
+        assert(b[a.len() as int] == new_name);
+        if b.contains(name) && name != new_name {
+            assert(a[b.index_of(name)] == name);
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < b.len() && 0 <= j < b.len() && i != j implies b[i]
+        != b[j] by {
+        if i < a.len() && j < a.len() {
+        } else if i < a.len() {
+            assert(a.contains(b[i]));
+        } else {
+            assert(a.contains(b[j]));
+        }
+    }
+    assert forall|name: Text| #[trigger]
+        names_now(now).to_set().contains(name) == names_now(had).to_set().remove(old_name).insert(
+            new_name,
+        ).contains(name) by {
+        assert(b.to_set().contains(name) == b.contains(name));
+        assert(names_now(had).to_set().contains(name) == names_now(had).contains(name));
+    }
+}
+
+/// What [`moving`] and [`known_set`] say of the columns, as [`renamed_pinned`] has it.
+proof fn lemma_renamed_pinned(
+    of: Seq<(Text, Text)>,
+    cols: meaning::Columns,
+    now: Seq<(String, Column)>,
+    drop: Seq<String>,
+    held: meaning::Columns,
+    after: meaning::Columns,
+)
+    requires
+        all_there(of) ==> moving(of, cols, now, drop, held),
+        all_there(of),
+        known_set(now, held.known, after.known),
+        after == (meaning::Columns { known: after.known, ..held }),
+        names_now(now).to_set() =~= now_names(of),
+        held.clock == (cols.clock && forall|k: int|
+            0 <= k < of.len() ==> (#[trigger] of[k]).0 != "@timestamp"@),
+    ensures
+        renamed_pinned(of, cols, after),
+{
+    assert forall|name: Text| #[trigger]
+        after.known.contains_key(name) == (now_names(of).contains(name) || renamed_from(
+            of,
+            name,
+        ) is Some && cols.known.contains_key(name)) by {
+        assert(names_now(now).to_set().contains(name) == names_now(now).contains(name));
+        assert(names_now(now).contains(name) || as_before(of, cols, drop, held, name));
+        if names_now(now).contains(name) {
+            let k = names_now(now).index_of(name);
+            assert(comes_from(of, cols, now[k]));
+        }
+    }
+    assert forall|name: Text| #[trigger] after.known.contains_key(name) implies after.known[name]
+        == if now_names(of).contains(name) {
+        meaning::Column { stored: doubled(name), ..own_column(cols, renamed_from(of, name)->0) }
+    } else {
+        cols.known[name]
+    } by {
+        assert(names_now(now).to_set().contains(name) == names_now(now).contains(name));
+        assert(names_now(now).contains(name) || as_before(of, cols, drop, held, name));
+        if names_now(now).contains(name) {
+            let k = names_now(now).index_of(name);
+            assert(comes_from(of, cols, now[k]));
         }
     }
 }

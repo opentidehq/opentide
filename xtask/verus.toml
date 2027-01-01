@@ -296,6 +296,7 @@ unverified = [
 # 17 minutes and is two: its expressions have a part of their own (#5244). `yaral` took 22
 # minutes and is two: the theorem of a whole rule has a part of its own (#5246). Without its
 # expressions `spl` took 19 minutes again: its meaning and its statistics are a third part (#5244).
+# `esql`'s `STATS`, its sources and the theorem of a whole query are a third part too (#5242).
 opentide-lower = [
   ["esql"],
   ["eql"],
@@ -378,6 +379,24 @@ opentide-lower = [
     "spl::spread_read",
     "spl::spread_said",
     "spl::spread_told",
+  ],
+  [
+    "esql::metadata_proof",
+    "esql::named_proof",
+    "esql::several_proof",
+    "esql::sources",
+    "esql::sources_proof",
+    "esql::stats_made",
+    "esql::stats_named",
+    "esql::stats_over",
+    "esql::stats_over_proof",
+    "esql::stats_proof",
+    "esql::stats_values",
+    "esql::stats_whole",
+    "esql::steps",
+    "esql::united",
+    "esql::united_proof",
+    "esql::whole",
   ],
 ]
 
