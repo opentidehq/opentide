@@ -647,6 +647,13 @@ pub open spec fn top_knows(of: Top) -> Knows {
     after_knows(arbitrary(), Does::Top(of))
 }
 
+/// That table is turned by its scores.
+proof fn lemma_score_turns(s: Hunted, of: Top)
+    ensures
+        ways_of(s, top_knows(of)) =~= score_ways(s, of),
+{
+}
+
 /// What a row of that table stands by is what its score does.
 proof fn lemma_stands_by_score(s: Hunted, of: Top, row: Record)
     requires
@@ -763,8 +770,7 @@ proof fn lemma_in_turn(
 )
     requires
         forall|i: int| 0 <= i < all.len() ==> is_marked(s, of, (#[trigger] all[i]).row),
-        forall|i: int|
-            0 <= i < all.len() ==> has_name((#[trigger] all[i]).row, of.score.column@),
+        forall|i: int| 0 <= i < all.len() ==> has_name((#[trigger] all[i]).row, of.score.column@),
         turned_so(s, top_knows(of), all, one),
         turned_so(s, top_knows(of), first_in(all, one, of.n as nat), two),
         is_order(turn, all.len()),
@@ -891,7 +897,8 @@ pub proof fn lemma_topped(
         lemma_top_row(s, of, found, wide, partial, reps[turn[i]], i, row, out);
     }
     assert(rows_of_ranking(s, of, found, wide, order, score_of, which, after.rows));
-    assert(after.ways =~= score_ways(s, of));
+    lemma_score_turns(s, of);
+    assert(after.ways == ways_of(s, k));
 }
 
 /// The plan of a `top`, from that of its groups.

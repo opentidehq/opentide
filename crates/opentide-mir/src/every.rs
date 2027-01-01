@@ -235,7 +235,7 @@ fn put_together<'a>(
             #[trigger] formal::every(search(*h, *p, f, s), found_of(found@)),
         ),
         r matches Ok(r) ==> all_whole(*h, r@),
-    decreases w.left, *p, 5nat + 2 * (h.wanted@.len() - found@.len()) as nat, 1nat,
+    decreases w.left, *p, 5nat + 2 * (h.wanted@.len() - found@.len()) as nat, 2nat,
 )]
 pub(crate) fn every<'a>(
     w: &Here<'_>,
@@ -256,13 +256,13 @@ pub(crate) fn every<'a>(
     every_here(w, h, p, found, on)
 }
 
-/// The same, where it is counted.
+/// Rows for every wanted slot: they are an occurrence, if they are allowed.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
         all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
-        found@.len() <= h.wanted@.len(),
+        found@.len() == h.wanted@.len(),
         all_met(*h, found@),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -271,9 +271,9 @@ pub(crate) fn every<'a>(
             #[trigger] formal::every(search(*h, *p, f, s), found_of(found@)),
         ),
         r matches Ok(r) ==> all_whole(*h, r@),
-    decreases w.left, *p, 5nat + 2 * (h.wanted@.len() - found@.len()) as nat, 0nat,
+    decreases w.left, *p, 5nat, 0nat,
 )]
-fn every_here<'a>(
+fn whole_here<'a>(
     w: &Here<'_>,
     h: &Hunt<'a>,
     p: &Plan,
@@ -291,12 +291,50 @@ fn every_here<'a>(
             s,
         ).wanted.len() == h.wanted@.len() by {}
     }
+    if !found.is_empty() && allowed(w, h, p, found, at)? {
+        out.push(copied(found));
+        proof! { assert(founds_of(out@) =~= seq![all]); }
+    }
+    Ok(out)
+}
+
+/// The same, where it is counted.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
+        is_ready(*w, *h, *p),
+        found@.len() <= h.wanted@.len(),
+        all_met(*h, found@),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_founds(r),
+            #[trigger] formal::every(search(*h, *p, f, s), found_of(found@)),
+        ),
+        r matches Ok(r) ==> all_whole(*h, r@),
+    decreases w.left, *p, 5nat + 2 * (h.wanted@.len() - found@.len()) as nat, 1nat,
+)]
+fn every_here<'a>(
+    w: &Here<'_>,
+    h: &Hunt<'a>,
+    p: &Plan,
+    found: &Vec<Met<'a>>,
+    at: Scope<'_>,
+) -> Result<Vec<Vec<Met<'a>>>, Ended> {
     if found.len() >= h.wanted.len() {
-        if !found.is_empty() && allowed(w, h, p, found, at)? {
-            out.push(copied(found));
-            proof! { assert(founds_of(out@) =~= seq![all]); }
-        }
-        return Ok(out);
+        return whole_here(w, h, p, found, at);
+    }
+    let mut out: Vec<Vec<Met<'a>>> = Vec::new();
+    proof_decl! { let ghost all = found_of(found@); }
+    proof! {
+        assert(founds_of(out@) =~= Seq::empty());
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies search(
+            *h,
+            *p,
+            f,
+            s,
+        ).wanted.len() == h.wanted@.len() by {}
     }
     let step = h.slots[h.wanted[found.len()]].step;
     let rows = &h.tables[step];

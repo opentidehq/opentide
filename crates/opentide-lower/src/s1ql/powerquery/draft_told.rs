@@ -474,6 +474,56 @@ proof fn lemma_two_positive(n: nat)
     }
 }
 
+/// A number in the units of a double's key is none or more as the number is.
+proof fn lemma_scaled(c: int, unit: int)
+    requires
+        unit > 0,
+    ensures
+        (c * unit == 0) == (c == 0),
+        (c * unit > 0) == (c > 0),
+{
+    if c > 0 {
+        assert(c * unit > 0) by (nonlinear_arith)
+            requires
+                c > 0,
+                unit > 0,
+        ;
+    } else if c < 0 {
+        assert(c * unit < 0) by (nonlinear_arith)
+            requires
+                c < 0,
+                unit > 0,
+        ;
+    }
+}
+
+/// A count is no row (`all`), or more than none, as the test of it says.
+proof fn lemma_count_meets(w: World, t: means::Test, c: int, all: bool)
+    requires
+        t.case == means::Choice::Set(opentide_semantics::words::Case::Exact),
+        if all {
+            t.op is Eq
+        } else {
+            t.op is Gt
+        },
+    ensures
+        crate::told::meets(w, t, Value::Int(c), Value::Int(0)) == if all {
+            c == 0
+        } else {
+            c > 0
+        },
+{
+    let (n, none) = (Value::Int(c), Value::Int(0));
+    reveal(opentide_semantics::test::compare);
+    reveal_with_fuel(opentide_semantics::value::key, 2);
+    reveal_with_fuel(opentide_semantics::value::keys, 2);
+    assert(one(n) == n && one(none) == none);
+    lemma_two_positive(1074);
+    let unit = opentide_semantics::value::two_to(1074) as int;
+    lemma_scaled(c, unit);
+    lemma_scaled(0, unit);
+}
+
 /// Whether a count is 0, or, unless `all`, that it is not, is what the test after the `group` says.
 #[verifier::spinoff_prover]
 proof fn lemma_count_test(
@@ -565,22 +615,8 @@ proof fn lemma_count_test(
         });
         assert(t.case == means::Choice::Set(opentide_semantics::words::Case::Exact));
         let met = crate::told::meets(w, t, n, none);
-        assert(met == holds) by {
-            reveal(opentide_semantics::test::compare);
-            reveal_with_fuel(opentide_semantics::value::key, 2);
-            reveal_with_fuel(opentide_semantics::value::keys, 2);
-            assert(one(n) == n && one(none) == none);
-            lemma_two_positive(1074);
-            let unit = opentide_semantics::value::two_to(1074) as int;
-            assert((c * unit == 0) == (c == 0)) by (nonlinear_arith)
-                requires
-                    unit > 0,
-            ;
-            assert((c * unit > 0) == (c > 0)) by (nonlinear_arith)
-                requires
-                    unit > 0,
-            ;
-        }
+        lemma_count_meets(w, t, c as int, all);
+        assert(met == holds);
         let some = exists|i: int, j: int|
             0 <= i < opentide_semantics::value::listed(one(n)).len() && 0 <= j < values.len()
                 && #[trigger] crate::told::meets(

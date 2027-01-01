@@ -634,7 +634,9 @@ impl Lower<'_> {
             };
         }
         let all = both(on, read);
-        let source = Plan::reference(index, all_stored(&all));
+        let stored = all_stored(&all);
+        proof_decl! { let ghost columns = crate::made::each(stored@); }
+        let source = Plan::reference(index, stored);
         proof_decl! { let ghost first = source.formal(); }
         let set = under_mark(&all, mark);
         proof_decl! { let ghost marks = set@; }
@@ -670,7 +672,7 @@ impl Lower<'_> {
                 lookup_read(p, input, cols, l) by {
                 assert forall|q: means::Plan| #[trigger] says_plan(second, q) implies
                     super::looked_proof::index_read(q, l) by {
-                    lemma_index_read(first, second, marks, l, q);
+                    lemma_index_read(first, columns, second, marks, l, q);
                 }
                 assert forall|q: means::Plan| #[trigger] says_plan(dressed, q) implies
                     super::looked_proof::join_read(q, input, cols, l) by {

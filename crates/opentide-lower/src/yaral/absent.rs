@@ -229,7 +229,7 @@ verus! {
 
 /// Whether each of some sets is a set as the library keeps one.
 pub(super) open spec fn sets_kept(sets: Seq<BTreeSet<usize>>) -> bool {
-    forall|k: int| 0 <= k < sets.len() ==> btree_set_inv(&#[trigger] sets[k])
+    forall|k: int| #![trigger sets[k]] 0 <= k < sets.len() ==> btree_set_inv(&sets[k])
 }
 
 /// Whether what the lowering keeps of placeholders, and what the events keep of needs, is right.

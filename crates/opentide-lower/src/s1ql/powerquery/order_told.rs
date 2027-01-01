@@ -461,11 +461,6 @@ pub proof fn lemma_map_beside(
 }
 
 // ---- What a key of an order is
-/// The words by which a `lower` is read, and what a text is called.
-macro_rules! spelled {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The lowering of letters that an environment takes (`case-mapping`).
 pub open spec fn lowering(w: World) -> means::Function {
     means::Function::Lower {
@@ -487,7 +482,7 @@ pub proof fn lemma_ranked(s: Hunted, w: World, kind: Option<Kind>, v: Value)
     ensures
         rank_value(s, kind, v) == core(w.env, lowering(w), seq![v]),
 {
-    spelled!("powerquery" ":" "case-mapping" "powerquery:case-mapping");
+    letters!("powerquery" ":" "case-mapping" "powerquery:case-mapping");
     assert("powerquery"@ + ":"@ + "case-mapping"@ =~= "powerquery:case-mapping"@);
 }
 
@@ -523,7 +518,7 @@ pub proof fn lemma_lowered(
         at,
         core(w.env, lowering(w), seq![v]),
     ) by {
-        spelled!("lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const");
+        letters!("lower" "upper" "case" "simple" "full" "call" "args" "lists" "field" "const");
         lemma_dressed_term(r.formal(), bare, x);
         let args = each(seq![of]);
         let option = open_json(
@@ -611,7 +606,7 @@ pub proof fn lemma_is_text(
     ensures
         true_when(w, text, at, v is Str),
 {
-    spelled!("missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map" "type_of");
+    letters!("missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map" "type_of");
     assert forall|p: means::Predicate| #[trigger] says(text.formal(), p) implies tells(
         w,
         p,
@@ -773,8 +768,8 @@ pub proof fn lemma_open_order(
     ensures
         o matches means::Choice::Set(ks) && directions(e, ks) == asked_ways(s, keys),
 {
-    spelled!("powerquery:" "null-order" "powerquery:null-order" "first" "last");
-    spelled!("null-order-descending" "powerquery:null-order-descending");
+    letters!("powerquery:" "null-order" "powerquery:null-order" "first" "last");
+    letters!("null-order-descending" "powerquery:null-order-descending");
     assert("powerquery:"@ + "null-order"@ =~= up.name());
     assert("powerquery:"@ + "null-order-descending"@ =~= down.name());
     lemma_order(order, o);
@@ -1473,7 +1468,7 @@ proof fn lemma_keeps_first(
             flow_of(hunted(ground(w), of), k, out),
         ) && takes_first(hunted(ground(w), of), k, rows, n, out))),
 {
-    spelled!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
+    letters!("node" "input" "n" "per" "order" "ties" "past" "missing_key" "list_key" "keep");
     let members = seq![
         ("input"@, from),
         ("n"@, count),
@@ -1940,7 +1935,7 @@ pub proof fn lemma_union(after: Seq<String>, first: Seq<String>, given: Seq<Stri
         first.map_values(|n: String| n@).to_set(),
     );
     let c = given.map_values(|n: String| n@).to_set();
-    assert forall|t: Text| a.contains(t) <==> b.union(c).contains(t) by {
+    assert forall|t: Text| #[trigger] a.contains(t) <==> b.union(c).contains(t) by {
         lemma_named(after, t);
         lemma_named(first, t);
         lemma_named(given, t);

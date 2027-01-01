@@ -563,9 +563,9 @@ of = "function"
 names = ["strcat_array"]
 takes = ["dynamic", "string"]
 gives = "string"
-term = '{"call": "coalesce", "args": [{"call": "join", "args": [{"call": "list_map", "args": [{"arg": 0}], "as": "each", "do": {"call": "coalesce", "args": [{"call": "cast", "args": [{"element": "each"}], "to": "string"}, {"const": ""}]}}, {"arg": 1}]}, {"const": ""}]}'
+term = '{"call": "coalesce", "args": [{"call": "join", "args": [{"call": "list_map", "args": [{"arg": 0}], "as": "each", "do": {"choose": [[{"test": {"call": "type_of", "args": [{"element": "each"}]}, "op": "eq", "values": [{"const": "list"}, {"const": "map"}], "missing": false}, {"call": "to_json", "args": [{"element": "each"}]}]], "else": {"call": "coalesce", "args": [{"call": "cast", "args": [{"element": "each"}], "to": "string"}, {"const": ""}]}}}, {"arg": 1}]}, {"const": ""}]}'
 status = "measured"
-source = "Asked: a null is \"\""
+source = "Asked: a null is \"\", and a list or a bag its JSON. Not so: 1.0 is written `1`"
 
 [[row]]
 of = "function"
@@ -809,7 +809,7 @@ takes = ["dynamic"]
 gives = "long"
 term = '{"call": "size", "args": [{"arg": 0}]}'
 status = "measured"
-source = "Asked: null for what is no list. A module does not tell a list of one from its value, so what is no list counts as one"
+source = "Asked: null for what is no list. A column does not tell a list of one from its value where it is not read as the row has it; of any other value that is no list there is none"
 
 [[row]]
 of = "function"
@@ -818,25 +818,25 @@ takes = ["dynamic"]
 gives = "dynamic"
 term = '{"call": "list_concat", "args": [{"args": 0}]}'
 status = "measured"
-source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/array-concat-function"
+source = "What is no list counts as `[]`. Unlike Kusto, nulls within lists are left out, and no list gives `[]`. https://learn.microsoft.com/kusto/query/array-concat-function"
 
 [[row]]
 of = "function"
 names = ["array_index_of::2"]
 takes = ["dynamic", "any"]
 gives = "long"
-term = '{"choose": [[{"present": {"arg": 1}, "empty_list": true}, {"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "index_of", "args": [{"call": "list_concat", "args": [{"arg": 0}]}, {"arg": 1}]}, {"const": -1}]}]]}]]}'
+term = '{"call": "get", "args": [{"call": "list_map", "args": [{"call": "list", "args": [{"arg": 0}]}], "as": "listed", "do": {"choose": [[{"present": {"arg": 1}, "empty_list": true}, {"choose": [[{"test": {"call": "type_of", "args": [{"element": "listed"}]}, "op": "eq", "values": [{"const": "list"}, {"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "index_of", "args": [{"call": "list_map", "args": [{"call": "slice", "args": [{"element": "listed"}, {"const": 0}]}], "as": "each", "do": {"choose": [[{"any": [{"not": {"present": {"element": "each"}, "empty_list": true}}, {"test": {"call": "type_of", "args": [{"element": "each"}]}, "op": "eq", "values": [{"const": "list"}], "missing": false}]}, {"const": {}}]], "else": {"element": "each"}}}, {"arg": 1}]}, {"const": -1}]}]]}], [{"any": [{"test": {"call": "type_of", "args": [{"element": "listed"}]}, "op": "eq", "values": [{"const": "map"}], "missing": false}, {"all": [{"not": {"present": {"arg": 1}, "empty_list": true}}, {"any": [{"test": {"call": "type_of", "args": [{"element": "listed"}]}, "op": "eq", "values": [{"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}], "missing": false}, {"all": [{"test": {"call": "type_of", "args": [{"element": "listed"}]}, "op": "eq", "values": [{"const": "list"}], "missing": false}, {"test": {"call": "size", "args": [{"element": "listed"}]}, "op": "gt", "values": [{"const": 0}], "missing": false}, {"not": {"some": {"element": "listed"}, "as": "one", "where": {"not": {"test": {"call": "type_of", "args": [{"element": "one"}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}}}}]}]}]}]}, {"const": -1}]]}}, {"const": 0}]}'
 status = "measured"
-source = "Asked: -1 where it is not, and null where the list or the value looked for is null"
+source = "Asked: -1 where it is not, also in what is no list, and null where the list or the value looked for is null. A null of the list has its place, and a list inside one is no element that is found. For a null of a type, -1 for a list of texts alone and for what is no list"
 
 [[row]]
 of = "function"
 names = ["set_has_element"]
 takes = ["dynamic", "any"]
 gives = "bool"
-term = '{"choose": [[{"present": {"arg": 0}, "empty_list": true}, {"bool": {"test": {"arg": 0}, "op": "eq", "values": [{"arg": 1}], "missing": false}}]]}'
+term = '{"call": "get", "args": [{"call": "list_map", "args": [{"call": "list", "args": [{"arg": 0}]}], "as": "listed", "do": {"choose": [[{"all": [{"present": {"element": "listed"}, "empty_list": true}, {"present": {"arg": 1}, "empty_list": true}]}, {"bool": {"present": {"call": "index_of", "args": [{"call": "list_map", "args": [{"call": "slice", "args": [{"element": "listed"}, {"const": 0}]}], "as": "each", "do": {"choose": [[{"any": [{"not": {"present": {"element": "each"}, "empty_list": true}}, {"test": {"call": "type_of", "args": [{"element": "each"}]}, "op": "eq", "values": [{"const": "list"}], "missing": false}]}, {"const": {}}]], "else": {"element": "each"}}}, {"arg": 1}]}}}], [{"any": [{"test": {"call": "type_of", "args": [{"element": "listed"}]}, "op": "eq", "values": [{"const": "map"}], "missing": false}, {"all": [{"not": {"present": {"arg": 1}, "empty_list": true}}, {"any": [{"test": {"call": "type_of", "args": [{"element": "listed"}]}, "op": "eq", "values": [{"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}], "missing": false}, {"all": [{"test": {"call": "type_of", "args": [{"element": "listed"}]}, "op": "eq", "values": [{"const": "list"}], "missing": false}, {"test": {"call": "size", "args": [{"element": "listed"}]}, "op": "gt", "values": [{"const": 0}], "missing": false}, {"not": {"some": {"element": "listed"}, "as": "one", "where": {"not": {"test": {"call": "type_of", "args": [{"element": "one"}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}}}}]}]}]}]}, {"const": false}]]}}, {"const": 0}]}'
 status = "measured"
-source = "Asked: letter case and type count, and of null it is null"
+source = "Asked: letter case and type count, false of what is no list and of a list inside one, null where the list or the value looked for is null. For a null of a type, false of a list of texts alone and of what is no list"
 
 [[row]]
 of = "function"
@@ -845,7 +845,7 @@ takes = ["dynamic"]
 gives = "dynamic"
 term = '{"call": "list_distinct", "args": [{"call": "list_concat", "args": [{"args": 0}]}]}'
 status = "measured"
-source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/set-union-function"
+source = "Asked: what is no list counts as `[]`, and a null of a list is no element of the union. Not so: it is `[]`, not null, where every argument is null. https://learn.microsoft.com/kusto/query/set-union-function"
 
 [[row]]
 of = "function"

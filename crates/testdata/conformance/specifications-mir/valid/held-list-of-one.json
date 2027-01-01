@@ -1,0 +1,136 @@
+{
+  "about": "`held` reads a column as the row has it: a list of one is a list, `[null]` is there, and a test still reads a list of one as its value. A dotted name reaches what a field's does",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["type", {"call": "type_of", "args": [{"held": "d"}]}],
+          ["as_field", {"call": "type_of", "args": [{"field": "d"}]}],
+          ["size", {"call": "size", "args": [{"held": "d"}]}],
+          ["first", {"call": "get", "args": [{"held": "d"}, {"const": 0}]}],
+          ["there", {"bool": {"present": {"held": "d"}, "empty_list": true}}],
+          ["field_there", {"bool": {"present": {"field": "d"}, "empty_list": true}}],
+          ["or", {"call": "coalesce", "args": [{"held": "d"}, {"const": "none"}]}],
+          ["is_a", {"bool": {"test": {"held": "d"}, "op": "eq", "values": [{"const": "a"}], "missing": false}}],
+          ["json", {"call": "to_json", "args": [{"held": "d"}]}],
+          ["inside", {"call": "type_of", "args": [{"held": "m.k"}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "list", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"d": ["a"], "m": {"k": ["a"]}}},
+      {"id": "value", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"d": "a", "m": {"k": "a"}}},
+      {
+        "id": "null-in-it",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {"d": [null], "m": {"k": [null]}}
+      },
+      {"id": "list-in-it", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"d": [["a", "b"]]}},
+      {"id": "empty", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"d": []}},
+      {"id": "map", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"d": {"a": 1}}},
+      {"id": "none", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"d": null}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["list"],
+          "columns": {
+            "as_field": "string",
+            "field_there": true,
+            "first": "a",
+            "inside": "list",
+            "is_a": true,
+            "json": "[\"a\"]",
+            "or": "a",
+            "size": 1,
+            "there": true,
+            "type": "list"
+          }
+        },
+        {
+          "events": ["value"],
+          "columns": {
+            "as_field": "string",
+            "field_there": true,
+            "first": "a",
+            "inside": "string",
+            "is_a": true,
+            "json": "\"a\"",
+            "or": "a",
+            "size": 1,
+            "there": true,
+            "type": "string"
+          }
+        },
+        {
+          "events": ["null-in-it"],
+          "columns": {
+            "field_there": false,
+            "inside": "list",
+            "is_a": false,
+            "json": "[null]",
+            "or": null,
+            "size": 1,
+            "there": true,
+            "type": "list"
+          }
+        },
+        {
+          "events": ["list-in-it"],
+          "columns": {
+            "as_field": "list",
+            "field_there": true,
+            "first": ["a", "b"],
+            "is_a": true,
+            "json": "[[\"a\",\"b\"]]",
+            "or": ["a", "b"],
+            "size": 1,
+            "there": true,
+            "type": "list"
+          }
+        },
+        {
+          "events": ["empty"],
+          "columns": {
+            "as_field": "list",
+            "field_there": true,
+            "is_a": false,
+            "json": "[]",
+            "or": [],
+            "size": 0,
+            "there": true,
+            "type": "list"
+          }
+        },
+        {
+          "events": ["map"],
+          "columns": {
+            "as_field": "map",
+            "field_there": true,
+            "first": {"a": 1},
+            "is_a": false,
+            "json": "{\"a\":1}",
+            "or": {"a": 1},
+            "size": 1,
+            "there": true,
+            "type": "map"
+          }
+        },
+        {"events": ["none"], "columns": {"field_there": false, "is_a": false, "or": "none", "there": false}}
+      ]
+    }
+  ]
+}

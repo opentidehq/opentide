@@ -35,11 +35,8 @@ pub(super) struct Query {
     /// The queries before the last.
     pub(super) before: Vec<ByteSpan>,
     /// Every `let` and query parameter, those in functions too, each after the
-    /// ones it reads.
-    #[expect(
-        dead_code,
-        reason = "it is held so that no chain of `let`s is dropped by recursion"
-    )]
+    /// ones it reads. It is held so that no chain of `let`s is dropped by
+    /// recursion.
     pub(super) lets: Lets,
 }
 
@@ -635,6 +632,9 @@ pub(super) enum Does {
     Search(bool, Option<Expr>, Called),
     /// `invoke`.
     Invoke(Call),
+    /// A stage of our own at the end of a table whose reader is outside it: the
+    /// columns whose lists that reader makes rows of. It changes no row.
+    Listed(Vec<String>),
     /// One that no module says: its name, and which rows of its input it keeps.
     Unread(String, Keeps),
 }
@@ -738,6 +738,9 @@ pub(super) struct Expand {
     pub(super) limit: Option<Expr>,
     /// Whether a list may be a column that is a copy of another, whose own list is then read.
     pub(super) copied: bool,
+    /// The columns whose lists the stages after this one make rows of, by each name they
+    /// have on the way there: an element of such a name keeps its list.
+    pub(super) later: Vec<String>,
     /// The columns that the query shows the rows to have, by reading them before the stage or in
     /// its lists ([`super::shown`]).
     pub(super) shown: BTreeSet<String>,

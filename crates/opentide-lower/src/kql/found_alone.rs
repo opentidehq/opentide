@@ -139,7 +139,8 @@ pub(in crate::kql) open spec fn looks_by_name(s: Stage) -> bool {
         | Does::Count(_)
         | Does::Take(..)
         | Does::Render
-        | Does::As(..) => true,
+        | Does::As(..)
+        | Does::Listed(_) => true,
         _ => false,
     }
 }
