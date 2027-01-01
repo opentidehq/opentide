@@ -46,7 +46,7 @@ verus! {
 
 // ------------------------------------------------------------------ what is covered
 /// Whether an expression may come to a column that has lists, by how it is written: a name, or a
-/// call that is given one whose type is `dynamic` or not known.
+/// call that is given one whose type is `dynamic` or not known. A `split` makes a list of its own.
 pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) -> bool
     decreases e,
 {
@@ -61,7 +61,7 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
             ||| c.args@.len() == 0
             ||| c.name@ == "column_ifexists"@
             ||| c.name@ == "columnifexists"@
-            ||| exists|i: int|
+            ||| c.name@ != "split"@ && exists|i: int|
                 0 <= i < c.args@.len() && match #[trigger] c.args@[i] {
                     Argument::Of(a) => may_keep(columns, a),
                     _ => true,
@@ -1043,35 +1043,55 @@ proof fn lemma_same_stop(
     }
 }
 
+/// Whether a row was left out, or gives the one that has its place among the others.
+spec fn comes_as(f: spec_fn(int) -> Fate<Seq<Record>>, all: Seq<Record>, i: int) -> bool {
+    ||| f(i) == Err::<Seq<Record>, Stop>(Stop::Row)
+    ||| 0 <= came(f, i) < all.len() && f(i) == Ok::<Seq<Record>, Stop>(seq![all[came(f, i)]])
+}
+
+/// It does so still with more rows after it.
+proof fn lemma_comes_still(
+    f: spec_fn(int) -> Fate<Seq<Record>>,
+    before: Seq<Record>,
+    more: Seq<Record>,
+    i: int,
+)
+    requires
+        comes_as(f, before, i),
+    ensures
+        comes_as(f, before + more, i),
+{
+    let at = came(f, i);
+    if 0 <= at < before.len() {
+        assert((before + more)[at] == before[at]);
+    }
+}
+
 /// Rows that each give one or are left out: which each gives.
 proof fn lemma_came(n: nat, f: spec_fn(int) -> Fate<Seq<Record>>, all: Seq<Record>)
     requires
         each_row(n, f) == Ok::<Seq<Record>, Stop>(all),
         forall|i: int| 0 <= i < n ==> ((#[trigger] f(i)) matches Ok(rows) ==> rows.len() == 1),
     ensures
-        forall|i: int|
-            0 <= i < n ==> {
-                ||| #[trigger] f(i) == Err::<Seq<Record>, Stop>(Stop::Row)
-                ||| 0 <= came(f, i) < all.len() && f(i) == Ok::<Seq<Record>, Stop>(
-                    seq![all[came(f, i)]],
-                )
-            },
+        forall|i: int| 0 <= i < n ==> #[trigger] comes_as(f, all, i),
     decreases n,
 {
     if n > 0 {
         let m = (n - 1) as nat;
         let before = each_row(m, f)->Ok_0;
         lemma_came(m, f, before);
-        if let Ok(last) = f(m as int) {
-            assert(all == before + last);
-            assert(came(f, m as int) == before.len());
-            assert(last =~= seq![all[came(f, m as int)]]);
-        } else {
-            assert(all == before);
-        }
-        assert forall|i: int| 0 <= i < m && f(i) is Ok implies 0 <= came(f, i) < before.len()
-            && #[trigger] f(i) == Ok::<Seq<Record>, Stop>(seq![all[came(f, i)]]) by {
-            assert(all[came(f, i)] == before[came(f, i)]);
+        let last = match f(m as int) {
+            Ok(last) => last,
+            Err(_) => Seq::empty(),
+        };
+        assert(all =~= before + last);
+        assert forall|i: int| 0 <= i < n implies #[trigger] comes_as(f, all, i) by {
+            if i < m {
+                lemma_comes_still(f, before, last, i);
+            } else if f(i) is Ok {
+                assert(came(f, i) == before.len());
+                assert(last =~= seq![all[came(f, i)]]);
+            }
         }
     }
 }
@@ -1243,6 +1263,7 @@ pub(in crate::kql) proof fn lemma_computed(
                     let vs = vs_of(i);
                     assert(values_covered(q, t, x, rows[i]) && holds_none(x, rows[i]));
                     assert(fits_row(q, t, rows[i]));
+                    assert(comes_as(pick, more, i));
                     if pick(i) is Err {
                         let o = lemma_some_outcome(q, t, s, x, rows[i], vs);
                         assert(o == less(i));
@@ -1383,6 +1404,63 @@ pub(in crate::kql) proof fn lemma_computed_fits(
             lemma_keys(less, at);
         }
     }
+}
+
+// ------------------------------------------------------------------ that it covers something
+/// A `dynamic([…])` with a name is covered, over any table that has no `string` column of which
+/// the query asks and no column of the lowering's own.
+proof fn check_a_list_is_covered(q: Asked, t: Tabled, x: Expand, e: Expr)
+    requires
+        !x.copied && !x.as_arrays && x.limit is None && x.index is None,
+        x.lists@.len() == 1 && x.lists@[0].1 is None,
+        x.lists@[0].0.gives matches Gives::Named(name, Some(value)) && value == e && doubled(name@)
+            == name@,
+        e.says matches Says::Dynamic(c) && super::frame::is_json(c),
+        !has_column(t.columns, hides_as(x, 0)),
+        forall|c: Text| #[trigger] found(t.columns, c) != Some(Type::Str) || !q.names.contains(c),
+        forall|rows: Seq<Record>, i: int|
+            (t.may)(Ok::<Seq<Record>, Stop>(rows)) && 0 <= i < rows.len() ==> holds_none(
+                x,
+                #[trigger] rows[i],
+            ),
+    ensures
+        covers_computed(q, t, x),
+{
+    assert(is_computed(t.columns, x.lists@[0]));
+    assert(name_of(x.lists@[0].0) != hides_as(x, 0)) by {
+        reveal_strlit("list::");
+        assert(hides_as(x, 0).len() == name_of(x.lists@[0].0).len() + 6);
+    }
+    assert forall|row: Record| values_covered(q, t, x, row) by {
+        assert(covered(on_row(q, t, row), e));
+        assert(type_of(on_row(q, t, row), e) == Type::Dyn);
+    }
+    let none: Record = Seq::empty();
+    assert(fits_row(q, t, none) && values_covered(q, t, x, none));
+    assert forall|y: Expand| #[trigger] reads_hidden(x, y) implies covers_expand(
+        q,
+        listed_table(q, t, x),
+        y,
+    ) by {
+        check_its_column_is_covered(q, t, x, y);
+    }
+}
+
+/// And so is the stage over its column.
+proof fn check_its_column_is_covered(q: Asked, t: Tabled, x: Expand, y: Expand)
+    requires
+        x.copied == false && x.as_arrays == false && x.limit is None && x.index is None,
+        x.lists@.len() == 1 && x.lists@[0].1 is None,
+        doubled(name_of(x.lists@[0].0)) == name_of(x.lists@[0].0),
+        reads_hidden(x, y),
+    ensures
+        covers_expand(q, listed_table(q, t, x), y),
+{
+    let u = listed_table(q, t, x);
+    let of = y.lists@[0];
+    assert(list_of(of.0) == Some(hides_as(x, 0)));
+    lemma_hidden_found(t.columns, x, 1, hides_as(x, 0));
+    assert(super::spread::is_list(u.columns, of));
 }
 
 } // verus!

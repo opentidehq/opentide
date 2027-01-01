@@ -511,6 +511,16 @@ fn an_expand_reads_every_list_before_it_types_one() {
     assert!(list.contains("\"box\":\"tostring\""), "{made}");
 }
 
+/// A list that the query computes has a column of its own until its elements are out. One that
+/// may be a column itself is read where it is, so that a list of one in it stays a list.
+#[test]
+fn a_computed_list_of_an_expand_leaves_no_column_behind() {
+    let split = module(r#"T | mv-expand p = split(s, ",") to typeof(string), n = split(s, " ")"#);
+    assert!(split.contains(r#""drop":["list::p","list::n"]"#), "{split}");
+    let own = module("T | mv-expand p = a");
+    assert!(!own.contains("list::"), "{own}");
+}
+
 /// Where only a limit asks for the number of each element, it is taken away again, and where the
 /// query names it, it stays.
 #[test]

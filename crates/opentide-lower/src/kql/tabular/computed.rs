@@ -37,7 +37,8 @@ use crate::kql::tree::{Does, Stage};
 use crate::kql::types::{Table, Type};
 
 /// Whether an expression may come to a column that has lists: a name, or a call that is given
-/// one. Set in another column, a list of one in it would be its element.
+/// one, but for `split`, which makes a list of its own. Set in another column, a list of one in
+/// it would be its element.
 #[verus_spec(r =>
     ensures
         r == may(known(table.columns@), *of),
@@ -62,7 +63,7 @@ fn may_keep(table: &Table, of: &Expr) -> bool {
             if of_the_query || by_name || call.args.is_empty() {
                 return true;
             }
-            some_may_keep(table, &call.args)
+            call.name.as_str() != "split" && some_may_keep(table, &call.args)
         }
         Says::Dynamic(_) | Says::Member(..) => false,
         _ => true,
