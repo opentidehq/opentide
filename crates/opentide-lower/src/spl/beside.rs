@@ -9,7 +9,9 @@
 //! Left out of what is said, by name ([`told_besides`]), beside what `stats` leaves out:
 //! - an option, but of a `streamstats` `current`, `global`, `allnum=f` and a `window` of up to 10000
 //!   rows; `where` and `over`;
-//! - a `window` other than 0 with a field after `by`, or with `earliest` or `latest`;
+//! - a `window` other than 0 with a field after `by` where the stage does not say `global=f` (it
+//!   is then of the last rows of any key, and the node has one window for each), and such a window
+//!   with `earliest` or `latest`;
 //! - a `streamstats` of a table whose order is not known;
 //! - an aggregate that is written to `_time`, to a column that holds a time, or to one that
 //!   begins with no letter of a name that may be written ([`is_filled`](super::filled::is_filled));
@@ -43,7 +45,7 @@ use super::beside_rows::{
     told_besides,
 };
 #[cfg(verus_keep_ghost)]
-use super::beside_seen::{Seen, is_beside_stage, is_short, seen_of, stream_options};
+use super::beside_seen::{Seen, is_beside_stage, is_short, of_each_key, seen_of, stream_options};
 #[cfg(verus_keep_ghost)]
 use super::beside_table::{
     are_hidden, is_beside_node, is_pin, is_plain_write, lemma_direct, lemma_hidden, window_stands,
@@ -1066,13 +1068,34 @@ fn valued<'a>(of: &'a Stage, name: &str) -> Option<&'a str> {
     None
 }
 
+/// Whether the stage says `global=f`.
+#[verus_spec(r =>
+    requires
+        is_beside_stage(*of),
+    ensures
+        r == of_each_key(*of),
+)]
+fn is_of_each_key(of: &Stage) -> bool {
+    proof! {
+        assert(options_in(*of, stream_options())) by {
+            assert(of.options@.len() == 0 ==> options_in(*of, stream_options()));
+        }
+    }
+    match valued(of, "global") {
+        Some(text) => !matches!(flagged(text), Some(true)),
+        None => false,
+    }
+}
+
 /// Whether the aggregates are proved of these rows: of the last ones without a key alone, and none
 /// that goes by the time.
 #[verus_spec(r =>
     ensures
-        r <==> (is_short(seen_by(seen)) ==> texts_of(names@).len() == 0 && copies_none(asked_all(asks@))),
+        r <==> (is_short(seen_by(seen)) ==> (texts_of(names@).len() == 0 || each) && copies_none(
+            asked_all(asks@),
+        )),
 )]
-fn may_slide(seen: Rows, names: &[String], asks: &[Ask]) -> bool {
+fn may_slide(seen: Rows, each: bool, names: &[String], asks: &[Ask]) -> bool {
     let short = match seen {
         Rows::UpTo(_, n) => n > 0,
         Rows::All => false,
@@ -1080,8 +1103,8 @@ fn may_slide(seen: Rows, names: &[String], asks: &[Ask]) -> bool {
     if !short {
         return true;
     }
-    if !names.is_empty() {
-        proof! { assert(names@.len() != 0 && texts_of(names@).len() == names@.len()); }
+    proof! { assert(texts_of(names@).len() == names@.len()); }
+    if !names.is_empty() && !each {
         return false;
     }
     let mut i = 0;
@@ -1183,7 +1206,7 @@ pub(super) fn beside(
     if !are_keys(names, &table, false)
         || !are_asks(&asks, names, &table, true)
         || !are_written(&asks, names, &table)
-        || !may_slide(seen, names, &asks)
+        || !may_slide(seen, is_of_each_key(of), names, &asks)
     {
         return Err(table);
     }
