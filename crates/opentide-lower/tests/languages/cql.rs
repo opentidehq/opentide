@@ -1052,13 +1052,15 @@ fn group_by_with_functions_is_one_node_with_an_aggregate_for_each() {
     }
 }
 
-/// `selectLast()` of one field in `groupBy()` is a `last` aggregate in the order of the
-/// times that the events came with.
+/// `selectLast()` of one field, in `groupBy()` or in a list, is a `last` aggregate in the
+/// order of the times that the events came with.
 #[test]
-fn select_last_in_a_group_is_a_last_aggregate_by_the_events_time() {
+fn select_last_of_one_field_is_a_last_aggregate_by_the_events_time() {
     for query in [
         "groupBy(u, function=selectLast(n))",
         "groupBy(u, function=[count(), selectLast([n])])",
+        "[count(), selectLast(n)]",
+        "stats([selectLast(n), selectLast(h)])",
     ] {
         let written = module(query);
         assert_eq!(
@@ -1070,8 +1072,10 @@ fn select_last_in_a_group_is_a_last_aggregate_by_the_events_time() {
             written.contains(r#""agg":"last""#) && written.contains("$time"),
             "{query}: {written}"
         );
-        assert!(
+        // Only a grouping has a limit of groups.
+        assert_eq!(
             written.contains(r#""past":"partial""#),
+            query.starts_with("groupBy"),
             "{query}: {written}"
         );
     }
