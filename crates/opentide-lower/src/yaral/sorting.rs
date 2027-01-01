@@ -123,7 +123,7 @@ pub(super) open spec fn times(on: Seq<usize>, k: int, n: int) -> nat
 }
 
 /// An input is among some where it is there once or more.
-proof fn lemma_times(on: Seq<usize>, k: int, n: int)
+pub(super) proof fn lemma_times(on: Seq<usize>, k: int, n: int)
     requires
         0 <= n <= on.len(),
     ensures

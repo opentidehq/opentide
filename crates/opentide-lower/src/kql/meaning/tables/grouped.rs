@@ -1375,16 +1375,17 @@ pub(in crate::kql) open spec fn rows_of(
     )
 }
 
-/// Whether an aggregate takes a row whole: `arg_max(t, *)`.
-pub(in crate::kql) open spec fn takes_whole(aggs: Seq<Item>) -> bool {
-    exists|k: int| 0 <= k < aggs.len() && has_a_star(#[trigger] aggs[k])
+/// Whether some aggregate gives the row that it picks: `arg_max`, `arg_min` and `take_any` of
+/// several columns. Of such a row an absent text reads as "".
+pub(in crate::kql) open spec fn gives_the_row(aggs: Seq<Item>) -> bool {
+    exists|k: int| 0 <= k < aggs.len() && gives_a_row(#[trigger] aggs[k])
 }
 
 /// The same of one.
-pub(in crate::kql) open spec fn has_a_star(it: Item) -> bool {
+pub(in crate::kql) open spec fn gives_a_row(it: Item) -> bool {
     match super::item_expr(it) {
         Some(e) => match e.says {
-            Says::Call(c) => gives_several(e) && has_star(c, c.args@.len() as int),
+            Says::Call(c) => gives_several(e) && c.name@ != "percentiles"@,
             _ => false,
         },
         None => false,
@@ -1462,7 +1463,7 @@ pub(in crate::kql) open spec fn summary_of(
                 Some(stop) => f == Err::<Seq<Record>, Stop>(stop),
                 None => {
                     let made = rows_of(names, keys.len(), ks, groups, vs);
-                    if takes_whole(aggs) {
+                    if gives_the_row(aggs) {
                         f matches Ok(out) && shown_alike(shown_as(q, t, s), out, made)
                     } else {
                         f == Ok::<Seq<Record>, Stop>(made)
