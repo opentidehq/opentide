@@ -255,6 +255,32 @@ pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
         i
     }
 
+    /// The same names with the same values.
+    #[verus_spec(r =>
+        ensures
+            r.entries() == self.entries(),
+    )]
+    pub(super) fn copied(&self) -> Self
+    where
+        V: Copy,
+    {
+        let mut all: Vec<(String, V)> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                all@.len() <= self.all@.len(),
+                all@ == self.all@.take(all@.len() as int),
+            decreases self.all@.len() - all@.len(),
+        ))]
+        while all.len() < self.all.len() {
+            let n = all.len();
+            let (name, value) = &self.all[n];
+            all.push((name.clone(), *value));
+            proof! { assert(all@ =~= self.all@.take(n + 1)); }
+        }
+        proof! { assert(self.all@.take(all@.len() as int) =~= self.all@); }
+        Self { all }
+    }
+
     /// The value at a place, to change.
     #[verus_spec(r =>
         requires
