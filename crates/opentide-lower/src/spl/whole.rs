@@ -19,10 +19,13 @@
 //! Left out, by name:
 //! - a search that does not begin with `search`, and one with a stage that `staged::told_stage`
 //!   does not name;
-//! - one with another stage after one whose columns `laid::lays_out` does not say (`bin`, `lookup`,
-//!   `top`, `rare`, `eventstats`, `nomv`);
-//! - that the module's tokenizers have the patterns that the lowering gives them
-//!   (`words::spelled`), which is a premise.
+//! - one with a stage that goes by the order of its rows after a stage of whose order nothing is
+//!   known (`laid::runs_at`);
+//! - what the reader makes of the text, and the rows of a `list` whose order Splunk leaves open
+//!   ([`lists_within`]).
+//!
+//! That the module's tokenizers have the patterns of a search (`words::spelled`) is part of what is
+//! proved. `untold` counts the searches that the theorem is of.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop, Table as Tuples, is_order};
 #[cfg(verus_keep_ghost)]
@@ -40,6 +43,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::begun::{begun, first_ready, refuses, searches, starts, told_first};
 #[cfg(verus_keep_ghost)]
+use super::counted_lists::lists_settled;
+#[cfg(verus_keep_ghost)]
 use super::expression::cut_free;
 #[cfg(verus_keep_ghost)]
 use super::flows::{
@@ -49,8 +54,6 @@ use super::flows::{
     order_known, rows_in,
 };
 #[cfg(verus_keep_ghost)]
-use super::counted_lists::lists_settled;
-#[cfg(verus_keep_ghost)]
 use super::held::Whole;
 #[cfg(verus_keep_ghost)]
 use super::laid::{
@@ -59,12 +62,12 @@ use super::laid::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::{Asked, all_asked, held_in};
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::{
     Flow, Searched, command, fails, lemma_one_more, lemma_pipeline_as_it_is, lemma_step_as_it_is,
     nothing, of_events, pipeline, run, whole_search,
 };
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::{Asked, all_asked, held_in};
 #[cfg(verus_keep_ghost)]
 use super::plain::{Counts, Item, Search};
 use super::plain::{Does, Pipeline, Stage};
@@ -161,7 +164,12 @@ pub(in crate::spl) open spec fn later_within(g: Ground, whole: Whole, of: Pipeli
 }
 
 /// Whether two tables have the same values of each field that a `list` asks for, in one order.
-pub(in crate::spl) open spec fn lists_same(s: Searched, asks: Seq<Asked>, a: Flow, b: Flow) -> bool {
+pub(in crate::spl) open spec fn lists_same(
+    s: Searched,
+    asks: Seq<Asked>,
+    a: Flow,
+    b: Flow,
+) -> bool {
     forall|j: int|
         0 <= j < asks.len() && (#[trigger] asks[j]).function is List ==> held_in(
             s,
@@ -544,12 +552,9 @@ proof fn lemma_lists_settled(whole: Whole, cols: Layout, of: Pipeline, n: nat, c
     assert forall|g: Ground, a: Flow, b: Flow, j: int|
         #![trigger may(g, a), may(g, b), asks[j]]
         may(g, a) && may(g, b) && a.cols == cols && b.cols == cols && a.rows.to_multiset()
-            == b.rows.to_multiset() && 0 <= j < asks.len() && asks[j].function is List implies held_in(
-        asks_of(g, whole),
-        cols,
-        a.rows,
-        asks[j].of,
-    ) == held_in(asks_of(g, whole), cols, b.rows, asks[j].of) by {
+            == b.rows.to_multiset() && 0 <= j < asks.len()
+            && asks[j].function is List implies held_in(asks_of(g, whole), cols, a.rows, asks[j].of)
+        == held_in(asks_of(g, whole), cols, b.rows, asks[j].of) by {
         lemma_two_alike(g, whole, of, n, a, b);
     }
 }

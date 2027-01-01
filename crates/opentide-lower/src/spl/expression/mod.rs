@@ -872,6 +872,8 @@ impl Lowering<'_> {
     #[verus_spec]
     // unproved(no-promise): a part this does not lower, of which nothing is said.
     fn unknown(&self, of: &Expr, table: &Table) -> Val {
+        #[cfg(test)]
+        crate::spl::untold::note("expression", "a part that is not lowered");
         // A box is called by what its part begins with.
         let name = match &of.says {
             Says::Chain(first, _) | Says::Like(first, _) => self.written(first).to_lowercase(),

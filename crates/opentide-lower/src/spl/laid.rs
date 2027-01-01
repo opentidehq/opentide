@@ -5,8 +5,8 @@
 //! them from the stage as it is written, and [`laid`] that the table of the lowering has them:
 //! under no premise of what its plan gives, so that no table can be made up of which it is false.
 //!
-//! [`lays_out`] names the stages of which this is said. Only the last stage of a proved search may
-//! be another: `top` and `rare`. After a `convert` nothing is said of the order.
+//! [`lays_out`] names the stages of which this is said: each that a proved search may have. After
+//! a `convert`, a `top` or a `rare` nothing is said of the order.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -39,13 +39,15 @@ use super::meaning::stages::rows::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::shown_only;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::{Asked, all_asked, names_of};
+use super::meaning::stages::statistics::{Asked, Ranked, all_asked, names_of, ranked};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Layout, known_of, stages::of_events};
 #[cfg(verus_keep_ghost)]
 use super::pins::set_layout;
 #[cfg(verus_keep_ghost)]
 use super::plain::{Columns, Does, Pipeline, Stage};
+#[cfg(verus_keep_ghost)]
+use super::ranked_said::counts_all;
 #[cfg(verus_keep_ghost)]
 use super::revalued::lined_column;
 #[cfg(verus_keep_ghost)]
@@ -67,7 +69,7 @@ pub(in crate::spl) open spec fn lays_out(of: Stage) -> bool {
         Does::Sort(_) | Does::Dedup(_) | Does::Unread | Does::Eval(_) => true,
         Does::Columns(_) | Does::Fill(_) | Does::Rename(_) | Does::Rex(_) => true,
         Does::Makemv(_) | Does::Mvexpand(_) | Does::Convert(_) => true,
-        Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) => true,
+        Does::Nomv(_) | Does::Lookup(_) | Does::Bin(_) | Does::Top(_) => true,
         Does::Counts(_) => of.name@ == "stats"@ || of.name@ == "eventstats"@,
         _ => false,
     }
@@ -131,6 +133,10 @@ pub(in crate::spl) open spec fn cols_next(cols: Layout, of: Stage) -> Layout {
         Does::Nomv(Some(name)) => set_layout(cols, name@, lined_column(known_of(cols, name@))),
         Does::Lookup(Some(asks)) => texts_after(cols, looks_of(asks).into),
         Does::Bin(words) => set_layout(cols, into_of(of, words@), one_of(Kind::Time)),
+        Does::Top(words) => {
+            let asks = ranked(of, words@)->0;
+            stats_layout(cols, asks.by + asks.fields, seq![counts_all(asks, Seq::empty())])
+        },
         Does::Counts(counts) => {
             let (by, all) = (texts_of(counts.by->0@), all_asked(counts.items@));
             if of.name@ == "eventstats"@ {
@@ -189,7 +195,7 @@ pub(in crate::spl) open spec fn order_next(before: nat, of: Stage) -> nat {
             1
         },
         Does::Sort(_) | Does::Mvexpand(_) => 1,
-        Does::Convert(_) => 0,
+        Does::Convert(_) | Does::Top(_) => 0,
         _ => before,
     }
 }
@@ -273,6 +279,24 @@ pub(in crate::spl) proof fn lemma_stats_layout(
         }
     }
     assert(after.known =~= said.known);
+}
+
+/// The same of a `top` or a `rare`, whose count is written in no text.
+#[verifier::spinoff_prover]
+pub(in crate::spl) proof fn lemma_top_layout(cols: Layout, asks: Ranked, text: Text, after: Layout)
+    requires
+        grouped_cols(cols, asks.by + asks.fields, seq![counts_all(asks, text)], after),
+    ensures
+        after == stats_layout(cols, asks.by + asks.fields, seq![counts_all(asks, Seq::empty())]),
+{
+    let (a, b) = (seq![counts_all(asks, text)], seq![counts_all(asks, Seq::empty())]);
+    assert(names_of(a) =~= names_of(b));
+    assert(ask_column(cols, a[0]) == ask_column(cols, b[0]));
+    assert(grouped_cols(cols, asks.by + asks.fields, b, after)) by {
+        assert(a[0].name == b[0].name);
+        assert(after.known[a[0].name] == ask_column(cols, a[0]));
+    }
+    lemma_stats_layout(cols, asks.by + asks.fields, b, after);
 }
 
 // ---- A whole search

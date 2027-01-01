@@ -52,7 +52,9 @@ use super::plain::{Does, Expr, Pipeline, Says, Stage};
 use super::staged::{in_reach, table_in_reach};
 #[cfg(verus_keep_ghost)]
 use super::whole::{
-    asks_no_list, first_within, later_within, lemma_no_list, lists_within, ready, stages_stop, told_at, told_whole};
+    asks_no_list, first_within, later_within, lemma_no_list, lists_within, ready, stages_stop,
+    told_at, told_whole,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground};
 

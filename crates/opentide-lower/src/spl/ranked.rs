@@ -1145,6 +1145,20 @@ proof fn lemma_top(
     hide(super::staged::told_stage);
     hide(super::staged::stands);
     lemma_groups_go_on(was, me, from, mid, counts);
+    assert(cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() ==> super::laid::laid(
+        from,
+        to,
+        of,
+    )) by {
+        reveal(groups_said);
+        reveal(is_cut_of);
+        reveal(super::staged::told_stage);
+        if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
+            let asks = ranked(of, words@)->0;
+            lemma_counting(counts, asks, text);
+            super::laid::lemma_top_layout(cols_of(from), asks, text, cols_of(mid));
+        }
+    }
     if cut_free(me, was) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
             flows(was, from, may) implies flows(me, to, given(was.whole(), of, first, may)) by {

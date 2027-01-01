@@ -1140,6 +1140,8 @@ impl Lowering<'_> {
     // (`nested_said`), and not yet put in the whole.
     #[verus_verify(external_body)]
     fn events_unsaid(&mut self, search: &Search) -> Table {
+        #[cfg(test)]
+        super::untold::note("first search", "a subsearch");
         let table = Table::events(Plan::source(&["events".to_owned()]));
         self.loose = false;
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));

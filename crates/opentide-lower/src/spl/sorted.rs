@@ -527,6 +527,8 @@ pub(in crate::spl) proof fn lemma_sorts(
 // unproved(pending #5244)
 #[verus_verify(external_body)]
 fn other_keys(item: &SortKey, table: &Table) -> Option<Vec<Term>> {
+    #[cfg(test)]
+    super::untold::note("sort by", "a field of no known kind");
     let read = table.read(&item.name);
     let kind = table.column(&item.name).kind;
     let how = item.how.as_deref().unwrap_or("auto");

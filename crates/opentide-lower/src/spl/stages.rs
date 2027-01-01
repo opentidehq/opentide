@@ -256,6 +256,8 @@ impl Lowering<'_> {
     #[verus_verify(external_body)]
     fn other_stage(&mut self, of: &Stage, table: Table, first: bool) -> Made {
         let name = of.name.as_str();
+        #[cfg(test)]
+        super::untold::note("stage", name);
         match &of.does {
             Does::Search(search) => {
                 // Every other one that is not the first is lowered by now.

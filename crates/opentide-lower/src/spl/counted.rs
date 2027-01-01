@@ -2550,6 +2550,12 @@ pub(in crate::spl) open spec fn groups_said(
 ) -> bool {
     let (cols, by, asks) = (cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@));
     &&& super::flows::goes_on(me, was)
+    &&& cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() ==> grouped_cols(
+        cols,
+        by,
+        asks,
+        cols_of(to),
+    )
     &&& cut_free(me, was) && turns_known(from.order, asks) ==> forall|
         may: spec_fn(Ground, Flow) -> bool,
     | #[trigger]
@@ -2595,6 +2601,11 @@ proof fn lemma_groups_said(
     let (cols, by, asks) = (cols_of(from), texts_of(counts.by->0@), all_asked(counts.items@));
     assert(told_groups(cols, by, asks)) by {
         reveal(told_stats);
+    }
+    if cut_free(me, was) && was.elements() == Map::<Text, Text>::empty() {
+        assert(grouped_cols(cols, by, asks, cols_of(to))) by {
+            reveal(is_grouped);
+        }
     }
     if cut_free(me, was) && turns_known(from.order, asks) {
         assert forall|may: spec_fn(Ground, Flow) -> bool| #[trigger]
