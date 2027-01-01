@@ -9,11 +9,12 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::{Env, Scope, Stop, Table, Tuple, taken};
+use opentide_semantics::form;
 use opentide_semantics::json::Json;
 use opentide_semantics::kept_columns::{lemma_left, lemma_over};
 use opentide_semantics::meaning::{World, table};
 use opentide_semantics::module as means;
-use opentide_semantics::nodes::{self, merged, paired, staying};
+use opentide_semantics::nodes::{self, merged, names_it, paired, staying};
 use opentide_semantics::records::lemma_texts;
 use opentide_semantics::value::{
     Record, Text, Value, column, holds, in_order, key, one, over, own, place, texts, value_at,
@@ -23,15 +24,16 @@ use vstd::prelude::*;
 
 use super::chained_proof::lemma_some_order;
 use super::columns_proof::{
-    apart, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads, lemma_one_one,
-    lemma_over_flat, lemma_place_named, lemma_sort_own, lemma_stored_kinds, lemma_texts_in,
-    lemma_unsorted_at, seen, texts_in, tidy, tidy_row,
+    apart, flat, flat_row, known_to, lemma_doubled_one, lemma_flat_reads, lemma_mark_begins,
+    lemma_moved_at, lemma_one_one, lemma_over_flat, lemma_place_named, lemma_sort_own,
+    lemma_stored_kinds, lemma_texts_in, lemma_unmarked_names, lemma_unnamed_unmarked,
+    lemma_unsorted_at, moved_row, seen, texts_in, tidy, tidy_row, unmarked,
 };
 use super::expanded_proof::bare;
 use super::expr::open_name;
 use super::fits::{named_type, said_single, singles_hold};
 use super::looked::{marks, pairs_up, sets_read};
-use super::meaning::{Asked, Columns, meet, read, stored};
+use super::meaning::{Asked, Columns, mapped, meet, read, stored};
 use super::sorted_proof::{Turns, allowed, in_turn, sort_column, turned, unsorted};
 use super::staged::{How, gives, gives_so, is_read, then};
 use super::stages::{
@@ -78,6 +80,16 @@ pub(super) open spec fn all_read(l: Looked) -> Seq<Text> {
     l.on + l.read
 }
 
+/// The columns under the mark, which the join drops when it is done.
+pub(super) open spec fn under_names(l: Looked) -> Seq<Text> {
+    all_read(l).map_values(|n: Text| l.mark + n)
+}
+
+/// What the last `map` drops.
+pub(super) open spec fn dropping_marks(l: Looked) -> means::Naming {
+    means::Naming { names: under_names(l), like: Seq::empty() }
+}
+
 /// Whether the index has a column that the lowering does not read.
 pub(super) open spec fn is_hidden(l: Looked, name: Text) -> bool {
     lookup_columns(l.index).contains(name) && !l.on.contains(name) && !l.read.contains(name)
@@ -120,18 +132,18 @@ pub(super) open spec fn is_index(e: Env, l: Looked) -> bool {
         }
 }
 
-/// Whether two values are no address of one version beside one of the other: Elasticsearch
-/// holds both as IPv6, and a join of the engine does not.
-pub(super) open spec fn one_version(a: Value, b: Value) -> bool {
-    (one(a), one(b)) matches (Value::Ip(p, _), Value::Ip(r, _)) ==> p == r
+/// Whether two values are no IPv4 address beside its own IPv6 form, `::ffff:` and it:
+/// Elasticsearch holds both as that IPv6 address, and a join of the engine holds them apart.
+pub(super) open spec fn same_address_same_version(a: Value, b: Value) -> bool {
+    (one(a), one(b)) matches (Value::Ip(p, x), Value::Ip(r, y)) ==> (mapped(p, x) == mapped(r, y)
+        ==> p == r)
 }
 
-/// What is asked of a row of the input: it has no column under the mark, and its addresses in
-/// the columns of `ON` are of the version of those of the index.
+/// What is asked of a row of the input: none of its addresses in the columns of `ON` is the
+/// mapping of one of the index's, or has one there.
 pub(super) open spec fn lookup_row_ok(e: Env, l: Looked, cols: Columns, row: Record) -> bool {
-    &&& forall|c: Text| l.mark.is_prefix_of(c) ==> #[trigger] value_at(row, c) is Missing
-    &&& forall|k: int, j: int|
-        0 <= k < l.on.len() && 0 <= j < (e.references)(l.index).len() ==> one_version(
+    forall|k: int, j: int|
+        0 <= k < l.on.len() && 0 <= j < (e.references)(l.index).len() ==> same_address_same_version(
             value_at(row, stored(cols, #[trigger] l.on[k])),
             value_at(#[trigger] (e.references)(l.index)[j], l.on[k]),
         )
@@ -269,7 +281,7 @@ pub(super) open spec fn lookup_read(p: means::Plan, input: Json, cols: Columns, 
     p matches means::Plan::Map { input: q, set, keep, drop } && {
         &&& join_read(*q, input, cols, l)
         &&& keep is None
-        &&& drop == no_names()
+        &&& drop == dropping_marks(l)
         &&& set.len() == l.read.len()
         &&& forall|k: int| 0 <= k < set.len() ==> column_read(#[trigger] set[k], cols, l, k)
     }
@@ -399,6 +411,7 @@ pub(super) proof fn lemma_lookup_read(
     joined: Json,
     j: Json,
     of: Seq<(String, Term)>,
+    gone: Seq<String>,
     input: Json,
     cols: Columns,
     l: Looked,
@@ -407,18 +420,30 @@ pub(super) proof fn lemma_lookup_read(
     requires
         says_plan(j, p),
         sets_read(of, cols, l.index, l.read, l.mark),
+        texts_in(gone) == under_names(l),
         forall|q: means::Plan| #[trigger] says_plan(joined, q) ==> join_read(q, input, cols, l),
-        is_node(j, "map"@, seq![("input"@, joined), ("set"@, each_pair(of))]),
+        is_node(
+            j,
+            "map"@,
+            seq![("input"@, joined), ("set"@, each_pair(of)), ("drop"@, each(gone))],
+        ),
     ensures
         lookup_read(p, input, cols, l),
 {
     letters!["node" "input" "set" "keep" "keep_like" "drop" "drop_like"];
-    let outer = seq![("input"@, joined), ("set"@, each_pair(of))];
+    let outer = seq![("input"@, joined), ("set"@, each_pair(of)), ("drop"@, each(gone))];
     lemma_node(j, "map"@, outer);
-    assert(outer[0].0 == "input"@ && outer[1].0 == "set"@);
+    assert(outer[0].0 == "input"@ && outer[1].0 == "set"@ && outer[2].0 == "drop"@);
     lemma_map_says(j, p);
-    assert(p->Map_drop.names =~= Seq::empty() && p->Map_drop.like =~= Seq::empty());
-    assert(p->Map_drop == no_names());
+    assert(form::names(each(gone)) == Some(p->Map_drop.names));
+    assert(p->Map_drop.names =~= texts_in(gone)) by {
+        assert forall|i: int| 0 <= i < gone.len() implies p->Map_drop.names[i]
+            == #[trigger] gone[i]@ by {
+            assert(each(gone)->List_0[i] == gone[i].formal());
+        }
+    }
+    assert(p->Map_drop.like =~= Seq::empty());
+    assert(p->Map_drop == dropping_marks(l));
     let (set, all) = (p->Map_set, each_pair(of)->List_0);
     assert forall|k: int| 0 <= k < set.len() implies column_read(#[trigger] set[k], cols, l, k) by {
         assert(all[k] == pair(of[k]));
@@ -789,10 +814,15 @@ proof fn lemma_beside(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
     requires
         is_named(l, cols),
         flat_row(row),
-        lookup_row_ok(e, l, cols, row),
+        unmarked(row),
         other matches Some(o) ==> flat_row(o),
     ensures
         flat_row(beside_row(l, row, other)),
+        forall|c: Text|
+            "$lookup."@.is_prefix_of(c) && !under_names(l).contains(c) ==> #[trigger] value_at(
+                beside_row(l, row, other),
+                c,
+            ) is Missing,
         forall|n: Text|
             all_read(l).contains(n) ==> #[trigger] value_at(beside_row(l, row, other), l.mark + n)
                 == given_of(other, n),
@@ -803,6 +833,29 @@ proof fn lemma_beside(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
     let r = beside_row(l, row, other);
     assert forall|n: Text| l.mark.is_prefix_of(#[trigger] (l.mark + n)) by {
         lemma_marked(l, cols, n);
+    }
+    assert forall|c: Text|
+        "$lookup."@.is_prefix_of(c) && !under_names(l).contains(c) implies #[trigger] value_at(
+        r,
+        c,
+    ) is Missing by {
+        if let Some(o) = other {
+            let (to, of) = (|n: Text| l.mark + n, |n: Text| one(value_at(o, n)));
+            let none: Record = Seq::empty();
+            let rec = record_of(all_read(l), to, of);
+            lemma_place_named(rec, c);
+            assert(!holds(rec, c)) by {
+                if holds(rec, c) {
+                    let k = place(rec, c);
+                    assert(under_names(l)[k] == rec[k].0);
+                }
+            }
+            lemma_over(none, record_of(all_read(l), to, of), c);
+            lemma_place_named(none, c);
+            let m = marked_row(l, o);
+            assert(value_at(m, c) is Missing);
+            lemma_pair_columns(row, m, Clash::Left, c);
+        }
     }
     if let Some(o) = other {
         lemma_marked_row(l, cols, o);
@@ -849,7 +902,10 @@ pub(super) open spec fn looked_row(
     other: Option<Record>,
 ) -> Record {
     let whole = beside_row(l, row, other);
-    over(whole, record_of(l.read, |n: Text| doubled(n), |n: Text| set_value(e, l, cols, whole, n)))
+    over(
+        staying(whole, None, dropping_marks(l)),
+        record_of(l.read, |n: Text| doubled(n), |n: Text| set_value(e, l, cols, whole, n)),
+    )
 }
 
 /// It is what the `map` makes of the row of the join.
@@ -869,7 +925,7 @@ proof fn lemma_set_row(
             beside_row(l, row, other),
             set,
             None,
-            no_names(),
+            dropping_marks(l),
             set_values(e, l, cols)(beside_row(l, row, other)),
         ) == looked_row(e, l, cols, row, other),
 {
@@ -887,9 +943,6 @@ proof fn lemma_set_row(
             assert(column_read(set[k], cols, l, k));
         }
     }
-    let keep = |c: (Text, Value)| true;
-    lemma_staying(whole, None, no_names(), keep);
-    lemma_all_kept(whole, keep);
 }
 
 /// A filter that holds of all leaves all.
@@ -922,10 +975,11 @@ proof fn lemma_looked(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
         is_answered(e, l),
         apart(cols),
         flat_row(row),
-        lookup_row_ok(e, l, cols, row),
+        unmarked(row),
         other matches Some(o) ==> flat_row(o),
     ensures
         flat_row(looked_row(e, l, cols, row, other)),
+        unmarked(looked_row(e, l, cols, row, other)),
         forall|n: Text|
             l.read.contains(n) ==> #[trigger] value_at(
                 looked_row(e, l, cols, row, other),
@@ -951,7 +1005,26 @@ proof fn lemma_looked(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
     let more = record_of(l.read, to, of);
     let out = looked_row(e, l, cols, row, other);
     lemma_beside(l, cols, e, row, other);
-    assert(out == over(whole, more));
+    let gone = dropping_marks(l);
+    let kept = staying(whole, None, gone);
+    assert(out == over(kept, more));
+    assert(moved_row(Seq::empty(), None, gone, whole) =~= kept) by {
+        assert(over(kept, Seq::empty()) == kept);
+    }
+    assert forall|c: Text| #[trigger]
+        value_at(kept, c) == if under_names(l).contains(c) {
+            Value::Missing
+        } else {
+            value_at(whole, c)
+        } && (!l.mark.is_prefix_of(c) ==> !under_names(l).contains(c)) by {
+        lemma_moved_at(Seq::empty(), None, gone, whole, c);
+        assert(names_it(gone, c) == under_names(l).contains(c));
+        if under_names(l).contains(c) {
+            let k = under_names(l).index_of(c);
+            lemma_marked(l, cols, all_read(l)[k]);
+        }
+    }
+    lemma_moved_at(Seq::empty(), None, gone, whole, Seq::empty());
     assert forall|a: Text, b: Text| #[trigger] to(a) == #[trigger] to(b) implies a == b by {
         lemma_doubled_one(a, b);
     }
@@ -962,7 +1035,19 @@ proof fn lemma_looked(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
         lemma_one_flat(value_at(whole, stored(cols, n)));
         lemma_one_flat(value_at(whole, l.mark + n));
     }
-    lemma_over_flat(whole, more);
+    lemma_over_flat(kept, more);
+    assert(unmarked(out)) by {
+        lemma_unmarked_names();
+        assert forall|c: Text| "$lookup."@.is_prefix_of(c) implies #[trigger] value_at(
+            out,
+            c,
+        ) is Missing by {
+            assert forall|x: Text| #[trigger] to(x) != c by {}
+            lemma_record_none(l.read, to, of, c);
+            lemma_over(kept, more, c);
+            assert(value_at(kept, c) is Missing);
+        }
+    }
     assert forall|n: Text| l.read.contains(n) implies #[trigger] value_at(out, doubled(n))
         == if lookup_columns(l.index).contains(n) {
         given_of(other, n)
@@ -970,7 +1055,9 @@ proof fn lemma_looked(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
         one(value_at(row, stored(cols, n)))
     } by {
         lemma_record_of(l.read, to, of, n);
-        lemma_over(whole, more, doubled(n));
+        lemma_over(kept, more, doubled(n));
+        lemma_marked(l, cols, n);
+        assert(!l.mark.is_prefix_of(doubled(n)));
         let k = l.read.index_of(n);
         assert(l.read[k] == n);
         assert(all_read(l)[l.on.len() + k] == n);
@@ -985,7 +1072,9 @@ proof fn lemma_looked(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
     assert forall|n: Text| !l.read.contains(n) implies #[trigger] value_at(out, doubled(n))
         == value_at(row, doubled(n)) by {
         lemma_record_of(l.read, to, of, n);
-        lemma_over(whole, more, doubled(n));
+        lemma_over(kept, more, doubled(n));
+        lemma_marked(l, cols, n);
+        assert(!l.mark.is_prefix_of(doubled(n)));
         lemma_marked(l, cols, n);
     }
     assert forall|n: Text| !l.read.contains(n) implies value_at(out, #[trigger] stored(cols, n))
@@ -996,7 +1085,7 @@ proof fn lemma_looked(l: Looked, cols: Columns, e: Env, row: Record, other: Opti
                 lemma_sort_own(stored(cols, n));
             }
             lemma_record_none(l.read, to, of, stored(cols, n));
-            lemma_over(whole, more, stored(cols, n));
+            lemma_over(kept, more, stored(cols, n));
         }
     }
 }
@@ -1259,7 +1348,7 @@ proof fn lemma_meet(q: Asked, a: Value, b: Value)
     requires
         flat(a),
         flat(b),
-        one_version(a, b),
+        same_address_same_version(a, b),
     ensures
         ({
             let as_read = |v: Value|
@@ -1281,7 +1370,7 @@ proof fn lemma_meet(q: Asked, a: Value, b: Value)
     if !(x is Missing || y is Missing || x is List || y is List) {
         match (x, y) {
             (Value::Ip(p, m), Value::Ip(r, n)) => {
-                assert(p == r);
+                assert(mapped(p, m) == mapped(r, n) <==> p == r && m == n);
             },
             _ => {
                 let p = plain(
@@ -1382,7 +1471,7 @@ proof fn lemma_pairs(t: Told, l: Looked, cols: Columns, row: Record, j: int)
         let (v, u) = (value_at(row, stored(cols, n)), value_at(other, n));
         lemma_one_flat(v);
         lemma_one_flat(u);
-        assert(one_version(v, u));
+        assert(same_address_same_version(v, u));
         lemma_meet(q, one(v), one(u));
         lemma_meet(q, v, u);
         assert(a[i] == one(v) && b[i] == one(u));
@@ -1970,6 +2059,79 @@ proof fn lemma_after(l: Looked, cols: Columns)
     } by {
         assert(l.read.to_set().contains(n) == l.read.contains(n));
     }
+}
+
+// The premises are not empty ---------------------------------------------------------------
+/// The premises of a join of the column `u` that reads `o`, of one index row and one row.
+pub(super) open spec fn premises_meet(index: Text, mark: Text, e: Env, row: Record) -> bool {
+    let l = Looked { index, on: seq!["u"@], read: seq!["o"@], mark };
+    let cols = super::stages::closed(Map::empty());
+    &&& is_named(l, cols)
+    &&& is_answered(e, l)
+    &&& is_index(e, l)
+    &&& (e.references)(index).len() == 1
+    &&& holds(row, "u"@)
+    &&& unmarked(row)
+    &&& lookup_row_ok(e, l, cols, row)
+}
+
+/// What a join asks of the engine, of the index and of a row can hold together: an index
+/// with a row of the column of `ON`, a column that is read and that it lacks or has, and a row
+/// of the input. The mapping of the index says only that it has the column of `ON`.
+pub(super) proof fn lemma_lookup_premises_meet(index: Text, mark: Text)
+    requires
+        lookup_columns(index).contains("u"@),
+        "$lookup."@.is_prefix_of(mark),
+    ensures
+        exists|e: Env, row: Record| #[trigger] premises_meet(index, mark, e, row),
+{
+    reveal_strlit("u");
+    reveal_strlit("o");
+    reveal_strlit("$lookup.");
+    reveal_strlit("@timestamp");
+    let l = Looked { index, on: seq!["u"@], read: seq!["o"@], mark };
+    let cols = super::stages::closed(Map::empty());
+    let row: Record = seq![("u"@, Value::Bool(true))];
+    let nth: nat = if lookup_columns(index).contains("o"@) {
+        0
+    } else {
+        1
+    };
+    let e = Env {
+        references: |i: Text| seq![row],
+        opened: |id: Text| opentide_semantics::env::Pick { nth, value: Value::Missing },
+        ..arbitrary::<Env>()
+    };
+    reveal_with_fuel(place, 2);
+    assert("u"@ != "o"@) by {
+        assert("u"@[0] != "o"@[0]);
+    }
+    assert(doubled("u"@) == "u"@ && doubled("o"@) == "o"@);
+    assert forall|name: Text| !mark.is_prefix_of(#[trigger] stored(cols, name)) by {
+        let s = stored(cols, name);
+        assert(s == doubled(name));
+        if mark.is_prefix_of(s) {
+            assert(mark.take(8) == "$lookup."@);
+            assert(s[0] == mark[0] && s[1] == mark[1]);
+            assert(mark[0] == '$' && mark[1] == 'l') by {
+                assert(mark.take(8)[0] == mark[0] && mark.take(8)[1] == mark[1]);
+            }
+        }
+    }
+    assert(is_named(l, cols));
+    assert(is_answered(e, l));
+    assert(holds(row, "u"@));
+    assert forall|c: Text| #[trigger] holds(row, c) implies c == "u"@ by {}
+    assert(in_order(row) && flat_row(row));
+    assert(is_index(e, l));
+    assert forall|i: int| 0 <= i < row.len() implies !"$lookup."@.is_prefix_of(
+        (#[trigger] row[i]).0,
+    ) by {
+        lemma_mark_begins("u"@);
+    }
+    lemma_unnamed_unmarked(row);
+    assert(lookup_row_ok(e, l, cols, row));
+    assert(premises_meet(index, mark, e, row));
 }
 
 } // verus!

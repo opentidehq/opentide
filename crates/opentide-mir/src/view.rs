@@ -659,6 +659,7 @@ pub open spec fn term_of(of: Term) -> formal::Term
         Term::Param(a) => formal::Term::Param(a@),
         Term::Element(a) => formal::Term::Element(a@),
         Term::Row => formal::Term::Row,
+        Term::Columns => formal::Term::Columns,
         Term::Opaque(a) => formal::Term::Opaque(opaque_of(a)),
         Term::Open(a) => formal::Term::Open(open_term_of(a)),
     }

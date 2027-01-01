@@ -12,7 +12,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vstd::prelude::*;
 
+use opentide_core::ByteSpan;
+use opentide_cql::reading::Call;
+
 use super::names::Names;
+#[cfg(verus_keep_ghost)]
+use super::names::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::stages::named::lists_read;
 use super::{Columns, Lowerer};
 
 /// The columns read of each file, by where its stage starts.
@@ -32,8 +39,17 @@ pub(super) struct Since {
 }
 
 /// A stage adds all columns of a file, and those of `known` whatever it has.
+#[verus_verify]
 pub(super) fn open(all: &mut Vec<Since>, stage: usize, known: Names) {
-    all.retain(|one| one.stage != stage);
+    let mut next = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(decreases all@.len() - next))]
+    while next < all.len() {
+        if all[next].stage == stage {
+            all.remove(next);
+        } else {
+            next += 1;
+        }
+    }
     all.push(Since {
         stage,
         set: known,
@@ -168,6 +184,29 @@ impl Lowerer<'_> {
             .borrow_mut()
             .closed
             .extend(cols.open.iter().map(|one| one.stage));
+    }
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// [`Lowerer::file_columns`] of the stage that starts at `at`, with what tells the
+    /// stage and what is taken for granted of the columns: every name that the query
+    /// writes and a stage behind this call reads is among them. `None` in the first pass,
+    /// which is the one that notes them.
+    // unproved(pending #5245): the first pass notes what later stages read
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            crate::cql::steps::pending_holds(),
+        ensures
+            r matches Some((_, columns)) ==> lists_read(self.query@, call.at, texts_of(columns@)),
+    )]
+    pub(super) fn later_columns(&self, call: &Call, at: ByteSpan) -> Option<(usize, Vec<String>)> {
+        // Only the contract speaks of the call.
+        let _ = call;
+        self.files.as_ref()?;
+        let stage = self.stage_key(at);
+        Some((stage, self.file_columns(stage)?))
     }
 }
 

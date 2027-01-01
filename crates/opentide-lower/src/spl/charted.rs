@@ -9,8 +9,9 @@
 //! - every option (`limit`, `useother`, `dedup_splitvals`, …), and a `where`;
 //! - a key that is a time;
 //! - `chart` at the start of a search;
-//! - a `chart` whose order of rows a later stage goes by ([`order_read`]), which is lowered as
-//!   before, with the order in it (`mixed::charted`);
+//! - a `chart` whose order of rows a later stage goes by ([`order_read`]), and each `chart` of a
+//!   subsearch, whose order what is around it may go by: both are lowered with the order in them
+//!   (`mixed::charted`);
 //! - a table where an aggregate of numbers reads a value that is none
 //!   ([`chart_spoils`](super::meaning::stages::statistics::chart_spoils));
 //! - and what [`told_stats`](super::counted::told_stats) leaves out of the aggregates.
@@ -69,6 +70,8 @@ use super::meaning::stages::rows::at;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::rows::option;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::shown_only;
+#[cfg(verus_keep_ghost)]
 use super::meaning::stages::statistics::{
     Asked, How, all_asked, all_groups, asks_honest, cells_of, chart_spoils, copies_made_text,
     grouped as grouped_rows, groups_layout, groups_order, has_all, has_keys, honest, members,
@@ -86,8 +89,6 @@ use super::meaning::values::typing::refused;
 use super::meaning::{can_hold, known_of, place_of};
 use super::plain::Does;
 use super::plain::{Counts, Item, Pipeline, Stage};
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::shown_only;
 #[cfg(verus_keep_ghost)]
 use super::staged::stage_said;
 #[cfg(verus_keep_ghost)]

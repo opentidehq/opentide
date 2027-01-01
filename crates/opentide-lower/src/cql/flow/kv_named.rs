@@ -211,7 +211,7 @@ pub proof fn lemma_kv_other(
     name: Text,
 )
     requires
-        forall|key: Text| name != #[trigger] kv_name(prefix, key),
+        forall|i: int| 0 <= i < pairs.len() ==> name != kv_name(prefix, (#[trigger] pairs[i]).0),
     ensures
         kv_set(x, pairs, prefix, replace, keep_first, exclude_empty)(name) == x(name),
 {
@@ -230,6 +230,12 @@ pub proof fn lemma_kv_other(
         };
         assert(order[k] == to[m]);
         assert(to[m].0 == kv_name(prefix, kept[m].0));
+        pairs.lemma_filter_contains_rev(
+            |p: (Text, Text)| !(exclude_empty && p.1.len() == 0),
+            kept[m],
+        );
+        assert(kept.contains(kept[m]));
+        assert(pairs.contains(kept[m]));
     }
     lemma_untouched(x, order, name);
 }

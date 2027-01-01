@@ -347,6 +347,10 @@ fn let_stage(
             value: value_read,
         });
     }
+    // No page says whether the elements of two stand side by side, or each with each.
+    if expanded.len() > 1 {
+        return Err(unsupported("expand"));
+    }
     // What another command made is no field that this `let` creates.
     let created = names
         .into_iter()
@@ -457,7 +461,7 @@ fn top(cx: &mut Cx, of: &ast::TopStage, columns: &mut Option<Vec<String>>) -> Re
     };
     let mut kinds = vec![
         (column.clone(), holds),
-        ("rank".to_owned(), Some(Kind::Number)),
+        ("rank".to_owned(), Some(Kind::Sure)),
     ];
     kinds.append(&mut by_kinds);
     let mut names: Vec<String> = by.iter().map(|set| set.name.clone()).collect();
@@ -490,7 +494,8 @@ fn sort(cx: &mut Cx, of: &ast::SortStage) -> Result<Does, Unread> {
         }
         let Some(expr) = key.expr() else { continue };
         let descends = key.sign().is_some_and(|sign| sign.kind() == K::MINUS);
-        keys.push((part(&expr, MOST_LEVELS, cx), descends));
+        let value = part(&expr, MOST_LEVELS, cx);
+        keys.extend(cx.sort_keys(value, descends));
     }
     cx.scope.capped = true;
     Ok(Does::Sort(keys))

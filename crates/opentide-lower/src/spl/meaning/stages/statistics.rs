@@ -63,6 +63,8 @@ use super::super::super::plain;
 #[cfg(verus_keep_ghost)]
 use super::super::super::table::{Clock, Column, Kind};
 #[cfg(verus_keep_ghost)]
+use super::super::calls::numbers::double_of;
+#[cfg(verus_keep_ghost)]
 use super::super::terms::{
     Unit, between_ends, holds, in_window, instant, midnight, nanos, text_of, unit, written_number,
 };
@@ -528,14 +530,63 @@ pub open spec fn exact_until() -> nat {
     100
 }
 
+/// The place of `exactperc` in `n` sorted values, from 0: the whole part of `n * p / 100`,
+/// where the product and the quotient are each the double nearest. Splunk: `exactperc29`,
+/// 57 and 58 of 1 to 100 are 30, 58 and 59, where `n * (p / 100)` gives one less; of 220
+/// shares and counts where this, `n * (p / 100)` and the exact quotient part, each is by this.
+pub open spec fn place_of_share(p: Value, n: nat) -> int {
+    match double_of(fraction(p).0 * n, fraction(p).1) {
+        Some((product, unit)) => match double_of(product, 100 * unit) {
+            Some((top, under)) => down(top, under),
+            None => 0,
+        },
+        None => 0,
+    }
+}
+
+/// Where a character stands first in a text; its length where it is not there.
+pub open spec fn first_of(t: Text, of: spec_fn(char) -> bool) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 || of(t[0]) {
+        0
+    } else {
+        1 + first_of(t.skip(1), of)
+    }
+}
+
+/// How many digits a written number has after its point.
+pub open spec fn decimals(t: Text) -> nat {
+    let point = first_of(t, |c: char| c == '.');
+    if point < t.len() {
+        leading(t.skip(point as int + 1))
+    } else {
+        0
+    }
+}
+
+/// The power of ten of a written number, as `median` reads it: none where it has a plus.
+pub open spec fn power_read(t: Text) -> int {
+    let from = first_of(t, |c: char| c == 'e' || c == 'E') + 1;
+    if from >= t.len() || t[from as int] == '+' {
+        0
+    } else if t[from as int] == '-' {
+        -(digits_value(t.skip(from as int + 1)) as int)
+    } else {
+        digits_value(t.skip(from as int)) as int
+    }
+}
+
 /// How sure it is that a value is a whole number to `median`: a whole number, or a text
-/// that has no point and is one; not one with a point or a fraction; and nobody says of
-/// a double that is whole.
+/// with no more digits after the point than its power moves it by; not one with more, or
+/// with a fraction; and nobody says of a double that is whole. Splunk, of 127 texts: `1e1`,
+/// `2.`, `1.0e1`, `.5e1` and `1.00e2` are whole, and `2.0`, `20e-1`, `1.00e1` and `1.0e+1`
+/// are not.
 pub open spec fn counts_whole(x: Value) -> Option<bool> {
     match amount(x) {
         Some(n) => {
             let (top, under) = fraction(n);
-            if top % under != 0 || (x matches Value::Str(t) && t.contains('.')) {
+            if top % under != 0 || (x matches Value::Str(t) && decimals(t) > power_read(t)) {
                 Some(false)
             } else if x is Int || x is Str {
                 Some(true)
@@ -855,8 +906,8 @@ pub(in crate::spl) open spec fn gives(
                     )
             }
         },
-        // "the value at the place floor(n·p), from 0, of the sorted ones"; Splunk: of
-        // 3000 values it still is.
+        // "the value at the place floor(n·p), from 0, of the sorted ones" ([`place_of_share`]);
+        // Splunk: of 3000 values it still is.
         Function::Exact(p) => {
             let numbers = numbers_in(items.filter(unblanked()), all);
             if numbers.len() == 0 {
@@ -865,7 +916,7 @@ pub(in crate::spl) open spec fn gives(
                 exists|sorted: Seq<Value>| #[trigger]
                     in_size(numbers, sorted) && same_number(
                         v,
-                        sorted[down(fraction(p).0 * numbers.len(), 100 * fraction(p).1)],
+                        sorted[place_of_share(p, numbers.len())],
                     )
             }
         },

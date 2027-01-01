@@ -5,8 +5,9 @@
 //! The module's word for it is an estimate past 100 values, and what an engine estimates of a
 //! number is a number ([`estimates_numbers`]): that is a premise about the engine.
 //!
-//! Left out, by name: one of more than 100 values ([`few_enough`]), and one that is no whole
-//! number of percent, as `perc99.9`.
+//! Left out, by name: one of more than 100 values, or of values where a whole number is past 2^53
+//! ([`few_enough`]), and one that is no whole number of percent, as `perc99.9`. A number with a
+//! blank before or after it does not count, as on Splunk (`unblanked`).
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::aggregate::{
@@ -28,8 +29,6 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::counted_amounts::small_numbers;
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::statistics::unblanked;
 use super::counted_flow::is_ask;
 use super::counted_gives::{lemma_present_bag, lemma_same_items};
 use super::counted_sums::{
@@ -38,6 +37,8 @@ use super::counted_sums::{
 };
 use super::counted_tests::Source;
 use super::meaning::Layout;
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::statistics::unblanked;
 use super::meaning::stages::statistics::{
     Asked, Function, exact_until, in_size, known_read, numbers_in, same_number,
 };
