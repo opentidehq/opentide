@@ -22,10 +22,9 @@ use crate::form::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::made::{self, Reads as _, cases_say, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
-use crate::made::{
-    self, Reads as _, each, each_pair, lemma_dressed_term, says_plan, says_term, terms_say,
-};
+use crate::made::{each, each_pair, lemma_dressed_term, says_plan};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::is_node;
 #[cfg(verus_keep_ghost)]
@@ -53,16 +52,22 @@ use super::lookup_arms_told::{
     lemma_key_anycase, lemma_key_cidr, lemma_key_either, lemma_key_glob, lemma_key_text,
 };
 #[cfg(verus_keep_ghost)]
+use super::lookup_pattern_told::{
+    cut_value, doubled_value, kind_value, lemma_cut_comes, lemma_either_comes, lemma_join_comes,
+    lemma_type_comes, lemma_type_test,
+};
+#[cfg(verus_keep_ghost)]
 use super::lookup_read_told::{
-    choose_first, lemma_called_worth, lemma_cidr_predicate, lemma_coalesce_comes,
+    answers_texts, choose_first, lemma_called_worth, lemma_chosen_worth, lemma_cidr_predicate,
     lemma_dressed_worth, lemma_exact_reads, lemma_get_comes, lemma_glob_reads, lemma_int_comes,
     lemma_made_whole, lemma_open_text, lemma_passed_read, lemma_plain_functions, lemma_range_one,
-    lemma_some_one, lemma_split_comes, lemma_text_cast, lemma_truth_one, lemma_whole_predicate,
-    loose_run, op_reads, text_asked,
+    lemma_split_comes, lemma_text_cast, lemma_truth_one, lemma_whole_predicate, loose_run, op_reads,
+    text_asked,
 };
 #[cfg(verus_keep_ghost)]
 use super::lookup_told::{
-    code_key, is_range, lemma_prefix_steps, lemma_printed, number_of, parts_of, truth,
+    code_key, doubled, is_range, lemma_prefix_steps, lemma_printed, loose_pattern, number_of,
+    parts_of, strict_pattern, truth,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Flow, cell, is_box, on, second};
@@ -783,7 +788,7 @@ impl Making<'_, '_> {
                 let test = test.elements(Elements::Whole);
                 proof! { lemma_made_whole(test.formal(), h.formal(), o, v_term.formal()); }
                 proof_decl! { let ghost made = test.formal(); }
-                let r = self.number_as_text(test, is_string, at);
+                let r = self.number_as_text(test, None, is_string, at);
                 proof! {
                     assert forall|w: World, here: Scope, c: means::Choice<Case>|
                         #![trigger carries(w, names), taken(w.env, c), here.row]
@@ -802,29 +807,76 @@ impl Making<'_, '_> {
                 r
             }
             How::Wildcard => {
-                // The pattern is the table's: `%` and `_`.
+                // The pattern is the table's: `%` and `_`, and a `\` is itself.
                 let why = self.session.unknown("wildcard-key-case");
                 let case = Choice::open(&why, Case::Exact, Case::Ascii);
                 let op = Op::Glob(case, Wildcards::Sql);
                 proof_decl! { let ghost o = op; }
-                let values = vec![held];
+                let copy = held.again();
+                proof_decl! { let ghost given = copy; }
+                let pattern = self.pattern(copy, at);
+                proof_decl! { let ghost p_term = pattern; }
+                let values = vec![pattern];
                 proof_decl! { let ghost listed = values@; }
-                let test = Predicate::test(value, op, values, Truth::False);
+                let test = Predicate::test(value.again(), op, values, Truth::False);
                 proof_decl! { let ghost first = test.formal(); }
                 proof! {
-                    assert(made::each(listed)->List_0 =~= seq![h.formal()]);
+                    assert(made::each(listed)->List_0 =~= seq![p_term.formal()]);
                 }
                 let test = test.elements(Elements::Whole);
-                proof! { lemma_made_whole(test.formal(), v_term.formal(), o, h.formal()); }
-                proof_decl! { let ghost made = test.formal(); }
-                let r = self.number_as_text(test, is_string, at);
+                proof! { lemma_made_whole(test.formal(), v_term.formal(), o, p_term.formal()); }
+                proof_decl! {
+                    let ghost made = test.formal();
+                    let ghost mut made_loose = made;
+                    let ghost mut o2 = o;
+                    let ghost mut l_term = p_term;
+                }
+                let texts = if is_string {
+                    None
+                } else {
+                    let case = Choice::open(&why, Case::Exact, Case::Ascii);
+                    let op = Op::Glob(case, Wildcards::Sql);
+                    let pattern = self.text_pattern(held, at);
+                    proof! {
+                        o2 = op;
+                        l_term = pattern;
+                    }
+                    let values = vec![pattern];
+                    proof_decl! { let ghost listed = values@; }
+                    let test = Predicate::test(value, op, values, Truth::False);
+                    proof_decl! { let ghost first = test.formal(); }
+                    proof! {
+                        assert(made::each(listed)->List_0 =~= seq![l_term.formal()]);
+                    }
+                    let test = test.elements(Elements::Whole);
+                    proof! {
+                        lemma_made_whole(test.formal(), v_term.formal(), o2, l_term.formal());
+                        made_loose = test.formal();
+                    }
+                    Some(test)
+                };
+                let r = self.number_as_text(test, texts, is_string, at);
                 proof! {
                     assert forall|w: World| #[trigger] carries(w, names) implies why.name()
                         == "powerquery"@ + seq![':'] + "wildcard-key-case"@ by {
                         assert((names.given)(ground(w)));
                     }
-                    lemma_key_glob(r, why, o, made, h, v_term, names, of, is_string, param@,
-                        column@);
+                    assert forall|w: World, here: Scope| #[trigger] worth(w, p_term, here,
+                        strict_pattern(value::one(cell(here.row, column@)))) by {
+                        opentide_semantics::value::lemma_one_is_settled(cell(here.row, column@));
+                        assert(worth(w, h, here, value::one(cell(here.row, column@))));
+                        assert(worth(w, given, here, value::one(cell(here.row, column@))));
+                    }
+                    if !is_string {
+                        assert forall|w: World, here: Scope| #[trigger] worth(w, l_term, here,
+                            loose_pattern(value::one(cell(here.row, column@)))) by {
+                            opentide_semantics::value::lemma_one_is_settled(
+                                cell(here.row, column@));
+                            assert(worth(w, h, here, value::one(cell(here.row, column@))));
+                        }
+                    }
+                    lemma_key_glob(r, why, o, o2, made, made_loose, h, v_term, p_term, l_term,
+                        names, of, is_string, param@, column@);
                 }
                 r
             }
@@ -832,13 +884,16 @@ impl Making<'_, '_> {
                 let values = vec![held];
                 proof_decl! { let ghost listed = values@; }
                 let test = Predicate::test(value, Op::Cidr, values, Truth::False);
-                proof_decl! { let ghost made = test.formal(); }
+                proof_decl! { let ghost first = test.formal(); }
                 proof! {
                     assert(made::each(listed)->List_0 =~= seq![h.formal()]);
                 }
+                let test = test.elements(Elements::Whole);
+                proof_decl! { let ghost made = test.formal(); }
                 let r = self.pred_at(test, at);
                 proof! {
-                    lemma_key_cidr(r, made, h, v_term, names, of, is_string, param@, column@);
+                    lemma_key_cidr(r, first, made, h, v_term, names, of, is_string, param@,
+                        column@);
                 }
                 r
             }
@@ -885,15 +940,24 @@ impl Making<'_, '_> {
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         ensures
-            forall|w: World, at: Scope, of: Term, op: Op, value: Term, x: Value, y: Value,
-                m: means::Op, c: Case|
-                #[trigger] text_asked(w, names_of(*self), test.formal(), of, op, value, at, x, y,
-                    m, c) ==> true_when(w, r, at, truth(w.env, w.module.tokenizers, m, c,
-                    loose_run(w.env, is_string), x, y)),
+            answers_texts(r, names_of(*self), test.formal(), match &texts {
+                Some(texts) => texts.formal(),
+                None => test.formal(),
+            }, is_string),
     )]
-    fn number_as_text(&self, test: Predicate, is_string: bool, at: ByteSpan) -> Predicate {
+    fn number_as_text(
+        &self,
+        test: Predicate,
+        texts: Option<Predicate>,
+        is_string: bool,
+        at: ByteSpan,
+    ) -> Predicate {
         proof_decl! {
             let ghost whole = test.formal();
+            let ghost whole_loose = match &texts {
+                Some(texts) => texts.formal(),
+                None => whole,
+            };
             let ghost names = names_of(*self);
         }
         let strict = test.both_missing(Truth::True);
@@ -901,11 +965,19 @@ impl Making<'_, '_> {
         if is_string {
             let r = self.pred_at(strict, at);
             proof! {
-                assert forall|w: World, at: Scope, of: Term, op: Op, value: Term, x: Value,
-                    y: Value, m: means::Op, c: Case|
-                    #[trigger] text_asked(w, names, whole, of, op, value, at, x, y, m, c)
-                        implies true_when(w, r, at, truth(w.env, w.module.tokenizers, m, c,
-                        loose_run(w.env, is_string), x, y)) by {
+                assert forall|
+                    w: World, at: Scope, of: Term, op: Op, value: Term, x: Value, y: Value,
+                    of2: Term, op2: Op, value2: Term, x2: Value, y2: Value, m: means::Op, c: Case,
+                |
+                    #![trigger text_asked(w, names, whole, of, op, value, at, x, y, m, c),
+                        text_asked(w, names, whole_loose, of2, op2, value2, at, x2, y2, m, c)]
+                    text_asked(w, names, whole, of, op, value, at, x, y, m, c) && text_asked(w,
+                        names, whole_loose, of2, op2, value2, at, x2, y2, m, c)
+                    implies true_when(w, r, at, if loose_run(w.env, is_string) {
+                        truth(w.env, w.module.tokenizers, m, c, true, x2, y2)
+                    } else {
+                        truth(w.env, w.module.tokenizers, m, c, false, x, y)
+                    }) by {
                     let first = choose_first(whole, of.formal(), op, value.formal());
                     lemma_whole_predicate(w, r, first, whole, made, made, of, op, value, at, x, y,
                         m, c, false);
@@ -914,7 +986,12 @@ impl Making<'_, '_> {
             return r;
         }
         let why = self.session.unknown("lookup-key-type");
-        let converted = strict.again().converted(As::Str);
+        let other = match texts {
+            Some(texts) => texts.both_missing(Truth::True),
+            None => strict.again(),
+        };
+        proof_decl! { let ghost made_other = other.formal(); }
+        let converted = other.converted(As::Str);
         proof_decl! { let ghost made_loose = converted.formal(); }
         let loose = self.pred_at(converted, at);
         let strict = self.pred_at(strict, at);
@@ -923,20 +1000,189 @@ impl Making<'_, '_> {
         proof_decl! { let ghost opened = open.formal(); }
         let r = self.pred_at(open, at);
         proof! {
-            assert forall|w: World, at: Scope, of: Term, op: Op, value: Term, x: Value,
-                y: Value, m: means::Op, c: Case|
-                #[trigger] text_asked(w, names, whole, of, op, value, at, x, y, m, c)
-                    implies true_when(w, r, at, truth(w.env, w.module.tokenizers, m, c,
-                    loose_run(w.env, is_string), x, y)) by {
+            assert forall|
+                w: World, at: Scope, of: Term, op: Op, value: Term, x: Value, y: Value,
+                of2: Term, op2: Op, value2: Term, x2: Value, y2: Value, m: means::Op, c: Case,
+            |
+                #![trigger text_asked(w, names, whole, of, op, value, at, x, y, m, c),
+                    text_asked(w, names, whole_loose, of2, op2, value2, at, x2, y2, m, c)]
+                text_asked(w, names, whole, of, op, value, at, x, y, m, c) && text_asked(w,
+                    names, whole_loose, of2, op2, value2, at, x2, y2, m, c)
+                implies true_when(w, r, at, if loose_run(w.env, is_string) {
+                    truth(w.env, w.module.tokenizers, m, c, true, x2, y2)
+                } else {
+                    truth(w.env, w.module.tokenizers, m, c, false, x, y)
+                }) by {
                 assert((names.given)(ground(w)));
                 let first = choose_first(whole, of.formal(), op, value.formal());
+                let first2 = choose_first(whole_loose, of2.formal(), op2, value2.formal());
                 lemma_whole_predicate(w, a, first, whole, made, made, of, op, value, at, x, y, m,
                     c, false);
-                lemma_whole_predicate(w, b, first, whole, made, made_loose, of, op, value, at, x,
-                    y, m, c, true);
+                lemma_whole_predicate(w, b, first2, whole_loose, made_other, made_loose, of2, op2,
+                    value2, at, x2, y2, m, c, true);
                 lemma_open_text(w, r, opened, why, a.formal(), b.formal(), a, b, at,
                     truth(w.env, w.module.tokenizers, m, c, false, x, y),
-                    truth(w.env, w.module.tokenizers, m, c, true, x, y));
+                    truth(w.env, w.module.tokenizers, m, c, true, x2, y2));
+            }
+        }
+        r
+    }
+
+    /// The text with each `\` doubled, which the definition's glob reads as the one: the
+    /// page's patterns have no escape.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value|
+                #![trigger worth(w, held, here, v)]
+                worth(w, held, here, v) && v == value::one(v)
+                    ==> worth(w, r, here, doubled_value(v)),
+    )]
+    fn doubled(&self, held: Term, at: ByteSpan) -> Term {
+        let one = Term::text("\\");
+        proof_decl! { let ghost bare_by = one; }
+        let by = self.term_at(one, at);
+        proof_decl! { let ghost (h, by_term) = (held, by); }
+        let of = vec![held, by];
+        proof_decl! { let ghost cut_args = of@; }
+        let call = Term::call("split", of);
+        proof_decl! { let ghost cut_made = call; }
+        let cut = self.term_at(call, at);
+        let two = Term::text("\\\\");
+        proof_decl! { let ghost bare_two = two; }
+        let two = self.term_at(two, at);
+        proof_decl! { let ghost (cut_term, two_term) = (cut, two); }
+        let of = vec![cut, two];
+        proof_decl! { let ghost join_args = of@; }
+        let call = Term::call("join", of);
+        proof_decl! { let ghost join_made = call; }
+        let r = self.term_at(call, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value|
+                #![trigger worth(w, h, here, v)]
+                worth(w, h, here, v) && v == value::one(v)
+                    implies worth(w, r, here, doubled_value(v)) by {
+                lemma_text_worth(w, bare_by, here, "\\"@);
+                lemma_dressed_worth(w, by_term, bare_by, here, Value::Str("\\"@));
+                lemma_text_worth(w, bare_two, here, "\\\\"@);
+                lemma_dressed_worth(w, two_term, bare_two, here, Value::Str("\\\\"@));
+                assert forall|x: means::Term| #[trigger] says_term(cut_made.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(cut_args), xs) && g == means::Function::Split) by {
+                    lemma_plain_functions(made::each(cut_args), x->Call_0);
+                }
+                lemma_cut_comes(w.env, v);
+                lemma_called_worth(w, cut_term, cut_made, cut_args, means::Function::Split, here,
+                    seq![v, Value::Str("\\"@)], cut_value(v));
+                assert forall|x: means::Term| #[trigger] says_term(join_made.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(join_args), xs) && g == means::Function::Join) by {
+                    lemma_plain_functions(made::each(join_args), x->Call_0);
+                }
+                lemma_join_comes(w.env, v);
+                lemma_called_worth(w, r, join_made, join_args, means::Function::Join, here,
+                    seq![cut_value(v), Value::Str("\\\\"@)], doubled_value(v));
+            }
+        }
+        r
+    }
+
+    /// The pattern for values as they are: a text of the table with each `\` doubled, and
+    /// what is no text as it is, which `split` would print.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value|
+                #![trigger worth(w, held, here, v)]
+                worth(w, held, here, v) && v == value::one(v)
+                    ==> worth(w, r, here, strict_pattern(v)),
+    )]
+    fn pattern(&self, held: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost h = held; }
+        let of = vec![held.again()];
+        proof_decl! { let ghost kind_args = of@; }
+        let call = Term::call("type_of", of);
+        proof_decl! { let ghost kind_made = call; }
+        let kind = self.term_at(call, at);
+        let word = Term::text("string");
+        proof_decl! { let ghost bare_word = word; }
+        let word = self.term_at(word, at);
+        proof_decl! { let ghost (kind_term, word_term) = (kind, word); }
+        let words = vec![word];
+        proof_decl! { let ghost listed = words@; }
+        let test = Predicate::test(kind, Op::Eq(None), words, Truth::False);
+        proof_decl! { let ghost made = test.formal(); }
+        proof! { assert(made::each(listed)->List_0 =~= seq![word_term.formal()]); }
+        let is = self.pred_at(test, at);
+        let copy = held.again();
+        proof_decl! { let ghost given = copy; }
+        let doubled = self.doubled(copy, at);
+        proof_decl! { let ghost (is_term, doubled_term) = (is, doubled); }
+        let cases = vec![(is, doubled)];
+        proof_decl! { let ghost said = cases@; }
+        let choice = Term::choose(cases, Some(held));
+        proof_decl! { let ghost chosen = choice; }
+        let r = self.term_at(choice, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value|
+                #![trigger worth(w, h, here, v)]
+                worth(w, h, here, v) && v == value::one(v)
+                    implies worth(w, r, here, strict_pattern(v)) by {
+                assert forall|x: means::Term| #[trigger] says_term(kind_made.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(kind_args), xs) && g == means::Function::TypeOf) by {
+                    lemma_plain_functions(made::each(kind_args), x->Call_0);
+                }
+                lemma_type_comes(w.env, v);
+                lemma_called_worth(w, kind_term, kind_made, kind_args, means::Function::TypeOf,
+                    here, seq![v], kind_value(v));
+                lemma_text_worth(w, bare_word, here, "string"@);
+                lemma_dressed_worth(w, word_term, bare_word, here, Value::Str("string"@));
+                lemma_type_test(w, is_term, made, kind_term, word_term, here, v);
+                assert(worth(w, given, here, v));
+                assert(worth(w, doubled_term, here, doubled_value(v)));
+                lemma_chosen_worth(w, chosen, said, h, here, v is Str, doubled_value(v), v,
+                    strict_pattern(v));
+                lemma_dressed_worth(w, r, chosen, here, strict_pattern(v));
+            }
+        }
+        r
+    }
+
+    /// The pattern for values read as texts: what the table prints, each `\` doubled, and
+    /// what prints as nothing as it is.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value|
+                #![trigger worth(w, held, here, v)]
+                worth(w, held, here, v) && v == value::one(v)
+                    ==> worth(w, r, here, loose_pattern(v)),
+    )]
+    fn text_pattern(&self, held: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost h = held; }
+        let copy = held.again();
+        proof_decl! { let ghost given = copy; }
+        let doubled = self.doubled(copy, at);
+        proof_decl! { let ghost doubled_term = doubled; }
+        let of = vec![doubled, held];
+        proof_decl! { let ghost args = of@; }
+        let call = Term::call("coalesce", of);
+        proof_decl! { let ghost made_call = call; }
+        let r = self.term_at(call, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value|
+                #![trigger worth(w, h, here, v)]
+                worth(w, h, here, v) && v == value::one(v)
+                    implies worth(w, r, here, loose_pattern(v)) by {
+                let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
+                assert(worth(w, given, here, v));
+                assert(worth(w, doubled_term, here, doubled_value(v)));
+                assert forall|x: means::Term| #[trigger] says_term(made_call.formal(), x)
+                    implies (x matches means::Term::Call(g, xs, false) && terms_say(
+                        made::each(args), xs) && g == coalesce) by {
+                    lemma_plain_functions(made::each(args), x->Call_0);
+                }
+                lemma_either_comes(w.env, doubled_value(v), v);
+                lemma_called_worth(w, r, made_call, args, coalesce, here,
+                    seq![doubled_value(v), v], loose_pattern(v));
             }
         }
         r
@@ -1047,7 +1293,7 @@ impl Making<'_, '_> {
                         made::each(last_args), xs) && g == coalesce) by {
                     lemma_plain_functions(made::each(last_args), x->Call_0);
                 }
-                lemma_coalesce_comes(w.env, number_of(range));
+                lemma_either_comes(w.env, number_of(range), Value::Int(128));
                 lemma_prefix_steps(range);
                 lemma_called_worth(w, last, last_made, last_args, coalesce, here,
                     seq![number_of(range), Value::Int(128)],

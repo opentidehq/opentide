@@ -266,7 +266,7 @@ pub(super) proof fn lemma_key_anycase(
         reads_key(held, value, param, column),
         op matches Op::Eq(Some(c)) && c.formal() == case,
         whole_test(made, held.formal(), op, value.formal()),
-        answers_text(r, names, made, text),
+        answers_texts(r, names, made, made, text),
         forall|w: World, here: Scope, c: means::Choice<Case>|
             #![trigger carries(w, names), taken(w.env, c), here.row]
             carries(w, names) && here.elements == Map::<Text, Value>::empty()
@@ -313,14 +313,19 @@ pub(super) proof fn lemma_key_anycase(
     }
 }
 
-/// `=:wildcard`.
+/// `=:wildcard`: the event's value against the pattern of the table, which is `pattern` where the
+/// two are read as they are and `loose` where they are read as texts.
 pub(super) proof fn lemma_key_glob(
     r: Predicate,
     why: Unknown,
     op: Op,
+    op2: Op,
     made: formal::Json,
+    made_loose: formal::Json,
     held: Term,
     value: Term,
+    pattern: Term,
+    loose: Term,
     names: Names,
     of: Hunting,
     text: bool,
@@ -333,10 +338,20 @@ pub(super) proof fn lemma_key_glob(
             why,
             formal::Json::List(seq![Case::Exact.formal(), Case::Ascii.formal()]),
         ) && wildcards == Wildcards::Sql,
+        op2 matches Op::Glob(case, wildcards) && case.formal() == open_json(
+            why,
+            formal::Json::List(seq![Case::Exact.formal(), Case::Ascii.formal()]),
+        ) && wildcards == Wildcards::Sql,
         forall|w: World| #[trigger]
             carries(w, names) ==> why.name() == "powerquery"@ + seq![':'] + "wildcard-key-case"@,
-        whole_test(made, value.formal(), op, held.formal()),
-        answers_text(r, names, made, text),
+        whole_test(made, value.formal(), op, pattern.formal()),
+        whole_test(made_loose, value.formal(), op2, loose.formal()),
+        forall|w: World, here: Scope| #[trigger]
+            worth(w, pattern, here, strict_pattern(one(cell(here.row, column)))),
+        !text ==> forall|w: World, here: Scope| #[trigger]
+            worth(w, loose, here, loose_pattern(one(cell(here.row, column)))),
+        text ==> made_loose == made && op2 == op && loose == pattern,
+        answers_texts(r, names, made, made_loose, text),
     ensures
         tells_key(r, names, of, How::Wildcard, text, param, column),
 {
@@ -363,21 +378,35 @@ pub(super) proof fn lemma_key_glob(
             Case::Exact
         };
         let m = means::Op::Glob(means::Choice::Set(Wildcards::Sql));
-        let x = one(cell(here.row, column));
-        assert(worth(w, held, here, x));
+        let b = one(cell(here.row, column));
+        let y = strict_pattern(b);
+        let y2 = if text {
+            y
+        } else {
+            loose_pattern(b)
+        };
         assert(worth(w, value, here, v));
+        assert(worth(w, pattern, here, y));
+        assert(worth(w, loose, here, y2));
         lemma_glob_reads(w, why, op);
-        assert(text_asked(w, names, made, value, op, held, here, v, x, m, c));
+        lemma_glob_reads(w, why, op2);
+        assert(text_asked(w, names, made, value, op, pattern, here, v, y, m, c));
+        assert(text_asked(w, names, made_loose, value, op2, loose, here, v, y2, m, c));
         opentide_semantics::value::lemma_one_is_settled(cell(here.row, column));
         opentide_semantics::value::lemma_one_is_settled(v);
-        lemma_truth_one(w.env, w.module.tokenizers, m, c, read_as_texts(s, text), one(v), v, x,
-            cell(here.row, column));
+        assert(loose_run(w.env, text) == read_as_texts(s, text));
+        if loose_run(w.env, text) {
+            lemma_truth_one(w.env, w.module.tokenizers, m, c, true, one(v), v, y2, y2);
+        } else {
+            lemma_truth_one(w.env, w.module.tokenizers, m, c, false, one(v), v, y, y);
+        }
     }
 }
 
 /// `=:cidr`.
 pub(super) proof fn lemma_key_cidr(
     r: Predicate,
+    first: formal::Json,
     made: formal::Json,
     held: Term,
     value: Term,
@@ -390,12 +419,13 @@ pub(super) proof fn lemma_key_cidr(
     requires
         reads_key(held, value, param, column),
         compares(
-            made,
+            first,
             value.formal(),
             Op::Cidr,
             formal::Json::List(seq![held.formal()]),
             crate::words::Truth::False.formal(),
         ),
+        put_in(first, "elements"@, Elements::Whole.formal(), made),
         dressed(r.formal(), made),
     ensures
         tells_key(r, names, of, How::Cidr, text, param, column),
@@ -419,10 +449,9 @@ pub(super) proof fn lemma_key_cidr(
         let x = one(cell(here.row, column));
         assert(worth(w, held, here, x));
         assert(worth(w, value, here, v));
-        lemma_cidr_predicate(w, r, made, value, held, here, v, x);
+        lemma_cidr_predicate(w, r, first, made, value, held, here, v, x);
         opentide_semantics::value::lemma_one_is_settled(cell(here.row, column));
         opentide_semantics::value::lemma_one_is_settled(v);
-        lemma_some_one(w.env, w.module.tokenizers, v, one(v), x, cell(here.row, column));
     }
 }
 

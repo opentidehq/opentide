@@ -8,9 +8,6 @@
 //! are the meaning's `members`.
 //!
 //! Only ghost code: a normal build has none of it.
-use vstd::arithmetic::mul::{
-    lemma_mul_is_associative, lemma_mul_is_commutative, lemma_mul_is_distributive_add_other_way,
-};
 use opentide_semantics::aggregate::{
     Sort, aggregated, deviation, mean, sort_of, squares, sum, summed, total, when_empty,
 };
@@ -22,6 +19,9 @@ use opentide_semantics::stood::lemma_keys;
 use opentide_semantics::test::has_key;
 use opentide_semantics::value::{Key, Order, Record, Value, key, keys, one};
 use opentide_semantics::words::{OfOne, Over};
+use vstd::arithmetic::mul::{
+    lemma_mul_is_associative, lemma_mul_is_commutative, lemma_mul_is_distributive_add_other_way,
+};
 use vstd::prelude::*;
 
 use super::meaning::groups::{
@@ -29,12 +29,11 @@ use super::meaning::groups::{
     or_nan, outer_of, reads_row, sum_of, told_text,
 };
 use super::meaning::{Flow, Hunted, second};
+use crate::told::lemma_is_order;
 use crate::told::pending::order::lemma_map_multiset;
 use crate::told::rows::{lemma_key_chain, lemma_key_turn};
-use crate::told::lemma_is_order;
 use opentide_s1ql::hunt::Set as By;
 use opentide_s1ql::reading::Part;
-
 
 verus! {
 

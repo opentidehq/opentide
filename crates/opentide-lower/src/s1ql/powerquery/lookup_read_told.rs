@@ -7,7 +7,7 @@ use opentide_semantics::address::{ip_text, place, read_network, short_number};
 use opentide_semantics::canonical::{get, member};
 use opentide_semantics::env::{Env, Fate, Scope, Stop, taken};
 use opentide_semantics::form;
-use opentide_semantics::function::{call, function, in_base};
+use opentide_semantics::function::{all_texts, call, function, in_base, type_name};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::{World, pred};
 use opentide_semantics::module as means;
@@ -33,10 +33,11 @@ use super::meaning::{cell, on};
 use crate::called::{lemma_arguments_give, lemma_call_gives};
 use crate::form::{Op, Predicate, Term, Unknown, Value as _};
 use crate::made::{
-    Reads as _, call_json, case_says, compares, dressed, lemma_absent, lemma_dressed,
+    Reads as _, call_json, case_says, cases_say, compares, dressed, lemma_absent, lemma_dressed,
     lemma_dressed_term, lemma_test, lemma_usual, op_says, open_json, opens, put_in, says,
     says_function, says_term, terms_say,
 };
+use crate::told::algebra::lemma_choose_gives;
 use crate::told::fields::{lemma_open_option, lemma_param_gives};
 use crate::told::plans::{Ground, Names, ground};
 use crate::told::{
@@ -202,15 +203,54 @@ pub(super) proof fn lemma_compare_alike(
 {
 }
 
-/// Whether a predicate answers each question that a `number_as_text` of a test may be asked.
-pub open spec fn answers_text(r: Predicate, names: Names, j: formal::Json, text: bool) -> bool {
-    forall|w: World, at: Scope, of: Term, op: Op, value: Term, x: Value, y: Value, m: means::Op,
-        c: Case|
-        #[trigger] text_asked(w, names, j, of, op, value, at, x, y, m, c) ==> true_when(
+/// Whether a predicate answers each question that a `number_as_text` of two tests may be asked:
+/// `j` of the values as they are, `loose` of them as texts.
+pub open spec fn answers_texts(
+    r: Predicate,
+    names: Names,
+    j: formal::Json,
+    loose: formal::Json,
+    text: bool,
+) -> bool {
+    forall|
+        w: World,
+        at: Scope,
+        of: Term,
+        op: Op,
+        value: Term,
+        x: Value,
+        y: Value,
+        of2: Term,
+        op2: Op,
+        value2: Term,
+        x2: Value,
+        y2: Value,
+        m: means::Op,
+        c: Case,
+    |
+        #![trigger text_asked(w, names, j, of, op, value, at, x, y, m, c),
+            text_asked(w, names, loose, of2, op2, value2, at, x2, y2, m, c)]
+        text_asked(w, names, j, of, op, value, at, x, y, m, c) && text_asked(
+            w,
+            names,
+            loose,
+            of2,
+            op2,
+            value2,
+            at,
+            x2,
+            y2,
+            m,
+            c,
+        ) ==> true_when(
             w,
             r,
             at,
-            truth(w.env, w.module.tokenizers, m, c, loose_run(w.env, text), x, y),
+            if loose_run(w.env, text) {
+                truth(w.env, w.module.tokenizers, m, c, true, x2, y2)
+            } else {
+                truth(w.env, w.module.tokenizers, m, c, false, x, y)
+            },
         )
 }
 
@@ -384,7 +424,7 @@ pub(super) proof fn lemma_called_worth(
     }
 }
 
-/// The functions that the calls of a prefix are read as.
+/// The functions that the calls of a prefix and of a pattern are read as.
 pub proof fn lemma_plain_functions(args: formal::Json, f: means::Function)
     ensures
         says_function(call_json("split"@, args), f) ==> f == means::Function::Split,
@@ -392,6 +432,8 @@ pub proof fn lemma_plain_functions(args: formal::Json, f: means::Function)
         says_function(call_json("coalesce"@, args), f) ==> f == (means::Function::Coalesce {
             empty: means::Choice::Set(false),
         }),
+        says_function(call_json("join"@, args), f) ==> f == means::Function::Join,
+        says_function(call_json("type_of"@, args), f) ==> f == means::Function::TypeOf,
 {
     letters![
         "lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join"
@@ -410,6 +452,8 @@ pub proof fn lemma_plain_functions(args: formal::Json, f: means::Function)
     crate::called::lemma_calls("split"@, args);
     crate::called::lemma_calls("get"@, args);
     crate::called::lemma_calls("coalesce"@, args);
+    crate::called::lemma_calls("join"@, args);
+    crate::called::lemma_calls("type_of"@, args);
     assert forall|name: Seq<char>| #[trigger]
         get(call_json(name, args), "call"@) == Some(formal::Json::Str(name)) by {
         crate::called::lemma_calls(name, args);
@@ -488,35 +532,6 @@ pub(super) proof fn lemma_int_comes(e: Env, v: Value)
             assert(!opentide_semantics::function::some_list(ones, 0));
         }
     }
-}
-
-/// `coalesce` of a number and 128.
-pub(super) proof fn lemma_coalesce_comes(e: Env, v: Value)
-    ensures
-        comes(
-            e,
-            means::Function::Coalesce { empty: means::Choice::Set(false) },
-            seq![v, Value::Int(128)],
-            if v is Missing {
-                Value::Int(128)
-            } else {
-                v
-            },
-        ),
-{
-    let args = seq![v, Value::Int(128)];
-    let f = means::Function::Coalesce { empty: means::Choice::Set(false) };
-    reveal(call);
-    let keeps = |v: Value|
-        !(v is Missing) && !(taken(e, means::Choice::Set(false)) && v == Value::Str(Seq::empty()));
-    reveal_with_fuel(Seq::filter, 3);
-    assert(args.drop_last() =~= seq![v]);
-    assert(seq![v].drop_last() =~= Seq::<Value>::empty());
-    assert(args.filter(keeps) =~= if v is Missing {
-        seq![Value::Int(128)]
-    } else {
-        seq![v, Value::Int(128)]
-    });
 }
 
 // ---- The steps of `key_test`
@@ -688,28 +703,12 @@ pub proof fn lemma_truth_one(
 {
 }
 
-/// The same of [`some_in`].
-pub proof fn lemma_some_one(
-    e: Env,
-    own: Map<Text, Text>,
-    x: Value,
-    x2: Value,
-    y: Value,
-    y2: Value,
-)
-    requires
-        one(x) == one(x2),
-        one(y) == one(y2),
-    ensures
-        some_in(e, own, x, y) == some_in(e, own, x2, y2),
-{
-    assert(stands_for(y) == stands_for(y2));
-}
-
-/// The predicate of a `=:cidr` key.
+/// A `=:cidr` test, of one value that is taken whole, is true where the address is in the
+/// network.
 pub proof fn lemma_cidr_predicate(
     w: World,
     r: Predicate,
+    first: formal::Json,
     made: formal::Json,
     of: Term,
     value: Term,
@@ -719,68 +718,128 @@ pub proof fn lemma_cidr_predicate(
 )
     requires
         compares(
-            made,
+            first,
             of.formal(),
             Op::Cidr,
             formal::Json::List(seq![value.formal()]),
             crate::words::Truth::False.formal(),
         ),
+        put_in(first, "elements"@, Elements::Whole.formal(), made),
         dressed(r.formal(), made),
         worth(w, of, at, x),
         worth(w, value, at, y),
     ensures
-        true_when(w, r, at, some_in(w.env, w.module.tokenizers, x, y)),
+        true_when(
+            w,
+            r,
+            at,
+            compare(w.env, w.module.tokenizers, plain(means::Op::Cidr, Case::Exact), x, y) is True,
+        ),
 {
+    let holds = compare(
+        w.env,
+        w.module.tokenizers,
+        plain(means::Op::Cidr, Case::Exact),
+        x,
+        y,
+    ) is True;
+    let list = formal::Json::List(seq![value.formal()]);
+    let missing = crate::words::Truth::False.formal();
     assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
         w,
         p,
         at,
-        some_in(w.env, w.module.tokenizers, x, y),
+        holds,
     ) by {
+        letters!["test" "op" "values" "missing" "match" "as" "negated" "elements" "both_missing"
+            "case" "wildcards"];
         lemma_dressed(r.formal(), made, p);
-        let list = formal::Json::List(seq![value.formal()]);
-        lemma_usual(made, of.formal(), Op::Cidr, list, crate::words::Truth::False.formal(), p);
-        let test = p->Test_0;
+        lemma_test(first, made, of.formal(), Op::Cidr, list, missing, p);
+        let all = first->Object_0;
+        assert(Op::Cidr.says() =~= Seq::empty());
+        assert(all =~= seq![
+            ("test"@, of.formal()),
+            ("op"@, formal::Json::Str(Op::Cidr.name())),
+            ("values"@, list),
+            ("missing"@, missing),
+        ]);
+        lemma_absent(all);
+        assert forall|k: Seq<char>|
+            k == "match"@ || k == "as"@ || k == "negated"@ || k == "both_missing"@
+                implies #[trigger] get(first, k) is None by {
+            assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i]).0 != k by {}
+            assert(member(all, k) is None);
+        }
+        Elements::Whole.lemma_reads();
         crate::words::Truth::False.lemma_reads();
+        assert(get(made, "elements"@) == Some(Elements::Whole.formal()));
+        assert(get(made, "both_missing"@) == get(first, "both_missing"@));
+        assert(get(made, "match"@) == get(first, "match"@));
+        assert(get(made, "negated"@) == get(first, "negated"@));
+        assert(get(made, "as"@) == get(first, "as"@));
+        let test = p->Test_0;
         assert(says_term(value.formal(), test.values[0])) by {
             assert(list->List_0[0] == value.formal());
         }
         assert(gives(w, test.test, at, x));
         assert(gives(w, test.values[0], at, y));
-        assert(usual(test));
-        lemma_test_holds(w, test, x, seq![y]);
-        lemma_compared_alone(y);
-        let cidr = plain(means::Op::Cidr, Case::Exact);
-        assert forall|a: Value, b: Value|
-            #[trigger] meets(w, test, a, b) == (compare(w.env, w.module.tokenizers, cidr, a, b)
-                is True) by {}
-        let holds = opentide_semantics::test::test(w.env, w.module.tokenizers, test, x, seq![y])
-            is True;
-        assert(holds == some_in(w.env, w.module.tokenizers, x, y)) by {
-            let (all, against) = (listed(one(x)), stands_for(y));
-            if holds {
-                let (i, j) = choose|i: int, j: int|
-                    0 <= i < all.len() && 0 <= j < against.len() && #[trigger] meets(
-                        w,
-                        test,
-                        all[i],
-                        against[j],
-                    );
-                assert(compare(w.env, w.module.tokenizers, cidr, all[i], against[j]) is True);
-            }
-            if some_in(w.env, w.module.tokenizers, x, y) {
-                let (i, j) = choose|i: int, j: int|
-                    0 <= i < all.len() && 0 <= j < against.len() && #[trigger] compare(
-                        w.env,
-                        w.module.tokenizers,
-                        cidr,
-                        all[i],
-                        against[j],
-                    ) is True;
-                assert(meets(w, test, all[i], against[j]));
-            }
-        }
-        lemma_one_value_tells(w, test, at, x, y, some_in(w.env, w.module.tokenizers, x, y));
+        assert(op_says(Op::Cidr, test.op));
+        assert(test.op == means::Op::Cidr);
+        lemma_whole_value(w.env, w.module.tokenizers, test, x, y);
+        assert(compare(w.env, w.module.tokenizers, test, x, y) == compare(
+            w.env,
+            w.module.tokenizers,
+            plain(means::Op::Cidr, Case::Exact),
+            x,
+            y,
+        ));
+        lemma_one_value_tells(w, test, at, x, y, holds);
+    }
+}
+
+/// A `Choose` of one case is worth the case's term where its predicate holds, and what stands
+/// after it where not.
+pub proof fn lemma_chosen_worth(
+    w: World,
+    made: Term,
+    cases: Seq<(Predicate, Term)>,
+    other: Term,
+    at: Scope,
+    holds: bool,
+    then: Value,
+    or: Value,
+    v: Value,
+)
+    requires
+        cases.len() == 1,
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Choose(ps, o) && cases_say(
+                cases,
+                ps,
+            ) && (o matches Some(o) && says_term(other.formal(), *o))),
+        true_when(w, cases[0].0, at, holds),
+        worth(w, cases[0].1, at, then),
+        worth(w, other, at, or),
+        v == if holds {
+            then
+        } else {
+            or
+        },
+    ensures
+        worth(w, made, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        let (ps, o) = (x->Choose_0, x->Choose_1);
+        lemma_choose_gives(w, ps, o, at, if holds {
+            0
+        } else {
+            1
+        }, seq![holds], v);
     }
 }
 

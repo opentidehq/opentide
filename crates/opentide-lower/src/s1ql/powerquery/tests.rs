@@ -661,3 +661,19 @@ fn an_oldest_of_a_table_without_the_time_is_a_box() {
     }
     assert!(boxes("| let m = n | group o = oldest(n)").is_empty());
 }
+
+/// The page's patterns have no escape and the definition's glob reads one, so each `\` of a
+/// `=:wildcard` key's pattern is doubled; what is no text is left as it is.
+#[test]
+fn a_backslash_of_a_lookup_pattern_is_itself() {
+    let made = lowered("| lookup c from t by a =:wildcard x");
+    for part in [
+        r#""call":"type_of""#,
+        r#""call":"split""#,
+        r#""call":"join""#,
+        r#""const":"\\\\""#,
+        r#""call":"coalesce""#,
+    ] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+}

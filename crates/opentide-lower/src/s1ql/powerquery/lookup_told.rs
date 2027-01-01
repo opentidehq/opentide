@@ -1,9 +1,7 @@
 //! What the tests and the order of a `lookup` mean.
 //!
 //! - [`code_key`]: when the predicate that `key_test` makes is true, for every value and cell.
-//! - [`lemma_code_key`]: it is `meaning::combine::key_matches` wherever [`differs`] does not hold.
-//! - [`lemma_empty_lists_differ`], [`lemma_escape_differs`], [`lemma_printless_differs`]: cases in
-//!   which [`differs`] holds and the two do give different answers.
+//! - [`lemma_code_key`]: it is `meaning::combine::key_matches`.
 //! - [`lemma_prefix_worth`]: the key of the order by the longest prefix.
 //!
 //! Only ghost code: a normal build has none of it.
@@ -88,17 +86,37 @@ pub open spec fn truth(
     }
 }
 
-/// When the predicate of a `=:cidr` key is true: one of the addresses is in one of the networks.
-pub open spec fn some_in(e: Env, own: Map<Text, Text>, address: Value, network: Value) -> bool {
-    exists|i: int, j: int|
-        0 <= i < listed(one(address)).len() && 0 <= j < stands_for(network).len()
-            && #[trigger] compare(
-            e,
-            own,
-            plain(means::Op::Cidr, Case::Exact),
-            listed(one(address))[i],
-            stands_for(network)[j],
-        ) is True
+/// A text with each `\` doubled, which the definition's glob reads as the one.
+pub open spec fn doubled(p: Text) -> Text
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        Seq::empty()
+    } else {
+        (if p[0] == '\\' {
+            seq!['\\', '\\']
+        } else {
+            seq![p[0]]
+        }) + doubled(p.skip(1))
+    }
+}
+
+/// The pattern that is compared with a text of an event: a text of the table with each `\`
+/// doubled, and what is no text as it is.
+pub open spec fn strict_pattern(table: Value) -> Value {
+    match table {
+        Value::Str(p) => Value::Str(doubled(p)),
+        v => v,
+    }
+}
+
+/// The pattern where the two sides are read as texts: what the table prints, each `\`
+/// doubled, and what prints as nothing as it is.
+pub open spec fn loose_pattern(table: Value) -> Value {
+    match opentide_semantics::json::as_text(table) {
+        Some(p) => Value::Str(doubled(p)),
+        None => table,
+    }
 }
 
 /// When the predicate that `key_test` makes of a key is true, where the key's value is `event` and
@@ -134,56 +152,17 @@ pub open spec fn code_key(
             },
             loose,
             a,
-            b,
-        ),
-        How::Cidr => some_in(s.env, s.own, a, b),
-    }
-}
-
-// ---- Where that is not what the meaning says
-/// A pattern that has a `\` before a `\`, a `%` or a `_`, which the definition's glob reads as an
-/// escape and the page says nothing of.
-pub open spec fn has_escape(pattern: Text) -> bool {
-    exists|i: int|
-        0 <= i < pattern.len() - 1 && #[trigger] pattern[i] == '\\' && (pattern[i + 1] == '\\'
-            || pattern[i + 1] == '%' || pattern[i + 1] == '_')
-}
-
-/// Neither prints as a text, and they are not both missing.
-pub open spec fn printless(s: Hunted, a: Value, b: Value) -> bool {
-    &&& !(a is Missing && b is Missing)
-    &&& printed(s, a) is Missing
-    &&& printed(s, b) is Missing
-}
-
-/// An empty list on both sides.
-pub open spec fn empties(a: Value, b: Value) -> bool {
-    a == Value::List(Seq::empty()) && b == Value::List(Seq::empty())
-}
-
-/// Where the code's test and the meaning's may not give the same.
-pub open spec fn differs(s: Hunted, how: How, text: bool, event: Value, table: Value) -> bool {
-    let (a, b) = (one(event), one(table));
-    let loose = read_as_texts(s, text);
-    match how {
-        How::Exact => !loose && empties(a, b),
-        How::Anycase => if loose {
-            printless(s, a, b)
-        } else {
-            empties(a, b)
-        },
-        How::Wildcard => {
-            let y = if loose {
-                printed(s, b)
+            if loose {
+                loose_pattern(b)
             } else {
-                b
-            };
-            (loose && printless(s, a, b)) || (y matches Value::Str(p) && has_escape(p))
-        },
-        How::Cidr => a is List || b is List,
+                strict_pattern(b)
+            },
+        ),
+        How::Cidr => compare(s.env, s.own, plain(means::Op::Cidr, Case::Exact), a, b) is True,
     }
 }
 
+// ---- That it is what the meaning says
 /// A value prints as its text, or as nothing where it has none.
 pub proof fn lemma_printed(s: Hunted, v: Value)
     ensures
@@ -230,44 +209,122 @@ pub(super) proof fn lemma_cast_text(e: Env, v: Value)
     }
 }
 
-/// A glob of the definition is the page's pattern, where nothing in it reads as an escape.
+/// What has no `\` before a place is doubled from that place on.
+pub(super) proof fn lemma_doubled_run(p: Text, k: nat)
+    requires
+        k <= p.len(),
+        forall|i: int| 0 <= i < k ==> #[trigger] p[i] != '\\',
+    ensures
+        doubled(p) == p.take(k as int) + doubled(p.skip(k as int)),
+    decreases k,
+{
+    if k == 0 {
+        assert(p.skip(0) =~= p);
+        assert(p.take(0) + doubled(p) =~= doubled(p));
+    } else {
+        let rest = p.skip(1);
+        assert(p[0] != '\\');
+        assert forall|i: int| 0 <= i < k - 1 implies #[trigger] rest[i] != '\\' by {
+            assert(rest[i] == p[i + 1]);
+        }
+        lemma_doubled_run(rest, (k - 1) as nat);
+        assert(rest.skip(k - 1) =~= p.skip(k as int));
+        assert(seq![p[0]] + rest.take(k - 1) =~= p.take(k as int));
+        assert(doubled(p) =~= p.take(k as int) + doubled(p.skip(k as int)));
+    }
+}
+
+/// One text before others is joined to them by the separator.
+pub(super) proof fn lemma_joined_front(first: Text, rest: Seq<Text>, by: Text)
+    requires
+        rest.len() > 0,
+    ensures
+        joined(seq![first] + rest, by) == first + by + joined(rest, by),
+    decreases rest.len(),
+{
+    let all = seq![first] + rest;
+    assert(all.last() == rest.last());
+    if rest.len() == 1 {
+        assert(all.drop_last() =~= seq![first]);
+        assert(joined(seq![first], by) == first);
+        assert(joined(rest, by) == rest[0]);
+        assert(joined(all, by) =~= first + by + joined(rest, by));
+    } else {
+        assert(all.drop_last() =~= seq![first] + rest.drop_last());
+        lemma_joined_front(first, rest.drop_last(), by);
+        assert(joined(all, by) =~= first + by + joined(rest, by));
+    }
+}
+
+/// The parts between the `\`s, joined by two of them, are the text with each doubled.
+pub(super) proof fn lemma_split_doubled(p: Text)
+    ensures
+        joined(split(p, seq!['\\']), seq!['\\', '\\']) == doubled(p),
+        split(p, seq!['\\']).len() > 0,
+    decreases p.len(),
+{
+    let by = seq!['\\'];
+    let at = place(p, '\\');
+    lemma_place(p, '\\');
+    lemma_find(p, '\\', 0, at);
+    lemma_doubled_run(p, at);
+    if at >= p.len() {
+        assert(split(p, by) == seq![p]);
+        assert(p.skip(at as int) =~= Seq::<char>::empty());
+        assert(p.take(at as int) =~= p);
+        assert(doubled(p) =~= p);
+    } else {
+        let rest = p.skip(at as int + 1);
+        lemma_split_doubled(rest);
+        assert(split(p, by) == seq![p.take(at as int)] + split(rest, by));
+        lemma_joined_front(p.take(at as int), split(rest, by), seq!['\\', '\\']);
+        let from = p.skip(at as int);
+        assert(from.skip(1) =~= rest);
+        assert(from[0] == '\\');
+        assert(doubled(p) =~= p.take(at as int) + seq!['\\', '\\'] + doubled(rest));
+    }
+}
+
+/// A glob of the definition over a doubled pattern is the page's pattern.
 pub proof fn lemma_like_glob(pattern: Text, text: Text, case: Case)
     requires
         case is Exact || case is Ascii,
-        !has_escape(pattern),
     ensures
-        glob(fold(case, text), pieces(pattern, Wildcards::Sql, case)) == like(
+        glob(fold(case, text), pieces(doubled(pattern), Wildcards::Sql, case)) == like(
             fold(case, pattern),
             fold(case, text),
         ),
     decreases pattern.len() + text.len(),
 {
     let (p, t) = (fold(case, pattern), fold(case, text));
-    let made = pieces(pattern, Wildcards::Sql, case);
+    let made = pieces(doubled(pattern), Wildcards::Sql, case);
     assert(p.len() == pattern.len() && t.len() == text.len());
     if pattern.len() == 0 {
         assert(made =~= Seq::empty());
     } else {
         let rest = pattern.skip(1);
         let c = pattern[0];
-        assert(!(c == '\\' && pattern.len() > 1 && (pattern[1] == '\\' || pattern[1] == '%'
-            || pattern[1] == '_')));
-        assert(!has_escape(rest)) by {
-            if has_escape(rest) {
-                let i = choose|i: int|
-                    0 <= i < rest.len() - 1 && #[trigger] rest[i] == '\\' && (rest[i + 1] == '\\'
-                        || rest[i + 1] == '%' || rest[i + 1] == '_');
-                assert(pattern[i + 1] == rest[i] && pattern[i + 2] == rest[i + 1]);
-            }
-        }
+        let all = doubled(pattern);
+        let after = pieces(doubled(rest), Wildcards::Sql, case);
         assert(p.skip(1) =~= fold(case, rest));
         assert(text.len() > 0 ==> t.skip(1) =~= fold(case, text.skip(1)));
         assert(p[0] == fold(case, seq![c])[0]);
         assert(fold(case, seq![c]) =~= seq![p[0]]);
         assert((p[0] == '%') == (c == '%'));
         assert((p[0] == '_') == (c == '_'));
+        if c == '\\' {
+            assert(all =~= seq!['\\', '\\'] + doubled(rest));
+            assert(all.skip(2) =~= doubled(rest));
+            assert(all[0] == '\\' && all[1] == '\\' && all.len() > 1);
+            assert(made == seq![opentide_semantics::text::Piece::Is(fold(case, seq![all[1]]))]
+                + after);
+        } else {
+            assert(all =~= seq![c] + doubled(rest));
+            assert(all.skip(1) =~= doubled(rest));
+            assert(all[0] == c);
+        }
+        assert(made.skip(1) =~= after);
         lemma_like_glob(rest, text, case);
-        assert(made.skip(1) =~= pieces(rest, Wildcards::Sql, case));
         if c == '%' {
             assert(made[0] is Run);
             if text.len() > 0 {
@@ -287,6 +344,8 @@ pub proof fn lemma_like_glob(pattern: Text, text: Text, case: Case)
                         }
                     }
                 }
+            } else {
+                assert(made[0] is One);
             }
         }
     }
@@ -354,7 +413,7 @@ pub(super) proof fn lemma_not_single(v: Value)
     }
 }
 
-/// The code's test is the meaning's, wherever [`differs`] does not hold.
+/// The code's test is the meaning's.
 #[verifier::spinoff_prover]
 pub proof fn lemma_code_key(
     s: Hunted,
@@ -364,8 +423,6 @@ pub proof fn lemma_code_key(
     event: Value,
     table: Value,
 )
-    requires
-        !differs(s, how, text, event, table),
     ensures
         code_key(s, how, text, case, event, table) == key_matches(s, how, text, case, event, table),
 {
@@ -419,117 +476,24 @@ pub proof fn lemma_code_key(
                     assert(fold(Case::Exact, t) == t);
                 }
             }
+            let pattern = if loose {
+                loose_pattern(b)
+            } else {
+                strict_pattern(b)
+            };
+            assert(one(pattern) == pattern);
+            assert(pattern is Missing == b is Missing);
+            if loose {
+                lemma_printed(s, pattern);
+            }
             if let (Value::Str(t), Value::Str(p)) = (x, y) {
                 lemma_like_glob(p, t, wild);
                 assert(fold(Case::Exact, t) == t && fold(Case::Exact, p) == p);
             }
             reveal(opentide_semantics::test::on_texts);
         },
-        How::Cidr => {
-            assert(listed(a) =~= seq![a]);
-            lemma_compared_alone(b);
-            assert(stands_for(b) =~= seq![b]);
-            let test = plain(means::Op::Cidr, Case::Exact);
-            if compare(s.env, s.own, test, a, b) is True {
-                assert(compare(s.env, s.own, test, listed(a)[0], stands_for(b)[0]) is True);
-            }
-        },
+        How::Cidr => {},
     }
-}
-
-// ---- Cases in which the two do differ
-/// Two empty lists: the page's "a null matching a null" matches them, and no comparison of the
-/// definition is decided.
-pub proof fn lemma_empty_lists_differ(s: Hunted, case: Case)
-    requires
-        !second(s, "lookup-key-type"@),
-    ensures
-        ({
-            let empty = Value::List(Seq::empty());
-            &&& key_matches(s, How::Exact, false, case, empty, empty)
-            &&& !code_key(s, How::Exact, false, case, empty, empty)
-            &&& key_matches(s, How::Anycase, false, case, empty, empty)
-            &&& !code_key(s, How::Anycase, false, case, empty, empty)
-        }),
-{
-    let empty = Value::List(Seq::empty());
-    assert(one(empty) == empty);
-    assert(folded(case, empty) == empty);
-    lemma_equals(s.env, s.own, Case::Exact, empty, empty);
-    lemma_equals(s.env, s.own, case, empty, empty);
-}
-
-/// A table's `C:\%`: the page's pattern is had by every text that starts with `C:\`, and the
-/// definition's glob only by `C:%`.
-pub proof fn lemma_escape_differs(s: Hunted)
-    requires
-        !second(s, "lookup-key-type"@),
-        !second(s, "wildcard-key-case"@),
-    ensures
-        ({
-            let (pattern, text) = (seq!['C', ':', '\\', '%'], seq!['C', ':', '\\', 'x']);
-            &&& key_matches(s, How::Wildcard, true, Case::Exact, Value::Str(text), Value::Str(
-                pattern,
-            ))
-            &&& !code_key(s, How::Wildcard, true, Case::Exact, Value::Str(text), Value::Str(
-                pattern,
-            ))
-        }),
-{
-    let (pattern, text) = (seq!['C', ':', '\\', '%'], seq!['C', ':', '\\', 'x']);
-    reveal_with_fuel(like, 7);
-    assert(pattern.skip(1) =~= seq![':', '\\', '%']);
-    assert(pattern.skip(1).skip(1) =~= seq!['\\', '%']);
-    assert(pattern.skip(1).skip(1).skip(1) =~= seq!['%']);
-    assert(text.skip(1) =~= seq![':', '\\', 'x']);
-    assert(text.skip(1).skip(1) =~= seq!['\\', 'x']);
-    assert(text.skip(1).skip(1).skip(1) =~= seq!['x']);
-    assert(seq!['x'].skip(1) =~= Seq::<char>::empty());
-    assert(seq!['%'].skip(1) =~= Seq::<char>::empty());
-    assert(like(seq!['%'], Seq::empty()));
-    assert(like(seq!['%'], seq!['x']));
-    assert(like(pattern, text));
-    reveal(opentide_semantics::test::on_texts);
-    reveal_with_fuel(pieces, 5);
-    reveal_with_fuel(glob, 5);
-    let made = pieces(pattern, Wildcards::Sql, Case::Exact);
-    assert(pattern.skip(2) =~= seq!['\\', '%']);
-    assert(seq!['\\', '%'].skip(2) =~= Seq::<char>::empty());
-    assert(fold(Case::Exact, seq!['%']) == seq!['%']);
-    assert(made =~= seq![
-        opentide_semantics::text::Piece::Is(seq!['C']),
-        opentide_semantics::text::Piece::Is(seq![':']),
-        opentide_semantics::text::Piece::Is(seq!['%']),
-    ]) by {
-        assert(pattern.skip(1)[0] == ':' && pattern.skip(2)[0] == '\\');
-        assert(fold(Case::Exact, seq!['C']) == seq!['C']);
-        assert(fold(Case::Exact, seq![':']) == seq![':']);
-    }
-    assert(made.skip(1) =~= seq![
-        opentide_semantics::text::Piece::Is(seq![':']),
-        opentide_semantics::text::Piece::Is(seq!['%']),
-    ]);
-    assert(made.skip(1).skip(1) =~= seq![opentide_semantics::text::Piece::Is(seq!['%'])]);
-    assert(text.skip(1).skip(1).take(1)[0] == '\\');
-    assert(!opentide_semantics::text::starts(text.skip(1).skip(1), seq!['%']));
-    assert(!glob(text.skip(1).skip(1), made.skip(1).skip(1)));
-}
-
-/// Two lists of several print as nothing both, so the meaning matches them whatever they hold,
-/// and the code's converted test does not.
-pub proof fn lemma_printless_differs(s: Hunted, case: Case, x: Value, y: Value)
-    requires
-        second(s, "lookup-key-type"@),
-        x matches Value::List(items) && items.len() > 1,
-        y matches Value::List(items) && items.len() > 1,
-    ensures
-        key_matches(s, How::Anycase, false, case, x, y),
-        !code_key(s, How::Anycase, false, case, x, y),
-{
-    assert(one(x) == x && one(y) == y);
-    lemma_printed(s, x);
-    lemma_printed(s, y);
-    assert(folded(case, Value::Missing) == Value::Missing);
 }
 
 // ---- The reading of a test
@@ -579,11 +543,11 @@ pub proof fn lemma_whole_value(e: Env, own: Map<Text, Text>, p: means::Test, x: 
         p.elements == means::Choice::Set(opentide_semantics::words::Elements::Whole),
         p.negated == means::Choice::Set(false),
         p.missing == means::Choice::Set(opentide_semantics::truth::Truth::False),
-        p.both_missing == means::Choice::Set(opentide_semantics::truth::Truth::True),
+        p.both_missing is Set,
     ensures
         opentide_semantics::test::test(e, own, p, x, seq![y]) is True == if one(x) is Missing
             && one(y) is Missing {
-            true
+            p.both_missing->Set_0 is True
         } else {
             compare(e, own, p, x, y) is True
         },

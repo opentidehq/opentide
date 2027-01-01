@@ -22,8 +22,8 @@ use super::super::meaning;
 use super::Making;
 use super::flows::{
     Hunting, Knows, Ordering, after_knows, carries, commands, does_so, flow_of, flows, found_at,
-    given_of, has_all, hunted, lemma_filtered, lemma_flows_at, lemma_made, makes, names_of, one_run, plain,
-    put_in_order, puts_beside, rank_of, reads_written, ways_of, windows_read,
+    given_of, has_all, hunted, lemma_filtered, lemma_flows_at, lemma_made, makes, names_of,
+    one_run, plain, put_in_order, puts_beside, rank_of, reads_written, ways_of, windows_read,
 };
 use super::meaning::{
     Flow, Hunted, a_table, all_found, boxed, command, first_rows, is_box, is_nested, of_events, on,

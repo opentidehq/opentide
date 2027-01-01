@@ -15,6 +15,8 @@ mod groups_told;
 #[cfg(verus_keep_ghost)]
 mod lookup_arms_told;
 #[cfg(verus_keep_ghost)]
+mod lookup_pattern_told;
+#[cfg(verus_keep_ghost)]
 mod lookup_read_told;
 #[cfg(verus_keep_ghost)]
 mod lookup_told;
@@ -48,25 +50,26 @@ use super::{SOURCE, aside, place};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
-use crate::made::{
-    dressed, each, lemma_dressed_plainly, lemma_dressed_term, says_term,
-};
+use crate::made::{dressed, each, lemma_dressed_plainly, lemma_dressed_term, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::session::{is_named, refers};
 #[cfg(verus_keep_ghost)]
 use flows::{
-    Hunting, Knows, Ordering, after_knows, carried, does_so, flows, given_of, goes_on, hunting, knows,
-    lemma_commands, lemma_eased, lemma_itself, lemma_more_flows, lemma_placed, names, names_of, neat,
-    neat_key, new_table, nth_name, session_of,
+    Hunting, Knows, Ordering, after_knows, carried, does_so, flows, given_of, goes_on, hunting,
+    knows, lemma_commands, lemma_eased, lemma_itself, lemma_more_flows, lemma_placed, names,
+    names_of, neat, neat_key, new_table, nth_name, session_of,
 };
 #[cfg(verus_keep_ghost)]
 use meaning::rows::set_names;
 #[cfg(verus_keep_ghost)]
 use meaning::{Flow, Hunted, is_nested, lemma_none_yet, limits, says_how_many};
 #[cfg(verus_keep_ghost)]
+use named_told::{is_constant, lemma_box_over, lemma_box_source, lemma_not_main};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+use order::{carried_keys, has};
 #[cfg(verus_keep_ghost)]
 use order_told::{
     firsts, lemma_count_set, lemma_defined, lemma_kept_in_order, lemma_named, lemma_union, named,
@@ -79,9 +82,6 @@ use whole::{
     lemma_hunts, lemma_less, lemma_next, lemma_stage, lemma_written, read_hunt, read_stage,
     read_start, sole, then_stage,
 };
-#[cfg(verus_keep_ghost)]
-use named_told::{is_constant, lemma_box_over, lemma_box_source, lemma_not_main};
-use order::{carried_keys, has};
 
 /// The rows a query with no `limit` and no `group` gives.
 #[verus_verify]
