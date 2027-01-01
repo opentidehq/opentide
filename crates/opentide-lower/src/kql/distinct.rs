@@ -41,7 +41,7 @@ use super::meaning::{Asked, Tabled, found, kept_as, loose, type_of, value};
 use super::narrowed::lemma_one_each;
 use super::projected::{lemma_apart, lemma_filled};
 use super::sorted::{lemma_blends_itself, lemma_stop_orders};
-use super::staged::{
+use super::staged::{stood, 
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
     gives_so, runs, sees, stands, walks_stage,
 };
@@ -1224,7 +1224,7 @@ proof fn lemma_distinct_plan(
             ],
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,

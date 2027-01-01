@@ -47,7 +47,7 @@ use super::super::super::meaning::{Asked, Tabled};
 use super::super::super::narrowed::lemma_one_each;
 use super::super::super::scalar::Row;
 use super::super::super::sorted::lemma_stop_orders;
-use super::super::super::staged::{
+use super::super::super::staged::{stood, 
     after_stage, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
     reads_table, runs, sees, stands, typed_split,
 };
@@ -356,9 +356,7 @@ proof fn lemma_beside_plan(
     reveal(gives);
     let u = after_stage(q, t, s);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, k.s.named()) && bare(
-            at,
-        ) implies #[trigger] gives_so(q, u, w, p, at) by {
+        says_plan(to.plan.formal(), p) && runs(q, w, k.s.named()) && stood(u, at) implies #[trigger] gives_so(q, u, w, p, at) by {
         lemma_beside_kept(k, from, after, s, walked, to, q, t, w, p, at);
         match table(w, p, at) {
             Err(stop) => {

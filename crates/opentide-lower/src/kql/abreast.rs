@@ -34,7 +34,7 @@ use super::paired::{
     sound_rows, word_beside,
 };
 use super::sourced::{lemma_map_read, names_of_query, sets_kept};
-use super::staged::{all_fit, bare, bare_rows, fits_row, gives, gives_so, runs};
+use super::staged::{stood, all_fit, bare, bare_rows, fits_row, gives, gives_so, runs};
 use super::types::Type;
 use super::united::{lemma_kept_over, lemma_texts_fit, plain_names, puts_texts, set_in, set_of};
 use crate::cql::flow::maps::{lemma_drops, lemma_sets, says_map};
@@ -72,6 +72,7 @@ pub(in crate::kql) open spec fn abreast(
         may: in_any_order(join_rows(q.names, t, u, pairs, looks_up, kind)),
         given: u.given,
         untold: t.untold || u.untold,
+        beside: t.beside,
     }
 }
 
@@ -1541,7 +1542,7 @@ pub(in crate::kql) proof fn lemma_abreast(
             &&& is_without(c, b, gone)
         };
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(v, at) implies #[trigger] gives_so(
         q,
         v,
         w,

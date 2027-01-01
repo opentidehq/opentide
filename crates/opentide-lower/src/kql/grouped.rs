@@ -43,7 +43,7 @@ use super::meaning::{self, Asked, Tabled, found, kept_as, own_function, test, ty
 use super::projected::lemma_apart;
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
-use super::staged::{
+use super::staged::{stood, 
     after_stage, all_fit, at_work, bare, carries, covers_stage, fits_row, gives, gives_so,
     reads_table, runs, sees, stands, walks_stage,
 };
@@ -1122,7 +1122,7 @@ proof fn lemma_groups_plan(
     let u = after_stage(q, t, s);
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -1192,7 +1192,7 @@ proof fn lemma_groups_at(
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(after_stage(q, t, s), at),
         super::frame::extends(k.s.named(), after.s.named()),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),

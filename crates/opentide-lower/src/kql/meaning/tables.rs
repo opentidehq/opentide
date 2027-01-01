@@ -380,6 +380,7 @@ pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
             ),
             given: q.given,
             untold: false,
+            beside: None,
         },
         None => Tabled {
             columns: Seq::empty(),
@@ -388,6 +389,7 @@ pub(in crate::kql) open spec fn workspace(q: Asked, name: Text) -> Tabled {
             may: in_any_order(exactly(Ok(events_of(q.events, name)))),
             given: q.given,
             untold: false,
+            beside: None,
         },
     }
 }
@@ -410,6 +412,7 @@ pub(in crate::kql) open spec fn fitting(q: Asked, pattern: Text) -> Tabled {
         ),
         given: q.given,
         untold: false,
+        beside: None,
     }
 }
 
@@ -571,6 +574,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                         may: refused(),
                         given: q.given,
                         untold: false,
+                        beside: None,
                     },
                 )
             } else {
@@ -589,6 +593,7 @@ pub(in crate::kql) open spec fn written_table(q: Asked, s: Source) -> Tabled
                     ),
                     given: q.given,
                     untold: false,
+                    beside: None,
                 }
             }
         },
@@ -738,6 +743,7 @@ pub(in crate::kql) open spec fn external_table(q: Asked, s: Source) -> Tabled
                     ),
                     given: q.given,
                     untold: false,
+                    beside: None,
                 },
                 _ => boxed_table(q, "externaldata"@, Seq::empty()),
             }
@@ -818,6 +824,7 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                     ),
                     given: q.given,
                     untold: false,
+                    beside: None,
                 },
                 // Of bounds the query does not write, what each comes to.
                 _ => Tabled {
@@ -839,6 +846,7 @@ pub(in crate::kql) open spec fn ranged(q: Asked, s: Source) -> Tabled
                             ),
                     given: q.given,
                     untold: false,
+                    beside: None,
                 },
             }
         },
@@ -962,6 +970,7 @@ pub(in crate::kql) open spec fn printed(q: Asked, s: Source) -> Tabled
                 may: exactly(Ok(seq![Seq::empty()])),
                 given: q.given,
                 untold: false,
+                beside: None,
             };
             let made = prints(q, s, start, items@.len());
             if stands_twice(items@) {
@@ -1153,6 +1162,7 @@ pub(in crate::kql) open spec fn only(made: Tabled, names: Seq<Text>) -> Tabled {
         ),
         given: made.given,
         untold: made.untold,
+        beside: made.beside,
     }
 }
 
@@ -1444,6 +1454,7 @@ pub(in crate::kql) open spec fn counted(before: Tabled, name: Text) -> Tabled {
         ),
         given: before.given,
         untold: false,
+        beside: before.beside,
     }
 }
 
@@ -1881,6 +1892,7 @@ pub(in crate::kql) open spec fn step(q: Asked, before: Tabled, s: Stage) -> Tabl
                 may: then(before.may, |rows: Seq<Record>| boxed(q, name@, seq![rows])),
                 given: before.given,
                 untold: before.untold,
+                beside: before.beside,
             },
         },
     }
@@ -1925,6 +1937,7 @@ pub(in crate::kql) open spec fn invoked(q: Asked, before: Tabled, s: Stage) -> T
                 may: then(before.may, |rows: Seq<Record>| boxed(q, c.name@, seq![rows])),
                 given: before.given,
                 untold: before.untold,
+                beside: before.beside,
             },
         },
         _ => before,

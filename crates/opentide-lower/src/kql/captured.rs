@@ -64,7 +64,7 @@ use super::scanned::{
     type_of_piece,
 };
 use super::sourced::lemma_map_read;
-use super::staged::{
+use super::staged::{stood, 
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
     gives_so, lemma_fits, reads_table, runs, sees, stands, walks_stage,
 };
@@ -1450,7 +1450,7 @@ proof fn lemma_first_table(
     at: Scope,
 )
     requires
-        bare(at),
+        stood(t, at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
         covers_rows(q, t, p),
@@ -2082,7 +2082,7 @@ proof fn lemma_parse_here(
     at: Scope,
 )
     requires
-        bare(at),
+        stood(parse_made(q, t, p, e), at),
         sees(q, w),
         t.stored == Map::<Text, Text>::empty(),
         is_taken(p),
@@ -2600,7 +2600,7 @@ proof fn lemma_steps_told(
     at: Scope,
 )
     requires
-        bare(at),
+        stood(t, at),
         runs(q, w, named_plans),
         t.stored == Map::<Text, Text>::empty(),
         is_taken(p),
@@ -3026,7 +3026,7 @@ proof fn lemma_parsed_for(
             super::staged::lemma_more_named(from.plan.formal(), k.s.named(), plans, q, t);
             let (j, r) = (from.plan.formal(), to.plan.formal());
             assert forall|w: World, last: means_as::Plan, at: Scope|
-                says_plan(r, last) && runs(q, w, plans) && bare(at) implies #[trigger] gives_so(
+                says_plan(r, last) && runs(q, w, plans) && stood(u, at) implies #[trigger] gives_so(
                 q,
                 u,
                 w,

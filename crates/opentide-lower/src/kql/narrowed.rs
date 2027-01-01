@@ -28,7 +28,7 @@ use super::meaning::tables::{
 };
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::projected::{has_text, lemma_held};
-use super::staged::{
+use super::staged::{stood, 
     after_stage, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
     walks_stage,
 };
@@ -787,7 +787,7 @@ proof fn lemma_narrowed_plan(
             seq![("input"@, j), ("set"@, each_pair(none)), (word, each_name(names))],
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,

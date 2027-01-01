@@ -32,7 +32,7 @@ use super::sourced::lemma_map_read;
 use super::spread::{
     asked_as, covers_expand, held_table, is_spread_plan, lemma_spread_plan, name_of, spread_columns,
 };
-use super::staged::{
+use super::staged::{stood, 
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
     gives_so, lemma_fits, runs, sees, stands, walks_stage,
 };
@@ -374,7 +374,7 @@ proof fn lemma_first(
     reveal(gives);
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(listed_table(q, t, x), at) implies #[trigger] gives_so(
         q,
         listed_table(q, t, x),
         w,
@@ -444,7 +444,7 @@ proof fn lemma_last(
     reveal(gives);
     let held = held_table(q, listed_table(q, t, x), y);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(expanded(q, t, s), at) implies #[trigger] gives_so(
         q,
         expanded(q, t, s),
         w,

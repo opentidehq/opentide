@@ -30,7 +30,7 @@ use super::meaning::values::asks;
 use super::meaning::{self, Asked, Tabled, found, kept_as, type_of};
 use super::scalar::Row;
 use super::sourced::lemma_map_read;
-use super::staged::{
+use super::staged::{stood, 
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so,
     lemma_asked_at, reads_table, runs, sees, stands, walks_stage,
 };
@@ -901,7 +901,7 @@ proof fn lemma_extend(
     let items = items_of(s);
     let of = values_in(items);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,

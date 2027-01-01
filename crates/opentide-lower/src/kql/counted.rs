@@ -22,7 +22,7 @@ use super::frame::known;
 use super::meaning::tables::counted;
 use super::meaning::tables::rows::set_value;
 use super::meaning::{Asked, Tabled, found, kept_as};
-use super::staged::{
+use super::staged::{stood, 
     after_stage, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
     walks_stage,
 };
@@ -146,7 +146,7 @@ proof fn lemma_counted_plan(
     let (j, r) = (from.plan.formal(), to.plan.formal());
     let aggs = seq![aggregate_json(name, Agg::Rows)];
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(counted(t, name), at) implies #[trigger] gives_so(
         q,
         counted(t, name),
         w,

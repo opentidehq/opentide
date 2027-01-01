@@ -45,7 +45,7 @@ use super::meaning::values::asks;
 use super::meaning::values::{held_as, reading};
 use super::meaning::{self, Asked, Tabled, found, kept_as, loose};
 use super::sourced::lemma_map_read;
-use super::staged::{
+use super::staged::{stood, 
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
     gives_so, runs, sees, stands, walks_stage,
 };
@@ -1576,7 +1576,7 @@ proof fn lemma_cast_here(
         covers_expand(q, t, x),
         t.stored == Map::<Text, Text>::empty(),
         sees(q, w),
-        bare(at),
+        stood(held_table(q, t, x), at),
         p matches means_as::Plan::Map { input, set, keep, drop } && is_opened(
             q,
             t,
@@ -1650,7 +1650,7 @@ proof fn lemma_read_all(
         spreads_all(from, to, pairs, x),
         gives(from, named, q, t),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
     ensures
         is_opened(q, t, x, w, p, at),
 {
@@ -1708,7 +1708,7 @@ proof fn lemma_planned(
             x,
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(held_table(q, t, x), at) implies #[trigger] gives_so(
         q,
         held_table(q, t, x),
         w,
@@ -1777,7 +1777,7 @@ pub(in crate::kql) proof fn lemma_spread_plan(
         assert(gone =~= seq![hidden()]);
         reveal(gives);
         assert forall|w: World, p: means_as::Plan, at: Scope|
-            says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+            says_plan(r, p) && runs(q, w, named) && stood(held_table(q, t, x), at) implies #[trigger] gives_so(
             q,
             held_table(q, t, x),
             w,
@@ -1907,7 +1907,7 @@ proof fn lemma_held_meant(
         assert(then(t.may, expand_rows(q, t, s))(f));
     }
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(v, at) implies #[trigger] gives_so(
         q,
         v,
         w,

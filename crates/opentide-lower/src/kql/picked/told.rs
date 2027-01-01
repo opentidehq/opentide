@@ -35,7 +35,7 @@ use super::super::narrowed::{lemma_one_each, read as read_names};
 use super::super::projected::{lemma_found_typed, lemma_held};
 use super::super::scalar::Row;
 use super::super::sorted::lemma_stop_orders;
-use super::super::staged::{
+use super::super::staged::{stood, 
     after_stage, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row, gives,
     gives_so, reads_table, runs, sees, stands, walks_stage,
 };
@@ -1186,7 +1186,7 @@ proof fn lemma_kept_at(
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(r, p),
         runs(q, w, after.s.named()),
-        bare(at),
+        stood(t, at),
         crate::kql::frame::extends(k.s.named(), after.s.named()),
     ensures
         match table(w, p, at) {
@@ -1330,7 +1330,7 @@ proof fn lemma_picked_at(
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
         runs(q, w, k.s.named()),
-        bare(at),
+        stood(after_stage(q, t, s), at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
 {
@@ -1392,7 +1392,7 @@ proof fn lemma_named_at(
         gives(from.plan.formal(), k.s.named(), q, t),
         says_plan(to.plan.formal(), p),
         runs(q, w, k.s.named()),
-        bare(at),
+        stood(after_stage(q, t, s), at),
     ensures
         gives_so(q, after_stage(q, t, s), w, p, at),
 {
@@ -1474,9 +1474,7 @@ proof fn lemma_picked_plan(
     reveal(gives);
     let u = after_stage(q, t, s);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && bare(
-            at,
-        ) implies #[trigger] gives_so(q, u, w, p, at) by {
+        says_plan(to.plan.formal(), p) && runs(q, w, after.s.named()) && stood(u, at) implies #[trigger] gives_so(q, u, w, p, at) by {
         crate::kql::frame::lemma_fewer_plans(k.s.named(), after.s.named(), w);
         if shown_of(aggregates_of(s)).names is None {
             lemma_picked_at(k, row0, after, row1, q, t, s, made, from, to, w, p, at);

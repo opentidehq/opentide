@@ -761,6 +761,7 @@ spec fn one_text(name: Text) -> Tabled {
             r == Ok::<Seq<Record>, Stop>(seq![seq![(name, Value::Str("x"@))]]),
         given: Map::empty(),
         untold: false,
+        beside: None,
     }
 }
 

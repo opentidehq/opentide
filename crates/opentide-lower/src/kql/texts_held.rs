@@ -26,7 +26,7 @@ use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled};
 use super::rows::no_constant;
 use super::scalars::{names_it, reads_texts, stands_for_texts, text_at, texts_listed};
-use super::staged::{
+use super::staged::{stood, 
     all_fit, bare, bare_rows, fits_row, gives, gives_so, lemma_gives, lemma_named_plan, runs, sees,
 };
 use super::types::Table;
@@ -713,7 +713,7 @@ proof fn lemma_set_gives(
     let t2 = read_as_set(q, t, column_name);
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(t2, at) implies #[trigger] gives_so(
         q,
         t2,
         w,

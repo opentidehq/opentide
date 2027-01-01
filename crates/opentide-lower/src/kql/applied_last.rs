@@ -35,7 +35,7 @@ use super::meaning::{Asked, Tabled, found, kept_as};
 use super::spread::{
     held, held_at, held_row, held_rows, held_table, lemma_expands, list_of, name_of, values_held,
 };
-use super::staged::{
+use super::staged::{stood, 
     all_fit, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
 };
 use super::tree::{Expand, Stage};
@@ -523,7 +523,7 @@ pub(in crate::kql) proof fn lemma_applied_last(
         }
     }
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(made, at) implies #[trigger] gives_so(
         q,
         made,
         w,

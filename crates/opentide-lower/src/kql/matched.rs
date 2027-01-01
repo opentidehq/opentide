@@ -38,7 +38,7 @@ use super::paired::covers_beside;
 use super::sourced::{
     covers_source, knows, lemma_gives_outside, lemma_knows_on, makes, same_columns, walks_source,
 };
-use super::staged::{
+use super::staged::{stood, 
     after_stage, all_apart, all_fit, at_work, bare, bare_rows, carries, covers_stage, fits_row,
     gives, gives_so, lemma_more_named, moves_on, runs, sees, stands, walks_stage, works,
 };
@@ -179,6 +179,7 @@ pub(in crate::kql) open spec fn matched(
         may: in_any_order(join_rows(q.names, t, u, pairs, false, kind)),
         given: u.given,
         untold: t.untold || u.untold,
+        beside: t.beside,
     }
 }
 
@@ -873,7 +874,7 @@ proof fn lemma_matched(
         (left, right)
     };
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(v, at) implies #[trigger] gives_so(
         q,
         v,
         w,

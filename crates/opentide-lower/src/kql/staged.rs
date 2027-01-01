@@ -85,6 +85,12 @@ pub(in crate::kql) open spec fn bare(at: Scope) -> bool {
     &&& at.elements == Map::<_, _>::empty()
 }
 
+/// [`bare`], with the parameters that a plan giving this table is given.
+pub(in crate::kql) open spec fn stood(t: Tabled, at: Scope) -> bool {
+    &&& bare(at)
+    &&& t.beside matches Some(m) ==> at.params == m
+}
+
 /// Whether a run is of what a meaning is asked.
 pub(in crate::kql) open spec fn sees(q: Asked, w: World) -> bool {
     &&& w.env == q.env
@@ -179,7 +185,7 @@ pub(in crate::kql) open spec fn gives(
     t: Tabled,
 ) -> bool {
     forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) ==> #[trigger] gives_so(q, t, w, p, at)
+        says_plan(j, p) && runs(q, w, named) && stood(t, at) ==> #[trigger] gives_so(q, t, w, p, at)
 }
 
 /// What a plan gives, at one place.
@@ -196,7 +202,7 @@ pub(in crate::kql) proof fn lemma_gives(
         gives(j, named, q, t),
         says_plan(j, p),
         runs(q, w, named),
-        bare(at),
+        stood(t, at),
     ensures
         gives_so(q, t, w, p, at),
 {
@@ -219,7 +225,7 @@ pub(in crate::kql) proof fn lemma_placed_plan(
 {
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -243,13 +249,14 @@ pub(in crate::kql) proof fn lemma_named_plan(
     requires
         gives(j, named, q, t),
         refers(r, name),
+        t.beside is None,
     ensures
         gives(r, named.push((name, j)), q, t),
 {
     reveal(gives);
     let more = named.push((name, j));
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, more) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, more) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -296,13 +303,14 @@ pub(in crate::kql) proof fn lemma_wider_table(
         gives(j, named, q, t),
         u.columns == t.columns,
         u.stored == t.stored,
+        u.beside == t.beside,
         forall|f: Fate<Seq<Record>>| #[trigger] (t.may)(f) ==> (u.may)(f),
     ensures
         gives(j, named, q, u),
 {
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,
@@ -482,7 +490,7 @@ pub(in crate::kql) proof fn lemma_where(
     let more = with_rows(t, then(t.may, where_rows(q, t, e)));
     let named = after.s.named();
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(more, at) implies #[trigger] gives_so(
         q,
         more,
         w,
@@ -695,7 +703,7 @@ pub(in crate::kql) proof fn lemma_more_named(
 {
     reveal(gives);
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, is) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, is) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,

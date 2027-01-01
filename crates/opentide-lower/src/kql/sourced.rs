@@ -56,7 +56,7 @@ use super::ranged::{covers_points, lemma_range_shape};
 use super::sorted::{
     blends, commutes, lemma_along, lemma_blends_itself, order_is_read, settles, sorts,
 };
-use super::staged::{
+use super::staged::{stood, 
     after_stage, after_stages, all_apart, all_fit, at_work, bare, bare_rows, covers_stage,
     covers_stages, extends, fits_row, gives, gives_so, in_window, is_in, lemma_gives,
     lemma_more_named, lemma_placed_plan, moves_on, runs, sees, stands, walks_stages, works,
@@ -1405,7 +1405,7 @@ proof fn lemma_events_give(
     let of = events_of(q.events, name);
     let want = of.map_values(|row: Record| as_kql_has(kept, row));
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -1721,7 +1721,7 @@ proof fn lemma_name_gives(
     reveal(gives);
     let more = named.push((name, j));
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, more) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, more) && stood(t, at) implies #[trigger] gives_so(
         q,
         t,
         w,
@@ -1806,7 +1806,7 @@ proof fn lemma_gives_alike(
 {
     reveal(gives);
     assert forall|w: World, plan: means_as::Plan, at: Scope|
-        says_plan(j, plan) && runs(p, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, plan) && runs(p, w, named) && stood(u, at) implies #[trigger] gives_so(
         p,
         u,
         w,

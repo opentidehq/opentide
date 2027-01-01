@@ -51,7 +51,7 @@ use super::spread::{
     are_lists, covers_expand, disagree, held, held_table, is_list, is_spread_plan, lemma_expands,
     lemma_spread_plan, list_of, name_of, names_well, no_list_of_one, some_lists, texts_there,
 };
-use super::staged::{
+use super::staged::{stood, 
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, covers_stage,
     covers_stages, covers_where, fits_row, gives, gives_so, lemma_past_room, moves_on, runs, sees,
     stands, walks_first, walks_stage_by, walks_stages, works,
@@ -188,7 +188,7 @@ pub(in crate::kql) proof fn lemma_applied_first(
     let name = list_of(x.lists@[0].0)->0;
     let made = seq![(set[0].1, Type::Dyn)];
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(listed_table(q, t, x), at) implies #[trigger] gives_so(
         q,
         listed_table(q, t, x),
         w,
@@ -897,7 +897,7 @@ proof fn lemma_gives_wider(
 {
     reveal(gives);
     assert forall|w: World, p: means::Plan, at: Scope|
-        says_plan(j, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(j, p) && runs(q, w, named) && stood(u, at) implies #[trigger] gives_so(
         q,
         u,
         w,

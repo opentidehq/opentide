@@ -26,7 +26,7 @@ pub(in crate::kql) use super::meaning::tables::rows::any_order;
 use super::meaning::tables::rows::{exactly, in_any_order, in_order_of, reorders, with_rows};
 use super::meaning::tables::{after, count_of, sampled, taken};
 use super::meaning::{Asked, Tabled, constant};
-use super::staged::{
+use super::staged::{stood, 
     after_stage, at_work, bare, bare_rows, carries, fits_row, gives, gives_so, runs, sees, stands,
     walks_stage,
 };
@@ -262,7 +262,7 @@ proof fn lemma_cut_plan(
             ],
         );
     assert forall|w: World, p: means_as::Plan, at: Scope|
-        says_plan(r, p) && runs(q, w, named) && bare(at) implies #[trigger] gives_so(
+        says_plan(r, p) && runs(q, w, named) && stood(taken(s, n as int), at) implies #[trigger] gives_so(
         q,
         taken(s, n as int),
         w,

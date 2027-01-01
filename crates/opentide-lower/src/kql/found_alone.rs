@@ -31,7 +31,7 @@ use super::meaning::texts::{number_searched, star};
 use super::meaning::values::asks;
 use super::meaning::{Asked, Tabled, found, kept_as};
 use super::sourced::lemma_map_read;
-use super::staged::{
+use super::staged::{stood, 
     after_stage, after_stages, all_fit, at_work, bare, bare_rows, carries, fits_row, gives,
     gives_so, kept_of, lemma_sifted_rows, runs, sees, stands, walks_stage,
 };
@@ -249,7 +249,7 @@ proof fn lemma_kept_here(
         text_alone(e) == Some(s),
         word_says(q.rows, exact, s, meets),
         sees(q, w),
-        bare(at),
+        stood(t, at),
         p matches means_as::Plan::Filter { input, condition } && gives_so(
             q,
             t,
@@ -571,9 +571,7 @@ pub(in crate::kql) proof fn lemma_searched_stage(
         if stands(k, from, q, t) {
             reveal(gives);
             assert forall|v: World, p: means_as::Plan, at: Scope|
-                says_plan(made.formal(), p) && runs(q, v, k.s.named()) && bare(
-                    at,
-                ) implies #[trigger] gives_so(q, u, v, p, at) by {
+                says_plan(made.formal(), p) && runs(q, v, k.s.named()) && stood(u, at) implies #[trigger] gives_so(q, u, v, p, at) by {
                 lemma_map_read(made.formal(), kept.formal(), set, p);
                 if let means_as::Plan::Map { input, .. } = p {
                     let here = at.part(0);
