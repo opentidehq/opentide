@@ -195,6 +195,8 @@ mod whole;
 mod windowed;
 mod windows;
 mod words;
+#[cfg(verus_keep_ghost)]
+mod zero;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
