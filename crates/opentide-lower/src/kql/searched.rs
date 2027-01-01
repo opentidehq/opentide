@@ -75,7 +75,7 @@ use crate::called::{lemma_has_text, lemma_simple, lowered_comes, simple_lower};
 use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, compares, each, lemma_plain_options, lemma_test, plainly, put_in, says, says_term,
@@ -1421,24 +1421,53 @@ fn of_typed(
         }
     };
     let mut parts = Vec::new();
-    let Some(numbers) = numbers_in(&values) else {
+    if numbers_in(&values).is_none() {
         // A text that the query computes: nobody knows yet if it reads as a number.
         if let Some(both) = listed(&|ty| ty == Type::Str || ty.is_number()) {
             parts.push(in_row(both, op, values, negated).written(written));
         }
         return parts;
-    };
-    let by_number = listed(&|ty| ty.is_number()).filter(|_| !numbers.is_empty());
+    }
     if let Some(text) = listed(&|ty| ty == Type::Str) {
         parts.push(if searched && has_empty_one(&values) {
             // Every text has the empty one in it.
             Predicate::literal(if negated { Truth::False } else { Truth::True })
         } else {
-            row_test(text, op, values, negated).written(written)
+            row_test(text, op, values.iter().map(Term::again).collect(), negated).written(written)
         });
     }
-    if let Some(number) = by_number {
-        parts.push(row_test(number, Op::Eq(None), numbers, negated).written(written));
+    let equal = |fields: Term, numbers: Vec<Term>| {
+        row_test(fields, Op::Eq(None), numbers, negated).written(written)
+    };
+    let (mut whole, mut reals) = (Vec::new(), Vec::new());
+    for text in values.iter().filter_map(text_of) {
+        if let Some(Constant::Int(n)) = literal::searched(text) {
+            whole.push(Term::constant(Constant::Int(n)));
+        }
+        reals.extend(literal::searched_real(text));
+    }
+    let alike = whole.len() == values.len() && reals.len() == values.len();
+    if alike && let Some(both) = listed(&|ty| ty.is_number()) {
+        parts.push(equal(both, whole));
+        return parts;
+    }
+    if !whole.is_empty()
+        && let Some(fields) = listed(&|ty| matches!(ty, Type::Int | Type::Long))
+    {
+        parts.push(equal(fields, whole));
+    }
+    if !reals.is_empty()
+        && let Some(fields) = listed(&|ty| ty == Type::Real)
+    {
+        // No value that a module holds is an infinity or `nan`.
+        let finite: Vec<Term> = (reals.into_iter().filter(|x| x.is_finite()))
+            .map(|x| Term::constant(Constant::Real(x)))
+            .collect();
+        parts.push(if finite.is_empty() {
+            Predicate::literal(if negated { Truth::True } else { Truth::False })
+        } else {
+            equal(fields, finite)
+        });
     }
     parts
 }
