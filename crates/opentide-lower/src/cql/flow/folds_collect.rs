@@ -4,6 +4,10 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use crate::called::per_text;
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_plain_gives, worth};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::own_scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -22,13 +26,13 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, column, holds, listed, one, value_at};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::field;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::aggregates::{collected, held, together};
+use super::super::stages::aggregates::{collected, held, joined, together};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Asked as Stated, Event, Events, text_of, there};
 #[cfg(verus_keep_ghost)]
@@ -428,6 +432,107 @@ proof fn lemma_aggregated_texts(
     lemma_listed_values(w.env, a, read_in(sub, value, picked), items, limit);
     assert(values.len() == kept.len());
     assert(exact == texts_listed(kept));
+}
+
+/// What the term of the `map` gives of what the aggregate wrote.
+pub open spec fn put_together(got: Value, separator: Text) -> Value {
+    per_text(
+        Value::Str(separator),
+        |by: Text| crate::called::together(listed(one(got)), by),
+    )
+}
+
+/// The texts that the aggregate listed, put together, are the ones that `collect()` kept
+/// put together.
+pub proof fn lemma_put_together(kept: Seq<Text>, separator: Text)
+    ensures
+        put_together(texts_listed(kept), separator) == together(kept, separator),
+{
+    reveal_with_fuel(one, 3);
+    let got = texts_listed(kept);
+    let parts = listed(one(got));
+    if kept.len() == 0 {
+        assert(parts =~= seq![Value::Missing]);
+        assert(crate::called::together(parts, separator) is Missing) by {
+            reveal_with_fuel(opentide_semantics::function::all_texts, 2);
+        }
+    } else {
+        assert(parts =~= kept.map_values(|t: Text| Value::Str(t)));
+        lemma_all_texts(kept);
+        lemma_joined_alike(kept, separator);
+    }
+}
+
+proof fn lemma_all_texts(kept: Seq<Text>)
+    ensures
+        opentide_semantics::function::all_texts(kept.map_values(|t: Text| Value::Str(t)))
+            == Some(kept),
+    decreases kept.len(),
+{
+    let values = kept.map_values(|t: Text| Value::Str(t));
+    reveal_with_fuel(opentide_semantics::function::all_texts, 2);
+    if kept.len() > 0 {
+        lemma_all_texts(kept.drop_last());
+        assert(values.drop_last() =~= kept.drop_last().map_values(|t: Text| Value::Str(t)));
+        assert(values.last() == Value::Str(kept.last()));
+        assert(kept.drop_last().push(kept.last()) =~= kept);
+    } else {
+        assert(kept =~= Seq::empty());
+    }
+}
+
+/// The two ways of saying texts with another between them say one text.
+proof fn lemma_joined_alike(parts: Seq<Text>, by: Text)
+    ensures
+        opentide_semantics::text::joined(parts, by) == joined(parts, by),
+    decreases parts.len(),
+{
+    let pieces = |of: Seq<Text>|
+        Seq::new(
+            of.len(),
+            |i: int|
+                if i == 0 {
+                    of[i]
+                } else {
+                    by + of[i]
+                },
+        );
+    assert(joined(parts, by) == pieces(parts).flatten());
+    if parts.len() == 0 {
+        assert(pieces(parts) =~= Seq::empty());
+    } else if parts.len() == 1 {
+        assert(pieces(parts) =~= seq![parts[0]]);
+        pieces(parts).lemma_flatten_one_element();
+    } else {
+        let less = parts.drop_last();
+        lemma_joined_alike(less, by);
+        assert(joined(less, by) == pieces(less).flatten());
+        assert(pieces(parts) =~= pieces(less).push(by + parts.last()));
+        pieces(less).lemma_flatten_push(by + parts.last());
+        assert(pieces(parts).flatten() =~= pieces(less).flatten() + by + parts.last());
+    }
+}
+
+/// A column's term has what the row holds in it, where the row has the column.
+pub proof fn lemma_column_term_worth(w: World, of: Term, s: Scope, name: Text)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Field(name, None),
+        holds(s.row, name),
+    ensures
+        worth(w, of, s, one(value_at(s.row, name))),
+{
+    assert(column(Value::Map(s.row), name) == value_at(s.row, name)) by {
+        reveal(opentide_semantics::value::column);
+    }
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+        w,
+        x,
+        s,
+        one(value_at(s.row, name)),
+    ) by {
+        lemma_plain_gives(w, x, s, one(value_at(s.row, name)));
+    }
 }
 
 } // verus!
