@@ -2242,7 +2242,7 @@ fn rewritten(of: &str) -> Option<String> {
         r matches Some(many) ==> (read_pattern(Dialect::Kusto, pattern@, Seq::empty(), Case::Exact, Asks::First) matches Some(of)
             && of.groups == many),
 )]
-fn groups(pattern: &str) -> Option<usize> {
+pub(super) fn groups(pattern: &str) -> Option<usize> {
     proof! {
         reveal_strlit("");
         assert(""@ =~= Seq::<char>::empty());
