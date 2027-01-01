@@ -402,7 +402,10 @@ impl Lowering<'_> {
     ) -> Result<Made, Table> {
         let option = |name: &str| option(of, name);
         let made = match name {
-            "stats" | "chart" if first => return Err(table),
+            // Splunk's `chart` has no row at the start of a search, also of a count.
+            "chart" if first => self
+                .stats(of, table)?
+                .filtered(Predicate::literal(Truth::False)),
             "stats" | "chart" => self.stats(of, table)?,
             "eventstats" => self.eventstats(of, table)?,
             "streamstats" => self.streamstats(of, table)?,

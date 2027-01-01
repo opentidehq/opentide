@@ -138,13 +138,13 @@ impl Lowering<'_> {
             return Err(table);
         };
         if name == "chart" {
-            // One field makes the rows; a second one makes columns.
+            // One field makes the rows; a second one makes columns. Without one there is one row.
             match counts.over.as_slice() {
                 [] => {}
                 [Some(one)] => names.insert(0, one.clone()),
                 _ => return Err(table),
             }
-            if names.len() != 1 {
+            if names.len() > 1 {
                 return Err(table);
             }
         }

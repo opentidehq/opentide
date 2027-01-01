@@ -10100,5 +10100,43 @@
       {"h": "a", "s": 28, "a": 7.0, "v": 4.666666666666667, "r": 5.0, "m": 9.0},
       {"h": "b", "m": "1 000"}
     ]
+  },
+  {
+    "name": "chart: at the start of a search",
+    "query": "| chart count",
+    "covers": ["command::chart", "aggregate::count"],
+    "says": "hand",
+    "source": "no row by hand, from what `chart_command` of the meaning says: at the start of a search `chart` has no row, also `chart count`",
+    "events": [
+      {"fields": {"index": "main", "h": "web1"}}
+    ],
+    "rows": []
+  },
+  {
+    "name": "stats: the last value of no row",
+    "query": "| stats last(h) as l, count",
+    "covers": ["command::stats", "aggregate::last", "aggregate::count"],
+    "says": "hand",
+    "source": "one row by hand, from what `grouped` of the meaning says: without rows a count is 0, and another function gives nothing",
+    "events": [
+      {"fields": {"index": "main", "h": "web1"}}
+    ],
+    "rows": [
+      {"count": 0}
+    ]
+  },
+  {
+    "name": "chart: without a field",
+    "query": "index=main | chart count, sum(n) as s",
+    "covers": ["command::search", "command::chart", "aggregate::count", "aggregate::sum"],
+    "says": "hand",
+    "source": "one row by hand, from what `chart_command` of the meaning says: without a field it is as `stats`",
+    "events": [
+      {"fields": {"index": "main", "n": "3"}},
+      {"fields": {"index": "main", "n": "4"}}
+    ],
+    "rows": [
+      {"count": 2, "s": 7}
+    ]
   }
 ]
