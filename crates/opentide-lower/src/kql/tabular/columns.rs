@@ -17,7 +17,9 @@ use crate::form::{
 use crate::kql::convert::{custom, text_of};
 use crate::kql::copies::Gets;
 #[cfg(verus_keep_ghost)]
-use crate::kql::frame::goes_on;
+use crate::kql::frame::{goes_on, reads_alike};
+#[cfg(verus_keep_ghost)]
+use crate::kql::keyed_stage::{is_box_over, lemma_box_over};
 use crate::kql::scalar::Row;
 #[cfg(verus_keep_ghost)]
 use crate::kql::staged::{lemma_filtered, walks_where};
@@ -26,6 +28,8 @@ use crate::kql::topped::{has_no_order, names_order};
 use crate::kql::tree::{Argument, Call, Called, Column, Expr, Gives, Name, Says, Sort, Stands};
 use crate::kql::types::{Columns, Table, Type, order_of};
 use crate::kql::{Held, Kql, tree};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, nodes::is_node};
 use crate::words::{BoxRows, Dir, MissingKey, OnEmpty, Place};
 use opentide_core::ByteSpan;
 
@@ -51,6 +55,30 @@ pub(super) const PROFILE: &[(&str, Type)] = &[
     ("SoftwareName", Type::Str),
     ("ProfileAvailability", Type::Str),
 ];
+
+/// The same columns once more.
+#[verus_spec(r =>
+    ensures
+        r@ == columns@,
+)]
+fn copied(columns: &Columns) -> Columns {
+    let mut of: Columns = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= columns@.len(),
+            of@ == columns@.take(i as int),
+        decreases columns@.len() - i,
+    ))]
+    while i < columns.len() {
+        let (name, ty) = &columns[i];
+        of.push((name.clone(), *ty));
+        proof! { assert(of@ =~= columns@.take(i + 1)); }
+        i += 1;
+    }
+    proof! { assert(columns@.take(i as int) =~= columns@); }
+    of
+}
 
 pub(super) fn list_of(names: &[String]) -> crate::form::Json {
     crate::form::list(names.iter().map(|n| crate::form::text(n)).collect())
@@ -513,6 +541,20 @@ impl Kql<'_> {
     }
 
     /// A stage of which only its name is known: a box over the rows before.
+    #[verus_spec(r =>
+        ensures
+            final(self).work >= old(self).work,
+            final(self).s == old(self).s,
+            reads_alike(*old(self), *final(self)),
+            r.open,
+            r.order@.len() == 0,
+            r.split@.len() == 0,
+            r.copies.keeps_none(),
+            table.copies.keeps_none() && table.order@.len() == 0 && !(rows is Any) ==> {
+                &&& r.columns@ == table.columns@
+                &&& is_box_over(r.plan.formal(), name@, table.plan, rows)
+            },
+    )]
     pub(super) fn unlowered(
         &mut self,
         name: &str,
@@ -521,13 +563,27 @@ impl Kql<'_> {
         rows: BoxRows,
     ) -> Table {
         let of = Boxed::new(name, Why::Unsupported, self.whole_text(at));
+        proof_decl! { let ghost said = of; }
         let columns = match rows {
-            BoxRows::Each | BoxRows::Some => table.columns.clone(),
+            BoxRows::Each | BoxRows::Some => copied(&table.columns),
             BoxRows::Any => Vec::new(),
         };
         let table = Self::unordered(table);
         let at = self.s.place(at);
-        let plan = Plan::boxed(of, vec![table.plan], rows).at(at, self.s.via());
+        proof_decl! { let ghost input = table.plan; }
+        let inputs = vec![table.plan];
+        proof! { assert(inputs@ =~= seq![input]); }
+        let bare = Plan::boxed(of, inputs, rows);
+        proof_decl! { let ghost node = bare.formal(); }
+        proof! {
+            assert(is_node(
+                node,
+                "box"@,
+                said.says().insert(1, ("inputs"@, each(seq![input]))).push(("rows"@, rows.formal())),
+            ));
+        }
+        let plan = bare.at(at, self.s.via());
+        proof! { lemma_box_over(said, node, plan.formal(), input, rows); }
         Table::new(plan, columns, true)
     }
 

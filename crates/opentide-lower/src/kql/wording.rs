@@ -47,7 +47,7 @@ use super::worded::{
     lemma_text_stays, said_text, takes_so_many, texts_said, the_count, the_number, the_text,
     walks_word, word_named, word_type, word_value,
 };
-use super::{Kql, leave_unread};
+use super::{Kql, json_path, leave_unread, list_slice};
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -94,6 +94,10 @@ pub(super) enum Wording {
     Extract,
     /// `extract_all(pattern, s)`.
     ExtractAll,
+    /// `extract_json(path, s)`.
+    ExtractJson,
+    /// `array_slice(list, from, to)`.
+    Slice,
 }
 
 /// What is made of a call's values.
@@ -139,6 +143,10 @@ pub(super) fn wording_of(name: &str, count: usize) -> Option<Wording> {
         Some(Wording::Extract)
     } else if count == 2 && (name == "extract_all" || name == "extractall") {
         Some(Wording::ExtractAll)
+    } else if count == 2 && (name == "extract_json" || name == "extractjson") {
+        Some(Wording::ExtractJson)
+    } else if count == 3 && name == "array_slice" {
+        Some(Wording::Slice)
     } else {
         None
     }
@@ -155,7 +163,7 @@ spec fn two_and(a: (Term, Type), b: (Term, Type), c: Option<(Term, Type)>) -> Se
 }
 
 /// Whether a term is a value read as a text.
-spec fn is_text_of(rows: RowsSay, one: (Term, Type), r: Term) -> bool {
+pub(in crate::kql) open spec fn is_text_of(rows: RowsSay, one: (Term, Type), r: Term) -> bool {
     &&& plainly(r.formal())
     &&& one.1 == Type::Str ==> r == one.0
     &&& forall|q: Asked, w: World, at: Scope, may: Comes|
@@ -208,7 +216,7 @@ proof fn lemma_texts_of(
 }
 
 /// A text that the query writes is the constant of its term.
-proof fn lemma_written_text(one: (Term, Type), r: Term)
+pub(in crate::kql) proof fn lemma_written_text(one: (Term, Type), r: Term)
     requires
         one.1 == Type::Str ==> r == one.0,
     ensures
@@ -220,7 +228,7 @@ proof fn lemma_written_text(one: (Term, Type), r: Term)
 }
 
 /// And a whole number.
-proof fn lemma_written_number(of: Term, n: int)
+pub(in crate::kql) proof fn lemma_written_number(of: Term, n: int)
     requires
         constant_in(of) == Some(Value::Int(n)),
     ensures
@@ -698,6 +706,8 @@ fn worded(profile: &Profile, word: Wording, name: &str, all: Vec<(Term, Type)>) 
         (Wording::Replace, Some(third)) => rewritten(profile, third, first, second),
         (Wording::Extract, Some(third)) => taken_out(profile, first, second, third),
         (Wording::ExtractAll, None) => all_taken(profile, first, second),
+        (Wording::ExtractJson, None) => json_path::at_a_path(profile, first, second),
+        (Wording::Slice, Some(third)) => list_slice::cut_of(profile, first, second, third),
         _ => Worded::Not,
     }
 }
@@ -1301,7 +1311,10 @@ impl Kql<'_> {
         r == word_type(word),
 )]
 fn type_made(word: Wording) -> Type {
-    if matches!(word, Wording::Split | Wording::Part | Wording::ExtractAll) {
+    if matches!(
+        word,
+        Wording::Split | Wording::Part | Wording::ExtractAll | Wording::Slice
+    ) {
         Type::Dyn
     } else {
         Type::Str

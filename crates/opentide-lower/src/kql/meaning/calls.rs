@@ -21,7 +21,7 @@ use crate::profile::RowsSay;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, told_truth, told_value};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Fate;
+use opentide_semantics::env::{Fate, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{captured, group_text, numbered_group, rewritten, swapped};
 #[cfg(verus_keep_ghost)]
@@ -766,12 +766,11 @@ pub(in crate::kql) open spec fn walked(v: Comes, steps: Seq<Value>) -> Comes
     }
 }
 
-/// The text of what a path leads to; "" of nothing.
-pub(in crate::kql) open spec fn path_text(v: Value) -> Value {
-    match v {
-        Value::Missing => Value::Str(Seq::empty()),
-        Value::Str(s) => Value::Str(s),
-        v => Value::Str(json_text(shown(v))),
+/// The value that a text of JSON writes; nothing of a text that is none.
+pub(in crate::kql) open spec fn json_held(text: Text) -> Value {
+    match read_json(text) {
+        Some(j) => value_of(j),
+        None => Value::Missing,
     }
 }
 
@@ -816,33 +815,53 @@ pub(in crate::kql) open spec fn json_at(j: Json, steps: Seq<Value>) -> Option<Js
 /// constants as KQL writes the value. None where nobody says.
 pub(in crate::kql) uninterp spec fn json_written(text: Text, steps: Seq<Value>) -> Option<Text>;
 
-/// `extract_json`: what stands at the path, as a text; "" without it, and
-/// "null" of a `null`. Of a key that a text names twice the last is read, as
-/// measured over rows.
+/// Whether an outcome is what stands at a path, as the JSON writes it.
+pub(in crate::kql) open spec fn written_out(text: Text, steps: Seq<Value>, f: Fate<Value>) -> bool {
+    json_written(text, steps) matches Some(s) && f == Ok::<Value, Stop>(Value::Str(s))
+}
+
+/// What else `extract_json` may give of a text: "null" of a `null` at the path, and a
+/// number with a fraction, a list or a bag as the JSON writes it. So is a zero: `-0` is `"-0"`.
+pub(in crate::kql) open spec fn path_written(text: Text, steps: Seq<Value>) -> Comes {
+    |f: Fate<Value>|
+        read_json(text) matches Some(j) && match json_at(j, steps) {
+            Some(Json::Null) => f == Ok::<Value, Stop>(Value::Str("null"@)),
+            Some(Json::Real(_)) | Some(Json::List(_)) | Some(Json::Object(_)) => written_out(
+                text,
+                steps,
+                f,
+            ),
+            Some(Json::Int(n)) => n == 0 && written_out(text, steps, f),
+            _ => false,
+        }
+}
+
+/// What stands at a path of a text of JSON, as `tostring` gives it: "" of nothing. Of a key that
+/// a text names twice the last is read, as measured over rows.
+pub(in crate::kql) open spec fn path_said(q: Asked, s: Comes, steps: Seq<Value>) -> Comes {
+    mapped(
+        converted(
+            q,
+            walked(mapped(s, |v: Value| json_held(text_of(v))), steps),
+            Type::Dyn,
+            Type::Str,
+        ),
+        |v: Value|
+            if v is Missing {
+                Value::Str(Seq::empty())
+            } else {
+                v
+            },
+    )
+}
+
+/// `extract_json`: `tostring` of what stands at the path, and "null" of a `null`.
 ///
 /// Known difference (#5624): a `null` at the path may read as absent, and a
-/// number, a list or a bag may be written as a module writes it, not as the
+/// number (`-0` too), a list or a bag may be written as a module writes it, not as the
 /// JSON does ([`json_written`]).
-pub(in crate::kql) open spec fn at_path(text: Text, steps: Seq<Value>) -> Comes {
-    match read_json(text) {
-        Some(j) => {
-            let read = mapped(
-                readings(walked(just(value_of(j)), steps), Type::Dyn, false, false),
-                |v: Value| path_text(v),
-            );
-            match json_at(j, steps) {
-                Some(Json::Null) => either(read, just(Value::Str("null"@))),
-                Some(Json::Real(_)) | Some(Json::List(_)) | Some(Json::Object(_)) => {
-                    match json_written(text, steps) {
-                        Some(s) => either(read, just(Value::Str(s))),
-                        None => read,
-                    }
-                },
-                _ => read,
-            }
-        },
-        None => just(Value::Str(Seq::empty())),
-    }
+pub(in crate::kql) open spec fn at_path(q: Asked, s: Comes, steps: Seq<Value>) -> Comes {
+    either(path_said(q, s, steps), bind(s, |v: Value| path_written(text_of(v), steps)))
 }
 
 // ------------------------------------------------------------------ trims and arrays
@@ -1325,7 +1344,7 @@ pub(in crate::kql) open spec fn builtin(
                 path.drop_first(),
             ) is Some {
                 let steps = path_steps(path.drop_first())->0;
-                let found = bind(text(1), |s: Value| at_path(text_of(s), steps));
+                let found = at_path(q, text(1), steps);
                 let typed_found = if n == 3 {
                     converted(q, found, Type::Str, to)
                 } else {
