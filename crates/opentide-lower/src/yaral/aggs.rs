@@ -28,15 +28,20 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::aggs_read::{
-    all_tables, for_sets, has_one_of, is_left_out, is_of_two, is_only, is_open_of, is_read, is_second, are_both, is_beside, reads_column, was_read, skips_zeros, lemma_both, lemma_column_read, lemma_beside, lemma_alone_read, lemma_median_read, lemma_range_read, is_median_of, is_range_of, lemma_coalesce_two, lemma_listed_two,
-    lemma_median_pick, lemma_number_plain, lemma_read_names, makes_two, median_of, nought_of,
-    range_of, read_as, reads_alone, reads_median, reads_range, reads_two, adds_greatest, adds_upper_median, lemma_second_aside, lemma_read_from, is_past_half, is_shared_open, is_table_input, kept_sets,
-    left_sides, lemma_always, lemma_each_shared, lemma_is_open, lemma_one_set, lemma_one_taken,
-    lemma_read_more, lemma_there_or_value, owned, read_by, says_left_out, shared, shared_have_ids,
-    shared_there, there_is, worth_json, agg_column, all_covered, cut_down, half_more, is_moment, lemma_cut, lemma_either,
-    lemma_field_worth, lemma_half_more, lemma_microsecond_round, to_the_microsecond, has_function, is_count_of, is_proved, is_said_of, is_total_but, is_total_json,
-    is_total_of, is_total_with, leaves_none, lemma_no_condition, lemma_option_names,
-    lemma_total_but, lemma_total_later, lemma_total_named, reads_one, said_by,
+    adds_greatest, adds_upper_median, agg_column, all_covered, all_tables, are_both, cut_down,
+    for_sets, half_more, has_function, has_one_of, is_beside, is_count_of, is_left_out,
+    is_median_of, is_moment, is_of_two, is_only, is_open_of, is_past_half, is_proved, is_range_of,
+    is_read, is_said_of, is_second, is_shared_open, is_table_input, is_total_but, is_total_json,
+    is_total_of, is_total_with, kept_sets, leaves_none, left_sides, lemma_alone_read, lemma_always,
+    lemma_beside, lemma_both, lemma_coalesce_two, lemma_column_read, lemma_cut, lemma_each_shared,
+    lemma_either, lemma_field_worth, lemma_half_more, lemma_is_open, lemma_listed_two,
+    lemma_median_pick, lemma_median_read, lemma_microsecond_round, lemma_no_condition,
+    lemma_number_plain, lemma_one_set, lemma_one_taken, lemma_option_names, lemma_range_read,
+    lemma_read_from, lemma_read_more, lemma_read_names, lemma_second_aside, lemma_there_or_value,
+    lemma_total_but, lemma_total_later, lemma_total_named, makes_two, median_of, nought_of, owned,
+    range_of, read_as, read_by, reads_alone, reads_column, reads_median, reads_one, reads_range,
+    reads_two, said_by, says_left_out, shared, shared_have_ids, shared_there, skips_zeros,
+    there_is, to_the_microsecond, was_read, worth_json,
 };
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
@@ -50,26 +55,13 @@ use super::ended::{is_end_made, is_end_name, is_order_by};
 use super::exists::counted_input;
 #[cfg(verus_keep_ghost)]
 use super::expr::{covered, gives_value, lemma_placed_worth, lemma_same_ready, ready};
-#[cfg(verus_keep_ghost)]
-use crate::form::Unknown;
-#[cfg(verus_keep_ghost)]
-use crate::cast::as_kind;
-#[cfg(verus_keep_ghost)]
-use crate::told::{second, true_when, value_in};
-#[cfg(verus_keep_ghost)]
-use crate::words::Kind as Kind_;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Record;
-#[cfg(verus_keep_ghost)]
-use vstd::std_specs::btree::btree_set_inv;
-#[cfg(verus_keep_ghost)]
-use super::having::all_have;
 use super::fields::Source;
-use super::given::listed;
-use crate::form::under;
 #[cfg(verus_keep_ghost)]
 use super::fits::{count_column, fits, grows, has_counted, lemma_fits_fewer, proved_in};
 use super::funcs::{ARGUMENTS, arguments, names_arguments};
+use super::given::listed;
+#[cfg(verus_keep_ghost)]
+use super::having::all_have;
 use super::kinds::aggregates;
 #[cfg(verus_keep_ghost)]
 use super::kinds::is_aggregate;
@@ -79,25 +71,38 @@ use super::lines::{is_bare, lemma_value_aside};
 #[cfg(verus_keep_ghost)]
 use super::meaning::asked::Asked;
 #[cfg(verus_keep_ghost)]
-use crate::told::lemma_constant_worth;
-#[cfg(verus_keep_ghost)]
 use super::meaning::{counted, value_in as meant};
 #[cfg(verus_keep_ghost)]
 use super::needs::{lemma_every_grows, needs_one, reads_every};
+use super::parts::parts_of;
 #[cfg(verus_keep_ghost)]
 use super::parts::values_of;
 #[cfg(verus_keep_ghost)]
-use super::totals::lemma_names;
-#[cfg(verus_keep_ghost)]
 use super::parts::{pointed, preorder};
-use super::parts::parts_of;
+#[cfg(verus_keep_ghost)]
+use super::totals::lemma_names;
 use super::{Ctx, Lowering, NEST};
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
+use crate::eql::value::decimal;
+#[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+use crate::form::under;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Json, Limit, Order,
     Predicate, Term, Why,
 };
-use crate::eql::value::decimal;
+#[cfg(verus_keep_ghost)]
+use crate::told::lemma_constant_worth;
+#[cfg(verus_keep_ghost)]
+use crate::told::{second, true_when, value_in};
+#[cfg(verus_keep_ghost)]
+use crate::words::Kind as Kind_;
 use crate::words::{Dir, Method, OfOne, Over, Place, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
 
 verus! {
 
@@ -108,7 +113,9 @@ pub(super) const PAST_HALF: u64 = 0x4049_0000_0863_7bd0;
 pub(super) open spec fn calls_many(part: Part) -> bool {
     part.is matches Kind::Call(call) && is_aggregate(call.name@)
 }
+
 } // verus!
+
 /// The functions that make one value of many rows.
 pub(super) const AGGREGATES: &[&str] = &[
     "array",
@@ -130,7 +137,6 @@ pub(super) const AGGREGATES: &[&str] = &[
     "window.stddev",
     "window.variance",
 ];
-
 
 /// The inputs of any of some sets.
 #[verus_spec(r =>

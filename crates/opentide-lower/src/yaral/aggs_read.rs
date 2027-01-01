@@ -3,41 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::aggregated;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::{get, member};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Scope, Table, is_order, taken, taken_if};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::form;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::function::present;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::module as means;
-#[cfg(verus_keep_ghost)]
-use super::meaning::stages::outcomes;
-#[cfg(verus_keep_ghost)]
-use crate::called::{
-    lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
-};
-#[cfg(verus_keep_ghost)]
-use crate::form::{Constant, Duration, Unknown};
-#[cfg(verus_keep_ghost)]
-use crate::made::nodes::lemma_amount;
-#[cfg(verus_keep_ghost)]
-use crate::made::{
-    call_json, constant_says, each, says_function, term_opens, terms_say,
-};
-#[cfg(verus_keep_ghost)]
-use crate::told::fields::lemma_open_term_taken;
-#[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, lemma_known, lemma_moved_gives, moves, second, value_in};
-#[cfg(verus_keep_ghost)]
-use crate::told::alike;
+use super::aggs::PAST_HALF;
 #[cfg(verus_keep_ghost)]
 use super::fits::has_own;
 #[cfg(verus_keep_ghost)]
@@ -45,54 +11,86 @@ use super::having::{all_have, has_event, has_some, have_ids, is_owned, may_miss}
 #[cfg(verus_keep_ghost)]
 use super::kinds::without_fields;
 #[cfg(verus_keep_ghost)]
+use super::meaning::stages::outcomes;
+#[cfg(verus_keep_ghost)]
+use crate::called::{
+    lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
+};
+#[cfg(verus_keep_ghost)]
 use crate::cast::as_kind;
-#[cfg(verus_keep_ghost)]
-use vstd::float::FloatBitsProperties;
-#[cfg(verus_keep_ghost)]
-use crate::words::Kind as Kind_;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Fate;
-#[cfg(verus_keep_ghost)]
-use super::aggs::PAST_HALF;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Choice, Value as _};
 #[cfg(verus_keep_ghost)]
-use crate::words::Method;
+use crate::form::{Constant, Duration, Unknown};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Json, Predicate};
 #[cfg(verus_keep_ghost)]
-use opentide_mir::json;
+use crate::made::nodes::lemma_amount;
+#[cfg(verus_keep_ghost)]
+use crate::made::{call_json, constant_says, each, says_function, term_opens, terms_say};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each_says, opens};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_dressed, lemma_dressed_term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{each_says, opens};
+use crate::told::alike;
+#[cfg(verus_keep_ghost)]
+use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     lemma_any_tells, lemma_literal_tells, lemma_present_tells, tells, there, true_when,
 };
 #[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, lemma_known, lemma_moved_gives, moves, second, value_in};
+#[cfg(verus_keep_ghost)]
+use crate::words::Kind as Kind_;
+#[cfg(verus_keep_ghost)]
+use crate::words::Method;
+#[cfg(verus_keep_ghost)]
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
-use std::collections::BTreeSet;
+use opentide_mir::json;
 #[cfg(verus_keep_ghost)]
-use vstd::std_specs::btree::btree_set_inv;
+use opentide_semantics::aggregate::aggregated;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Stop};
+use opentide_semantics::canonical::{get, member};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Fate;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Stop;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope, Table, is_order, taken, taken_if};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::present;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, function, some_missing};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::spelled::inner_of;
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::term;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{decimal, fits as in_range};
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::written::lemma_decimal;
+use opentide_semantics::spelled::inner_of;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{decimal, fits as in_range};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, one};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::written::lemma_decimal;
+#[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{Call, Kind, Part};
+#[cfg(verus_keep_ghost)]
+use std::collections::BTreeSet;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::btree::btree_set_inv;
 
 #[cfg(verus_keep_ghost)]
 use super::boxes::lemma_grows_on;
@@ -122,11 +120,11 @@ use super::totals::{are_single, is_agg_of, is_same, lemma_names, lemma_total};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Agg, Aggregate, From, Term, Value as _};
 #[cfg(verus_keep_ghost)]
+use crate::made::dressed;
+#[cfg(verus_keep_ghost)]
 use crate::made::nodes::{
     aggregate_json, by_whom, lemma_aggregate_says, lemma_count, lemma_set, says_aggregate,
 };
-#[cfg(verus_keep_ghost)]
-use crate::made::dressed;
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_absent, lemma_there, plainly, put_in, says, says_term};
 #[cfg(verus_keep_ghost)]
