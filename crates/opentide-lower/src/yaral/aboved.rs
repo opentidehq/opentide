@@ -19,13 +19,21 @@ use super::chosen::{all_picks, lemma_picks_named};
 #[cfg(verus_keep_ghost)]
 use super::entire::{joins_right, lemma_all_spans};
 #[cfg(verus_keep_ghost)]
+use super::fed::Fed;
+#[cfg(verus_keep_ghost)]
 use super::fits::{placeholder_column, placeholder_input, read_term};
+#[cfg(verus_keep_ghost)]
+use super::joins::joined_as;
 #[cfg(verus_keep_ghost)]
 use super::joint::of_placeholder;
 #[cfg(verus_keep_ghost)]
-use super::joint::{first_there, lemma_joint_rows, row_of_pick, rows_of_picks};
+use super::joint::{first_there, has_all, lemma_joint_rows, row_of_pick, rows_of_picks};
 #[cfg(verus_keep_ghost)]
-use super::linked::{agree, given_to, held_of, lemma_column_at, mark, placed};
+use super::linked::all_told;
+#[cfg(verus_keep_ghost)]
+use super::linked::{Chained, Said};
+#[cfg(verus_keep_ghost)]
+use super::linked::{agree, given_to, held_of, held_told, lemma_column_at, mark, placed};
 #[cfg(verus_keep_ghost)]
 use super::match_held::lemma_joined_from;
 #[cfg(verus_keep_ghost)]
@@ -35,9 +43,11 @@ use super::meaning::stages::conditions::may_lack;
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::copies::groups_read;
 #[cfg(verus_keep_ghost)]
-use super::meaning::stages::events::{Bound, Member, Picks, joined};
+use super::meaning::stages::events::{Bound, Member, Picks, joined, lines_hold};
 #[cfg(verus_keep_ghost)]
 use super::meaning::stages::groups::{Span, keeps, spans, spans_of, window_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning::stages::reads::variables;
 #[cfg(verus_keep_ghost)]
 use super::members::stands;
 #[cfg(verus_keep_ghost)]
@@ -45,13 +55,22 @@ use super::members::{member_of, options_of};
 #[cfg(verus_keep_ghost)]
 use super::named::lemma_at_there;
 #[cfg(verus_keep_ghost)]
+use super::ordinary::{finds_inputs, joins_all, made_right, zeros_right};
+#[cfg(verus_keep_ghost)]
+use super::ordinary::{inputs_right, paned_else};
+#[cfg(verus_keep_ghost)]
 use super::ordinary::{is_choice, lemma_handed, lemma_picked_choice, lines_from, ordinary_lines};
+#[cfg(verus_keep_ghost)]
+use super::paired::Link;
 #[cfg(verus_keep_ghost)]
 use super::paired::joint;
 #[cfg(verus_keep_ghost)]
+use super::spans::Lie;
+#[cfg(verus_keep_ghost)]
 use super::stood::{
-    all_given, assigns, defines, given_by, gives_at, holds_of, keeps_case, lemma_lines_hold,
-    one_value, plain_lines, plain_query, type_by,
+    all_given, assigns, defines, given_by, gives_at, handed, holds_of, keeps_case,
+    lemma_lines_hold, one_value, pair_agrees, plain_lines, plain_query, says_line, sifts_so,
+    type_by,
 };
 #[cfg(verus_keep_ghost)]
 use super::windowed::{paned_in_some, paned_row};
@@ -234,10 +253,513 @@ proof fn lemma_same_value(ctx: Pages, p: Picks, y: Text, j: int, c: int)
     }
 }
 
+/// The column of a placeholder in a joined row has what one of its lines gives, where `rows` are
+/// those of the events, one of each input.
+#[verifier::spinoff_prover]
+proof fn lemma_placeholder_line(
+    lines: Lines,
+    ctx: Pages,
+    l: Lowering,
+    chain: Chained,
+    zeros: spec_fn(int, int) -> Text,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    x: Said,
+    p: Picks,
+    all: spec_fn(int, Tuple, Bound) -> bool,
+    rows: Seq<Tuple>,
+    t: Tuple,
+    name: Text,
+) -> (j: int)
+    requires
+        handed(l, lines.last, ctx, chain, vars, feds, x, lines_from(lines, l, chain, zeros), p),
+        l.placeholders.at(name) is Some,
+        assigns(ctx.query, name),
+        rows.len() == chain.len(),
+        rows_of_picks(vars, all, rows, p),
+        has_all(inputs_at(l, chain), rows, t),
+        held_told(l, chain, all, x),
+    ensures
+        defines(ctx.query, j, name),
+        value_at(t.row, "$ph."@ + name) == one(given_by(ctx, p, j)),
+{
+    hide(sifts_so);
+    hide(says_line);
+    hide(pair_agrees);
+    let of = lines_from(lines, l, chain, zeros);
+    let full = "$ph."@ + name;
+    lemma_at_there(l.placeholders, name);
+    let n = choose|n: int|
+        0 <= n < l.placeholders.entries().len() && (#[trigger] l.placeholders.entries()[n]).0@
+            == name;
+    assert(mark(l, n) == full);
+    assert("$ph."@.is_prefix_of(full));
+    assert(of_placeholder(full));
+    assert(value_at(t.row, full) == first_there(rows, full));
+    // Some line assigns it, so some input has it.
+    let i = choose|i: int| #[trigger] defines(ctx.query, i, name);
+    let (other, a) = choose|other: int, a: int| #[trigger]
+        gives_at(l, chain, feds, of, i, name, other, a);
+    assert(l.placeholders.entries()[other].0@ == l.placeholders.entries()[n].0@);
+    assert(other == n);
+    assert(given_to(l, chain, n, a));
+    assert(row_of_pick(vars, all, rows, p, a));
+    assert(!(value_at(rows[a].row, mark(l, n)) is Missing));
+    lemma_first_of(rows, full);
+    let b = choose|b: int|
+        0 <= b < rows.len() && value_at((#[trigger] rows[b]).row, full) == first_there(rows, full);
+    assert(row_of_pick(vars, all, rows, p, b));
+    assert(given_to(l, chain, n, b));
+    let j = (of.gives)(n, b);
+    assert(defines(ctx.query, j, name));
+    assert(value_at(t.row, full) == one(given_by(ctx, p, j)));
+    j
+}
+
+/// A column that has what one line of a placeholder gives has what the events hold.
+#[verifier::spinoff_prover]
+proof fn lemma_placeholder_held(
+    ctx: Pages,
+    w: World,
+    p: Picks,
+    wide: Lowering,
+    here: Scope,
+    name: Text,
+    j: int,
+)
+    requires
+        plain_lines(ctx.query),
+        keeps_case(ctx),
+        all_given(ctx, p),
+        is_choice(ctx, p),
+        lines_hold(ctx, member_of(ctx, p)),
+        values_plain(ctx),
+        values_typed(ctx),
+        !wide.rows,
+        placeholder_column(wide, name, super::Ctx::Above),
+        defines(ctx.query, j, name),
+        value_at(here.row, "$ph."@ + name) == one(given_by(ctx, p, j)),
+    ensures
+        gives(
+            w,
+            read_term(
+                wide,
+                placeholder_input(wide.placeholders.at(name)->0, super::Ctx::Above),
+                "$ph."@ + name,
+                super::Ctx::Above,
+            ),
+            here,
+            held(asked_of(ctx, member_of(ctx, p)), name),
+        ),
+{
+    hide(values_plain);
+    hide(values_typed);
+    let q = asked_of(ctx, member_of(ctx, p));
+    let full = "$ph."@ + name;
+    lemma_lines_hold(ctx, p);
+    // Its line and the one that the events hold give one value.
+    let h = member_of(ctx, p).held;
+    assert(h.values.contains_key(name));
+    let c = choose|c: int| #[trigger] holds_of(ctx, p, h, name, c);
+    assert(q.held == h.values);
+    assert(held(q, name) == given_by(ctx, p, c));
+    lemma_has_event(ctx, p, j, name);
+    lemma_has_event(ctx, p, c, name);
+    lemma_same_value(ctx, p, name, j, c);
+    let v = given_by(ctx, p, j);
+    lemma_column_at(here.row, full);
+    lemma_plain_gives(w, means::Term::Field(full, None), here, v);
+}
+
+/// A joined row is of picks that meet the section, one event of each variable.
+#[verifier::spinoff_prover]
+proof fn lemma_row_picks(ctx: Pages, vars: Seq<Text>, span: Option<Span>, m: Member)
+    requires
+        plain_query(ctx),
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        vars.no_duplicates(),
+        vars.to_set() == variables(ctx.query).to_set(),
+        joined(ctx, keeps(ctx, span)).contains(m),
+    ensures
+        plain_lines(ctx.query),
+        keeps_case(ctx),
+        m == member_of(ctx, m.picks),
+        all_picks(vars, options_of(ctx, keeps(ctx, span))).contains(m.picks),
+        is_choice(ctx, m.picks),
+        lines_hold(ctx, member_of(ctx, m.picks)),
+        forall|a: int| 0 <= a < vars.len() ==> m.picks.contains_key(#[trigger] vars[a]),
+{
+    hide(plain_query);
+    let keep = keeps(ctx, span);
+    assert(plain_lines(ctx.query) && keeps_case(ctx)) by {
+        reveal(plain_query);
+    }
+    lemma_joined_from(ctx, keep, vars, m);
+    let p = m.picks;
+    let every = all_picks(vars, options_of(ctx, keep));
+    let k = choose|k: int| 0 <= k < every.len() && every[k] == p;
+    lemma_picks_named(vars, options_of(ctx, keep), k);
+    lemma_picked_choice(ctx, vars, keep, k);
+    assert forall|a: int| 0 <= a < vars.len() implies p.contains_key(#[trigger] vars[a]) by {
+        assert(vars.to_set().contains(vars[a]));
+        assert(p.dom().contains(vars[a]));
+    }
+}
+
+/// The picks of a joined row are given a value by each line, as those of each window are.
+#[verifier::spinoff_prover]
+proof fn lemma_row_given(ctx: Pages, asked: Matched, vars: Seq<Text>, span: Option<Span>, p: Picks)
+    requires
+        window_of(ctx.query) == Some(asked),
+        spans(ctx).contains(span),
+        all_picks(vars, options_of(ctx, keeps(ctx, span))).contains(p),
+        forall|sp: Span, q: Picks|
+            #![trigger spans_of(ctx, asked).contains(sp), all_given(ctx, q)]
+            spans_of(ctx, asked).contains(sp) && all_picks(
+                vars,
+                options_of(ctx, keeps(ctx, Some(sp))),
+            ).contains(q) ==> all_given(ctx, q),
+    ensures
+        span is Some,
+        all_given(ctx, p),
+{
+    hide(spans_of);
+    hide(all_given);
+    lemma_all_spans(ctx, asked);
+    let sp = span->0;
+    assert(span == Some(sp) && spans_of(ctx, asked).contains(sp));
+}
+
+/// Each input of the joins has the columns of the placeholders that the lines give it.
+#[verifier::spinoff_prover]
+proof fn lemma_row_placed(
+    ctx: Pages,
+    lines: Lines,
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+)
+    requires
+        joins_all(lines, ctx, l, chain, vars, feds),
+    ensures
+        vars.len() == chain.len(),
+        feds.len() == chain.len(),
+        forall|a: int| 0 <= a < feds.len() ==> placed(l, chain, a, #[trigger] feds[a]),
+{
+    assert forall|a: int| 0 <= a < feds.len() implies placed(l, chain, a, #[trigger] feds[a]) by {}
+}
+
+/// What the joins being right says of the inputs and of the lines that they have.
+#[verifier::spinoff_prover]
+proof fn lemma_row_joins(
+    lines: Lines,
+    l: Lowering,
+    window: Window,
+    chain: Chained,
+    w: World,
+    at: Scope,
+    x: Said,
+    ctx: Pages,
+    asked: Matched,
+    lie: Lie,
+    links: Seq<Link>,
+    feds: Seq<Fed>,
+    zeros: spec_fn(int, int) -> Text,
+    panes: Seq<Option<Lie>>,
+)
+    requires
+        joins_right(lines, l, window, chain, w, at, x, ctx, asked, lie, links, feds, zeros, panes),
+    ensures
+        made_right(lines, ctx.query),
+        finds_inputs(lines.was, ctx.query),
+        zeros_right(lines, ctx, chain, vars_of(links), feds, zeros),
+        joins_all(lines, ctx, l, chain, vars_of(links), feds),
+        forall|sp: Span, q: Picks|
+            #![trigger spans_of(ctx, asked).contains(sp), all_given(ctx, q)]
+            spans_of(ctx, asked).contains(sp) && all_picks(
+                vars_of(links),
+                options_of(ctx, keeps(ctx, Some(sp))),
+            ).contains(q) ==> all_given(ctx, q),
+        vars_of(links).to_set() == variables(ctx.query).to_set(),
+        feds.len() == chain.len(),
+        vars_of(links).len() == chain.len(),
+        chain.len() == links.len(),
+        forall|a: int| 0 <= a < feds.len() ==> placed(l, chain, a, #[trigger] feds[a]),
+        x.held == held_of(l, feds),
+{
+    hide(paned_else);
+    hide(joined_as);
+    hide(all_told);
+    hide(made_right);
+    hide(finds_inputs);
+    hide(zeros_right);
+    hide(inputs_right);
+    hide(spans_of);
+    hide(all_given);
+    hide(placed);
+    hide(joins_all);
+    lemma_row_placed(ctx, lines, l, chain, vars_of(links), feds);
+}
+
+/// The events of a joined row are picks that meet the section, and the lines were handed on to the
+/// joins for them.
+#[verifier::spinoff_prover]
+proof fn lemma_row_events(
+    f: Given,
+    ctx: Pages,
+    w: World,
+    asked: Matched,
+    window: Window,
+    lines: Lines,
+    join: Joining,
+    span: Option<Span>,
+    m: Member,
+)
+    requires
+        joins_right(
+            lines,
+            join.l,
+            window,
+            join.chain,
+            w,
+            f.s,
+            f.x,
+            ctx,
+            asked,
+            f.lie,
+            join.links,
+            feds_made(lines, ctx, join, f.given),
+            zeros_of(lines, join.chain),
+            f.panes,
+        ),
+        plain_query(ctx),
+        ordinary_lines(ctx.query),
+        may_lack(ctx.query) == Set::<Text>::empty(),
+        groups_read(ctx.query).len() == 0,
+        window_of(ctx.query) == Some(asked),
+        vars_of(join.links).no_duplicates(),
+        spans(ctx).contains(span),
+        joined(ctx, keeps(ctx, span)).contains(m),
+    ensures
+        span is Some,
+        plain_lines(ctx.query),
+        keeps_case(ctx),
+        m == member_of(ctx, m.picks),
+        all_given(ctx, m.picks),
+        is_choice(ctx, m.picks),
+        lines_hold(ctx, member_of(ctx, m.picks)),
+        handed(
+            join.l,
+            lines.last,
+            ctx,
+            join.chain,
+            vars_of(join.links),
+            feds_made(lines, ctx, join, f.given),
+            f.x,
+            lines_from(lines, join.l, join.chain, zeros_of(lines, join.chain)),
+            m.picks,
+        ),
+        feds_made(lines, ctx, join, f.given).len() == join.chain.len(),
+        vars_of(join.links).len() == join.chain.len(),
+        join.chain.len() == join.links.len(),
+        forall|a: int|
+            0 <= a < feds_made(lines, ctx, join, f.given).len() ==> placed(
+                join.l,
+                join.chain,
+                a,
+                #[trigger] feds_made(lines, ctx, join, f.given)[a],
+            ),
+        f.x.held == held_of(join.l, feds_made(lines, ctx, join, f.given)),
+{
+    hide(plain_query);
+    hide(ordinary_lines);
+    hide(handed);
+    hide(joins_right);
+    hide(made_right);
+    hide(finds_inputs);
+    hide(zeros_right);
+    hide(joins_all);
+    lemma_row_joins(
+        lines,
+        join.l,
+        window,
+        join.chain,
+        w,
+        f.s,
+        f.x,
+        ctx,
+        asked,
+        f.lie,
+        join.links,
+        feds_made(lines, ctx, join, f.given),
+        zeros_of(lines, join.chain),
+        f.panes,
+    );
+    let l = join.l;
+    let chain = join.chain;
+    let vars = vars_of(join.links);
+    let feds = feds_made(lines, ctx, join, f.given);
+    let zeros = zeros_of(lines, chain);
+    let p = m.picks;
+    lemma_row_picks(ctx, vars, span, m);
+    lemma_row_given(ctx, asked, vars, span, p);
+    lemma_handed(lines, ctx, l, chain, vars, feds, zeros, f.x, p);
+}
+
+/// A joined row has the columns of rows of these events, one of each input, each with what its
+/// input holds.
+#[verifier::spinoff_prover]
+proof fn lemma_row_inputs(
+    ctx: Pages,
+    l: Lowering,
+    chain: Chained,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    panes: Seq<Option<Lie>>,
+    x: Said,
+    here: Scope,
+    span: Option<Span>,
+    m: Member,
+) -> (r: (Seq<Tuple>, Tuple))
+    requires
+        feds.len() == chain.len(),
+        vars.len() == chain.len(),
+        1 < chain.len(),
+        span is Some,
+        forall|a: int| 0 <= a < feds.len() ==> placed(l, chain, a, #[trigger] feds[a]),
+        x.held == held_of(l, feds),
+        vars.no_duplicates(),
+        named_apart(inputs_at(l, chain)),
+        is_of(ctx, own_in(ctx, vars, feds, panes), here.row, span, m),
+    ensures
+        r.1.row == here.row,
+        r.0.len() == chain.len(),
+        rows_of_picks(vars, all_panes(feds, panes), r.0, m.picks),
+        has_all(inputs_at(l, chain), r.0, r.1),
+        held_told(l, chain, all_panes(feds, panes), x),
+{
+    let len = chain.len() as int;
+    let p = m.picks;
+    let sp = span->0;
+    let inputs = inputs_at(l, chain);
+    lemma_paned_held(l, chain, feds, panes, x);
+    let start = sp.start;
+    let own = one_pane(feds, panes, start);
+    let all = all_panes(feds, panes);
+    let t = choose|t: Tuple|
+        t.row == here.row && #[trigger] own_in(ctx, vars, feds, panes)(span)(t, m);
+    assert(joint(vars, own, vars.len() as int)(t, p));
+    assert forall|i: int, u: Tuple, b: Bound| #[trigger] own(i, u, b) implies all(i, u, b) by {
+        assert(paned_row(feds[i], panes[i], start, u, b));
+        assert(paned_in_some(feds[i], panes[i], u, b));
+    }
+    assert(rows_apart(inputs, own)) by {
+        assert forall|i: int, u: Tuple, b: Bound, name: Text|
+            #![trigger own(i, u, b), holds(u.row, name)]
+            0 <= i < inputs.len() && own(i, u, b) && holds(u.row, name) implies of_placeholder(name)
+            || exists|of: Text| name == #[trigger] above(inputs[i], of) by {
+            assert(all(i, u, b));
+        }
+    }
+    let rows = lemma_joint_rows(inputs, vars, own, len, t, p);
+    assert(rows_of_picks(vars, all, rows, p)) by {
+        assert forall|a: int| 0 <= a < rows.len() implies #[trigger] row_of_pick(
+            vars,
+            all,
+            rows,
+            p,
+            a,
+        ) by {
+            assert(row_of_pick(vars, own, rows, p, a));
+        }
+    }
+    (rows, t)
+}
+
+/// So each column of a placeholder has what the events hold.
+#[verifier::spinoff_prover]
+proof fn lemma_row_columns(
+    lines: Lines,
+    ctx: Pages,
+    w: World,
+    l: Lowering,
+    chain: Chained,
+    zeros: spec_fn(int, int) -> Text,
+    vars: Seq<Text>,
+    feds: Seq<Fed>,
+    x: Said,
+    p: Picks,
+    all: spec_fn(int, Tuple, Bound) -> bool,
+    rows: Seq<Tuple>,
+    t: Tuple,
+    wide: Lowering,
+    here: Scope,
+)
+    requires
+        handed(l, lines.last, ctx, chain, vars, feds, x, lines_from(lines, l, chain, zeros), p),
+        plain_lines(ctx.query),
+        keeps_case(ctx),
+        all_given(ctx, p),
+        is_choice(ctx, p),
+        lines_hold(ctx, member_of(ctx, p)),
+        values_plain(ctx),
+        values_typed(ctx),
+        wide.placeholders == l.placeholders,
+        !wide.rows,
+        forall|name: Text| #[trigger]
+            wide.placeholders.at(name) is Some ==> assigns(ctx.query, name),
+        t.row == here.row,
+        rows.len() == chain.len(),
+        rows_of_picks(vars, all, rows, p),
+        has_all(inputs_at(l, chain), rows, t),
+        held_told(l, chain, all, x),
+    ensures
+        placeholders_there(wide, asked_of(ctx, member_of(ctx, p)), w, here),
+{
+    hide(values_plain);
+    hide(values_typed);
+    hide(handed);
+    hide(held_told);
+    hide(lines_hold);
+    let m = member_of(ctx, p);
+    let q = asked_of(ctx, m);
+    assert forall|name: Text| #[trigger]
+        placeholder_column(wide, name, super::Ctx::Above) implies gives(
+        w,
+        read_term(
+            wide,
+            placeholder_input(wide.placeholders.at(name)->0, super::Ctx::Above),
+            "$ph."@ + name,
+            super::Ctx::Above,
+        ),
+        here,
+        held(q, name),
+    ) by {
+        assert(wide.placeholders.at(name) is Some);
+        let j = lemma_placeholder_line(
+            lines,
+            ctx,
+            l,
+            chain,
+            zeros,
+            vars,
+            feds,
+            x,
+            p,
+            all,
+            rows,
+            t,
+            name,
+        );
+        lemma_placeholder_held(ctx, w, p, wide, here, name, j);
+    }
+}
+
 /// A joined row of several inputs has in the column of each placeholder what its events hold, where
 /// each placeholder of the lowering is one that a line assigns.
 #[verifier::spinoff_prover]
-#[verifier::rlimit(60)]
 proof fn lemma_row_placeholders(
     f: Given,
     ctx: Pages,
@@ -296,113 +818,24 @@ proof fn lemma_row_placeholders(
     hide(ordinary_lines);
     hide(values_plain);
     hide(values_typed);
+    hide(handed);
+    hide(held_told);
+    hide(lines_hold);
+    hide(joins_right);
+    hide(is_of);
     let l = join.l;
     let chain = join.chain;
     let vars = vars_of(join.links);
     let feds = feds_made(lines, ctx, join, f.given);
     let zeros = zeros_of(lines, chain);
-    let len = chain.len() as int;
-    let keep = keeps(ctx, span);
-    assert(plain_lines(ctx.query) && keeps_case(ctx)) by {
-        reveal(plain_query);
-    }
-    lemma_joined_from(ctx, keep, vars, m);
     let p = m.picks;
-    lemma_all_spans(ctx, asked);
-    let sp = span->0;
-    assert(span == Some(sp) && spans_of(ctx, asked).contains(sp));
-    assert(all_given(ctx, p));
-    let every = all_picks(vars, options_of(ctx, keep));
-    let k = choose|k: int| 0 <= k < every.len() && every[k] == p;
-    lemma_picks_named(vars, options_of(ctx, keep), k);
-    lemma_picked_choice(ctx, vars, keep, k);
-    assert forall|a: int| 0 <= a < vars.len() implies p.contains_key(#[trigger] vars[a]) by {
-        assert(vars.to_set().contains(vars[a]));
-        assert(p.dom().contains(vars[a]));
-    }
-    lemma_handed(lines, ctx, l, chain, vars, feds, zeros, f.x, p);
-    let of = lines_from(lines, l, chain, zeros);
-    lemma_lines_hold(ctx, p);
-    let inputs = inputs_at(l, chain);
-    assert forall|a: int| 0 <= a < feds.len() implies placed(l, chain, a, #[trigger] feds[a]) by {}
-    lemma_paned_held(l, chain, feds, f.panes, f.x);
-    let start = sp.start;
-    let own = one_pane(feds, f.panes, start);
     let all = all_panes(feds, f.panes);
-    let t = choose|t: Tuple|
-        t.row == here.row && #[trigger] own_in(ctx, vars, feds, f.panes)(span)(t, m);
-    assert(joint(vars, own, vars.len() as int)(t, p));
-    assert forall|i: int, u: Tuple, b: Bound| #[trigger] own(i, u, b) implies all(i, u, b) by {
-        assert(paned_row(feds[i], f.panes[i], start, u, b));
-        assert(paned_in_some(feds[i], f.panes[i], u, b));
+    assert(spans(ctx).contains(span) && joined(ctx, keeps(ctx, span)).contains(m)) by {
+        reveal(is_of);
     }
-    assert(rows_apart(inputs, own)) by {
-        assert forall|i: int, u: Tuple, b: Bound, name: Text|
-            #![trigger own(i, u, b), holds(u.row, name)]
-            0 <= i < inputs.len() && own(i, u, b) && holds(u.row, name) implies of_placeholder(name)
-            || exists|of: Text| name == #[trigger] above(inputs[i], of) by {
-            assert(all(i, u, b));
-        }
-    }
-    let rows = lemma_joint_rows(inputs, vars, own, len, t, p);
-    let q = asked_of(ctx, m);
-    assert forall|name: Text| #[trigger]
-        placeholder_column(wide, name, super::Ctx::Above) implies gives(
-        w,
-        read_term(
-            wide,
-            placeholder_input(wide.placeholders.at(name)->0, super::Ctx::Above),
-            "$ph."@ + name,
-            super::Ctx::Above,
-        ),
-        here,
-        held(q, name),
-    ) by {
-        let full = "$ph."@ + name;
-        lemma_at_there(l.placeholders, name);
-        let n = choose|n: int|
-            0 <= n < l.placeholders.entries().len() && (#[trigger] l.placeholders.entries()[n]).0@
-                == name;
-        assert(mark(l, n) == full);
-        assert("$ph."@.is_prefix_of(full));
-        assert(of_placeholder(full));
-        assert(value_at(t.row, full) == first_there(rows, full));
-        // Some line assigns it, so some input has it.
-        assert(assigns(ctx.query, name));
-        let i = choose|i: int| #[trigger] defines(ctx.query, i, name);
-        let (other, a) = choose|other: int, a: int| #[trigger]
-            gives_at(l, chain, feds, of, i, name, other, a);
-        assert(l.placeholders.entries()[other].0@ == l.placeholders.entries()[n].0@);
-        assert(other == n);
-        assert(given_to(l, chain, n, a));
-        assert(row_of_pick(vars, own, rows, p, a));
-        assert(all(a, rows[a], p[vars[a]]));
-        assert(!(value_at(rows[a].row, mark(l, n)) is Missing));
-        lemma_first_of(rows, full);
-        let b = choose|b: int|
-            0 <= b < rows.len() && value_at((#[trigger] rows[b]).row, full) == first_there(
-                rows,
-                full,
-            );
-        assert(row_of_pick(vars, own, rows, p, b));
-        assert(all(b, rows[b], p[vars[b]]));
-        assert(given_to(l, chain, n, b));
-        let j = (of.gives)(n, b);
-        assert(defines(ctx.query, j, name));
-        assert(value_at(t.row, full) == one(given_by(ctx, p, j)));
-        // Its line and the one that the events hold give one value.
-        let h = member_of(ctx, p).held;
-        assert(h.values.contains_key(name));
-        let c = choose|c: int| #[trigger] holds_of(ctx, p, h, name, c);
-        assert(q.held == h.values);
-        assert(held(q, name) == given_by(ctx, p, c));
-        lemma_has_event(ctx, p, j, name);
-        lemma_has_event(ctx, p, c, name);
-        lemma_same_value(ctx, p, name, j, c);
-        let v = given_by(ctx, p, j);
-        lemma_column_at(here.row, full);
-        lemma_plain_gives(w, means::Term::Field(full, None), here, v);
-    }
+    lemma_row_events(f, ctx, w, asked, window, lines, join, span, m);
+    let (rows, t) = lemma_row_inputs(ctx, l, chain, vars, feds, f.panes, f.x, here, span, m);
+    lemma_row_columns(lines, ctx, w, l, chain, zeros, vars, feds, f.x, p, all, rows, t, wide, here);
 }
 
 /// So each reads what `match` lists.
