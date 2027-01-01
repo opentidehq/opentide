@@ -454,7 +454,7 @@ proof fn lemma_none_row(
     lemma_cleared_values(w, names, s, present, span, fields, inc, r0);
     let to = fields_to(inc);
     assert(columns_of(to) =~= inc) by {
-        assert forall|i: int| 0 <= i < inc.len() implies column_of(inc[i]) == inc[i] by {
+        assert forall|i: int| 0 <= i < inc.len() implies column_of(#[trigger] inc[i]) == inc[i] by {
             assert(plain_name(inc[i]));
             lemma_own_column(inc[i]);
         }
@@ -663,7 +663,7 @@ proof fn lemma_one_row(
     lemma_values(w, names, s, present, span, refs, j, n, t, fields, columns, inc, r0, ra);
     let to = fields_to(inc);
     assert(columns_of(to) =~= inc) by {
-        assert forall|i: int| 0 <= i < inc.len() implies column_of(inc[i]) == inc[i] by {
+        assert forall|i: int| 0 <= i < inc.len() implies column_of(#[trigger] inc[i]) == inc[i] by {
             assert(plain_name(inc[i]));
             lemma_own_column(inc[i]);
         }
@@ -3287,8 +3287,9 @@ proof fn lemma_nodes(
     lemma_drops(b_drop, b_set, gone, p);
     let names_gone = gone.map_values(|n: String| n@);
     assert(names_gone =~= seq!["$matches"@] + helds(inc.len())) by {
-        assert forall|i: int| 0 <= i < names_gone.len() implies names_gone[i] == (seq!["$matches"@]
-            + helds(inc.len()))[i] by {
+        assert forall|i: int| 0 <= i < names_gone.len() implies #[trigger] names_gone[i] == (seq![
+            "$matches"@,
+        ] + helds(inc.len()))[i] by {
             if i > 0 {
                 assert(gone[(i - 1) + 1]@ == held(i - 1));
             }
@@ -3303,8 +3304,9 @@ proof fn lemma_nodes(
     assert(says_plan(b_clear, clear));
     lemma_drops(b_clear, input, cleared_, clear);
     assert(cleared_.map_values(|n: String| n@) =~= seq!["$matches"@] + helds(inc.len())) by {
-        assert forall|i: int| 0 <= i < cleared_.len() implies cleared_[i]@ == (seq!["$matches"@]
-            + helds(inc.len()))[i] by {
+        assert forall|i: int| 0 <= i < cleared_.len() implies cleared_[i]@ == #[trigger] (seq![
+            "$matches"@,
+        ] + helds(inc.len()))[i] by {
             if i > 0 {
                 assert(cleared_[(i - 1) + 1]@ == held(i - 1));
             }

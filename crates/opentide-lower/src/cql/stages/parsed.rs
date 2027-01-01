@@ -890,6 +890,15 @@ pub open spec fn param_means(call: Call, stage: Stage) -> bool {
 }
 
 // ---- bitfield:extractFlagsAsArray()
+/// Whether no two flags have one index. It is a function of its own: in `flags_array_args` the
+/// flags stand beside values bound by a `match`, which put an `if` in the trigger, and Z3 drops
+/// such a trigger.
+pub open spec fn flags_apart(flags: Seq<(nat, Text)>) -> bool {
+    forall|i: int, j: int|
+        #![trigger flags[i], flags[j]]
+        0 <= i < flags.len() && 0 <= j < flags.len() && flags[i].0 == flags[j].0 ==> i == j
+}
+
 /// The field, the flags and the array of `bitfield:extractFlagsAsArray([asArray], field,
 /// flagNames)`: "asArray ... _flags[] The name of the output array. Must follow valid
 /// Array Syntax"; "the indices have to be non-negative numbers below 64. The indices and
@@ -908,9 +917,7 @@ pub open spec fn flags_array_args(call: Call) -> Option<(Text, Seq<(nat, Text)>,
         (Some(field), Some(flags), Some(to)) => if !call.stray && of_parameters(
             args,
             seq!["asArray"@, "field"@, "flagNames"@],
-        ) && once_each(args) && field.len() > 0 && (forall|i: int, j: int|
-            #![trigger flags[i], flags[j]]
-            0 <= i < flags.len() && 0 <= j < flags.len() && flags[i].0 == flags[j].0 ==> i == j) {
+        ) && once_each(args) && field.len() > 0 && flags_apart(flags) {
             Some((field, flags, to))
         } else {
             None

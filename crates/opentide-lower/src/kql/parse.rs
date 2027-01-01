@@ -12,6 +12,8 @@
 //! Verus: pending #5243
 
 #[cfg(verus_keep_ghost)]
+use crate::kql::captured::regex::{lemma_test_regex, test_says};
+#[cfg(verus_keep_ghost)]
 use crate::kql::patterned::covered_type;
 #[cfg(verus_keep_ghost)]
 use crate::kql::rows::no_constant;
@@ -387,6 +389,7 @@ const fn is_punctuation(c: char) -> bool {
     ensures
         forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0
             ==> tests_fit(parts, text, r) && reach_fits(parts, text, r),
+        test_says(of.text@, of.case, text, r),
 )]
 pub(super) fn matches(of: &Written, text: Term) -> Predicate {
     proof_decl! { let ghost x = text; }
@@ -396,6 +399,7 @@ pub(super) fn matches(of: &Written, text: Term) -> Predicate {
     let r = Predicate::test(text, op, values, Truth::False);
     proof! {
         reveal_strlit("");
+        lemma_test_regex(r, x, op, given, of.text@, of.case);
         assert forall|parts: Seq<Piece>| #[trigger] of.is_of(parts) && parts.len() > 0
             implies tests_fit(parts, x, r) && reach_fits(parts, x, r) by {
             assert forall|w: World, at: Scope, v: Value|

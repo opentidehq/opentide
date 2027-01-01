@@ -4,16 +4,20 @@
 //! deployment state binds there, which a pull request may have adopted
 //! (#6097). A workspace that provably deploys to other backends only keeps
 //! nothing. Where the run cannot tell, the rule stays and the run warns.
-//! `opentide deploy retire-staging` reads the same workspaces.
+//! `opentide deploy retire-staging` reads the same workspaces. So do it and
+//! `opentide deploy` for a name-keyed object, a Splunk search macro or a
+//! Sysdig macro or list: one that another workspace's state file names on the
+//! same backend is neither overwritten nor deleted (#6106).
 //!
 //! Verus: out of scope (rule 4): opens the workspaces of the checkout and
 //! reads their files.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::Path;
 
 use opentide_compile::Json as CJson;
-use opentide_compile::backend::{Across, peers_of};
+use opentide_compile::backend::{Across, Holds, peers_of};
 use opentide_compile::config::Config;
 use opentide_compile::git::{CommittedWorkspace, committed_workspaces, target_tip_files};
 use opentide_compile::plan;
@@ -54,8 +58,20 @@ impl Held {
         tenant: &str,
         env: &Env,
     ) -> Vec<Across> {
+        self.holding(config, platform, tenant, Holds::Rules, env)
+    }
+
+    /// [`Held::peers`], for what *holds* asks about.
+    fn holding(
+        &self,
+        config: &Config,
+        platform: &str,
+        tenant: &str,
+        holds: Holds,
+        env: &Env,
+    ) -> Vec<Across> {
         let env = |name: &str| env.get(name).map(str::to_owned);
-        peers_of(config, platform, tenant, &self.config, &env)
+        peers_of(config, platform, tenant, &self.config, holds, &env)
     }
 
     /// The first of *peers*, tenants of *platform*, that a rule of *blocks*
@@ -146,6 +162,102 @@ pub(in crate::commands) fn discover(
             found,
         })
         .collect())
+}
+
+/// Which of *others* has a name-keyed object of *tenant* of *platform*: its
+/// state file names it (*names*, asked of the workspace's folder and its
+/// tenant) on a tenant that is, or may be, of the same backend. As a message
+/// says it; `None` when none does.
+///
+/// # Errors
+///
+/// None is known to, and one cannot be read: why.
+pub(in crate::commands) fn named_by_another<'o>(
+    others: impl IntoIterator<Item = &'o Other>,
+    (config, env): (&Config, &Env),
+    (platform, tenant): (&str, &str),
+    names: impl Fn(&Path, &str) -> Result<bool, String>,
+) -> Result<Option<String>, String> {
+    let mut unknown = None;
+    for other in others {
+        let name = &other.name;
+        let Ok(held) = &other.held else {
+            let why = if other.found.configuration_missing {
+                "has configuration files in the checked-out commit that are not in the work tree, \
+                 so its tenants are not known: check them out"
+            } else {
+                "has a configuration that does not load, so its tenants are not known: fix it \
+                 (opentide validate there shows where)"
+            };
+            unknown.get_or_insert_with(|| format!("{name} {why}"));
+            continue;
+        };
+        for across in held.holding(config, platform, tenant, Holds::Named, env) {
+            match names(&other.found.folder, &across.peer.tenant) {
+                Ok(false) => {}
+                Ok(true) => {
+                    let backend = if across.peer.certain {
+                        "the same backend"
+                    } else {
+                        "what may be the same backend"
+                    };
+                    return Ok(Some(format!(
+                        "the deployment state of {name} names it on {backend} (its tenant {:?}){}",
+                        across.peer.tenant,
+                        untold(&across)
+                    )));
+                }
+                Err(why) => {
+                    unknown.get_or_insert_with(|| {
+                        format!("the deployment state of {name} cannot be read: {why}")
+                    });
+                }
+            }
+        }
+    }
+    unknown.map_or(Ok(None), Err)
+}
+
+/// The other workspaces of the repository, read when first asked about: a
+/// deploy that deletes no name-keyed object and overwrites none by a record
+/// alone reads none.
+pub(in crate::commands) struct Neighbours<'r> {
+    workspace: &'r Workspace,
+    env: &'r Env,
+    read: OnceCell<Result<Vec<Other>, String>>,
+}
+
+impl<'r> Neighbours<'r> {
+    pub(in crate::commands) fn of(workspace: &'r Workspace, env: &'r Env) -> Self {
+        Self {
+            workspace,
+            env,
+            read: OnceCell::new(),
+        }
+    }
+
+    /// Why the object *names* finds is not this workspace's alone on *at*
+    /// ([`named_by_another`]): another has it, or whether one does cannot be
+    /// read. `None` when none does.
+    pub(in crate::commands) fn holder(
+        &self,
+        config: &Config,
+        at: (&str, &str),
+        names: impl Fn(&Path, &str) -> Result<bool, String>,
+    ) -> Option<String> {
+        let read = self
+            .read
+            .get_or_init(|| discover(self.workspace, self.env, self.workspace.root()));
+        match read {
+            Ok(others) => {
+                named_by_another(others, (config, self.env), at, names).unwrap_or_else(Some)
+            }
+            Err(error) => Some(format!(
+                "the checked-out commit could not be read, so deploy cannot tell what another \
+                 workspace of the repository has: {error}"
+            )),
+        }
+    }
 }
 
 /// What *other* holds; `None` when its configuration does not load. Nothing

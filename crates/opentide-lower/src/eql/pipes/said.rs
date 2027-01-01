@@ -111,6 +111,8 @@ proof fn lemma_literal_reads_nothing(of: Expr)
     }
 }
 
+} // verus!
+
 /// Whether the events of an expression are read: a field that is not optional, in the parts that
 /// the meaning looks into.
 #[verus_spec(r =>
@@ -166,6 +168,8 @@ fn reads_in_parts(node: &Expr) -> bool {
     false
 }
 
+verus! {
+
 /// What a comparison of two literals says, where `compared_literals` settles it.
 #[verifier::spinoff_prover]
 proof fn lemma_compared(
@@ -196,6 +200,8 @@ proof fn lemma_compared(
     assert(literal(left) && literal(right));
 }
 
+} // verus!
+
 /// What is settled of a condition before an event is read, as the meaning says it; `Unsure`
 /// claims nothing.
 #[verus_spec(r =>
@@ -213,11 +219,11 @@ pub(in crate::eql) fn settled_here(node: &Expr) -> Settled {
         Says::And(parts) => {
             proof_with! { Ghost(*node) }
             connected_here(parts, false)
-        },
+        }
         Says::Or(parts) => {
             proof_with! { Ghost(*node) }
             connected_here(parts, true)
-        },
+        }
         Says::Compare(left, sign, right) => {
             let r = compared_literals(left, *sign, right);
             if matches!(r, Settled::Is(_)) {
@@ -241,14 +247,18 @@ pub(in crate::eql) fn settled_here(node: &Expr) -> Settled {
             } else {
                 Settled::Unsure
             }
-        },
-        _ => if reads_here(node) {
-            Settled::No
-        } else {
-            Settled::Unsure
-        },
+        }
+        _ => {
+            if reads_here(node) {
+                Settled::No
+            } else {
+                Settled::Unsure
+            }
+        }
     }
 }
+
+verus! {
 
 /// What a part that decides the whole is to the meaning: true of an `or`, false of an `and`.
 spec fn deciding(decides: bool) -> Said {
@@ -343,6 +353,8 @@ proof fn lemma_plain(node: Expr, decides: bool)
     }
 }
 
+} // verus!
+
 /// The same of the parts of a connective, where a part that is `decides` decides the whole.
 #[verus_spec(r =>
     with Ghost(node): Ghost<Expr>
@@ -376,7 +388,7 @@ fn connected_here(parts: &[Expr], decides: bool) -> Settled {
         proof! { lemma_mark(parts_of(node)[n as int]); }
         match part {
             Settled::Is(is) if is == decides => found = true,
-            Settled::Is(_) => {},
+            Settled::Is(_) => {}
             Settled::Unsure => unsure = true,
             Settled::No => field = true,
         }
@@ -402,5 +414,3 @@ fn connected_here(parts: &[Expr], decides: bool) -> Settled {
         Settled::Is(!decides)
     }
 }
-
-} // verus!

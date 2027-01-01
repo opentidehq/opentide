@@ -81,12 +81,6 @@ use crate::told::rows::within;
 #[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives, lemma_constant_is, lemma_plain_gives, worth};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 /// The instant that the examples of the pages have where nothing is said: 1970.
 // unproved(no-promise): an example that a module shows, which no value depends on
 #[verus_verify]

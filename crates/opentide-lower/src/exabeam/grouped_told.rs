@@ -883,7 +883,7 @@ pub proof fn lemma_group_made(
         on_empty: empty,
     } = p {
         assert(names =~= group_names(sorts(keys))) by {
-            assert forall|j: int| 0 <= j < keys.len() implies names[j] == group_names(
+            assert forall|j: int| 0 <= j < keys.len() implies #[trigger] names[j] == group_names(
                 sorts(keys),
             )[j] by {
                 assert(by[j].0@ == group_names(sorts(keys))[j]);

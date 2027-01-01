@@ -60,12 +60,6 @@ use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, lemma_text_worth, second, worth};
 
-/// Names, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// A reading as the module writes it: without the `(?i)` that it may start with, and the

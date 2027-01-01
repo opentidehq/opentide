@@ -928,7 +928,9 @@ pub(super) proof fn lemma_opened(of: Typing, v: Value, lists: Seq<Seq<Step>>)
                 lemma_complete_same(c, of, v, before, lists);
             }
         } else {
-            assert forall|i: int| 0 <= i < cs.len() implies !cs[i].dom().contains(key(list)) by {
+            assert forall|i: int| 0 <= i < cs.len() implies !(#[trigger] cs[i]).dom().contains(
+                key(list),
+            ) by {
                 assert(cs.contains(cs[i]));
                 lemma_not_yet(cs[i], of, v, before, list);
             }

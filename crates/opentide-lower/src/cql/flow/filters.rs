@@ -185,7 +185,8 @@ pub open spec fn as_one(one: Captures, of: Captures) -> bool {
     &&& forall|name: Text, q: Asked| #[trigger]
         first_there(one, name, q) == first_there(of, name, q)
     &&& forall|i: int|
-        0 <= i < one.len() ==> exists|k: int| 0 <= k < of.len() && of[k].0 == (#[trigger] one[i]).0
+        0 <= i < one.len() ==> exists|k: int|
+            0 <= k < of.len() && (#[trigger] of[k]).0 == (#[trigger] one[i]).0
 }
 
 /// Where each name stands once, a name takes what its one group takes, and a name
@@ -278,8 +279,9 @@ pub proof fn lemma_as_one_more(
         }
     }
     assert forall|i: int| 0 <= i < made.len() implies exists|k: int|
-        0 <= k < of.push(more).len() && of.push(more)[k].0 == (#[trigger] made[i]).0 by {
-        let k = choose|k: int| 0 <= k < of.len() && of[k].0 == (#[trigger] one[i]).0;
+        0 <= k < of.push(more).len() && (#[trigger] of.push(more)[k]).0 == (
+        #[trigger] made[i]).0 by {
+        let k = choose|k: int| 0 <= k < of.len() && (#[trigger] of[k]).0 == (#[trigger] one[i]).0;
         assert(of.push(more)[k].0 == made[i].0);
     }
 }
@@ -312,9 +314,11 @@ pub proof fn lemma_as_one_new(one: Captures, of: Captures, more: (Text, spec_fn(
         assert(first_there(one, name, q) == first_there(of, name, q));
     }
     assert forall|i: int| 0 <= i < made.len() implies exists|k: int|
-        0 <= k < of.push(more).len() && of.push(more)[k].0 == (#[trigger] made[i]).0 by {
+        0 <= k < of.push(more).len() && (#[trigger] of.push(more)[k]).0 == (
+        #[trigger] made[i]).0 by {
         if i < one.len() {
-            let k = choose|k: int| 0 <= k < of.len() && of[k].0 == (#[trigger] one[i]).0;
+            let k = choose|k: int|
+                0 <= k < of.len() && (#[trigger] of[k]).0 == (#[trigger] one[i]).0;
             assert(of.push(more)[k].0 == made[i].0);
         } else {
             assert(of.push(more)[of.len() as int].0 == made[i].0);

@@ -29,11 +29,6 @@ use crate::esql::value::doubled;
 use crate::told::applied::{lemma_column_there, lemma_over_in_order, lemma_over_map};
 use crate::told::outcomes::just;
 
-/// Shows what a literal is, letter by letter.
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Outcomes that are these values.
@@ -648,7 +643,7 @@ proof fn lemma_best_said(
     assert(ys.len() > 0 && ys[0] == xs[pos]);
     let greatest = greatest_of(aggs);
     assert(greatest == (c.name@ == "arg_max"@ || c.name@ == "argmax"@));
-    assert forall|k: int| 0 <= k < xs.len() implies xs[pos]->Ok_0 is Missing ==> (
+    assert forall|k: int| 0 <= k < xs.len() && xs[pos]->Ok_0 is Missing implies (
     #[trigger] xs[k])->Ok_0 is Missing by {
         assert(few[k] == rows[members[k]]);
     }

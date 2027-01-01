@@ -64,22 +64,27 @@ pub open spec fn pattern() -> Text {
     body_text() + (seq!['*'] + seq!['$'])))))
 }
 
+/// `[\s,]` at least `least` times: `[\s,]*` with 0, `[\s,]+` with 1.
 pub open spec fn sep_tree(least: nat) -> Tree {
     repetition(one_of(space_ms(), false), least)
 }
 
+/// The `$` of the expression.
 pub open spec fn end_tree() -> Tree {
     Tree::At(Place::LastLineEnd)
 }
 
+/// `(?:[\s,]+|$)`, what follows a part.
 pub open spec fn after_part() -> Tree {
     either(single(sep_tree(1)), single(end_tree()))
 }
 
+/// `(?:part(?:[\s,]+|$))`, what the expression repeats.
 pub open spec fn body_tree() -> Tree {
     row(part_tree(), single(after_part()))
 }
 
+/// What `read_perl` makes of [`pattern`].
 pub open spec fn tree() -> Tree {
     row(
         Tree::At(Place::Start),

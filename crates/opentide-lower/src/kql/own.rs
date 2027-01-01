@@ -32,12 +32,6 @@ use crate::told::alike;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, comes, worth_any};
 
-/// Shows what a literal is, letter by letter.
-#[cfg(verus_keep_ghost)]
-macro_rules! letters {
-    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
-}
-
 verus! {
 
 /// Whether a value with a constant is read as that constant.
