@@ -122,6 +122,9 @@ pub(in crate::kql) open spec fn values_at(
             &&& forall|i: int|
                 0 <= i < rows.len() ==> match c.args@[k] {
                     Argument::Of(a) => value(member(q, rows[i]), a)(#[trigger] fates[i]),
+                    Argument::Named(_, Some(a), _) => value(member(q, rows[i]), a)(
+                        #[trigger] fates[i],
+                    ),
                     _ => false,
                 }
         },
@@ -663,10 +666,16 @@ pub(in crate::kql) open spec fn says_column(c: Call, name: Text, n: int) -> bool
         0 <= i < n && i < c.args@.len() && column_argument(#[trigger] c.args@[i]) == Some(name)
 }
 
-/// The column that an argument names.
+/// The column that an argument is, also under another name: `c`, `y=c`. A
+/// conversion to the type the column has, `tolong(c)` of a `long`, is that
+/// column too, as measured; this does not say it, and no theorem reaches it.
 pub(in crate::kql) open spec fn column_argument(a: Argument) -> Option<Text> {
     match a {
         Argument::Of(e) => match e.says {
+            Says::Name(n) => Some(n.text@),
+            _ => None,
+        },
+        Argument::Named(_, Some(e), _) => match e.says {
             Says::Name(n) => Some(n.text@),
             _ => None,
         },
@@ -697,10 +706,30 @@ pub(in crate::kql) open spec fn has_star(c: Call, n: int) -> bool {
     exists|i: int| 0 <= i < n && i < c.args@.len() && arg_star(#[trigger] c.args@[i])
 }
 
+/// Whether the name of a column is one of the engine's own, as the `$table` of `search`: `*`
+/// leaves such a column out, as measured.
+pub(in crate::kql) open spec fn is_internal(name: Text) -> bool {
+    name.len() > 0 && name[0] == '$'
+}
+
+/// Whether the argument with number `n - 1` is a column that gives nothing beside a `*`, as
+/// measured: a key, or one that is given already. What a row is picked by is always given.
+pub(in crate::kql) open spec fn is_given(
+    t: Tabled,
+    keys: Seq<Item>,
+    c: Call,
+    x: Text,
+    n: nat,
+) -> bool {
+    &&& has_star(c, c.args@.len() as int)
+    &&& !(n == 1 && picks_a_row(c.name@))
+    &&& has_column(t.columns, x)
+    &&& is_key(keys, x) || says_column(c, x, n - 1) || (has_star(c, n - 1) && !is_internal(x))
+}
+
 /// What the first `n` arguments of `arg_max(e, a, b)` or `take_any(a, b)`
 /// give, in turn: each its own column, and `*` every column of the table that
-/// is no key and that no argument before it is; a column that an argument after
-/// `*` names is among those.
+/// is no key and that no argument before it is. Beside a `*` each column is given once.
 pub(in crate::kql) open spec fn gets_of(t: Tabled, keys: Seq<Item>, c: Call, n: nat) -> Seq<Gets>
     decreases n,
 {
@@ -709,11 +738,13 @@ pub(in crate::kql) open spec fn gets_of(t: Tabled, keys: Seq<Item>, c: Call, n: 
         let a = c.args@[n - 1];
         if arg_star(a) {
             done + all_names(t).filter(
-                |x: Text| !is_key(keys, x) && !says_column(c, x, n - 1),
+                |x: Text|
+                    !is_key(keys, x) && !says_column(c, x, n - 1) && !has_star(c, n - 1)
+                        && !is_internal(x),
             ).map_values(|x: Text| Gets::Column(x))
         } else {
             match column_argument(a) {
-                Some(x) => if has_star(c, n - 1) && has_column(t.columns, x) && !is_key(keys, x) {
+                Some(x) => if is_given(t, keys, c, x, n) {
                     done
                 } else {
                     done.push(Gets::Arg(n - 1))
@@ -796,7 +827,7 @@ pub(in crate::kql) open spec fn percent_text(a: Expr, i: int) -> Text {
 /// apart, as measured: `arg_max(e, a)` gives `e` and `a`, one that no name is
 /// made of `max_` and `max_e_arg1` by its place; `take_any(a, b)` `a` and `b`
 /// or `any_arg0`, `any(a, b)` `any_a` and `any_b`; `percentiles(x, 50, 90)`
-/// `percentile_x_50` and `percentile_x_90`.
+/// `percentile_x_50` and `percentile_x_90`; `argmax(e, a)` `max_e` and `max_e_a`.
 pub(in crate::kql) open spec fn agg_names(t: Tabled, keys: Seq<Item>, c: Call) -> Seq<Text> {
     let name = c.name@;
     if name == "percentiles"@ {
@@ -822,9 +853,16 @@ pub(in crate::kql) open spec fn gets_name(t: Tabled, c: Call, get: Gets, m: int)
     } else {
         "min_"@
     };
+    let older = name == "argmax"@ || name == "argmin"@;
     if picks_a_row(name) {
         match own {
-            Some(x) => x,
+            Some(x) => if !older {
+                x
+            } else if m == 0 {
+                most + x
+            } else {
+                most + first_name(t, c) + "_"@ + x
+            },
             None => if m == 0 {
                 most
             } else {
@@ -860,6 +898,7 @@ pub(in crate::kql) open spec fn gets_value(
         Gets::Arg(i) => match e.says {
             Says::Call(c) => 0 <= i < c.args@.len() && match c.args@[i] {
                 Argument::Of(a) => value(member(q, row), a)(v),
+                Argument::Named(_, Some(a), _) => value(member(q, row), a)(v),
                 _ => false,
             },
             _ => false,
@@ -905,6 +944,10 @@ pub(in crate::kql) open spec fn none_picked(q: Asked, t: Tabled, e: Expr, gets: 
                         Says::Call(c) => if 0 <= i < c.args@.len() {
                             match c.args@[i] {
                                 Argument::Of(a) => type_of(member(q, Seq::empty()), a),
+                                Argument::Named(_, Some(a), _) => type_of(
+                                    member(q, Seq::empty()),
+                                    a,
+                                ),
                                 _ => Type::Unknown,
                             }
                         } else {

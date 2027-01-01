@@ -330,9 +330,10 @@ pub(super) enum Does {
     Mvexpand(Option<String>),
     /// `append`: the pipeline of its subsearch, where it has one.
     Append(Option<Pipeline>),
-    /// `join`: the pipeline of its subsearch, where it has one, and the fields
-    /// it names; no field where a macro stands among them.
-    Join(Option<Pipeline>, Vec<String>),
+    /// `join`: the pipeline of its subsearch, where it has one; the fields it
+    /// names, no field where a macro stands among them; and every name of this
+    /// stage and of those after it, the values aside (`read::names_from`).
+    Join(Option<Pipeline>, Vec<String>, Vec<String>),
     /// `multisearch`: the pipeline of each subsearch, where it has one; none
     /// where a part is no subsearch.
     Multisearch(Option<Vec<Option<Pipeline>>>),
@@ -552,6 +553,9 @@ pub(super) struct Makemv {
     pub(super) by: Option<String>,
     /// Its last name, where it has one; none where its delimiter is not read.
     pub(super) field: Option<String>,
+    /// Whether the field may hold a list that an earlier command of the same
+    /// pipeline put together with something else than a line feed.
+    pub(super) joined: bool,
 }
 
 /// What `lookup` says.

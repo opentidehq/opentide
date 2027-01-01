@@ -422,9 +422,12 @@ impl Kql<'_> {
     /// `mv-apply` of one plain column of lists that only adds: the expansion in place where
     /// the column has its lists as it came, from a column of its own where not, and the
     /// stages. The table is given back where it is none.
-    #[expect(
-        clippy::result_large_err,
-        reason = "the table is moved in, and moved back where it is none"
+    #[cfg_attr(
+        target_pointer_width = "64",
+        expect(
+            clippy::result_large_err,
+            reason = "the table is moved in, and moved back where it is none"
+        )
     )]
     #[verus_spec(r =>
         ensures

@@ -439,7 +439,9 @@ proof fn lemma_without_final_newlines(s: Seq<char>)
         lemma_without_final_newlines(s.drop_last());
         let t = without_final_newlines(s.drop_last());
         assert(t =~= s.take(t.len() as int)) by {
-            assert forall|k: int| 0 <= k < t.len() implies t[k] == s.take(t.len() as int)[k] by {
+            assert forall|k: int| 0 <= k < t.len() implies #[trigger] t[k] == s.take(
+                t.len() as int,
+            )[k] by {
                 assert(t[k] == s.drop_last().take(t.len() as int)[k]);
             }
         }
@@ -573,10 +575,8 @@ pub proof fn theorem_outside_the_profile(
     ensures
         unchanged_spec(profile, held, expected) == unchanged_spec(profile, other, expected),
 {
-    assert forall|i: int| 0 <= i < profile.len() implies member(held, profile[i].key@) == member(
-        other,
-        profile[i].key@,
-    ) by {
+    assert forall|i: int| 0 <= i < profile.len() implies member(held, (#[trigger] profile[i]).key@)
+        == member(other, profile[i].key@) by {
         assert(compares(profile, profile[i].key@));
     }
 }
