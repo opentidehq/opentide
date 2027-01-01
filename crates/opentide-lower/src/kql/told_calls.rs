@@ -178,6 +178,13 @@ pub(in crate::kql) open spec fn is_the_call(
     }
 }
 
+/// What is told is a conversion or what a row alone says.
+pub(in crate::kql) proof fn lemma_told_name(rows: RowsSay, name: Text, types: Seq<Type>)
+    ensures
+        is_told(rows, name, types) ==> conversion_target(name) is Some || is_a_row(name),
+{
+}
+
 /// What nothing decides is not told.
 pub(in crate::kql) proof fn lemma_no_way(rows: RowsSay, name: Text, types: Seq<Type>)
     requires

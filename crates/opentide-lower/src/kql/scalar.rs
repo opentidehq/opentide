@@ -12,9 +12,9 @@ use super::convert::{self, custom, member, on_row, unset};
 #[cfg(verus_keep_ghost)]
 use super::frame::{
     goes_on, is_bool_of, is_column, is_converted, is_nothing, is_part, is_written_text, known,
-    lemma_a_call, lemma_a_let, lemma_a_member, lemma_as_term, lemma_as_test, lemma_chain,
-    lemma_every, lemma_first_term, lemma_kept, lemma_let_value, lemma_level, lemma_literal,
-    lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named, lemma_negated,
+    lemma_a_call, lemma_a_choice, lemma_a_let, lemma_a_member, lemma_as_term, lemma_as_test,
+    lemma_chain, lemma_every, lemma_first_term, lemma_kept, lemma_let_value, lemma_level,
+    lemma_literal, lemma_long_sum, lemma_minus, lemma_minus_written, lemma_named, lemma_negated,
     lemma_no_relation, lemma_one_more, lemma_one_more_term, lemma_one_of, lemma_placed,
     lemma_ranged, lemma_searched, lemma_some, lemma_two_compared, lemma_unlisted,
     lemma_untold_call, parts_of, signs_of, tells_compared, tells_listed, tells_searched, values_of,
@@ -32,7 +32,7 @@ use super::searched::{self, TextOp};
 use super::texts::or_empty;
 use super::tree::{Argument, Call, Expr, Name, Of, Primary, Says, Set, Stands, Tabular};
 use super::types::{Table, Type};
-use super::{Held, Kql, arithmetic, calls, compared, told_calls};
+use super::{Held, Kql, arithmetic, calls, choosing, compared, told_calls};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::under;
@@ -736,10 +736,21 @@ impl Kql<'_> {
         };
         let name = call.name.as_str();
         let profile = self.s.followed();
-        let way = if row.aggregates.is_some() || is_own(call) || !are_values(&call.args) {
-            None
+        let plain = row.aggregates.is_none() && !is_own(call) && are_values(&call.args);
+        let choice = if plain {
+            choosing::choice_of(name, call.args.len())
         } else {
+            None
+        };
+        if let Some(choice) = choice {
+            let r = self.choose(choice, &call.args, row);
+            proof! { lemma_a_choice(k, row0, *self, *row, *of, *call, choice, r); }
+            return r;
+        }
+        let way = if plain {
             told_calls::way_of(profile, name, call.args.len())
+        } else {
+            None
         };
         let Some(way) = way else {
             let r = as_part(self.elsewhere(of, row));
@@ -763,7 +774,7 @@ impl Kql<'_> {
             walks_terms(*old(self), *old(row), *final(self), *final(row), values_of(of@), r@),
         decreases of@, 0nat,
     )]
-    fn arguments(&mut self, of: &[Argument], row: &mut Row<'_>) -> Vec<(Term, Type)> {
+    pub(super) fn arguments(&mut self, of: &[Argument], row: &mut Row<'_>) -> Vec<(Term, Type)> {
         proof_decl! { let ghost k = *self; let ghost row0 = *row; let ghost parts = values_of(of@); }
         let mut all: Vec<(Term, Type)> = Vec::with_capacity(of.len());
         let mut i = 0;

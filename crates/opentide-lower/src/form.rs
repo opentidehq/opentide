@@ -1329,6 +1329,7 @@ impl Term {
             get(r.formal(), "const"@) is None,
             get(r.formal(), "field"@) is None,
             get(r.formal(), "bool"@) is None,
+            get(r.formal(), "row"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Choose(ps, other) && cases_say(cases@, ps) && match (otherwise, other) {
                     (Some(of), Some(x)) => says_term(of.formal(), *x),
@@ -1357,7 +1358,7 @@ impl Term {
         let r = object(of);
         proof! {
             lemma_plainly(json(r));
-            letters!["choose" "else" "const" "field" "bool"];
+            letters!["choose" "else" "const" "field" "bool" "row"];
             if otherwise is Some {
                 let all = seq![
                     ("choose"@, each_case(cases@)),
@@ -1367,12 +1368,14 @@ impl Term {
                 lemma_under(all, "const"@, -1);
                 lemma_under(all, "field"@, -1);
                 lemma_under(all, "bool"@, -1);
+                lemma_under(all, "row"@, -1);
             } else {
                 let all = seq![("choose"@, each_case(cases@))];
                 assert(json(r)->Object_0 =~= all);
                 lemma_under(all, "const"@, -1);
                 lemma_under(all, "field"@, -1);
                 lemma_under(all, "bool"@, -1);
+                lemma_under(all, "row"@, -1);
             }
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Choose(ps, other) && cases_say(cases@, ps) && match (otherwise, other) {

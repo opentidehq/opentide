@@ -19,7 +19,7 @@ use super::{Asked, either_type, found, loose, number_type, read, type_named, who
 #[cfg(verus_keep_ghost)]
 use crate::profile::RowsSay;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, just};
+use crate::told::outcomes::{Comes, just, told_truth, told_value};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{captured, group_text, numbered_group, rewritten, swapped};
 #[cfg(verus_keep_ghost)]
@@ -296,12 +296,38 @@ pub(in crate::kql) open spec fn denied(v: Value) -> Value {
     }
 }
 
-/// `isnull`: "a `string` is never null".
+/// The outcomes of a test that is a value: anything else is null.
+pub(in crate::kql) open spec fn as_test(may: Comes) -> Comes {
+    told_value(told_truth(may))
+}
+
+/// `isnull(a)`: "a `string` is never null", whatever it is, so its row reads nothing.
+pub(in crate::kql) open spec fn null_of(q: Asked, a: Comes, ty: Type) -> Comes {
+    by_row(
+        q,
+        "conversion"@,
+        null_row(ty),
+        if ty == Type::Str {
+            Seq::empty()
+        } else {
+            seq![a]
+        },
+    )
+}
+
+/// `isempty(a)`.
+pub(in crate::kql) open spec fn empty_of(q: Asked, a: Comes, ty: Type) -> Comes {
+    by_row(q, "conversion"@, empty_row(ty), seq![a])
+}
+
+/// The row of `isnull`. As measured, `[]` is not null, which a `dynamic` may hold.
 pub(in crate::kql) open spec fn null_row(ty: Type) -> Text {
     if ty == Type::Str {
         "isnull::string"@
     } else if ty == Type::Unknown {
         "isnull::unknown"@
+    } else if ty == Type::Dyn {
+        "isnull::dynamic"@
     } else {
         "isnull::other"@
     }
@@ -1094,14 +1120,14 @@ pub(in crate::kql) open spec fn builtin(
     } else if is_parse_json(name) && n == 1 {
         parsed(q, args[0], types[0], written[0])
     } else if (name == "isnull"@ || name == "isnotnull"@ || name == "notnull"@) && n == 1 {
-        let null = by_row(q, "conversion"@, null_row(types[0]), seq![args[0]]);
+        let null = as_test(null_of(q, args[0], types[0]));
         if name == "isnull"@ {
             null
         } else {
             mapped(null, |v: Value| denied(v))
         }
     } else if (name == "isempty"@ || name == "isnotempty"@ || name == "notempty"@) && n == 1 {
-        let empty = by_row(q, "conversion"@, empty_row(types[0]), seq![args[0]]);
+        let empty = as_test(empty_of(q, args[0], types[0]));
         if name == "isempty"@ {
             empty
         } else {

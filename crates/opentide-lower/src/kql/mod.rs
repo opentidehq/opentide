@@ -23,6 +23,9 @@ mod aggregate;
 mod arithmetic;
 mod calling;
 mod calls;
+mod choosing;
+#[cfg(verus_keep_ghost)]
+mod chosen_values;
 mod compared;
 mod convert;
 mod copies;

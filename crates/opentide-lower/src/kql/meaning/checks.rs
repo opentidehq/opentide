@@ -42,7 +42,7 @@ use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, all_of, any_of, not_of, only};
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, just, told_truth};
+use crate::told::outcomes::{Comes, as_truth, as_value, just, told_truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, each};
 #[cfg(verus_keep_ghost)]
@@ -2201,6 +2201,25 @@ proof fn lemma_to_converts(q: Asked, e: Expr, of: Expr, held: Value, v: Value, t
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
 
+/// A `bool` is what it is as a test.
+proof fn lemma_as_test(v: Value)
+    requires
+        v is Bool,
+    ensures
+        super::calls::as_test(just(v)) == just(v),
+{
+    let may = super::calls::as_test(just(v));
+    assert(may =~= just(v)) by {
+        let f: Fate<Value> = Ok(v);
+        let t = as_truth(f);
+        assert(as_value(t) == f);
+        assert(told_truth(just(v))(t)) by {
+            assert(just(v)(f));
+        }
+        assert(may(f));
+    }
+}
+
 /// `D | project i, x=isnull(s)` is answered by the row for a `string`, and
 /// `x=isnull(n)` by the row for any other type.
 proof fn lemma_isnull_by_type(q: Asked, e: Expr, of: Expr, held: Value, ty: Type, v: Value)
@@ -2217,8 +2236,13 @@ proof fn lemma_isnull_by_type(q: Asked, e: Expr, of: Expr, held: Value, ty: Type
             } else {
                 "isnull::other"@
             },
-            seq![just(held)],
+            if ty == Type::Str {
+                Seq::empty()
+            } else {
+                seq![just(held)]
+            },
         ) == just(v),
+        v is Bool,
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
@@ -2226,6 +2250,7 @@ proof fn lemma_isnull_by_type(q: Asked, e: Expr, of: Expr, held: Value, ty: Type
     lemma_names();
     lemma_not_special("isnull"@);
     lemma_builtin(q, e, "isnull"@, seq![of], seq![just(held)], seq![ty]);
+    lemma_as_test(v);
     assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
@@ -2244,6 +2269,7 @@ proof fn lemma_isnotnull_denies(q: Asked, e: Expr, of: Expr, held: Value, null: 
     lemma_names();
     lemma_not_special("isnotnull"@);
     lemma_builtin(q, e, "isnotnull"@, seq![of], seq![just(held)], seq![Type::Time]);
+    lemma_as_test(Value::Bool(null));
     lemma_mapped(Value::Bool(null), |v: Value| super::calls::denied(v));
     assert(value(q, e) == just(Value::Bool(!null)));
     assert(just(Value::Bool(!null))(Ok::<Value, Stop>(Value::Bool(!null))));
@@ -2256,6 +2282,7 @@ proof fn lemma_isempty_of_dynamic(q: Asked, e: Expr, of: Expr, held: Value, v: V
         value(q, of) == just(held),
         type_of(q, of) == Type::Dyn,
         by_row(q, "conversion"@, "isempty::dynamic"@, seq![just(held)]) == just(v),
+        v is Bool,
     ensures
         value(q, e)(Ok(v)),
         forall|other: Value| other != v ==> !#[trigger] value(q, e)(Ok(other)),
@@ -2263,6 +2290,7 @@ proof fn lemma_isempty_of_dynamic(q: Asked, e: Expr, of: Expr, held: Value, v: V
     lemma_names();
     lemma_not_special("isempty"@);
     lemma_builtin(q, e, "isempty"@, seq![of], seq![just(held)], seq![Type::Dyn]);
+    lemma_as_test(v);
     assert(value(q, e) == just(v));
     assert(just(v)(Ok::<Value, Stop>(v)));
 }
