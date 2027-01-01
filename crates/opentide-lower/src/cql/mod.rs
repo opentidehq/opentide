@@ -973,6 +973,15 @@ impl Columns {
         false
     }
 
+    /// Whether the rows stand in no order that a column has.
+    #[verus_spec(r =>
+        ensures
+            r == (self.kept().1.len() == 0),
+    )]
+    fn no_order(&self) -> bool {
+        self.sorted.is_empty()
+    }
+
     /// An array that is one column from here on, whatever elements it had.
     #[verus_spec(
         ensures
@@ -994,7 +1003,16 @@ impl Columns {
     }
 
     /// An array that is no longer one column.
+    #[verus_spec(
+        ensures
+            final(self).layout() == (meaning::Layout {
+                lists: old(self).layout().lists.remove(meaning::list_column(name@)),
+                ..old(self).layout()
+            }),
+            final(self).kept() == old(self).kept(),
+    )]
     fn no_list(&mut self, name: &str) {
+        proof! { lemma_list_columns_of(self.lists.of(), name@); }
         self.lists.remove(name);
     }
 

@@ -134,7 +134,7 @@ proof fn lemma_last_open(head: Text, tail: Text)
 }
 
 /// The name of an element is read as one.
-proof fn lemma_element_name(array: Text, i: nat)
+pub(in crate::cql) proof fn lemma_element_name(array: Text, i: nat)
     ensures
         ({
             let name = nth(array, i);

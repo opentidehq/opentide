@@ -12,5 +12,6 @@ pub mod mapped;
 pub mod pieces;
 #[cfg(verus_keep_ghost)]
 pub mod split_listed;
+pub mod split_nodes;
 #[cfg(verus_keep_ghost)]
 pub mod split_written;
