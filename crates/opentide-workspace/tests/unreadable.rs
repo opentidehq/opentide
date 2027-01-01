@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use opentide_workspace::discover::{self, FolderProblem};
 use opentide_workspace::fs::{DirEntry, EntryKind};
@@ -179,6 +180,129 @@ fn a_state_folder_that_cannot_be_listed_is_refused() {
         assert!(shard_bindings_whole(&fs, ws).1.is_empty());
         assert!(inflight::record_bindings(&fs, ws).1.is_empty());
     }
+}
+
+/// A workspace another tenant of the run changes between two reads (#6018):
+/// `created` is not there for the first `misses` listings of it, and `deleted`
+/// is gone once something reads it.
+struct Changing {
+    inner: MemoryFs,
+    created: PathBuf,
+    misses: AtomicUsize,
+    deleted: PathBuf,
+    gone: AtomicBool,
+}
+
+impl FileSystem for Changing {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if path == self.deleted {
+            self.gone.store(true, Ordering::SeqCst);
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.inner.read(path)
+    }
+    fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+        if path == self.deleted && self.gone.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.inner.kind(path)
+    }
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntry>> {
+        let missed = |left: usize| left.checked_sub(1);
+        if path == self.created
+            && (self.misses)
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, missed)
+                .is_ok()
+        {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        self.inner.read_dir(path)
+    }
+    // As the disk answers it: without listing the folder.
+    fn is_link(&self, _: &Path) -> bool {
+        false
+    }
+    fn resolve(&self, path: &Path) -> PathBuf {
+        self.inner.resolve(path)
+    }
+}
+
+/// Tenants deploy in parallel: a state folder the first one creates, or a file
+/// one deletes, between two reads of another is no fault of the folder (#6018).
+#[test]
+fn a_state_folder_that_changes_between_two_reads_is_no_failure() {
+    use opentide_workspace::state::inflight::{self, DeploymentRecord};
+    use opentide_workspace::state::shard::Shard;
+    use opentide_workspace::state::shard_bindings_whole;
+
+    const UUID: &str = "00000000-0000-4000-8000-000000000001";
+    const OTHER: &str = "00000000-0000-4000-8000-000000000002";
+    let ws = Path::new("/ws");
+    let states = ws.join(".opentide/states/deployment");
+    let records = ws.join(".opentide/inflight/deployment");
+    let tree = |folder: &Path, misses: usize, deleted: &str| {
+        let inner = MemoryFs::new();
+        let change = r#", "changes": {"sentinel_one": {"prod": [{"platform": "github", "number": 7, "url": "https://github.com/acme/rules/pull/7", "version": 1, "recorded_at": "2027-01-01T00:00:00+00:00"}]}}"#;
+        for (dir, schema, changes) in [
+            (&states, "deployment.state::1.0", ""),
+            (&records, "inflight.deployment::1.0", change),
+        ] {
+            for uuid in [UUID, OTHER] {
+                let text = format!(
+                    r#"{{"schema": "{schema}", "object_uuid": "{uuid}", "platforms": {{"sentinel_one": {{"prod": "17"}}}}{changes}}}"#
+                );
+                inner.write(dir.join(format!("{uuid}.json")), text);
+            }
+        }
+        Changing {
+            inner,
+            created: folder.to_owned(),
+            misses: AtomicUsize::new(misses),
+            deleted: folder.join(format!("{deleted}.json")),
+            gone: AtomicBool::new(false),
+        }
+    };
+    let bound = |fs: &Changing| {
+        let (found, unusable) = shard_bindings_whole(fs, ws);
+        let mut found: Vec<String> = found.into_keys().collect();
+        found.sort();
+        (found, unusable)
+    };
+    let recorded = |fs: &Changing| {
+        let (found, unusable) = inflight::record_bindings(fs, ws);
+        let owner = |found: inflight::RecordBinding| match found.owner {
+            inflight::RecordOwner::Rule(uuid) => uuid,
+            inflight::RecordOwner::Retiring => panic!("{}", found.id),
+        };
+        let found: Vec<String> = found.into_iter().map(owner).collect();
+        (found, unusable)
+    };
+    let both = vec![UUID.to_owned(), OTHER.to_owned()];
+
+    // Created after the first listing: what it holds by then is read.
+    assert_eq!(bound(&tree(&states, 1, "")), (both.clone(), vec![]));
+    assert_eq!(recorded(&tree(&records, 1, "")), (both, vec![]));
+    // A folder that is there and never lists holds unknown ids.
+    let named = |folder: &Path| vec![folder.to_string_lossy().into_owned()];
+    assert_eq!(bound(&tree(&states, 2, "")), (vec![], named(&states)));
+    assert_eq!(recorded(&tree(&records, 2, "")), (vec![], named(&records)));
+    // One rule's file: its folder is listed for the name, then again where
+    // that found nothing.
+    let none = "00000000-0000-4000-8000-000000000003";
+    assert!(!Shard::load(&tree(&states, 2, ""), ws, none).unwrap().exists);
+    assert!(Shard::load(&tree(&states, 3, ""), ws, none).is_err());
+    let record = |misses| DeploymentRecord::load(&tree(&records, misses, ""), ws, none);
+    assert!(!record(2).unwrap().exists);
+    assert!(record(3).is_err());
+
+    // Deleted after the listing: it binds nothing, and the others count.
+    let other = vec![OTHER.to_owned()];
+    assert_eq!(bound(&tree(&states, 0, UUID)), (other.clone(), vec![]));
+    assert_eq!(recorded(&tree(&records, 0, UUID)), (other, vec![]));
+    let shard = Shard::load(&tree(&states, 0, UUID), ws, UUID).unwrap();
+    assert!(!shard.exists && shard.platforms.is_empty());
+    let record = DeploymentRecord::load(&tree(&records, 0, UUID), ws, UUID).unwrap();
+    assert!(!record.exists && record.platforms.is_empty());
 }
 
 /// A tree with one path that cannot be examined: looking at it answers
