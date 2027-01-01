@@ -10220,5 +10220,23 @@
     "rows": [
       {"index": "main", "id": "2", "n": "4", "a": "1", "b": "2"}
     ]
+  },
+  {
+    "name": "rare: the least value is first among those as frequent",
+    "query": "index=main | rare limit=2 u | table u count",
+    "covers": ["command::search", "command::rare", "option::rare:limit", "command::table"],
+    "says": "hand",
+    "source": "rows by hand, from what `rank_order` of the meaning says: the least first in `rare`",
+    "events": [
+      {"fields": {"index": "main", "u": "a"}},
+      {"fields": {"index": "main", "u": "c"}},
+      {"fields": {"index": "main", "u": "b"}},
+      {"fields": {"index": "main", "u": "d"}},
+      {"fields": {"index": "main", "u": "d"}}
+    ],
+    "rows": [
+      {"u": "a", "count": 1},
+      {"u": "b", "count": 1}
+    ]
   }
 ]
