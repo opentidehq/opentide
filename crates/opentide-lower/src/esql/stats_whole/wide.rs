@@ -565,6 +565,7 @@ proof fn lemma_wide_mapped(
         bared(after.row) == row_said(t, of, keys_written(g.values), vs),
         keeps_single(t, cols, of, after.row),
         tidy_row(stats_cols(t, cols, of), after.row),
+        in_order(after.row),
 {
     hide(stats_ready);
     hide(field_is);
@@ -733,6 +734,7 @@ pub(in crate::esql) proof fn lemma_wide_table(
         &&& bared(out[g].row) == row_said(t, of, keys_written(groups[g].values), gives_of[g])
         &&& keeps_single(t, cols, of, out[g].row)
         &&& tidy_row(stats_cols(t, cols, of), out[g].row)
+        &&& in_order(out[g].row)
     } by {
         assert(wide_said(t, cols, of, rows, names, aggs, place, groups[g], said[g], mid[g]));
         assert(mid[g].behind == behind(those(rows, groups[g].rows)) && groups[g].values.len()

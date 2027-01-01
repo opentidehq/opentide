@@ -727,7 +727,7 @@ proof fn lemma_place_named(r: Record, name: Text)
 }
 
 /// What a row has under a name once its null columns are away and its lists of one are values.
-proof fn lemma_bared_at(r: Record, name: Text)
+pub(super) proof fn lemma_bared_at(r: Record, name: Text)
     requires
         in_order(r),
     ensures
@@ -751,7 +751,7 @@ proof fn lemma_bared_at(r: Record, name: Text)
 }
 
 /// What a row has under a name once its keys are written as the module does.
-proof fn lemma_rendered_at(r: Record, keys: Seq<Text>, name: Text)
+pub(super) proof fn lemma_rendered_at(r: Record, keys: Seq<Text>, name: Text)
     ensures
         value_at(rendered(r, keys), name) == if is_key(keys, name) && holds(r, name) {
             with_ints(value_at(r, name))
@@ -889,7 +889,7 @@ proof fn lemma_holds_left(r: Record, name: Text, s: Text)
 
 /// What a row has under a name once several columns are written, no two of one name.
 #[verifier::spinoff_prover]
-proof fn lemma_put_all_at(r: Record, names: Seq<Text>, values: Seq<Value>, s: Text)
+pub(super) proof fn lemma_put_all_at(r: Record, names: Seq<Text>, values: Seq<Value>, s: Text)
     requires
         in_order(r),
         names.len() == values.len(),
