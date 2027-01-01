@@ -84,14 +84,25 @@ pub(in crate::kql) open spec fn may_keep(columns: Seq<(Text, Type)>, e: Expr) ->
     }
 }
 
-/// Whether a list is such a value with a name, and the type that its elements are asked as is
-/// known.
+/// Whether the elements of a value are texts: those of a `split`.
+pub(in crate::kql) open spec fn gives_texts(e: Expr) -> bool {
+    e.says matches Says::Call(c) && c.stands is Nothing && c.name@ == "split"@
+}
+
+/// Whether a list is such a value.
+pub(in crate::kql) open spec fn is_of_texts(of: Item) -> bool {
+    of.gives matches Gives::Named(_, Some(e)) && gives_texts(e)
+}
+
+/// Whether a list is such a value with a name, and no element that is asked as a type may be a
+/// list: a list of one is none of the type (#6022), and the lowering tells one by the list that
+/// it keeps beside the elements, which is not proved yet.
 pub(in crate::kql) open spec fn is_computed(
     columns: Seq<(Text, Type)>,
     of: (Item, Option<Type>),
 ) -> bool {
     &&& of.0.gives matches Gives::Named(_, Some(e)) && !may_keep(columns, e)
-    &&& of.1 != Some(Type::Unknown)
+    &&& of.1 matches Some(to) ==> to == Type::Dyn || (to != Type::Unknown && is_of_texts(of.0))
 }
 
 /// Whether the first `n` lists are, no two of one name.

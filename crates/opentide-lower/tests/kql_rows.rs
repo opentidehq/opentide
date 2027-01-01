@@ -782,9 +782,15 @@ fn a_computed_list_leaves_a_column_of_that_name_alone() {
 /// query names it, it stays.
 #[test]
 fn a_limit_of_an_expand_leaves_no_number_behind() {
-    let hidden = module("T | mv-expand a to typeof(long) limit 2");
-    assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
-    assert!(hidden.contains("\"drop\":[\"index::1\"]"), "{hidden}");
+    // The list of elements that are asked as a type goes with it.
+    for (to, drop) in [
+        ("", r#""drop":["index::1"]"#),
+        (" to typeof(long)", r#""drop":["list::a","index::1"]"#),
+    ] {
+        let hidden = module(&format!("T | mv-expand a{to} limit 2"));
+        assert!(hidden.contains("\"index\":\"index::1\""), "{hidden}");
+        assert!(hidden.contains(drop), "{hidden}");
+    }
     let named = module("T | mv-expand with_itemindex=i a limit 2");
     assert!(named.contains("\"index\":\"i\""), "{named}");
     assert!(!named.contains("index::1"), "{named}");

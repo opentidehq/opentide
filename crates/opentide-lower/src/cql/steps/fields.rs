@@ -502,6 +502,8 @@ impl Lowerer<'_> {
             staged(*final(flow)),
             final(flow).may() == flow::behind(old(flow).may(), each_by(does)),
             final(flow).cols.layout() == sets_in(old(flow).cols.layout(), fields_of(fields@)),
+            final(flow).cols.kept().1 == old(flow).cols.kept().1,
+            final(flow).cols.kept().2 == old(flow).cols.kept().2,
     )]
     pub(in crate::cql) fn put_each(&self, flow: &mut Flow, at: ByteSpan, fields: Vec<Field>) {
         proof_decl! {

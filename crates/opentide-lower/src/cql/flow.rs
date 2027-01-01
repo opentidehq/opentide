@@ -111,6 +111,18 @@ pub mod folds_sum;
 #[cfg(verus_keep_ghost)]
 pub mod joins;
 #[cfg(verus_keep_ghost)]
+pub mod joins_all;
+#[cfg(verus_keep_ghost)]
+pub mod joins_made;
+#[cfg(verus_keep_ghost)]
+pub mod joins_meets;
+#[cfg(verus_keep_ghost)]
+pub mod joins_pairs;
+#[cfg(verus_keep_ghost)]
+pub mod joins_parts;
+#[cfg(verus_keep_ghost)]
+pub mod joins_right;
+#[cfg(verus_keep_ghost)]
 pub mod json_path;
 #[cfg(verus_keep_ghost)]
 pub mod json_top;
@@ -189,6 +201,8 @@ pub mod turns;
 pub mod ways;
 #[cfg(verus_keep_ghost)]
 pub mod widths;
+#[cfg(verus_keep_ghost)]
+pub mod windows;
 #[cfg(verus_keep_ghost)]
 use columns::settled;
 #[cfg(verus_keep_ghost)]
