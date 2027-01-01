@@ -1048,6 +1048,19 @@ pub(in crate::kql) proof fn lemma_expands_alike(
     assert(expand_rows(q, t, other) =~= expand_rows(q, t, s));
 }
 
+/// The `mv-expand` of a covered `mv-apply` is a covered stage.
+#[verifier::spinoff_prover]
+proof fn lemma_applied_expand(q: Asked, t: Tabled, x: Expand, s: Stage, expands: Stage)
+    requires
+        s.is matches Does::Apply(of, _, _) && of == x,
+        expands.is == Does::Expand(x),
+        covers_applied_in_place(q, t, s),
+    ensures
+        covers_stage(q, t, expands),
+{
+    reveal(covers_applied_in_place);
+}
+
 /// What the meaning says of the two stages, where the proof covers the `mv-apply`.
 #[verifier::spinoff_prover]
 pub(in crate::kql) proof fn lemma_applied_tables(
@@ -1083,8 +1096,10 @@ pub(in crate::kql) proof fn lemma_applied_tables(
                 s,
             ).may)(f),
 {
+    hide(covers_stage);
     reveal(covers_applied_in_place);
     let u = expanded(q, t, s);
+    lemma_applied_expand(q, t, x, s, expands);
     lemma_adds_covered(q, u, stages);
     lemma_expands_alike(q, t, x, s, expands);
     lemma_applied_columns(q, t, s);
