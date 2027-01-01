@@ -14,9 +14,9 @@
 //! (`whole::is_joined_up`), and where they are plain
 //! but for events that may be absent, the left joins of those over the joins of the others
 //! (`apart::is_up_apart`), and a rule that says nothing
-//! behind its `condition` has no steps of its own there (`steps_said`). That its zero value
-//! filters, the steps of a query that says some and its boxes are the right ones is not said. The
-//! rest of the file is pending #5246.
+//! behind its `condition` has no steps of its own there (`steps_said`); the steps of one that
+//! says some are `tail`'s (`tail::tail_gives`). That its zero value filters and its boxes are the
+//! right ones is not said. The rest of the file is pending #5246.
 
 use std::collections::BTreeSet;
 
@@ -99,11 +99,11 @@ use super::sorting::{lemma_times, times};
 use super::steps::{is_over, is_step, same_keys, set_members};
 #[cfg(verus_keep_ghost)]
 use super::stood::is_joined;
-#[cfg(verus_keep_ghost)]
-use super::tail::named_apart;
 use super::tail::{After, has_column, is_true};
 #[cfg(verus_keep_ghost)]
 use super::tail::{lemma_option_written, option_said};
+#[cfg(verus_keep_ghost)]
+use super::tail::{named_apart, tail_gives};
 use super::variables::column_named;
 #[cfg(verus_keep_ghost)]
 use super::whole::{
@@ -1193,8 +1193,10 @@ impl Lowering<'_, '_> {
     }
 
     /// The same of a query that says something there, and of a search.
-    // unproved(pending #5246): it claims nothing; it says no more than `tail`, which has no contract.
-    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            tail_gives(*old(self), *final(self), *parts, grouped, r@),
+    )]
     fn sections_said(&mut self, parts: &Query, grouped: bool) -> Vec<(After, ByteSpan)> {
         self.tail(parts, grouped)
     }
