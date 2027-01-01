@@ -1,11 +1,10 @@
-//! `FROM`, `ROW`, `TS`, the subqueries of `FROM` and `FORK`.
+//! `FROM`, `ROW`, `TS` and the subqueries of `FROM`.
 //!
 //! Verus: pending #5242
 //!
 //! A `FROM` or `TS` of indices and `ROW` are proved in the frame of `staged` against
 //! `stages::from_command` and `stages::row_command`: see `sources_proof`.
 //! So is a `FROM` with subqueries whose parts know the columns alike: see `several_proof`.
-//! `FORK` is not.
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Does, Field, Pipeline, Source, Step};
@@ -597,32 +596,5 @@ impl Lower<'_> {
                 self.unread(step.at, Vec::new())
             }
         }
-    }
-}
-
-impl Lower<'_> {
-    // unproved(pending #5242)
-    pub(super) fn fork(&mut self, plan: Plan, of: &[Pipeline], pipe: &mut Pipe) -> Plan {
-        self.carried.clear();
-        pipe.order.clear();
-        pipe.most = None;
-        self.named += 1;
-        let shared = self.s.plan(&format!("fork::{}", self.named), plan, true);
-        let env = self.env.clone();
-        let mut branches = Vec::new();
-        for (n, branch) in of.iter().enumerate() {
-            self.env = env.clone();
-            self.carried.clear();
-            let made = self.pipeline(branch, Some(shared.again()), &mut Pipe::default());
-            let tag = Term::text(&format!("fork{}", n + 1));
-            let made = made.map(vec![("_fork".to_owned(), tag)]);
-            let mut after = std::mem::take(&mut self.env);
-            after
-                .columns
-                .insert("_fork".to_owned(), Column::made("_fork", Ty::Text, true));
-            branches.push((made, after));
-        }
-        self.carried.clear();
-        self.united(branches)
     }
 }
