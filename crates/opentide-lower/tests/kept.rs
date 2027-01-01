@@ -794,11 +794,18 @@ fn a_parsed_time_whose_zone_a_time_function_reads_is_a_box() {
     let boxed = r#""box":"parseTimestamp""#;
     for after in ["x := time:hour()", "x := TIME:Hour(field=t)", "time:year()"] {
         let module = lower("cql", &format!("{parsed} | {after}")).module.write();
-        assert!(module.contains(boxed), "{after}: {module}");
+        assert!(
+            module.contains(boxed) && !module.contains(r#""call":"parse_time""#),
+            "{after}: {module}"
+        );
     }
     for after in ["x := time:dayOfMonth()", "t=*"] {
         let module = lower("cql", &format!("{parsed} | {after}")).module.write();
-        assert!(!module.contains(boxed), "{after}: {module}");
+        // The module reads the time; its box is for a date past 64 bits of nanoseconds.
+        assert!(
+            module.contains(r#""call":"parse_time""#),
+            "{after}: {module}"
+        );
     }
 }
 

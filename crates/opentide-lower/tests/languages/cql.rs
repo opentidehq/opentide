@@ -2296,3 +2296,21 @@ fn the_flags_as_one_text_read_digits_alone_and_stand_from_the_lowest_bit() {
         );
     }
 }
+
+#[test]
+fn a_date_past_64_bits_of_nanoseconds_is_the_box_of_a_parsed_time() {
+    // The year is read again where it stands: at the start, or behind it to the end.
+    for format in ["yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy", "MMM d HH:mm:ss yyyy"] {
+        let lowered = module(&format!(
+            "ms := parseTimestamp(\"{format}\", field=t, timezone=UTC)"
+        ));
+        assert!(
+            lowered.contains("\"box\":\"parseTimestamp\""),
+            "{format}: {lowered}"
+        );
+        assert!(
+            lowered.contains("\"call\":\"modulo\""),
+            "{format}: {lowered}"
+        );
+    }
+}

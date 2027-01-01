@@ -13880,6 +13880,16 @@
     "fields": {
      "t": "Mar   5 2024 07:48:13"
     }
+   },
+   {
+    "fields": {
+     "t": "Mar 15 2500 07:48:13"
+    }
+   },
+   {
+    "fields": {
+     "t": "mar 15 2500 07:48:13"
+    }
    }
   ],
   "rows": [
@@ -13890,8 +13900,19 @@
     "ms": 1710488893000
    },
    {},
+   {},
+   {
+    "ms": "?"
+   },
    {}
-  ]
+  ],
+  "environment": {
+   "boxes": {
+    "parseTimestamp": {
+     "else": "?"
+    }
+   }
+  }
  },
  {
   "name": "groupBy with tail keeps the last events of each group",
@@ -17533,13 +17554,62 @@
     "fields": {
      "t": "2026-01-01 00:00:00"
     }
+   },
+   {
+    "fields": {
+     "t": "1000-01-01 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "2262-04-12 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "1000-02-30 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "1900-02-29 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "2000-02-29 00:00:00"
+    }
+   },
+   {
+    "fields": {
+     "t": "none"
+    }
    }
   ],
   "rows": [
    {
     "ms": 1767243600000
+   },
+   {
+    "ms": "?"
+   },
+   {
+    "ms": "?"
+   },
+   {},
+   {},
+   {
+    "ms": 951800400000
+   },
+   {}
+  ],
+  "environment": {
+   "boxes": {
+    "parseTimestamp": {
+     "else": "?"
+    }
    }
-  ]
+  }
  },
  {
   "name": "groupBy with head keeps the first events of each group",
