@@ -750,6 +750,57 @@ proof fn lemma_top_row(
     lemma_stands_by_score(s, of, full);
 }
 
+/// In the order of the first rows and then of the rest, no row scores more than one before it.
+proof fn lemma_in_turn(
+    s: Hunted,
+    of: Top,
+    all: Tuples,
+    one: Seq<int>,
+    two: Seq<int>,
+    turn: Seq<int>,
+    j: int,
+    l: int,
+)
+    requires
+        forall|i: int| 0 <= i < all.len() ==> is_marked(s, of, (#[trigger] all[i]).row),
+        forall|i: int|
+            0 <= i < all.len() ==> has_name((#[trigger] all[i]).row, of.score.column@),
+        turned_so(s, top_knows(of), all, one),
+        turned_so(s, top_knows(of), first_in(all, one, of.n as nat), two),
+        is_order(turn, all.len()),
+        forall|i: int|
+            0 <= i < first_in(all, one, of.n as nat).len() ==> #[trigger] turn[i] == one[two[i]],
+        forall|i: int|
+            first_in(all, one, of.n as nat).len() <= i < all.len() ==> #[trigger] turn[i] == one[i],
+        0 <= j < l < all.len(),
+    ensures
+        !ranks_before(
+            s,
+            of,
+            value_at(all[turn[l]].row, of.score.column@),
+            value_at(all[turn[j]].row, of.score.column@),
+        ),
+{
+    hide(ranks_before);
+    hide(is_marked);
+    let some = first_in(all, one, of.n as nat);
+    let (many, few) = (all.len(), some.len());
+    let (a, b) = (all[turn[j]].row, all[turn[l]].row);
+    assert(0 <= turn[j] < many && 0 <= turn[l] < many);
+    if l < few {
+        let (x, y) = (two[j], two[l]);
+        assert(0 <= x < few && 0 <= y < few);
+        assert(some[x] == all[one[x]] && some[y] == all[one[y]]);
+    } else if j < few {
+        let x = two[j];
+        assert(0 <= x < few);
+        assert(one[x] == turn[j] && one[l] == turn[l]);
+    } else {
+        assert(one[j] == turn[j] && one[l] == turn[l]);
+    }
+    lemma_no_later(s, of, a, b);
+}
+
 /// The first rows by the score, each with its place among them, are a `top`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_topped(
@@ -776,6 +827,9 @@ pub proof fn lemma_topped(
     hide(scores);
     hide(top_row);
     hide(widened);
+    hide(is_marked);
+    hide(rank_of);
+    hide(ways_of);
     let k = top_knows(of);
     let column = of.score.column@;
     let one_turn = choose|turn: Seq<int>| #[trigger]
@@ -792,6 +846,9 @@ pub proof fn lemma_topped(
     let which = Seq::new(few, |i: int| i);
     lemma_groups_turned(s, of.by@, found, wide, reps, turn, order);
     let partial = is_partial(s, of.by@, found, wide, reps);
+    assert forall|i: int| 0 <= i < many implies has_name((#[trigger] all[i]).row, column) by {
+        assert(scored_row(s, of, found, wide, partial, reps[i], all[i].row));
+    }
     assert forall|j: int| 0 <= j < order.len() implies scores(
         s,
         of,
@@ -810,23 +867,7 @@ pub proof fn lemma_topped(
         #[trigger] score_of[l],
         #[trigger] score_of[j],
     ) by {
-        let (a, b) = (all[turn[j]].row, all[turn[l]].row);
-        assert(0 <= turn[j] < many && 0 <= turn[l] < many);
-        assert(scored_row(s, of, found, wide, partial, reps[turn[j]], all[turn[j]].row));
-        assert(scored_row(s, of, found, wide, partial, reps[turn[l]], all[turn[l]].row));
-        assert(is_marked(s, of, all[turn[j]].row) && is_marked(s, of, all[turn[l]].row));
-        if l < few {
-            let (x, y) = (two_turn[j], two_turn[l]);
-            assert(0 <= x < few && 0 <= y < few);
-            assert(some[x] == all[one_turn[x]] && some[y] == all[one_turn[y]]);
-        } else if j < few {
-            let x = two_turn[j];
-            assert(0 <= x < few);
-            assert(one_turn[x] == turn[j] && one_turn[l] == turn[l]);
-        } else {
-            assert(one_turn[j] == turn[j] && one_turn[l] == turn[l]);
-        }
-        lemma_no_later(s, of, a, b);
+        lemma_in_turn(s, of, all, one_turn, two_turn, turn, j, l);
     }
     assert(ranking(s, of, found, wide, order, score_of));
     let after = flow_of(s, k, out);

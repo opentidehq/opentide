@@ -97,7 +97,7 @@ use boxed_told::{has_one, is_text, lemma_has_one};
 use flows::{
     Hunting, Knows, Ordering, after_knows, carried, does_so, flows, given_of, goes_on, hunting,
     knows, lemma_commands, lemma_eased, lemma_itself, lemma_more_flows, lemma_placed, names,
-    names_of, neat, neat_key, new_table, nth_name, session_of,
+    names_of, neat, neat_key, new_table, nth_name, score_keys, session_of,
 };
 #[cfg(verus_keep_ghost)]
 use meaning::rows::set_names;
@@ -333,12 +333,10 @@ pub(super) fn after(known: Known, stage: &Stage) -> Known {
         }
         Does::Top(top) => {
             known.new_table();
-            known.keys = Keys::Columns(vec![(top.score.column.clone(), Dir::Desc)]);
+            known.keys = Keys::Columns(groups::score_order(top));
             known.sorted = true;
             known.capped = true;
-            proof! {
-                assert(knows(known).keys->By_0 =~= seq![(top.score.column@, Dir::Desc)]);
-            }
+            proof! { assert(knows(known).keys->By_0 =~= score_keys(*top)); }
         }
         Does::Sort(keys) => {
             let mut columns: Vec<(String, Dir)> = Vec::with_capacity(keys.len());

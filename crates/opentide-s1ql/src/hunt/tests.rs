@@ -462,12 +462,31 @@ fn a_sort_of_numbers_and_texts_is_open() {
     for one in [
         "| sort src.process.name",
         "| group n = count() by a | sort -n",
-        "| group n = count() by a | let p = percent_of_total(n) | sort -p",
-        "| let r = running_sum(x) | sort -r",
         "| sort lower(a)",
         "| sort timestamp",
     ] {
         assert_eq!(keys(one).len(), 1, "{one}");
+    }
+    // The same is asked of the `NaN` that a calculation may give (#6157).
+    for (query, why) in [
+        ("| sort a", "order-of-texts"),
+        ("| sort -number(a)", "order-of-nan"),
+        ("| sort tgt.file.size / a", "order-of-nan"),
+        (
+            "| group n = count() by a | let p = percent_of_total(n) | sort -p",
+            "order-of-nan",
+        ),
+        ("| let r = running_sum(x) | sort -r", "order-of-nan"),
+    ] {
+        let hunt = hunt(query);
+        let Does::Sort(keys) = &hunt.stages.last().unwrap().does else {
+            panic!("{query}");
+        };
+        let asked: Vec<_> = keys.iter().map(|(key, _)| &key.says).collect();
+        assert!(
+            matches!(asked[..], [Says::Either(name, ..), _] if *name == why),
+            "{query}"
+        );
     }
     let wide = (0..6).fold("a".to_owned(), |of, _| format!("(a ? {of} : {of})"));
     let long = format!("| sort {wide}");

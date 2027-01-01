@@ -219,6 +219,28 @@ fn sure(of: &Part) -> bool {
     }
 }
 
+/// Whether the score of a `top` may be the text `NaN`, which is no number.
+#[verus_spec(r => ensures r == may_be_nan(*of))]
+fn unsure(of: &Top) -> bool {
+    match &of.score.gives {
+        Gives::Count => false,
+        Gives::Sum(x) => !sure(x),
+        _ => true,
+    }
+}
+
+/// The columns that the rows of a `top` are in the order of: the score, and before it where a `NaN`
+/// stands.
+#[verus_spec(r => ensures r@.map_values(|k: (String, Dir)| (k.0@, k.1)) =~= score_keys(*of))]
+pub(super) fn score_order(of: &Top) -> Vec<(String, Dir)> {
+    let score = (of.score.column.clone(), Dir::Desc);
+    if unsure(of) {
+        vec![("$nan".to_string(), Dir::Desc), score]
+    } else {
+        vec![score]
+    }
+}
+
 /// The keys of a `group`. A null is a key of its own, and the several values of a
 /// field are one key.
 #[verus_spec(r =>
@@ -530,6 +552,7 @@ impl Making<'_, '_> {
             reason = "ghost: only the contract reads some of them"
         )
     )]
+    #[expect(clippy::too_many_arguments, reason = "the parts of one node")]
     fn grouped_by(
         &mut self,
         plan: Plan,
@@ -649,6 +672,7 @@ impl Making<'_, '_> {
                 },
             },
     )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     pub(super) fn group(
         &mut self,
         plan: Plan,
@@ -813,6 +837,7 @@ impl Making<'_, '_> {
                 },
             },
     )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     pub(super) fn top(
         &mut self,
         plan: Plan,
@@ -872,20 +897,10 @@ impl Making<'_, '_> {
         proof_decl! { let ghost then = made@; }
         let plan = self.with(plan, made, at);
         proof_decl! { let ghost groups = plan.formal(); }
-        let unsure = match &of.score.gives {
-            Gives::Count => false,
-            Gives::Sum(x) => !sure(x),
-            _ => true,
-        };
-        let column = (of.score.column.clone(), Dir::Desc);
-        let (places, keys) = if unsure {
-            let place = self.place_of_nan(&of.score.column, at);
-            (
-                vec![("$nan".to_string(), place)],
-                vec![("$nan".to_string(), Dir::Desc), column],
-            )
+        let places = if unsure(of) {
+            vec![("$nan".to_string(), self.place_of_nan(&of.score.column, at))]
         } else {
-            (Vec::new(), vec![column])
+            Vec::new()
         };
         proof_decl! { let ghost (marks, bare_groups) = (places@, groups); }
         let plan = self.with(plan, places, at);
@@ -893,7 +908,7 @@ impl Making<'_, '_> {
         let ranked = Known {
             fresh: true,
             defined: Vec::new(),
-            keys: Keys::Columns(keys),
+            keys: Keys::Columns(score_order(of)),
             sorted: true,
             capped: true,
         };
@@ -908,7 +923,6 @@ impl Making<'_, '_> {
                 bare_groups, node, from, names, terms, hunt, stage.windows@, top, k0, k, set,
                 drafts_of, used, given, then, most,
             );
-            assert(unsure == may_be_nan(top));
             assert(sets_place(names, hunt, top, marks));
             assert(is_with(groups, bare_groups, marks));
             lemma_marked(
@@ -1044,7 +1058,6 @@ impl Making<'_, '_> {
     /// The aggregates that one of a `group` needs, the columns that they read, and, where its column is not one
     /// of them as it is, the value that the column is after the `group`. `n` tells
     /// its columns from those of the others.
-    #[expect(clippy::too_many_lines, reason = "one arm for each aggregate")]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(r =>
         requires
@@ -1359,6 +1372,10 @@ impl Making<'_, '_> {
             reason = "ghost: only the contract reads some of them"
         )
     )]
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "the names that the meaning gives them"
+    )]
     fn reckoned(
         &mut self,
         of: &hunt::Agg,
@@ -1462,6 +1479,7 @@ impl Making<'_, '_> {
                     ),
                 )),
     )]
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof")]
     fn numeric(
         &mut self,
         of: &hunt::Agg,

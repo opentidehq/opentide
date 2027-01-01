@@ -10804,7 +10804,7 @@
   },
   {
     "name": "top-of-a-nan-nan-greatest",
-    "query": "| top 1 m = max(number(v)) by v | columns v",
+    "query": "| top 3 m = max(number(v)) by v | limit 1 | columns v",
     "covers": [
       "command::top"
     ],
@@ -10840,7 +10840,7 @@
   },
   {
     "name": "top-of-a-nan-nan-least",
-    "query": "| top 1 m = max(number(v)) by v | columns v",
+    "query": "| top 3 m = max(number(v)) by v | limit 1 | columns v",
     "covers": [
       "command::top"
     ],
