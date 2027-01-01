@@ -332,7 +332,10 @@ proof fn lemma_shapes(q: Asked, t: Tabled, x: Expand, of: Seq<Stage>, may: Rows,
 /// The types of an `extend`'s items do not depend on the rows.
 pub(in crate::kql) proof fn lemma_types(q: Asked, a: Tabled, b: Tabled, s: Stage, n: nat)
     requires
-        b == (Tabled { may: b.may, ..a }),
+        a.columns == b.columns,
+        a.open == b.open,
+        a.stored == b.stored,
+        a.given == b.given,
     ensures
         item_types(q, a, s, n) == item_types(q, b, s, n),
     decreases n,
