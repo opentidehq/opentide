@@ -1227,12 +1227,8 @@ impl Lowerer<'_> {
             return false;
         }
         let counts = counts_among(columns.as_slice());
-        // One `collect()` stands beside no count: its `map`s are proved without that of the
-        // counts. Its texts are listed under a name that no query writes.
+        // The texts of `collect()` are listed under a name that no query writes.
         let scratch = if collected.is_some() {
-            if counts {
-                return false;
-            }
             let scratch = self.name("values");
             if scratch.is_empty() || named_already(columns.as_slice(), scratch.as_str()) {
                 return false;
@@ -1244,7 +1240,10 @@ impl Lowerer<'_> {
         // The count of all rows stands under a name that no query writes.
         let rows = if counts {
             let rows = self.name("rows");
-            if rows.is_empty() || named_already(columns.as_slice(), rows.as_str()) {
+            if rows.is_empty()
+                || named_already(columns.as_slice(), rows.as_str())
+                || rows.as_str() == scratch.as_str()
+            {
                 return false;
             }
             rows
@@ -1353,13 +1352,38 @@ impl Lowerer<'_> {
             i += 1;
         }
         proof_decl! {
+            let ghost grouped_g = flow.plan.formal();
+            let ghost mut set_c: Seq<(String, Term)> = Seq::empty();
+            let ghost mut mapped_c = grouped_g;
+            let ghost mut again_c = grouped_g;
+            let ghost mut dropped_c = grouped_g;
+            let ghost mut gone_c: Seq<String> = Seq::empty();
+        }
+        if let Some(c) = collected {
+            if let Function::Collected(_, separator) = &columns[c].of {
+                let term = self.together_term(scratch.as_str(), separator.as_str(), at);
+                let column = stored(columns[c].name.as_str());
+                let made = vec![(column, term)];
+                proof! { set_c = made@; }
+                let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+                let mapped = input.map(made);
+                proof! { mapped_c = mapped.formal(); }
+                let again = placed::plan(&self.s, mapped, at);
+                proof! { again_c = again.formal(); }
+                let gone = vec![stored(scratch.as_str())];
+                proof! { gone_c = gone@; }
+                let dropped = again.without(gone);
+                proof! { dropped_c = dropped.formal(); }
+                flow.plan = placed::plan(&self.s, dropped, at);
+            }
+        }
+        proof_decl! {
             let ghost placed_g = flow.plan.formal();
             let ghost set_g = set@;
             let ghost mut mapped_g = placed_g;
             let ghost mut again_g = placed_g;
             let ghost mut dropped_g = placed_g;
             let ghost mut gone_g: Seq<String> = Seq::empty();
-            let ghost mut set_c: Seq<(String, Term)> = Seq::empty();
         }
         if counts {
             let input = std::mem::replace(&mut flow.plan, Plan::named(""));
@@ -1372,24 +1396,6 @@ impl Lowerer<'_> {
             let dropped = again.without(gone);
             proof! { dropped_g = dropped.formal(); }
             flow.plan = placed::plan(&self.s, dropped, at);
-        }
-        if let Some(c) = collected {
-            if let Function::Collected(_, separator) = &columns[c].of {
-                let term = self.together_term(scratch.as_str(), separator.as_str(), at);
-                let column = stored(columns[c].name.as_str());
-                let made = vec![(column, term)];
-                proof! { set_c = made@; }
-                let input = std::mem::replace(&mut flow.plan, Plan::named(""));
-                let mapped = input.map(made);
-                proof! { mapped_g = mapped.formal(); }
-                let again = placed::plan(&self.s, mapped, at);
-                proof! { again_g = again.formal(); }
-                let gone = vec![stored(scratch.as_str())];
-                proof! { gone_g = gone@; }
-                let dropped = again.without(gone);
-                proof! { dropped_g = dropped.formal(); }
-                flow.plan = placed::plan(&self.s, dropped, at);
-            }
         }
         self.closes(&flow.cols);
         let mut cols = grouped_columns();
@@ -1452,7 +1458,7 @@ impl Lowerer<'_> {
             }
             let reading = stats_of(of);
             let behind = flow::behind(was.said@, alone(reading));
-            if counts {
+            if counts && collected is None {
                 assert(!names.contains(rows@));
                 assert forall|j: int| 0 <= j < names.len() && (#[trigger] worths[j]) is Count implies counted_at.contains(j) by {
                     assert(columns@[j].of is Count);
@@ -1524,7 +1530,7 @@ impl Lowerer<'_> {
                         assert(names[i].len() > 0);
                     }
                 }
-                assert forall|k: int| 0 <= k < listed.len() implies flow::folds::says_of(
+                assert forall|k: int| 0 <= k < names.len() implies flow::folds::says_of(
                     plans,
                     s,
                     #[trigger] listed[k],
@@ -1547,6 +1553,128 @@ impl Lowerer<'_> {
                         assert(under_said[k] == said_by(worth_of(columns@[k])));
                     }
                 }
+                if counts {
+                    let all = names.push(rows@);
+                    let under_all = under_names.push(rows@);
+                    let said_all = under_said.push(says_all());
+                    let under_columns = columns_named(under_all);
+                    assert(under_columns =~= under_cols.push(column_of(rows@)));
+                    assert(!names.contains(rows@));
+                    assert(rows@ != scratch@);
+                    assert(under_all.update(c, field) =~= all);
+                    assert(under_all.no_duplicates()) by {
+                        assert forall|i: int, j: int|
+                            0 <= i < under_all.len() && 0 <= j < under_all.len() && i != j
+                                implies under_all[i] != under_all[j] by {
+                            if i < names.len() && j < names.len() {
+                                assert(under_names[i] != under_names[j]);
+                            } else if i < names.len() {
+                                assert(i == c || names.contains(under_all[i]));
+                            } else {
+                                assert(j == c || names.contains(under_all[j]));
+                            }
+                        }
+                    }
+                    assert(all.no_duplicates()) by {
+                        assert forall|i: int, j: int|
+                            0 <= i < all.len() && 0 <= j < all.len() && i != j implies all[i]
+                            != all[j] by {
+                            if i < names.len() && j < names.len() {
+                                assert(names[i] != names[j]);
+                            } else if i < names.len() {
+                                assert(names.contains(all[i]));
+                            } else {
+                                assert(names.contains(all[j]));
+                            }
+                        }
+                    }
+                    assert(!all.contains(scratch@)) by {
+                        assert forall|i: int| 0 <= i < all.len() implies all[i] != scratch@ by {
+                            if i < names.len() {
+                                assert(names.contains(all[i]));
+                            }
+                        }
+                    }
+                    assert forall|k: int| 0 <= k < listed.len() implies flow::folds::says_of(
+                        plans,
+                        s,
+                        #[trigger] listed[k],
+                        under_columns[k],
+                        said_all[k],
+                    ) by {
+                        if k < names.len() {
+                            assert(under_columns[k] == under_cols[k] && said_all[k] == under_said[k]);
+                        }
+                    }
+                    lemma_list_node_folded(node, under, listed, on, plans, s, was.said@, under_all, said_all);
+                    let first = super::collects_all::counted_said(names, rows@, worths);
+                    super::collects_all::lemma_joined_for_counted(
+                        names,
+                        under_all,
+                        said_all,
+                        rows@,
+                        worths,
+                        c,
+                        scratch@,
+                        field,
+                        separator,
+                        COLLECTED_MOST as nat,
+                    );
+                    assert(gone_c.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+                    super::collects_all::lemma_collected_folded(
+                        node,
+                        grouped_g,
+                        mapped_c,
+                        again_c,
+                        dropped_c,
+                        set_c,
+                        gone_c,
+                        plans,
+                        s,
+                        was.said@,
+                        |e: Env| true,
+                        first,
+                        under_all,
+                        said_all,
+                        c,
+                        scratch@,
+                        field,
+                        separator,
+                        COLLECTED_MOST as nat,
+                    );
+                    assert forall|j: int| 0 <= j < names.len() && (#[trigger] worths[j]) is Count implies counted_at.contains(j) by {
+                        assert(columns@[j].of is Count);
+                    }
+                    assert forall|k: int| 0 <= k < counted_at.len() implies 0 <= #[trigger] counted_at[k] < names.len()
+                        && worths[counted_at[k]] is Count by {
+                        assert(columns@[counted_at[k]].of is Count);
+                    }
+                    assert forall|k: int| 0 <= k < set_g.len() implies (#[trigger] set_g[k]).0@ == column_of(names[counted_at[k]])
+                        && takes_noughts(set_g[k].1, column_of(names[counted_at[k]]), column_of(rows@)) by {
+                        assert(0 <= counted_at[k] < names.len());
+                    }
+                    assert(gone_g.map_values(|one: String| one@) =~= seq![column_of(rows@)]);
+                    flow::folds_noughts::lemma_counted_list_flows(
+                        dropped_c,
+                        placed_g,
+                        mapped_g,
+                        again_g,
+                        dropped_g,
+                        set_g,
+                        gone_g,
+                        plans,
+                        s,
+                        was.said@,
+                        t,
+                        of,
+                        names,
+                        worths,
+                        rows@,
+                        counted_at,
+                        first,
+                    );
+                    lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
+                } else {
                 lemma_list_node_folded(node, under, listed, on, plans, s, was.said@, under_names, under_said);
                 assert forall|i: int| 0 <= i < names.len() && i != c implies !((#[trigger] worths[i]) is Count) by {
                     assert(!(columns@[i].of is Count));
@@ -1554,15 +1682,15 @@ impl Lowerer<'_> {
                 assert forall|i: int| 0 <= i < names.len() && i != c implies #[trigger] under_said[i] == said_by(worths[i]) by {
                     assert(said[i] == said_by(worths[i]));
                 }
-                assert(gone_g.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
+                assert(gone_c.map_values(|one: String| one@) =~= seq![column_of(scratch@)]);
                 super::collects_all::lemma_collected_list_flows(
                     node,
-                    placed_g,
-                    mapped_g,
-                    again_g,
-                    dropped_g,
+                    grouped_g,
+                    mapped_c,
+                    again_c,
+                    dropped_c,
                     set_c,
-                    gone_g,
+                    gone_c,
                     plans,
                     s,
                     was.said@,
@@ -1578,7 +1706,8 @@ impl Lowerer<'_> {
                     separator,
                     COLLECTED_MOST as nat,
                 );
-                lemma_as_flows(flow.plan.formal(), dropped_g, plans, t, behind);
+                lemma_as_flows(flow.plan.formal(), dropped_c, plans, t, behind);
+                }
             } else {
                 assert forall|k: int| 0 <= k < listed.len() implies flow::folds::says_of(
                     plans,
@@ -2034,6 +2163,17 @@ proof fn lemma_counted_list_node(
         }
     }
     lemma_group_folds(node, under, plans, s, may, listed, on, |e: Env| true, columns, said_all);
+    let first = grouped_row(columns, said_all);
+    assert forall|
+        g: crate::told::plans::Ground,
+        read: crate::cql::stages::Events,
+        row: opentide_semantics::value::Record,
+    |
+        #![trigger first(g, read, row)]
+        first(g, read, row) implies exists|mine: Seq<opentide_semantics::value::Value>| #[trigger]
+        flow::folds_noughts::of_grouped(names, rows, worths, g, read, row, mine) by {
+        flow::folds_noughts::lemma_counted_row(names, rows, worths, g, read, row);
+    }
     lemma_counted_list_flows(
         node,
         placed,
@@ -2051,6 +2191,7 @@ proof fn lemma_counted_list_node(
         worths,
         rows,
         at,
+        first,
     );
 }
 
